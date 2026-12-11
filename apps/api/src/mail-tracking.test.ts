@@ -15,7 +15,7 @@ import type { ServerModule } from "@open-workspace/server-core/module";
 import { MENTION_TASK_RECORD, TASK_BEARER } from "@open-workspace/server-core/task-credentials";
 import { installed } from "./modules.ts";
 import { withoutTaskProviders } from "./task-stand-in.testing.ts";
-import { accountsServer, almostNothing, bearer, PAGE, type Headers } from "./testing.ts";
+import { accountsServer, almostNothing, kindGrant, bearer, PAGE, type Headers } from "./testing.ts";
 
 /** A task's bearer for Ada and its recorded reach, standing in for Identity's and Automation's (AGP-084). */
 const credentials = new Map<string, { task: string; grant: string; reach: TaskReach }>();
@@ -112,10 +112,19 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const link = `${PAGE}/#/file/${sheet}`;
 
     // The composer's check: Grace's mailbox cannot open it, an outside address is outside; Ada may share it.
-    const check = await ok<{ share: boolean; recipients: { address: string; access: string }[] }>("mail.card.check", { mailbox: ALICE, file: sheet, recipients: [BOB, "carol@outside.example"] }, ada);
+    const check = await ok<{ share: boolean; grantable?: string[]; recipients: { address: string; access: string; shareable?: boolean }[] }>("mail.card.check", { mailbox: ALICE, file: sheet, recipients: [BOB, "carol@outside.example"] }, ada);
     assert.equal(check.share, true);
+    assert.deepEqual(check.grantable, ["viewer", "commenter", "editor"], "the roles the composer's dialog offers (OD3)");
     assert.deepEqual(check.recipients.map((recipient) => `${recipient.address} ${recipient.access}`), [`${BOB} no_access`, "carol@outside.example outside"]);
-    assert.deepEqual((await tool<typeof check>("mail_card_check", { mailbox: ALICE, file: sheet, recipients: [BOB] }, ada)).recipients.map((recipient) => recipient.access), ["no_access"]);
+    assert.deepEqual((await tool<typeof check>("mail_card_check", { mailbox: ALICE, file: sheet, recipients: [BOB] }, ada)).recipients.map((recipient) => [recipient.access, recipient.shareable]), [["no_access", true]]);
+    // In a shared drive that keeps its files to its members, Ada may share and Grace may not be let in from here.
+    const board = await ok<{ id: string; settingsVersion: number }>("drive.drive.create", { name: "Board" }, ada);
+    const minutes = (await call("POST", routes.files, { kind: "doc", name: "Minutes", parentId: board.id }, ada)).body as { id: string };
+    const { settingsVersion } = await ok<{ settingsVersion: number }>("drive.drive.get", { id: board.id }, ada);
+    await ok("drive.drive.update", { id: board.id, settings: { allowNonMembers: false }, expectedVersion: settingsVersion }, ada);
+    const within = { mailbox: ALICE, file: minutes.id, recipients: [BOB] };
+    assert.deepEqual((await ok<typeof check>("mail.card.check", within, ada)).recipients.map((recipient) => [recipient.access, recipient.shareable]), [["no_access", false]]);
+    assert.deepEqual((await tool<typeof check>("mail_card_check", within, ada)).recipients.map((recipient) => [recipient.access, recipient.shareable]), [["no_access", false]]);
     assert.equal((await capability("mail.card.check", { mailbox: BOB, file: sheet, recipients: [ALICE] }, grace)).status, 404);
     // A task's bearer for Ada holds the sheet and no mailbox. The check answers for a mailbox, which is outside its reach (AGP-084).
     await app("Mail task", ada, almostNothing);
@@ -146,6 +155,47 @@ for (const engine of ["sqlite", "postgres"] as const) {
       attachments: [{ name: "Figures.msg", type: "application/vnd.ms-outlook", content: outlook }],
     }, ada);
     assert.deepEqual(sent.recipients.map((recipient) => recipient.status), ["delivered", "retrying", "bounced"]);
+    // OD3: the sheet records that it was sent from Ada's mailbox, read by its sender, over HTTP and MCP.
+    const sentIn = await ok<{ app: string; place: string; by: { id: string }; times: number }[]>("drive.file.sent.list", { id: sheet }, ada);
+    assert.deepEqual(sentIn.map((entry) => [entry.app, entry.place, entry.by.id, entry.times]), [["mail", ALICE, "ada", 1]]);
+    assert.deepEqual(await tool<typeof sentIn>("drive_file_sent_list", { id: sheet }, ada), sentIn);
+    // An app of Ada's reads it where it was given the mailbox to read beside the file, over HTTP and MCP.
+    for (const [items, seen] of [
+      [[kindGrant("drive.file", "read")], []],
+      [[kindGrant("drive.file", "read"), kindGrant("mail.message", "read")], []],
+      [[kindGrant("drive.file", "read"), kindGrant("mail.mailbox", "read")], [ALICE]],
+    ] as const) {
+      const { headers } = await app(`Files and ${items.at(-1)!.resource.kind}`, ada, { scope: "read", items: [...items] });
+      assert.deepEqual((await ok<typeof sentIn>("drive.file.sent.list", { id: sheet }, headers)).map((entry) => entry.place), seen);
+      assert.deepEqual((await tool<typeof sentIn>("drive_file_sent_list", { id: sheet }, headers)).map((entry) => entry.place), seen);
+    }
+    // OD3: what a reply quotes is not sent again by the one who answers; a file put into the reply is.
+    assert.equal((await capability("drive.access.grant", { id: sheet, subject: { kind: "user", id: "grace" }, role: "viewer" }, ada)).status, 200);
+    const [budget] = (await ok<{ messages: { id: string }[] }>("mail.message.search", { mailbox: BOB, subject: "The budget" }, grace)).messages;
+    await ok("mail.message.reply", { mailbox: BOB, message: budget.id, text: "Thank you." }, grace);
+    const placesOf = async (id: string, as: Record<string, string>) => (await ok<typeof sentIn>("drive.file.sent.list", { id }, as)).map((entry) => [entry.place, entry.by.id, entry.times]);
+    assert.deepEqual(await placesOf(sheet, grace), []);
+    const answer = (await call("POST", routes.files, { kind: "doc", name: "Answer", parentId: null }, grace)).body as { id: string };
+    const replied = await tool<{ send: string }>("mail_message_reply", { mailbox: BOB, message: budget.id, text: `Here.\n\nAnswer\n${PAGE}/#/file/${answer.id}\n` }, grace);
+    assert.ok(replied.send);
+    assert.deepEqual([await placesOf(answer.id, grace), await placesOf(sheet, grace)], [[[BOB, "grace", 1]], []]);
+    assert.equal((await capability("drive.access.revoke", { id: sheet, subject: { kind: "user", id: "grace" } }, ada)).status, 200);
+    // OD3: a mail merge is one sending, however many it goes to, over HTTP and MCP.
+    const merged = (await call("POST", routes.files, { kind: "doc", name: "Merged", parentId: null }, ada)).body as { id: string };
+    const merge = { mailbox: ALICE, subject: "Hello {{name}}", text: `Dear {{name}}\n\nMerged\n${PAGE}/#/file/${merged.id}\n`,
+      recipients: [{ address: BOB, fields: { name: "Bob" } }, { address: "defer@openworkspace.test", fields: { name: "Carol" } }] };
+    assert.equal((await ok<{ sent: number }>("mail.bulk.send", merge, ada)).sent, 2);
+    assert.deepEqual(await placesOf(merged.id, ada), [[ALICE, "ada", 1]]);
+    assert.equal((await tool<{ sent: number }>("mail_bulk_send", merge, ada)).sent, 2);
+    assert.deepEqual(await placesOf(merged.id, ada), [[ALICE, "ada", 2]]);
+    // OD3: an upload from the composer goes to Mail/<mailbox> in Ada's Drive, the same folder each time, over HTTP and MCP.
+    const folder = await ok<{ mailbox: string; folder: string }>("mail.upload.prepare", { mailbox: ALICE }, ada);
+    assert.equal(folder.mailbox, ALICE);
+    assert.deepEqual(await tool<typeof folder>("mail_upload_prepare", { mailbox: ALICE }, ada), folder);
+    const adasFiles = (await call("GET", routes.files, undefined, ada)).body as { id: string; name: string; parentId: string | null }[];
+    const place = adasFiles.find((file) => file.id === folder.folder)!;
+    assert.deepEqual([place.name, adasFiles.find((file) => file.id === place.parentId)?.name], [ALICE, "Mail"]);
+    assert.ok([403, 404].includes((await capability("mail.upload.prepare", { mailbox: ALICE }, grace)).status), "only who may send from the mailbox");
 
     // Grace reads it: a restricted card, the attached message opened in place with its file.
     const [received] = (await tool<{ messages: { id: string }[] }>("mail_message_search", { mailbox: BOB, subject: "budget" }, grace)).messages;
@@ -196,6 +246,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
     // Shared through Drive, the card opens with the sheet's name; taken back, it is restricted again.
     await ok("drive.access.grant", { id: sheet, subject: { kind: "user", id: "grace" }, role: "viewer" }, ada);
+    // OD3: she reads the sheet, and is not told of Ada's mailbox it was sent from.
+    assert.deepEqual(await ok("drive.file.sent.list", { id: sheet }, grace), []);
+    assert.deepEqual(await tool("drive_file_sent_list", { id: sheet }, grace), []);
     assert.deepEqual((await read(grace)).cards, [{ file: sheet, link, access: "open", name: "Budget 2027", kind: "sheet" }]);
     await ok("drive.access.revoke", { id: sheet, subject: { kind: "user", id: "grace" } }, ada);
     assert.deepEqual((await read(grace)).cards, [{ file: sheet, link, access: "restricted" }]);

@@ -32,7 +32,6 @@ interface Tables {
   mentionHolds: Set<string>;
   pauses: Map<string, number>;
   streams: Map<string, string>;
-  folders: Map<string, string>;
   counters: Map<string, number>;
   spaceAgents: Map<string, StoredSpaceAgent>;
   unprompted: Map<string, UnpromptedMessage>;
@@ -86,7 +85,7 @@ export function memoryChat(): ChatRepository {
   let tables: Tables = {
     rules: new Map(), forwardBindings: new Map(), forwards: new Map(),
     conversations: new Map(), members: new Map(), messages: new Map(), edits: new Map(), reactions: new Map(), reads: new Map(), follows: new Map(),
-    notifications: new Map(), mentionHolds: new Set(), pauses: new Map(), streams: new Map(), folders: new Map(), counters: new Map(), spaceAgents: new Map(), unprompted: new Map(), resolutions: new Map(), faqs: new Map(), feedback: new Map(),
+    notifications: new Map(), mentionHolds: new Set(), pauses: new Map(), streams: new Map(), counters: new Map(), spaceAgents: new Map(), unprompted: new Map(), resolutions: new Map(), faqs: new Map(), feedback: new Map(),
     subscribers: new Map(), digests: new Map(), decisions: new Map(),
     todoReminders: new Map(), todoPrefs: new Map(), todoWeeklies: new Map(), spaceMeetings: new Map(),
     pins: new Map(), welcomes: new Map(), flags: new Map(), inactive: new Map(),
@@ -707,7 +706,6 @@ export function memoryChat(): ChatRepository {
       },
       stream: async (workspace) => t().streams.get(workspace),
       async putStream(workspace, since) { t().streams.set(workspace, since); },
-      uploadFolder: async (workspace, user, conversation) => t().folders.get(key(workspace, user, conversation)),
       async forwardingRule(workspace, id) { return copy(t().rules.get(key(workspace, id))); },
       async incomingRule(workspace, address) {
         const found = [...t().rules.values()].find(row => row.workspace === workspace && !row.removed &&
@@ -737,12 +735,6 @@ export function memoryChat(): ChatRepository {
         const visible = new Set(messages);
         return [...t().forwards].flatMap(([id, delivery]) => id.startsWith(key(workspace, "")) && delivery.message && visible.has(delivery.message)
           ? [{ message: delivery.message, origin: copy(delivery.origin) }] : []);
-      },
-      async claimUploadFolder(workspace, user, conversation, folder, previous) {
-        const id = key(workspace, user, conversation);
-        if (t().folders.get(id) !== previous) return false;
-        t().folders.set(id, folder);
-        return true;
       },
       messagesAfter: async (workspace, position, limit, conversation) => copy(messagesOf(workspace)
         .filter((entry) => entry.position > position && (conversation === undefined || entry.conversation === conversation))

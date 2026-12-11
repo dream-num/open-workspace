@@ -10,9 +10,10 @@ import { formatBytes, type Kind } from "@open-workspace/client-core/model";
 import { AppPanels } from "@open-workspace/client-core/panels";
 import { serverStatus } from "@open-workspace/client-core/server";
 import { download, errorText, FileDialog, filePath, Popover, ProductIcon } from "@open-workspace/client-core/shell";
-import { createFromUpload, readUpload, stashPreviewSnapshot, updateFile } from "@open-workspace/client-core/storage";
+import { readUpload, stashPreviewSnapshot, updateFile } from "@open-workspace/client-core/storage";
 import { capability, provideSurface, providerId } from "@open-workspace/client-core/surface";
 import { editorsFor, isOfficePreviewable, officeFormatLabel, uploadIcon, uploadTone, viewerFor } from "@open-workspace/client-core/uploads";
+import { editUpload } from "./edit-upload";
 import "./drive.css";
 import type { KnowledgePassage } from "@open-workspace/core/knowledge";
 import { callCapability } from "@open-workspace/client-core/capabilities";
@@ -59,6 +60,9 @@ export default function Preview({ file, files, back, returnTo }: FileViewProps) 
     return () => { live = false; };
   }, [hash, file.id, file.savedAt]);
   const [renaming, setRenaming] = useState(false);
+  // A picture the browser cannot decode, such as a TIFF or a HEIC, has no preview rather than a broken picture.
+  const [undecoded, setUndecoded] = useState<string>();
+  const broken = undecoded === `${file.id}:${file.savedAt}`;
   const viewer = viewerFor(file);
   const editors = editorsFor(file);
   const officePreview = isOfficePreviewable(file) && editors.length > 0;
@@ -126,7 +130,7 @@ export default function Preview({ file, files, back, returnTo }: FileViewProps) 
     try {
       // The conversion runs on the workspace server; without it the new file could never open.
       if (!(await serverStatus(true))?.ok) throw new Error(t("drive.startTheWorkspaceServerPnpmServe"));
-      const copy = await createFromUpload(file.id, copyDialog.kind, copyName);
+      const copy = await editUpload(file, copyDialog.kind, copyName);
       if (previewSnapshot !== undefined && copyDialog.kind === editors[0]) {
         stashPreviewSnapshot(copy.id, previewSnapshot);
       }
@@ -197,9 +201,9 @@ export default function Preview({ file, files, back, returnTo }: FileViewProps) 
     </header>
     {citation?.stale && <p role="status" className="dv-note">{t("drive.citationChanged")}</p>}
     {error && <p className="error dv-error" role="alert">{error}</p>}
-    <div className={`dv-stage ${officePreview ? "dv-office" : `dv-${viewer}`}`}>
+    <div className={`dv-stage ${officePreview ? "dv-office" : `dv-${broken ? "none" : viewer}`}`}>
       {waiting && <p role="status">{t("drive.waitingForFileContent")}</p>}
-      {viewer === "image" && url && <img src={url} alt={file.name}/>}
+      {viewer === "image" && url && !broken && <img src={url} alt={file.name} onError={() => setUndecoded(`${file.id}:${file.savedAt}`)}/>}
       {viewer === "video" && url && <video src={url} controls/>}
       {viewer === "audio" && url && <div className="dv-card"><Icon size={48}/><audio src={url} controls/></div>}
       {viewer === "pdf" && url && <iframe src={citation?.page ? url + "#page=" + citation.page : url} title={file.name}/>}
@@ -234,7 +238,7 @@ export default function Preview({ file, files, back, returnTo }: FileViewProps) 
           </div>
         </div>
       )}
-      {viewer === "none" && !officePreview && !waiting && <div className="dv-card">
+      {(viewer === "none" || broken) && !officePreview && !waiting && <div className="dv-card">
         <Icon size={48}/>
         <strong>{t("drive.noPreviewAvailable")}</strong>
         <span>{formatBytes(file.size ?? 0)}</span>

@@ -1,6 +1,6 @@
 import type { LabelDefinition, OrgTemplateKind, OrgTemplateStatus } from "@open-workspace/core/document-management";
 import type { StoredFileLabel } from "@open-workspace/drive-server/repository";
-import type { OrgTemplateRecord } from "@open-workspace/office-server/repository";
+import type { OrgTemplateEntry, OrgTemplateRecord } from "@open-workspace/office-server/repository";
 import type { Migration } from "./migration.ts";
 
 /*
@@ -163,13 +163,18 @@ export const orgTemplateColumns = [
   "snapshot_json", "preview", "status", "version", "created_at", "created_by", "updated_at", "updated_by",
 ] as const;
 
+/** What a list of templates reads: everything but the content, which carries its pictures inline. */
+export const orgTemplateEntryColumns = orgTemplateColumns.filter((column) => column !== "snapshot_json");
+
 export const orgTemplateValues = (record: OrgTemplateRecord) => [
   record.workspace, record.id, record.kind, record.title, record.description, record.category,
   record.sourceFileId ?? null, JSON.stringify(record.snapshot), record.preview, record.status,
   record.version, record.createdAt, record.createdBy, record.updatedAt, record.updatedBy,
 ];
 
-export const orgTemplateFromRow = (row: OrgTemplateRow): OrgTemplateRecord => ({
+export const orgTemplateFromRow = (row: OrgTemplateRow): OrgTemplateRecord => ({ ...orgTemplateEntryFromRow(row), snapshot: JSON.parse(row.snapshot_json) });
+
+export const orgTemplateEntryFromRow = (row: Omit<OrgTemplateRow, "snapshot_json">): OrgTemplateEntry => ({
   workspace: row.workspace_id,
   id: row.id,
   kind: row.kind as OrgTemplateKind,
@@ -177,7 +182,6 @@ export const orgTemplateFromRow = (row: OrgTemplateRow): OrgTemplateRecord => ({
   description: row.description,
   category: row.category,
   ...(row.source_file_id !== null ? { sourceFileId: row.source_file_id } : {}),
-  snapshot: JSON.parse(row.snapshot_json),
   preview: row.preview,
   status: row.status as OrgTemplateStatus,
   version: Number(row.version),

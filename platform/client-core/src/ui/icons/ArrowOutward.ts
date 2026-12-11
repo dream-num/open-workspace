@@ -2,4 +2,4 @@
 import { symbol } from "../symbol";
 
 /** arrow_outward */
-export const ArrowOutward = /*#__PURE__*/ symbol({"name":"ArrowOutward","d20":"m242-246-42-42 412-412H234v-60h480v480h-60v-378L242-246Z","d24":"m242-246-42-42 412-412H234v-60h480v480h-60v-378L242-246Z"});
+export const ArrowOutward = /*#__PURE__*/ symbol({"name":"ArrowOutward","d20":"m243-240-51-51 405-405H240v-72h480v480h-72v-357L243-240Z","d24":"m256-240-56-56 384-384H240v-80h480v480h-80v-344L256-240Z"});

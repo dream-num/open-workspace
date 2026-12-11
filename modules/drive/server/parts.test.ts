@@ -80,7 +80,9 @@ test("OD1: a part is written once under the hash of its bytes, whole or as a str
   for (const bytes of [picture, chunked(picture)]) {
     const again = await parts.put(ada, "doc", { bytes, mediaType: "image/jpeg", fileName: "other.jpg" });
     assert.equal(again.added, false);
-    assert.deepEqual(again.part, first.part, "what the part was written with stays");
+    const { offeredAt, ...facts } = again.part;
+    assert.deepEqual(facts, first.part, "what the part was written with stays");
+    assert.ok(offeredAt! > first.part.createdAt, "that the bytes came again is noted, for a freeing of the file's space (OD2)");
   }
   assert.equal(events.length, 1);
   assert.equal(asked.length, 1, "bytes the file has cost nothing");
@@ -168,8 +170,10 @@ test("OD1: a part is held to the largest part, to the most parts of a file and t
   const had = randomBytes(60);
   const kept = await parts.put(ada, "doc", { bytes: had, mediaType: "image/png" });
   state.quota = 0;
-  for (const bytes of [had, chunked(had)]) assert.deepEqual((await parts.put(ada, "doc", { bytes, mediaType: "image/png" })).part, kept.part);
-  assert.deepEqual(await parts.put(ada, "doc", { bytes: chunked(had), size: 60, mediaType: "image/png" }), { part: kept.part, added: false });
+  for (const more of [{ bytes: had }, { bytes: chunked(had) }, { bytes: chunked(had), size: 60 }]) {
+    const { part: { offeredAt: _offeredAt, ...part }, added } = await parts.put(ada, "doc", { ...more, mediaType: "image/png" });
+    assert.deepEqual({ part, added }, { part: kept.part, added: false });
+  }
   assert.deepEqual(await keys(), [kept.part.blob]);
   state.quota = Infinity;
 
@@ -299,4 +303,69 @@ test("OD1: a copy of a file owns copies of its parts, under keys of its own, unl
   await release(late.keys);
   assert.deepEqual(await base.parts("default", "late"), []);
   assert.equal((await keys()).length, 3);
+});
+
+test("OD2: bytes a module kept for a file before parts move onto a part under their name, whatever the file's state, once", async () => {
+  const { parts, base, events, asked, state, keys, bytesAt } = await setup({ maxBytes: 16, maxCount: 1 });
+  const picture = randomBytes(40);
+  const name = "6f9619ff-8b86-d011-b42d-00cf4fc964ff";
+  // A locked file over its limits, in Trash, takes the bytes all the same: they were the file's already.
+  state.locked = true;
+  state.quota = 0;
+  await base.put("default", "ada", entry("trashed", { trashedAt: 5 }));
+  const adopted = await parts.port.adoptPart("default", "trashed", { bytes: chunked(picture), mediaType: "image/png", name, fileName: "a.png", by: "workspace", createdAt: 77 });
+  assert.deepEqual(adopted, { name, sha256: sha256(picture), size: 40, mediaType: "image/png", fileName: "a.png", createdAt: 77 });
+  assert.deepEqual(events, [], "nobody is told of stored data moving forward");
+  assert.deepEqual(asked, [], "no quota is asked");
+  const found = await parts.port.partEntry("default", "trashed", name);
+  assert.ok(found);
+  assert.deepEqual(await bytesAt(found.key), picture);
+  // Again: the part there is; other bytes under the name are refused; nothing is left behind either way.
+  assert.deepEqual(await parts.port.adoptPart("default", "trashed", { bytes: picture, mediaType: "image/png", name, by: "workspace" }), adopted);
+  assert.equal((await refused(parts.port.adoptPart("default", "trashed", { bytes: randomBytes(40), mediaType: "image/png", name, by: "workspace" }))).code, "conflict");
+  assert.deepEqual(await keys(), [found.key]);
+  // A file the organization does not have takes nothing; a name of a hash must be the hash of the bytes.
+  assert.equal(await parts.port.adoptPart("other", "trashed", { bytes: picture, mediaType: "image/png", name: "x1", by: "workspace" }), undefined);
+  assert.equal((await refused(parts.port.adoptPart("default", "doc", { bytes: picture, mediaType: "image/png", name: sha256(randomBytes(3)), by: "workspace" }))).code, "invalid_input");
+  assert.deepEqual(await keys(), [found.key]);
+  // Whoever may see it: the entry grants nothing, and answers nothing for a name the file has not or another organization.
+  assert.equal(await parts.port.partEntry("default", "doc", name), undefined);
+  assert.equal(await parts.port.partEntry("other", "trashed", name), undefined);
+  assert.equal(await parts.port.partEntry("default", "trashed", "../x"), undefined);
+});
+
+test("OD2: two moves of the same stored bytes at once leave one part, and both answer it", async () => {
+  const { base, memory, release, keys } = await setup();
+  const picture = randomBytes(40), name = "6f9619ff-8b86-d011-b42d-00cf4fc964ff";
+  // PostgreSQL lets two transactions look before either writes: the other move's row is there only as this one writes.
+  let others: Parameters<typeof base.putPart>[1] | undefined;
+  const repository: typeof base = { ...base, atomically: (change) => base.atomically((store) => change({ ...store, async putPart(workspace, row) {
+    if (others) await store.putPart(workspace, others);
+    return store.putPart(workspace, row);
+  } })) };
+  const parts = partsOf({ repository, access: filesAccess(repository, undefined), blobs: memory, release, limits: async () => ({ maxBytes: 1024, maxCount: 3 }), announce: async () => undefined });
+  const move = (bytes: Buffer) => parts.port.adoptPart("default", "doc", { bytes: chunked(bytes), mediaType: "image/png", name, by: "workspace", createdAt: 77 });
+  const first = await move(picture);
+  others = (await base.part("default", "doc", name))!;
+  await base.remove("default", ["doc"]);
+  await base.put("default", "ada", entry("doc"));
+  assert.deepEqual(await move(picture), first, "the part the other move wrote, not a file that is gone");
+  assert.deepEqual(await keys(), [others.blob], "the bytes written in vain are gone");
+  await base.remove("default", ["doc"]);
+  await base.put("default", "ada", entry("doc"));
+  assert.equal((await refused(move(randomBytes(40)))).code, "conflict", "other bytes under the name are refused as ever");
+});
+
+test("OD2: an agent's part for content kept in a worktree is taken although agent changes need review, and nothing else is waived", async () => {
+  const { parts, state } = await setup();
+  state.held = true;
+  const picture = randomBytes(30);
+  assert.equal((await refused(parts.put(ada, "doc", { bytes: picture, mediaType: "image/png" }))).code, "conflict", "held for review, as before");
+  const kept = await parts.put(ada, "doc", { bytes: picture, mediaType: "image/png", forDraft: true });
+  assert.equal(kept.added, true);
+  state.locked = true;
+  assert.equal((await refused(parts.put(ada, "doc", { bytes: randomBytes(30), mediaType: "image/png", forDraft: true }))).code, "conflict", "a lock still holds");
+  state.locked = false;
+  state.quota = 0;
+  assert.equal((await refused(parts.put(ada, "doc", { bytes: randomBytes(30), mediaType: "image/png", forDraft: true }))).code, "forbidden", "the quota still holds");
 });

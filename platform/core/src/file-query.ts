@@ -28,6 +28,8 @@ export interface FileQuery {
   /** The owner is anyone but `owner` (`-owner:me`). */
   notOwner?: boolean;
   location?: FileLocation;
+  /** The app in which the caller can see a sending of this file. */
+  source?: string;
   starred?: boolean;
   /** Only what is in Trash. Without it, nothing in Trash is found, as in Drive. */
   trashed?: boolean;
@@ -122,6 +124,7 @@ export function parseFileQuery(text: string): FileQuery {
     else if (key === "is" && lower === "starred") query.starred = true;
     else if (key === "is" && lower === "trashed") query.trashed = true;
     else if (key === "in" && (FILE_LOCATIONS as readonly string[]).includes(lower)) query.location = lower as FileLocation;
+    else if (key === "source" && /^[a-z][a-z0-9-]{0,39}$/.test(lower)) query.source = lower;
     else if (key === "title") query.title.push(v);
     else if (key === "label") query.label = v;
     else understood = false;
@@ -158,6 +161,7 @@ export function formatFileQuery(query: FileQuery): string {
   if (query.location) parts.push(`in:${query.location}`);
   if (query.starred) parts.push("is:starred");
   if (query.trashed) parts.push("is:trashed");
+  if (query.source) parts.push(`source:${query.source}`);
   if (query.label) parts.push(`label:${quote(query.label)}`);
   return parts.join(" ");
 }
@@ -167,7 +171,7 @@ export const nameWordsOf = (query: FileQuery) => [...query.words, ...query.title
 
 /** Whether the query narrows by anything but words. */
 export const hasFileFilters = (query: FileQuery) => Boolean(query.type || query.owner || query.location || query.starred || query.trashed
-  || query.after || query.before || query.label);
+  || query.after || query.before || query.label || query.source);
 
 /** Whether the query asks for anything at all. */
 export const isEmptyFileQuery = (query: FileQuery) => !query.words.length && !query.title.length && !hasFileFilters(query);
@@ -187,6 +191,8 @@ export interface FileFacts {
 }
 
 export interface FileQueryContext {
+  /** The source app when the caller can read a matching sending. */
+  source?: string;
   /** Whether the file is in Trash, itself or through a folder. */
   trashed: boolean;
   /** When a plain date began where the reader is, in milliseconds since 1970 UTC. */
@@ -198,6 +204,7 @@ export interface FileQueryContext {
  * of their language and content by knowledge.search, and keeps what passes both.
  */
 export function matchesFileQuery(file: FileFacts, query: FileQuery, context: FileQueryContext): boolean {
+  if (query.source && query.source !== context.source) return false;
   if (Boolean(query.trashed) !== context.trashed) return false;
   if (query.starred && !file.starred) return false;
   if (query.type && fileTypeOf(file) !== query.type) return false;

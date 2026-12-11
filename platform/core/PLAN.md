@@ -35,15 +35,15 @@ Proves: the schema takes a part and refuses what is not one, a name is one path 
 
 Used by: `modules/drive` (the server), `platform/client-core` (the page), `platform/server-core` (the documents port).
 
-## OD2, step 1: The parts a content uses
+## OD2, step 4: Freeing a file's space
 
-Needs: OD1's contracts. By addition only.
+Needs: OD1's contracts. It takes out what the dropped first step had added, which nothing used ([on #1287](https://github.com/dream-num/open-workspace/issues/1287#issuecomment-7602535788)).
 
-1. `file-parts.ts`: `FilePart.unusedSince` with its place in the schema, `filePartOperations.clean`, `filePartsRemovedEvent` with its reasons, `FilePartsCleaned`, and `FILE_PARTS_USED_FIELD` with `filePartNames` for the page's save. Done
+1. `file-parts.ts`: `fileSpaceOperations`, the schemas of what a file takes (`FileSpace`) and of what freeing removed (`FileSpaceFreed`), and `fileSpaceFreedEvent`. Done
 
-Proves: a part says since when it is unused, the event names its reasons, and a list with a name no part could have is no list, in `src/file-parts.test.ts`.
+Proves: the schemas and the event's description, in `src/file-parts.test.ts`.
 
-Used by: `modules/drive` (the server), `platform/client-core` (the page's save).
+Used by: `modules/drive` (the server and the page).
 
 ## X7.1: Errors a caller can act on
 
@@ -91,6 +91,14 @@ Four additions, each optional, for a platform that signs only the time of a post
 - [x] Step 1. Publish grant item and request schemas and calculate grant durations (AGP-020, AGP-023, AGP-032).
 - [x] Step 2. Include the requested item, its permitted durations, initial choice and optional display name in the consent view (AGP-023, AGP-032).
 - [x] Step 3. Require every capability to declare acts and resource kinds from `./grant`. Select a conditional act when its input property is present with any value except `false` (AGP-024, AGP-025).
+
+## OD3: The shared picker and sending files
+
+Needs: OD1. Settled with the owner in [decision 0093](../../docs/decisions/0093-one-drive-file-parts-and-one-picker.md), points 5 to 7.
+
+1. `file-sending.ts`: upload places and folders, the record of where a file was sent and its event, the recipients and the answer of the access check, the picker's options and result. Done
+
+Proves: `src/file-sending.test.ts`. Leaves for OD4: the Source filter and `source:` of Drive's query line, which will read `SentPlace`'s app and place.
 
 ## Every step
 

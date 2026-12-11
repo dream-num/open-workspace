@@ -1,0 +1,31 @@
+/* Protected parts in the editors: the permission dialog and panel over the SDK's services (parts-ui.tsx), the people of a
+   part (parts-people.tsx) and File › Protected parts (ProtectedParts.tsx). The list itself is client-core's parts.css. */
+.part-dialog { display: grid; gap: 12px; font-size: var(--ow-font-size-14); color: var(--ow-color-on-surface); }
+.part-dialog fieldset { display: grid; gap: 8px; border: 0; margin: 0; padding: 0; }
+.part-dialog legend { padding: 0; margin-block-end: 8px; font-weight: var(--ow-font-weight-medium); }
+.part-dialog .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.part-panel { display: grid; align-content: start; gap: 12px; padding-block-start: 16px; }
+.part-panel input[type="search"] {
+  inline-size: 100%; block-size: 32px; box-sizing: border-box; padding-inline: 8px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4);
+  background: transparent; color: var(--ow-color-on-surface); font: inherit; font-size: var(--ow-font-size-14);
+}
+.part-panel input[type="search"]:focus-visible { border-color: var(--ow-color-primary); outline: 1px solid var(--ow-color-primary); }
+.part-panel > ul { list-style: none; margin: 0; padding: 0; display: grid; }
+.part-panel > ul > li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding-block: 8px; border-block-end: 1px solid var(--ow-color-divider-soft); }
+.part-panel > ul > li > span:first-child { flex: 1; min-inline-size: 120px; overflow-wrap: anywhere; }
+.part-people { display: grid; gap: 8px; flex-basis: 100%; min-inline-size: 0; }
+.part-people ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; max-block-size: 220px; overflow-y: auto; }
+.part-people li { display: flex; align-items: center; gap: 8px; min-block-size: 32px; }
+.part-people-name { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; font-size: var(--ow-font-size-14); }
+.part-people-set {
+  display: inline-flex; align-items: center; justify-content: center; inline-size: 24px; block-size: 24px;
+  border-radius: var(--ow-radius-full); background: var(--ow-color-surface-container-high); color: var(--ow-color-on-surface-variant);
+}
+.part-people .icon-button { inline-size: 28px; block-size: 28px; }
+.parts-hint { margin: 0; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); font-weight: var(--ow-font-weight-regular); line-height: var(--ow-font-line-16); }
+.office-parts .parts-name .parts-hint { display: flex; align-items: center; gap: 4px; margin-block-start: 2px; }
+.part-mark {
+  padding-block: 2px; padding-inline: 8px; border-radius: var(--ow-radius-8); background: var(--ow-color-surface-container-high);
+  color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16);
+}
+.part-mark.open { background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); }

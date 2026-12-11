@@ -228,7 +228,7 @@ export function drafts({ repository, events, assets, aiDisclosure, beforeWrite, 
     }
     await project(context, id);
     return repository.atomically(async (store) => {
-      const sources = incoming.flatMap(({ pin }) => pin ? [pin.source] : []);
+      const sources = incoming.flatMap(({ file }) => file.driveFile ? [file.driveFile] : []);
       if (options.upload) sources.push(options.upload);
       await beforeWrite?.(context, id, "edit", sources);
       const current = await store.project(context.workspace, id);
@@ -244,7 +244,7 @@ export function drafts({ repository, events, assets, aiDisclosure, beforeWrite, 
       }
       for (const { file } of incoming) files.set(file.path, file);
       const list = [...files.values()].sort((left, right) => left.path.localeCompare(right.path));
-      const size = list.reduce((sum, file) => sum + (file.driveFile ? 0 : file.size), 0);
+      const size = list.reduce((sum, file) => sum + (file.driveFile && !file.rendered ? 0 : file.size), 0);
       if (!options.upload && (incoming.length > limits.files || incoming.reduce((sum, item) => sum + (item.bytes?.length ?? 0), 0) > limits.bytes)) {
         throw new WorkspaceError("invalid_input", `Inline drafts accept up to ${limits.files} files and ${limits.bytes} bytes. Send the larger manifest through an upload.`);
       }
@@ -470,8 +470,9 @@ export function drafts({ repository, events, assets, aiDisclosure, beforeWrite, 
       const media = restoredFrom ? restoredFrom.media ?? published.files.filter((file) => file.driveFile) : updatedMedia.map((item) => item.file);
       await checkReview?.(media, chosen, latest.version);
       await assets?.share(context, id, media);
-      for (const { pin } of updatedMedia) {
-        if (!await store.retainFile(context.workspace, id, pin)) throw new WorkspaceError("conflict", "A referenced Drive file changed. Publish again.");
+      for (const { file, pin, bytes } of updatedMedia) {
+        if (bytes) await store.putBlob(context.workspace, file.hash, bytes.toString("base64"), file.size);
+        if (pin && !await store.retainFile(context.workspace, id, pin)) throw new WorkspaceError("conflict", "A referenced Drive file changed. Publish again.");
       }
       if (chosen !== latest.address) {
         const taken = await store.projectAt(context.workspace, chosen);

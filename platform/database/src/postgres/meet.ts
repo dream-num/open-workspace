@@ -36,6 +36,7 @@ export function postgresMeet(database: PostgresDatabase): MeetRepository {
     },
     meetingsOf: async (on, workspace, user, limit) => (await on.query<MeetingRow>(`SELECT * FROM meet_meetings WHERE workspace_id = $1
       AND COALESCE((calendar_schedule::jsonb->>'cancelled')::boolean, false) = false AND (host = $2 OR cohosts::jsonb ? $2 OR invitees::jsonb ? $2) ORDER BY created_at DESC, id DESC LIMIT $3`, [workspace, user, limit])).rows.map(meetingRow),
+    callFiles: async (on, workspace, call) => (await on.query<{ id: string }>("SELECT DISTINCT jsonb_array_elements_text(files_json::jsonb) AS id FROM meet_messages WHERE workspace_id = $1 AND call_id = $2 AND files_json IS NOT NULL ORDER BY id", [workspace, call])).rows.map(({ id }) => id),
     messages: async (on, workspace, call, limit) => (await on.query<MessageRow>(`SELECT * FROM (SELECT * FROM meet_messages WHERE workspace_id = $1 AND call_id = $2
       ORDER BY at DESC, id DESC LIMIT $3) latest ORDER BY at, id`, [workspace, call, limit])).rows.map(messageRow),
     agentAppointment: async (on, workspace, id) => {
@@ -77,7 +78,7 @@ export function postgresMeet(database: PostgresDatabase): MeetRepository {
         ON CONFLICT (workspace_id, scope_key) DO UPDATE SET ${agendaUpdate}`, agendaValues(scopeKey, entry));
     },
     async putMessage(on, entry) {
-      await on.query(`INSERT INTO meet_messages (${messageColumns}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`, messageValues(entry));
+      await on.query(`INSERT INTO meet_messages (${messageColumns}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`, messageValues(entry));
     },
     async putCallAnswer(on, entry) {
       await on.query(`INSERT INTO meet_call_answers (${callAnswerColumns}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)`, callAnswerValues(entry));

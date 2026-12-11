@@ -72,8 +72,10 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "drive_draft_keep", "drive_draft_list", "drive_draft_get", "drive_draft_discard", "drive_draft_copy",
     // Files sent in parts (K4): the bytes themselves go over HTTP.
     "drive_upload_start", "drive_upload_get", "drive_upload_cancel",
-    // The parts a file owns beside its content (OD1): listed, read and added; those nothing uses are removed (OD2).
-    "drive_file_part_list", "drive_file_part_get", "drive_file_part_put", "drive_file_part_clean",
+    // The parts a file owns beside its content (OD1): listed, read and added.
+    "drive_file_part_list", "drive_file_part_get", "drive_file_part_put",
+    // What only older versions of a file use, and freeing it by its owner's or a manager's choice (OD2).
+    "drive_file_space_get", "drive_file_space_free",
     // Personal pooled storage summary and effective quota (BP26).
     "drive_storage_summary",
     // Effective document creation policy and organization classification labels (BP30).
@@ -91,7 +93,9 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "drive_drive_member_add", "drive_drive_member_update", "drive_drive_member_remove", "drive_drive_serviceaccount_list",
     "drive_access_get", "drive_access_explain", "drive_access_request", "office_file_cover", ...modules.covers.ready ? ["office_page_render"] : [],
     "office_tool_submit", "office_tool_result", "office_document_create", "office_sheet_read", "office_sheet_write", "office_sheet_reshape",
-    "office_sheet_cell_get", "office_sheet_cell_set", "office_doc_read", "office_doc_write", "office_doc_place", "office_doc_image_place",
+    "office_sheet_cell_get", "office_sheet_cell_set", "office_doc_read", "office_mention_list", "office_mention_create", "office_doc_write", "office_doc_place", "office_doc_image_place",
+    // The comments of every kind of document, with the people they mention (MN3).
+    "office_comment_list", "office_comment_add", "office_comment_reply", "office_comment_edit", "office_comment_delete",
     // What keeps its place in a sheet, for whatever binds to it (S2), and a record worked out unsaved (S3).
     "office_range_list", "office_range_read", "office_range_append", "office_range_try", "office_range_name", "office_range_remove",
     "office_slide_read", "office_slide_add", "office_slide_place", "office_slide_image_place", "office_slide_change", "office_base_read", "office_base_write", "office_base_reshape",
@@ -389,8 +393,9 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
       "delivery_list", "event_list"].map((name) => `workspace_${name}`),
     // The skills, and the rest of an answer cut for its length, are the host's too (X7); start page (HP1).
     "workspace_skills_list", "workspace_skills_get", "workspace_result_continue", "workspace_startpage_get", "workspace_startpage_set",
-    // The image file for programs (P1.2): its state, and its frame set or reset.
-    "media_image_get", "media_image_transform", "media_image_reset"].sort());
+    // The image file for programs (P1.2, P1.3): its state, its frame set or reset, and one made from a picture.
+    // media_image_export is omitted without the covers service, which draws it.
+    "media_image_get", "media_image_transform", "media_image_reset", "media_image_create"].sort());
   // The server says which modules it has and which this deployment loaded.
   const loaded = JSON.parse((await call("tools/call", { name: "workspace_module_list", arguments: {} })).result.content[0].text);
   type Listed = { id: string; state: string };

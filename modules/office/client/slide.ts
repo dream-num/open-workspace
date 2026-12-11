@@ -44,6 +44,7 @@ import "@univerjs-pro/slides-table/facade";
 import "@univerjs-pro/slides-print/facade";
 import { UniverSlidesExchangeClientPlugin } from "@univerjs-pro/slides-exchange-client";
 import "@univerjs-pro/slides-exchange-client/facade";
+import { dressComments } from "./comment-look";
 import { localTemplate, templateStyles } from "./templates";
 import { resolveLicense } from "./license";
 import { registerExchangeClient } from "./pro";
@@ -52,6 +53,7 @@ import { editorLocale, markContentLanguage } from "./locale";
 import { editorTheme, syncEditorTheme } from "./theme";
 import { capability, providerId } from "@open-workspace/client-core/surface";
 import type { EditorSession, MountEditor } from "./session";
+import { shapeTexts } from "./mention-shapes";
 import { phoneFor, registerForPhone } from "./phone";
 
 export { actions, menus, toolbar } from "./slide.menus";
@@ -168,7 +170,7 @@ export interface SlideSession extends EditorSession {
   addShape: (type?: ShapeTypeEnum) => unknown;
   addTable: (rows: number, columns: number) => unknown;
   /** Inserts an image from a URL or data URL into the active slide. */
-  addImage: (source: string) => Promise<unknown>;
+  addImage: (source: string, part?: boolean) => Promise<unknown>;
   present: () => unknown;
   /** Runs an SDK operation that takes the active slide as its target, such as opening one of its panels. */
   onSlide: (operation: string) => unknown;
@@ -254,6 +256,7 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, op
 
     const api = FUniver.newAPI(univer);
     stopTheme = syncEditorTheme(api);
+    dressComments(univer, container, locale);
     if (together) await together.prepare(univer, "slide", options, file, container);
     const loaded = together && await together.loadUnit(univer, "slide", file.id, !options.view) ? api.getPresentation(file.id) : null;
     if (together && !loaded) throw new Error("The workspace server could not give this presentation.");
@@ -357,6 +360,12 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, op
       api, commands: commandBridge(univer),
       readOnly: (locked) => setSlidePermissionValue(permissionService, file.id, file.id, UnitAction.Edit, !locked),
       ...(together ? { collaboration: together.collaborationState(univer, api, file.id, joined!.openHistory) } : {}),
+      // @ in a shape, a text box, a placeholder or a table's cell, on a presentation shared through the workspace server (MN2).
+      ...(together && !options.view && !options.presentation ? { mentionHost: { kind: "slide" as const, injector, shapes: () => shapeTexts(api, deck.getSlides().flatMap((slide) => [
+        ...slide.getElements(),
+        ...slide.getTables().flatMap((table) => Array.from({ length: table.getRowCount() * table.getColumnCount() }, (_, at) => table.getCell(Math.floor(at / table.getColumnCount()), at % table.getColumnCount()))
+          .filter((cell) => cell !== null)),
+      ])) } } : {}),
       focusPassage({ anchor }) {
         if (anchor.kind !== "slide") return false;
         const slide = deck.getSlideById(anchor.slideId);
@@ -469,9 +478,9 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, op
         const slide = deck.getActiveSlide();
         return slide ? api.executeCommand(operation, { unitId: file.id, subUnitId: slide.getId() }) : false;
       },
-      addImage: async (source) => {
+      addImage: async (source, part) => {
         prepareSave();
-        return await deck.getActiveSlide()?.insertImageAsync(source) ?? false;
+        return await deck.getActiveSlide()?.insertImageAsync(source, part ? { imageSourceType: api.Enum.ImageSourceType.UUID } : undefined) ?? false;
       },
       addText: () => {
         prepareSave();

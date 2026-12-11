@@ -1,3 +1,4 @@
+import { DriveLinkCards } from "@open-workspace/client-core/files/DriveLinkCards";
 import { Checkbox } from "@open-workspace/client-core/ui/Checkbox";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -175,6 +176,7 @@ export function TodoPanel({ todo: given, draft, highlighted, lists, zone, me, on
         </span>}
       </div>}
       <div className="cal-row"><AlignLeft size={20} aria-hidden/>
+        <DriveLinkCards text={mentions.draft.text}/>
         <div className="cal-todo-notes">
           <textarea ref={notesField} rows={2} aria-label={t("calendar.tasks.details")} placeholder={t("calendar.tasks.addDetails")} disabled={!editable} {...mentions.bind}/>
           {mentions.menu}

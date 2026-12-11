@@ -198,6 +198,13 @@ export interface CapabilityRegistry {
   /** Admit a program's source-owned projection of a query. Candidates do not spend grants. Rechecks within one call use its exact receipt. */
   admitRead(id: string, input: Record<string, unknown>, context: ExecutionContext, mode?: "candidate"): Promise<boolean>;
   /**
+   * Whether what its person gave an app lets it do this act on a resource a running call came upon, beyond those the
+   * call was admitted for. `Authorization.check` answers for the person and not for the app's items, so a module that
+   * is about to name another module's resource to an app asks both. It consumes nothing. Who acts without an app's
+   * grant, a person, their Workspace Agent or a service account, is held by `Authorization.check` alone: `true`.
+   */
+  grantAllows(context: ExecutionContext, resource: ResourceRef, act: string): Promise<boolean>;
+  /**
    * For a plan of an administrator's own agent (section 13.1): takes one of its acts through the pipeline as `check`
    * does, without asking anyone, and answers the act as it would run, with what its capability resolved it to do and
    * the fingerprint a plan binds it by. A refusal other than being asked first is thrown.
@@ -867,6 +874,23 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       return Boolean(await result);
     },
 
+    async grantAllows(caller: GrantContext, resource, act) {
+      if (!caller.delegation || caller.actor.kind === "service") return true;
+      // The targets bound to the call's own acts say nothing of this one.
+      const acts = [{ act, resource: resource.type }];
+      try {
+        const context = await narrowMentionTask({ ...caller, [boundTargets]: undefined }, acts, [resource], []);
+        const blocked = context.delegation?.rules?.blockedSensitivityLabels;
+        if (blocked?.length && (resource.type === "drive.file" || resource.type === "drive.folder")
+          && (await blockedLabelsOnFile(context.workspace, resource.id, blocked)).length) return false;
+        await checkItems(grants, resources?.covers, context, acts, [resource], now, false);
+        return true;
+      } catch (error) {
+        if (error instanceof WorkspaceError && error.code === "forbidden") return false;
+        throw error;
+      }
+    },
+
     async ask(id, input, context) {
       const recording: Recording = { operation: {}, operationId: operationIdOf(context) };
       try {
@@ -993,6 +1017,24 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     } catch {
       throw new Unrecorded(changed || (outcome === "done" && definition?.kind === "command"));
     }
+  }
+
+  async function narrowMentionTask(context: GrantContext, acts: readonly CapabilityAct[], targets: readonly ResourceRef[], uses: readonly ResourceUse[]): Promise<GrantContext> {
+    if (context.delegation?.task) {
+      const task = await options.mentionTask?.(context.workspace, context.delegation.task);
+      if (!task || task.id !== context.delegation.task || task.workspace !== context.workspace || task.author !== context.actor.id
+        || task.connector !== context.delegation.client || (task.state !== "queued" && task.state !== "running" && !(task.state === "waiting_for_input" && task.waitReason === "input"))
+        || !targets.length || context[boundTargets]?.some(binding => !binding.ids.length) || acts.some(act => !targets.some(target => target.type === act.resource))
+        || acts.some(act => task.reach.acts ? !task.reach.acts.some(allowed => allowed.act === act.act && allowed.resource === act.resource)
+          : !uses.some(use => use.resource.type === act.resource))
+        || !targets.every(target => task.reach.targets.some(allowed => sameResource(allowed, target)))
+        || !uses.every(use => task.reach.uses.some(allowed => allowed.action === use.action && sameResource(allowed.resource, use.resource)))) {
+        throw new WorkspaceError("forbidden", "The call is outside this task's recorded reach.", { detail: { resolution: "approve_yourself" } });
+      }
+      const previous = context[itemCeiling];
+      context = { ...context, [itemCeiling]: previous ? task.reach.items.filter(id => previous.includes(id)) : task.reach.items };
+    }
+    return context;
   }
 
   async function checkCaller(capability: Capability, definition: CapabilityDefinition, context: GrantContext,
@@ -1255,20 +1297,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
         }
       }
     }
-    if (context.delegation?.task) {
-      const task = await options.mentionTask?.(context.workspace, context.delegation.task);
-      if (!task || task.id !== context.delegation.task || task.workspace !== context.workspace || task.author !== context.actor.id
-        || task.connector !== context.delegation.client || (task.state !== "queued" && task.state !== "running" && !(task.state === "waiting_for_input" && task.waitReason === "input"))
-        || !targets.length || context[boundTargets]?.some(binding => !binding.ids.length) || acts.some(act => !targets.some(target => target.type === act.resource))
-        || acts.some(act => task.reach.acts ? !task.reach.acts.some(allowed => allowed.act === act.act && allowed.resource === act.resource)
-          : !uses.some(use => use.resource.type === act.resource))
-        || !targets.every(target => task.reach.targets.some(allowed => sameResource(allowed, target)))
-        || !uses.every(use => task.reach.uses.some(allowed => allowed.action === use.action && sameResource(allowed.resource, use.resource)))) {
-        throw new WorkspaceError("forbidden", "The call is outside this task's recorded reach.", { detail: { resolution: "approve_yourself" } });
-      }
-      const previous = context[itemCeiling];
-      context = { ...context, [itemCeiling]: previous ? task.reach.items.filter(id => previous.includes(id)) : task.reach.items };
-    }
+    context = await narrowMentionTask(context, acts, targets, uses);
     if (acts.length && context.actor.kind === "agent" && !context.delegation) throw missingGrant(acts[0].act);
     const delegated = context.delegation && context.actor.kind !== "service";
     let grantOperation: TaskReach["operation"];

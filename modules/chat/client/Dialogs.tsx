@@ -4,10 +4,10 @@ import { rememberPick } from "@open-workspace/client-core/people/directory";
 import { PeopleList, type PickerEntry } from "@open-workspace/client-core/people/PeoplePicker";
 import { RecipientPicker } from "@open-workspace/client-core/people/RecipientPicker";
 import type { Recipient } from "@open-workspace/core/recipient";
-import { isContainer, isTrashed, type WorkspaceFile } from "@open-workspace/client-core/model";
-import { errorText, Modal, ProductIcon } from "@open-workspace/client-core/shell";
+import { FileAccessDialog } from "@open-workspace/client-core/files/FileAccessDialog";
+import { errorText, Modal } from "@open-workspace/client-core/shell";
+import type { FileAccessCheck } from "@open-workspace/core/file-sending";
 import { X } from "@open-workspace/client-core/ui/icons";
-import { uploadIcon } from "@open-workspace/client-core/uploads";
 import { useEffect, useId, useMemo, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { chatApi, type FileCheck, type Member } from "./api";
 import { ConversationCoverEditor } from "./GroupAvatar";
@@ -372,74 +372,42 @@ export function SpaceSettingsDialog({ conversation, onClose, onChanged, onUpdate
   </Dialog>;
 }
 
-/** Picks Drive files the sender can open, to send as cards (CHAT-040). */
-/** Files from Drive to pick; with `folders`, folders too, for what names a whole folder (a space agent's sources). */
-export function DrivePicker({ catalog, onClose, onPick, folders = false }: { catalog: WorkspaceFile[]; onClose: () => void; onPick: (files: WorkspaceFile[]) => void; folders?: boolean }) {
+/**
+ * Before files are sent: who in the conversation cannot open them, a warning where people from outside are here, and
+ * the offer to share through Drive, with the conversation so that access follows its membership, or with those people
+ * (CHAT-041, CAT-32). The dialog is the platform's (OD3, decision 0093); Chat says who is asked about and shares.
+ */
+export function ConversationFileAccess({ conversation, files, onClose, onSend }: { conversation: ConversationView; files: string[]; onClose: () => void; onSend: () => Promise<void> }) {
   const t = useT();
-  const [query, setQuery] = useState("");
-  const [chosen, setChosen] = useState<WorkspaceFile[]>([]);
-  const files = catalog.filter((file) => (!isContainer(file.kind) || (folders && file.kind === "folder")) && !isTrashed(catalog, file) && file.name.toLowerCase().includes(query.trim().toLowerCase()))
-    .sort((left, right) => (right.modifiedAt ?? 0) - (left.modifiedAt ?? 0)).slice(0, 50);
-  return <Dialog title={t("chat.addFromDrive")} onClose={onClose} wide>
-    <input className="ch-search-field" aria-label={t("chat.searchDrive")} placeholder={t("chat.searchDrive")} value={query} onChange={(event) => setQuery(event.target.value)} autoFocus/>
-    <ul className="ch-drive" role="listbox" aria-label={t("chat.driveFiles")} aria-multiselectable>
-      {files.map((file) => {
-        const selected = chosen.some((entry) => entry.id === file.id);
-        const Icon = file.kind === "upload" ? uploadIcon(file) : undefined;
-        return <li key={file.id} role="option" aria-selected={selected} onClick={() => setChosen(selected ? chosen.filter((entry) => entry.id !== file.id) : [...chosen, file])}>
-          {Icon ? <Icon size={20}/> : <ProductIcon kind={file.kind} size={20}/>}<span>{file.name}</span>
-        </li>;
-      })}
-      {!files.length && <li className="ch-empty">{t("chat.noDriveFiles")}</li>}
-    </ul>
-    <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>{t("chat.cancel")}</button>
-      <button type="button" className="text-button" disabled={!chosen.length} onClick={() => onPick(chosen)}>{t("chat.insert")}</button></div>
-  </Dialog>;
+  const key = files.join();
+  const check = useMemo(() => async (): Promise<FileAccessCheck> => fileAccessOf(await chatApi.checkFiles(conversation.id, files)), [conversation.id, key]);
+  return <FileAccessDialog check={check}
+    targets={[{ id: "conversation", label: t("chat.shareWithConversation") }, { id: "members", label: t("chat.shareWithPeople") }]}
+    share={async ({ target, role, check: found }) => {
+      const sharing = found.files.filter((entry) => entry.canShare && entry.cannotOpen.length).map((entry) => entry.file.id);
+      if (sharing.length) await chatApi.grantFiles(conversation.id, sharing, target as "conversation" | "members", role);
+    }}
+    title={(found) => found?.external ? t("chat.externalWarningTitle") : t("chat.shareFilesTitle")}
+    texts={{
+      external: t("chat.externalWarning"), dontShare: t("chat.dontShare"), role: t("chat.accessRole"), cannotShareAny: t("chat.cannotShare"),
+      roles: { viewer: t("chat.role.viewer"), commenter: t("chat.role.commenter"), editor: t("chat.role.editor") },
+      describe: (entry) => t("chat.cannotOpenFile", { count: entry.cannotOpen.length, name: entry.file.name ?? "", people: entry.cannotOpen.map((person) => person.name ?? person.id).join(", ") }),
+    }}
+    shareLabel={t("chat.shareAndSend")} proceedLabel={t("chat.sendAnyway")}
+    {...(conversation.external ? { note: <p className="ch-note">{t("chat.guestPolicy")}</p> } : {})}
+    onDone={() => onSend()} onCancel={onClose}/>;
 }
 
-/**
- * Before files are sent: who cannot open them, a warning where people from outside are here, and the offer to share
- * through Drive, with the conversation so that access follows its membership, or with those people (CHAT-041, CAT-32).
- */
-export function FileAccessDialog({ conversation, files, onClose, onSend }: { conversation: ConversationView; files: string[]; onClose: () => void; onSend: () => Promise<void> }) {
-  const t = useT();
-  const [check, setCheck] = useState<FileCheck>();
-  const [to, setTo] = useState<"conversation" | "members" | "none">("conversation");
-  const [role, setRole] = useState<"viewer" | "commenter" | "editor">("viewer");
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  useEffect(() => { void chatApi.checkFiles(conversation.id, files).then(setCheck, (failure) => setError(errorText(failure))); }, [conversation.id, files]);
-  const lacking = check?.files.filter((entry) => entry.cannotOpen.length) ?? [];
-  const canShare = lacking.every((entry) => entry.canShare);
-  async function send() {
-    setBusy(true);
-    try {
-      const sharing = lacking.filter((entry) => entry.canShare).map((entry) => entry.file.id);
-      if (to !== "none" && sharing.length) await chatApi.grantFiles(conversation.id, sharing, to, role);
-      await onSend();
-    } catch (failure) {
-      setError(errorText(failure));
-      setBusy(false);
-    }
-  }
-  return <Dialog title={check?.external ? t("chat.externalWarningTitle") : t("chat.shareFilesTitle")} onClose={onClose}>
-    {check?.external && <p className="ch-warning" role="alert"><External/> {t("chat.externalWarning")}</p>}
-    {lacking.map((entry) => <p key={entry.file.id}>{t("chat.cannotOpenFile", { count: entry.cannotOpen.length, name: entry.file.name ?? "", people: entry.cannotOpen.map((person) => person.name).join(", ") })}</p>)}
-    {lacking.length > 0 && (canShare ? <fieldset className="ch-history">
-      <legend>{t("chat.giveAccess")}</legend>
-      <label className="ch-radio"><input type="radio" name="to" checked={to === "conversation"} onChange={() => setTo("conversation")}/><span>{t("chat.shareWithConversation")}</span></label>
-      <label className="ch-radio"><input type="radio" name="to" checked={to === "members"} onChange={() => setTo("members")}/><span>{t("chat.shareWithPeople")}</span></label>
-      <label className="ch-radio"><input type="radio" name="to" checked={to === "none"} onChange={() => setTo("none")}/><span>{t("chat.dontShare")}</span></label>
-      {to !== "none" && <label className="ch-label">{t("chat.accessRole")}<select value={role} onChange={(event) => setRole(event.target.value as typeof role)}>
-        <option value="viewer">{t("chat.role.viewer")}</option><option value="commenter">{t("chat.role.commenter")}</option><option value="editor">{t("chat.role.editor")}</option>
-      </select></label>}
-      {check?.external && <p className="ch-note">{t("chat.guestPolicy")}</p>}
-    </fieldset> : <p className="ch-note">{t("chat.cannotShare")}</p>)}
-    {error && <p className="ch-error" role="alert">{error}</p>}
-    <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>{t("chat.cancel")}</button>
-      <button type="button" className="text-button" disabled={!check || busy} onClick={() => void send()}>{to !== "none" && lacking.length && canShare ? t("chat.shareAndSend") : t("chat.sendAnyway")}</button></div>
-  </Dialog>;
-}
+/** Chat's check of a conversation's members, as the platform's dialog reads who cannot open what. */
+export const fileAccessOf = (check: FileCheck): FileAccessCheck => ({
+  ...(check.external ? { external: true } : {}),
+  files: check.files.map((entry) => ({
+    file: { id: entry.file.id, ...(entry.file.name ? { name: entry.file.name } : {}), ...(entry.file.kind ? { kind: entry.file.kind } : {}) },
+    cannotOpen: entry.cannotOpen.map((person) => ({ kind: "user" as const, id: person.id, name: person.name })),
+    canShare: entry.canShare,
+    ...(entry.grantable ? { grantable: entry.grantable } : {}),
+  })),
+});
 
 /** Makes a group conversation a space, with a name (CHAT-001). */
 export function MakeSpaceDialog({ conversation, onClose, onDone }: { conversation: ConversationView; onClose: () => void; onDone: () => void }) {

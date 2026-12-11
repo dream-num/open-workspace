@@ -225,6 +225,7 @@ export function uploadsOf(options: UploadOptions) {
       if (!entry) {
         await access.check(caller, fileId, "edit");
         await options.approvals?.assertUnlocked(workspace, fileId);
+        await access.partsPassed(caller, fileId, "replace");
       }
       if (entry) {
         await options.checkQuota?.(caller, { parentId: entry.parentId }, facts.size, "upload");

@@ -612,9 +612,9 @@ export function createMail(deps: {
    * submitted. The same id again answers the first outcome; after a timeout, the provider is asked for the message by
    * its Message-ID before anything is submitted again. The same id for another message is refused.
    */
-  function deliver(context: ExecutionContext, capability: string, kind: MailSendRecord["kind"], target: Target, input: SendInput, message: Composed, options?: { dispatch?: boolean }): Promise<SendOutcome>;
+  function deliver(context: ExecutionContext, capability: string, kind: MailSendRecord["kind"], target: Target, input: SendInput, message: Composed, options?: { dispatch?: boolean; files?: Set<string> }): Promise<SendOutcome>;
   function deliver(context: ExecutionContext, capability: string, kind: MailSendRecord["kind"], target: Target, input: SendInput, message: Composed, options: { hold: () => Promise<HeldSend> }): Promise<HeldSend>;
-  async function deliver(context: ExecutionContext, capability: string, kind: MailSendRecord["kind"], target: Target, input: SendInput, message: Composed, options: { dispatch?: boolean; hold?: () => Promise<HeldSend> } = {}): Promise<SendOutcome | HeldSend> {
+  async function deliver(context: ExecutionContext, capability: string, kind: MailSendRecord["kind"], target: Target, input: SendInput, message: Composed, options: { dispatch?: boolean; hold?: () => Promise<HeldSend>; files?: Set<string> } = {}): Promise<SendOutcome | HeldSend> {
     // A send its person confirmed sends what they approved or nothing (AGP-031, issue #479): the message compared is the
     // one handed to the mail server below, so a draft or a message read again after the approval cannot add anyone.
     holdToConfirmed(context, confirmedSend(target.mailbox.address, message, target.senderGrant));
@@ -975,8 +975,25 @@ export function createMail(deps: {
       if (sentAddresses.length) {
         await deps.addressBook?.()?.recordInteraction(context, { people: sentAddresses, source: "mail" }).catch(() => undefined);
       }
+      // OD3 (decision 0093, point 7): the Drive files the message carried as cards record that they were sent from this
+      // mailbox. What a reply quotes was sent by whoever wrote it, not again by the one who answers.
+      const text = effectiveMessage.text ?? "";
+      const files = cardFilesOf(kind === "reply" ? text.split("\n").filter((line) => !line.startsWith(">")).join("\n") : text);
+      // A mail merge is one sending, recorded once when all its messages went (bulkSend).
+      if (options.files) for (const file of files) options.files.add(file);
+      else await recordSent(context, from, files);
     }
     return outcome;
+  }
+
+  /** The Drive files a text carries as cards, each once. */
+  function cardFilesOf(text: string): string[] {
+    const origin = deps.origin?.();
+    return origin ? [...new Set(cardLinksOf(text, origin).map((card) => card.file))] : [];
+  }
+  /** Records on the files that they were sent from a mailbox. The mail went already: a record Drive cannot write does not say it did not. */
+  async function recordSent(context: ExecutionContext, mailbox: string, files: string[]) {
+    if (files.length) await deps.documents?.sent?.(callerOf(context), files, { app: "mail", place: mailbox, resource: MAILBOX_RESOURCE, name: mailbox }).catch(() => undefined);
   }
 
   // --- E2: drafts, labels, archive and the Trash, counts, new mail (MAIL-023) ----------------------------------------
@@ -1714,10 +1731,23 @@ export function createMail(deps: {
         if (users.length) {
           let open: string | undefined;
           for (const user of users) if (!open && await documents.allowed({ workspace: context.workspace, user }, file.id, "read")) open = user;
-          answer.push(open ? { address, access: "open", user: open } : { address, access: "no_access", user: users[0] });
+          // Offered only where the file takes a grant to them: its shared drive or label may keep them out (OD3).
+          answer.push(open ? { address, access: "open", user: open } : { address, access: "no_access", user: users[0],
+            ...(documents.grantable ? { shareable: (await documents.grantable(caller, file.id, users[0])).length > 0 } : {}) });
         } else answer.push({ address, access: domains.has(domainOf(address)) ? "unknown" : "outside" });
       }
-      return { mailbox: mailbox.address, file: file.id, name: file.name, share: await documents.allowed(caller, file.id, "share"), recipients: answer };
+      return { mailbox: mailbox.address, file: file.id, name: file.name, share: await documents.allowed(caller, file.id, "share"), ...(documents.grantable ? { grantable: await documents.grantable(caller, file.id) } : {}), recipients: answer };
+    },
+
+    /**
+     * OD3: the folder of the caller's Drive a file uploaded from the composer goes to before it is put in a message as a
+     * card, `Mail/<mailbox>`, made by Drive when first needed (decision 0093, point 6). For someone who may send from it.
+     */
+    async uploadFolder(context: ExecutionContext, input: { mailbox: string }): Promise<{ mailbox: string; folder: string }> {
+      const { mailbox } = await use(context, input.mailbox, "sendAs");
+      if (!deps.documents?.uploadFolder) throw new WorkspaceError("not_configured", "This server has no Drive to keep uploads in.");
+      const made = await deps.documents.uploadFolder(callerOf(context), { app: "mail", place: mailbox.address, appName: "Mail", placeName: mailbox.address });
+      return { mailbox: mailbox.address, folder: made.folder };
     },
 
     undoPreference,
@@ -2710,6 +2740,7 @@ export function createMail(deps: {
       // Every recipient gets the same bytes even if the provider replaces the draft during the batch.
       const decodedFiles = await readAttachmentBytes(context, target, selectedFiles);
       const results: MailBulkResultItem[] = [];
+      const files = new Set<string>();
       for (let index = 0; index < unique.length; index++) {
         const entry = unique[index];
         const renderedSubject = renderMailMergeTemplate(input.subject, entry.fields).trim();
@@ -2723,6 +2754,7 @@ export function createMail(deps: {
             target,
             { mailbox: input.mailbox, send: perRecipientSendId, to: [entry.address], subject: renderedSubject, text: renderedText, attachments: input.attachments },
             { to: [entry.address], cc: [], bcc: [], subject: renderedSubject, text: renderedText, attachments: decodedFiles },
+            { files },
           );
           const recipientStatus = outcome.recipients[0];
           if (outcome.state === "refused" || recipientStatus?.state === "refused") {
@@ -2734,6 +2766,7 @@ export function createMail(deps: {
           results.push({ address: entry.address, subject: renderedSubject, status: "failed", error: (error as Error).message });
         }
       }
+      await recordSent(context, target.mailbox.address, [...files]);
       const sent = results.filter((r) => r.status === "sent").length;
       const failed = results.length - sent;
       const bulkRecipients = results.map((r) => r.address).slice(0, 50);

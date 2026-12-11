@@ -1,3 +1,5 @@
+import { createElement } from "react";
+import { DriveImage } from "./DriveImage";
 import { Redo2, Undo2 } from "@open-workspace/client-core/ui/icons";
 import { localeNames, locales, translateText } from "@open-workspace/client-core/i18n";
 import { fileKinds } from "@open-workspace/client-core/apps";
@@ -50,6 +52,13 @@ export function commandRun<S extends EditorSession>(session: S, command: Command
  * A Download entry the workspace server converts. It is disabled while the server is not running, and when the
  * product's exchange client has no such format.
  */
+export function driveImageEntry<S extends EditorSession>(insert: (session: S, part: string) => Promise<unknown>): MenuAction<Context<S>> {
+  return {
+    id: "insert.image.drive", label: "Image from Drive", blocked: ({ server }) => server ? false : "offline",
+    run: ({ app, session }) => app.openDialog((props) => createElement(DriveImage, { ...props, insert: (part) => insert(session, part) })),
+  };
+}
+
 export function exportEntry<S extends EditorSession>(label: string, extension: string): MenuAction<Context<S>> {
   return {
     id: `file.download.${extension}`, label, run: ({ app }) => app.exportAs(extension),
@@ -125,6 +134,9 @@ export function fileMenu<S extends EditorSession>({ downloads = [], extras = [],
       // On a phone it is among the editor's More actions, so that a reviewer merges from there too.
       { id: "file.review", label: "Agent changes", phone: true, blocked: ({ server, session }) => session.agent ? "agent" : server ? reviewBlocked(session.review) : "offline",
         run: async ({ app }) => app.openDialog((await import("./AgentReviewDialog")).AgentReviewDialog) },
+      // Every protected part of the document, whom it names and how to ask for access to it (PP1), whatever the editor.
+      { id: "file.parts", label: "Protected parts", phone: true, blocked: ({ server, session, kind }) => session.agent ? "agent" : kind === "pdf" ? "unsupported" : server ? false : "offline",
+        run: async ({ app }) => app.openDialog((await import("./ProtectedParts")).ProtectedPartsDialog) },
       { id: "file.language", label: "Language", children: locales.map((locale) => ({
         id: `file.language.${locale}`, label: localeNames[locale], literal: true,
         checked: (context) => context.locale === locale, run: ({ app }) => app.setLocale(locale),

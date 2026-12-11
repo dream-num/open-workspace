@@ -11,7 +11,6 @@ import { canRecord, type Recording } from "@open-workspace/client-core/recorder"
 import { parseResourceLink } from "@open-workspace/client-core/resource-links";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
-import type { WorkspaceFile } from "@open-workspace/client-core/model";
 import { ResourceCard } from "@open-workspace/client-core/ResourceCard";
 import { extractWorkspaceLinks, isDriveFileCardType } from "@open-workspace/client-core/resource-links";
 import { errorText, Popover } from "@open-workspace/client-core/shell";
@@ -28,7 +27,8 @@ import { Quote } from "./Quote";
 import { chatApi, type Draft, type VoiceDraft } from "./api";
 import { CaptureButton, RecordingOptions, RecordingPanel, type CaptureOffer } from "./Capture";
 import { sameRecordingPlace, screenRecording } from "./capture-recording";
-import { DrivePicker, FileAccessDialog } from "./Dialogs";
+import { FilePicker } from "@open-workspace/client-core/files/FilePicker";
+import { ConversationFileAccess } from "./Dialogs";
 import { EmojiPicker } from "./Emoji";
 import { formatSelection } from "./formatting";
 import { MessageText } from "./Text";
@@ -65,8 +65,8 @@ function hasDraggedFiles(transfer: DataTransfer | null): boolean {
   return [...transfer.types].includes("Files");
 }
 
-export function Composer({ workspace, activeSurface, appPicker, drafts, microphone, conversation, thread, me, people, catalog, editing, quotePick, reedit, onReeditApplied, onSend, onVoice, onEdit, onCancelEdit, onNotice, label, placeholder }: {
-  appPicker?: RefObject<(() => void) | null>; workspace: string; activeSurface: boolean; drafts: ChatStorage["drafts"]; microphone: ChatStorage["microphone"]; conversation: ConversationView; thread?: string; me: string; people: ChatPerson[]; catalog: WorkspaceFile[];
+export function Composer({ workspace, activeSurface, appPicker, drafts, microphone, conversation, thread, me, people, editing, quotePick, reedit, onReeditApplied, onSend, onVoice, onEdit, onCancelEdit, onNotice, label, placeholder }: {
+  appPicker?: RefObject<(() => void) | null>; workspace: string; activeSurface: boolean; drafts: ChatStorage["drafts"]; microphone: ChatStorage["microphone"]; conversation: ConversationView; thread?: string; me: string; people: ChatPerson[];
   quotePick?: { message: ChatMessage }; editing?: ChatMessage; reedit?: { key: number; draft: RecalledText }; onReeditApplied?(): void; onSend(draft: Draft): Promise<void>; onVoice(clip: VoiceDraft): Promise<void>; onEdit(message: ChatMessage, draft: Draft): Promise<void>; onCancelEdit(): void;
   /** Says something short to the person without taking the focus, as the conversation's own notices do. */
   onNotice?(text: string): void;
@@ -959,7 +959,10 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, micropho
     {shot && <Suspense fallback={null}>
       <ImageAnnotator image={shot.image} {...(shot.replaces ? {} : { confirmLabel: t("chat.capture.addToMessage") })} onDone={annotated} onCancel={() => { setShot(undefined); field.current?.focus(); }}/>
     </Suspense>}
-    {picking && <DrivePicker catalog={catalog} onClose={() => setPicking(false)} onPick={(files) => {
+    {/* The workspace's one picker (OD3): a message carries at most 20 files, those still uploading among them; uploads go to Chat/<conversation>. */}
+    {picking && <FilePicker title={t("chat.addFromDrive")} action={t("chat.insert")} multiple protectedFiles limit={Math.max(0, 20 - attached.filter((entry) => !entry.id).length)}
+      already={attached.flatMap((entry) => entry.id ? [entry.id] : [])} {...(shareFiles.allowed ? { uploadFolder: resolveUploadFolder } : {})}
+      onClose={() => setPicking(false)} onPick={({ files }) => {
       setPicking(false);
       setAttached((current) => [
         ...current,
@@ -974,9 +977,9 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, micropho
           })),
       ]);
     }}/>}
-    {videoChecking && <FileAccessDialog conversation={conversation} files={videoChecking.files ?? []} onClose={() => setVideoChecking(undefined)}
+    {videoChecking && <ConversationFileAccess conversation={conversation} files={videoChecking.files ?? []} onClose={() => setVideoChecking(undefined)}
       onSend={async () => { const draft = videoChecking; setVideoChecking(undefined); await sendVideoDraft(draft); }}/>}
-    {checking && <FileAccessDialog conversation={conversation} files={checking.files} onClose={() => setChecking(undefined)}
+    {checking && <ConversationFileAccess conversation={conversation} files={checking.files} onClose={() => setChecking(undefined)}
       onSend={async () => { const { draft, writing: sentText } = checking; setChecking(undefined); await submit(draft, true, sentText); }}/>}
   </div>;
 }

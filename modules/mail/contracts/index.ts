@@ -1,4 +1,5 @@
 import type { Availability } from "@open-workspace/core/capability";
+import type { SendingRole } from "@open-workspace/core/file-sending";
 import type { FileAiDisclosureSummary } from "@open-workspace/core/ai-disclosure";
 import type { EventDefinition } from "@open-workspace/core/event";
 import { mailDeliverabilityEvents } from "./deliverability.ts";
@@ -247,7 +248,10 @@ export interface MailCardCheck {
   name: string;
   /** Whether the sender may share the file, to let those who cannot open it in through Drive. */
   share: boolean;
-  recipients: { address: string; access: "open" | "no_access" | "outside" | "unknown"; user?: string }[];
+  /** The roles the sender may give on it: none above their own (OD3). */
+  grantable?: SendingRole[];
+  /** `shareable` for a person who may not open it: whether the sender can give them access from here (OD3). */
+  recipients: { address: string; access: "open" | "no_access" | "outside" | "unknown"; user?: string; shareable?: boolean }[];
 }
 
 /** A conversation: its messages, oldest first. */

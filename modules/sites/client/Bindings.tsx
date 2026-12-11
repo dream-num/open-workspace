@@ -3,7 +3,7 @@ import { BINDING_NAME, CELL_ADDRESS, cellReference, type BindingFieldType, type 
 import { useT } from "@open-workspace/client-core/i18n";
 import type { WorkspaceFile } from "@open-workspace/client-core/model";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
-import { listFiles } from "@open-workspace/client-core/storage";
+import { FilePicker } from "@open-workspace/client-core/files/FilePicker";
 import { documentRoute, withReturn } from "@open-workspace/core/navigation";
 import { Table, Trash2 } from "@open-workspace/client-core/ui/icons";
 import { createBinding, listBindings, listRanges, readHeaders, removeBinding, validateBindings, type Project, type SheetRanges } from "./api";
@@ -34,8 +34,8 @@ const nameFrom = (text: string) => {
 export function BindingDialog({ project, onClose, onBound }: { project: Project; onClose: () => void; onBound: (piece: string, version: number) => void }) {
   const t = useT();
   const title = useId();
-  const [books, setBooks] = useState<WorkspaceFile[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [choosing, setChoosing] = useState(false);
+  const [selected, setSelected] = useState<WorkspaceFile>();
   const [book, setBook] = useState("");
   const [ranges, setRanges] = useState<SheetRanges>();
   const [target, setTarget] = useState("");
@@ -49,13 +49,6 @@ export function BindingDialog({ project, onClose, onBound }: { project: Project;
   const [download, setDownload] = useState(false);
   const [failure, setFailure] = useState("");
   const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    let open = true;
-    listFiles().then((files) => { if (open) setBooks(files.filter((file) => !file.trashedAt && file.kind === "sheet")); },
-      (error) => { if (open) setFailure(errorText(error)); }).finally(() => { if (open) setLoading(false); });
-    return () => { open = false; };
-  }, []);
 
   const fail = (error: unknown) => setFailure(errorText(error));
   function chooseBook(id: string) {
@@ -123,16 +116,14 @@ export function BindingDialog({ project, onClose, onBound }: { project: Project;
     } catch (error) { fail(error); } finally { setBusy(false); }
   }
 
+  if (choosing) return <FilePicker title={t("sites.bound.selectSpreadsheet")} kinds={["sheet"]} protectedFiles onClose={() => setChoosing(false)}
+    onPick={({ files: [file] }) => { setSelected(file); chooseBook(file.id); setChoosing(false); }}/>;
   return <Modal className="ss-bind" labelledBy={title} onClose={onClose}>
     <div className="ss-dialog-head"><Table size={24}/><h2 id={title}>{t("sites.bound.title")}</h2></div>
     <p className="ss-note">{t("sites.bound.readersNote")}</p>
     {failure && <p className="ss-error" role="alert">{failure}</p>}
     <label className="ss-label" htmlFor={`${title}-book`}>{t("sites.bound.spreadsheet")}</label>
-    <select id={`${title}-book`} className="ss-input" value={book} onChange={(event) => chooseBook(event.target.value)}>
-      <option value="">{t("sites.bound.selectSpreadsheet")}</option>
-      {books.map((file) => <option key={file.id} value={file.id}>{file.name}</option>)}
-    </select>
-    {!loading && !books.length && <p className="ss-note">{t("sites.bound.noSpreadsheets")}</p>}
+    <button id={`${title}-book`} type="button" className="ss-input" onClick={() => setChoosing(true)}>{selected?.name ?? t("sites.bound.selectSpreadsheet")}</button>
     {ranges && <>
       <label className="ss-label" htmlFor={`${title}-target`}>{t("sites.bound.target")}</label>
       <select id={`${title}-target`} className="ss-input" value={target} onChange={(event) => chooseTarget(event.target.value)}>

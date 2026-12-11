@@ -91,6 +91,7 @@ export interface MessageRecord {
   authorName: string;
   /** True when posted by the hosting agent, so clients show the AI mark (AGH-100, AGH-150). */
   byAgent?: boolean;
+  files?: string[];
   text: string;
   at: number;
 }
@@ -385,6 +386,7 @@ export interface MeetRepository {
   putMeeting(meeting: MeetingRecord): Promise<void>;
   /** The meetings a person hosts, co-hosts or was invited to, the newest first. */
   meetingsOf(workspace: string, user: string, limit: number): Promise<MeetingRecord[]>;
+  callFiles(workspace: string, call: string): Promise<string[]>;
   messages(workspace: string, call: string, limit: number): Promise<MessageRecord[]>;
   putMessage(message: MessageRecord): Promise<void>;
   /** Records a public or private grounded answer for a call (MA6). */

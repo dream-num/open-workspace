@@ -504,7 +504,7 @@ jobs:
         run: |
           cd services/covers
           pnpm install --ignore-workspace --frozen-lockfile --prefer-offline
-          WORKSPACE_RENDER_PAGE="$GITHUB_WORKSPACE/dist-render" UNIVER_RENDER_BROWSER="$(command -v google-chrome)" node --experimental-strip-types --test server.test.ts
+          WORKSPACE_RENDER_PAGE="$GITHUB_WORKSPACE/dist-render" UNIVER_RENDER_BROWSER="$(command -v google-chrome)" node --experimental-strip-types --test server.test.ts pictures.test.ts
       - uses: actions/upload-artifact@v4
         with:
           name: e2e-${{ matrix.directory }}
@@ -584,6 +584,8 @@ jobs:
         env:
           WORKSPACE_COVERS_URL: http://127.0.0.1:3020
           WORKSPACE_TEST_EXPECT_COVERS: ready
+          # A stand-in of our own: no HEIC decoder is installed here or anywhere in this repository (decision 0103).
+          WORKSPACE_PICTURES_HEIC_DECODER: ${{ github.workspace }}/tests/support/heic-reader.sh
         run: |
           pnpm --dir services/covers install --ignore-workspace --frozen-lockfile --prefer-offline
           UNIVER_RENDER_BROWSER="$(command -v google-chrome)" node --experimental-strip-types services/covers/main.ts &
@@ -594,7 +596,7 @@ jobs:
             sleep 1
           done
           curl -fsS "$WORKSPACE_COVERS_URL/health/ready"
-          pnpm test:e2e tests/covers.spec.ts
+          pnpm test:e2e tests/covers.spec.ts tests/image-server.spec.ts tests/image-changes.spec.ts
       - name: A call carries media through the separate media service
         if: matrix.shard == 2 && matrix.storage == 'local'
         env:

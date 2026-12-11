@@ -146,23 +146,6 @@ export function postgresCopilot(database: PostgresDatabase): CopilotRepository {
           [entry.nextWake ?? null, entry.version, JSON.stringify(entry), entry.workspace, entry.person, expectedVersion]);
       return Boolean(result.rowCount);
     },
-    async tempUploadFolders(on) {
-      const rows = (await on.query<{ workspace_id: string; person_id: string; body: string }>(
-        "SELECT workspace_id, person_id, body FROM copilot_agent_work WHERE body LIKE '%\"tempUploadFolder\"%'",
-      )).rows;
-      const found: { workspace: string; person: string; folder: string }[] = [];
-      for (const row of rows) {
-        try {
-          const parsed = JSON.parse(row.body) as { tempUploadFolder?: unknown };
-          if (typeof parsed.tempUploadFolder === "string" && parsed.tempUploadFolder) {
-            found.push({ workspace: row.workspace_id, person: row.person_id, folder: parsed.tempUploadFolder });
-          }
-        } catch {
-          // Skip rows with unreadable JSON.
-        }
-      }
-      return found;
-    },
     unplanned: async (on, before, limit) => (await on.query<{ workspace_id: string; person_id: string }>(
       `SELECT a.workspace_id, a.person_id FROM copilot_agents a LEFT JOIN copilot_agent_work w ON w.workspace_id = a.workspace_id AND w.person_id = a.person_id
         WHERE w.next_wake IS NULL OR w.next_wake < $1 ORDER BY a.created_at, a.id LIMIT $2`, [before, limit])).rows.map((row) => ({ workspace: row.workspace_id, person: row.person_id })),

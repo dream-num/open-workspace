@@ -73,7 +73,7 @@ const meetingSchema = {
 } as const;
 const messageSchema = {
   type: "object", required: ["id", "call", "author", "text", "at"],
-  properties: { id: text, call: text, author: { type: "object", properties: { id: text, name: text } }, byAgent: { type: "boolean" }, text, at: { type: "integer" } },
+  properties: { id: text, call: text, author: { type: "object", properties: { id: text, name: text } }, byAgent: { type: "boolean" }, files: { type: "array", items: text }, text, at: { type: "integer" } },
 } as const;
 const fields = {
   title: { type: "string", maxLength: 200, description: "What the meeting is about." },
@@ -192,15 +192,16 @@ export function meetCapabilities(service: MeetService, calls?: (context: Executi
     },
     run: async ({ users }, context) => ({ call: await service.callPeople(context, users) }),
   };
-  const post: Capability<{ call: string; text: string }> = {
+  const post: Capability<{ call: string; text?: string; files?: string[] }> = {
     definition: {
       ...write, id: "meet.message.post", version: 1, module: "meet", effect: "write", idempotent: false,
-      acts: [{ act: "post", resource: "meet.session", reaches: ["people"] }],
+      acts: [{ act: "post", resource: "meet.session", target: "call", reaches: ["people"] }, { act: "read", resource: "drive.file", when: "files" }],
       description: "Writes a message in the chat of a call you are in, which the others in it see at once. Messages stay with that call: people who join later see them, and nobody outside it does.",
-      input: { type: "object", required: ["call", "text"], additionalProperties: false, properties: { call: { type: "string" }, text: { type: "string", minLength: 1, maxLength: 4_000 } } },
+      input: { type: "object", required: ["call"], additionalProperties: false, properties: { call: { type: "string" }, text: { type: "string", maxLength: 4_000 }, files: { type: "array", minItems: 1, maxItems: 20, uniqueItems: true, items: { type: "string", minLength: 1 }, description: "Drive file ids to attach to the message." } } },
       output: one("message", messageSchema),
     },
-    run: async ({ call: id, text: body }, context) => ({ message: await service.post(context, id, body) }),
+    resources: ({ files }, context) => (files ?? []).map((id) => ({ resource: { workspace: context.workspace, type: "drive.file", id }, action: "read" })),
+    run: async ({ call: id, text: body, files }, context) => ({ message: await service.post(context, id, body ?? "", files) }),
   };
   const messages: Capability<{ call: string }> = {
     definition: {
@@ -314,6 +315,22 @@ export function meetCapabilities(service: MeetService, calls?: (context: Executi
     },
     run: async (input, ctx) => ({ preferences: await service.preferencesUpdate(ctx, input) }),
   };
-  const all = [create, get, list, update, start, join, sessions, call, post, messages, attendanceGet, attendanceSet, attendanceExport, hostDelegate, inviteExternal, revokeExternal, preferencesGet, preferencesUpdate] as unknown as Capability[];
+  const files: Capability<{ call: string }> = {
+    definition: { ...read, id: "meet.file.list", version: 1, module: "meet",
+      acts: [{ act: "read", resource: "meet.session", target: "call" }],
+      description: "Lists the Drive file ids sent during a call the caller participated in. Each file opens under its own access.",
+      input: messages.definition.input, output: one("files", { type: "array", items: text }),
+    },
+    run: async ({ call }, context) => ({ files: await service.callFiles(context, call) }),
+  };
+  const upload: Capability<{ call: string }> = {
+    definition: { ...write, id: "meet.upload.prepare", version: 1, module: "meet", effect: "write", idempotent: true,
+      acts: [{ act: "create", resource: "drive.folder" }, { act: "read", resource: "meet.session", target: "call" }],
+      description: "Prepares the uploader's Meet folder for this meeting, or for this call when there is no meeting.",
+      input: messages.definition.input, output: one("folder", text),
+    },
+    run: async ({ call }, context) => ({ folder: await service.uploadFolder(context, call) }),
+  };
+  const all = [files, upload, create, get, list, update, start, join, sessions, call, post, messages, attendanceGet, attendanceSet, attendanceExport, hostDelegate, inviteExternal, revokeExternal, preferencesGet, preferencesUpdate] as unknown as Capability[];
   return calls ? all.map((capability) => onCalls.has(capability.definition.id) ? { ...capability, availability: calls } : capability) : all;
 }

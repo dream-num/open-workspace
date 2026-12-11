@@ -790,6 +790,7 @@ export const decisions: ServerModule = {
     };
 
     const service = createDecisionsService({
+      documents: () => services.find(DOCUMENTS),
       repository: decisionsRepository,
       events,
       authorization,

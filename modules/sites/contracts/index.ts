@@ -32,6 +32,8 @@ export interface SiteFile {
   hash: string;
   /** The Drive source, for an editor managing the reference. */
   driveFile?: string;
+  /** A native image result stored with this version of the Site. */
+  rendered?: true;
 }
 
 /** What a publisher can review before releasing this draft version. Drive media use their current bytes. */

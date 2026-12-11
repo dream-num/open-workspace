@@ -57,6 +57,7 @@ Compared with Google Slides, whose menu structure was read from the live product
 | Arrange | Rotate › clockwise, counterclockwise, flip horizontally, flip vertically | Available | `setTransform` | Reads back a rotation of 90° and `flipX` |
 | Arrange | Group, Ungroup | Available | `group`, `ungroup` | Verified |
 | Tools | Spelling, Accessibility | Disabled | Not in the SDK | |
+| Tools | Protect masters and layouts | Available | `slide.operation.open-permission-panel` opens who may change the masters and layouts. A slide and an object are protected from their own menus | Not in Google Slides; ours (PP1, [protected parts](../editor.md#protected-parts-pp1)) |
 | Tools | Notification settings | Disabled | Waits for notifications | |
 | Top level | Extensions | Absent | Google's own | |
 

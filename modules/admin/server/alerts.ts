@@ -78,7 +78,7 @@ const SHARING_OR_INVITE_CAPS = new Set([
   "mail.message.send",
 ]);
 
-const DOWNLOAD_CAPS = new Set(["drive.file.download", "office.document.export"]);
+const DOWNLOAD_CAPS = new Set(["drive.file.download", "office.document.export", "media.image.export"]);
 
 export interface SecurityAlertServiceOptions {
   repository?: SecurityAlertRepository;
@@ -347,7 +347,8 @@ export function securityAlertService(options: SecurityAlertServiceOptions): {
           list.push(record);
           sharingRefusalsByActor.set(record.actor.id, list);
         }
-        if (record.outcome === "done" && DOWNLOAD_CAPS.has(record.capability)) {
+        // An export is recorded when it is asked for and when its task has made the copy: the second is the download.
+        if (record.outcome === "done" && DOWNLOAD_CAPS.has(record.capability) && !record.operation?.queued) {
           const list = downloadsByActor.get(record.actor.id) ?? [];
           list.push(record);
           downloadsByActor.set(record.actor.id, list);

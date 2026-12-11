@@ -54,6 +54,8 @@ export default function AdminNotifications() {
   const [collapseSec, setCollapseSec] = useState(String(DEFAULT_CARD_COLLAPSE_SECONDS));
   const [mentionDelay, setMentionDelay] = useState(String(DEFAULT_MENTION_DELAY_SECONDS));
   const [cardsOn, setCardsOn] = useState(true);
+  /** Whether the organization's settings were read: until then the switch shows no state of theirs and cannot be flipped. */
+  const [loaded, setLoaded] = useState(false);
   const [overrides, setOverrides] = useState<Record<string, { level: string; escalationMinutes: string }>>({});
   const [busy, setBusy] = useState("");
   const [status, setStatus] = useState("");
@@ -82,6 +84,7 @@ export default function AdminNotifications() {
       setCollapseSec(String(colVal));
       setMentionDelay(String(Number(byKey.get(MENTION_DELAY_SETTING)?.effective.value ?? DEFAULT_MENTION_DELAY_SECONDS)));
       setCardsOn(byKey.get(ATTENTION_CARDS_SETTING)?.effective.value !== false);
+      setLoaded(true);
 
       const rawOverrides = byKey.get(KIND_OVERRIDES_SETTING)?.effective.value;
       const parsed = parseAttentionKindOverrides(Array.isArray(rawOverrides) ? rawOverrides as string[] : []);
@@ -234,7 +237,7 @@ export default function AdminNotifications() {
         <label className="nt-admin-policy-card">
           <span>{t("notifications.admin.cardsEnabled")}</span>
           <div className="nt-admin-policy-row">
-            <input type="checkbox" checked={cardsOn} disabled={busy !== ""} onChange={(e) => { setCardsOn(e.target.checked); void saveCards(e.target.checked); }} data-testid="admin-attention-cards"/>
+            <input type="checkbox" checked={cardsOn} disabled={!loaded || busy !== ""} onChange={(e) => { setCardsOn(e.target.checked); void saveCards(e.target.checked); }} data-testid="admin-attention-cards"/>
           </div>
           <small className="ad-note">{t("notifications.admin.cardsNote")}</small>
         </label>

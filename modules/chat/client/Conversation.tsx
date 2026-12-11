@@ -1177,7 +1177,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
           ? <div className="ch-readonly-banner" role="status" data-testid="chat-departed-readonly-banner">
               {peerErased ? t("chat.readonly.erased") : t("chat.readonly.departed", { name })}
             </div>
-          : <Composer appPicker={appPicker} activeSurface={!loading && view.id === id && !unavailable && thread === openThread && !openThread} workspace={storage.workspace} drafts={storage.drafts} microphone={storage.microphone} key={`${id}/main`} conversation={view} me={me} people={memberList} catalog={catalog} editing={editing} quotePick={quotePick?.message.conversation === id && !quotePick.thread ? quotePick : undefined}
+          : <Composer appPicker={appPicker} activeSurface={!loading && view.id === id && !unavailable && thread === openThread && !openThread} workspace={storage.workspace} drafts={storage.drafts} microphone={storage.microphone} key={`${id}/main`} conversation={view} me={me} people={memberList} editing={editing} quotePick={quotePick?.message.conversation === id && !quotePick.thread ? quotePick : undefined}
               reedit={reeditPick && reeditPick.thread === null ? { key: reeditPick.key, draft: reeditPick.draft } : undefined}
               onReeditApplied={() => setReeditPick((current) => current?.thread === null ? undefined : current)}
               onSend={(draft) => send(draft)} onVoice={(clip) => sendVoice(clip)} onEdit={edit} onCancelEdit={() => setEditing(undefined)} onNotice={showToast}
@@ -1212,7 +1212,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
           ? <div className="ch-readonly-banner" role="status" data-testid="chat-departed-readonly-banner">
               {peerErased ? t("chat.readonly.erased") : t("chat.readonly.departed", { name })}
             </div>
-          : <Composer appPicker={appPicker} activeSurface={!loading && view.id === id && !unavailable && thread === openThread} workspace={storage.workspace} drafts={storage.drafts} microphone={storage.microphone} key={`${id}/${openThread}`} conversation={view} thread={openThread} me={me} people={memberList} catalog={catalog} editing={threadEditing} quotePick={quotePick?.message.conversation === id && quotePick.thread === openThread ? quotePick : undefined}
+          : <Composer appPicker={appPicker} activeSurface={!loading && view.id === id && !unavailable && thread === openThread} workspace={storage.workspace} drafts={storage.drafts} microphone={storage.microphone} key={`${id}/${openThread}`} conversation={view} thread={openThread} me={me} people={memberList} editing={threadEditing} quotePick={quotePick?.message.conversation === id && quotePick.thread === openThread ? quotePick : undefined}
               reedit={reeditPick && reeditPick.thread === openThread ? { key: reeditPick.key, draft: reeditPick.draft } : undefined}
               onReeditApplied={() => setReeditPick((current) => current?.thread === openThread ? undefined : current)}
               onSend={(draft) => send(draft, openThread)} onVoice={(clip) => sendVoice(clip, openThread)} onEdit={edit} onCancelEdit={() => setThreadEditing(undefined)} onNotice={showToast}

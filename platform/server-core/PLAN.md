@@ -151,15 +151,21 @@ Proves: with `modules/drive`, OD1-AT-02 and OD1-AT-04 in `apps/api/src/file-part
 
 Leaves for OD2: Office and the image editor as the port's first users.
 
-## OD2, step 1: A save declares the parts its content uses
+## OD2, step 4: What freeing a file's space asks of a module
 
-Needs: OD1's port methods.
+Needs: OD1's port methods and step 3's `PARTS_IN_USE`. It takes out what the dropped first step had added, which no module used ([on #1287](https://github.com/dream-num/open-workspace/issues/1287#issuecomment-7602535788)).
 
-1. `SavedContent.parts` (`UsedParts`), carried by `create`, `save` and `mirror`; `Documents.releasePartVersions`. Optional additions: a save without `parts` says nothing of parts. Done
+1. `PartsInUseReader` gets the names of the parts that are judged, and answers each that stands anywhere in the content, and of those whose bytes came lately, and answers in `named` which of them the content has named since; `PartNamesReader` reads the content Drive has saved and the drafts it keeps; `Documents.freedPart`. Done
 
-Proves: with `modules/drive`, OD2-AT-03 in `apps/api/src/file-parts-unused.test.ts`, where a module that requires `DOCUMENTS` saves with kept versions, restores one and releases them.
+Proves: with `modules/drive` and `modules/office`, OD2-AT-20 to OD2-AT-26 in `apps/api/src/file-space.test.ts`.
 
-Leaves for OD2's next steps: Office naming its pictures with every `mirror` and `save` and releasing the versions it prunes.
+## OD3: Upload folders and sending through the documents port
+
+Needs: the contracts of `platform/core` (`file-sending.ts`).
+
+1. `documents.ts`: `uploadFolder(caller, place)` and `sent(caller, files, place)`, both optional for implementations made before. Done
+
+Proves: Drive's answer to both in `apps/api/src/file-sending.test.ts`, on SQLite and PostgreSQL.
 
 ## RT1 Live delivery
 

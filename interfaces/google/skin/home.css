@@ -216,17 +216,6 @@
 .ph-thumb-tabs i { max-width: 34cqw; padding: 2.4cqw 2cqw; font: var(--ow-font-weight-medium) 3.6cqw/1 var(--ow-font-family-body); color: var(--ow-color-on-paper-tab); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
 /* Dialogs */
-.app-dialog.ph-picker { width: min(560px, calc(100vw - 32px)); }
-.ph-picker-path { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; margin: 0 -8px 8px; color: var(--ow-color-on-surface-variant); }
-.ph-picker-path button { height: var(--ow-control-height-32); padding: 0 8px; border: 0; border-radius: var(--ow-radius-16); background: transparent; font: inherit; font-weight: var(--ow-font-weight-medium); color: inherit; cursor: pointer; }
-.ph-picker-path button:hover { background: var(--ow-color-state-hover-variant); }
-.ph-picker-list { height: min(360px, 50vh); margin: 0 -8px; overflow-y: auto; }
-.ph-picker-list > p { padding: 48px 16px; text-align: center; }
-.ph-picker-list > :is(a, button) { display: flex; align-items: center; gap: 16px; width: 100%; height: var(--ow-control-height-44); padding: 0 12px; border: 0; border-radius: var(--ow-radius-22); background: transparent; font: inherit; color: var(--ow-color-on-surface); text-align: start; text-decoration: none; cursor: pointer; }
-.ph-picker-list > :is(a, button):hover { background: var(--ow-color-surface-tonal); }
-.ph-picker-list > :is(a, button) > span:not(.product-icon) { flex: 1; min-width: 0; font-weight: var(--ow-font-weight-medium); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.ph-picker-list small { font-size: var(--ow-font-size-12); color: var(--ow-color-on-surface-variant); white-space: nowrap; }
-.ph-picker-list svg { flex: 0 0 auto; color: var(--ow-color-on-surface-variant); }
 .ph-settings label + label { margin-top: 16px; }
 .app-dialog label.ph-check { display: flex; align-items: flex-start; gap: 12px; color: var(--ow-color-on-surface); }
 .app-dialog label.ph-check input { margin-block-start: 1px; }

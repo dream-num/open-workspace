@@ -53,7 +53,8 @@ function pageThread(pages: ReadonlyMap<string, Page>, kind: "slide" | "board") {
   };
 }
 
-function commentVisible(kind: string, snapshot: unknown): (id: string, ref: string) => boolean {
+/** Whether what a comment stands on, named by its sub unit and its `ref`, is there to see. */
+export function commentVisible(kind: string, snapshot: unknown): (id: string, ref: string) => boolean {
   if (kind === "sheet") { const sheets = visibleSheets(snapshot as IWorkbookData); return id => sheets.has(id); }
   if (kind === "slide") return pageThread(visibleSlides(snapshot as ISlideData), kind);
   if (kind === "board") return pageThread(visibleBoardPages(snapshot as IBoardData), kind);

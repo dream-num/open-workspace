@@ -169,11 +169,12 @@ async function seeded() {
   await files.putContent("default", "sheet", { kind: "snapshot", body: '{"id":"sheet"}' });
   // OD1: a part the sheet owns (migration 826), with a size past 32 bits.
   await files.putPart("default", { fileId: "sheet", name: "c".repeat(64), sha256: "c".repeat(64), size: 5_000_000_000, mediaType: "image/png", fileName: "chart.png", blob: "sheet.part-1", createdBy: "u-ada", createdAt: now + 3 });
-  // OD2: what the sheet's content declared of its parts (migration 831): a name in use, and a part marked as unused.
-  await files.putPart("default", { fileId: "sheet", name: "d".repeat(64), sha256: "d".repeat(64), size: 7, mediaType: "image/png", blob: "sheet.part-2", createdBy: "u-ada", createdAt: now + 4 });
-  await files.putPartDeclaration("default", { fileId: "sheet", revision: now + 2, keptFrom: now + 1, keepsVersions: true, declaredBy: "u-ada", declaredAt: now + 5 });
-  await files.usePartNames("default", "sheet", now + 2, ["c".repeat(64)]);
-  await files.markUnusedParts("default", "sheet", now + 6);
+  // OD2: a part of the sheet that Ada is freeing (migration 842), with the bytes it still has.
+  await files.putPart("default", { fileId: "sheet", name: "d".repeat(64), sha256: "d".repeat(64), size: 20, mediaType: "image/png", blob: "sheet.part-2", createdBy: "u-ada", createdAt: now + 3, offeredAt: now + 4 });
+  await files.freeParts("default", "sheet", ["d".repeat(64)], "u-ada", now + 5);
+  // OD3: an upload folder by app and place, and where the sheet was sent (migration 840), with a time past 32 bits.
+  await files.claimUploadFolder("default", "u-ada", "chat", "conversation-1", "folder");
+  await files.recordSent("default", "sheet", { app: "chat", place: "conversation-1", resource: "chat.conversation", name: "Studio", by: "u-ada", at: now + 7 });
   // BP55 Step 1: Drive file version, approval lock, approval request, step and immutable history (migration 600).
   await files.putFileVersion("default", {
     id: "ver-move-1", fileId: "sheet", versionNumber: 1, contentRevision: now + 2,
@@ -1664,7 +1665,7 @@ function expectedTables() {
     { table: "subscriptions", rows: 0 }, { table: "subscription_deliveries", rows: 0 }, { table: "team_drives", rows: 1 }, { table: "team_drive_members", rows: 2 },
     { table: "drive_first_day_files", rows: 1 }, { table: "drive_first_day_withdrawals", rows: 1 }, { table: "drive_minutes_documents", rows: 1 }, { table: "drive_ai_organize_plans", rows: 0 }, { table: "drive_publish_submissions", rows: 1 },
     { table: "site_projects", rows: 1 }, { table: "site_versions", rows: 1 }, { table: "site_blobs", rows: 1 }, { table: "site_releases", rows: 1 },
-    { table: "site_proposals", rows: 0 }, { table: "site_page_views", rows: 0 }, { table: "retained_file_blobs", rows: 1 }, { table: "file_uploads", rows: 0 }, { table: "file_drafts", rows: 0 }, { table: "file_parts", rows: 2 }, { table: "file_part_declarations", rows: 1 }, { table: "file_part_uses", rows: 1 }, { table: "embed_sessions", rows: 0 },
+    { table: "site_proposals", rows: 0 }, { table: "site_page_views", rows: 0 }, { table: "retained_file_blobs", rows: 1 }, { table: "file_uploads", rows: 0 }, { table: "file_drafts", rows: 0 }, { table: "file_parts", rows: 1 }, { table: "file_part_declarations", rows: 0 }, { table: "file_part_uses", rows: 0 }, { table: "file_parts_freed", rows: 1 }, { table: "file_upload_folders", rows: 1 }, { table: "file_sent_places", rows: 1 }, { table: "embed_sessions", rows: 0 },
     { table: "copilot_sessions", rows: 1 }, { table: "copilot_runs", rows: 1 }, { table: "agent_accounts", rows: 0 }, { table: "copilot_agents", rows: 0 }, { table: "copilot_agent_notes", rows: 0 }, { table: "copilot_place_memories", rows: 1 },
     { table: "copilot_agent_work", rows: 0 }, { table: "copilot_agent_inbox", rows: 0 }, { table: "copilot_activity", rows: 0 }, { table: "copilot_failures", rows: 0 }, { table: "copilot_thread_notices", rows: 0 },
     { table: "copilot_skills", rows: 0 }, { table: "copilot_skill_states", rows: 0 },
@@ -1938,19 +1939,14 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   const [before, moved] = [sqliteFiles(source), postgresFiles(target)];
   assert.equal(await moved.minutesDocument("default", "u-ada", "meeting-notes", 4), "deleted-minutes-doc");
   // A file's parts move with it (OD1): the same rows, and their bytes still named for the cleanup.
-  assert.equal((await moved.parts("default", "sheet")).length, 2);
+  assert.equal((await moved.parts("default", "sheet")).length, 1);
   assert.deepEqual(await moved.parts("default", "sheet"), await before.parts("default", "sheet"));
-  assert.deepEqual(await moved.partTotals("default", "sheet"), { count: 2, bytes: 5_000_000_007 });
+  assert.deepEqual(await moved.partTotals("default", "sheet"), { count: 1, bytes: 5_000_000_000 });
   assert.deepEqual(await moved.referencedBlobs(["sheet.part-1"]), ["sheet.part-1"]);
-  // What the file's content declared of its parts moves too (OD2): the declaration, the names in use and the mark.
-  assert.equal((await moved.partDeclaration("default", "sheet"))?.keepsVersions, true);
-  assert.deepEqual(await moved.partDeclaration("default", "sheet"), await before.partDeclaration("default", "sheet"));
-  assert.deepEqual(await moved.partUses("default", "sheet"), await before.partUses("default", "sheet"));
-  assert.equal((await moved.partUses("default", "sheet")).length, 1);
-  assert.deepEqual((await moved.parts("default", "sheet")).map((part) => part.unusedSince !== undefined), [false, true]);
-  assert.deepEqual(await moved.workspacesWithUnusedParts(), ["default"]);
-  // The sheet is locked by its approval, so the pass passes it by, on both sides of the move.
-  assert.deepEqual(await moved.filesWithUnusedParts("default", Number.MAX_SAFE_INTEGER, 10), await before.filesWithUnusedParts("default", Number.MAX_SAFE_INTEGER, 10));
+  // Upload folders and where a file was sent move too (OD3).
+  assert.equal(await moved.uploadFolder("default", "u-ada", "chat", "conversation-1"), "folder");
+  assert.equal((await moved.sentPlaces("default", "sheet")).length, 1);
+  assert.deepEqual(await moved.sentPlaces("default", "sheet"), await before.sentPlaces("default", "sheet"));
   const movedSso = postgresSso(target);
   assert.deepEqual(await movedSso.list("default"), await sqliteSso(source).list("default"));
   assert.equal(await movedSso.claimAssertion("idp-move", "_moved-assertion", now + 60_000, now), false);

@@ -6,6 +6,7 @@ import {
 import { vacationCapabilities, type VacationUpdate } from "@open-workspace/mail-contracts/vacation";
 import { anchorResolutionResultSchema } from "@open-workspace/core/anchors";
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
+import { SENDING_ROLES } from "@open-workspace/core/file-sending";
 import { passageAnchorQuoteSchema, type PassageAnchorQuote } from "@open-workspace/core/knowledge";
 import { resourceRefSchema, type ResourceRef } from "@open-workspace/core/resource";
 import { mailImportChangeInput, mailImportCreateInput, mailImportIdInput, mailImportViewSchema, personalImportChangeInput, personalImportCreateInput, personalImportListInput, type PersonalMailImport } from "@open-workspace/core/mail-import";
@@ -674,8 +675,10 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
         } },
         output: { type: "object", required: ["mailbox", "file", "name", "share", "recipients"], properties: {
           mailbox: { type: "string" }, file: { type: "string" }, name: { type: "string" }, share: { type: "boolean", description: "Whether the caller may share the file." },
+          grantable: { type: "array", items: { type: "string", enum: [...SENDING_ROLES] }, description: "The roles the caller may give on it: none above their own." },
           recipients: { type: "array", items: { type: "object", required: ["address", "access"], properties: {
             address: { type: "string" }, access: { type: "string", enum: ["open", "no_access", "unknown", "outside"] }, user: { type: "string", description: "The person of the organization the address is theirs." },
+            shareable: { type: "boolean", description: "For no_access: whether the caller can give the person access. False where they may not share the file, or its shared drive or label keeps the person out." },
           } } },
         } },
       },
@@ -683,6 +686,18 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
       resources: (input: Input, context: ExecutionContext) => agentCall(context) && typeof input.mailbox === "string" && typeof input.file === "string"
         ? { targets: [{ workspace: context.workspace, type: "mail.mailbox", id: input.mailbox }, { workspace: context.workspace, type: "drive.file", id: input.file }], uses: [] } : [],
       run: (input: Input, context: ExecutionContext) => mail.cardCheck(context, input as never),
+    },
+    {
+      definition: {
+        ...base, kind: "command", effect: "write", idempotent: true, openWorld: false, requires: { scopes: ["write"] }, id: "mail.upload.prepare",
+        acts: [{ act: "create", resource: "drive.folder" }],
+        description: "Gives the folder of the caller's Drive where a file uploaded while writing from a mailbox is kept, Mail/<mailbox>, making the folders when needed (decision 0093). Upload into it through Drive, then put the file in the message as a card. The caller must be able to send from the mailbox.",
+        input: { type: "object", additionalProperties: false, required: ["mailbox"], properties: { mailbox: mailboxField } },
+        output: { type: "object", required: ["mailbox", "folder"], properties: { mailbox: { type: "string", description: "The mailbox's address." }, folder: { type: "string", description: "The id of the folder in the caller's Drive." } } },
+      },
+      resources: (input: Input, context: ExecutionContext) => agentCall(context) && typeof input.mailbox === "string"
+        ? { targets: [{ workspace: context.workspace, type: "mail.mailbox", id: input.mailbox }], uses: [] } : [],
+      run: (input: Input, context: ExecutionContext) => mail.uploadFolder(context, input as never),
     },
     {
       definition: {

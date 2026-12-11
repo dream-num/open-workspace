@@ -11,10 +11,14 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { fileEntrySchema } from "@open-workspace/core/files";
 import { administers } from "@open-workspace/core/organization";
 import type { Capability } from "@open-workspace/server-core/capabilities";
+import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
+import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
 import type { Events } from "@open-workspace/server-core/events";
+import type { BlobStorage } from "@open-workspace/server-core/storage";
 import type { Collaboration } from "./collaboration.ts";
-import type { OfficeRepository, OrgTemplateRecord } from "./locale/repository.ts";
+import { inlineBytes, partsToInline } from "./pictures.ts";
+import type { OfficeRepository, OrgTemplateEntry, OrgTemplateRecord } from "./locale/repository.ts";
 import { initialContent } from "./tools/initial-content.ts";
 import { newSlides } from "./tools/slide.tools.ts";
 import type { NewSlide } from "./tools/slides.ts";
@@ -25,6 +29,19 @@ import type { NewSlide } from "./tools/slides.ts";
  * from an existing readable non-protected Drive file or initial content. Members list and instantiate
  * published templates (`office.template.org.use`), respecting document creation controls and folder access.
  */
+
+/**
+ * How much of one template may be pictures, in megabytes. A template carries its pictures inside its content, which is
+ * read whole when a document is made from it, so it is held to what one part of a file is by default (Drive's
+ * `files.maxPartMegabytes`, 50: the largest image Google Sheets takes).
+ */
+export const TEMPLATE_PICTURES_SETTING = "office.template.maxPictureMegabytes";
+const DEFAULT_TEMPLATE_PICTURE_MEGABYTES = 50;
+export const templateSettings: ServerConfigDefinition[] = [{
+  key: TEMPLATE_PICTURES_SETTING, version: 1, type: "integer", default: DEFAULT_TEMPLATE_PICTURE_MEGABYTES, minimum: 1, maximum: 200,
+  scopes: ["organization"], effect: "live", label: "Most pictures in one template (MB)",
+  description: "How many megabytes of pictures one organization template may hold. A template carries its pictures inside its content, and a document keeps each of its pictures twice, so a picture counts each time the content holds it. A larger one is refused when it is published. 50 by default, the size of the largest part of a file.",
+}];
 
 const MAX_TITLE = 120;
 const MAX_DESCRIPTION = 400;
@@ -57,7 +74,7 @@ const templateSummarySchema: JsonSchema = {
   },
 };
 
-function summaryOf(record: OrgTemplateRecord): OrgTemplateSummary {
+function summaryOf(record: OrgTemplateEntry & { snapshot?: unknown }): OrgTemplateSummary {
   const { workspace: _w, snapshot: _s, ...summary } = record;
   return summary;
 }
@@ -108,8 +125,24 @@ export function orgTemplateCapabilities(options: {
   collaboration?: Collaboration;
   license: string;
   events?: Events;
+  /** Drive's area of the store of bytes, where a part's bytes are (`blobs`). */
+  blobs?: Pick<BlobStorage, "read">;
+  configuration?: Pick<ConfigurationService, "value" | "definition">;
 }): Capability[] {
-  const { repository, documents, collaboration, license, events } = options;
+  const { repository, documents, collaboration, license, events, blobs, configuration } = options;
+
+  /** Refuses a content whose pictures are more than one template may hold, before any of their bytes are read. */
+  async function assertPictures(workspace: string, snapshot: unknown, sizeOf: (name: string) => Promise<number | undefined>) {
+    const megabytes = configuration?.definition(TEMPLATE_PICTURES_SETTING)
+      ? await configuration.value<number>(TEMPLATE_PICTURES_SETTING, placesOf(workspace)) : undefined;
+    const limit = (megabytes ?? DEFAULT_TEMPLATE_PICTURE_MEGABYTES) * 1024 * 1024;
+    const bytes = await inlineBytes(snapshot, sizeOf);
+    if (bytes <= limit) return;
+    const shown = (size: number) => (size / 1024 / 1024).toFixed(1).replace(/\.0$/, "");
+    throw new WorkspaceError("invalid_input",
+      `The pictures take ${shown(bytes)} MB in a template, and one template may hold ${shown(limit)} MB of them. Use smaller or fewer pictures, or ask an administrator to raise the limit.`,
+      { detail: { reason: "template_pictures_too_large", limit, bytes } });
+  }
 
   const listDef: CapabilityDefinition = {
     ...base,
@@ -260,6 +293,8 @@ export function orgTemplateCapabilities(options: {
             throw new WorkspaceError("forbidden", "Protected files cannot be published as organization templates.");
           }
           if (!await documents.allowed(caller, source.id, "duplicate")) {
+            // Protected parts the caller does not pass are told by name, with how to ask for them (PP1).
+            await documents.protect?.(caller, source.id, "export");
             throw new WorkspaceError("forbidden", "You do not have permission to copy this file as a template.");
           }
           if (!isOrgTemplateKind(source.kind)) {
@@ -269,6 +304,18 @@ export function orgTemplateCapabilities(options: {
           sourceFileId = source.id;
           const loaded = await (collaboration ?? documents).read(caller, source.id);
           snapshot = loaded.snapshot ?? defaultBlankSnapshot(kind, id, title);
+          // The source's pictures are its parts: the template carries them inline, read as the publisher takes a copy
+          // out, so that each document made from it owns its own, made parts when its unit is made (OD2).
+          if (blobs && documents.part) {
+            await assertPictures(context.workspace, snapshot, async (name) => (await documents.part!(caller, source.id, name, "export"))?.size);
+            await partsToInline(snapshot, async (name) => {
+              const part = await documents.part!(caller, source.id, name, "export");
+              if (!part) return undefined;
+              const chunks: Buffer[] = [];
+              for await (const chunk of await blobs.read(part.key)) chunks.push(Buffer.from(chunk as Uint8Array));
+              return { bytes: Buffer.concat(chunks), mediaType: part.mediaType };
+            });
+          }
           preview = source.preview || title;
         } else {
           if (!input.kind || !isOrgTemplateKind(input.kind)) {
@@ -287,6 +334,8 @@ export function orgTemplateCapabilities(options: {
           }
         }
 
+        // Pictures that are in the content already, as in a file no editor opened yet.
+        await assertPictures(context.workspace, snapshot, async () => undefined);
         const now = Date.now();
         const record: OrgTemplateRecord = {
           workspace: context.workspace, id, kind, title, description, category,

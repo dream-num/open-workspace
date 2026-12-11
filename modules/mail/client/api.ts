@@ -77,6 +77,8 @@ export const mailApi = {
     (await callCapability<{ images: RemoteImage[] }>("mail.remote.get", { mailbox, message, ...(attachment ? { attachment } : {}) })).images,
   delivery: (mailbox: string, message: string) => callCapability<DeliveryAnswer>("mail.delivery.get", { mailbox, message }),
   cardCheck: (mailbox: string, file: string, recipients: string[]) => callCapability<MailCardCheck>("mail.card.check", { mailbox, file, recipients }),
+  /** OD3: the sender's Mail/<mailbox> folder, where the picker's Upload puts files before they go in as cards. */
+  uploadFolder: (mailbox: string) => callCapability<{ mailbox: string; folder: string }>("mail.upload.prepare", { mailbox }),
   // E2: drafts kept at the provider, folders and labels with their counts, archive and the Trash, new mail.
   proofreadDraft: (mailbox: string, body: string) => callCapability<{ text: string; notices: string[]; changes: MailCorrection[] }>("mail.draft.proofread", { mailbox, body }),
   suggestDraft: (mailbox: string, prompt: string) => callCapability<{ text: string; notices: string[] }>("mail.draft.suggest", { mailbox, prompt }),

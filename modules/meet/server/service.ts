@@ -1,3 +1,5 @@
+import type { Documents } from "@open-workspace/server-core/documents";
+import type { ResourceLinks } from "@open-workspace/server-core/resource-links";
 import type { MeetingConversationLink, MeetingPostMinutesSettings } from "@open-workspace/core/call-after-meeting";
 import type { AttendanceChange, AttendanceReport, AttendanceSelection } from "@open-workspace/core/call-attendance";
 import {
@@ -95,7 +97,7 @@ export interface MeetingView {
   call?: { id: string; state: string; startedAt?: number; listening?: ListeningState[] };
 }
 
-export interface MessageView { id: string; call: string; author: { id: string; name: string }; byAgent?: boolean; text: string; at: number }
+export interface MessageView { files?: string[]; id: string; call: string; author: { id: string; name: string }; byAgent?: boolean; text: string; at: number }
 
 /** What a meeting is made or changed with. */
 export type MeetingInput = Partial<Pick<MeetingRecord, "title" | "start" | "end" | "timeZone" | "recurrence" | "access" | "guests" | "allowAttendingAgents" | "autoCapture" | "invitees" | "cohosts" | "languages" | "files" | "conversation" | "postMinutes">> & { clearConversation?: boolean };
@@ -122,7 +124,9 @@ export interface MeetService {
   join(context: ExecutionContext, which: { meeting?: string; code?: string }, options: JoinCall): Promise<{ meeting: MeetingView; join: JoinAnswer }>;
   sessions(context: ExecutionContext, meeting: string, limit: number): Promise<CallView[]>;
   callPeople(context: ExecutionContext, invitees: string[]): Promise<CallView>;
-  post(context: ExecutionContext, call: string, text: string): Promise<MessageView>;
+  callFiles(context: ExecutionContext, call: string): Promise<string[]>;
+  uploadFolder(context: ExecutionContext, call: string): Promise<string>;
+  post(context: ExecutionContext, call: string, text: string, files?: string[]): Promise<MessageView>;
   messages(context: ExecutionContext, call: string): Promise<MessageView[]>;
   /**
    * Who organizes a meeting, whom it invites and the occurrence `at` belongs to, for what a recording of it does (R5,
@@ -160,6 +164,8 @@ function languagesOf(given: MeetingLanguages | undefined): MeetingLanguages | un
 const AHEAD = 400 * 86_400_000;
 
 export function createMeetService(options: {
+  documents?: () => Documents | undefined;
+  resourceLinks?: () => ResourceLinks | undefined;
   repository: MeetRepository;
   calls: Calls;
   attendance?: CallAttendance;
@@ -425,6 +431,19 @@ export function createMeetService(options: {
     return meeting;
   }
 
+  async function callForPost(context: ExecutionContext, id: string) {
+    const call = await calls.get(context, id);
+    const participant = call && await calls.participant(context, id);
+    if (!call || participant?.admission !== "admitted") throw new WorkspaceError("not_found", "There is no such call, or you are not in it.");
+    if (call.state === "ended" || call.state === "failed") throw new WorkspaceError("precondition_failed", "This call has ended.");
+    return { call, participant };
+  }
+
+  async function requireCallReader(context: ExecutionContext, id: string) {
+    const participant = await calls.participant(context, id);
+    if (!participant || (participant.admission !== "admitted" && participant.admission !== "left")) throw new WorkspaceError("not_found", "There is no such call, or you are not in it.");
+  }
+
   const service: MeetService = {
     async attendance(ctx, selection) {
       const meeting = await find(ctx, { meeting: selection.meeting });
@@ -671,29 +690,57 @@ export function createMeetService(options: {
       if (!people.length) throw new WorkspaceError("invalid_input", "Name at least one person to call.");
       return calls.start(context, { origin: { type: CALL_ORIGIN, id: randomUUID() }, mode: people.length === 1 ? "direct" : "group", invitees: people });
     },
-    async post(context, callId, text) {
+    async uploadFolder(context, id) {
+      const { call } = await callForPost(context, id);
+      const documents = options.documents?.();
+      if (!documents?.uploadFolder) throw new WorkspaceError("not_enabled", "Drive is required to upload files.");
+      const meeting = call.origin.type === MEETING_ORIGIN ? await repository.meeting(context.workspace, call.origin.id) : undefined;
+      const folder = await documents.uploadFolder({ workspace: context.workspace, user: context.actor.id, context }, {
+        app: "meet", appName: "Meet", place: meeting?.id ?? id, placeName: meeting?.title ?? id,
+      });
+      return folder.folder;
+    },
+    async callFiles(context, id) {
+      await requireCallReader(context, id);
+      return repository.callFiles(context.workspace, id);
+    },
+    async post(context, callId, text, given = []) {
       const body = text.trim();
-      if (!body) throw new WorkspaceError("invalid_input", "A message has some text.");
-      const call = await calls.get(context, callId);
-      const participant = call && await calls.participant(context, callId);
-      if (!call || !participant || participant.admission !== "admitted") throw new WorkspaceError("not_found", "There is no such call, or you are not in it.");
-      if (call.state === "ended" || call.state === "failed") throw new WorkspaceError("precondition_failed", "This call has ended.");
+      if (!body && !given.length) throw new WorkspaceError("invalid_input", "A message needs text or a file.");
+      const { call, participant } = await callForPost(context, callId);
+      const documents = options.documents?.();
+      const caller = { workspace: context.workspace, user: context.actor.id, context };
+      const files = new Set<string>();
+      for (const id of new Set(given)) {
+        if (!await documents?.find(caller, id)) throw new WorkspaceError("not_found", "The attachment is unavailable.");
+        files.add(id);
+      }
+      if (!context.delegation && context.actor.kind === "person") {
+        const links = options.resourceLinks?.()?.extract(body, { workspace: context.workspace, limit: 20 }) ?? [];
+        for (const { ref } of links) {
+          if ((ref.type === "drive.file" || ref.type === "office.link") && !files.has(ref.id) && await documents?.find(caller, ref.id)) files.add(ref.id);
+        }
+      }
       const message: MessageRecord = {
         id: randomUUID(), workspace: context.workspace, meeting: call.origin.type === MEETING_ORIGIN ? call.origin.id : "", call: callId, author: context.actor.id,
-        authorName: context.actor.name, ...(namesAgent(context) || participant.kind === "agent" ? { byAgent: true } : {}), text: body.slice(0, 4_000), at: now(),
+        authorName: context.actor.name, ...(files.size ? { files: [...files] } : {}), ...(namesAgent(context) || participant.kind === "agent" ? { byAgent: true } : {}), text: body.slice(0, 4_000), at: now(),
       };
+      const meeting = files.size && message.meeting ? await repository.meeting(context.workspace, message.meeting) : undefined;
+      const recordSending = files.size ? await documents?.prepareSent?.(caller, [...files], {
+        app: "meet", resource: "meet.session", place: callId, name: meeting?.title ?? callId,
+      }) : undefined;
       await repository.atomically(async (store) => {
         await store.putMessage(message);
+        await recordSending?.();
         await options.events?.publish(context, "meet.message.posted", { call: callId, message: message.id }, { subject: callId });
       });
       options.onMessagePosted?.(context, callId, message);
-      return { id: message.id, call: callId, author: { id: message.author, name: message.authorName }, ...(message.byAgent ? { byAgent: true } : {}), text: message.text, at: message.at };
+      return { id: message.id, call: callId, author: { id: message.author, name: message.authorName }, ...(message.byAgent ? { byAgent: true } : {}), text: message.text, ...(message.files ? { files: message.files } : {}), at: message.at };
     },
     async messages(context, callId) {
-      const participant = await calls.participant(context, callId);
-      if (!participant || (participant.admission !== "admitted" && participant.admission !== "left")) throw new WorkspaceError("not_found", "There is no such call, or you are not in it.");
+      await requireCallReader(context, callId);
       return (await repository.messages(context.workspace, callId, 500)).map((message) => ({
-        id: message.id, call: message.call, author: { id: message.author, name: message.authorName }, ...(message.byAgent ? { byAgent: true } : {}), text: message.text, at: message.at,
+        id: message.id, call: message.call, author: { id: message.author, name: message.authorName }, ...(message.byAgent ? { byAgent: true } : {}), text: message.text, ...(message.files ? { files: message.files } : {}), at: message.at,
       }));
     },
   };

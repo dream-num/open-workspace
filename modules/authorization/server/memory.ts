@@ -1,9 +1,10 @@
+import type { Part } from "@open-workspace/core/parts";
 import type { AccessRepository, GrantRow, ProtectionRow, SettingRow } from "./repository.ts";
 import { sameSubject, subjectKey } from "./repository.ts";
 
 /* Grants and settings in memory: the repository's second implementation, for tests. */
 export function memoryAccess(): AccessRepository {
-  let state = { grants: [] as (GrantRow & { workspace: string })[], settings: [] as (SettingRow & { workspace: string })[], protections: [] as (ProtectionRow & { workspace: string })[] };
+  let state = { grants: [] as (GrantRow & { workspace: string })[], settings: [] as (SettingRow & { workspace: string })[], protections: [] as (ProtectionRow & { workspace: string })[], parts: [] as (Part & { workspace: string })[] };
   const copy = <T>(value: T): T => structuredClone(value);
   const strip = <T extends { workspace: string }>({ workspace: _workspace, ...rest }: T) => rest;
   const store: AccessRepository = {
@@ -56,6 +57,26 @@ export function memoryAccess(): AccessRepository {
       const before = state.protections.length;
       state.protections = state.protections.filter((entry) => !(entry.workspace === workspace && entry.type === type && entry.id === resource));
       return state.protections.length < before;
+    },
+    async parts(workspace, type, ids) {
+      return state.parts.filter((part) => part.workspace === workspace && part.type === type && ids.includes(part.id))
+        .sort((left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id)).map((part) => copy(strip(part)));
+    },
+    async partsUnder(workspace, type, parents) {
+      return state.parts.filter((part) => part.workspace === workspace && part.type === type && parents.includes(part.parent))
+        .sort((left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id)).map((part) => copy(strip(part)));
+    },
+    async putPart(workspace, part, expectedVersion) {
+      const there = state.parts.find((entry) => entry.workspace === workspace && entry.type === part.type && entry.id === part.id);
+      if ((there?.version ?? 0) !== expectedVersion) return false;
+      const kept = { ...copy(part), workspace, version: expectedVersion + 1 };
+      if (part.removedAt === undefined) delete kept.removedAt;
+      if (part.detail === undefined) delete kept.detail;
+      state.parts = [...state.parts.filter((entry) => entry !== there), kept];
+      return true;
+    },
+    async forgetParts(workspace, type, ids) {
+      state.parts = state.parts.filter((part) => !(part.workspace === workspace && part.type === type && ids.includes(part.id)));
     },
     async atomically(change) {
       const before = structuredClone(state);

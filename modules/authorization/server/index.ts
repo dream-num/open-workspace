@@ -27,6 +27,7 @@ import { AWAY_DELEGATE_PORT, CALENDAR_OOO_PORT } from "@open-workspace/server-co
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { BROWSER_KEYS } from "@open-workspace/server-core/browsers";
 import { DECISION_RIGHTS_PORT } from "@open-workspace/server-core/decisions";
+import { PART_CHANGED, partChanges } from "@open-workspace/core/parts";
 import { protectionEvent } from "@open-workspace/core/protection";
 import { withinAudience } from "./audience.ts";
 import { AUDIENCE_REUSE_SECONDS, createAudiences } from "./audiences.ts";
@@ -223,6 +224,16 @@ export const authorization: ServerModule = {
         type: { type: "string" }, resource: { type: "string" }, subject: { type: "object" }, role: { type: "string" }, removed: { type: "boolean" }, setting: { type: "string" }, value: { type: "string" },
         owner: { type: "string", description: "The new owner whose ownership replaces their named grant." },
         byAdministrator: { type: "boolean", description: "Done from Admin by one of the organization's administrators." }, locked: { type: "boolean" },
+        parent: { type: "string", description: "For a grant on a part of a resource, such as a protected range (decision 0095): the resource it is inside." },
+      } },
+    }, {
+      type: PART_CHANGED, version: 1,
+      description: "A part of a resource was made, its name or line changed, or it was put into its resource's content or taken out of it, such as a protected range of a spreadsheet or a protected section of a document (decision 0095). Who is named on it changes with authorization.access.changed.",
+      data: { type: "object", required: ["type", "id", "parent", "change"], properties: {
+        type: { type: "string", description: "The kind of part, such as office.part." }, id: { type: "string" },
+        parent: { type: "string", description: "The resource it is inside, such as a Drive file's id." },
+        kind: { type: "string", description: "What it is in its module's words, such as sheet.range or doc.section." },
+        change: { enum: [...partChanges], description: "bound: the resource's content holds it, so it is in effect; unbound: its content does not hold it any more." }, version: { type: "integer" },
       } },
     }, ...decisionRightsEvents],
   },
@@ -255,12 +266,16 @@ export const authorization: ServerModule = {
       groupsOf: (workspace, userId) => memberships?.groupsOf(workspace, userId) ?? Promise.resolve([]),
       departmentsOf: (workspace, user) => memberships?.departmentChain?.(workspace, { user }) ?? Promise.resolve([]),
       isMember: async (workspace, userId) => !memberships || (await memberships.of(userId)).some((entry) => entry.id === workspace),
+      roleOf: async (workspace, userId) => memberships ? (await memberships.of(userId)).find((entry) => entry.id === workspace)?.role : "member",
       // A disabled account may still be given a role: it is refused at the door, and the role waits for it.
       isServiceAccount: async (workspace, id) => (await serviceAccounts?.of(id))?.workspace === workspace,
       checkTrustedDomain: async (workspace, userId) => { await services.find(TRUSTED_DOMAINS)?.checkUser(workspace, userId, "share"); },
       policy,
       ...(agentAccounts ? { agentAccount: (workspace: string, id: string) => agentAccounts.of(workspace, id) } : {}),
       changed: async (context, resource, change) => { await events?.publish(context, "authorization.access.changed", { type: resource.type, resource: resource.id, ...change }, { subject: resource.id }); },
+      partChanged: async (context, part, change) => {
+        await events?.publish(context, PART_CHANGED, { type: part.type, id: part.id, parent: part.parent, kind: part.kind, change, version: part.version }, { subject: part.parent });
+      },
     });
     // Protection as a policy extension (EN2, decision 0044): approved browsers, kept by the identity module.
     const protection = protectionOf({ repository, service: base, browsers: services.find(BROWSER_KEYS), audit: services.find(AUDIT_LOG), events });
@@ -344,6 +359,7 @@ export const authorization: ServerModule = {
       orgRoles: () => services.find(ORGANIZATION_ROLES),
       adminPrivileges: () => services.find(ADMIN_PRIVILEGES),
       manifests: context.modules ?? [],
+      partKinds: () => base.partTypes(),
       now: context.now,
     });
     const decisionRights = createDecisionRightsService({

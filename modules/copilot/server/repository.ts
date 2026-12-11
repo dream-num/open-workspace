@@ -146,7 +146,11 @@ export interface StoredWork {
   conversationClearedAt?: number;
   /** A bounded claim before forwarding a recorded message to a paid speech model. */
   voiceClaim?: { token: string; expires: number };
-  /** Drive folder id of the person's "Copilot temporary files" upload folder (30-day automatic trash sweep). */
+  /**
+   * The folder "Copilot temporary files" of the person's Drive, where uploads went until 2026-12-11. Kept as it was
+   * recorded and no longer read or written: uploads go to `Copilot/<conversation>` (attachments.ts), and the folder
+   * and its files are the person's, left where they are.
+   */
   tempUploadFolder?: string;
   workspace: string;
   person: string;
@@ -267,8 +271,6 @@ export interface CopilotRepository {
   work(workspace: string, person: string): Promise<StoredWork | undefined>;
   /** Keeps it, as its version `expectedVersion` was read: 0 makes it. Answers false when it changed in between. */
   putWork(work: StoredWork, expectedVersion: number): Promise<boolean>;
-  /** All recorded Copilot temporary upload folders across workspaces, for the 30-day cleanup sweep. */
-  tempUploadFolders(): Promise<{ workspace: string; person: string; folder: string }[]>;
   /**
    * The agents, in every organization, that have no wake planned at or after `before`: never planned, or a planned
    * wake that nobody ran. Each by its organization and person, the first made first.

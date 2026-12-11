@@ -50,7 +50,7 @@ const uses = new Map([
   declared({ id: "office.illustration", kind: "image", label: "Illustrations", description: "Draws a picture for a slide." }),
 ]);
 
-async function setUp(waitMs = { interactive: 4_000, batch: 4_000 }, now?: () => number, options: Partial<Pick<CallsOptions, "repository" | "speechFor" | "synthesisFor" | "reading" | "streamWaitMs" | "uses" | "policy" | "budgetLimits" | "providerFor" | "liveMaxSeconds">> = {}) {
+async function setUp(waitMs = { interactive: 4_000, batch: 4_000 }, now?: () => number, options: Partial<Pick<CallsOptions, "repository" | "speechFor" | "synthesisFor" | "reading" | "streamWaitMs" | "uses" | "policy" | "budgetLimits" | "providerFor" | "liveMaxSeconds" | "onMediaGenerated">> = {}) {
   const repository = options.repository ?? memoryModels();
   const secrets = sealedSecrets(memoryConfig(), randomBytes(32));
   const tasks = createTasks({ repository: memoryTasks() });
@@ -599,6 +599,27 @@ test("a live utterance goes to the speech model as the Ogg Opus it is, at once a
   const [usage] = await repository.usage("default", { limit: 1 });
   assert.deepEqual([usage.use, usage.outcome, usage.audioSeconds], [use, "done", 1.5]);
   assert.doesNotMatch(JSON.stringify(usage), /short meeting/, "usage keeps no word of what was said");
+});
+
+test("a picture is changed through a use of the kind image: it and its mask go to the model, the answer is marked unless the caller marks what it keeps, and usage keeps no word (P1.4)", async () => {
+  const marked: string[] = [];
+  const { service, repository } = await setUp(patient, undefined, { onMediaGenerated: async ({ useId, bytes, mediaType }) => { marked.push(useId); return { bytes: Buffer.concat([bytes, Buffer.from("marked")]), mediaType }; } });
+  for (const model of ["dall-e-2", "gpt-image-1"]) await repository.putModel({ connection: "c1", model, name: model, capabilities: ["image"], corrected: false, enabled: true });
+  await repository.putUse({ workspace: "default", use: "office.illustration", enabled: true, model: { connection: "c1", model: "gpt-image-1" }, fallbacks: [], version: 1, changedBy: "ada", changedAt: 1 });
+  const source = Buffer.from("the picture"), mask = new Uint8Array(Buffer.from("the mask"));
+  const change = { use: "office.illustration", prompt: "Make the sky darker.", shape: "landscape" as const, sourceImage: { bytes: new Uint8Array(source), mediaType: "image/png" } };
+  const plain = await service.draw({ ...change, mask, markedByCaller: true }, context);
+  assert.equal(Buffer.from(plain.bytes.subarray(1, 4)).toString("latin1"), "PNG");
+  assert.deepEqual(marked, []);
+  assert.match(Buffer.from((await service.draw(change, context)).bytes).toString("latin1"), /marked$/);
+  assert.deepEqual(marked, ["office.illustration"]);
+  const sent = (await control("requests") as { path: string; prompt?: string; size?: string; image?: string; mask?: string }[]).filter((entry) => entry.path === "/v1/images/edits");
+  const read = (text?: string) => text && Buffer.from(text, "base64").toString();
+  assert.deepEqual(sent.map((entry) => [entry.prompt, entry.size, read(entry.image), read(entry.mask)]), [
+    ["Make the sky darker.", "1536x1024", "the picture", "the mask"], ["Make the sky darker.", "1536x1024", "the picture", undefined],
+  ]);
+  assert.doesNotMatch(JSON.stringify(await repository.usage("default", { limit: 5 })), /darker|the picture/);
+  await assert.rejects(service.draw({ use: "office.illustration", prompt: "Make the sky darker.", mask }, context), /needs that picture/);
 });
 
 test("a picture is drawn through a use of the kind image: the description and the shape go to the model, a failing model gives way to the next, and usage keeps each attempt and no word (GEN-AT-01)", async () => {

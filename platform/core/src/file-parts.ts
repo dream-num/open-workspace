@@ -1,15 +1,10 @@
 /*
  * The parts of a file (OD1, decision 0093): named bytes a file owns beside its content, such as a picture placed in
  * a document or the source of an image file. A part is written once and never rewritten, is read and written under
- * its file's own access, is copied with the file and goes with it. The page reaches parts through the client core,
+ * its file's own access, is copied with the file and goes with it, or when a person frees the file's space (OD2): then
+ * the parts neither the file's content nor an open draft of it uses go. The page reaches parts through the client core,
  * server modules through the documents port, programs through the capabilities named here; all of them meet in
  * these types, which is why they are the platform's and not one module's.
- *
- * A part the content no longer uses is removed (OD2, the owner's decision of 2026-12-10 on issue #1287). Drive never
- * reads content: whoever saves it says which parts that version of it uses, the page in the body of its save
- * (`FILE_PARTS_USED_FIELD`), a server module through the documents port. A part neither the current content nor a
- * kept version names is unused; it is marked (`unusedSince`), removed after a period of grace, and removed at once
- * by `drive.file.part.clean`. A file whose content never said which parts it uses loses none.
  *
  * A part is not a chunk of a resumable upload, which Drive's upload protocol also calls a part: the names here say
  * `FilePart` throughout.
@@ -26,6 +21,36 @@ import { FILE_RESOURCE_TYPE } from "./files.ts";
 export const FILE_PART_NAME = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$/;
 /** The same rule as text, for a route's parameters and a capability's input. */
 export const FILE_PART_NAME_PATTERN = FILE_PART_NAME.source;
+
+/** The length of the pieces a text is looked through by; a name shorter than two of them is searched for by itself. */
+const NAME_PIECE = 8;
+
+/**
+ * Which of these names of parts stand anywhere in a text, such as a content as JSON: inside other JSON text, an address
+ * or a longer word too. It finds a name wherever the content's module keeps it, in a place this code does not know as
+ * well, and errs only towards finding: a name holds nothing JSON escapes, so one that is there is found. One pass over
+ * the text, however many names: every `NAME_PIECE`th piece of it is looked up among all the pieces of the names.
+ */
+export function partNamesInText(text: string, names: Iterable<string>): string[] {
+  const pieces = new Map<string, { name: string; at: number }[]>();
+  const open = new Set<string>();
+  const found: string[] = [];
+  for (const name of new Set(names)) {
+    if (!name) continue;
+    if (name.length < 2 * NAME_PIECE) { if (text.includes(name)) found.push(name); continue; }
+    open.add(name);
+    for (let at = 0; at + NAME_PIECE <= name.length; at += 1) {
+      const piece = name.slice(at, at + NAME_PIECE), known = pieces.get(piece);
+      if (known) known.push({ name, at }); else pieces.set(piece, [{ name, at }]);
+    }
+  }
+  for (let from = 0; open.size && from + NAME_PIECE <= text.length; from += NAME_PIECE) {
+    for (const { name, at } of pieces.get(text.slice(from, from + NAME_PIECE)) ?? []) {
+      if (from >= at && open.has(name) && text.startsWith(name, from - at)) { open.delete(name); found.push(name); }
+    }
+  }
+  return found;
+}
 
 /** The SHA-256 of a part's bytes, as it is written everywhere: 64 lower-case hexadecimal digits. */
 export const FILE_PART_SHA256 = /^[0-9a-f]{64}$/;
@@ -44,12 +69,6 @@ export interface FilePart {
   fileName?: string;
   /** When its bytes were first written, in milliseconds since 1970. A copied file's part keeps the time of the part it was copied from. */
   createdAt: number;
-  /**
-   * Since when no kept version of the file's content names it, in milliseconds since 1970 (OD2). Present only on a
-   * part that is unused, in a file whose content declares its parts: it is removed once the organization's period of
-   * grace has passed since then, and loses the mark when a save names it again.
-   */
-  unusedSince?: number;
 }
 
 export const filePartSchema = {
@@ -64,7 +83,6 @@ export const filePartSchema = {
     mediaType: { type: "string", description: "What the bytes are, as a media type.", examples: ["image/png"] },
     fileName: { type: "string", description: "The name of the file the bytes came from, when one was given." },
     createdAt: { type: "number", description: "When its bytes were first written, in milliseconds since 1970." },
-    unusedSince: { type: "number", description: "Present on a part no kept version of the file's content names: since when, in milliseconds since 1970. Such a part is removed after the organization's period of grace, and at once by drive.file.part.clean; a save that names it again takes the mark away." },
   },
 } as const;
 
@@ -80,15 +98,13 @@ export interface FilePartContent extends FilePart {
 export const FILE_PART_INLINE_BYTES = 1024 * 1024;
 
 /**
- * The capabilities of parts, served over HTTP, MCP, the command line and flows. `clean` removes at once the parts of
- * a file that no kept version of its content names (OD2); no capability removes a part that is in use, which goes
- * with its file.
+ * The capabilities of parts, served over HTTP, MCP, the command line and flows. None removes a part by its name: a part
+ * goes with its file, or with the others nothing uses when a person frees the file's space (`fileSpaceOperations`).
  */
 export const filePartOperations = {
   list: "drive.file.part.list",
   get: "drive.file.part.get",
   put: "drive.file.part.put",
-  clean: "drive.file.part.clean",
 } as const;
 
 /**
@@ -112,58 +128,61 @@ export const filePartAddedEvent = {
 } as const satisfies EventDefinition;
 
 /**
- * Parts were removed from a file that stays (OD2): no kept version of its content named them. `reason` says whether
- * the period of grace ran out (`expired`) or someone removed them at once with `drive.file.part.clean` (`cleaned`).
- * One event names every part a removal took, never their bytes. A deleted file's parts go with `files.file.deleted`.
+ * What a file's parts take of the storage and what of it can be freed (OD2, the owner's decision of 2026-12-11 on issue
+ * #1287), served over HTTP, MCP, the command line and flows to the file's owner and managers. `get` reads it; `free`
+ * removes the parts that neither the file's current content nor any open draft of it uses, for good: older versions
+ * then show those pictures as removed. The module that owns the content answers at that moment which parts are in use.
  */
-export const filePartsRemovedEvent = {
-  type: "files.file.part.removed", version: 1, resource: FILE_RESOURCE_TYPE,
-  description: "Parts were removed from a file because no kept version of its content names them any more: after the organization's period of grace (reason expired) or at once by drive.file.part.clean (reason cleaned). It names the parts and how many bytes left the file's storage, not the bytes.",
+export const fileSpaceOperations = { get: "drive.file.space.get", free: "drive.file.space.free" } as const;
+
+/** A number of parts and the bytes they hold together. */
+export interface FilePartsTotal { count: number; bytes: number }
+
+/** What a file's parts take, and what of it only older versions use. */
+export interface FileSpace {
+  /** The file. */
+  id: string;
+  /** The bytes the file takes of the storage: its content and its parts. */
+  bytes: number;
+  /** Every part of the file. */
+  parts: FilePartsTotal;
+  /** The parts neither the current content nor an open draft uses, which `drive.file.space.free` removes. */
+  unused: FilePartsTotal;
+  /**
+   * Parts nothing uses yet whose bytes arrived only lately, as a picture does on its way into a document: they are
+   * left alone until the organization's setting `files.newPartHours` has passed.
+   */
+  waiting: FilePartsTotal;
+  /** Whether the content's module could say which parts are in use. When it could not, nothing of the file is freed. */
+  judged: boolean;
+}
+
+/** What freeing a file's space did. */
+export interface FileSpaceFreed {
+  /** The file. */
+  id: string;
+  /** The parts removed, the oldest first. */
+  removed: FilePart[];
+  /** How many bytes they held together, which left the storage. */
+  bytes: number;
+  /** Whether the content's module could say which parts are in use. When it could not, nothing was removed. */
+  judged: boolean;
+}
+
+/** A file's space was freed: the parts only older versions of its content used are gone. A deleted file's parts go with `files.file.deleted`. */
+export const fileSpaceFreedEvent = {
+  type: "files.file.space.freed", version: 1, resource: FILE_RESOURCE_TYPE,
+  description: "Someone freed a file's space: the parts, such as pictures, that neither its current content nor an open draft used were removed for good. Its content is unchanged; older versions show those pictures as removed. It names the parts and how many bytes left the storage, not the bytes.",
   data: {
-    type: "object", required: ["id", "kind", "reason", "names", "bytes"],
+    type: "object", required: ["id", "kind", "names", "bytes"],
     properties: {
       id: { type: "string", description: "The file." },
       kind: { type: "string", description: "The file's kind." },
-      reason: { type: "string", enum: ["expired", "cleaned"], description: "expired: the period of grace passed. cleaned: removed at once by drive.file.part.clean." },
       names: { type: "array", items: { type: "string" }, description: "The names of the parts removed." },
-      bytes: { type: "integer", description: "How many bytes the removed parts held together, which left the file's storage." },
+      bytes: { type: "integer", description: "How many bytes the removed parts held together, which left the storage." },
     },
   },
 } as const satisfies EventDefinition;
-
-/** Why parts were removed, as `filePartsRemovedEvent` says it. */
-export type FilePartsRemovedReason = "expired" | "cleaned";
-
-/** What `drive.file.part.clean` answers: the parts it removed and the bytes that left the file's storage. */
-export interface FilePartsCleaned {
-  /** The file. */
-  id: string;
-  /** The parts removed, the oldest first. Empty when every part is in use, or the file's content never declared its parts. */
-  removed: FilePart[];
-  /** How many bytes they held together. */
-  bytes: number;
-}
-
-/**
- * Where the page's save of a file's content says which parts that content uses (OD2): a list of part names beside
- * `content` and `preview` in the body of `PUT` on the content's address. Left out, the save says nothing of parts
- * and what Drive knows of the file's parts stays as it is; an empty list says the content uses none.
- */
-export const FILE_PARTS_USED_FIELD = "parts";
-
-/**
- * The names a save declares, as they are kept: each once, in the order given. Answers `undefined` when one of them
- * is no name a part could have, so that a save with such a list is refused whole instead of being kept without it.
- */
-export function filePartNames(given: unknown): string[] | undefined {
-  if (!Array.isArray(given)) return undefined;
-  const names = new Set<string>();
-  for (const name of given) {
-    if (typeof name !== "string" || !FILE_PART_NAME.test(name)) return undefined;
-    names.add(name);
-  }
-  return [...names];
-}
 
 /**
  * What the page sends with a part's bytes, in the address's query: the bytes themselves are the body, as

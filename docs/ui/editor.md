@@ -77,14 +77,42 @@ Still different from Google:
 - The triangles of bullets and numbering list the SDK's six presets in words; Google shows pictures. The checklist has one preset and no triangle.
 - The editing mode button is narrower than Google's 161px, and Suggesting and Viewing cannot be used.
 
+## Mentions in the text
+
+MN2 ([decision 0094](../decisions/0094-mentions-held-then-told-and-in-the-editors.md), points 1 and 4). Typing @ at the start of a word in a document's body, header or footer, in a cell or the formula bar, or in the text of a shape in Docs, Sheets and Slides, a text box, a placeholder and a table's cell on a slide included, opens the workspace's one people list ([README.md](README.md#people), "Picker and @ menu"): people only, filled from the directory, under the @ in the SDK's popup, which follows the canvas as it scrolls. ↑ and ↓ move, Enter or Tab picks, Escape closes it until another @ is typed; a click picks without leaving the text. In a cell that starts with `=` or `'` it does not open. In a shape the panel stands under the @ in the shape's own text editor, the SDK's, laid over the shape while it is edited. The panel is the people list's own: up to 400 px wide here, since it stands in the text rather than under a field, and up to 392 px high.
+
+The pick is "@" and the name, a field with the person's id, and a plain space after it. The SDK draws a field as text only, so a mention is text in the colors of Google's person chip, `#0b57d0` on `#e9eef6`; Google Docs inserts a people chip for an @, which shows related information on hover and grants no access by itself ([Google's help on smart chips](https://support.google.com/docs/answer/10710316)); the SDK cannot draw a chip, so none is faked here, and the card on hover is MN4's. These values are chosen from Google's palette, not measured: the on-screen comparison with Google Docs in the Business Plus organization was not made in this step.
+
+After a pick the author sees the platform's notice "… will be notified in N seconds · Undo" ([README.md](README.md#people), "Notice after a mention (MN1)"); its Undo also takes the mention out of the text. A cell whose draft became a formula while it holds a mention is not committed: the SDK's message says "A mention cannot be in a formula. Remove the mention, or write the cell as text."
+
 ## Where the snapshot download went
 
 A "Download snapshot" button used to sit where Google has Share. The Univer snapshot is now under **File › Download › Univer snapshot (.univer.json)**, and "Download" on an editor's file in Drive gives the same format.
 
 ## Not there yet
 
-- The history panel and the comment panel are the SDK's own, in its look, not Google's.
+- The history panel is the SDK's own, in its look, not Google's.
 - When someone who may only view types into a sheet, Univer shows its alert that they have no edit permission; Google ignores the keys.
+
+## Comments
+
+The threads, their editor and their commands are the SDK's; their look is the workspace's, in every Office editor (`modules/office/client/comment-look.tsx` and `comments.css`). It follows Google's comments as its public documentation and Material 3 describe them; it has **not been measured** against Google Docs, Sheets or Slides yet.
+
+| Part | Here |
+| --- | --- |
+| Panel | Titled "Comments" in 16px/500; a 40px round close button; the filters are outlined chips 32px high, radius 8px, and on a phone the SDK's row of segments |
+| Thread | Radius 12px, padding 16px, 8px apart. At rest on the tonal surface; the one being read, or written, on white with a shadow, in the dark on a lighter surface |
+| Beside a cell | The same card, 320px wide, which scrolls as a whole beyond 480px or 70% of the window |
+| What it is on | One 12px line above the first comment: the quoted words, the cell and its sheet, the object and its slide |
+| Comment | The account's picture at 32px, the name in 14px/500, under it the time in 12px: "7:55 PM Today", then "Dec 10, 7:55 PM", with the year once it differs |
+| Actions | Round, 32px. Resolve and More in the first comment's row; deleting a thread is in More, and beside Re-open once it is resolved |
+| Writing | An outlined pill; with a 2px primary outline and radius 12px while writing, then Cancel as a text button and Comment or Reply filled, both 36px high |
+| Mentions | @ in the field opens the workspace's people list beside the text, as in the document's own text; the arrows move in it, Enter or Tab picks and Escape closes it, and none of them sends the comment. A mention is in the primary color. Once the comment is sent, the author sees who will be notified, with Undo. From Google's public documentation, not measured |
+| For decisions | "Use as evidence…" waits in the comment's More menu, as on a chat message; the card itself says nothing of decisions until one follows the comment, and then shows its stances at the foot |
+
+Most comments are people working together and concern no decision, so nothing asks about one on the card. Where an organization turns on Evidence Extraction, new comments are read for evidence by a model and proposed to the decision's owner in one batch, without anyone pressing anything ([decision 0089](../decisions/0089-decision-evidence-anchors-provenance-stances.md)).
+
+The texts are Google's in English and Chinese; other languages keep the SDK's until the step that finalizes them. The styles name the markup of the pinned SDK version, so a new version is compared with `comments.css` before it is taken.
 
 ## Viewing and commenting
 
@@ -258,3 +286,19 @@ The Arabic Copy control had computed direction RTL and a width of 59.33 px. The 
 The same build mounted a German, Brazilian Portuguese and Arabic document in three new contexts. Each loaded the selected native toolbar and exactly one off-language file, the English structured-field dictionary. The toolbar returned each package’s localized Bold label. The structured-field control returned Content Control in all three.
 
 Run `node --disable-warning=ExperimentalWarning tests/verification/office-locales/qualify.mts` on Node 24 with installed Chrome. The script compiles only the real Sheets and Docs entries. The application translation and release evidence is recorded in the [workspace language inventory](../parity/release-languages.md).
+
+## Protected parts (PP1)
+
+Compared with Google Sheets' **Data › Protect sheets and ranges** from its public help page ([Protect, hide, and edit sheets](https://support.google.com/docs/answer/1218656?hl=en)), not on screen: the on-screen comparison, with measured sizes, is not done in this package and is left to its reviewer.
+
+| Google Sheets | Here |
+| --- | --- |
+| A panel on the right, **Add a sheet or range**, tabs **Range** and **Sheet** | The SDK's protection panel, from Data › Protect sheets and ranges and from Show › Protected ranges, with range and sheet; documents, presentations, smart tables and whiteboards open a panel and a dialog of the workspace from the SDK's own entries, for sections, paragraphs, slides, tables, records and objects. File › Protected parts lists every protected part of any of them |
+| **Restrict who can edit this range**: Only you, Custom, Only domain, Copy permissions from another range | Only the people the protection names, or every editor of the file (`edit: named` or `all`); people and groups are chosen with the workspace's one people picker, who has the file first. "Only domain" and copying another range's permissions are not offered |
+| **Show a warning when editing this range** | Not offered: the SDK's panel has no warning mode |
+| The owner can always edit; editors cannot take permissions away from owners | The file's owner passes every protection. Whoever protected a part passes it, changes and removes its protection and chooses whom it names, while they may edit the file; the file's managers manage it too, limited by it until named (the owner's decisions of 2026-12-11 and 2026-12-12) |
+| An editor named on a range appears to be able to change or remove its protection ([Apps Script's reference](https://developers.google.com/apps-script/reference/spreadsheet/protection)) | Someone a protection names changes what it covers, not the protection (the owner's decision of 2026-12-12, which wins over Google's rule) |
+| "This shouldn't be used as a security measure": protected content can still be copied, printed and exported | The same holds for reading; changing is refused on the server for every way in. A whole copy of a file is refused to who does not pass every protection: a dialog names the parts and asks for access to each |
+| No "only me can view" | No "no one else can view" either: every reader receives the whole document |
+
+The SDK draws a shield button of its own in a few places, on a smart table's record page and dashboard, in a whiteboard's object list and on shapes of a document. Its dialog cannot be replaced from outside: it names people from the list of who may edit the file. File › Protected parts has the picker for those parts too.

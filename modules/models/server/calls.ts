@@ -201,7 +201,7 @@ interface Call {
   /** What a voice reads: the excerpt, the voice, and whether the excerpt is the whole text. */
   speak?: { text: string; voice?: string; complete: boolean; authorize?: SpeakInput["authorize"] };
   /** What an image model draws or edits: the description, shape, and optional source image for subject isolation. */
-  draw?: { prompt: string; shape: ImageShape; sourceImage?: { bytes: Uint8Array; mediaType: string }; transparentBackground?: boolean; authorize?: DrawInput["authorize"] };
+  draw?: { prompt: string; shape: ImageShape; sourceImage?: { bytes: Uint8Array; mediaType: string }; mask?: Uint8Array; transparentBackground?: boolean; authorize?: DrawInput["authorize"] };
   /** The per-person AI allowance this call counts against, if any (BP19, GEN-013). */
   allowance?: ModelAllowance;
   /** Active AI configuration release that resolved this call (BP59 Part M.3/M.6). */
@@ -708,10 +708,11 @@ export function createCalls(options: CallsOptions): Calls {
         return { ok: true, result: { bytes: answer.bytes, mediaType: answer.mediaType, characters: text.length, complete } };
       }
       if (call.operation === "draw") {
-        const { prompt, shape, sourceImage, transparentBackground } = call.draw!;
+        const { prompt, shape, sourceImage, mask, transparentBackground } = call.draw!;
         const answer = await drawingFor(endpoint).draw({
           model: model.model, prompt, shape, signal,
           ...(sourceImage ? { sourceImage } : {}),
+          ...(mask ? { mask } : {}),
           ...(transparentBackground ? { transparentBackground } : {}),
         });
         if (!answer.bytes.byteLength) throw new ProviderFailure("failed", "The provider answered without a picture.");
@@ -1214,14 +1215,16 @@ export function createCalls(options: CallsOptions): Calls {
     if (!prompt) throw new WorkspaceError("invalid_input", "There is nothing to draw: describe the picture.");
     // Cutting a description would draw something else than was asked for, so a long one is refused.
     if (prompt.length > MAX_IMAGE_PROMPT) throw new WorkspaceError("invalid_input", `A picture's description is at most ${MAX_IMAGE_PROMPT} characters long.`);
+    if (input.mask && !input.sourceImage) throw new WorkspaceError("invalid_input", "A mask says which part of a picture may change, so it needs that picture.");
     const result = await call("draw", input.use, context, {
       prompt, shape: input.shape ?? "square", priority: input.priority, signal: input.signal, authorize: input.authorize,
       ...(input.sourceImage ? { sourceImage: input.sourceImage } : {}),
+      ...(input.mask ? { mask: input.mask } : {}),
       ...(input.transparentBackground ? { transparentBackground: input.transparentBackground } : {}),
       ...(input.allowance ? { allowance: input.allowance } : {}),
       ...m7HintsOf(input),
     }) as DrawnImage;
-    if (options.onMediaGenerated && result.bytes.byteLength > 0) {
+    if (options.onMediaGenerated && !input.markedByCaller && result.bytes.byteLength > 0) {
       const stamped = await options.onMediaGenerated({
         workspace: context.workspace,
         useId: input.use,

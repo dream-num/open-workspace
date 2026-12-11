@@ -25,12 +25,6 @@ export interface Conversation { session?: string; turns: Turn[]; error?: string 
 const ended = (run: RunView) => run.state === "done" || run.state === "failed" || run.state === "cancelled";
 const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error);
 
-/** Ensures the caller's "Copilot temporary files" Drive folder exists and returns its id. */
-export async function prepareUploadFolder(): Promise<string> {
-  const { folder } = await callCapability<{ folder: string }>(capability("copilot.upload.prepare"), {});
-  return folder;
-}
-
 /** What the person has open now, as the envelope the server checks. */
 export async function captureContext(entry?: typeof SETUP_CONTEXT | typeof IDENTITY_CONTEXT): Promise<ContextEnvelope> {
   const workspaceId = (await whoIsHere())?.principal?.workspace?.id ?? DEFAULT_WORKSPACE;
@@ -107,6 +101,8 @@ export function createConversationStore(mode: "regular" | "setup" | "identity" |
   const voiceOwner = Symbol(mode);
   let generation = 0;
   let state: Conversation = { turns: [] };
+  // The id of the conversation the first message will begin, once a file was uploaded for it: both go to one place.
+  let upcoming: string | undefined;
   const listeners = new Set<() => void>();
   const set = (next: Conversation) => { state = next; for (const listener of listeners) listener(); };
   const subscribe = (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener); };
@@ -222,9 +218,10 @@ export function createConversationStore(mode: "regular" | "setup" | "identity" |
         ...shortcut,
         ...selection,
         ...(attachments ? { attachments: attachments.map((item) => item.id) } : {}),
-        ...(state.session ? { session: state.session } : {}),
+        ...(state.session ?? upcoming ? { session: state.session ?? upcoming } : {}),
         ...(context ? { context } : {}),
       });
+      upcoming = undefined;
       const startedRun: RunView = !run.attachments?.length && attachments ? { ...run, attachments } : run;
       if (!state.turns.some(turn => turn.run.id === startedRun.id)) set({ session: startedRun.session, turns: [...state.turns, { run: startedRun, parts: [], seq: 0, ...(draftTarget && { draftTarget }), ...(passage && { passage }), ...(box && action === "bulletSlideText" && { bullets: true }), ...(action === "proofreadPassage" && { proofreading: "review" as const }), ...(title && { title }), ...(box && { box }), ...(summary && { summary }) }] });
       follow(startedRun.id);
@@ -258,6 +255,13 @@ export function createConversationStore(mode: "regular" | "setup" | "identity" |
     }
   }
 
+  /** The folder of the person's Drive that files uploaded to this conversation go to, `Copilot/<conversation>`. */
+  async function uploadFolder(): Promise<string> {
+    const conversation = state.session ?? (upcoming ??= crypto.randomUUID());
+    const { folder } = await callCapability<{ folder: string }>(capability("copilot.upload.prepare"), { conversation });
+    return folder;
+  }
+
   /** A new conversation. A run still going goes on, and stays in the history. */
   function startOver() {
     if (mode === "private") {
@@ -287,6 +291,7 @@ export function createConversationStore(mode: "regular" | "setup" | "identity" |
       });
       // A typed or spoken turn may have been accepted while the private thread was reloading.
       if (mode === "private") turns.push(...state.turns.filter(turn => !before.includes(turn) && !turns.some(each => each.run.id === turn.run.id)));
+      upcoming = undefined;
       set({ session: kept.id, turns });
       for (const turn of kept.turns) if (!ended(turn)) follow(turn.id);
     } catch (error) {
@@ -307,7 +312,7 @@ export function createConversationStore(mode: "regular" | "setup" | "identity" |
     update(runId, turn => turn.proofreading === "review" ? { ...turn, proofreading: "dismissed" } : turn);
   }
   const dismissError = () => set({ ...state, error: undefined });
-  return { voiceOwner, useConversation, say, stop, answer, startOver, open, remove, checkedAnswers, dismissError, dismissCorrections, discardSummary };
+  return { voiceOwner, useConversation, say, stop, answer, startOver, open, remove, uploadFolder, checkedAnswers, dismissError, dismissCorrections, discardSummary };
 }
 
 export const conversationStore = createConversationStore("regular");

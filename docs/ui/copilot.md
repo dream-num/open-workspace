@@ -293,7 +293,7 @@ In Chat's private agent view (`#/chat/agent`, `modules/copilot/client/PrivateCon
 
 ### Drive-backed attachments in the composer and turns
 
-Attachment previews follow Google Workspace's compact thumbnail and file-card patterns inside the 2-tier composer and above sent user prompt bubbles (`modules/copilot/client/AttachmentCards.tsx`, `modules/copilot/client/DriveAttachmentPicker.tsx`, `modules/copilot/client/copilot.css`).
+Attachment previews follow Google Workspace's compact thumbnail and file-card patterns inside the 2-tier composer and above sent user prompt bubbles (`modules/copilot/client/AttachmentCards.tsx`, `modules/copilot/client/copilot.css`). Add from Drive opens the workspace's one picker ([drive.md](drive.md#the-shared-picker-od3)).
 
 | Part | Measured / specified size | Notes |
 | --- | --- | --- |
@@ -301,7 +301,6 @@ Attachment previews follow Google Workspace's compact thumbnail and file-card pa
 | `.cp-att-thumb` | `56×56px`, `10px` radius, `1px` outline-variant border, `object-fit: cover` image | Pending raster image preview with centered upload/error overlay and `20×20px` circular remove button at top-end (`3px` inset) |
 | `.cp-att-card` | `max-width: 224px`, `6px` block / `10px 6px` inline padding, `12px` radius, `8px` gap | Pending non-image file card with `24×24px` icon slot, `13px/18px` medium filename, `11px/16px` type/size line, and `22×22px` remove button |
 | `.cp-turn-attachments` & `.cp-turn-att-image` | Right-aligned tray (`max-width: 85%`, `8px` gap); clickable image link capped at `max-width: 220px`, `max-height: 156px`, `12px` radius, `1px` border | Rendered above `.cp-prompt`; links to `#/file/<id>` and falls back to `.cp-turn-att-card` (`max-width: 260px`, `8px` block / `10px 14px` inline padding, `10px` gap, dashed border when trashed/deleted/restricted) |
-| `.cp-drop-overlay` | Full-conversation overlay with `8px` inset, `2px` dashed primary border, `16px` radius, `blur(2px)` translucent surface | Centers `.cp-drop-card` (`16px 24px` padding, `28px` upload icon, `15px/22px` title, `12px/16px` 30-day retention hint) during file drag |
-| `.cp-drive-picker` | `500px` wide (up to `100vw - 32px`), `600px` max height, `20px` radius modal | Search field, selectable non-trashed Drive file rows (`8px 10px` padding, `10px` gap, `12px` radius; protected files disabled with lock reason), and count/action footer |
+| `.cp-drop-overlay` | Full-conversation overlay with `8px` inset, `2px` dashed primary border, `16px` radius, `blur(2px)` translucent surface | Centers `.cp-drop-card` (`16px 24px` padding, `28px` upload icon, `15px/22px` title, `12px/16px` hint that the files are saved to Copilot in the person's Drive) during file drag |
 
 Covered by [copilot.spec.ts](../../tests/copilot.spec.ts), [workspace-agent.spec.ts](../../tests/workspace-agent.spec.ts), and [place-memory.spec.ts](../../tests/place-memory.spec.ts).

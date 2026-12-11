@@ -1,5 +1,7 @@
 import type { AccessRepository } from "@open-workspace/authorization-server/repository";
-import { administeredColumns, grantRow, protectedPlaceRow, settingRow, subjectColumns, type GrantDbRow, type ProtectedPlaceDbRow, type SettingDbRow } from "../schema/access.ts";
+import {
+  administeredColumns, grantRow, partColumns, partRow, protectedPlaceRow, settingRow, subjectColumns, type GrantDbRow, type PartDbRow, type ProtectedPlaceDbRow, type SettingDbRow,
+} from "../schema/access.ts";
 import { repositoryOf, withTransactionReads, type PostgresDatabase } from "./database.ts";
 
 export function postgresAccess(database: PostgresDatabase): AccessRepository {
@@ -56,6 +58,22 @@ export function postgresAccess(database: PostgresDatabase): AccessRepository {
     async removeProtection(on, workspace, type, resource) {
       return ((await on.query("DELETE FROM protected_places WHERE workspace_id = $1 AND resource_type = $2 AND resource_id = $3", [workspace, type, resource])).rowCount ?? 0) > 0;
     },
-  }, { lock: "access", readJoins: ["grants", "settings", "protections"] });
+    parts: async (on, workspace, type, ids) => (await on.query<PartDbRow>(
+      "SELECT * FROM resource_parts WHERE workspace_id = $1 AND part_type = $2 AND id = ANY($3) ORDER BY created_at, id", [workspace, type, ids])).rows.map(partRow),
+    partsUnder: async (on, workspace, type, parents) => (await on.query<PartDbRow>(
+      "SELECT * FROM resource_parts WHERE workspace_id = $1 AND part_type = $2 AND parent_id = ANY($3) ORDER BY created_at, id", [workspace, type, parents])).rows.map(partRow),
+    async putPart(on, workspace, part, expectedVersion) {
+      const columns = partColumns(part, expectedVersion + 1);
+      if (expectedVersion === 0) {
+        return ((await on.query(`INSERT INTO resource_parts (workspace_id, part_type, id, parent_id, kind, name, line_json, detail_json, created_by, created_at, changed_by, changed_at, version, removed_at)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) ON CONFLICT (workspace_id, part_type, id) DO NOTHING`, [workspace, ...columns])).rowCount ?? 0) > 0;
+      }
+      return ((await on.query(`UPDATE resource_parts SET parent_id = $4, kind = $5, name = $6, line_json = $7, detail_json = $8, created_by = $9, created_at = $10, changed_by = $11,
+        changed_at = $12, version = $13, removed_at = $14 WHERE workspace_id = $1 AND part_type = $2 AND id = $3 AND version = $15`, [workspace, ...columns, expectedVersion])).rowCount ?? 0) > 0;
+    },
+    async forgetParts(on, workspace, type, ids) {
+      await on.query("DELETE FROM resource_parts WHERE workspace_id = $1 AND part_type = $2 AND id = ANY($3)", [workspace, type, ids]);
+    },
+  }, { lock: "access", readJoins: ["grants", "settings", "protections", "parts", "partsUnder"] });
   return { ...store, withTransactionReads: (work) => withTransactionReads(database, work) };
 }

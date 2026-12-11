@@ -71,6 +71,7 @@ const KINDS = [
   [cap("drive", "access."), "admin.audit.kind.sharing"],
   [cap("drive", "admin."), "admin.audit.kind.administration"],
   [cap("office"), "admin.audit.kind.office"],
+  [cap("media"), "admin.audit.kind.images"],
   [cap("chat"), "admin.audit.kind.chat"],
   [cap("chat", "agent."), "admin.audit.kind.spaceAgents"],
   [cap("meet"), "admin.audit.kind.meet"],

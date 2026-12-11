@@ -1,0 +1,10 @@
+/*
+ * What an older version of a document shows where a picture was that someone removed to free the file's space (OD2):
+ * a crossed-out picture on grey, 320 by 240 pixels, with no words, since the editors draw it as any picture, in every
+ * language. The icon is Material Symbols' `hide_image`. A PNG, so that an export of such a version carries it too.
+ */
+export const REMOVED_PICTURE = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAUAAAADwBAMAAACDA6BYAAAAMFBMVEVfY2hobHFxdXp6foOEh4uNkJSWmZ2foqaoq6+xtLi6vcHDxsrNz9LW2Nvf4eTo6u1C1S1eAAACTElEQVR42u3avW3DMBRFYRYuBGQpb5CVuIFWUZ/CK6VwQUCFjMiWIDPkowCJ4Q1w1DidP5zIf3zPTeKXAwgQIECAAAECBAgQIECAAAECBAgQIECAAAECBAgQIECAAAECBAgQIECAAAECBAgQIECAAAECBAgQ4F8BQy8O9N38MLr8dekbAoNzz6cfDGHXEOiXp7cSus9mwJlVTvjRtOCOhJem9+CehC1fxeUXQVvgJqEmcEfCxsBywsbAqfhWrAA0E0oAO3WglVAD2KkDjYQCwMFMKAAczYQCwMlMqAA0EyoAzYQSQCuhBNBKqAE0EmoAjYQiwHxCEWA+oQowm1AFmE0oA8wllAHmEuoAMwl1gJmEQsB0QiFgOqESMJlQCZhMKAVMJZQCphJqARMJtYCJhELAkEwoBPS3VEIdYJgHIr8S6gD9cyASJ9QBvsrFCWWA92XoFSWUAfplphQd/KsAwzrY9O9Hrko/O2fXGB25qgBfR8G3+V7cJhQBhnV47aNTaxHgwupCvAmgAVxZzq9/9UrA7/wyhQbwmhq0r6N4AeBXfL1tMyh9YU18tR4kgZtP5FETuE0oCdwm1ASO5YWQtkB7gqcAPCthNeBZCesBT0p4zkpAtfXGw8BrSdg3Bg7VEx4E3l3thEf3qH3thEeBofZdWHcT3R9PWBcYjiesvMvv1YFB/F/8k7DXBobWbzPF66YOnAACBAgQIECAAAECBAgQIECAAAECBAgQIECAAAECBAgQIECAAAECBAgQIECAAAECBAgQIECA/wr4AMkUJg0mpIpHAAAAAElFTkSuQmCC",
+  "base64",
+);
+export const REMOVED_PICTURE_TYPE = "image/png";

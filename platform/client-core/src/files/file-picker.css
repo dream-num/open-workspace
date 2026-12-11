@@ -1,0 +1,97 @@
+/*
+ * The shared Drive picker and the dialog of who cannot open a file (OD3). Sizes follow Google's Picker API bounds, at
+ * most 1051×650 and at least 566×350 where the window allows (docs/ui/drive.md, "The shared picker"); everything else
+ * is the interface pack's tokens. Buttons are styled within `.app-dialog`, since a dialog is drawn inside the app that
+ * opened it, and an app may have a rule for every button of its own. On a phone the picker takes the whole window, as
+ * Material's full-screen dialog.
+ */
+.app-dialog.fp-dialog { box-sizing: border-box; display: flex; flex-direction: column; padding: 0; overflow: hidden;
+  width: clamp(min(566px, calc(100vw - 32px)), calc(100vw - 96px), 1051px); height: clamp(min(350px, calc(100dvh - 32px)), calc(100dvh - 96px), 650px);
+  border-radius: var(--ow-radius-12); background: var(--ow-color-surface); color: var(--ow-color-on-surface); }
+.fp-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: 0 0 auto; padding-block: 16px 8px; padding-inline: 24px 12px; }
+.fp-head h2 { margin: 0; font: var(--ow-font-size-22, 22px)/var(--ow-font-line-28, 28px) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.app-dialog .fp-close, .app-dialog .fp-open { display: inline-grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 50%;
+  background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer; }
+.app-dialog .fp-close:hover, .app-dialog .fp-open:hover { background: var(--ow-color-state-hover-variant); }
+.fp-search { display: flex; align-items: center; gap: 12px; flex: 0 0 auto; margin-block: 0 8px; margin-inline: 24px; height: 48px; padding-inline: 16px;
+  border-radius: var(--ow-radius-pill); background: var(--ow-color-surface-container-high); color: var(--ow-color-on-surface-variant); }
+.fp-search:focus-within { background: var(--ow-color-surface); box-shadow: 0 1px 3px color-mix(in srgb, var(--ow-color-shadow, #000) 30%, transparent); }
+.app-dialog.fp-dialog .fp-search input[type="search"] { flex: 1; min-width: 0; width: auto; height: 24px; padding: 0; border: 0; outline: 0; box-shadow: none;
+  background: transparent; color: var(--ow-color-on-surface); font: var(--ow-font-size-16, 16px)/var(--ow-font-line-24) var(--ow-font-family-body); }
+.fp-tabs { display: flex; gap: 0; flex: 0 0 auto; padding-inline: 12px; border-block-end: 1px solid var(--ow-color-outline-variant); overflow-x: auto; scrollbar-width: none; }
+.app-dialog .fp-tab { position: relative; flex: 0 0 auto; min-height: 48px; padding-inline: 16px; border: 0; background: transparent; cursor: pointer;
+  color: var(--ow-color-on-surface-variant); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
+.app-dialog .fp-tab:hover { background: var(--ow-color-state-hover-variant); }
+.app-dialog .fp-tab[aria-selected="true"] { color: var(--ow-color-primary); }
+.app-dialog .fp-tab[aria-selected="true"]::after { content: ""; position: absolute; inset-inline: 12px; inset-block-end: 0; height: 3px; border-radius: 3px 3px 0 0; background: var(--ow-color-primary); }
+.fp-path { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; padding-block: 8px 0; padding-inline: 20px; color: var(--ow-color-on-surface-variant); }
+.fp-path span { display: inline-flex; align-items: center; }
+.app-dialog .fp-path button { min-height: 32px; padding-inline: 8px; border: 0; border-radius: var(--ow-radius-pill); background: transparent; cursor: pointer;
+  color: var(--ow-color-on-surface-variant); font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
+.app-dialog .fp-path button[aria-current] { color: var(--ow-color-on-surface); }
+.app-dialog .fp-path button:hover { background: var(--ow-color-state-hover-variant); }
+.fp-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.fp-list { list-style: none; margin: 0; padding-block: 4px; padding-inline: 12px; }
+.fp-row { display: grid; grid-template-columns: 24px 24px minmax(0, 1fr) minmax(0, 200px) 120px 40px; align-items: center; gap: 12px; min-height: 48px;
+  padding-inline: 12px; border-radius: var(--ow-radius-8, 8px); cursor: pointer; color: var(--ow-color-on-surface); user-select: none; }
+.fp-row:hover:not(.is-disabled) { background: var(--ow-color-state-hover-variant); }
+.fp-row:focus-visible, .fp-list:focus-visible { outline: 2px solid var(--ow-color-primary); outline-offset: -2px; }
+.fp-row.is-chosen, .fp-row.is-chosen:hover { background: var(--ow-color-secondary-container, #c2e7ff); }
+.fp-row.is-disabled { cursor: default; color: var(--ow-color-on-surface-variant); }
+.fp-row.is-disabled .fp-icon { opacity: 0.6; }
+.fp-check { color: var(--ow-color-primary); font-weight: var(--ow-font-weight-medium); text-align: center; }
+.fp-icon { display: inline-grid; place-items: center; color: var(--ow-color-on-surface-variant); }
+/* As Drive draws them: folders filled, uploads in the color of their format. */
+.fp-icon .fp-folder { color: var(--ow-color-on-surface-variant); }
+.fp-row.is-chosen .fp-folder { color: var(--ow-color-on-secondary-container); }
+.fp-icon .fp-tone-doc { color: var(--ow-color-file-icon-document); } .fp-icon .fp-tone-sheet { color: var(--ow-color-file-icon-sheet); }
+.fp-icon .fp-tone-slide { color: var(--ow-color-file-icon-slide); } .fp-icon .fp-tone-media { color: var(--ow-color-file-icon-media); }
+.fp-name { display: flex; flex-direction: column; min-width: 0; font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
+.fp-name > :first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fp-why { display: inline-flex; align-items: center; gap: 4px; color: var(--ow-color-on-surface-variant); font: var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); }
+.fp-where, .fp-when { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ow-color-on-surface-variant);
+  font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
+.fp-status { margin: 32px 16px; text-align: center; list-style: none; color: var(--ow-color-on-surface-variant); font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
+.app-dialog .fp-link { padding: 0; border: 0; background: none; color: var(--ow-color-primary); cursor: pointer; font: inherit; }
+.fp-upload { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; min-height: calc(100% - 32px); box-sizing: border-box;
+  margin: 16px 24px; padding: 32px; border: 2px dashed var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); color: var(--ow-color-on-surface-variant); }
+.fp-upload.is-dragging { border-color: var(--ow-color-primary); background: color-mix(in srgb, var(--ow-color-primary) 8%, transparent); }
+.fp-upload p.fp-over { color: var(--ow-color-on-surface); font-size: var(--ow-font-size-14); }
+.fp-upload p { margin: 0; font: var(--ow-font-size-16, 16px)/var(--ow-font-line-24) var(--ow-font-family-body); }
+.fp-sent { list-style: none; margin: 0; padding: 0; width: min(480px, 100%); }
+.fp-sent li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 12px; min-height: 32px; padding-block: 4px; color: var(--ow-color-on-surface); font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
+.fp-sent li > :first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: start; }
+/* Why it did not arrive goes under the name, whole, with the way to try again beside the name. */
+.fp-sent li[data-state="failed"] [role="status"] { grid-column: 1 / -1; color: var(--ow-color-error); font-size: var(--ow-font-size-12); text-align: start; }
+.app-dialog .fp-again { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; white-space: nowrap; }
+.fp-foot { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; padding-block: 12px 16px; padding-inline: 24px; border-block-start: 1px solid var(--ow-color-outline-variant); }
+.fp-count { flex: 1; min-width: 0; color: var(--ow-color-on-surface-variant); font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
+.app-dialog .fp-primary, .app-dialog .fp-text { min-height: 40px; padding-inline: 24px; border-radius: var(--ow-radius-pill); cursor: pointer;
+  font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
+.app-dialog .fp-primary { border: 0; background: var(--ow-color-primary); color: var(--ow-color-on-primary); }
+.app-dialog .fp-primary:disabled { background: color-mix(in srgb, var(--ow-color-on-surface) 12%, transparent); color: color-mix(in srgb, var(--ow-color-on-surface) 38%, transparent); cursor: default; }
+.app-dialog .fp-text { border: 0; background: transparent; color: var(--ow-color-primary); }
+.app-dialog .fp-text:hover { background: color-mix(in srgb, var(--ow-color-primary) 8%, transparent); }
+
+/* Who cannot open: Google Drive's "Share with them?" after a message, in a dialog of the workspace's own. */
+.app-dialog.fp-access { box-sizing: border-box; width: min(512px, calc(100vw - 32px)); padding: 24px; border-radius: var(--ow-radius-28, 28px); }
+.fp-access h2 { margin: 0 0 16px; font: var(--ow-font-size-24, 24px)/var(--ow-font-line-32, 32px) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.fp-lacking { margin: 0 0 16px; padding: 0; list-style: none; display: grid; gap: 8px; font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
+.fp-lacking small, .fp-note { display: block; color: var(--ow-color-on-surface-variant); font: var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); }
+.fp-warning { display: flex; gap: 8px; align-items: flex-start; margin: 0 0 16px; padding: 12px; border-radius: var(--ow-radius-8, 8px);
+  background: var(--ow-color-warning-container, #fef7e0); color: var(--ow-color-on-surface); font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
+.fp-choices { display: grid; gap: 8px; margin: 0 0 8px; padding: 0; border: 0; }
+.fp-choices legend { margin-block-end: 8px; padding: 0; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
+.fp-radio { display: flex; align-items: center; gap: 12px; min-height: 40px; cursor: pointer; font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
+.fp-radio input { margin: 0; accent-color: var(--ow-color-primary); }
+.fp-role { display: flex; align-items: center; gap: 12px; font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
+.fp-error { color: var(--ow-color-error); font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
+.fp-actions { display: flex; justify-content: flex-end; gap: 8px; margin-block-start: 24px; }
+
+@media (max-width: 599px) {
+  .app-dialog.fp-dialog { width: 100vw; height: 100dvh; max-width: none; max-height: none; border-radius: 0; }
+  .fp-row { grid-template-columns: 24px 24px minmax(0, 1fr) 40px; }
+  .fp-where, .fp-when { display: none; }
+  .fp-head, .fp-foot { padding-inline: 16px 8px; }
+  .fp-search { margin-inline: 16px; }
+}

@@ -11,7 +11,7 @@ import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
 import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
 import { secretKey } from "@open-workspace/server-core/config/secrets";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
-import { DOCUMENTS, SITE_COVER_PAGES } from "@open-workspace/server-core/documents";
+import { DOCUMENTS, IMAGE_RESULT, SITE_COVER_PAGES } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
@@ -77,7 +77,7 @@ const settings: ServerConfigDefinition[] = [{
 export const sites: ServerModule = {
   manifest: {
     id: "sites", version: "0.1.0", platform: PLATFORM_API,
-    provides: [SITE_COVER_PAGES], requires: [SITES_REPOSITORY, DOCUMENTS, AUTHORIZATION, CONFIGURATION, BLOB_STORAGE], optional: [PASSAGE_SOURCES, EVENTS, MEMBERSHIPS, CAPABILITIES, AUDIT_LOG, SERVER_SKILLS, REGION_POLICY, RESOURCE_LINKS, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }],
+    provides: [SITE_COVER_PAGES], requires: [SITES_REPOSITORY, DOCUMENTS, AUTHORIZATION, CONFIGURATION, BLOB_STORAGE], optional: [{ ...IMAGE_RESULT, lookup: "on-use" }, PASSAGE_SOURCES, EVENTS, MEMBERSHIPS, CAPABILITIES, AUDIT_LOG, SERVER_SKILLS, REGION_POLICY, RESOURCE_LINKS, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }],
     resourceLinks: [sitesResourceLinks],
     configuration: translateSettings(settings, { "zh-CN": settingsZhCN }), events: [...siteEvents, ...bindingEvents, ...homeEvents],
     privileges: [
@@ -144,7 +144,11 @@ export const sites: ServerModule = {
       access,
       memberships: services.find(MEMBERSHIPS),
     }));
-    const assets = siteAssets(documents, authorization, services.get(BLOB_STORAGE).area("blobs"), repository);
+    const assets = siteAssets(documents, authorization, services.get(BLOB_STORAGE).area("blobs"), repository, async (context, id) => {
+      const images = services.find(IMAGE_RESULT);
+      if (!images) throw new WorkspaceError("not_configured", "The image renderer is unavailable.");
+      return images.png(context, id);
+    });
     async function publishing(caller: ExecutionContext, site: string) {
       await access.publish(caller, site);
       if (!origin) throw new WorkspaceError("not_configured", "Set a separate Sites origin before publishing.");

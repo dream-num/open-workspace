@@ -52,6 +52,21 @@ Point 2 stands for every app: the delay and the undo are one mechanism in the no
 
 Chat does not expand a group into its members: a mention of a group marks and tells nobody there, before MN1 and since, so the rule for a group applies where a module expands one.
 
+Two details the owner settled after the second review of #1302, written in the designs of [notifications](../../modules/notifications/DESIGN.md#how-it-works) and [Chat](../../modules/chat/DESIGN.md): following a thread because one was named there is part of the mention, so that follow is made when the alert is raised and never after an Undo; and the marks of a member who muted the conversation, chose None there or paused notifications are held and dropped on Undo like anyone's, the alert telling them nothing when the delay ends. What such a member chose stays theirs: no event that others may read says it ([#1290](https://github.com/dream-num/open-workspace/issues/1290)).
+
+## Amendment, 2026-12-11: mentioning someone who cannot open the document
+
+The owner, 2026-12-11, on the question MN2 raised ([#1291](https://github.com/dream-num/open-workspace/issues/1291)): it works as in Google Docs.
+
+- When the author picks a person who cannot read the document, the page says so before anything is written and offers **Share with them**, which opens sharing for that person with a role within what the author may grant, after which the mention is written and told as usual after the delay, or **Mention without notifying**, which writes the mention and tells nobody. Cancel writes nothing.
+- The dialog is the "who cannot open it" dialog OD3 moves into the platform ([#1288](https://github.com/dream-num/open-workspace/issues/1288)), built there or in a small step right after it; MN2's design and OD3 point to each other.
+- Programs get the same choice: a mention capability that names someone who cannot read answers with that fact and acts only on an explicit `share` or `withoutNotifying`.
+- Until the dialog exists, a person who cannot read the document is not told.
+
+## Note, 2026-12-11: who is told of a mention in Office's text (MN2)
+
+The owner, 2026-12-11: a person is told only of a mention someone newly picks for them in that document, and once, as copying a Google document notifies nobody. Copying a document, a template, an import, duplicating a sheet, pasting or moving a mention, and restoring a version tell nobody. A mention taken out and put back before its delay ended, by a cut and paste or Undo and Redo, is the same mention: held again, its author still whoever made it, and told once; put back after the delay, it tells nobody again. A program writing a mention is an author picking it, and the person is told (point 6). [Office's design](../../modules/office/DESIGN.md#mentions-in-the-text-mn2) lists each case.
+
 ## Open
 
 - **Whether a mention is also delivered as a message in Chat.** First it is told by the bell and, where the person chose it, an attention card. Not decided; asked of the owner.

@@ -41,6 +41,11 @@ export interface EditorEvents {
   acted(): void;
   /** The editor finished loading more of itself, so entries that were unavailable may be available now. */
   grew(): void;
+  /**
+   * Saves what was edited and waits for it: for an editor that then has the workspace server change the saved file, as
+   * the image editor does with a model (P1.4). Rejects when the save fails.
+   */
+  flush?(): Promise<void>;
 }
 
 /** One mounted editor, as the shell sees it. An editor adds what its own menus and tools need. */

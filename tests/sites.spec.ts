@@ -295,7 +295,7 @@ test("an employee pushes media with the signed-in CLI and publishes under the or
     await employee.getByRole("button", { name: "Edit HTML" }).click();
     await employee.getByRole("button", { name: "Images", exact: true }).click();
     const picker = employee.getByRole("dialog", { name: "Insert image" });
-    await picker.getByLabel("Image in Drive").selectOption(image!);
+    await employee.locator(`[role="option"][data-file="${image}"]`).dblclick();
     await picker.getByLabel("Alt text").fill("Department badge");
     await picker.getByRole("button", { name: "Insert", exact: true }).click();
     const source = employee.getByRole("textbox", { name: "HTML of index.html" });
@@ -304,7 +304,7 @@ test("an employee pushes media with the signed-in CLI and publishes under the or
     expect(beforeSave.files.some(file => file.driveFile === image)).toBe(false);
     await employee.getByRole("button", { name: "Drive video", exact: true }).click();
     const videos = employee.getByRole("dialog", { name: "Insert video from Drive" });
-    await videos.getByLabel("Video in Drive").selectOption(video!);
+    await employee.locator(`[role="option"][data-file="${video}"]`).dblclick();
     await videos.getByLabel("Video description").fill("Department briefing");
     await videos.getByRole("button", { name: "Insert", exact: true }).click();
     await employee.getByRole("button", { name: "Save", exact: true }).click();

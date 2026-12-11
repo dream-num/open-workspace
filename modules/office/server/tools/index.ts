@@ -14,6 +14,7 @@ import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capab
 import { contentDigest } from "@open-workspace/server-core/requests";
 import { fileLockRefusalMessage } from "@open-workspace/core/drive-approvals";
 import { callerOf, DOCUMENTS, FIRST_DAY_FILES, MINUTES_DOCUMENTS } from "@open-workspace/server-core/documents";
+import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { APPROVAL_BASE_RECORD_LOCKS, BASE_RECORD_LOCKS, mergeBaseRecordLocks, OFFICE_FORMS_PORT } from "@open-workspace/server-core/office-tables";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { savedResult, submitToolChange } from "./recovery.ts";
@@ -40,10 +41,11 @@ import {
   applyBrandingToDocSnapshot, applyBrandingToSlideSnapshot, applyBrandingToWorkbookSnapshot,
   brandedBlankSnapshot, brandingCapabilities, brandingSettings, readBrandingDefaults,
 } from "../branding.ts";
-import { orgTemplateCapabilities } from "../templates.ts";
+import { orgTemplateCapabilities, templateSettings } from "../templates.ts";
 import settingsZhCN from "../settings.zh-CN.ts";
 import featuresZhCN from "../features.zh-CN.ts";
 import { DOCUMENT_EXPORT } from "../conversions.ts";
+import { OFFICE_COMMENTS } from "../comments.ts";
 import { COLLABORATION } from "../collaboration.ts";
 import { EMBEDDED_FILES } from "../embedded-files.ts";
 import { baseTools } from "./base.tools.ts";
@@ -52,17 +54,24 @@ import { openBase, previewOf as basePreview, syncReportingRecords, type Base } f
 import { BASE_REPORTING_PORT } from "@open-workspace/server-core/approvals";
 import { boardTools } from "./board.tools.ts";
 import { officeEvents } from "./events.ts";
+import { documentMentions, findable, namesFor, officeMentionEvents, withCurrentNames } from "../mentions.ts";
 import { exportTools } from "./export.tools.ts";
 import { capability, command, id, kinds, present, query, ToolInputError, type OfficeKind } from "./define.ts";
 import { appendText, emptySmartDocument, isModern, newDocument, newSmartDocument, openDocument, placeDocBlocks, placeDocImage, previewOf as docPreview, replaceContent, requireRangeRevision, revisePassage, selectedText, textOf, type DocumentRange } from "./docs.ts";
 import { keepResources, withUniver } from "./headless.ts";
 import type { ToolKit } from "./kit.ts";
 import { ofUnit, onLatest, recorded, unitSessions, type UnitKind } from "./session.ts";
+import { commentTools } from "./comment.tools.ts";
+import type { MentionableOptions } from "./mentionable.ts";
+import { mentionTools } from "./mention.tools.ts";
 import { rangeTools } from "./range.tools.ts";
+import { partRequests, partTools } from "./parts.tools.ts";
+import { REQUESTS } from "@open-workspace/server-core/requests";
 import { newSlides, slideTools } from "./slide.tools.ts";
 import type { NewSlide } from "./slides.ts";
 import { LOCALIZATION } from "@open-workspace/server-core/localization";
 import { OFFICE_REPOSITORY } from "../locale/repository.ts";
+import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
@@ -129,6 +138,7 @@ const sheetView = {
     range: { type: ["string", "null"], description: "The block the values are of, or null for a sheet with nothing in it." },
     values: { type: "array", items: { type: "array" }, description: "Row by row, formulas already worked out." },
     formulas: { type: "object", description: "The formulas among the cells, by cell." },
+    mentions: { type: "object", description: "The people mentioned in a cell's text, by cell: each with their id and their name now." },
     note: { type: "string" },
   },
   required: ["sheets", "sheet", "range", "values"],
@@ -141,7 +151,7 @@ const documentRange = {
 };
 
 export const office: ServerModule = {
-  manifest: { id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS], provides: [PENDING_CHANGE_WORKTREE_PORT, OFFICE_FORMS_PORT, BASE_REPORTING_PORT], optional: [MINUTES_DOCUMENTS, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...BASE_RECORD_LOCKS, lookup: "on-use" }, { ...APPROVAL_BASE_RECORD_LOCKS, lookup: "on-use" }, FIRST_DAY_FILES, SETUP, { ...IDENTITY, lookup: "on-use" }, COLLABORATION, EMBEDDED_FILES, DOCUMENT_EXPORT, EVENTS, CAPABILITIES, TASKS, OFFICE_REPOSITORY, LOCALIZATION, WORKTREE_ENGINE, AUDIT_LOG, CONFIGURATION, MODELS, BLOB_STORAGE, REGION_POLICY, RESOURCE_LINKS, NOTIFICATIONS, STORAGE_QUOTA_PORT, { ...PENDING_CHANGES_PORT, lookup: "on-use" }, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }, { ...AI_FEEDBACK_PORT, lookup: "on-use" }], resourceLinks: [officeResourceLinks], configuration: translateSettings([...generationSettings, ...brandingSettings, ...worktreeStalenessSettings], { "zh-CN": settingsZhCN }), models: generationUses, aiFeatures: translateFeatures(generationFeatures, { "zh-CN": featuresZhCN }), events: [...Object.values(officeEvents), ...Object.values(localeEvents), ...reviewEventDefinitions, ...Object.values(officeBrandingEvents), ...Object.values(officeTemplateEvents)], privileges: [{
+  manifest: { id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS], provides: [PENDING_CHANGE_WORKTREE_PORT, OFFICE_FORMS_PORT, BASE_REPORTING_PORT], optional: [{ ...MEMBERSHIPS, lookup: "on-use" }, { ...AUTHORIZATION, lookup: "on-use" }, MINUTES_DOCUMENTS, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...BASE_RECORD_LOCKS, lookup: "on-use" }, { ...APPROVAL_BASE_RECORD_LOCKS, lookup: "on-use" }, FIRST_DAY_FILES, SETUP, { ...IDENTITY, lookup: "on-use" }, COLLABORATION, EMBEDDED_FILES, DOCUMENT_EXPORT, EVENTS, CAPABILITIES, TASKS, OFFICE_COMMENTS, OFFICE_REPOSITORY, LOCALIZATION, WORKTREE_ENGINE, AUDIT_LOG, CONFIGURATION, MODELS, BLOB_STORAGE, REGION_POLICY, RESOURCE_LINKS, NOTIFICATIONS, STORAGE_QUOTA_PORT, { ...PENDING_CHANGES_PORT, lookup: "on-use" }, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }, { ...AI_FEEDBACK_PORT, lookup: "on-use" }, AUTHORIZATION, REQUESTS], resourceLinks: [officeResourceLinks], configuration: translateSettings([...generationSettings, ...brandingSettings, ...worktreeStalenessSettings, ...templateSettings], { "zh-CN": settingsZhCN }), models: generationUses, aiFeatures: translateFeatures(generationFeatures, { "zh-CN": featuresZhCN }), events: [...Object.values(officeEvents), ...Object.values(officeMentionEvents), ...Object.values(localeEvents), ...reviewEventDefinitions, ...Object.values(officeBrandingEvents), ...Object.values(officeTemplateEvents)], privileges: [{
     id: "office.templates.manage",
     name: "Office templates & branding",
     description: "Publishes, edits, and removes organization Office templates and sets Office branding defaults.",
@@ -166,6 +176,14 @@ export const office: ServerModule = {
         { role: "manager", coreRole: "manager", description: "Manages document worktrees and review settings." },
       ],
       notes: "Smart-table record and field permissions restrict editing only; read access is governed by the file grant.",
+    },
+    {
+      resourceKind: "office.part", label: "Protected part of a document",
+      roles: [
+        { role: "editor", coreRole: "editor", description: "Changes the protected range, sheet, section, slide or element, within what the file allows." },
+        { role: "manager", coreRole: "manager", description: "Also changes the protection and whom it names." },
+      ],
+      notes: "A narrowing under its Drive file (decision 0095): it never gives more than the file does, and only the file's owner passes every part.",
     },
     { resourceKind: "office.input", label: "Caller-supplied Office input", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }] },
     { resourceKind: "office.export", label: "Office file export", roles: [{ role: "viewer", coreRole: "viewer" }] },
@@ -337,6 +355,18 @@ export const office: ServerModule = {
       return changing ? kit.change(context, changing, file, workbooks, work) : kit.read(context, file, workbooks, work);
     }
 
+    /**
+     * The names the directory has now for the people mentioned, as the caller may find them (MN2, PAT-05, BP51); someone
+     * the caller may not find, or a former member, keeps the name written.
+     */
+    const currentNames = (context: ExecutionContext, people: string[]) => namesFor(services.find(CAPABILITIES), services.find(MEMBERSHIPS), context, people);
+    /** A document's body with each mention showing its person's name now, for a program reading its text. */
+    async function namedDocument(context: ExecutionContext, id: string, snapshot: unknown) {
+      const data = snapshot as IDocumentData;
+      const names = await currentNames(context, documentMentions(id, data).filter((mention) => mention.segment === "body").map((mention) => mention.person));
+      return names.size ? { ...data, body: withCurrentNames(data.body, names) } : data;
+    }
+
     const capabilities: Capability[] = [
       capability<{ kind: OfficeKind; name: string; folder?: string; rows?: unknown[][]; text?: string; slides?: NewSlide[] }>({
         ...command, id: "office.document.create", idempotent: false,
@@ -387,8 +417,13 @@ export const office: ServerModule = {
         description: "Reads cells of a spreadsheet: the range asked for, or everything the sheet holds. Answers with the workbook's sheets, the range read, its values row by row with formulas already worked out, and the formulas themselves by cell. Set includeSheets to false to omit the workbook inventory.",
         input: { type: "object", required: ["id"], properties: { id, sheet, range: { type: "string", description: "The cells to read, such as A1:D20 or B2. Left out, it is all the sheet's content." }, sheetId: { type: "string", minLength: 1, description: "Stable native worksheet id. If a name is given, it must still belong to this id." }, includeSheets: { type: "boolean", description: "Include worksheet names and dimensions. Defaults to true." } } },
         output: sheetView,
-      }, ({ id: given, sheet: name, range, sheetId, includeSheets }, context) => inWorkbook(context, given, undefined,
-        (_api, workbook) => readSheet(workbook, present(name), present(range), { sheetId, includeSheets }))),
+      }, ({ id: given, sheet: name, range, sheetId, includeSheets }, context) => inWorkbook(context, given, undefined, async (_api, workbook) => {
+        const read = (names?: ReadonlyMap<string, string>) => readSheet(workbook, present(name), present(range), { sheetId, includeSheets, ...names ? { names } : {} });
+        const first = read();
+        // A mention's field reads with its person's name now (MN2, PAT-05).
+        const names = first.mentions ? await currentNames(context, Object.values(first.mentions).flat().map((mention) => mention.id)) : undefined;
+        return names?.size ? read(names) : first;
+      })),
       capability<{ id: string; sheet?: string; cell?: string; rows: unknown }>({
         ...command, id: "office.sheet.write", acts: [{ act: "edit", resource: "drive.file", target: "id" }], idempotent: true,
         description: "Writes rows of cells into a spreadsheet, starting at one cell and going right and down. A cell is text, a number, true or false, or null to empty it; text that starts with = is a formula. A sheet that is named and does not exist is added. Answers with the cells written, formulas worked out.",
@@ -460,7 +495,8 @@ export const office: ServerModule = {
           requireRangeRevision(range, revision);
           return selectedText(snapshot, range);
         }
-        const text = snapshot === undefined ? "" : textOf(snapshot);
+        // Each mention reads with its person's name now (MN2, PAT-05).
+        const text = snapshot === undefined ? "" : textOf(await namedDocument(context, file.id, snapshot));
         // A file nobody has written in yet says so, whether or not an editor has opened it on the service.
         const body = text || (file.savedAt === undefined ? `${file.name} is empty: nothing has been written in it yet.` : `${file.name} is empty.`);
         if (expectedDigest !== undefined && contentDigest(body) !== expectedDigest)
@@ -603,7 +639,7 @@ export const office: ServerModule = {
       capability<{ id: string; expectedRevision: number; data: string; mediaType: AllowedImageType; alt?: string; width?: number; height?: number; beforeParagraph?: string }>({
         ...command, id: "office.doc.image.place", idempotent: false,
         acts: [{ act: "edit", resource: "drive.file", target: "id" }],
-        description: "Inserts a reviewed PNG, JPEG or WebP image into a doc or smart doc as an inline drawing at expectedRevision, before beforeParagraph or at the end of the body. Validates image bytes, size and media type; external URLs are not accepted. Stores the bytes in the workspace's embedded asset store when collaboration runs. Refuses when the document moved on from expectedRevision or is protected. office.doc.illustrate draws such an image.",
+        description: "Inserts a reviewed PNG, JPEG or WebP image into a doc or smart doc as an inline drawing at expectedRevision, before beforeParagraph or at the end of the body. Validates image bytes, size and media type; external URLs are not accepted. Keeps the bytes as a part of the file when collaboration runs, named by their SHA-256 (drive.file.part.list lists it; fileId is its name). Refuses when the document moved on from expectedRevision or is protected. office.doc.illustrate draws such an image.",
         input: {
           type: "object", required: ["id", "expectedRevision", "data", "mediaType"], additionalProperties: false,
           properties: {
@@ -625,7 +661,7 @@ export const office: ServerModule = {
             height: { type: "integer", description: "Display height in pixels." },
             alt: { type: "string", description: "Sanitized alt text stored on the drawing." },
             sourceType: { type: "string", description: "Univer image source type (UUID or BASE64)." },
-            fileId: { type: "string", description: "Permanent Univer embedded file ID when stored on the server." },
+            fileId: { type: "string", description: "The name of the part of the file that holds the image, when stored on the server: drive.file.part.get reads it." },
           },
         },
       }, async ({ id: given, expectedRevision, data, mediaType, alt, width, height, beforeParagraph }, context) => {
@@ -648,7 +684,7 @@ export const office: ServerModule = {
             if (embedded) {
               const saved = await embedded.save({
                 unitId: file.id,
-                userId: context.actor.id,
+                context,
                 name: safeImageFilename(cleanAlt, valid.mediaType, "doc-image"),
                 contentType: valid.mediaType,
                 bytes: valid.bytes,
@@ -674,7 +710,7 @@ export const office: ServerModule = {
             return { ...placed, ...(currentFileId ? { fileId: currentFileId } : {}) };
           }, expectedRevision);
           for (const stale of storedFileIds) {
-            if (stale !== committedFileId) await embedded?.remove?.(stale, context.actor.id);
+            if (stale !== committedFileId) await embedded?.remove?.(stale, context);
           }
           const disclosure = services.find(AI_DISCLOSURE_PORT);
           if (disclosure) {
@@ -695,7 +731,7 @@ export const office: ServerModule = {
           }
           return outcome;
         } catch (error) {
-          for (const created of storedFileIds) await embedded?.remove?.(created, context.actor.id);
+          for (const created of storedFileIds) await embedded?.remove?.(created, context);
           throw error;
         }
       }),
@@ -703,7 +739,25 @@ export const office: ServerModule = {
 
     const getAiDisclosure = () => services.find(AI_DISCLOSURE_PORT);
     const getAiFeedback = () => services.find(AI_FEEDBACK_PORT);
-    const tools = [...capabilities, ...rangeTools(kit), ...slideTools(kit, embedded, getAiDisclosure), ...baseTools(kit, getBaseRecordLocks), ...boardTools(kit), ...exportTools({
+    // Protected parts (PP1): the authorization service keeps them; requests for access reach the part's author and the file's owner.
+    const partOptions = { authorization: () => services.find(AUTHORIZATION), collaboration: () => main, documents, requests: () => services.find(REQUESTS) };
+    services.find(REQUESTS)?.registerAccess(partRequests(partOptions));
+    const mentionablePeople: MentionableOptions = {
+      authorization: () => services.find(AUTHORIZATION), names: currentNames,
+      findable: (context, people) => findable({ memberships: services.find(MEMBERSHIPS), capabilities: () => services.find(CAPABILITIES) }, context, people),
+    };
+    const comments = services.find(OFFICE_COMMENTS);
+    const tools = [...capabilities, ...mentionTools({ kit, snapshots: collaboration ?? documents, published: main ?? documents, comments, ...mentionablePeople,
+      async prepareShare(context, file, person, role) {
+        const registry = services.find(CAPABILITIES);
+        if (!registry) throw new WorkspaceError("unavailable", "Sharing is unavailable.");
+        if (await reviews?.holds(context, file)) throw new WorkspaceError("precondition_failed", "A review draft cannot share the published document.");
+        const input = { id: file, subject: { kind: "user", id: person }, role };
+        const { refusal } = await registry.check("drive.access.grant", input, context);
+        if (refusal) throw new WorkspaceError(refusal.code, refusal.message, refusal);
+        return async () => { await registry.execute("drive.access.grant", input, context); };
+      },
+    }), ...rangeTools(kit), ...slideTools(kit, embedded, getAiDisclosure, currentNames), ...baseTools(kit, getBaseRecordLocks), ...boardTools(kit), ...exportTools({
       documents, collaboration, convert: services.find(DOCUMENT_EXPORT)?.convert, fileOf, events, repository, locales, tasks: services.find(TASKS),
     })];
     const reportingBaseKind: UnitKind<Base> = {
@@ -767,6 +821,8 @@ export const office: ServerModule = {
     // Reading and changing settings, previewing and importing CSV and reading an export's record run at once: none
     // works on an open document through the headless queue.
     const own = repository && locales ? localeTools({ documents, locales, repository, events, license, fileOf }) : [];
+    // Comments ask for commenting and not editing, and are kept once written: the headless queue asks for editing and may run a tool again.
+    const commenting = comments ? commentTools({ kit, comments, ...mentionablePeople }) : [];
     const review = reviews ? reviewTools({ reviews, offered, engine: Boolean(engine && main) }) : [];
     const queued = registry && tasks ? queuedTools(tools, registry, tasks, documents, collaboration) : tools;
     const firstDay = services.find(FIRST_DAY_FILES);
@@ -776,7 +832,7 @@ export const office: ServerModule = {
     const minutes = services.find(MINUTES_DOCUMENTS);
     const meetingDocuments = minutes && registry && tasks ? [minutesDocumentTool(minutes, () => services.find(MEETING_MINUTES_SOURCE), registry, tasks, license)] : [];
     const branding = brandingCapabilities({ configuration, events });
-    const templates = repository ? orgTemplateCapabilities({ repository, documents, collaboration, license, events }) : [];
+    const templates = repository ? orgTemplateCapabilities({ repository, documents, collaboration, license, events, configuration, blobs: services.find(BLOB_STORAGE)?.area("blobs") }) : [];
     // Periodic staleness sweep (default 7d re-sync/remind, 30d discard) across all workspaces with active worktrees.
     let staleTimer: NodeJS.Timeout | undefined;
     if (reviews && config.worker !== "off") {
@@ -793,7 +849,8 @@ export const office: ServerModule = {
       staleTimer.unref?.();
     }
     return {
-      capabilities: [...queued, ...generated, ...own, ...review, ...samples, ...meetingDocuments, ...branding, ...templates],
+      // Protected parts need no headless editor: they read and submit through collaboration, outside the queue.
+      capabilities: [...queued, ...partTools(partOptions), ...generated, ...own, ...commenting, ...review, ...samples, ...meetingDocuments, ...branding, ...templates],
       close: async () => { if (staleTimer) clearInterval(staleTimer); },
     };
   },

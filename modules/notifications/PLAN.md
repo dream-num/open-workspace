@@ -42,7 +42,7 @@ R10's installed-app and physical-device checks are tracked in the [native call g
 - [ ] The Mail module registers its Stalwart as the organization's own mail server (`OUTBOUND_MAIL.register`), with its DKIM key and host
 - [ ] Identity asks `ready()` before it promises a recovery link by mail (DESIGN.md, "Open")
 
-## MN1, in progress
+## MN1, done
 
 Mentions told after the organization's delay and undone before it ([decision 0094](../../docs/decisions/0094-mentions-held-then-told-and-in-the-editors.md), points 2 and 3; issue #1290). The acceptance scenarios of the [roadmap's row](../../docs/roadmap.md#one-drive-and-one-set-of-people), each with the test that holds it:
 
@@ -55,9 +55,9 @@ Mentions told after the organization's delay and undone before it ([decision 009
 | Whoever lost access to the place, or left, before the delay ends is told nothing | `server/mentions.test.ts`; `apps/api/src/mention-delay.test.ts` (access revoked in Drive) |
 | The delay is the organization's setting with a published default; 0 tells at once | `apps/api/src/mention-delay.test.ts`; `tests/mention-delay.spec.ts` (Admin) |
 | A card is shown only where the organization has cards on | `server/attention.test.ts`; `tests/mention-delay.spec.ts` (Admin) |
-| A removal handled before its mention, or an event handed on again, tells nobody | `server/mentions.test.ts`; `apps/api/src/mention-delay.test.ts` (ten make-and-remove pairs at the worker's own pace, both databases) |
+| A removal handled before its mention, or an event handed on again, tells nobody | `server/mentions.test.ts`; `apps/api/src/mention-delay.test.ts` (ten make-and-remove pairs at the worker's own pace, and a to-do's mention handed on again, both databases) |
 | In Chat the message is delivered at once and only the mention's alert is held, for a name and for everyone; Undo or an edit takes the alert back | `modules/chat/server/service.test.ts`; `apps/api/src/mention-delay.test.ts` (both databases); `tests/mention-delay.spec.ts` |
-| PAT-07 with Chat and to-dos: told once for each mention | `server/mentions.test.ts` (one held mention for Chat's two events); `apps/api/src/mention-delay.test.ts` (To-dos) |
+| PAT-07 with Chat and to-dos: told once for each mention | `server/mentions.test.ts` (one held mention for Chat's two events, in either order; a person named again is a new mention); `apps/api/src/mention-delay.test.ts` (To-dos, also added again) |
 
 - [x] The contract in `platform/core/src/mention.ts`: the removal, the held mention, the capabilities and events, the delay's setting
 - [x] Migration 829 and the repository on memory, SQLite and PostgreSQL, with contract tests; `db:move` copies the table
@@ -67,8 +67,10 @@ Mentions told after the organization's delay and undone before it ([decision 009
 - [x] `MentionNotice` in the client core; Chat and To-dos publish the removal and show the notice
 - [x] After review: holding and cancelling independent of the order and the number of deliveries (rows with a state and the newest event's order); asking again fails closed; a sweep; `author.for`
 - [x] The owner's rule for Chat (2026-12-10): the message at once, only the mention's alert held; `chat.alert.requested`, `MENTION_DELAY`, the told event naming the place
-- [ ] Whether a mention is also delivered into a Chat conversation (decision 0094, "Open"): not built, asked of the owner
-- [ ] The side-by-side with a Google product: there is none for a delayed mention; the notice is recorded as a deliberate difference in [docs/ui/README.md](../../docs/ui/README.md#people)
+- [x] After the third review: a member's own choices reach nobody else. `chat.alert.requested` (version 2) names only the member and the message; whether an alert tells anything is asked of Chat when it is due (`MENTION_ALERTS`). `server/mentions.test.ts`; `apps/api/src/mention-delay.test.ts` (both databases: another member's live channel and program, the outbox)
+- [x] After the fourth review: a person named again by a later request once their earlier mention there ended is a new mention, held with its notice and told again, whatever they did with the earlier notification, which gives way to it; told exactly once per mention by the notification's own id. `server/mentions.test.ts`; `apps/api/src/mention-delay.test.ts` (To-dos, kept and removed alike, the same day and a day later, an event handed on again; both databases)
+- [x] The side-by-side with a Google product: there is none for a delayed mention; the notice is recorded as a deliberate difference in [docs/ui/README.md](../../docs/ui/README.md#people)
+- [ ] Not part of MN1 (issue #1290, "Do not"): whether a mention is also delivered into a Chat conversation (decision 0094, "Open"), asked of the owner
 
 ## What needs the real services
 

@@ -4,10 +4,12 @@ import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { Readable } from "node:stream";
 import { text } from "node:stream/consumers";
 import { after, before, test, type TestContext } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { FileSource } from "@univerjs-pro/collaboration-file-service";
+import { LocalFileBlobStore } from "@univerjs-pro/collaboration-file-blob-local";
+import { FileSource, UniverFileService } from "@univerjs-pro/collaboration-file-service";
 import type { ClusterView, EnableReport, NodeView } from "@open-workspace/core/cluster";
 import { localBlobStores, openBlobStores } from "@open-workspace/connector-storage";
 import { openPostgres } from "@open-workspace/database/postgres/database";
@@ -111,18 +113,26 @@ async function populateLocalOffice(app: Awaited<ReturnType<typeof accountsServer
   const saved = await app.call("PUT", `/workspace-api/files/${id}/content`, { content, preview: "Stored in the snapshot" }, owner);
   assert.equal(saved.status, 200, JSON.stringify(saved.body));
   const bytes = Buffer.from([0, 12, 127, 128, 255]);
+  // An attachment the Univer SDK kept itself, as every one was before pictures became parts of their file (OD2): it
+  // moves with the SDK's records and files, and is still read from there.
+  const sdk = await app.database.collaboration();
+  const kept = new UniverFileService({ database: sdk.files, blobStore: new LocalFileBlobStore({ directory: join(app.data, "files") }), cleanup: false });
+  const { fileID } = await kept.createFile({ name: "budget.bin", contentType: "application/octet-stream", source: FileSource.UnitEmbedded, assign: id, content: Readable.from([bytes]) }, { userID: "hedy" });
+  await kept.dispose();
+  assert.ok(fileID);
+  // One placed by the editors now: a part of the sheet's Drive file, which moves with Drive's rows and bytes.
+  const pictured = Buffer.from([137, 80, 78, 71, 1, 2, 3]);
   const form = new FormData();
-  form.set("file", new Blob([bytes], { type: "application/octet-stream" }), "budget.bin");
+  form.set("file", new Blob([pictured], { type: "image/png" }), "chart.png");
   const address = await app.server.app.listen({ host: "127.0.0.1", port: 0 });
   const upload = await fetch(`${address}/universer-api/stream/file/upload?source=${FileSource.UnitEmbedded}&assign=${encodeURIComponent(id)}`, {
     method: "POST", headers: { ...owner, connection: "close" }, body: form,
   });
   assert.equal(upload.status, 200);
-  const { FileId: fileID } = await upload.json() as { FileId: string };
-  assert.ok(fileID);
+  const { FileId: part } = await upload.json() as { FileId: string };
+  assert.deepEqual((await app.capability("drive.file.part.list", { id }, owner)).body.map((each: { name: string }) => each.name), [part]);
   const written = await app.capability("office.sheet.write", { id, cell: "B3", rows: [["Before conversion", fileID]] }, owner);
   assert.equal(written.status, 200, JSON.stringify(written.body));
-  const sdk = await app.database.collaboration();
   const ctx = { userID: "hedy", customData: {}, request: { unitID: id } };
   const unit = await sdk.database.getUnit(ctx, id);
   const snapshot = await sdk.database.getSnapshot(ctx, id);
@@ -163,7 +173,7 @@ async function populateLocalOffice(app: Awaited<ReturnType<typeof accountsServer
     assert.ok(saved);
     units.push({ id: file.id, context, saved });
   }
-  return { fileID, bytes, ctx, record, unit, sdk, blockID, block, documents, slide, originalSlide: originalSlide.body, units };
+  return { fileID, bytes, part, pictured, ctx, record, unit, sdk, blockID, block, documents, slide, originalSlide: originalSlide.body, units };
 }
 
 test(nativeTransfer
@@ -281,6 +291,10 @@ test(nativeTransfer
     const downloaded = await fetch(`${origin}/universer-api/file/${fileID}/download`, { headers: { ...grace, connection: "close" } });
     assert.equal(downloaded.status, 200);
     assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()), bytes);
+    // The picture placed as a part moved with Drive's rows and bytes, and is read with its sheet named.
+    const picture = await fetch(`${origin}/universer-api/file/${native.part}/download?unitID=${id}`, { headers: { ...grace, connection: "close" } });
+    assert.equal(picture.status, 200);
+    assert.deepEqual(Buffer.from(await picture.arrayBuffer()), native.pictured);
     for (const document of native.documents) {
       const read = await second.capability("office.doc.read", { id: document.id }, hedy);
       assert.equal(read.status, 200, JSON.stringify(read.body));

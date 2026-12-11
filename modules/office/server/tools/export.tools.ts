@@ -71,7 +71,11 @@ export function exportTools(options: ExportOptions): Capability[] {
     const caller = callerOf(context);
     const file = await fileOf(context, given, ...exportable);
     const format = formatOf(file.kind, file.name, asked);
-    if (!await documents.allowed(caller, file.id, "export")) throw new WorkspaceError("forbidden", `Exporting ${file.name} is not allowed to you by its settings.`);
+    if (!await documents.allowed(caller, file.id, "export")) {
+      // Protected parts the caller does not pass are told by name, with how to ask for them (PP1).
+      await documents.protect?.(caller, file.id, "export");
+      throw new WorkspaceError("forbidden", `Exporting ${file.name} is not allowed to you by its settings.`);
+    }
     if (!collaboration || !convert) throw new WorkspaceError("not_configured", "The workspace needs the exchange module and its task queue to export a document.");
     const { type, revision } = await collaboration.open(caller, file.id);
     // The capability task can be leased again after a crash. A flow also names the step when its task runs several exports.

@@ -7,7 +7,7 @@ import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/contex
 import type { Events } from "@open-workspace/server-core/events";
 import { classifyMessageContent, type FileClassificationMeta } from "./classification.ts";
 import { mentionedPeople, type ProviderEvent } from "./provider.ts";
-import type { ChatRepository, StoredConversation, StoredMessage } from "./repository.ts";
+import type { ChatRepository, StoredConversation, StoredMember, StoredMessage } from "./repository.ts";
 import { admitsGuests, notificationReason } from "./rules.ts";
 
 /*
@@ -180,17 +180,16 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
       // owner, 2026-12-10). The message is told of now by the conversation's own rules as if nobody were named, with the
       // follows as they were before it, so whoever hears of mentions only hears nothing until the delay ends.
       const reason = notificationReason({ ...told, mentioned: named && !held });
-      if (!held && !reason) continue;
-      const paused = ((await store.pausedUntil(workspace, member.user)) ?? 0) > deps.now();
       if (held) {
-        // What marks it as a mention for this person is held back, and its alert asked of the notifications module. One
-        // who muted the conversation, chose to be told of nothing there or paused notifications is asked a quiet one:
-        // it raises the marks when the delay ends and tells nothing, and an Undo drops it like any other.
-        const quiet = paused || !notificationReason({ ...told, mentioned: true });
+        // What marks it as a mention for this person is held back, and its alert asked of the notifications module, for
+        // every member it names whatever they chose. The event reaches every member of the conversation and their
+        // programs, so it says nothing of what this one chose: whether the alert tells them anything is asked of Chat
+        // on the server when the delay ends (`alertTells`, MENTION_ALERTS). One who muted the conversation, chose to be
+        // told of nothing there or paused notifications then gets the marks alone, and an Undo drops it like any other.
         await store.holdMentionMarks(workspace, conversation.id, message.id, [member.user], deps.now());
-        await publish(MENTION_ALERT_REQUESTED, { conversation: conversation.id, thread: thread || null, message: message.id, person: member.user, ...(quiet ? { quiet: true } : {}) }, conversation.id);
+        await publish(MENTION_ALERT_REQUESTED, { conversation: conversation.id, thread: thread || null, message: message.id, person: member.user }, conversation.id);
       }
-      if (!reason || paused) continue;
+      if (!reason || ((await store.pausedUntil(workspace, member.user)) ?? 0) > deps.now()) continue;
       const id = randomUUID();
       await store.putNotification({ workspace, id, user: member.user, conversation: conversation.id, thread, message: message.id, position, reason, at: deps.now() });
       await publish("chat.notification.created", { notification: id, conversation: conversation.id, thread: thread || null, message: message.id, reason }, member.user);
@@ -339,11 +338,31 @@ export async function raiseMentionAlert(store: ChatRepository, deps: Pick<Projec
   if (found.thread && found.mentions.includes(user) && !(await store.followers(workspace, found.conversation, found.thread)).some((follow) => follow.user === user)) {
     await store.putFollow({ workspace, conversation: found.conversation, thread: found.thread, user, following: true, at: deps.now() });
   }
-  const conversation = await store.conversation(workspace, found.conversation);
-  const alerts = conversation && notificationReason({ kind: conversation.kind, notify: member.notify, muted: member.muted, mentioned: true, reply: Boolean(found.thread), following: true });
-  if (!alerts || ((await store.pausedUntil(workspace, user)) ?? 0) > deps.now()) return true;
+  if (!await alerts(store, deps.now, found, member)) return true;
   const id = randomUUID();
   await store.putNotification({ workspace, id, user, conversation: found.conversation, thread: found.thread, message: found.id, position: found.position, reason: "mention", at: deps.now() });
   await deps.events?.publish(context, "chat.notification.created", { notification: id, conversation: found.conversation, thread: found.thread || null, message: found.id, reason: "mention" }, { subject: user });
   return true;
+}
+
+/** Whether a mention alerts this member now: not where they muted the conversation, chose None there or paused notifications. */
+async function alerts(store: ChatRepository, now: () => number, message: StoredMessage, member: Pick<StoredMember, "user" | "notify" | "muted">) {
+  const conversation = await store.conversation(message.workspace, message.conversation);
+  return Boolean(conversation && notificationReason({ kind: conversation.kind, notify: member.notify, muted: member.muted, mentioned: true, reply: Boolean(message.thread), following: true }))
+    && ((await store.pausedUntil(message.workspace, member.user)) ?? 0) <= now();
+}
+
+/**
+ * Whether a held mention's alert tells its person anything when its delay ends (MN1, `MENTION_ALERTS`), by their own
+ * choices as they are then, the same rule `raiseMentionAlert` follows. The notifications module asks it on the server,
+ * so a member's choices travel in no event: `chat.alert.requested` reaches every member of the conversation. Nothing
+ * where the message is gone, no longer names them or they left; a place that is not a message of Chat tells.
+ */
+export async function alertTells(store: ChatRepository, now: () => number, workspace: string, user: string,
+  place: { resource: { type: string; id: string }; anchor?: { kind: string; id: string } }): Promise<boolean> {
+  if (place.resource.type !== CONVERSATION || place.anchor?.kind !== "message") return true;
+  const found = await store.message(workspace, place.anchor.id);
+  if (!found || found.conversation !== place.resource.id || found.removedAt || !(found.mentions.includes(user) || found.everyone)) return false;
+  const member = await store.member(workspace, found.conversation, user);
+  return member?.state === "active" && alerts(store, now, found, member);
 }

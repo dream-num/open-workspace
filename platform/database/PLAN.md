@@ -93,15 +93,28 @@ Needs: nothing of this part; the repository's interface is Drive's.
 
 Proves: the files repository's contract on both databases; a moved installation reads the same parts in PostgreSQL (`src/tools/move.test.ts`); the stored-data checks of `pnpm check`.
 
-## OD2, step 1: What a file's content declares of its parts
+## OD2, step 1: What a file's content declares of its parts (dropped)
+
+Dropped by the owner on 2026-12-11 ([on #1287](https://github.com/dream-num/open-workspace/issues/1287#issuecomment-7602535788)). Migration 831 had reached main and stays, since stored schema only moves forward: `file_part_declarations`, `file_part_uses` and `file_parts.unused_since` hold nothing, and the repositories' code over them is gone.
+
+## OD2, step 4: Parts a person freed
 
 Needs: migration 826; the repository's interface is Drive's.
 
-1. Migration 831, the same statement on SQLite and PostgreSQL but for the integer type: `file_part_declarations` (one row per file that ever declared), `file_part_uses` (the names kept versions use), `file_parts.unused_since` with an index over the marked rows. Forward only; no existing row changes, no part is marked and no file has a declaration, so nothing stored is removed until its file's content declares. Both tables go with their file and their organization by foreign key. Done
-2. The files repositories' `partDeclaration`, `putPartDeclaration`, `partUses`, `usePartNames`, `releasePartUses`, `markUnusedParts`, `removeParts`, `workspacesWithUnusedParts` and `filesWithUnusedParts`. Done
-3. The schema snapshots rewritten; the two tables among `workspaceTables`, after `file_parts`. Done
+1. Migration 842, the same statements on SQLite and PostgreSQL but for the integer type: `file_parts.offered_at`, empty until a part's bytes are handed in again, and `file_parts_freed`, one row per part someone freed. Forward only; no existing row changes. It goes with its file and its organization by foreign key. Done
+2. The files repositories' `offerPart`, `freeParts` (takes a part only while its row is the one that was judged), `settleFreedParts`, `freedPart`, `freedParts` and `unsettledFrees`; bytes of parts taken but not settled stay among the referenced ones. Done
+3. The schema snapshots; the table among `workspaceTables`, after `file_parts`. Done
 
-Proves: the files repository's contract on both databases; a moved installation reads the same declaration, names and mark in PostgreSQL (`src/tools/move.test.ts`); the stored-data checks of `pnpm check`.
+Proves: the files repository's contract on both databases; a moved installation reads the same freed parts in PostgreSQL (`src/tools/move.test.ts`); the stored-data checks of `pnpm check`.
+
+## OD3: Upload folders and where files were sent
+
+Needs: OD1.
+
+1. Migration 840: `file_upload_folders` by organization, person, app and place, with Chat's folders copied in as the app `chat`; `file_sent_places` by file, app, place and sender, going with its file. Done
+2. The files repository's `uploadFolder`, `claimUploadFolder`, `recordSent` and `sentPlaces` on both databases; Chat's repository drops its own two. Done
+
+Proves: the contract in `modules/drive/server/testing.ts` on both databases, `src/file-sending.test.ts` (Chat's folders found after the migration), `src/tools/move.test.ts`.. `chat_upload_folders` may be removed by a later release with a data-preserving step.
 
 ## RT1 Writer admission
 

@@ -20,7 +20,11 @@ export function additionalExports(documents: Documents, collaboration: Collabora
     const base = type === UniverType.UNIVER_BASE && format === "tsv";
     if (!board && !sheet && !base) return;
     const caller = { workspace: context.workspace, user: context.actor.id, context };
-    if (!await documents.allowed(caller, unitID, "export")) throw new WorkspaceError("forbidden", "Exporting this document is not allowed.");
+    if (!await documents.allowed(caller, unitID, "export")) {
+      // Protected parts the caller does not pass are told by name, with how to ask for them (PP1).
+      await documents.protect?.(caller, unitID, "export");
+      throw new WorkspaceError("forbidden", "Exporting this document is not allowed.");
+    }
     const { kind, snapshot } = await collaboration.read(caller, unitID);
     signal.throwIfAborted();
     let bytes: Buffer;

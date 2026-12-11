@@ -1,3 +1,5 @@
+import { FILE_RESOURCE_TYPE } from "@open-workspace/core/files";
+import { FilePicker } from "@open-workspace/client-core/files/FilePicker";
 import { Checkbox } from "@open-workspace/client-core/ui/Checkbox";
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { appointmentMeetingType } from "@open-workspace/calendar-contracts/booking";
@@ -109,10 +111,14 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
   const canAddMeet = meetAvailable && !isGuest;
   const defaultConferencing = !event && canAddMeet && calendars.some((entry) => entry.defaultConferencing);
   const initialMeeting = event?.attachments.find((item) => item.type === appointmentMeetingType);
-  const otherAttachments = useMemo(
+  const initialAttachments = useMemo(
     () => (event?.attachments ?? []).filter((item) => item.type !== appointmentMeetingType),
     [event?.attachments],
   );
+  const [otherAttachments, setAttachments] = useState(initialAttachments);
+  const [attachmentNames, setAttachmentNames] = useState<Record<string, string>>({});
+  const [choosingFiles, setChoosingFiles] = useState(false);
+  const filesChanged = JSON.stringify(otherAttachments) !== JSON.stringify(initialAttachments);
   // A timed event is edited on its own zone's wall clock, the one it is kept in.
   // An occurrence of a series is shown at its own time; what the series is changed to is worked out when it is saved.
   const time = occurrence?.time ?? event?.time;
@@ -231,7 +237,7 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
   }
   const snapshot = () => JSON.stringify([allDay, startDate, endDate, startTime, endTime, timeZone]);
   const initial = useRef(snapshot());
-  const content = JSON.stringify([title, rule, description, location, calendar, guests, visibility, busy, meetingState, eventKind, autoDecline, selectedResources]);
+  const content = JSON.stringify([title, rule, description, location, calendar, guests, visibility, busy, meetingState, otherAttachments, eventKind, autoDecline, selectedResources]);
   const initialContent = useRef(content);
   const meetingChanged = initialMeeting ? meetingState !== "attached" : meetingState !== "none";
   const kindChanged = eventKind !== (event?.eventKind ?? "default") || (eventKind !== "default" && autoDecline !== (event?.autoDecline ?? true));
@@ -279,6 +285,7 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
       return [...otherAttachments, { type: appointmentMeetingType, id: meetingId }];
     }
     if (meetingState === "none" && initialMeeting) return otherAttachments;
+    if (filesChanged) return initialMeeting ? [...otherAttachments, initialMeeting] : otherAttachments;
     return undefined;
   }
   async function save(scope?: Scope) {
@@ -423,6 +430,13 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
             </label>}
           </div></div>
           {(event ? event.reminderMinutes !== undefined : calendars.some(entry => entry.remindersAvailable)) && <div className="cal-row"><Bell size={20} aria-hidden/><ReminderField value={reminder} change={setReminder}/></div>}
+          <div className="cal-row"><div className="cal-fields">
+            <button type="button" className="cal-text-button" onClick={() => setChoosingFiles(true)}>{t("calendar.attachments")}</button>
+            {otherAttachments.filter((item) => item.type === FILE_RESOURCE_TYPE).map((item) => <div key={item.id} className="cal-meet-attached">
+              <a href={"#/file/" + encodeURIComponent(item.id)}>{attachmentNames[item.id] ?? t("calendar.openAttachment")}</a>
+              <button type="button" className="cal-round small" aria-label={t("workspace.remove")} onClick={() => setAttachments(otherAttachments.filter((ref) => ref !== item))}><X size={16}/></button>
+            </div>)}
+          </div></div>
           {(meetingState !== "none" || canAddMeet) && <div className="cal-row"><Video size={20} aria-hidden/>
             <div className="cal-fields cal-meet-row">
               {meetingState === "none" && <MaterialButton variant="outlined" onClick={() => { meetingDismissed.current = false; setMeetingState("pending"); }}>{t("calendar.meet.add")}</MaterialButton>}
@@ -553,6 +567,6 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
         <button type="submit" className="cal-filled" disabled={saving || !calendar}>{t("calendar.save")}</button>
       </div>
     </form>
-    {asking && <ScopeDialog title={t("calendar.editRecurring")} choices={rule !== event?.recurrence || meetingChanged || kindChanged || resourcesChanged ? ["following", "all"] : undefined} onClose={() => setAsking(false)} onChoose={(scope) => { setAsking(false); void save(scope); }}/>}
+    {asking && <ScopeDialog title={t("calendar.editRecurring")} choices={rule !== event?.recurrence || meetingChanged || filesChanged || kindChanged || resourcesChanged ? ["following", "all"] : undefined} onClose={() => setAsking(false)} onChoose={(scope) => { setAsking(false); void save(scope); }}/>}
   </Modal>;
 }

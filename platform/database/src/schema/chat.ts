@@ -1933,10 +1933,7 @@ export const chatStatements: ChatStatements = {
   *putStream(workspace, since, at) {
     yield q("INSERT INTO chat_streams (workspace_id, since, at) VALUES (?, ?, ?) ON CONFLICT (workspace_id) DO UPDATE SET since = excluded.since, at = excluded.at", workspace, since, at);
   },
-  *uploadFolder(workspace, user, conversation) {
-    const [row] = yield q("SELECT folder_id FROM chat_upload_folders WHERE workspace_id = ? AND user_id = ? AND conversation_id = ?", workspace, user, conversation);
-    return text(row?.folder_id);
-  },
+
   *bindForward(workspace, user, operation, digest) {
     yield q("INSERT INTO chat_forward_operations (workspace_id, user_id, operation, fingerprint) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING", workspace, user, operation, digest);
     const [row] = yield q("SELECT fingerprint FROM chat_forward_operations WHERE workspace_id = ? AND user_id = ? AND operation = ?", workspace, user, operation);
@@ -1955,14 +1952,7 @@ export const chatStatements: ChatStatements = {
     const rows = yield q(`SELECT message_id, origin_json FROM chat_forward_deliveries WHERE workspace_id = ? AND message_id IN (${list(messages)})`, workspace, ...messages);
     return rows.map(row => ({ message: String(row.message_id), origin: JSON.parse(String(row.origin_json)) }));
   },
-  *claimUploadFolder(workspace, user, conversation, folder, previous) {
-    const rows = previous === undefined
-      ? yield q(`INSERT INTO chat_upload_folders (workspace_id, user_id, conversation_id, folder_id) VALUES (?, ?, ?, ?)
-          ON CONFLICT (workspace_id, user_id, conversation_id) DO NOTHING RETURNING folder_id`, workspace, user, conversation, folder)
-      : yield q(`UPDATE chat_upload_folders SET folder_id = ? WHERE workspace_id = ? AND user_id = ?
-          AND conversation_id = ? AND folder_id = ? RETURNING folder_id`, folder, workspace, user, conversation, previous);
-    return rows.length > 0;
-  },
+
   *messagesAfter(workspace, position, limit, conversation) {
     return (conversation === undefined
       ? yield q("SELECT * FROM chat_messages WHERE workspace_id = ? AND position > ? ORDER BY position LIMIT ?", workspace, position, limit)

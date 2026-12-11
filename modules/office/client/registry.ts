@@ -109,7 +109,6 @@ export async function load(kind: OfficeKind): Promise<EditorModule> {
             ? watchPassage(container, session, file.id, file.kind, options.locale) : undefined;
           const stopCommentStances = !file.protected && isInteractive
             ? watchCommentStances(
-                container,
                 session,
                 file.id,
                 Boolean(file.capabilities?.canComment || file.capabilities?.canEdit),
@@ -118,7 +117,14 @@ export async function load(kind: OfficeKind): Promise<EditorModule> {
               )
             : undefined;
           const stopTarget = isInteractive ? watchOfficeLinkTarget(session, file.id) : undefined;
-          return () => { stopTarget?.(); stopCommentStances?.(); stopPassage?.(); stop(); };
+          // @ in the text, for whoever may write in it (MN2), and in comments, for whoever may comment (MN3). Loaded with its editor's SDK packages, apart from the shell.
+          let stopMentions: (() => void) | undefined, stopped = false;
+          if (isInteractive && session.mentionHost && (file.capabilities?.canEdit !== false || file.capabilities.canComment)) {
+            void import("./mentions").then(({ watchMentions }) => { if (!stopped) stopMentions = watchMentions(container, session.mentionHost!, file); });
+          } else if (!app && !presenting && session.mentionHost) {
+            void import("./mention-cards").then(({ watchMentionCards }) => { if (!stopped) stopMentions = watchMentionCards(session.mentionHost!.injector, file.id); });
+          }
+          return () => { stopped = true; stopMentions?.(); stopTarget?.(); stopCommentStances?.(); stopPassage?.(); stop(); };
         },
         // The SDK's own switch for "do not reach for the keyboard". An editor that is still opening claims the
         // focus once, and a claim that fails against the shell's open menu is never made again: it then takes

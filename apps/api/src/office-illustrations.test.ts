@@ -170,12 +170,14 @@ scenario("GEN-AT-10: Ada creates and inserts an illustration in Slides and an im
   assert.equal(savedSlideEl?.type, "image");
   assert.equal(savedSlideEl?.source, slideEl.fileId);
 
-  // Embedded image download enforces Drive read access: Ada gets the PNG bytes, Bob (unshared) gets 403!
-  const adaImg = await fetch(`${baseUrl}/universer-api/file/${slideEl.fileId}/download`, { headers: ada });
+  // The picture is a part of the presentation's Drive file (OD2), read with the presentation named, under its access:
+  // Ada gets the PNG bytes, Bob (unshared) gets 403.
+  assert.ok(((await ok("drive.file.part.list", { id: deckId })) as { name: string }[]).some((part) => part.name === slideEl.fileId));
+  const adaImg = await fetch(`${baseUrl}/universer-api/file/${slideEl.fileId}/download?unitID=${deckId}`, { headers: ada });
   assert.equal(adaImg.status, 200);
   assert.equal(adaImg.headers.get("content-type"), "image/png");
   assert.equal(Buffer.from(await adaImg.arrayBuffer()).toString("base64"), slidePreview.image.data);
-  const bobImg = await fetch(`${baseUrl}/universer-api/file/${slideEl.fileId}/download`, { headers: bob });
+  const bobImg = await fetch(`${baseUrl}/universer-api/file/${slideEl.fileId}/download?unitID=${deckId}`, { headers: bob });
   assert.equal(bobImg.status, 403);
 
   // Stale revision is refused (GEN-011).
@@ -359,23 +361,26 @@ scenario("B1 security: UnitEmbedded download, sign-url and upload fail closed ac
   assert.ok(fileId);
 
   // Baseline: Ada can sign-url and download her embedded image (and cache-control requires revalidation).
-  const adaSign = await fetch(`${baseUrl}/universer-api/file/${fileId}/sign-url`, { headers: ada });
+  const adaSign = await fetch(`${baseUrl}/universer-api/file/${fileId}/sign-url?unitID=${deckId}`, { headers: ada });
   assert.equal(adaSign.status, 200);
-  const adaDownload = await fetch(`${baseUrl}/universer-api/file/${fileId}/download`, { headers: ada });
+  const adaDownload = await fetch(`${baseUrl}/universer-api/file/${fileId}/download?unitID=${deckId}`, { headers: ada });
   assert.equal(adaDownload.status, 200);
   assert.match(adaDownload.headers.get("cache-control") ?? "", /max-age=0/);
 
-  // 1. Cross-workspace user (Eve in "other") gets 403 on both download and sign-url (fails closed, not open!).
-  const eveDownload = await fetch(`${baseUrl}/universer-api/file/${fileId}/download`, { headers: eve });
-  assert.equal(eveDownload.status, 403);
-  const eveSign = await fetch(`${baseUrl}/universer-api/file/${fileId}/sign-url`, { headers: eve });
-  assert.equal(eveSign.status, 403);
+  // 1. Cross-workspace user (Eve in "other") is refused on both download and sign-url (fails closed, not open!): her
+  // organization has no such document, so it has no such picture either.
+  const eveDownload = await fetch(`${baseUrl}/universer-api/file/${fileId}/download?unitID=${deckId}`, { headers: eve });
+  assert.ok([403, 404].includes(eveDownload.status), String(eveDownload.status));
+  const eveSign = await fetch(`${baseUrl}/universer-api/file/${fileId}/sign-url?unitID=${deckId}`, { headers: eve });
+  assert.ok([403, 404].includes(eveSign.status), String(eveSign.status));
+  // Without the presentation named, a picture's name is nobody's (a copy owns the same names).
+  assert.equal((await fetch(`${baseUrl}/universer-api/file/${fileId}/sign-url`, { headers: ada })).status, 404);
 
   // 2. Restricted agent token (without drive.file read grant) gets 403 on download and sign-url.
   const restricted = await server.app("Restricted bot", ada, almostNothing);
-  const botDownload = await fetch(`${baseUrl}/universer-api/file/${fileId}/download`, { headers: restricted.headers });
+  const botDownload = await fetch(`${baseUrl}/universer-api/file/${fileId}/download?unitID=${deckId}`, { headers: restricted.headers });
   assert.equal(botDownload.status, 403);
-  const botSign = await fetch(`${baseUrl}/universer-api/file/${fileId}/sign-url`, { headers: restricted.headers });
+  const botSign = await fetch(`${baseUrl}/universer-api/file/${fileId}/sign-url?unitID=${deckId}`, { headers: restricted.headers });
   assert.equal(botSign.status, 403);
 
   // 3. Unauthorized UnitEmbedded upload: Bob (same workspace, no edit), Eve (other workspace) and restricted bot all get 403.
@@ -401,13 +406,13 @@ scenario("B1 security: UnitEmbedded download, sign-url and upload fail closed ac
 
   // Share read-only with Bob: Bob can download, but STILL cannot upload UnitEmbedded blobs to Ada's deck.
   await ok("drive.access.grant", { id: deckId, subject: { kind: "user", id: "bob" }, role: "viewer" });
-  assert.equal((await fetch(`${baseUrl}/universer-api/file/${fileId}/download`, { headers: bob })).status, 200);
+  assert.equal((await fetch(`${baseUrl}/universer-api/file/${fileId}/download?unitID=${deckId}`, { headers: bob })).status, 200);
   assert.equal((await tryUpload(bob, deckId)).status, 403);
 
   // 4. After parent file is trashed, download and sign-url return 403 even for the owner!
   await ok("drive.file.trash", { id: deckId });
-  const trashedDownload = await fetch(`${baseUrl}/universer-api/file/${fileId}/download`, { headers: ada });
+  const trashedDownload = await fetch(`${baseUrl}/universer-api/file/${fileId}/download?unitID=${deckId}`, { headers: ada });
   assert.equal(trashedDownload.status, 403);
-  const trashedSign = await fetch(`${baseUrl}/universer-api/file/${fileId}/sign-url`, { headers: ada });
+  const trashedSign = await fetch(`${baseUrl}/universer-api/file/${fileId}/sign-url?unitID=${deckId}`, { headers: ada });
   assert.equal(trashedSign.status, 403);
 });

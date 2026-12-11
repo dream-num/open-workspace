@@ -29,7 +29,7 @@ Needs: L2, CA1. Extends `todos.list.share` with `chat.conversation` subjects, pr
 
 ## MN1: mentions told after a delay
 
-The notifications module's package ([its plan](../notifications/PLAN.md#mn1-in-progress)); what is To-dos' own:
+The notifications module's package ([its plan](../notifications/PLAN.md#mn1-done)); what is To-dos' own:
 
 - [x] `todos.mention.removed` declared beside `todos.mention.created`, published when a related member is taken out and when a to-do with related members is deleted
 - [x] The platform's `MentionNotice` in the calendar's Tasks view and grid, with `mentionMade()` after a save that changed the related members; Undo takes the person out again

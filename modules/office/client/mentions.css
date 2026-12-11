@@ -1,0 +1,4 @@
+/* The @ panel in the editors' text (MN2): the platform's people list (interfaces/google/skin/people.css), placed by the
+   SDK's popup beside the text rather than under a field of its own. */
+.pp-popup.office-mention-panel { position: static; inset: auto; width: min(400px, calc(100vw - 32px)); max-height: min(392px, 45dvh); }
+.office-mention-card { width: min(320px, calc(100vw - 16px)); }

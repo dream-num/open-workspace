@@ -1,9 +1,10 @@
-import { ICommandService, LocaleService, UniverInstanceType, UserManagerService, type Plugin, type PluginCtor, type Univer } from "@univerjs/core";
+import { ICommandService, IMentionIOService, LocaleService, ObjectPermissionService, UniverInstanceType, UserManagerService, type Plugin, type PluginCtor, type Univer } from "@univerjs/core";
 import type { FUniver } from "@univerjs/core/facade";
 import { UniverCollaborationPlugin } from "@univerjs-pro/collaboration";
 import { CollaborationController, CollaborationStatus, DataLoaderService, getLocalCacheKey, ILocalCacheService, MemberService, UniverCollaborationClientPlugin } from "@univerjs-pro/collaboration-client";
 import { BrowserCollaborationSocketService, UniverCollaborationClientUIPlugin } from "@univerjs-pro/collaboration-client-ui";
 import { UniverThreadCommentDataSourcePlugin } from "@univerjs-pro/thread-comment-datasource";
+import { UnitObject } from "@univerjs/protocol";
 import { catchError, distinctUntilChanged, EMPTY, from, map, of, startWith, switchMap } from "rxjs";
 import "@univerjs-pro/collaboration-client-ui/lib/index.css";
 import "./collaboration.css";
@@ -17,6 +18,7 @@ import { officeReviewCapabilities, type DocumentWorktree } from "@open-workspace
 import type { OfficeKind } from "./kinds";
 import type { OfficeMountOptions } from "./session";
 import { agentApp, onAgentPage, setAgentApp, takeHeldToken } from "./agent-page";
+import { WorkspaceMentionIOService } from "./mention-io";
 import { translateText } from "@open-workspace/client-core/i18n";
 import { type PackLanguage, packLanguage, univerLocale } from "./commands";
 
@@ -176,14 +178,27 @@ export async function collaborationPlugins(
       authzUrl: view || (presentation?.role === "follower" && !(fileCapabilities?.canEdit || fileCapabilities?.canComment))
         ? `${base()}/authz/view`
         : `${base()}/authz`,
+      // The people the SDK asks for come from the workspace's directory: its own source asks a route the workspace
+      // does not serve (MN2, mention-io.ts).
+      override: [[IMentionIOService, { useClass: WorkspaceMentionIOService }], ...view?.override ?? []],
+      // Protected parts beyond a workbook's ranges and sheets (PP1, decision 0095), which every editor of the SDK but
+      // the PDF's offers. The workspace answers each as a part under the file and checks every change against it. The
+      // document itself is among them: an editor asks about the parts of a document only once it asked about that.
+      objectPermissionTypes: [
+        UnitObject.Document, UnitObject.Slide, UnitObject.Base, UnitObject.Board,
+        UnitObject.DocumentSection, UnitObject.DocumentParagraph, UnitObject.DocumentEntity, UnitObject.SlidePage, UnitObject.SlideMaster, UnitObject.SlideElement,
+        UnitObject.BaseTable, UnitObject.BaseField, UnitObject.BaseRecord, UnitObject.BaseView, UnitObject.BaseDashboard, UnitObject.BoardElement,
+      ],
       // Shown from the SDK's own configuration, such as the merge preview's snapshot in memory: no session, no saves.
-      ...(view ? { enableCollaboration: false, ...(view.override ? { override: view.override } : {}) } : {}),
+      ...(view ? { enableCollaboration: false } : {}),
       snapshotServerUrl: view?.snapshotServerUrl ?? branch?.snapshotServerUrl ?? `${base()}/snapshot`,
       collabSubmitChangesetUrl: branch?.collabSubmitChangesetUrl ?? `${base()}/comb`,
       collabWebSocketUrl: `${branch?.collabWebSocketUrl ?? `${base().replace(/^http/, "ws")}/comb/connect`}${forUnit}`,
       loginUrlKey: `${window.location.origin}/`,
+      // A picture is uploaded for the unit in focus, which is this document, and kept as a part of its Drive file (OD2).
+      // Its address names the document too: a copy owns pictures of the same names, under its own access.
       uploadFileServerUrl: `${base()}/stream/file/upload`,
-      signUrlServerUrl: `${base()}/file/{fileID}/sign-url`,
+      signUrlServerUrl: `${base()}/file/{fileID}/sign-url${forUnit}`,
       downloadEndpointUrl: `${window.location.origin}/`,
       wsSessionTicketUrl: `${branch?.wsSessionTicketUrl ?? `${base()}/user/session-ticket`}${forUnit}`,
       sendChangesetTimeout: 200,
@@ -271,6 +286,15 @@ export async function prepare(univer: Univer, kind: OfficeKind, options: OfficeM
     if (container) univer.onDispose(workingAs(container, file.id, options.locale));
   }
   for (const pack of await texts(kind, options.locale)) injector.get(LocaleService).load({ [univerLocale(options.locale)]: pack as never });
+  if (file) {
+    // Only the document that is open has protected parts. The small documents an editor types in, a cell's, the formula
+    // bar's, a comment's, are units of the same kinds, and the server, which knows none of them, would refuse each.
+    const objects = injector.get(ObjectPermissionService);
+    const supports = objects.supports.bind(objects);
+    objects.supports = (target) => target.unitId === file.id && supports(target);
+  }
+  // Whom a protection names is chosen with the workspace's picker of people, in the editor's own panels (PP1).
+  if (file && kind !== "pdf" && !options.view && !options.presentation) await (await import("./parts-ui")).sharedPartPeople(univer, kind, file.id);
   injector.get(UserManagerService).setCurrentUser({ userID: user.id, name: user.name, avatar: user.avatar ?? "" });
 }
 

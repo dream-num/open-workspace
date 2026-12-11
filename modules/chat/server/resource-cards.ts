@@ -20,7 +20,7 @@ import type { ChatRepository } from "./repository.ts";
 export const MAX_MESSAGE_LINKS = 5;
 
 const GRANTABLE_ROLES = new Set(["viewer", "commenter", "editor"]);
-const isDriveFileCardType = (type: string) => type === "drive.file" || type === "office.link";
+export const isDriveFileCardType = (type: string) => type === "drive.file" || type === "office.link";
 
 const KIND_LABELS_EN: Readonly<Record<ResolvedCardKind, string>> = {
   doc: "Docs",

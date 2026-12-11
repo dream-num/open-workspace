@@ -12,13 +12,21 @@
 .mi-view .mi-stage canvas { border-radius: var(--ow-radius-4); }
 .mi-transform .mi-stage { overflow: hidden; touch-action: none; }
 .mi-transform .mi-stage canvas { position: absolute; inset: 0; }
+.mi-view .mi-sheet { position: relative; }
+.mi-transform .mi-sheet { display: contents; }
+/* The part a model is to change: what lies outside it is darkened, as outside the frame. */
+.mi-sheet[data-area] canvas { touch-action: none; cursor: crosshair; }
+.mi-dim { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.mi-dim div { position: absolute; box-shadow: 0 0 0 200vmax rgba(0, 0, 0, .5); }
+.mi-area { position: absolute; border: 1px solid var(--ow-color-on-preview-stage); cursor: move; touch-action: none; }
 
 .mi-head { flex: 0 0 auto; display: grid; justify-items: center; gap: 4px; padding: 12px 16px 4px; }
 .mi-head h2 { margin: 0; font: var(--ow-font-weight-regular) var(--ow-font-size-22)/var(--ow-font-line-28) var(--ow-font-family-display); }
 .mi-head p { margin: 0 0 8px; font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); color: var(--ow-color-on-preview-stage-variant); }
 .mi-ratios { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .mi-chip { height: var(--ow-control-height-32); padding: 0 14px; border: 1px solid var(--ow-color-preview-outline); border-radius: var(--ow-radius-16); background: transparent; }
-.mi-chip:hover, .mi-round:hover, .mi-outlined:hover:not(:disabled) { background: var(--ow-color-preview-hover); }
+.mi-marked { display: inline-flex; align-items: center; gap: 8px; }
+.mi-chip:hover:not(:disabled), .mi-round:hover, .mi-outlined:hover:not(:disabled) { background: var(--ow-color-preview-hover); }
 .mi-chip[aria-pressed="true"], .mi-round[aria-pressed="true"] { border-color: transparent; background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
 .mi-round { display: inline-grid; place-items: center; width: 32px; height: var(--ow-control-height-32); padding: 0; border: 1px solid var(--ow-color-preview-outline); border-radius: var(--ow-radius-16); background: transparent; }
 
@@ -40,6 +48,26 @@
 .mi-pill { height: var(--ow-control-height-40); padding: 0 24px; border: 0; border-radius: var(--ow-radius-pill); font-weight: var(--ow-font-weight-medium); }
 .mi .mi-outlined { border: 1px solid var(--ow-color-preview-outline); background: transparent; }
 .mi .mi-done { background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
+
+/* What a model can do, under the picture: one line that wraps, and the last problem above it. */
+.mi-change { flex: 0 0 auto; display: grid; justify-items: center; gap: 8px; padding: 12px 16px 16px; }
+.mi-change p { margin: 0; }
+.mi-sent { font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); color: var(--ow-color-on-preview-stage-variant); text-align: center; }
+.mi-working, .mi-problem { display: flex; align-items: center; justify-content: center; gap: 12px; min-height: var(--ow-control-height-40); max-width: 100%; }
+.mi-plain { display: inline-grid; place-items: center; flex: 0 0 auto; width: 32px; height: var(--ow-control-height-32); padding: 0; border: 0; border-radius: var(--ow-radius-16); background: transparent; }
+.mi-plain:hover { background: var(--ow-color-preview-hover); }
+
+.mi-ask { display: flex; align-items: flex-end; gap: 8px; width: min(658px, 100%); padding: 8px; border: 1px solid var(--ow-color-preview-outline); border-radius: var(--ow-radius-28); }
+.mi-ask:focus-within { border-color: var(--ow-color-on-preview-stage); }
+.mi-ask textarea, .mi-ask input { flex: 1; min-width: 0; padding: 10px 12px; border: 0; background: transparent; color: inherit; font: inherit; resize: none; field-sizing: content; max-height: 120px; }
+.mi-ask :is(textarea, input)::placeholder { color: var(--ow-color-on-preview-stage-variant); }
+.mi-ask :is(textarea, input):focus { outline: none; }
+.mi-ask button { display: grid; place-items: center; flex: 0 0 auto; width: 40px; padding: 0; height: var(--ow-control-height-40); border: 0; border-radius: var(--ow-radius-pill); }
+
+.mi-text { display: flex; align-items: flex-end; gap: 12px; width: min(658px, 100%); }
+.mi-text label { flex: 1; min-width: 0; display: grid; gap: 4px; font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); color: var(--ow-color-on-preview-stage-variant); }
+.mi-text input { min-width: 0; height: var(--ow-control-height-40); padding: 0 12px; border: 1px solid var(--ow-color-preview-outline); border-radius: var(--ow-radius-8); background: transparent; color: var(--ow-color-on-preview-stage); font-size: var(--ow-font-size-14); }
+.mi-text input::placeholder { color: var(--ow-color-on-preview-stage-variant); }
 
 /* On a phone the proportions wrap and the ruler keeps the full width under the quarter turn and Reset. */
 @media (max-width: 599px) {

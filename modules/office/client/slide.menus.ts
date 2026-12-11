@@ -12,7 +12,7 @@ import type { ToolEntry } from "@open-workspace/client-core/ui/Toolbar";
 import type { EditorContext } from "./session";
 import { shapes } from "./shapes";
 import {
-  commandEntry, exportEntry, noExport, commandRun, fileMenu, fontOptions, fullScreen, helpMenu, historyTools, pickImage, sizeOptions, unavailable, undoRedo,
+  commandEntry, driveImageEntry, exportEntry, noExport, commandRun, fileMenu, fontOptions, fullScreen, helpMenu, historyTools, pickImage, sizeOptions, unavailable, undoRedo,
   watermarkMenu, zoomMenu, zoomTool, type CommandRef,
 } from "./shared";
 import { SlidePageLayoutTypeEnum, type PageEdge, type SlideSession, type TextFormat } from "./slide";
@@ -45,6 +45,7 @@ const edges: { edge: PageEdge; label: string }[] = [
 // Commands of the feature plugins, by ID. Those marked "slide" take the active slide as their target.
 const commands = {
   print: "slide.operation.print-open",
+  protection: "slide.operation.open-permission-panel",
   ruler: "slide.operation.contextmenu.toggle-ruler",
   speakerNotes: "slide.operation.contextmenu.open-speaker-notes-dialog",
   objects: "slide.operation.contextmenu.open-object-list-panel",
@@ -127,6 +128,7 @@ export function menus(session: SlideSession): MenuGroup<Context>[] {
     ] },
     { id: "insert", label: "Insert", entries: [
       { id: "insert.image", label: "Image", run: insertImage },
+      driveImageEntry<SlideSession>((session, part) => session.addImage(part, true)),
       { id: "insert.text", label: "Text box", run: ({ session }) => session.addText() },
       { id: "insert.shape", label: "Shape", children: shapes.map(({ type, label }) => (
         { id: `insert.shape.${type}`, label, run: ({ session }) => session.addShape(type) })) },
@@ -234,6 +236,8 @@ export function menus(session: SlideSession): MenuGroup<Context>[] {
       unavailable("tools.spelling", "Spelling", "unsupported"),
       unavailable("tools.notifications", "Notification settings", "server"),
       translateEntry("slide", "Translate presentation"),
+      // A slide and an object are protected from their own menus (PP1).
+      command("tools.protect.slide", "Protect masters and layouts", commands.protection),
       unavailable("tools.accessibility", "Accessibility", "unsupported"),
     ] },
     helpMenu(session),

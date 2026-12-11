@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   accessSettings, accessSettingKeys, actions, atLeast, capabilityOf, fixedRole, higher, isModuleSubject, ORGANIZATION_ROLE_SUBJECT, rank, settingOf,
   type AccessExplanation, type AccessSetting, type Action, type FileCapabilities, type Role, type SettingInEffect, type Subject,
@@ -7,6 +7,9 @@ import {
 import { capabilityActTargets, selectCapabilityActs } from "@open-workspace/core/capability";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import {
+  PART_ROLE, partReaches, type Part, type PartAnswer, type PartChanged, type PartDecision, type PartExplanation, type PartGrant, type PartKind, type PartLine,
+} from "@open-workspace/core/parts";
 import { administers } from "@open-workspace/core/organization";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { AgentLimit, AgentLimits } from "@open-workspace/server-core/agents";
@@ -51,6 +54,8 @@ export interface AuthorizationOptions {
   departmentsOf?(workspace: string, userId: string): Promise<string[]>;
   /** Whether someone is a member of the organization at all, for a grant that names them. */
   isMember(workspace: string, userId: string): Promise<boolean>;
+  /** A member's role in the organization, for a decision made for somebody who is not asking. Absent: an ordinary member. */
+  roleOf?(workspace: string, userId: string): Promise<ExecutionContext["role"]>;
   /**
    * Whether an id is a service account of the organization (decision 0056), which a grant may name as it names a
    * member: a service account is nobody's member and has only what it is given by name. Absent: there are none.
@@ -66,6 +71,8 @@ export interface AuthorizationOptions {
   checkTrustedDomain?(workspace: string, userId: string): Promise<void>;
   /** Told after a grant or a setting changed, inside its transaction. */
   changed?(context: ExecutionContext, resource: ResourceRef, change: Record<string, unknown>): Promise<void>;
+  /** Told after a part was made or changed (decision 0095), inside its transaction. */
+  partChanged?(context: ExecutionContext, part: Part, what: PartChanged): Promise<void>;
   now?(): number;
 }
 
@@ -73,7 +80,7 @@ const verbs: Partial<Record<Action, string>> = {
   read: "Opening it", comment: "Commenting", edit: "Changing it", create_child: "Adding to it", move: "Moving it", trash: "Putting it in Trash",
   restore: "Bringing it back", delete: "Deleting it for good", list_access: "Seeing who has access", share: "Adding people",
   manage_access: "Changing who has access", copy: "Copying from it", duplicate: "Making a copy", print: "Printing it", download: "Downloading it",
-  export: "Exporting it", read_history: "Seeing its versions", restore_version: "Restoring a version",
+  export: "Exporting it", read_history: "Seeing its versions", restore_version: "Restoring a version", protect: "Protecting a part of it",
 };
 /** How long the standing of an agent found for one call is kept: the call's own span. */
 const VOUCHED_MS = 60_000;
@@ -138,7 +145,10 @@ export interface AudienceReads {
   readableAmong(context: ExecutionContext, type: string, ids: readonly string[]): Promise<{ placements: Map<string, Placement>; readable: Set<string> } | undefined>;
 }
 
-export function createAuthorization(options: AuthorizationOptions): Authorization & AudienceReads {
+/** What the access review asks beside the port: the kinds of parts modules registered (decision 0095), to say what a grant on one is inside. */
+export interface PartReads { partTypes(): readonly PartKind[] }
+
+export function createAuthorization(options: AuthorizationOptions): Authorization & AudienceReads & PartReads {
   const { repository } = options;
   const now = options.now ?? Date.now;
   const resolvers = new Map<string, ResourceResolver>();
@@ -481,6 +491,306 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
     });
   }
 
+
+  /* ---- parts of a resource (decision 0095): a narrowing under the parent, decided after it ---- */
+
+  const partKinds = new Map<string, PartKind & { ready?: (workspace: string, parent: string) => Promise<void> }>();
+  const partKindOf = (type: string) => {
+    const found = partKinds.get(type);
+    if (!found) throw new WorkspaceError("unsupported", `Nothing here decides parts of the kind ${type}.`);
+    return found;
+  };
+  const noPart = () => new WorkspaceError("not_found", "There is no such protected part, or it is not in a file shared with you.");
+  const partRef = (workspace: string, part: { type: string; id: string }): ResourceRef => ({ workspace, type: part.type, id: part.id });
+
+  /** The parent as the caller finds it, decided as it always is: a part never changes the parent's answer. */
+  async function parentOf(context: ExecutionContext, kind: PartKind, parent: string) {
+    const found = await one(context, { workspace: context.workspace, type: kind.parent, id: parent });
+    if (!found.decision.role || !found.decision.answers.read.allowed) throw noPart();
+    return found;
+  }
+
+  /** Whether someone else has a role that changes the parent, decided as they would be themselves. */
+  async function changesParent(context: ExecutionContext, kind: PartKind, parent: string, user: string) {
+    const member = await options.isMember(context.workspace, user);
+    if (!member && !await options.isServiceAccount?.(context.workspace, user)) return false;
+    const { delegation: _delegation, role: _role, ...rest } = context;
+    const role = !member ? undefined : options.roleOf ? await options.roleOf(context.workspace, user) : "member";
+    const found = await one({ ...rest, ...(role ? { role } : {}), actor: { id: user, name: user, kind: "person" } }, { workspace: context.workspace, type: kind.parent, id: parent }).catch(() => undefined);
+    return atLeast(found?.decision.role, "editor");
+  }
+
+  /** Whom a part names among the subjects the parent was decided for: how it names the caller. */
+  function namedIn(grants: GrantRow[], data: Loaded) {
+    const sources: PartExplanation["sources"] = [];
+    for (const grant of grants) {
+      if (!data.subjectKeys.has(subjectKey(grant.subject)) || grant.role !== PART_ROLE) continue;
+      // A set a module keeps may give a person less than the grant says, as on any resource (CHAT-065).
+      const ceiling = isModuleSubject(grant.subject) ? data.ceilings.get(`${grant.subject.kind}:${grant.subject.id}`) : undefined;
+      if (ceiling && rank(ceiling) < rank(PART_ROLE)) continue;
+      const via = grant.subject.kind === "user" ? "direct" : grant.subject.kind === ORGANIZATION_ROLE_SUBJECT ? "role" : grant.subject.kind === "members" ? "members" : "group";
+      sources.push({ via, subject: grant.subject });
+    }
+    return sources;
+  }
+
+  /**
+   * One part's answers: the parent's answer first, never widened, then the part's own line. Viewing is the parent's
+   * reading. Managing needs changing the parent, and then having made the part or managing the parent's access, which
+   * its owner and managers do. Every other action needs changing the parent, and then being its owner, the part's maker,
+   * someone named on the part, or a line open to all. A maker whose role changes the parent no longer is nobody here.
+   */
+  function decidePart(context: ExecutionContext, id: string, part: Part | undefined, grants: GrantRow[], parent: ReturnType<typeof decide>, data: Loaded, asked: readonly string[]): PartDecision & { sources: PartExplanation["sources"] } {
+    const { owner } = parent;
+    const sources = part ? namedIn(grants, data) : [];
+    const named = sources.length > 0;
+    const maker = part?.createdBy === context.actor.id && atLeast(parent.role, "editor");
+    const lineOf = (action: string) => part?.line.actions?.[action] ?? part?.line.edit ?? "named";
+    const answers: Record<string, PartAnswer> = {};
+    for (const action of asked) {
+      const read = parent.answers.read;
+      if (action === "view") { answers[action] = read.allowed ? { allowed: true } : { allowed: false, ...(read.limitedBy ? { limitedBy: read.limitedBy } : {}) }; continue; }
+      const edit = parent.answers.edit;
+      if (!edit.allowed) { answers[action] = { allowed: false, ...(edit.limitedBy ? { limitedBy: edit.limitedBy } : {}) }; continue; }
+      const allowed = action === "manage" ? owner || maker || parent.answers.manage_access.allowed : owner || maker || named || lineOf(action) === "all";
+      answers[action] = allowed ? { allowed: true } : { allowed: false, limitedBy: { kind: "part", where: id, needs: action === "manage" ? "manager" : "editor" } };
+    }
+    const passes = owner || maker || named || (Boolean(part) && part!.line.edit === "all" && Object.values(part!.line.actions ?? {}).every((reach) => reach === "all"));
+    return { id, known: Boolean(part), named, owner, maker, passes, answers, sources };
+  }
+
+  /** Everything needed to decide some parts of one parent for the caller: the parent's decision, the parts, their grants. */
+  async function partsDecided(context: ExecutionContext, type: string, parent: string, ids?: string[]) {
+    const kind = partKindOf(type);
+    const found = await parentOf(context, kind, parent);
+    const rows = ids ? (await repository.parts(context.workspace, type, ids)).filter((part) => part.parent === parent)
+      : await repository.partsUnder(context.workspace, type, [parent]);
+    const grants = rows.length ? await repository.grants(context.workspace, type, rows.map((part) => part.id)) : [];
+    const byPart = new Map<string, GrantRow[]>();
+    for (const grant of grants) byPart.set(grant.resource, [...byPart.get(grant.resource) ?? [], grant]);
+    const parts = new Map(rows.map((part) => [part.id, part]));
+    const decideOne = (id: string, asked: readonly string[]) => decidePart(context, id, parts.get(id), byPart.get(id) ?? [], found.decision, found.data, asked);
+    return { kind, ...found, parts, byPart, decideOne };
+  }
+
+  /** The part a reference names, with its parent's decision for the caller. */
+  async function partAt(context: ExecutionContext, ref: ResourceRef) {
+    if (ref.workspace !== context.workspace) throw noPart();
+    partKindOf(ref.type);
+    const [part] = await repository.parts(context.workspace, ref.type, [ref.id]);
+    if (!part) throw noPart();
+    const decided = await partsDecided(context, ref.type, part.parent, [ref.id]);
+    return { part, ...decided };
+  }
+
+  function partRefusal(action: string, part: { id: string; name: string }, answer: PartAnswer, data: Loaded, placement: Placement) {
+    const limited = answer.limitedBy;
+    if (limited?.kind !== "part") {
+      const fileAction: Action = action === "view" ? "read" : "edit";
+      if (limited?.kind === "policy" && limited.where === "label" && placement.restrictions?.refusal) return placement.restrictions.refusal(fileAction);
+      return (limited?.kind === "drive" ? placement.boundary?.refusal?.() : undefined) ?? refusal(fileAction, limited ?? { kind: "role", needs: "editor" }, data);
+    }
+    const named = part.name ? `"${part.name}"` : "this part";
+    return new WorkspaceError("forbidden", limited.needs === "manager"
+      ? `Changing the protection of ${named} is for whoever protected it and for the file's owner and managers.`
+      : `${named} is protected: only whoever protected it, the people its protection names and the file's owner change it. Ask for access to it.`,
+    { detail: { part: { id: part.id, name: part.name }, needs: limited.needs ?? "editor" } as unknown as Record<string, never> });
+  }
+
+  function checkedLine(line: PartLine | undefined): PartLine {
+    if (!line || !partReaches.includes(line.edit)) throw new WorkspaceError("invalid_input", `A protected part's line is one of ${partReaches.join(", ")}.`);
+    for (const [action, reach] of Object.entries(line.actions ?? {})) {
+      if (!partReaches.includes(reach) || action === "view" || action === "manage") throw new WorkspaceError("invalid_input", `The line for ${action} is one of ${partReaches.join(", ")}.`);
+    }
+    return { edit: line.edit, ...(line.actions && Object.keys(line.actions).length ? { actions: { ...line.actions } } : {}) };
+  }
+  const listedGrants = (grants: GrantRow[]): PartGrant[] => grants.filter((grant) => grant.role === PART_ROLE)
+    .map((grant) => ({ subject: grant.subject, grantedBy: grant.grantedBy, grantedAt: grant.grantedAt }));
+  /** The context of the service's own work on a part, outside anyone's request. */
+  const systemOf = (workspace: string): ExecutionContext => ({ workspace, actor: { id: "system", name: "Open Workspace", kind: "system" }, scopes: [], channel: "page", requestId: randomUUID() });
+
+  const putNamed = async (store: Parameters<Parameters<typeof changeGrant>[0]>[0], context: ExecutionContext, part: Part, subject: Subject) => {
+    await store.putGrant(context.workspace, { type: part.type, resource: part.id, subject, role: PART_ROLE, grantedBy: context.actor.id, grantedAt: now() });
+    await options.changed?.(context, partRef(context.workspace, part), { subject, role: PART_ROLE, parent: part.parent });
+  };
+
+  const parts: PartReads & Pick<Authorization, "registerParts" | "createPart" | "changePart" | "partsOf" | "decideParts" | "checkPart" | "explainPart" | "partGrants"
+    | "grantPart" | "revokePart" | "unpassedParts" | "boundParts" | "adoptParts"> = {
+    partTypes: () => [...partKinds.values()],
+    registerParts(kind, ready) {
+      if (partKinds.has(kind.type)) throw new Error(`Two modules keep parts of the kind ${kind.type}.`);
+      if (!isModuleSubject({ kind: kind.type as Subject["kind"], id: "" } as Subject)) throw new Error(`A kind of part is named <module>.<type>, not ${kind.type}.`);
+      partKinds.set(kind.type, { type: kind.type, parent: kind.parent, ...(ready ? { ready } : {}) });
+    },
+    async createPart(context, draft) {
+      const kind = partKindOf(draft.type);
+      const { placement, data, decision } = await parentOf(context, kind, draft.parent);
+      if (!decision.answers.protect.allowed) throw refusal("protect", decision.answers.protect.limitedBy!, data);
+      const line = checkedLine(draft.line);
+      if (!draft.kind?.trim()) throw new WorkspaceError("invalid_input", "A protected part says what kind of part it is.");
+      const isOwner = (subject: Subject) => !placement.boundary && subject.kind === "user" && subject.id === placement.owner;
+      const maker: Subject = { kind: "user", id: context.actor.id };
+      // The parent's owner passes every line already: naming them would say nothing. Its maker passes what they protected.
+      const named = (draft.named ?? []).filter((subject) => !isOwner(subject) && !sameSubject(subject, maker));
+      for (const subject of named) await grantable(context, placement, subject);
+      if (!decision.owner && context.actor.kind !== "system") named.unshift(maker);
+      const at = now();
+      // Out of effect until its parent's content binds it: a protection nobody finds in the document keeps nobody out.
+      const part: Part = {
+        type: kind.type, id: randomUUID(), parent: draft.parent, kind: draft.kind.trim(), name: (draft.name ?? "").trim(), line,
+        ...(draft.detail ? { detail: draft.detail } : {}), createdBy: context.actor.id, createdAt: at, changedBy: context.actor.id, changedAt: at, version: 1, removedAt: at,
+      };
+      await changeGrant(async (store) => {
+        if (!await store.putPart(context.workspace, part, 0)) throw new WorkspaceError("conflict", "That part exists already.");
+        for (const subject of named) await putNamed(store, context, part, subject);
+        await options.partChanged?.(context, part, "created");
+      });
+      return part;
+    },
+    async changePart(context, ref, change) {
+      const { part, decideOne, data, placement } = await partAt(context, ref);
+      const answer = decideOne(part.id, ["manage"]).answers.manage;
+      if (!answer.allowed) throw partRefusal("manage", part, answer, data, placement);
+      if (change.expectedVersion !== undefined && change.expectedVersion !== part.version) {
+        throw new WorkspaceError("conflict", "Someone changed this protection after you read it. Read it again to see their change.");
+      }
+      const next: Part = {
+        ...part, ...(change.name !== undefined ? { name: change.name.trim() } : {}), ...(change.line ? { line: checkedLine(change.line) } : {}),
+        ...(change.detail ? { detail: change.detail } : {}), changedBy: context.actor.id, changedAt: now(), version: part.version + 1,
+      };
+      await repository.atomically(async (store) => {
+        if (!await store.putPart(context.workspace, next, part.version)) throw new WorkspaceError("conflict", "Someone changed this protection at the same time. Try again.");
+        await options.partChanged?.(context, next, "changed");
+      });
+      return next;
+    },
+    async partsOf(context, type, parent, options = {}) {
+      const kind = partKindOf(type);
+      await parentOf(context, kind, parent);
+      const rows = options.ids ? await repository.parts(context.workspace, type, options.ids) : await repository.partsUnder(context.workspace, type, [parent]);
+      return rows.filter((part) => part.parent === parent && (options.removed || part.removedAt === undefined));
+    },
+    async decideParts(context, type, parent, ids, asked) {
+      const { decideOne } = await partsDecided(context, type, parent, [...new Set(ids)]);
+      return new Map(ids.map((id) => {
+        const { sources: _sources, ...decision } = decideOne(id, asked);
+        return [id, decision];
+      }));
+    },
+    async checkPart(context, ref, action) {
+      const { part, decideOne, data, placement } = await partAt(context, ref);
+      const { sources: _sources, ...decision } = decideOne(part.id, [action]);
+      const answer = decision.answers[action];
+      if (!answer.allowed) throw partRefusal(action, part, answer, data, placement);
+      return decision;
+    },
+    async explainPart(context, ref) {
+      const { part, decideOne, kind, decision } = await partAt(context, ref);
+      const asked = [...new Set(["view", "edit", "manage", ...Object.keys(part.line.actions ?? {})])];
+      const decided = decideOne(part.id, asked);
+      return {
+        part, named: decided.named, owner: decided.owner, maker: decided.maker, passes: decided.passes, held: await changesParent(context, kind, part.parent, part.createdBy), sources: decided.sources,
+        parent: { type: kind.parent, id: part.parent, role: decision.role ?? null }, actions: decided.answers,
+      };
+    },
+    async partGrants(context, ref) {
+      const { part, decideOne, decision, byPart } = await partAt(context, ref);
+      if (!decision.answers.list_access.allowed && !decideOne(part.id, ["manage"]).answers.manage.allowed) {
+        throw new WorkspaceError("forbidden", "Seeing whom a protection names needs seeing who has access to the file, or managing the protection.");
+      }
+      return listedGrants(byPart.get(part.id) ?? []);
+    },
+    async grantPart(context, ref, subject) {
+      const { part, decideOne, data, placement } = await partAt(context, ref);
+      const answer = decideOne(part.id, ["manage"]).answers.manage;
+      if (!answer.allowed) throw partRefusal("manage", part, answer, data, placement);
+      await grantable(context, placement, subject);
+      await changeGrant((store) => putNamed(store, context, part, subject));
+      return listedGrants(await repository.grants(context.workspace, part.type, [part.id]));
+    },
+    async revokePart(context, ref, subject) {
+      const { part, decideOne, data, placement } = await partAt(context, ref);
+      const leaving = subject.kind === "user" && subject.id === context.actor.id;
+      const answer = decideOne(part.id, ["manage"]).answers.manage;
+      if (!leaving && !answer.allowed) throw partRefusal("manage", part, answer, data, placement);
+      // The part is its maker's while they may change the parent: taking their name off would only hide that.
+      if (subject.kind === "user" && subject.id === part.createdBy && await changesParent(context, partKindOf(part.type), part.parent, subject.id)) {
+        throw new WorkspaceError("conflict", leaving ? "You protected this part, so it stays yours. Remove the protection instead."
+          : "They protected this part, so it is theirs for as long as they may change the file. Remove the protection, or change their access to the file.");
+      }
+      await changeGrant(async (store) => {
+        await store.removeGrant(context.workspace, part.type, part.id, subject);
+        await options.changed?.(context, partRef(context.workspace, part), { subject, removed: true, parent: part.parent });
+      });
+      return listedGrants(await repository.grants(context.workspace, part.type, [part.id]));
+    },
+    async unpassedParts(context, parent) {
+      if (parent.workspace !== context.workspace) throw unknown();
+      const kinds = [...partKinds.values()].filter((kind) => kind.parent === parent.type);
+      const unpassed: Part[] = [];
+      for (const kind of kinds) {
+        await kind.ready?.(context.workspace, parent.id);
+        const inEffect = (await repository.partsUnder(context.workspace, kind.type, [parent.id])).filter((part) => part.removedAt === undefined);
+        if (!inEffect.length) continue;
+        const { decideOne, parts: kept } = await partsDecided(context, kind.type, parent.id, inEffect.map((part) => part.id));
+        for (const part of inEffect) if (!decideOne(part.id, []).passes) unpassed.push(kept.get(part.id) ?? part);
+      }
+      return unpassed;
+    },
+    async boundParts(workspace, type, parent, bound, { adding, by } = {}) {
+      partKindOf(type);
+      const held = new Set(bound);
+      const context = by ?? systemOf(workspace);
+      for (const { id } of await repository.partsUnder(workspace, type, [parent])) {
+        // Another change of the part may come between the read and the write: the part is then read again.
+        for (let attempt = 0; attempt < 5; attempt++) {
+          const [part] = await repository.parts(workspace, type, [id]);
+          const inEffect = part && part.removedAt === undefined;
+          if (!part || held.has(id) === inEffect || (inEffect && adding)) break;
+          const { removedAt: _removedAt, ...kept } = part;
+          const next: Part = { ...kept, ...(held.has(id) ? {} : { removedAt: now() }), version: part.version + 1 };
+          const written = await repository.atomically(async (store) => {
+            if (!await store.putPart(workspace, next, part.version)) return false;
+            await options.partChanged?.(context, next, held.has(id) ? "bound" : "unbound");
+            return true;
+          });
+          if (written) break;
+        }
+      }
+    },
+    async adoptParts(workspace, type, parent, found, { by, names, keep }) {
+      partKindOf(type);
+      const ids = new Map<string, string>();
+      if (!found.length) return ids;
+      const known = new Map((await repository.parts(workspace, type, found.map((entry) => entry.id))).map((part) => [part.id, part]));
+      const at = now();
+      const context = { ...systemOf(workspace), actor: { id: by, name: by, kind: "person" as const } };
+      await repository.atomically(async (store) => {
+        for (const entry of found) {
+          const source = known.get(entry.id);
+          if (source?.parent === parent) {
+            ids.set(entry.id, entry.id);
+            // What the content calls a part made without a name is its name from now on, so that a refusal can say it.
+            if (!source.name && entry.name) await store.putPart(workspace, { ...source, name: entry.name, version: source.version + 1 }, source.version);
+            continue;
+          }
+          if (ids.has(entry.id)) continue;
+          const part: Part = {
+            type, id: keep && !source ? entry.id : randomUUID(), parent, kind: source?.kind ?? entry.kind, name: source?.name ?? entry.name ?? "",
+            line: source?.line ?? (entry.line ? checkedLine(entry.line) : { edit: "named" }),
+            ...(source?.detail ?? entry.detail ? { detail: source?.detail ?? entry.detail } : {}),
+            createdBy: by, createdAt: at, changedBy: by, changedAt: at, version: 1,
+          };
+          if (!await store.putPart(workspace, part, 0)) throw new WorkspaceError("conflict", "Someone changed this document's protections at the same time. Try again.");
+          if (names) await putNamed(store, context, part, { kind: "user", id: names });
+          await options.partChanged?.(context, part, "created");
+          ids.set(entry.id, part.id);
+        }
+      });
+      return ids;
+    },
+  };
+
   return {
     withTransactionReads: readInTransaction && ((work) => readInTransaction(() => transactionReads.run(true, work))),
     withGrantChanges: readInTransaction && (work => repository.atomically(store =>
@@ -777,7 +1087,16 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
     forget: (workspace, type, ids) => repository.atomically(async (store) => {
       await store.forget(workspace, type, ids);
       await store.forget(workspace, removedDefaults(type), ids);
+      // A resource that is gone takes its parts and the grants on them with it (decision 0095).
+      for (const kind of partKinds.values()) {
+        if (kind.parent !== type) continue;
+        const inside = (await store.partsUnder(workspace, kind.type, ids)).map((part) => part.id);
+        if (!inside.length) continue;
+        await store.forget(workspace, kind.type, inside);
+        await store.forgetParts(workspace, kind.type, inside);
+      }
     }),
+    ...parts,
   };
 }
 

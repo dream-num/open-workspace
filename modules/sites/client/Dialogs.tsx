@@ -6,7 +6,7 @@ import {
   type LanguageRouting, type SiteAnalyticsReport, type SiteAnnouncementBanner, type SiteLanguages, type SiteNavigationItem, type SiteVersion,
 } from "@open-workspace/sites-contracts";
 import { interfaceLanguages } from "@open-workspace/core/localization";
-import { listFiles } from "@open-workspace/client-core/storage";
+import { FilePicker } from "@open-workspace/client-core/files/FilePicker";
 import { useSession } from "@open-workspace/client-core/account";
 import { Avatar } from "@open-workspace/client-core/PersonAvatar";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
@@ -309,31 +309,19 @@ export function PublishDialog({ project, onClose, onPublished, onUnpublished }: 
 export function DriveMediaDialog({ kind, onClose, onSelect }: { kind: "image" | "video"; onClose: () => void; onSelect: (id: string, extension: string, label: string) => void }) {
   const t = useT();
   const title = useId();
-  const [media, setMedia] = useState<WorkspaceFile[]>([]);
-  const [id, setId] = useState("");
+  const [selected, setSelected] = useState<WorkspaceFile>();
+  const [choosing, setChoosing] = useState(true);
   const [alt, setAlt] = useState("");
-  const [failure, setFailure] = useState("");
-  const [loading, setLoading] = useState(true);
-  useEffect(() => {
-    let open = true;
-    listFiles().then((files) => {
-      if (open) setMedia(files.filter((file) => !file.trashedAt && file.kind === "upload" && file.mediaType?.startsWith(kind + "/") && siteFileType(file.name) === file.mediaType));
-    }, (error) => { if (open) setFailure(errorText(error)); }).finally(() => { if (open) setLoading(false); });
-    return () => { open = false; };
-  }, [kind]);
-  const selected = media.find((file) => file.id === id);
   const image = kind === "image";
+  if (choosing) return <FilePicker title={t(image ? "sites.selectImage" : "sites.selectVideo")} kinds={image ? ["upload", "image"] : ["upload"]} mediaTypes={[kind + "/*"]}
+    acceptsFile={(file) => file.kind === "image" || siteFileType(file.name) === file.mediaType}
+    onClose={() => selected ? setChoosing(false) : onClose()} onPick={({ files: [file] }) => { setSelected(file); setChoosing(false); }}/>;
   return <Modal className="ss-embed" labelledBy={title} onClose={onClose}>
     <h2 id={title}>{t(image ? "sites.insertImage" : "sites.insertVideo")}</h2>
-    <label>{t(image ? "sites.driveImage" : "sites.driveVideo")}<select className="ss-input" value={id} onChange={(event) => setId(event.target.value)}>
-      <option value="">{t(image ? "sites.selectImage" : "sites.selectVideo")}</option>
-      {media.map((file) => <option key={file.id} value={file.id}>{file.name}</option>)}
-    </select></label>
-    {!loading && !failure && !media.length && <p className="ss-note">{t(image ? "sites.noDriveImages" : "sites.noDriveVideos")}</p>}
-    {failure && <p role="alert">{failure}</p>}
+    <button type="button" className="ss-input" onClick={() => setChoosing(true)}>{selected?.name}</button>
     <input className="ss-input" value={alt} aria-label={t(image ? "sites.imageAlt" : "sites.videoLabel")} placeholder={t(image ? "sites.imageAlt" : "sites.videoLabel")} onChange={(event) => setAlt(event.target.value)}/>
     <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>{t("sites.cancel")}</button>
-      <button type="button" className="primary" disabled={!selected} onClick={() => selected && onSelect(selected.id, selected.name.slice(selected.name.lastIndexOf(".")).toLowerCase(), image ? alt : alt.trim() || selected.name)}>{t("sites.insert")}</button>
+      <button type="button" className="primary" disabled={!selected} onClick={() => selected && onSelect(selected.id, selected.kind === "image" ? ".png" : selected.name.slice(selected.name.lastIndexOf(".")).toLowerCase(), image ? alt : alt.trim() || selected.name)}>{t("sites.insert")}</button>
     </div>
   </Modal>;
 }

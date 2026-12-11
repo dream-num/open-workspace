@@ -82,7 +82,7 @@ export function scopedQuery(state: SelectedRunSources, input: unknown) {
   const types = workspaceTypes(state);
   const type = query?.type ?? (types.length === 1 ? types[0] : undefined);
   if (!type || !types.includes(type) || !query?.query) throw unavailable();
-  return { type, query: query.query, ranking: "keyword", limit: Math.min(query.limit ?? PAGE_SIZE, PAGE_SIZE), ...(query.cursor && { cursor: query.cursor }) };
+  return { type, query: query.query, ranking: "keyword", expandEntities: true, limit: Math.min(query.limit ?? PAGE_SIZE, PAGE_SIZE), ...(query.cursor && { cursor: query.cursor }) };
 }
 
 export function rememberConnection(state: SelectedRunSources, connection: SelectedConnection, operation: string, args: unknown, output: unknown) {
@@ -102,11 +102,13 @@ export function rememberPassages(state: SelectedRunSources, workspace: string, t
   const page = output as KnowledgeSearchPage | null;
   if (!page || !Array.isArray(page.passages) || (!page.passages.length && page.unavailableModules?.length) || page.passages.length > PAGE_SIZE ||
       page.passages.some(hit => !hit?.id || !hit.revision || hit.resource?.workspace !== workspace || hit.resource.type !== type)) throw unavailable();
-  const receipts = page.passages.map(hit => ({ id: hit.id, digest: fingerprintOf(sourceSearch, hit) }));
+  const passages = [...page.passages, ...page.relatedClues?.map(clue => clue.passage) ?? []].slice(0, PAGE_SIZE);
+  if (passages.some(hit => !hit?.id || !hit.revision || hit.resource?.workspace !== workspace || hit.resource.type !== type)) throw unavailable();
+  const receipts = passages.map(hit => ({ id: hit.id, digest: fingerprintOf(sourceSearch, hit) }));
   const fresh = receipts.filter(hit => !state.passages.some(kept => kept.id === hit.id && kept.digest === hit.digest));
   if (state.passages.length + fresh.length > MAX_PROOFS) throw unavailable();
   state.passages.push(...fresh);
-  return { passages: page.passages, ...(page.nextCursor && { nextCursor: page.nextCursor }) };
+  return { passages, ...(page.nextCursor && { nextCursor: page.nextCursor }) };
 }
 
 /** A saved answer is as private as every record the model used, including earlier tool calls in this turn. */

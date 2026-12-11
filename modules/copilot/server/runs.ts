@@ -868,8 +868,10 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
                 ...(live.readExcerpts?.length ? { workspaceExcerpts: live.readExcerpts } : {}),
               })
             : baseCalled;
-          const input = sources && entry.id === sourceSearch ? scopedQuery(sources, supplied)
+          const requested = sources && entry.id === sourceSearch ? scopedQuery(sources, supplied)
             : live.flowProposal?.input(entry.id) ?? (live.bounded ? live.bounded.check(entry.id, supplied as Record<string, unknown>) : supplied);
+          const input = (entry.id === sourceSearch || entry.id === "knowledge.answer") && !live.bounded && requested && typeof requested === "object"
+            ? { expandEntities: true, ...requested } : requested;
           if (live.setup) checkSetupCall(entry.id, input as Record<string, unknown>, live.setup);
           const context = live.setup && (entry.effect !== "none" || entry.openWorld)
             ? askFirst(called, "Every change in setup needs your confirmation.")

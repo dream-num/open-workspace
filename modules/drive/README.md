@@ -6,7 +6,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | | |
 | --- | --- |
-| Work packages | W4, W5, W8, N1 (shared storage), W11, W13, W15 (team Drives), G5, DS1 (search), EN1 (hashes of originals, verified moves, a leaver handed over), EN2 (protected places), K4 (resumable uploads), BP30 (document creation controls and classification labels), BP32 (Drive AI and shared-drive parity), BP55 Step 1 (Drive file approvals), OD1 (file parts), OD2 step 1 (unused parts removed), in the [roadmap](../../docs/roadmap.md) |
+| Work packages | W4, W5, W8, N1 (shared storage), W11, W13, W15 (team Drives), G5, DS1 (search), EN1 (hashes of originals, verified moves, a leaver handed over), EN2 (protected places), K4 (resumable uploads), BP30 (document creation controls and classification labels), BP32 (Drive AI and shared-drive parity), BP55 Step 1 (Drive file approvals), OD1 (file parts), OD2 step 1 (unused parts removed, dropped by the owner), in the [roadmap](../../docs/roadmap.md) |
 | Requirements | DRV-01 to DRV-09, AUTH-05, GLB-047, GLB-048, ENT-003, DOCM-001, DOCM-002, DRV-BP-001 to DRV-BP-007 |
 | Read first | [Permissions on files and documents](../../docs/design/permissions.md), [Drive in the default client](../../docs/ui/drive.md) |
 | Depends on | `platform/*`, `modules/authorization`, `connectors/storage` |

@@ -341,8 +341,10 @@ for (const engine of ["sqlite", "postgres"] as const) {
       kind: "doc", name: "AdaPersonalNotes", text: "Ada secret compensation is 999k.",
     });
     // 3. Bob-only private file (Ada cannot read).
+    // A short numeric code can also occur in the answer's timestamp or random IDs.
+    const checklistCode = "Saffron-7319";
     const bobOnly = await ws.ok<{ id: string }>("bob", "office.document.create", {
-      kind: "doc", name: "BobPersonalMemo", text: "Bob private checklist code 777.",
+      kind: "doc", name: "BobPersonalMemo", text: `Bob private checklist code ${checklistCode}.`,
     });
     await ws.waitIndexed("bob", "Quartzline", 1);
     await ws.waitIndexed("ada", "compensation", 1);
@@ -428,8 +430,10 @@ for (const engine of ["sqlite", "postgres"] as const) {
     });
     assert.equal(privBobOnly.status, "unknown");
     assert.match(privBobOnly.answer, /own Workspace Agent/i);
-    assert.equal(JSON.stringify(privBobOnly).includes("777"), false);
-    assert.equal(JSON.stringify(privBobOnly).includes(bobOnly.id), false);
+    const privateReply = JSON.stringify(privBobOnly);
+    assert.equal(privateReply.includes(checklistCode), false);
+    assert.equal(privateReply.includes("BobPersonalMemo"), false);
+    assert.equal(privateReply.includes(bobOnly.id), false);
 
     // HAT-06: Gus leaves the call -> Bob asks publicly again -> answered with citation!
     await ws.ok("gus", "rtc.call.leave", { call, endpoint: gus.endpoint });

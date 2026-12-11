@@ -4,8 +4,9 @@ import { run } from "node:test";
 import { spec } from "node:test/reporters";
 import times from "./test-times.json" with { type: "json" };
 
-// Seconds from Verify #1347 and #1354 (successful Playwright cases) and #1354 (unit test titles
-// matched to their source files). Keep only the slower files. Inventory always comes from the checkout.
+// Seconds from successful Playwright cases on #1347 and #1354, and mean unit file times
+// from the first two full runs of #1360 (files averaging at least 20s). Shared helpers make
+// case titles ambiguous. Inventory always comes from the checkout.
 function seconds(file) {
   if (times[file]) return times[file];
   if (file.startsWith("tests/")) return 9;

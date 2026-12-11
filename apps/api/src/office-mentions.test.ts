@@ -86,10 +86,11 @@ async function workspace(context: TestContext, database: "sqlite" | "postgres", 
   await ok("admin.setting.change", { key: "notifications.mention.delaySeconds", value: delaySeconds, expectedVersion: 0 }, hedy);
   const asAda: ExecutionContext = { workspace: "default", actor: { id: "ada", name: "ada", kind: "person" }, channel: "page", scopes: ["read", "write"], requestId: "ada-session" };
   const caller = { workspace: "default", user: "ada", context: asAda };
-  /** Ada's change to a document, as her editor's session submits it. */
-  const submit = async (file: string, mutations: { id: string; params: object }[]) => {
-    const { revision } = await collaboration.read(caller, file);
-    return collaboration.submit(caller, file, mutations, revision);
+  /** A person's change to a document, as their editor's session submits it: Ada's unless named. */
+  const submit = async (file: string, mutations: { id: string; params: object }[], who = "ada") => {
+    const as = who === "ada" ? caller : { workspace: "default", user: who, context: { ...asAda, actor: { id: who, name: who, kind: "person" as const }, requestId: `${who}-session` } };
+    const { revision } = await collaboration.read(as, file);
+    return collaboration.submit(as, file, mutations, revision);
   };
   const events = async (type: string) => (await server.database.work.outbox.list({ workspace: "default", type, limit: 100 }))
     .map((event) => event.data as { mention: { id: string; anchor: { kind: string; id: string }; resource: { id: string } }; author?: { id: string }; readable?: boolean; order?: number }).reverse();
@@ -255,5 +256,21 @@ test(database + ": a person is told only of a mention newly picked for them: a p
   assert.deepEqual(await created(copy.id), []);
   assert.deepEqual((await created(sheet.id)).map((event) => event.mention.anchor.id), [`${sheet.id}/r-cell`]);
   assert.equal((await office()).length, 2, "Bob was told once of each mention picked for him");
+});
+
+test(database + ": a mention taken out is never told, whoever takes it out and whomever they may find in the directory", async (context) => {
+  const { ok, hedy, bob, submit, events, list } = await workspace(context, database, 3);
+  // Bob is hidden from the directory: Hedy, who administers it, may find him; Ada may not.
+  await ok("organization.directory.profile.update", { userId: "bob", hiddenFromDirectory: true }, hedy);
+  const doc = await ok<{ id: string }>("office.document.create", { kind: "doc", name: "Hidden" }, hedy);
+  await ok("drive.access.grant", { id: doc.id, subject: { kind: "user", id: "ada" }, role: "editor" }, hedy);
+  await ok("drive.access.grant", { id: doc.id, subject: { kind: "user", id: "bob" }, role: "viewer" }, hedy);
+  await submit(doc.id, [bodyEdit(doc.id, [{ t: "i", body: field("bob", "bob", "r-hidden", doc.id), len: 6 }])], "hedy");
+  await until(() => events("office.mention.created"), (found) => found.length === 1);
+  // Ada deletes it within the delay: its removal is published, and Bob is not told.
+  await submit(doc.id, [bodyEdit(doc.id, [{ t: "d", len: 6 }])]);
+  await until(() => events("office.mention.removed"), (found) => found.length === 1);
+  await pastTheDelay(3);
+  assert.deepEqual((await list(bob)).notifications.filter((entry) => entry.app === "office"), []);
 });
 }

@@ -215,7 +215,8 @@ const toldBefore = (error: unknown) => error instanceof Error && /already belong
  *   document. Its event id is the same whatever the revision, so the field put back by an Undo or a version restore,
  *   or copied, moved or pasted within the document, publishes nothing again, and one copied from another document
  *   never did.
- * - Only people the author may find in the directory are named. Whether they may read the document is not asked
+ * - Only people the author may find in the directory are named. A removal is published for whoever it names, whoever
+ *   removes it. Whether they may read the document is not asked
  *   here: the event reaches every reader of the file and must not tell them who else may read it. MN1 asks when the
  *   delay ends, and someone who cannot read it is not told (the owner, 2026-12-11; decision 0094's amendment).
  */
@@ -223,10 +224,11 @@ export async function publishMentionChanges(telling: MentionTelling, actor: Omit
   change: ReturnType<typeof compareMentions>, eventId: (type: string, key: string, revision?: number) => string) {
   const { workspace } = actor;
   const told = change.created.filter((mention) => mention.pickedIn === file);
-  const named = await findable(telling, actor, [...new Set([...told, ...change.removed].map((mention) => mention.person))]);
+  // Only who is told depends on the author's view of the directory. A removal reveals nothing the text and the mention's
+  // own event did not, and must not wait on the remover's view: whoever takes a mention out, it tells nobody.
+  const named = await findable(telling, actor, [...new Set(told.map((mention) => mention.person))]);
   const context: ExecutionContext = { ...actor, scopes: [] };
   for (const mention of change.removed) {
-    if (!named.has(mention.person)) continue;
     const data: MentionRemoved = { mention: mentionRefOf(workspace, file, mention), reason: "removed", order: revision };
     await telling.events.publish(context, officeMentionEvents.removed.type, data, { subject: file, id: eventId(officeMentionEvents.removed.type, mentionKeyOf(mention), revision) });
   }

@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rename, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { removeTestDirectory } from "@open-workspace/database/testing/directory";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { readConfig } from "@open-workspace/server-core/config";
 import { nodeFilePath, readNodeFile } from "@open-workspace/server-core/cluster/node-file";
@@ -11,7 +12,7 @@ import { enrollLocalService, localServiceMembership, runCluster } from "./cluste
 for (const engine of ["sqlite", "postgres"] as const) {
   test(`N0: the private recorder uses one role-limited cluster admission, and removal stops it (${engine})`, async t => {
     const data = await mkdtemp(join(tmpdir(), "workspace-recorder-membership-"));
-    t.after(() => rm(data, { recursive: true, force: true }));
+    t.after(() => removeTestDirectory(data));
     const pg = engine === "postgres" ? await startTestPostgres() : undefined;
     if (pg) t.after(() => pg.stop());
     const env = { WORKSPACE_DATA: data, WORKSPACE_DATABASE: engine, ...(pg && { WORKSPACE_DATABASE_URL: await pg.database() }) };

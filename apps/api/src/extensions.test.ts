@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, execSync } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -61,8 +61,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an outsid
     stage.after(() => rm(packageDir, { recursive: true, force: true }));
     await writeFile(join(packageDir, "package.json"), JSON.stringify({ name: "tenantplugin", version: "1.0.0", main: "index.js" }));
     await writeFile(join(packageDir, "index.js"), "module.exports = {};\n");
-    const npm = process.platform === "win32" ? "npm.cmd" : "npm";
-    execFileSync(npm, ["pack", "--offline", "--ignore-scripts", "--silent"], { cwd: packageDir });
+    execSync("npm pack --offline --ignore-scripts --silent", { cwd: packageDir });
     const packageName = "tenantplugin-1.0.0.tgz";
     const upload = await call("POST", routes.files, { kind: "upload", name: packageName, parentId: null }, bob);
     assert.equal(upload.status, 201);

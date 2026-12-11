@@ -56,7 +56,7 @@ async function workspace(t: TestContext, engine: "sqlite" | "postgres") {
   const secret = randomBytes(32).toString("hex");
   const voiceSecret = randomBytes(32).toString("hex");
   const media = await mediaStandIn(t, secret, { addresses: ["203.0.113.10"], protocols: ["udp"], ports: { first: 44100, last: 44110 }, webRtcServer: true });
-  const voice = await callVoiceStandIn(t, voiceSecret, { sendsTo: (target) => media.sendsTo(target), paceMs: 5 });
+  const voice = await callVoiceStandIn(t, voiceSecret, { sendsTo: (target) => media.sendsTo(target) });
 
   let currentTimeMs = Date.UTC(2026, 11, 10, 9, 0, 0);
   const clock = { now: () => new Date(currentTimeMs).toISOString() as Instant };
@@ -325,6 +325,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       "agent states opening aloud with goal, items, missing invitee and previous open items (HAT-42)",
     );
     assert.ok(spokenOpen.some((r) => (r.input ?? "").includes("Carol is missing")));
+    await w.eventually(() => w.voice.spoken(), (utterances) => utterances.some((entry) => entry.done), "opening playback finishes");
 
     // Move to item 2 ("Budget review", 10 min) and verify HAT-43: 80% warning, 100% overrun, and +5 min extension!
     const moved = await w.as("ada")("meet.agenda.advance", { call: ada.call, action: "next" });

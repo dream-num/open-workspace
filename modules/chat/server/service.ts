@@ -1,5 +1,6 @@
 import { createHmac, randomUUID } from "node:crypto";
 import {
+  VIDEO_MESSAGE_SECONDS, type MessageClip,
   CHAT_COLLAGE_MAX_MEMBERS, CHAT_SECTION_MAX_COUNT, CHAT_SECTION_MAX_NAME, CHAT_VOICE_MESSAGE_USE, chatConversationAvatarUrl, chatRoute, chosenHistory, conversationKinds, CONVERSATION, CONVERSATION_SUBJECT, DEFAULT_QUICK_REACTIONS, defaultSpaceSettings, describeHistory, extractFirstOutsideUrl, INBOX, MESSAGE,
   quoteOf, validateEphemeralTimers, type MessageQuote, type AnswerKept, type AgentAnswerState, type BridgeRecallWarning, type ChatApprovalCard, type ChatAuthor, type ChatConnector, type ChatInvitationView, type ChatSectionView, type ConversationAgent, type ChatMessage, type ChatNotification, type ChatPerson, type ConversationKind, type ConversationRole, type ConversationView,
   type EphemeralConversationView, type FileCard, type HistoryGrant, type MeetingCard, type Mention, type MessageEditDeletePolicy, type MessageTakeBackMode, type Notice, type NotifyLevel, type OutsideLinkPreview, type Permission, type RecalledText, type RemovalKind, type RemoveMessageResult, type RetentionSweepResult, type SharedRole, type SpaceSettings, type StarredMessageView, type TakeBackPolicy, type ThreadState, type TodoReminderCard,
@@ -1013,6 +1014,7 @@ export function createChat(deps: ChatDeps) {
         reactions: removed ? [] : [...grouped].map(([emoji, users]) => ({ emoji, count: users.length, mine: users.includes(context.actor.id), people: users })),
         // Where the provider keeps the recording is the server's; a reader is given the bytes by chat.voice.get.
         ...(message.voice && !removed ? { voice: (({ media: _media, ...clip }) => clip)(message.voice) } : {}),
+        ...(message.clip && !removed ? { clip: message.clip } : {}),
         ...(replies ? { replies } : {}), ...(message.notice ? { notice: message.notice } : {}),
         ...(!removed && !message.notice && !record ? { unavailable: true } : {}),
         ...(agentAnswer ? { agentAnswer } : {}),
@@ -2802,7 +2804,7 @@ export function createChat(deps: ChatDeps) {
       return { conversation, hasGuests };
     },
 
-    async send(context: ExecutionContext, input: { conversation: string; text?: string; thread?: string; quote?: string; mentions?: Mention[]; everyone?: boolean; files?: string[]; links?: StoredResourceLink[]; meeting?: MeetingCard; linkPreview?: OutsideLinkPreview | null; id?: string; share?: SharedRole }, forwardedAudience?: string[], authorize?: () => Promise<void>) {
+    async send(context: ExecutionContext, input: { conversation: string; text?: string; thread?: string; quote?: string; mentions?: Mention[]; everyone?: boolean; files?: string[]; links?: StoredResourceLink[]; meeting?: MeetingCard; linkPreview?: OutsideLinkPreview | null; id?: string; share?: SharedRole; clip?: MessageClip }, forwardedAudience?: string[], authorize?: () => Promise<void>) {
       // Every active member admitted by within() may post unless organization policy blocks external messaging.
       const { conversation, member } = await within(context, input.conversation);
       if (conversation.kind === "ephemeral") {
@@ -2858,6 +2860,17 @@ export function createChat(deps: ChatDeps) {
       }
       limitRate(context, await settings.perMinute(context.workspace));
       const draft = await checkDraft(context, conversation, member, id, { text: input.text ?? "", mentions: input.mentions, everyone: input.everyone, files: input.files, meeting: input.meeting });
+      // A video message (CHAT-166): where the organization lets this person record one, no longer than it says, its one file.
+      let clip: MessageClip | undefined;
+      if (input.clip) {
+        const offer = await settings.capture(context.workspace, context.actor.id);
+        if (offer.videoMessage === false) throw new WorkspaceError("forbidden", "Video messages are turned off for you.");
+        const longest = offer.videoMessageSeconds ?? VIDEO_MESSAGE_SECONDS;
+        // A recorder stops at the limit and its file may run a moment past it.
+        if (!(input.clip.seconds > 0) || input.clip.seconds > longest + 1) throw new WorkspaceError("invalid_input", `A video message is at most ${longest} seconds.`);
+        if (draft.files.length !== 1) throw new WorkspaceError("invalid_input", "A video message carries its one recording as its file.");
+        clip = { kind: "video", seconds: Math.round(input.clip.seconds * 10) / 10, width: Math.max(0, Math.floor(input.clip.width)), height: Math.max(0, Math.floor(input.clip.height)) };
+      }
       const links = conversation.kind === "ephemeral"
         ? []
         : normalizeMessageLinks(deps.resourceLinks, context.workspace, draft.text, input.links, await settings.linkCardsWorkspace(context.workspace));
@@ -2878,7 +2891,7 @@ export function createChat(deps: ChatDeps) {
       }
       const quote = input.quote && await quotedEvent(context, conversation, member, input.quote, input.thread);
       const plannedShared = input.share && draft.files.length ? Object.fromEntries(draft.files.map((file) => [file, input.share])) as Record<string, SharedRole> : undefined;
-      const message: ProviderMessage = { id, ...draft, ...(links.length ? { links } : {}), ...(linkPreview ? { linkPreview } : {}), ...(plannedShared ? { shared: plannedShared } : {}), ...(quote && { quote }), ...(draft.mentions.length && personWriting(context) ? { picked: true } : {}), ...(root ? { root: root.eventId } : {}), ...confirmedAudience(context), ...(forwardedAudience && { audience: forwardedAudience }) };
+      const message: ProviderMessage = { id, ...draft, ...(clip ? { clip } : {}), ...(links.length ? { links } : {}), ...(linkPreview ? { linkPreview } : {}), ...(plannedShared ? { shared: plannedShared } : {}), ...(quote && { quote }), ...(draft.mentions.length && personWriting(context) ? { picked: true } : {}), ...(root ? { root: root.eventId } : {}), ...confirmedAudience(context), ...(forwardedAudience && { audience: forwardedAudience }) };
       if (input.share) await checkShare(context, draft.files, input.share);
       const { sent, shared } = await sendWithShare(context, conversation, draft.files, input.share, authorize, async (check) => {
         const written = await provider.send(context.workspace, room(conversation), context.actor.id, message, id, check);

@@ -247,16 +247,16 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an employ
     const dm = await ok("chat.conversation.create", { kind: "direct", people: ["carol"] });
     const secret = await ok("chat.message.send", { conversation: dm.id, text: word + " private DM is crimson." });
     await ok("chat.message.send", { conversation: other.id, text: word + " other team is amber." });
-    const waitForText = async (id: string, text: string) => {
+    const waitForText = async (id: string, text: string, module: "chat" | "todos" = "chat") => {
       const end = Date.now() + 10_000;
-      while (!(await ok("knowledge.search", { query: word, module: "chat" }, colleague)).passages.some((p: KnowledgeAnswer["sources"][number]) => p.resource.id === id && p.text === text)) {
-        assert.ok(Date.now() < end, "the worker should index the current message revision"); await wait(40);
+      while (!(await ok("knowledge.search", { query: word, module }, colleague)).passages.some((p: KnowledgeAnswer["sources"][number]) => p.resource.id === id && p.text === text)) {
+        assert.ok(Date.now() < end, "the worker should index the current " + module + " revision"); await wait(40);
       }
     };
     await waitForText(message.id, message.text);
     await waitForText(secret.id, secret.text);
     const privateTask = await ok("todos.item.create", { title: word + " private pricing is violet" }, colleague);
-    assert.ok((await ok("knowledge.search", { query: word, module: "todos" }, colleague)).passages.some((p: KnowledgeAnswer["sources"][number]) => p.resource.id === privateTask.id));
+    await waitForText(privateTask.id, privateTask.title, "todos");
     const opt = (agentMessageAnswers: boolean) => ({ conversation: room.id, settings: { agentMessageAnswers } });
     const empty = { found: false, sources: [] };
     const ask = (who = colleague) => ok("chat.agent.ask", question, who);

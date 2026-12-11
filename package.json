@@ -150,6 +150,7 @@
     "@univerjs-pro/docs-shape-ui": "1.7.0-alpha.1",
     "@univerjs-pro/docs-table": "1.7.0-alpha.1",
     "@univerjs-pro/docs-table-ui": "1.7.0-alpha.1",
+    "@univerjs-pro/edit-history-ui": "1.7.0-alpha.1",
     "@univerjs-pro/engine-chart": "1.7.0-alpha.1",
     "@univerjs-pro/engine-formula": "1.7.0-alpha.1",
     "@univerjs-pro/engine-formula-rust": "1.7.0-alpha.1",

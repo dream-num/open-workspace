@@ -11,6 +11,7 @@ import { memoryConfiguration } from "@open-workspace/server-core/config/memory";
 import { createEvents } from "@open-workspace/server-core/events";
 import { memoryOutbox } from "@open-workspace/server-core/events/repository";
 import type { Memberships } from "@open-workspace/server-core/memberships";
+import type { MentionAlerts } from "@open-workspace/server-core/notifications";
 import { createTasks } from "@open-workspace/server-core/tasks";
 import { memoryTasks } from "@open-workspace/server-core/tasks/memory";
 import { memoryNotifications } from "./memory.ts";
@@ -78,7 +79,18 @@ async function setUp(options: { stores?: Stores; delay?: number; repository?(sto
   /** Who may read the file the mentions are in; a type nothing decides about is refused as such. */
   const readers = new Set(["ada", "bob", "carol"]);
   const asked: string[] = [];
-  const down = { authorization: false };
+  /** A service that cannot be asked now; `chat`: the module that answers alerts is not there at all. */
+  const down = { authorization: false, alerts: false, chat: false };
+  /** Chat's answer when an alert is due: `<person>:<message>` of members whose own choices give no alert then. */
+  const silent = new Set<string>();
+  const alertsAsked: string[] = [];
+  const alerts: MentionAlerts = {
+    async tells(_workspace, person, where) {
+      alertsAsked.push(`${person}:${where.anchor?.id}`);
+      if (down.alerts) throw new Error("Chat is away.");
+      return !silent.has(`${person}:${where.anchor?.id}`);
+    },
+  };
   const authorization = {
     async check(context: ExecutionContext, resource: { type: string; id: string }) {
       asked.push(`${context.actor.id}:${resource.type}:${resource.id}`);
@@ -90,13 +102,14 @@ async function setUp(options: { stores?: Stores; delay?: number; repository?(sto
   } as unknown as Authorization;
   const service = createNotifications({ repository, tasks, renderer: createRenderer(), configuration, providers: [], events, memberships, now });
   service.catalog("notifications", { "en-US": english });
-  const holds = createMentionHolds({ repository, tasks, configuration, events, memberships, notify: (context, request) => service.notify(context, request), authorization: () => authorization, now });
+  const holds = createMentionHolds({ repository, tasks, configuration, events, memberships, notify: (context, request, delivery) => service.notify(context, request, delivery), authorization: () => authorization,
+    alerts: () => down.chat ? undefined : alerts, now });
   /** Runs what is due in the queues until nothing is left to start now. */
   const work = async () => { for (let pass = 0; pass < 4; pass += 1) { await tasks.tick(); await tasks.idle(); } };
   const published = async (type: string) => (await outbox.list({ workspace: "default", type, limit: 100 })).reverse();
   const titles = async (user: string) => (await service.list(as(user), {})).notifications.map((entry) => entry.title);
   const handle = (event: EventEnvelope) => handleEvent(event, service, holds);
-  return { stores, service, holds, tasks, configuration, clock, work, published, titles, handle, members, readers, asked, down };
+  return { stores, service, holds, tasks, configuration, clock, work, published, titles, handle, members, readers, asked, down, silent, alertsAsked };
 }
 
 test("mention removals are listened to beside mentions, for whatever module declares them", () => {
@@ -339,32 +352,143 @@ test("Chat: a telling tried again after it told tells nobody twice, and leaves t
   assert.equal(created.length, 2);
   assert.deepEqual((await second.published("notifications.notification.read")).filter((event) => event.subject === "bob" && (event.data as { state: string }).state === "removed").length, 1);
   assert.deepEqual((await second.published("notifications.mention.told")).map((event) => (event.data as { person: string }).person), ["bob"]);
-  // A mention event of the same message coming now, told already as a mention, holds nothing.
-  await second.handle(chatMention("bob", "m1", { requestid: "later" }));
+  // The mention's own event of the same request, handed on now, holds nothing: it is the mention told already.
+  await second.handle(chatMention("bob", "m1"));
   assert.deepEqual((await second.holds.pending(as("ada"))).mentions, []);
 });
 
-test("Chat: a quiet alert tells nothing when its delay ends, is undone like any other, and gives way to the mention's own event", async () => {
-  const { holds, handle, clock, work, published, titles } = await setUp();
-  /** The alert of a member the conversation's rules tell nothing: muted, told of nothing there, or paused. */
-  const quiet = (user: string, message: string) =>
-    envelope("chat", "chat.alert.requested", { conversation: "room", thread: null, message, person: user, quiet: true }, { subject: "room", requestid: `send-${message}` });
-  // Carol muted the conversation and everyone was named; Bob muted it too and was picked by name, so the mention's
-  // own event of the same request tells him on the bell, as before MN1; a third is undone.
-  await handle(quiet("carol", "m1"));
-  await handle(quiet("bob", "m2"));
+test("Chat: what a held mention tells does not depend on which of its two events is handed on first", async () => {
+  const { handle, clock, work, titles, silent } = await setUp();
+  // Carol muted the conversation; Bob did not. Each is picked by name in two messages, whose alert and mention event
+  // are handed on in either order.
+  silent.add("carol:m3");
+  silent.add("carol:m4");
+  await handle(chatAlert("bob", "m1", { requestid: "send-m1" }));
+  await handle(chatMention("bob", "m1", { requestid: "send-m1" }));
   await handle(chatMention("bob", "m2", { requestid: "send-m2" }));
-  await handle(quiet("carol", "m3"));
-  const held = (await holds.pending(as("ada"))).mentions;
-  assert.deepEqual(held.map((entry) => [entry.person.id, entry.anchor?.id]).sort(), [["bob", "m2"], ["carol", "m1"], ["carol", "m3"]]);
-  await holds.undo(as("ada"), held.find((entry) => entry.anchor?.id === "m3")!.id);
+  await handle(chatAlert("bob", "m2", { requestid: "send-m2" }));
+  await handle(chatAlert("carol", "m3", { requestid: "send-m3" }));
+  await handle(envelope("chat", "chat.mention.created", { mention: { kind: "person", id: "carol", resource: { workspace: "default", type: "chat.conversation", id: "room" }, anchor: { kind: "message", id: "m3" } }, author: { id: "ada", kind: "person" }, readable: true }, { subject: "room", requestid: "send-m3" }));
+  await handle(envelope("chat", "chat.mention.created", { mention: { kind: "person", id: "carol", resource: { workspace: "default", type: "chat.conversation", id: "room" }, anchor: { kind: "message", id: "m4" } }, author: { id: "ada", kind: "person" }, readable: true }, { subject: "room", requestid: "send-m4" }));
+  await handle(chatAlert("carol", "m4", { requestid: "send-m4" }));
   clock.now += 5000;
   await work();
-  assert.deepEqual([await titles("carol"), await titles("bob")], [[], ["Ada Lovelace mentioned you in a message"]]);
-  // Chat hears that the delay ended for the two left, and raises its marks for them.
+  assert.deepEqual(await titles("bob"), ["Ada Lovelace mentioned you in Chat", "Ada Lovelace mentioned you in Chat"]);
+  assert.deepEqual(await titles("carol"), ["Ada Lovelace mentioned you in a message", "Ada Lovelace mentioned you in a message"]);
+});
+
+test("named again by a later request once the earlier mention ended, a person is a new mention, whatever they did with the earlier notification", async () => {
+  const { holds, handle, clock, work, published, service } = await setUp();
+  // Two places named as a whole, as a to-do's related members are: Bob keeps what he is told of the first and removes
+  // what he is told of the second. Ada can see nothing of that: both are held and told alike, every time.
+  const where = (file: string) => ({ kind: "person", id: "bob", resource: { workspace: "default", type: "drive.file", id: file } });
+  const named = (file: string, request: string) => envelope("exchange", "exchange.mention.created", { mention: where(file), author: { id: "ada", kind: "person" }, readable: true }, { requestid: request });
+  const takenOut = (file: string, request: string) => envelope("exchange", "exchange.mention.removed", { mention: where(file) }, { requestid: request });
+  const files = ["kept", "removed"];
+  const held = async () => (await holds.pending(as("ada"))).mentions.map((entry) => entry.resource?.id).sort();
+  const heldEvents = async (file: string) => (await published("notifications.mention.held")).filter((event) => (event.data as { resource: { id: string } }).resource.id === file).length;
+  const bobs = async () => (await service.list(as("bob"), {})).notifications.map((entry) => ({ id: entry.id, file: entry.link?.slice(3), unread: entry.readAt === undefined }))
+    .sort((left, right) => left.file!.localeCompare(right.file!));
+  const created = async () => (await published("notifications.notification.created")).filter((event) => event.subject === "bob").length;
+  /** What Bob does with what he was told: keeps the first, read, and removes the second from his list. */
+  const handled = async () => {
+    const entries = await bobs();
+    await service.read(as("bob"), { ids: [entries.find((entry) => entry.file === "kept")!.id] });
+    await service.remove(as("bob"), [entries.find((entry) => entry.file === "removed")!.id]);
+  };
+  /** Ada takes Bob out of both places and names him again: what she sees, and what Bob is told when the delay ends. */
+  const again = async (round: string) => {
+    const before = await bobs();
+    for (const file of files) await handle(takenOut(file, `${round}-out-${file}`));
+    const made = files.map((file) => named(file, `${round}-in-${file}`));
+    for (const event of made) await handle(event);
+    assert.deepEqual(await held(), ["kept", "removed"]);
+    assert.equal(await heldEvents("kept"), await heldEvents("removed"));
+    const told = await created();
+    clock.now += 5000;
+    await work();
+    const after = await bobs();
+    assert.deepEqual(after.map(({ file, unread }) => [file, unread]), [["kept", true], ["removed", true]]);
+    assert.ok(after.every((entry) => !before.some((earlier) => earlier.id === entry.id)), "each is a new notification");
+    assert.equal(await created(), told + 2);
+    return made;
+  };
+
+  for (const file of files) await handle(named(file, `first-${file}`));
+  clock.now += 5000;
+  await work();
+  assert.equal((await bobs()).length, 2);
+  await handled();
+  // The same day, while what became of the first mention is still kept.
+  await again("second");
+  await handled();
+  // A day later, when it is forgotten.
+  clock.now += 2 * 86_400_000;
+  const made = await again("third");
+  assert.deepEqual([await heldEvents("kept"), await heldEvents("removed")], [3, 3]);
+  // The same event handed on again, and another event of the same request, tell nobody twice and hold nothing.
+  const told = await created();
+  await handle(made[0]);
+  await handle(named("kept", "third-in-kept"));
+  clock.now += 5000;
+  await work();
+  assert.deepEqual([await held(), await created(), await heldEvents("kept")], [[], told, 3]);
+});
+
+test("Chat: an alert carries nothing of its person's choices; asked when due, one that tells nothing raises the marks alone, is undone like any other, and gives way to the mention's own event", async () => {
+  const { holds, handle, clock, work, published, titles, silent, alertsAsked, down } = await setUp();
+  const alert = (user: string, message: string) => chatAlert(user, message, { requestid: `send-${message}` });
+  // Carol muted the conversation and everyone was named; Bob muted it too and was picked by name, so the mention's own
+  // event of the same request tells him on the bell, as before MN1; a third is undone. Only Chat knows who muted it, and
+  // says so when the delay ends: the events say nothing of it, and nobody is asked while the alerts are held.
+  for (const muted of ["carol:m1", "bob:m2", "carol:m3"]) silent.add(muted);
+  await handle(alert("carol", "m1"));
+  await handle(alert("bob", "m2"));
+  await handle(chatMention("bob", "m2", { requestid: "send-m2" }));
+  await handle(alert("carol", "m3"));
+  // Bob, not muted where Ada named him in m4, is told of the alert as Chat asked it, his name picked or not.
+  await handle(alert("bob", "m4"));
+  await handle(chatMention("bob", "m4", { requestid: "send-m4" }));
+  const held = (await holds.pending(as("ada"))).mentions;
+  assert.deepEqual(held.map((entry) => [entry.person.id, entry.anchor?.id]).sort(), [["bob", "m2"], ["bob", "m4"], ["carol", "m1"], ["carol", "m3"]]);
+  await holds.undo(as("ada"), held.find((entry) => entry.anchor?.id === "m3")!.id);
+  assert.deepEqual(alertsAsked, []);
+  clock.now += 5000;
+  await work();
+  assert.deepEqual(alertsAsked.sort(), ["bob:m2", "bob:m4", "carol:m1"]);
+  assert.deepEqual([await titles("carol"), (await titles("bob")).sort()], [[], ["Ada Lovelace mentioned you in Chat", "Ada Lovelace mentioned you in a message"]]);
+  // Chat hears that the delay ended for the three left, and raises its marks for them.
   assert.deepEqual((await published("notifications.mention.told")).map((event) => [(event.data as { person: string }).person, (event.data as { anchor: { id: string } }).anchor.id]).sort(),
-    [["bob", "m2"], ["carol", "m1"]]);
+    [["bob", "m2"], ["bob", "m4"], ["carol", "m1"]]);
   assert.deepEqual((await published("notifications.mention.dropped")).map((event) => [(event.data as { anchor: { id: string } }).anchor.id, (event.data as { reason: string }).reason]), [["m3", "undone"]]);
+
+  // Asked as they are when the delay ends: Carol muted the conversation when she was named and unmuted it meanwhile.
+  silent.add("carol:m5");
+  await handle(alert("carol", "m5"));
+  silent.delete("carol:m5");
+  // Chat cannot be asked when one is due: nobody is told on a guess, and it is told once Chat answers again.
+  await handle(alert("carol", "m6"));
+  down.alerts = true;
+  clock.now += 5000;
+  await work();
+  assert.deepEqual(await titles("carol"), []);
+  down.alerts = false;
+  clock.now += 120_000;
+  await work();
+  assert.deepEqual(await titles("carol"), ["Ada Lovelace mentioned you in Chat", "Ada Lovelace mentioned you in Chat"]);
+});
+
+test("Chat: an alert no module answers for when it is due tells nothing, and the mention's own event of the same request still tells", async () => {
+  const { handle, clock, work, titles, published, down } = await setUp();
+  await handle(chatAlert("bob", "m1", { requestid: "send-m1" }));
+  await handle(chatAlert("carol", "m2", { requestid: "send-m2" }));
+  await handle(chatMention("carol", "m2", { requestid: "send-m2" }));
+  // Chat is left out of the copy while both are held: nobody is told on a guess.
+  down.chat = true;
+  clock.now += 5000;
+  await work();
+  assert.deepEqual([await titles("bob"), await titles("carol")], [[], ["Ada Lovelace mentioned you in a message"]]);
+  assert.equal((await published("notifications.mention.told")).length, 2);
 });
 
 test("a removal handled before its mention still wins, and an event handed on again reopens nothing (events come in no order, at least once)", async () => {
@@ -453,15 +577,19 @@ test("Chat: an Undo outlives the other event of the same mention, whichever of t
 });
 
 test("with no delay a removal handled first still wins, and the mention's own app hears that the person was told", async () => {
-  const { handle, work, published, titles } = await setUp({ delay: 0 });
+  const { handle, work, published, titles, silent } = await setUp({ delay: 0 });
   const made = mention("bob");
   await handle(removal("bob"));
   await handle(made);
   await handle(mention("carol", { comment: "c2" }));
+  // Chat's alert is asked about at once: Carol muted the conversation, Bob did not.
+  silent.add("carol:m1");
+  await handle(chatAlert("carol", "m1"));
+  await handle(chatAlert("bob", "m1"));
   await work();
-  assert.deepEqual([await titles("bob"), (await titles("carol")).length], [[], 1]);
+  assert.deepEqual([await titles("bob"), (await titles("carol")).length], [["Ada Lovelace mentioned you in Chat"], 1]);
   assert.deepEqual((await published("notifications.mention.told")).map((event) => [(event.data as { person: string }).person, (event.data as { app: string }).app, (event.data as { anchor: object }).anchor]),
-    [["carol", "office", { kind: "comment", id: "c2" }]]);
+    [["carol", "office", { kind: "comment", id: "c2" }], ["carol", "chat", { kind: "message", id: "m1" }], ["bob", "chat", { kind: "message", id: "m1" }]]);
 });
 
 test("when it cannot be asked whether the person may still read the place, nobody is told on a guess: the telling is tried again", async () => {

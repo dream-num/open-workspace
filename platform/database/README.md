@@ -29,7 +29,7 @@ The database move can use a transfer-capable Univer SDK to preserve the stopped 
 
 | Step | Delivers | State |
 | --- | --- | --- |
-| MN1 | Migration 829: `notification_pending_mentions` and the notifications repository's held mentions on both databases, with the schema snapshots | in progress on `wp/mn1-mention-delay`: the notifications contract on SQLite and PostgreSQL, `src/tools/move.test.ts` |
+| MN1 | Migration 829: `notification_pending_mentions` and the notifications repository's held mentions on both databases, with the schema snapshots | done, 2026-12-10 (#1302): the notifications contract on SQLite and PostgreSQL, `src/tools/move.test.ts` |
 | AP4 | Migration 253: the audit's task, operation, grant, grant items and agent as columns, filled for the records already there, with an index on a person's records made through an agent. Migration 254: `agent_accounts.paused_at` (AGP-041, AGP-044) | done: the audit's and the accounts' contract tests on SQLite and PostgreSQL |
 | AP8.2 | Unique chat installation addresses and durable delivery claims | implemented |
 | AP1, step 1 | Implement the identity grant-item repository and its shared SQL contract cases (AGP-020 to AGP-023) | implemented on `wp/ap1-grants` |

@@ -9,6 +9,8 @@ import type { MailAttachment } from "@open-workspace/mail-contracts";
 import { blobOf, mailApi } from "./api";
 import { MessagePreview } from "./Reading";
 
+const TEXT_PREVIEW_BYTES = 2 * 1024 * 1024;
+
 export type AttachmentTarget = { mailbox: string; message: string; file: MailAttachment };
 
 function OfficeAttachment({ file, blob, kind }: { file: WorkspaceFile; blob: Blob; kind: Kind }) {
@@ -27,14 +29,17 @@ export function useAttachment(target: AttachmentTarget) {
   useEffect(() => {
     let active = true, url: string | undefined;
     setLoaded(undefined); setError("");
-    void mailApi.attachment(mailbox, message, file).then(answer => {
+    void mailApi.attachment(mailbox, message, file).then(async answer => {
       if (!active) return;
-      const blob = blobOf(answer.content, answer.type);
+      let blob = blobOf(answer.content, answer.type);
+      if (file.name.toLowerCase().endsWith(".pdf") && blob.type.split(";")[0] !== "application/pdf"
+        && (await blob.slice(0, 5).text()) === "%PDF-") blob = blob.slice(0, blob.size, "application/pdf");
+      if (!active) return;
       url = URL.createObjectURL(blob);
-      setLoaded({ blob, url, type: answer.type });
+      setLoaded({ blob, url, type: blob.type });
     }).catch(failure => { if (active) setError(errorText(failure)); });
     return () => { active = false; if (url) URL.revokeObjectURL(url); };
-  }, [mailbox, message, file.blobId]);
+  }, [mailbox, message, file.blobId, file.name]);
   return { loaded, error };
 }
 
@@ -56,7 +61,7 @@ function FileDialog({ target, close }: { target: AttachmentTarget; close(): void
   useEffect(() => {
     let active = true;
     if (loaded && (viewer === "text" || viewer === "markdown")) {
-      void loaded.blob.text().then(value => { if (active) setText(value); });
+      void loaded.blob.slice(0, TEXT_PREVIEW_BYTES).text().then(value => { if (active) setText(value); });
     }
     return () => { active = false; };
   }, [loaded, viewer]);
@@ -73,7 +78,7 @@ function FileDialog({ target, close }: { target: AttachmentTarget; close(): void
           : viewer === "pdf" && loaded.type.toLowerCase().split(";")[0] === "application/pdf" ? <iframe title={file.name} src={loaded.url}/>
           : viewer === "video" ? <video controls src={loaded.url}/>
           : viewer === "audio" ? <audio controls src={loaded.url}/>
-          : viewer === "text" || viewer === "markdown" ? <pre>{text}</pre> : <p>{t("mail.files.noPreview")}</p>}
+          : viewer === "text" || viewer === "markdown" ? <article className="ml-file-text"><pre>{text}</pre>{loaded.blob.size > TEXT_PREVIEW_BYTES && <p>{t("mail.files.textTruncated")}</p>}</article> : <p>{t("mail.files.noPreview")}</p>}
       </div>
     </div>
   </dialog>;

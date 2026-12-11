@@ -50,6 +50,8 @@ For selected-thread summaries, the [private desktop scenario](../../tests/verifi
 
 **Undo Send (MAIL-021, MAIL-023, carry out).** The server fixes the cancellation window when a message is queued. Its initial default is 15 seconds. Administrators and members can choose a different period, and members can return to the organization default. The [browser regression](../../tests/mail.spec.ts) covers reopening the original editor, retaining an attachment, dismissing the action by navigating, and closing the sending tab. [Worker tests](server/undo.test.ts) exercise cancellation, ownership and replay at the deadline.
 
+The E2 message list shows attachment previews and authorized workspace cards. Row actions and selection use the existing mark, move and star capabilities. Desktop, keyboard and narrow layouts are covered in `tests/mail.spec.ts`.
+
 ## E3: Gmail, Microsoft 365, IMAP with SMTP
 
 Needs: E2.

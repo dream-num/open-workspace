@@ -1,5 +1,6 @@
 // Mail's messages in Simplified Chinese.
 export default {
+  "mail.files.textTruncated": "当前预览前 2 MiB，下载文件可查看完整内容。",
   "mail.files.noPreview": "此文件暂无可用预览。",
   "mail.files.more": "显示另外 {count} 个文件",
   "mail.files.fewer": "收起文件列表",

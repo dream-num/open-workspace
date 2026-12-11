@@ -151,6 +151,8 @@ The mail itself stays with its provider.
 
 ## Interface
 
+List projections carry attachment metadata and same-workspace links. The service resolves file names and kinds for the current reader. Message-scoped reads supply attachment bytes for a preview. Workspace files use the normal Drive cover and editor. Provider mutations and permissions also govern row and selection actions.
+
 Follows Gmail: the side column of labels, the list of conversations, the reading pane, the composer, and the account menu at the top right, which here lists the mailboxes a person may use.
 
 The rule for following a Google product, and the screens to capture, are in [docs/ui/references.md](../../docs/ui/references.md).

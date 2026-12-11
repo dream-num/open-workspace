@@ -1,4 +1,4 @@
-import { callCardState, chatRoute, DEFAULT_QUICK_REACTIONS, TODO_REMINDER_MESSAGE_PREFIX, describeHistory, type CallNotice, type ChatApprovalCard, type ChatAuthor, type ChatMessage, type ChatPerson, type ConversationView, type FileCard, type Notice, type TakeBackPolicy, type TodoReminderCard } from "@open-workspace/chat-contracts";
+import { callCardState, chatRoute, DEFAULT_QUICK_REACTIONS, TODO_REMINDER_EVENT, TODO_REMINDER_MESSAGE_PREFIX, describeHistory, type CallNotice, type ChatApprovalCard, type ChatAuthor, type ChatMessage, type ChatPerson, type ConversationView, type FileCard, type Notice, type TakeBackPolicy, type TodoReminderCard } from "@open-workspace/chat-contracts";
 import { Quote } from "./Quote";
 import type { TranslatedMention } from "@open-workspace/core/translation";
 import { routes } from "@open-workspace/core/api";
@@ -369,7 +369,7 @@ function PendingTodoReminder({ conversation, message }: { conversation: string; 
     if (reading === version.current) setCard(fresh?.todoReminder);
   }, [conversation, message]);
 
-  useLiveEvents(["chat.todos.reminded"], (event) => {
+  useLiveEvents([TODO_REMINDER_EVENT], (event) => {
     const data = event.data as { conversation?: string; message?: string };
     if (data.conversation === conversation && data.message === message) void refresh();
   }, () => { setCard(undefined); void refresh(); });

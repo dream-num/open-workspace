@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
-  CHAT_SPACE_TODOS_USE, CONVERSATION, MESSAGE, TODO_REMINDER_MESSAGE_PREFIX, chatRoute,
+  CHAT_SPACE_TODOS_USE, CONVERSATION, MESSAGE, TODO_REMINDER_EVENT, TODO_REMINDER_MESSAGE_PREFIX, chatRoute,
   type ChatMessage, type Mention, type SpaceTodoBoardItem, type SpaceTodoBoardView, type TodoReminderCard,
 } from "@open-workspace/chat-contracts";
 import { namesAgent } from "@open-workspace/core/agent-delegation";
@@ -417,7 +417,7 @@ export function spaceTodosService(deps: SpaceTodosDeps) {
         workspace, conversation: id, todo: item.id, kind, dueKey, owner: item.owner.id, sentAt: now(),
       });
       if (!inserted) return { reminded: false as const, reason: "already" };
-      await events?.publish(context, "chat.todos.reminded", {
+      await events?.publish(context, TODO_REMINDER_EVENT, {
         conversation: id, todo: item.id, owner: item.owner.id, kind, private: true,
       }, { subject: id });
       return { reminded: true as const, private: true as const };
@@ -460,7 +460,7 @@ export function spaceTodosService(deps: SpaceTodosDeps) {
       workspace, conversation: id, todo: item.id, kind, dueKey, owner: item.owner.id, message: posted.id, thread: thread ?? posted.id, sentAt: now(),
     });
     if (!recorded) return { reminded: false as const, reason: "already" };
-    await events?.publish(context, "chat.todos.reminded", {
+    await events?.publish(context, TODO_REMINDER_EVENT, {
       conversation: id, todo: item.id, owner: item.owner.id, kind, private: false, message: posted.id,
     }, { subject: id });
     return { reminded: true as const, private: false as const, message: posted.id };
@@ -890,7 +890,7 @@ export const spaceTodoEvents: EventDefinition[] = [
     },
   },
   {
-    type: "chat.todos.reminded", version: 1, resource: CONVERSATION,
+    type: TODO_REMINDER_EVENT, version: 1, resource: CONVERSATION,
     description: "A space's agent sent a due or overdue reminder for a space to-do.",
     data: {
       type: "object", required: ["conversation", "todo", "owner", "kind", "private"],

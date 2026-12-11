@@ -11,16 +11,24 @@ import type { MentionAnchor } from "./mention.ts";
  * from the panel is a mention: "@Bob" typed or pasted as text is none (PAT-06). The name shown to programs is drawn
  * from the id when read (PEO-004, PAT-05).
  *
- * Each field has a range id of its own, so a mention has an anchor of its own: the document's unit, the part of it the
- * text is in (a document's segment, a sheet, a slide's page) and the range id. Two authors' mentions of one person in
- * one document are two mentions, each held and told on its own (MN1's review). The server finds a document's mentions
- * in what was committed and compares them before and after each commit: it never takes a page's word for them.
+ * Each field has a range id of its own, so a mention has an anchor of its own: the document's unit and the range id.
+ * Two authors' mentions of one person in one document are two mentions, each held and told on its own (MN1's review).
+ * Where it stands, a segment, a sheet or a slide's page, is its location and not part of who it is: a field copied or
+ * moved within the document keeps its range id and is the same mention. The server finds a document's mentions in
+ * what was committed and compares them before and after each commit: it never takes a page's word for them.
+ *
+ * A person is told only of a mention someone newly picked for them (MN2, decided for the package): the panel writes
+ * the document's unit into the field as `pickedIn`, and a field that arrives from another document, by a copy, a
+ * template, an import or a paste, keeps the unit it was picked in and tells nobody.
  *
  * Mentions are off inside a formula: a field there is refused by the server, and the page does not offer the panel.
  */
 
 /** The field type, and the start of the instruction, that make a `FIELD` custom range a mention of a person. */
 export const OFFICE_MENTION_FIELD = "APP_MENTION";
+
+/** The field's property naming the unit the mention was picked in: only there does it tell anyone. */
+export const OFFICE_MENTION_PICKED_IN = "pickedIn";
 
 /** The field's instruction for a person, by their directory id. */
 export const officeMentionInstruction = (person: string) => `${OFFICE_MENTION_FIELD} "${encodeURIComponent(person)}"`;
@@ -42,33 +50,36 @@ export function officeMentionPerson(instruction: unknown): string | undefined {
 export type OfficeMentionPlace = "text" | "cell" | "shape";
 export const officeMentionPlaces: readonly OfficeMentionPlace[] = ["text", "cell", "shape"];
 
-/** Where one mention is, in a document of the editors, by ids that stay through edits. */
+/** Which mention it is, in a document of the editors, by ids that stay through edits, copies within it and moves. */
 export interface OfficeMentionAnchor {
   place: OfficeMentionPlace;
   /** The document's unit, which is the file's id. */
   unit: string;
-  /** For text, the segment: `body`, or a header's or footer's id. For a cell, the sheet's id. For a shape, the slide's page id. */
-  subUnit: string;
   /** The field's own range id. */
   rangeId: string;
+}
+
+/** Where a mention stands now, besides who it is: a document's segment (`body`, or a header's or footer's id), or a sheet's id. */
+export interface OfficeMentionLocation extends OfficeMentionAnchor {
+  subUnit: string;
 }
 
 /** The segment a document's main text is named by in an anchor. */
 export const OFFICE_MENTION_BODY = "body";
 
-/** A mention's anchor as `MentionAnchor` carries it: its place as the kind, the three ids as one. */
+/** A mention's anchor as `MentionAnchor` carries it: its place as the kind, the unit and the range id as one. */
 export function officeMentionAnchor(anchor: OfficeMentionAnchor): MentionAnchor {
-  return { kind: anchor.place, id: [anchor.unit, anchor.subUnit, anchor.rangeId].map(encodeURIComponent).join("/") };
+  return { kind: anchor.place, id: [anchor.unit, anchor.rangeId].map(encodeURIComponent).join("/") };
 }
 
 /** The anchor a `MentionAnchor` names, when it is one of Office's. */
 export function officeMentionAnchorOf(anchor: MentionAnchor | undefined): OfficeMentionAnchor | undefined {
   if (!anchor || !officeMentionPlaces.includes(anchor.kind as OfficeMentionPlace)) return undefined;
   const parts = anchor.id.split("/");
-  if (parts.length !== 3) return undefined;
+  if (parts.length !== 2) return undefined;
   try {
-    const [unit, subUnit, rangeId] = parts.map(decodeURIComponent);
-    return unit && subUnit && rangeId ? { place: anchor.kind as OfficeMentionPlace, unit, subUnit, rangeId } : undefined;
+    const [unit, rangeId] = parts.map(decodeURIComponent);
+    return unit && rangeId ? { place: anchor.kind as OfficeMentionPlace, unit, rangeId } : undefined;
   } catch {
     return undefined;
   }

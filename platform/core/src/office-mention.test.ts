@@ -12,12 +12,14 @@ test("a mention's instruction carries the person's id and reads back", () => {
   }
 });
 
-test("an anchor names the unit, the part and the range, and reads back", () => {
-  const anchor = { place: "cell" as const, unit: "file/1", subUnit: "sheet:a", rangeId: "r1" };
+test("an anchor names the unit and the range, and reads back", () => {
+  const anchor = { place: "cell" as const, unit: "file/1", rangeId: "r:1" };
   const carried = officeMentionAnchor(anchor);
-  assert.deepEqual(carried, { kind: "cell", id: "file%2F1/sheet%3Aa/r1" });
+  assert.deepEqual(carried, { kind: "cell", id: "file%2F1/r%3A1" });
   assert.deepEqual(officeMentionAnchorOf(carried), anchor);
-  assert.equal(officeMentionAnchorOf({ kind: "comment", id: "a/b/c" }), undefined);
-  assert.equal(officeMentionAnchorOf({ kind: "text", id: "a/b" }), undefined);
+  // Where it stands is not who it is: the sheet a copy or a move puts it in changes nothing of its anchor.
+  assert.deepEqual(officeMentionAnchor({ ...anchor, subUnit: "another sheet" } as typeof anchor), carried);
+  assert.equal(officeMentionAnchorOf({ kind: "comment", id: "a/b" }), undefined);
+  assert.equal(officeMentionAnchorOf({ kind: "text", id: "a/b/c" }), undefined);
   assert.equal(officeMentionAnchorOf(undefined), undefined);
 });

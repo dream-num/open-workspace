@@ -73,6 +73,12 @@ export interface MentionCreated {
    * were mentioned, without the text, until they may read it (PEO-005).
    */
   readable: boolean;
+  /**
+   * The order of this event among the events of the same mention, where the module knows it better than the order
+   * they reach the outbox in, such as the revision of a document that two tasks publish from concurrently (MN2).
+   * Absent: the outbox's order. A module that gives it gives it on every event of that mention.
+   */
+  order?: number;
 }
 
 const text = (description: string) => ({ type: "string", minLength: 1, description });
@@ -106,6 +112,7 @@ export const mentionCreatedSchema: JsonSchema & { type: "object" } = {
       description: "Who made the mention.",
     },
     readable: { type: "boolean", description: "Whether the person named could read the place; if not, they are told only that they were mentioned." },
+    order: { type: "integer", minimum: 0, description: "The order of this event among the events of the same mention, such as the document's revision; absent, the order they were published in." },
   },
 };
 
@@ -149,6 +156,8 @@ export interface MentionRemoved {
   mention: MentionRef;
   /** `deleted` when the place the mention was made in is gone; absent or `removed` when the name was taken out of it. */
   reason?: "removed" | "deleted";
+  /** As `MentionCreated.order`: the order among the events of the same mention, where the module knows it. */
+  order?: number;
 }
 
 export const mentionRemovedSchema: JsonSchema & { type: "object" } = {
@@ -156,6 +165,7 @@ export const mentionRemovedSchema: JsonSchema & { type: "object" } = {
   properties: {
     mention: mentionRefSchema,
     reason: { type: "string", enum: ["removed", "deleted"], description: "deleted when the place the mention was made in is gone; removed, or absent, when the name was taken out of it." },
+    order: { type: "integer", minimum: 0, description: "The order of this event among the events of the same mention, such as the document's revision; absent, the order they were published in." },
   },
 };
 

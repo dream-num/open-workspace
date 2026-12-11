@@ -2,13 +2,13 @@
 
 Version 1.4, 2026-11-21. Written in English from the owner's draft 1.0 of the same date, which was in Chinese, and revised with the owner's answers of the same day, recorded in [decision 0015](decisions/0015-calls-meetings-and-minutes.md), with the owner's direction on heavy work, recorded in [decision 0016](decisions/0016-heavy-work-optional-and-queued.md), with the owner's choices on models, recorded in [decision 0018](decisions/0018-models.md), and with the rule on licenses, recorded in [decision 0019](decisions/0019-licenses.md). For product, platform, Chat, Meet, real-time media, Office, agents, testing and delivery.
 
-Version 1.5, of 2026-12-11, adds RTC-063, CAP-003 and RAT-40 (work package MC1; [decision 0097](decisions/0097-the-call-stays-in-the-tab.md)): the call stays while the person moves in the workspace, docked at the foot of the page, and a browser tab is in one call at a time.
+Version 1.5, of 2026-12-11, adds RTC-063, CAP-003 and RAT-40 (work package MC1; [decision 0097](decisions/0097-the-call-stays-in-the-tab.md)): the call stays while the person moves in the workspace, docked at the foot of the page, and a browser tab is in one call at a time. Version 1.6, of the same day, adds RTC-064 to RTC-067, CAP-002 and RAT-41 (work package MC2; [decision 0098](decisions/0098-picture-in-picture-in-the-browser.md)): picture-in-picture as Google Meet offers it.
 
 This document covers voice and video calls in Chat, one to one and in groups, meetings in Meet, the real-time communication (RTC) infrastructure the two share, and recording, playback, transcription and minutes written by a model. The business control plane stays in the workspace's Node.js API. What is heavy is a service reached by URL: an outside service first, or one of the project's optional services, which the main install never carries. The media is forwarded by mediasoup in such a service, and speech recognition and minutes are uses of the workspace's models module, which connects to outside services first. Heavy work waits in queues, and a person sees it wait. It is a plan to implement and accept: nothing here is built.
 
 Companion documents: [the architecture requirements](requirements.md) v1.2, [the supplement on Copilot, the context protocol and Sites](requirements-copilot-sites.md) v1.0, and [the requirements on globalization](requirements-globalization.md) v1.0. Accounts, authorization, the core, dependency injection, module registration, Admin, configuration, the environment, the API and MCP, automation and region policy are theirs and are used here as they define them.
 
-There are 63 numbered requirements (RTC-001 to RTC-063) and CAP-003, 40 acceptance scenarios (RAT-01 to RAT-40) and 10 work packages (R1 to R10). Internal package names, capability ids and interface names are proposals, not published packages. Defaults and performance figures are proposals too, and are confirmed in the target environment before they are published.
+There are 67 numbered requirements (RTC-001 to RTC-067) with CAP-002 and CAP-003, 41 acceptance scenarios (RAT-01 to RAT-41) and 10 work packages (R1 to R10). Internal package names, capability ids and interface names are proposals, not published packages. Defaults and performance figures are proposals too, and are confirmed in the target environment before they are published.
 
 ## Changes from draft 1.0
 
@@ -396,6 +396,21 @@ A meeting, the work of the `discuss` stage ([decision 0084](decisions/0084-phase
 **CAP-003 What must keep running is held above the routes**
 The shell holds what must keep running while the person moves in the workspace, a call and a screen recording, in a surface above the routes (`platform/client-core`, `kept`): a module hands it a part, the part is shown on the module's page while that page is open and stands in the dock elsewhere, and it is drawn once, so that moving between the two keeps its state and its media. A module never keeps such a part alive in a page of its own.
 
+**RTC-064 Picture-in-picture**
+In Chrome on a computer, More options in the call's bar opens the call in a floating window that stays above other tabs, windows and applications, as Google Meet's does: the meeting's name and Back to tab at the top; what is presented, then the people, four at most, with the one speaking marked; the latest caption while captions are on; and the microphone, the camera, the hand, captions and Leave, each acting as the call's own controls do. In-call chat is not offered in it. Where the browser has no floating window, the item is disabled with the reason. Its stage serves `discuss` ([decision 0084](decisions/0084-phase-1-boundary.md)).
+
+**RTC-065 Closing picture-in-picture never leaves**
+Back to tab, or closing the window, brings the person back to the call's tab, still in the call. Leaving or ending the call closes the window.
+
+**RTC-066 Picture-in-picture opens by itself**
+The call opens picture-in-picture by itself when the person switches tabs, where the browser's "Automatic picture-in-picture" permission for the site allows it, and when they start sharing a window or a screen (not a tab of the browser). A browser opens it after sharing only shortly after the click that shared; when it refuses, the call says so and points to More options.
+
+**RTC-067 The person chooses when it opens by itself**
+Never, only on switching tabs, only on sharing a window or a screen, or always, as Google Meet's settings offer them; always until the person chooses, as Google Meet does. The choice is kept in the browser, where the permission it depends on is.
+
+**CAP-002 One floating window, through client-core**
+A floating window is opened only through `platform/client-core` (`floating`), which copies the page's stylesheets and root attributes into it, so that what a module draws there looks as it does in the page; `pnpm check` (`scripts/capture.mjs`) refuses picture-in-picture calls anywhere else. A page has one at a time.
+
 ### 9.1 Initial settings
 
 | Setting | Proposed value | Note |
@@ -535,6 +550,7 @@ The first phase delivers direct and group calls, the basics of Meet, media and r
 | RAT-38 | One organization queues twenty long recordings, another one short one; then a queue reaches its limit | The short one is not held behind the twenty; past the limit, new work is refused with a clear answer and nothing queued is dropped; positions shown are right | RTC-062 |
 | RAT-39 | A task is cancelled while it waits; the worker is restarted with tasks waiting and running | The cancelled task never runs; after the restart, waiting tasks keep their order and running ones are retried without making their artifact twice | RTC-018 RTC-048 RTC-062 |
 | RAT-40 | A person in a meeting opens a Doc in the same tab, acts on the call from the dock, opens the meeting in a second tab and another meeting in the same tab, comes back, and leaves from the dock (RTC-063, CAP-003; [`meet-stays.spec.ts`](../tests/meet-stays.spec.ts)) | The others still see the person in the call and hear them, and the person hears them; the hand and the microphone change from the dock; the second tab and the other meeting do not join; Back to meeting shows the call with the hand and captions as they were; Leave leaves it; a reload joins once |
+| RAT-41 | In a meeting the person opens picture-in-picture from More options, raises and lowers the hand and turns captions and the microphone on from it, goes Back to tab, closes it, shares a screen with "Always" chosen, chooses "Never" and reloads, and leaves from it (RTC-064 to RTC-067, CAP-002; [`meet-floating.spec.ts`](../tests/meet-floating.spec.ts)) | The window shows the meeting and its people; each control acts on the call and the call's bar and the other person see it; Back to tab and closing leave the person in the call; sharing opens it by itself with what is presented; the choice is kept; Leave leaves and closes it |
 
 Acceptance includes browsers and real phones, different networks, real long meetings, fault injection and tests of the authorization interfaces. A demo that runs on one machine is not a commercial delivery, and every published scope of support rests on test results and a matrix with versions.
 

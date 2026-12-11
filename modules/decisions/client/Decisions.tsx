@@ -144,7 +144,12 @@ function formatIso(iso: string | undefined, locale: string): string {
   return displayDate(ms, locale, { dateStyle: "medium", timeStyle: "short" });
 }
 
-export default function Decisions({ app, route }: AppPageProps) {
+export default function Decisions(props: AppPageProps) {
+  const principal = useSession()?.principal;
+  return <DecisionsPage key={JSON.stringify([principal?.workspace?.id, principal?.user?.id])} {...props} />;
+}
+
+function DecisionsPage({ app, route }: AppPageProps) {
   const t = useT();
   const locale = useLocale();
   const session = useSession();
@@ -159,8 +164,15 @@ export default function Decisions({ app, route }: AppPageProps) {
   const parsed = useMemo(() => parseRoute(route), [route]);
   let section = parsed.section ?? "all";
   if ((section === "my-inferred" && !showInferredTab) || (section === "policies" && !policiesEnabled)) section = "all";
-  const projectId = new URLSearchParams(route.split("?")[1]).get("project") ?? "";
+  const routeParams = new URLSearchParams(route.split("?")[1]);
+  const projectId = routeParams.get("project") ?? "";
+  const from = routeParams.get("from");
+  const parentSection = from === "waiting" || from === "decided" || from === "carrying-out" || from === "list" ? from : "all";
   const listSection = section === "all" || section === "list";
+  const detailParams = new URLSearchParams();
+  if (section !== "all") detailParams.set("from", section);
+  if (projectId) detailParams.set("project", projectId);
+  const detailSuffix = detailParams.size ? `?${detailParams}` : "";
   const sectionHref = (target: NavSection, project = projectId) => {
     const query = project && ["all", "list", "waiting", "decided", "carrying-out"].includes(target)
       ? `?project=${encodeURIComponent(project)}` : "";
@@ -234,30 +246,42 @@ export default function Decisions({ app, route }: AppPageProps) {
     }
   }, [parsed.openNew, parsed.prefill]);
 
+  useEffect(() => {
+    let active = true;
+    if (section !== "proposals" || proposalFilter !== "pending") {
+      void decisionsApi.listProposals({ status: "pending", limit: 100 }).then(({ proposals }) => {
+        if (active) setPendingProposalCount(proposals.length);
+      }, () => undefined);
+    }
+    if (showInferredTab && section !== "my-inferred") {
+      void decisionsApi.myInferredEvidence(100).then(({ items }) => {
+        if (active) setMyInferredCount(items.length);
+      }, () => undefined);
+    }
+    return () => { active = false; };
+  }, [section, proposalFilter, showInferredTab]);
+
   const loadList = useCallback(async (cursor?: string) => {
     const request = ++requestNumber.current;
-    if (!cursor) setNextCursor(undefined);
+    if (!cursor) {
+      setNextCursor(undefined);
+      setDecisions([]);
+    }
     setLoading(true);
     setError("");
     try {
-      const [pendingRes, inferredRes] = await Promise.all([
-        decisionsApi.listProposals({ status: "pending", limit: 100 }),
-        showInferredTab
-          ? decisionsApi.myInferredEvidence(100)
-          : Promise.resolve({ items: [] as MyInferredEvidenceEntry[] }),
-      ]);
-      if (request !== requestNumber.current) return;
-      setPendingProposalCount(pendingRes.proposals.length);
-      setMyInferredCount(inferredRes.items.length);
       if (section === "proposals") {
-        if (proposalFilter === "pending") {
-          setProposals(pendingRes.proposals);
-        } else {
-          const allProps = await decisionsApi.listProposals({ limit: 100 });
-          if (request === requestNumber.current) setProposals(allProps.proposals);
-        }
+        const { proposals } = await decisionsApi.listProposals({
+          ...(proposalFilter === "pending" ? { status: "pending" } : {}), limit: 100,
+        });
+        if (request !== requestNumber.current) return;
+        setProposals(proposals);
+        if (proposalFilter === "pending") setPendingProposalCount(proposals.length);
       } else if (section === "my-inferred" && showInferredTab) {
-        setMyInferred(inferredRes.items);
+        const { items } = await decisionsApi.myInferredEvidence(100);
+        if (request !== requestNumber.current) return;
+        setMyInferred(items);
+        setMyInferredCount(items.length);
       } else if (section === "precedents" || section === "policies") {
         // Dedicated panels manage their own queries and state.
       } else {
@@ -272,7 +296,7 @@ export default function Decisions({ app, route }: AppPageProps) {
           ...(typeFilter.trim() ? { typeId: typeFilter.trim() } : {}),
           ...(deadlineFilter ? { deadlineBefore: `${deadlineFilter}T23:59:59.999Z` } : {}),
           ...(searchFilter.trim() ? { search: searchFilter.trim() } : {}),
-          limit: 100,
+          limit: 25,
         });
         if (request !== requestNumber.current) return;
         setNextCursor(listRes.nextCursor);
@@ -289,6 +313,7 @@ export default function Decisions({ app, route }: AppPageProps) {
     if (!parsed.decisionId) {
       void loadList();
     }
+    return () => { requestNumber.current++; };
   }, [parsed.decisionId, loadList]);
 
   async function handleConfirmProposal(proposal: DecisionProposalView) {
@@ -318,8 +343,8 @@ export default function Decisions({ app, route }: AppPageProps) {
   function closeNewDialog() {
     setNewOpen(false);
     setDraftPrefill(undefined);
-    if (route.includes("?")) {
-      location.hash = "#/decisions";
+    if (parsed.openNew) {
+      location.hash = sectionHref(section);
     }
   }
 
@@ -424,6 +449,7 @@ export default function Decisions({ app, route }: AppPageProps) {
 
           {parsed.decisionId ? (
             <DecisionDetailView
+              key={parsed.decisionId}
               typeNames={typeNames}
               decisionId={parsed.decisionId}
               workspaceId={workspaceId}
@@ -431,7 +457,7 @@ export default function Decisions({ app, route }: AppPageProps) {
               anchorTarget={parsed.anchorTarget}
               locale={locale}
               onBack={() => {
-                location.hash = "#/decisions";
+                location.hash = sectionHref(parentSection);
               }}
             />
           ) : section === "precedents" ? (
@@ -747,7 +773,7 @@ export default function Decisions({ app, route }: AppPageProps) {
                 </label>
               </div>
 
-              {loading ? (
+              {loading && decisions.length === 0 ? (
                 <p className="dc-muted" role="status">{t("decisions.list.loading")}</p>
               ) : decisions.length === 0 ? (
                 <p className="dc-empty">{t("decisions.list.empty")}</p>
@@ -756,7 +782,7 @@ export default function Decisions({ app, route }: AppPageProps) {
                   {decisions.map((item) => (
                     <article key={item.id} className="dc-card" data-testid={`decision-card-${item.id}`}>
                       <div className="dc-card-top">
-                        <a className="dc-card-title" href={`#/decisions/${encodeURIComponent(item.id)}`}>
+                        <a className="dc-card-title" href={`#/decisions/${encodeURIComponent(item.id)}${detailSuffix}`}>
                           {item.question}
                         </a>
                         <div className="dc-chip-row">

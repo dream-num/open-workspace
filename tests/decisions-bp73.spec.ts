@@ -59,11 +59,9 @@ async function connectOutsideAgent(page: Page, name: string, workspace: string):
 test("the decision dashboard opens a project queue with only the caller's visible decisions", async () => {
   const [, ada, grace] = accounts;
   const stamp = Date.now();
-  const session = await (await ada.request.get(api("session"))).json();
-  const adaId = session.principal.user.id;
   const project = `Renewal ${stamp}`;
   const assigned = await call<{ id: string }>(ada, "decisions.decision.create", {
-    question: "Who will review the renewal?", projectId: project, deciderIds: [adaId],
+    question: "Who will review the renewal?", projectId: project,
   });
   await call(grace, "decisions.decision.create", { question: "Private renewal", projectId: project });
   await visit(ada, "#/decisions");
@@ -75,6 +73,13 @@ test("the decision dashboard opens a project queue with only the caller's visibl
   await expect(ada.getByText("Private renewal", { exact: true })).toHaveCount(0);
   await ada.goBack();
   await expect(ada.getByTestId("decision-overview").getByRole("combobox")).toHaveValue(project);
+  await ada.getByTestId("decision-metric-waiting").click();
+  await expect(ada.getByTestId(`decision-card-${assigned.id}`)).toBeVisible();
+  const queueUrl = ada.url();
+  await ada.getByTestId(`decision-card-${assigned.id}`).getByRole("link").click();
+  await ada.getByRole("button", { name: "Back to decisions", exact: true }).click();
+  await expect(ada).toHaveURL(queueUrl);
+  await expect(ada.getByTestId(`decision-card-${assigned.id}`)).toBeVisible();
 });
 
 test("the decision secretary receives the open decision by reference under the reader's own permissions", async () => {

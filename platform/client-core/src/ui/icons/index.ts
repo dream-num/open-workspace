@@ -2,6 +2,7 @@
 export { ArrowOutward } from "./ArrowOutward";
 export { BlurOn } from "./BlurOn";
 export { Pause } from "./Pause";
+export { PictureInPicture } from "./PictureInPicture";
 export { Rectangle } from "./Rectangle";
 export { ScreenRecord } from "./ScreenRecord";
 export { Archive } from "./Archive";

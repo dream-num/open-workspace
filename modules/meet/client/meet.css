@@ -957,3 +957,35 @@ audio.mr-player { background: transparent; }
 }
 a.me-home { display: inline-flex; align-items: center; text-decoration: none; }
 .mg-elsewhere { color: var(--ow-color-error) !important; font-size: var(--ow-font-size-14) !important; text-align: center; }
+
+/* More options in the call's bar (MC2): a 48px round button like the bar's others, and its menu's heading. */
+.mc-more .popover-trigger { display: grid; place-items: center; width: 48px; height: 48px; padding: 0; border: 0; border-radius: var(--ow-radius-circle); background: #333537; color: #e3e3e3; cursor: pointer; }
+.mc-more .popover-trigger:hover { background: #4a4e51; }
+.mc-more-heading { margin: 8px 0 4px !important; padding: 0 16px; color: var(--ow-color-on-surface-variant) !important; font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); }
+.mc-more-space { flex: none; width: 20px; }
+.mc-float-problem { position: fixed; z-index: 2; inset-inline-start: 50%; inset-block-end: 96px; transform: translateX(-50%); margin: 0; padding: 8px 16px; border-radius: var(--ow-radius-8); background: #3c4043; color: #e8eaed; font-size: var(--ow-font-size-14); }
+
+/* The call in picture-in-picture (MC2; docs/ui/meet.md "Picture-in-picture"): the floating window's own document,
+   dark like the call, as Google Meet's is. Back to tab at the top, the tiles in a column, the controls at the foot. */
+body:has(> .mc-float) { margin: 0; background: #131314; }
+.mc-float { box-sizing: border-box; display: flex; flex-direction: column; height: 100vh; background: #131314; color: #e3e3e3; font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
+.mc-float *, .mc-float *::before, .mc-float *::after { box-sizing: border-box; }
+.mc-float-head { display: flex; flex: none; align-items: center; gap: 8px; height: 48px; padding-inline: 16px 8px; }
+.mc-float-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--ow-font-weight-medium); }
+.mc-float-back { flex: none; height: 32px; padding: 0 12px; border: 0; border-radius: var(--ow-radius-16); background: transparent; color: #a8c7fa; font: inherit; font-weight: var(--ow-font-weight-medium); cursor: pointer; }
+.mc-float-back:hover { background: rgba(168, 199, 250, .08); }
+.mc-float-stage { display: grid; flex: 1; grid-auto-rows: minmax(0, 1fr); gap: 8px; min-height: 0; padding: 0 8px; }
+.mc-float-tile { position: relative; display: grid; place-items: center; min-height: 0; margin: 0; overflow: hidden; border-radius: var(--ow-radius-8); background: #3c4043; }
+.mc-float-tile.speaking { outline: 3px solid #a8c7fa; outline-offset: -3px; }
+.mc-float-tile video { width: 100%; height: 100%; object-fit: cover; }
+.mc-float-tile.presenting video { object-fit: contain; background: #000; }
+.mc-float-tile video.mirror { transform: scaleX(-1); }
+.mc-float-initial { display: grid; place-items: center; width: 48px; height: 48px; border-radius: var(--ow-radius-circle); background: #5e5e5e; color: #fff; font-size: 20px; }
+.mc-float-tile figcaption { position: absolute; inset-inline-start: 8px; inset-block-end: 6px; max-width: calc(100% - 16px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #fff; font-size: var(--ow-font-size-12); text-shadow: 0 1px 2px rgba(0, 0, 0, .6); }
+.mc-float-caption { flex: none; margin: 8px 8px 0; padding: 8px 12px; border-radius: var(--ow-radius-8); background: rgba(32, 33, 36, .9); color: #fff; }
+.mc-mini.floating { position: static; justify-content: center; width: 100%; max-width: none; height: var(--ow-control-height-64); padding-inline: 8px; border-radius: 0; background: #131314; color: #e3e3e3; box-shadow: none; }
+.mc-mini.floating .mc-mini-icon { background: #333537; color: #e3e3e3; }
+.mc-mini.floating .mc-mini-icon:hover:not(:disabled) { background: #4a4e51; }
+.mc-mini.floating .mc-mini-icon.off { background: #ea4335; color: #fff; }
+.mc-mini.floating .mc-mini-icon.selected { background: #a8c7fa; color: #062e6f; }
+.mc-mini.floating .mc-mini-leave { background: #db372d; color: #fff; }

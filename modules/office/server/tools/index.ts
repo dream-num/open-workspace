@@ -14,6 +14,8 @@ import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capab
 import { contentDigest } from "@open-workspace/server-core/requests";
 import { fileLockRefusalMessage } from "@open-workspace/core/drive-approvals";
 import { callerOf, DOCUMENTS, FIRST_DAY_FILES, MINUTES_DOCUMENTS } from "@open-workspace/server-core/documents";
+import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
+import { officeMentionCapabilities, officeMentionSchema, type OfficeMentions } from "@open-workspace/core/office-mention";
 import { APPROVAL_BASE_RECORD_LOCKS, BASE_RECORD_LOCKS, mergeBaseRecordLocks, OFFICE_FORMS_PORT } from "@open-workspace/server-core/office-tables";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { savedResult, submitToolChange } from "./recovery.ts";
@@ -52,7 +54,7 @@ import { openBase, previewOf as basePreview, syncReportingRecords, type Base } f
 import { BASE_REPORTING_PORT } from "@open-workspace/server-core/approvals";
 import { boardTools } from "./board.tools.ts";
 import { officeEvents } from "./events.ts";
-import { officeMentionEvents } from "../mentions.ts";
+import { documentMentions, listedMentions, officeMentionEvents, withCurrentNames, workbookMentions } from "../mentions.ts";
 import { exportTools } from "./export.tools.ts";
 import { capability, command, id, kinds, present, query, ToolInputError, type OfficeKind } from "./define.ts";
 import { appendText, emptySmartDocument, isModern, newDocument, newSmartDocument, openDocument, placeDocBlocks, placeDocImage, previewOf as docPreview, replaceContent, requireRangeRevision, revisePassage, selectedText, textOf, type DocumentRange } from "./docs.ts";
@@ -83,7 +85,7 @@ import { reviewEventDefinitions, reviewTools } from "../review/tools.ts";
 import { restoreSnapshotToMain } from "./restore.ts";
 import { documentLocales } from "../locale/settings.ts";
 import { localeEvents, localeTools } from "../locale/tools.ts";
-import { changes, openWorkbook, previewOf as sheetPreview, readInputCell, readSheet, reshape, setInputCell, writeRows, type Cell, type Change, type Workbook } from "./sheets.ts";
+import { changes, openWorkbook, position as cellPosition, previewOf as sheetPreview, readInputCell, readSheet, reshape, setInputCell, writeRows, type Cell, type Change, type SheetView, type Workbook } from "./sheets.ts";
 
 /*
  * The capabilities that make documents and change what is in them, for the editors built on Univer. A program
@@ -130,6 +132,7 @@ const sheetView = {
     range: { type: ["string", "null"], description: "The block the values are of, or null for a sheet with nothing in it." },
     values: { type: "array", items: { type: "array" }, description: "Row by row, formulas already worked out." },
     formulas: { type: "object", description: "The formulas among the cells, by cell." },
+    mentions: { type: "object", description: "The people mentioned in a cell's text, by cell: each with their id and their name now." },
     note: { type: "string" },
   },
   required: ["sheets", "sheet", "range", "values"],
@@ -142,7 +145,7 @@ const documentRange = {
 };
 
 export const office: ServerModule = {
-  manifest: { id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS], provides: [PENDING_CHANGE_WORKTREE_PORT, OFFICE_FORMS_PORT, BASE_REPORTING_PORT], optional: [MINUTES_DOCUMENTS, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...BASE_RECORD_LOCKS, lookup: "on-use" }, { ...APPROVAL_BASE_RECORD_LOCKS, lookup: "on-use" }, FIRST_DAY_FILES, SETUP, { ...IDENTITY, lookup: "on-use" }, COLLABORATION, EMBEDDED_FILES, DOCUMENT_EXPORT, EVENTS, CAPABILITIES, TASKS, OFFICE_REPOSITORY, LOCALIZATION, WORKTREE_ENGINE, AUDIT_LOG, CONFIGURATION, MODELS, BLOB_STORAGE, REGION_POLICY, RESOURCE_LINKS, NOTIFICATIONS, STORAGE_QUOTA_PORT, { ...PENDING_CHANGES_PORT, lookup: "on-use" }, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }, { ...AI_FEEDBACK_PORT, lookup: "on-use" }], resourceLinks: [officeResourceLinks], configuration: translateSettings([...generationSettings, ...brandingSettings, ...worktreeStalenessSettings], { "zh-CN": settingsZhCN }), models: generationUses, aiFeatures: translateFeatures(generationFeatures, { "zh-CN": featuresZhCN }), events: [...Object.values(officeEvents), ...Object.values(officeMentionEvents), ...Object.values(localeEvents), ...reviewEventDefinitions, ...Object.values(officeBrandingEvents), ...Object.values(officeTemplateEvents)], privileges: [{
+  manifest: { id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS], provides: [PENDING_CHANGE_WORKTREE_PORT, OFFICE_FORMS_PORT, BASE_REPORTING_PORT], optional: [{ ...MEMBERSHIPS, lookup: "on-use" }, MINUTES_DOCUMENTS, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...BASE_RECORD_LOCKS, lookup: "on-use" }, { ...APPROVAL_BASE_RECORD_LOCKS, lookup: "on-use" }, FIRST_DAY_FILES, SETUP, { ...IDENTITY, lookup: "on-use" }, COLLABORATION, EMBEDDED_FILES, DOCUMENT_EXPORT, EVENTS, CAPABILITIES, TASKS, OFFICE_REPOSITORY, LOCALIZATION, WORKTREE_ENGINE, AUDIT_LOG, CONFIGURATION, MODELS, BLOB_STORAGE, REGION_POLICY, RESOURCE_LINKS, NOTIFICATIONS, STORAGE_QUOTA_PORT, { ...PENDING_CHANGES_PORT, lookup: "on-use" }, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }, { ...AI_FEEDBACK_PORT, lookup: "on-use" }], resourceLinks: [officeResourceLinks], configuration: translateSettings([...generationSettings, ...brandingSettings, ...worktreeStalenessSettings], { "zh-CN": settingsZhCN }), models: generationUses, aiFeatures: translateFeatures(generationFeatures, { "zh-CN": featuresZhCN }), events: [...Object.values(officeEvents), ...Object.values(officeMentionEvents), ...Object.values(localeEvents), ...reviewEventDefinitions, ...Object.values(officeBrandingEvents), ...Object.values(officeTemplateEvents)], privileges: [{
     id: "office.templates.manage",
     name: "Office templates & branding",
     description: "Publishes, edits, and removes organization Office templates and sets Office branding defaults.",
@@ -338,6 +341,47 @@ export const office: ServerModule = {
       return changing ? kit.change(context, changing, file, workbooks, work) : kit.read(context, file, workbooks, work);
     }
 
+    /** The names the directory has now for the people mentioned (MN2, PAT-05); a former member keeps the name written. */
+    async function currentNames(workspace: string, people: string[]) {
+      const directory = services.find(MEMBERSHIPS);
+      if (!people.length || !directory) return new Map<string, string>();
+      return new Map((await directory.people(workspace, [...new Set(people)])).map((person) => [person.id, person.name]));
+    }
+    /** A document's body with each mention showing its person's name now, for a program reading its text. */
+    async function namedDocument(workspace: string, id: string, snapshot: unknown) {
+      const data = snapshot as IDocumentData;
+      const names = await currentNames(workspace, documentMentions(id, data).filter((mention) => mention.segment === "body").map((mention) => mention.person));
+      return names.size ? { ...data, body: withCurrentNames(data.body, names) } : data;
+    }
+    /** A sheet's view with each mention's name as the directory has it now, in the mentions and in the text. */
+    async function namedSheet(workspace: string, view: SheetView): Promise<SheetView> {
+      if (!view.mentions || !view.range) return view;
+      const names = await currentNames(workspace, Object.values(view.mentions).flat().map((mention) => mention.id));
+      if (!names.size) return view;
+      const top = cellPosition(view.range.split(":")[0]);
+      const values = view.values.map((row) => [...row]);
+      const mentions = Object.fromEntries(Object.entries(view.mentions).map(([cell, found]) => {
+        const at = cellPosition(cell);
+        const value = values[at.row - top.row]?.[at.column - top.column];
+        let text = typeof value === "string" ? value : undefined, from = 0;
+        const renamed = found.map((mention) => {
+          const name = names.get(mention.id) ?? mention.name;
+          // The cell's text names the person as written; the first such name after the one before is theirs.
+          if (text !== undefined) {
+            const index = text.indexOf(`@${mention.name}`, from);
+            if (index >= 0) {
+              text = text.slice(0, index) + `@${name}` + text.slice(index + mention.name.length + 1);
+              from = index + name.length + 1;
+            }
+          }
+          return { id: mention.id, name };
+        });
+        if (text !== undefined) values[at.row - top.row][at.column - top.column] = text;
+        return [cell, renamed];
+      }));
+      return { ...view, values, mentions };
+    }
+
     const capabilities: Capability[] = [
       capability<{ kind: OfficeKind; name: string; folder?: string; rows?: unknown[][]; text?: string; slides?: NewSlide[] }>({
         ...command, id: "office.document.create", idempotent: false,
@@ -388,8 +432,8 @@ export const office: ServerModule = {
         description: "Reads cells of a spreadsheet: the range asked for, or everything the sheet holds. Answers with the workbook's sheets, the range read, its values row by row with formulas already worked out, and the formulas themselves by cell. Set includeSheets to false to omit the workbook inventory.",
         input: { type: "object", required: ["id"], properties: { id, sheet, range: { type: "string", description: "The cells to read, such as A1:D20 or B2. Left out, it is all the sheet's content." }, sheetId: { type: "string", minLength: 1, description: "Stable native worksheet id. If a name is given, it must still belong to this id." }, includeSheets: { type: "boolean", description: "Include worksheet names and dimensions. Defaults to true." } } },
         output: sheetView,
-      }, ({ id: given, sheet: name, range, sheetId, includeSheets }, context) => inWorkbook(context, given, undefined,
-        (_api, workbook) => readSheet(workbook, present(name), present(range), { sheetId, includeSheets }))),
+      }, async ({ id: given, sheet: name, range, sheetId, includeSheets }, context) => namedSheet(context.workspace, await inWorkbook(context, given, undefined,
+        (_api, workbook) => readSheet(workbook, present(name), present(range), { sheetId, includeSheets })))),
       capability<{ id: string; sheet?: string; cell?: string; rows: unknown }>({
         ...command, id: "office.sheet.write", acts: [{ act: "edit", resource: "drive.file", target: "id" }], idempotent: true,
         description: "Writes rows of cells into a spreadsheet, starting at one cell and going right and down. A cell is text, a number, true or false, or null to empty it; text that starts with = is a formula. A sheet that is named and does not exist is added. Answers with the cells written, formulas worked out.",
@@ -461,12 +505,25 @@ export const office: ServerModule = {
           requireRangeRevision(range, revision);
           return selectedText(snapshot, range);
         }
-        const text = snapshot === undefined ? "" : textOf(snapshot);
+        // Each mention reads with its person's name now (MN2, PAT-05).
+        const text = snapshot === undefined ? "" : textOf(await namedDocument(context.workspace, file.id, snapshot));
         // A file nobody has written in yet says so, whether or not an editor has opened it on the service.
         const body = text || (file.savedAt === undefined ? `${file.name} is empty: nothing has been written in it yet.` : `${file.name} is empty.`);
         if (expectedDigest !== undefined && contentDigest(body) !== expectedDigest)
           throw new WorkspaceError("precondition_failed", "The report has changed since it was reviewed. Ask its owner to review the new text and share a new version link.");
         return body;
+      }),
+      capability<{ id: string }>({
+        ...query, id: officeMentionCapabilities.list,
+        acts: [{ act: "read", resource: "drive.file", target: "id" }],
+        description: "Lists the people mentioned in the text of a doc, a smart doc or a spreadsheet, as the document is saved: for each mention the person's id and their name now, its anchor as office.mention.created and office.mention.removed name it, and where it is (the segment of a document; the sheet's id and the cell of a spreadsheet). A mention is a field picked with @ in the editor; text that only looks like one is not listed.",
+        input: { type: "object", required: ["id"], properties: { id } },
+        output: { type: "object", required: ["id", "revision", "mentions"], properties: { id: { type: "string" }, revision: { type: "integer" }, mentions: { type: "array", items: officeMentionSchema } } },
+      }, async ({ id: given }, context): Promise<OfficeMentions> => {
+        const file = await fileOf(context, given, "doc", "smartdoc", "sheet");
+        const { snapshot, revision } = await (collaboration ?? documents).read(callerOf(context), file.id);
+        const found = file.kind === "sheet" ? workbookMentions(file.id, snapshot as IWorkbookData) : documentMentions(file.id, snapshot as IDocumentData);
+        return { id: file.id, revision: revision ?? 0, mentions: await listedMentions(services.find(MEMBERSHIPS), context.workspace, found) };
       }),
       capability<{ id: string; text: string; mode?: "append" | "replace" | "selection" | "summary"; range?: DocumentRange; summaryRevision?: number; beforeParagraph?: string }>({
         ...command, id: "office.doc.write", idempotent: false,

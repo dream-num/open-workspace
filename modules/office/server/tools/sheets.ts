@@ -1,4 +1,5 @@
-import { CellValueType, type CellValue } from "@univerjs/core";
+import { CellValueType, CustomRangeType, type CellValue, type IDocumentBody } from "@univerjs/core";
+import { OFFICE_MENTION_FIELD, officeMentionPerson } from "@open-workspace/core/office-mention";
 import type { FUniver } from "@univerjs/core/facade";
 import { ToolInputError } from "./define.ts";
 
@@ -26,7 +27,7 @@ export const columnName = (index: number): string => index < 26
 const cellName = (row: number, column: number) => `${columnName(column)}${row + 1}`;
 
 /** Reads "B2" as a row and a column, counted from 0. */
-function position(cell: string) {
+export function position(cell: string) {
   const match = /^\$?([A-Za-z]{1,3})\$?([1-9]\d{0,6})$/.exec(cell.trim());
   if (!match) throw new SheetError(`"${cell}" is not a cell. Name one like B2.`);
   const column = [...match[1].toUpperCase()].reduce((sum, letter) => sum * 26 + letter.charCodeAt(0) - 64, 0) - 1;
@@ -87,7 +88,21 @@ export interface SheetView {
   values: Cell[][];
   /** The formulas among the cells, by cell. Their values are in `values`. */
   formulas?: Record<string, string>;
+  /** The people mentioned in a cell's text, by cell (MN2): each by id, with the name the cell shows. */
+  mentions?: Record<string, { id: string; name: string }[]>;
   note?: string;
+}
+
+/** A rich text's words, as the cell shows them: without its marks and its last paragraph's end. */
+const richText = (dataStream: string) => dataStream.replace(/\r\n$/, "").replace(/\r/g, "\n").replace(/[\u0000-\u0009\u000b-\u001f]/g, "");
+
+/** The people a cell's rich text mentions (MN2), in the order it names them, with the name it shows. */
+function cellMentions(body: IDocumentBody) {
+  return [...body.customRanges ?? []].sort((left, right) => left.startIndex - right.startIndex).flatMap((range) => {
+    const properties = range.properties as { fieldType?: unknown; instruction?: unknown } | undefined;
+    const id = range.rangeType === CustomRangeType.FIELD && properties?.fieldType === OFFICE_MENTION_FIELD ? officeMentionPerson(properties.instruction) : undefined;
+    return id ? [{ id, name: body.dataStream.slice(range.startIndex, range.endIndex + 1).replace(/[\u0000-\u001f]/g, "").replace(/^@/, "") }] : [];
+  });
 }
 
 /** The values of a block: the one asked for, or everything the sheet holds. */
@@ -103,11 +118,19 @@ export function readSheet(workbook: Workbook, sheetName?: string, range?: string
   const rows = Math.max(1, Math.min(asked.rows, Math.floor(MOST_CELLS / asked.columns)));
   const cells = sheet.getRange(asked.top, asked.left, rows, asked.columns);
   view.range = `${cellName(asked.top, asked.left)}:${cellName(asked.top + rows - 1, asked.left + asked.columns - 1)}`;
-  // A cell that holds true or false stores it as 1 or 0 and says so in its type.
-  view.values = cells.getCellDatas().map((line) => line.map((cell): Cell => {
+  // A cell that holds true or false stores it as 1 or 0 and says so in its type. A cell of rich text, such as one
+  // with a mention, keeps its text in its document and has no value of its own: its text is its value.
+  const mentions: Record<string, { id: string; name: string }[]> = {};
+  view.values = cells.getCellDatas().map((line, row) => line.map((cell, column): Cell => {
+    if (cell?.v == null && cell?.p?.body && !cell.f && !cell.si) {
+      const found = cellMentions(cell.p.body);
+      if (found.length) mentions[cellName(asked.top + row, asked.left + column)] = found;
+      return richText(cell.p.body.dataStream);
+    }
     const value = cell?.v ?? null;
     return cell?.t === CellValueType.BOOLEAN ? Boolean(Number(value)) : value;
   }));
+  if (Object.keys(mentions).length) view.mentions = mentions;
   const formulas: Record<string, string> = {};
   cells.getFormulas().forEach((line, row) => line.forEach((formula, column) => {
     if (formula) formulas[cellName(asked.top + row, asked.left + column)] = formula;

@@ -1,4 +1,5 @@
 import type {
+  MessageClip,
   CatchUp, ChatInvitationView, ChatPolicyView, ChatSectionView, ConversationSummary, DigestDelivery, DigestFrequency, DigestView, EphemeralPolicy,
   ExternalPolicy, FaqEntry, FileSharingPolicy, FlagView, HistoryDefault, HistoryToggleRole, InactiveMemberView, MessageTakeBackMode, PinView,
   RemoveMessageResult, RetentionSweepResult, SearchMessageType, SharedRole, SpaceTodoBoardItem, SpaceTodoBoardView, ThirdPartyAppsPolicy,
@@ -34,7 +35,7 @@ export interface Member extends ChatPerson { role: ConversationRole; addedAt: nu
 export interface FileCheck { conversation: string; external: boolean; files: { file: FileCard; cannotOpen: ChatPerson[]; canShare: boolean }[] }
 /** A recording ready to be sent as a voice message: its bytes in base64, and what a player draws of it. */
 export interface VoiceDraft { quote?: string; audio: string; mediaType: string; seconds: number; waveform: number[]; language?: string }
-export interface Draft { quote?: string; text: string; mentions?: Mention[]; everyone?: boolean; files?: string[]; links?: StoredResourceLink[]; meeting?: MeetingCard; linkPreview?: OutsideLinkPreview | null; thread?: string; id?: string }
+export interface Draft { quote?: string; text: string; mentions?: Mention[]; everyone?: boolean; files?: string[]; links?: StoredResourceLink[]; meeting?: MeetingCard; linkPreview?: OutsideLinkPreview | null; thread?: string; id?: string; clip?: MessageClip }
 
 const capability = (id: string) => id;
 

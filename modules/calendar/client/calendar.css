@@ -753,7 +753,7 @@
   .cal-app-switch > :is(a, button) { width: 35px; }
   .cal-nav .cal-today { min-width: 0; margin: 0; padding-inline: 10px; }
   .cal-nav .cal-view-btn { min-width: 0; padding-inline: 8px; }
-  .cal-nav .cal-period { margin-inline-start: 4px; }
+  .cal-nav .cal-period { min-width: 0; margin-inline-start: 4px; }
   .cal-find-row { grid-template-columns: 84px minmax(0,1fr); }
   .cal-find-results { padding-inline: 8px; }
 }

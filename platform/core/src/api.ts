@@ -1,4 +1,4 @@
-import type { SignInOwed } from "./accounts.ts";
+import type { AvatarStyle, SignInOwed } from "./accounts.ts";
 import type { ExtensionManifest } from "./extensions.ts";
 import type { FeatureSuiteId } from "./feature-suites.ts";
 /*
@@ -357,6 +357,8 @@ export interface Session {
   extensions?: ExtensionManifest[];
   /** Effective visible Feature Suites for the signed-in organization (BP93). */
   enabledSuites?: FeatureSuiteId[];
+  /** How the active organization displays members without a profile picture. */
+  defaultAvatarStyle?: AvatarStyle;
   /** Whether the signed-in organization has at least one enabled AI model connection with an enabled model (BP70 / Part P.3). */
   modelsConfigured?: boolean;
 }

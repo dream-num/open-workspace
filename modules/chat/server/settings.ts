@@ -1,5 +1,5 @@
 import {
-  DEFAULT_HISTORY_OFF_EXPIRY_HOURS, DEFAULT_QUICK_REACTIONS, defaultEphemeralPolicy, forwardDestinationKey, forwardPolicySettings, forwardCopySettings, historyPolicy, SCREEN_RECORDING_SECONDS, SCREEN_RECORDING_SECONDS_LIMIT, VOICE_MESSAGE_SECONDS,
+  DEFAULT_HISTORY_OFF_EXPIRY_HOURS, DEFAULT_QUICK_REACTIONS, defaultEphemeralPolicy, forwardDestinationKey, forwardPolicySettings, forwardCopySettings, historyPolicy, SCREEN_RECORDING_SECONDS, SCREEN_RECORDING_SECONDS_LIMIT, VIDEO_MESSAGE_SECONDS, VOICE_MESSAGE_SECONDS,
   historyDefaults, historyToggleRoles, externalPolicies, fileSharingPolicies, thirdPartyAppsPolicies, messageTakeBackModes,
   type ChatPolicyView, type EphemeralPolicy, type ExternalPolicy, type FileSharingPolicy, type HistoryDefault, type HistoryMode, type HistoryPolicy,
   type HistoryToggleRole, type MessageEditDeletePolicy, type MessageTakeBackMode, type TakeBackPolicy, type ThirdPartyAppsPolicy,
@@ -93,6 +93,11 @@ export const chatSettings: ConfigDefinition[] = [
     description: "Whether the composer offers Screen recording: a person records a tab, a window or a screen, with their voice if they choose, and adds the video to their message (CHAT-168). It is never offered while the person is in a call, where the meeting's own recording tells everyone. On by default." }),
   setting({ key: "chat.screenRecording.maxSeconds", scopes: [...policyScopes], type: "integer", default: SCREEN_RECORDING_SECONDS, minimum: 10, maximum: SCREEN_RECORDING_SECONDS_LIMIT, label: "Longest screen recording (seconds)",
     description: "The longest screen recording the composer makes, in seconds (10 to 1800). The default of 180 is Google Chat's three minutes for a recorded message; the upper bound is the 30 minutes of Google Vids' screen recorder (CHAT-169)." }),
+  // Video messages (CHAT-166), as Google Chat records them: from the record menu, the sender's camera, up to three minutes.
+  setting({ key: "chat.videoMessages.enabled", scopes: [...policyScopes], type: "boolean", default: true, narrows: true, label: "Video messages",
+    description: "Whether the composer's record menu offers Video message: a person records their camera and microphone, watches it, records it again or sends it (CHAT-166). The video is a file in the sender's Drive like any upload. On by default, as in Google Chat." }),
+  setting({ key: "chat.videoMessage.maxSeconds", scopes: [...policyScopes], type: "integer", default: VIDEO_MESSAGE_SECONDS, minimum: 10, maximum: VIDEO_MESSAGE_SECONDS, label: "Longest video message (seconds)",
+    description: "The longest video message, in seconds (10 to 180). The default and the most is Google Chat's three minutes (CHAT-166)." }),
   setting({ key: "chat.agents.allowed", type: "boolean", default: true, narrows: true, label: "Agents for spaces",
     description: "Whether a space's managers may appoint an agent to it: their own Workspace Agent, or the organization's where its administrators gave it the space (AGH-200). Turned off, nothing can be appointed; an agent already appointed is stopped by its managers or an administrator." }),
   setting({ key: "chat.agents.managedMode", type: "boolean", default: true, narrows: true, label: "Managed mode for space agents",
@@ -492,13 +497,16 @@ export function chatSettingsOf(reader: SettingsReader) {
     async capture(workspace: string, user: string) {
       // Read for the person, so that what their department or group is given holds for them.
       const of = async <T extends ConfigValue>(key: string) => (await reader.value<T>(key, { organization: workspace, user }).catch(() => undefined)) ?? defaults.get(key) as T;
-      const [screenshots, screenRecording, seconds] = await Promise.all([
+      const [screenshots, screenRecording, seconds, videoMessage, videoSeconds] = await Promise.all([
         of<boolean>("chat.screenshots.enabled"), of<boolean>("chat.screenRecording.enabled"), of<number>("chat.screenRecording.maxSeconds"),
+        of<boolean>("chat.videoMessages.enabled"), of<number>("chat.videoMessage.maxSeconds"),
       ]);
       return {
         screenshots: screenshots !== false,
         screenRecording: screenRecording !== false,
         screenRecordingSeconds: typeof seconds === "number" && Number.isFinite(seconds) ? Math.min(SCREEN_RECORDING_SECONDS_LIMIT, Math.max(10, Math.floor(seconds))) : SCREEN_RECORDING_SECONDS,
+        videoMessage: videoMessage !== false,
+        videoMessageSeconds: typeof videoSeconds === "number" && Number.isFinite(videoSeconds) ? Math.min(VIDEO_MESSAGE_SECONDS, Math.max(10, Math.floor(videoSeconds))) : VIDEO_MESSAGE_SECONDS,
       };
     },
     /**

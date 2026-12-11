@@ -669,6 +669,10 @@ for (const engine of ENGINES) {
     await ws.organization("other-org", "Other Organization");
     const outsider = await ws.person("mallory", "member", "other-org");
 
+    await ws.setOrgSetting(accountProfileSettings.defaultAvatarStyle, "initials", admin);
+    assert.equal((await ws.call("GET", "/workspace-api/session", undefined, bob)).body.defaultAvatarStyle, "initials");
+    assert.equal((await ws.call("GET", "/workspace-api/session", undefined, outsider)).body.defaultAvatarStyle, "portraits");
+
     // 1. Display name self-edit works over HTTP and MCP when acting in person.
     const updatedHttp = await ws.ok<ProfileView>("identity.account.profile.update", { name: "Bob Builder" }, bob);
     assert.deepEqual([updatedHttp.name, updatedHttp.nameCustomized], ["Bob Builder", true]);
@@ -763,6 +767,17 @@ for (const engine of ENGINES) {
     });
     assert.equal(anonFetch.statusCode, 401);
 
+    const picked = await ws.tool<AvatarView>("identity_account_avatar_set", { portraitId: 62 }, bob);
+    assert.equal(picked.error, false);
+    assert.equal(picked.body.picture, "/avatars/avatarly/62.webp");
+    assert.equal(picked.body.avatarCustomized, true);
+    assert.equal((await ws.call("GET", "/workspace-api/identity/avatar/bob", undefined, carol)).status, 404);
+    assert.equal((await ws.capability("identity.account.avatar.set", { portraitId: 9999 }, bob)).status, 400);
+    assert.equal((await ws.capability("identity.account.avatar.set", { portraitId: 62, mediaType: "image/png" }, bob)).status, 400);
+    assert.equal((await ws.capability("identity.account.avatar.set", { portraitId: 62, dataBase64: "AAAA" }, bob)).status, 400);
+    assert.equal((await ws.capability("identity.account.avatar.set", { mediaType: "image/png" }, bob)).status, 400);
+    assert.equal((await ws.capability("identity.account.avatar.set", {}, bob)).status, 400);
+
     // Admin locks identity.memberCanEditAvatar = false -> set and remove are both refused with forbidden.
     await ws.setOrgSetting(accountProfileSettings.memberCanEditAvatar, false, admin);
     const lockedSet = await ws.capability("identity.account.avatar.set", {
@@ -770,6 +785,7 @@ for (const engine of ENGINES) {
       dataBase64: VALID_PNG.toString("base64"),
     }, bob);
     assert.deepEqual([lockedSet.status, lockedSet.body.code], [403, "forbidden"]);
+    assert.equal((await ws.capability("identity.account.avatar.set", { portraitId: 2 }, bob)).status, 403);
     const lockedRemove = await ws.capability("identity.account.avatar.remove", {}, bob);
     assert.deepEqual([lockedRemove.status, lockedRemove.body.code], [403, "forbidden"]);
 

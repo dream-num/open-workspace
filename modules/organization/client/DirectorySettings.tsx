@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
-import { accountProfileSettings } from "@open-workspace/core/accounts";
+import { refreshSession } from "@open-workspace/client-core/account";
+import { Avatar } from "@open-workspace/client-core/PersonAvatar";
+import { accountProfileSettings, avatarStyles, type AvatarStyle } from "@open-workspace/core/accounts";
 import { directoryVisibilities, type Department, type DirectoryVisibility } from "@open-workspace/core/departments";
 import {
   directoryAttributeTypes, directoryAttributeVisibilities, directoryProfileFields, directorySelfEditableFields,
@@ -61,7 +63,9 @@ export default function DirectorySettings() {
 
   const [nameEditSetting, setNameEditSetting] = useState<OrgSettingEntry>();
   const [avatarEditSetting, setAvatarEditSetting] = useState<OrgSettingEntry>();
+  const [avatarStyleSetting, setAvatarStyleSetting] = useState<OrgSettingEntry>();
   const [identityBusy, setIdentityBusy] = useState(false);
+  const [pendingIdentity, setPendingIdentity] = useState<{ key: string; value: boolean | AvatarStyle }>();
   const [identitySaved, setIdentitySaved] = useState(false);
   const [identityFailure, setIdentityFailure] = useState("");
 
@@ -71,6 +75,7 @@ export default function DirectorySettings() {
       const listed = await capability<OrgSettingEntry[]>("admin.setting.list", { scope: "organization" });
       setNameEditSetting(listed.find((entry) => entry.key === accountProfileSettings.memberCanEditName));
       setAvatarEditSetting(listed.find((entry) => entry.key === accountProfileSettings.memberCanEditAvatar));
+      setAvatarStyleSetting(listed.find((entry) => entry.key === accountProfileSettings.defaultAvatarStyle));
     } catch (error) {
       setIdentityFailure(refusal(error));
     }
@@ -80,28 +85,24 @@ export default function DirectorySettings() {
     void loadIdentitySettings();
   }, [loadIdentitySettings]);
 
-  const toggleIdentitySetting = async (key: string, current: OrgSettingEntry | undefined, nextValue: boolean) => {
+  const changeIdentitySetting = async (key: string, current: OrgSettingEntry | undefined, nextValue: boolean | AvatarStyle) => {
+    setPendingIdentity({ key, value: nextValue });
     setIdentityBusy(true);
     setIdentityFailure("");
     setIdentitySaved(false);
-    const applyLocal = (entry: OrgSettingEntry | undefined): OrgSettingEntry => ({
-      key,
-      effective: { ...(entry?.effective ?? {}), value: nextValue },
-      ...(entry?.own ? { own: entry.own } : {}),
-    });
-    if (key === accountProfileSettings.memberCanEditName) setNameEditSetting(applyLocal(current));
-    if (key === accountProfileSettings.memberCanEditAvatar) setAvatarEditSetting(applyLocal(current));
     try {
       await capability("admin.setting.change", {
         key,
         value: nextValue,
         expectedVersion: current?.own?.version ?? 0,
       });
+      if (key === accountProfileSettings.defaultAvatarStyle) await refreshSession();
       setIdentitySaved(true);
     } catch (error) {
       setIdentityFailure(refusal(error));
     } finally {
       await loadIdentitySettings().catch(() => undefined);
+      setPendingIdentity(undefined);
       setIdentityBusy(false);
     }
   };
@@ -351,9 +352,9 @@ export default function DirectorySettings() {
             <label className="og-check">
               <input
                 type="checkbox"
-                checked={canEditName}
+                checked={pendingIdentity?.key === accountProfileSettings.memberCanEditName ? pendingIdentity.value === true : canEditName}
                 disabled={!reader.administers || identityBusy || Boolean(nameLockedAbove)}
-                onChange={(event) => void toggleIdentitySetting(accountProfileSettings.memberCanEditName, nameEditSetting, event.target.checked)}
+                onChange={(event) => void changeIdentitySetting(accountProfileSettings.memberCanEditName, nameEditSetting, event.target.checked)}
               />
               <span>{t("organization.dirAdmin.identityEditing.nameToggle")}</span>
             </label>
@@ -368,15 +369,33 @@ export default function DirectorySettings() {
             <label className="og-check">
               <input
                 type="checkbox"
-                checked={canEditAvatar}
+                checked={pendingIdentity?.key === accountProfileSettings.memberCanEditAvatar ? pendingIdentity.value === true : canEditAvatar}
                 disabled={!reader.administers || identityBusy || Boolean(avatarLockedAbove)}
-                onChange={(event) => void toggleIdentitySetting(accountProfileSettings.memberCanEditAvatar, avatarEditSetting, event.target.checked)}
+                onChange={(event) => void changeIdentitySetting(accountProfileSettings.memberCanEditAvatar, avatarEditSetting, event.target.checked)}
               />
               <span>{t("organization.dirAdmin.identityEditing.avatarToggle")}</span>
             </label>
-            {identitySaved && !identityFailure && <span className="ad-hint" role="status">{t("organization.saved")}</span>}
           </div>
         </div>
+        <div className="ad-setting">
+          <div className="ad-setting-head">
+            <h3 id="og-default-avatar">{t("organization.dirAdmin.avatarStyle.title")}</h3>
+            <p id="og-default-avatar-help">{t("organization.dirAdmin.avatarStyle.lead")}</p>
+          </div>
+          <fieldset className="ad-setting-body og-avatar-options" aria-labelledby="og-default-avatar" aria-describedby="og-default-avatar-help"
+            disabled={!reader.administers || identityBusy || !avatarStyleSetting || Boolean(avatarStyleSetting.effective.locked && avatarStyleSetting.effective.locked.by !== "organization")}>
+            {avatarStyles.map(style => <label key={style} className="og-avatar-option">
+              <span><input type="radio" name="default-avatar-style" value={style}
+                checked={(pendingIdentity?.key === accountProfileSettings.defaultAvatarStyle ? pendingIdentity.value : avatarStyleSetting?.effective.value) === style}
+                onChange={() => void changeIdentitySetting(accountProfileSettings.defaultAvatarStyle, avatarStyleSetting, style)}/>
+                {t(`organization.dirAdmin.avatarStyle.${style}`)}</span>
+              <span className="og-avatar-samples" aria-hidden="true">
+                {["Alex", "Sam", "Jo", "Kim"].map(name => <Avatar key={name} user={{ id: name, name }} size={32} avatarStyle={style}/>)}
+              </span>
+            </label>)}
+          </fieldset>
+        </div>
+        {identitySaved && !identityFailure && <span className="ad-hint" role="status">{t("organization.saved")}</span>}
       </div>
     </section>
 

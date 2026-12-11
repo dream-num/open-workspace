@@ -127,6 +127,7 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
       mentions, everyone: event.message.everyone, files: event.message.files, ...(!isEphemeral && event.message.links?.length ? { links: event.message.links } : {}), ...(event.message.shared ? { shared: event.message.shared } : {}), ...(event.message.meeting ? { meeting: event.message.meeting } : {}),
       // The message says whether its transcript is being made; a recording another client sent has none coming.
       ...(event.message.voice ? { voice: { ...event.message.voice, transcript: event.message.voice.transcript ?? "none" } } : {}),
+      ...(event.message.clip ? { clip: event.message.clip } : {}),
       ...(!isEphemeral && event.message.linkPreview ? { linkPreview: event.message.linkPreview } : {}),
     };
     await store.putMessage(message);

@@ -435,6 +435,8 @@ test("BP34: Calendar AI scheduling assistant disables cleanly without a model an
     // Verify zero overflow on mobile viewport (390×844) too.
     await page.setViewportSize({ width: 390, height: 844 });
     await assertNoOverflow(page);
+    const switcher = page.getByRole("group", { name: "Calendar and Tasks" });
+    await expect.poll(() => switcher.evaluate(el => el.getBoundingClientRect().right <= document.documentElement.clientWidth)).toBe(true);
   } finally {
     await guest.close();
     await model.close();

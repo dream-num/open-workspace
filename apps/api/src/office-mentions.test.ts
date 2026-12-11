@@ -230,19 +230,19 @@ test(database + ": a person is told only of a mention newly picked for them: a p
   const created = async (file: string) => (await events("office.mention.created")).filter((event) => event.mention.resource.id === file);
 
   // Picked: told once.
-  await submit(doc.id, [bodyEdit(doc.id, [{ t: "i", body: field("bob", "bob", "r1", doc.id), len: 6 }])]);
+  await submit(doc.id, [bodyEdit(doc.id, [{ t: "i", body: field("bob", "bob", "r-one", doc.id), len: 6 }])]);
   await until(() => office(), (found) => found.length === 1);
   // Pasted again within the document: the same range id, the same mention.
-  await submit(doc.id, [bodyEdit(doc.id, [{ t: "r", len: 6 }, { t: "i", body: field("bob", "bob", "r1-pasted", doc.id, "r1"), len: 6 }])]);
+  await submit(doc.id, [bodyEdit(doc.id, [{ t: "r", len: 6 }, { t: "i", body: field("bob", "bob", "r-one-pasted", doc.id, "r-one"), len: 6 }])]);
   // Pasted from another document: picked there, not here.
   await submit(doc.id, [bodyEdit(doc.id, [{ t: "i", body: field("bob", "bob", "r-elsewhere", "another-document"), len: 6 }])]);
   // Both copies of r1 taken out, then put back, as a Redo or a version restore does, after Bob was told: not told again.
   await submit(doc.id, [bodyEdit(doc.id, [{ t: "d", len: 18 }])]);
-  await until(() => events("office.mention.removed"), (found) => found.some((event) => event.mention.anchor.id === `${doc.id}/r1`));
-  await submit(doc.id, [bodyEdit(doc.id, [{ t: "i", body: field("bob", "bob", "r1", doc.id), len: 6 }])]);
+  await until(() => events("office.mention.removed"), (found) => found.some((event) => event.mention.anchor.id === `${doc.id}/r-one`));
+  await submit(doc.id, [bodyEdit(doc.id, [{ t: "i", body: field("bob", "bob", "r-one", doc.id), len: 6 }])]);
   // A copy of the document carries the mention, and its first commit tells nobody either.
   const copy = await ok<{ id: string }>("drive.file.copy", { id: doc.id }, ada);
-  await submit(copy.id, [bodyEdit(copy.id, [{ t: "i", body: field("bob", "bob", "r1-in-copy", doc.id, "r1"), len: 6 }])]);
+  await submit(copy.id, [bodyEdit(copy.id, [{ t: "i", body: field("bob", "bob", "r-one-in-copy", doc.id, "r-one"), len: 6 }])]);
   await submit(copy.id, [bodyEdit(copy.id, [{ t: "d", len: 6 }])]);
 
   // A workbook whose second sheet is a duplicate of the first.
@@ -257,8 +257,8 @@ test(database + ": a person is told only of a mention newly picked for them: a p
   await submit(sheet.id, [{ id: "sheet.mutation.insert-sheet", params: { unitId: sheet.id, index: 1, isCopy: true, sheet: { ...snapshot.sheets[first.id], id: "copy-1", name: "Owners (copy)" } } }]);
 
   await pastTheDelay(1);
-  // Published when picked and when put back; the paste, the copies and the field from elsewhere published nothing.
-  assert.deepEqual((await created(doc.id)).map((event) => event.mention.anchor.id), [`${doc.id}/r1`, `${doc.id}/r1`]);
+  // Published when picked and, within the longest delay, when put back; the paste, the copies and the field from elsewhere published nothing.
+  assert.deepEqual([...new Set((await created(doc.id)).map((event) => event.mention.anchor.id))], [`${doc.id}/r-one`]);
   assert.deepEqual(await created(copy.id), []);
   assert.deepEqual((await created(sheet.id)).map((event) => event.mention.anchor.id), [`${sheet.id}/r-cell`]);
   assert.equal((await office()).length, 2, "Bob was told once of each mention picked for him");
@@ -350,47 +350,14 @@ test(database + ": a mention taken out by one member and put back by another wit
   await submit(doc.id, cut, "carol");
   await submit(doc.id, [{ id: "univer.mutation.revert-version", params: { unitId: doc.id, revision: held } }], "carol");
   assert.deepEqual((await ok<OfficeMentions>("office.mention.list", { id: doc.id }, hedy)).mentions.map((mention) => mention.person.id), ["bob"], "the version is back");
-  await until(() => events("office.mention.created"), (found) => found.length === 4);
   await pastTheDelay(3);
+  assert.equal((await events("office.mention.created")).length, 2, "after the longest delay there is nothing to hold");
   assert.deepEqual([await pending(hedy), await pending(ada), await pending(carol)], [0, 0, 0], "held for nobody");
   assert.equal((await office()).length, 1, "told once, however it comes back");
 });
 
-test(database + ": a mention put back is named after whoever the document's history shows put it in, and after nobody whose change left the document without it", async (context) => {
-  const { ok, hedy, ada, submit, events, pending } = await workspace(context, database, 30);
-  const doc = await ok<{ id: string }>("office.document.create", { kind: "doc", name: "Words and mentions" }, hedy);
-  for (const id of ["ada", "carol"]) await ok("drive.access.grant", { id: doc.id, subject: { kind: "user", id }, role: "editor" }, hedy);
-  await ok("drive.access.grant", { id: doc.id, subject: { kind: "user", id: "bob" }, role: "viewer" }, hedy);
-  const mention = (mentionId: string) => field("bob", "bob", `range-${mentionId}`, doc.id, mentionId);
-  const insert = (body: object, len: number) => [bodyEdit(doc.id, [{ t: "i", body, len }])];
-  const cut = [bodyEdit(doc.id, [{ t: "d", len: 6 }])];
-  const told = async (mentionId: string) => (await events("office.mention.created")).filter((event) => event.mention.anchor.id === `${doc.id}/${mentionId}`) as { author?: { id: string }; putBackAfter?: number }[];
-
-  // Ada writes words that read like a mention; Carol then writes the mention, takes it out and puts it back.
-  const words = JSON.stringify(mention("m-words"));
-  await submit(doc.id, insert({ dataStream: words }, words.length), "ada");
-  assert.deepEqual((await ok<OfficeMentions>("office.mention.list", { id: doc.id }, ada)).mentions, []);
-  await submit(doc.id, insert(mention("m-words"), 6), "carol");
-  await until(() => told("m-words"), (found) => found.length === 1);
-  await submit(doc.id, cut, "carol");
-  await submit(doc.id, insert(mention("m-words"), 6), "carol");
-  await until(() => told("m-words"), (found) => found.length === 2);
-  assert.deepEqual((await told("m-words")).map((event) => [event.author?.id, typeof event.putBackAfter]), [["carol", "undefined"], ["carol", "number"]]);
-  assert.equal(await pending(ada), 0, "nothing in Ada's name");
-
-  // The other way round: Ada's own mention stays hers, whatever words came before it and whoever puts it back.
-  const other = JSON.stringify(mention("m-ada"));
-  await submit(doc.id, insert({ dataStream: other }, other.length), "carol");
-  await submit(doc.id, insert(mention("m-ada"), 6), "ada");
-  await until(() => told("m-ada"), (found) => found.length === 1);
-  await submit(doc.id, cut, "carol");
-  await submit(doc.id, insert(mention("m-ada"), 6), "carol");
-  await until(() => told("m-ada"), (found) => found.length === 2);
-  assert.deepEqual((await told("m-ada")).map((event) => event.author?.id), ["ada", "ada"]);
-});
-
-test(database + ": a mention put back keeps its author and what they chose only where they put it in and told of it themselves; anything else is the mention of whoever writes it, in their own name", async (context) => {
-  const { ok, hedy, ada, bob, submit, events, list, pending } = await workspace(context, database, 20);
+test(database + ": a mention is its author's who first wrote its id, and tells only as they wrote it; where that cannot be known it is nobody's and tells nobody", async (context) => {
+  const { ok, hedy, ada, bob, carol, submit, events, list, pending } = await workspace(context, database, 20);
   const doc = await ok<{ id: string }>("office.document.create", { kind: "doc", name: "Whose mention" }, hedy);
   for (const id of ["ada", "carol"]) await ok("drive.access.grant", { id: doc.id, subject: { kind: "user", id }, role: "editor" }, hedy);
   await ok("drive.access.grant", { id: doc.id, subject: { kind: "user", id: "bob" }, role: "viewer" }, hedy);
@@ -399,35 +366,44 @@ test(database + ": a mention put back keeps its author and what they chose only 
     for (const range of written.customRanges) change(range.properties);
     return [bodyEdit(doc.id, [{ t: "i", body: written, len: 6 }])];
   };
+  const words = (text: string) => [bodyEdit(doc.id, [{ t: "i", body: { dataStream: text }, len: text.length }])];
   const cut = [bodyEdit(doc.id, [{ t: "d", len: 6 }])];
+  const quiet = (properties: Record<string, unknown>) => { properties.withoutNotifying = true; };
   const told = async (mentionId: string) => (await events("office.mention.created")).filter((event) => event.mention.anchor.id === `${doc.id}/${mentionId}`) as { author?: { id: string }; putBackAfter?: number }[];
 
-  // Hedy names Bob without telling him, and brings one in from another document: neither tells.
-  await submit(doc.id, put("m-quiet", (properties) => { properties.withoutNotifying = true; }), "hedy");
-  await submit(doc.id, cut, "carol");
+  // Made without notifying, it tells nobody, whatever it says later and whoever writes it so or moves it.
+  await submit(doc.id, put("m-quiet", quiet), "carol");
+  await submit(doc.id, [bodyEdit(doc.id, [{ t: "d", len: 6 }, { t: "i", body: field("bob", "bob", "range-loud", doc.id, "m-quiet"), len: 6 }])], "carol");
+  await submit(doc.id, cut, "ada");
+  await submit(doc.id, put("m-quiet"), "ada");
+  // Brought from another document, it was picked there.
   await submit(doc.id, put("m-brought", (properties) => { properties.pickedIn = "another-document"; }), "hedy");
   await submit(doc.id, cut, "carol");
-  // Put back as they were, they still tell nobody; written to tell, they are Carol's, who wrote them so.
-  await submit(doc.id, put("m-quiet", (properties) => { properties.withoutNotifying = true; }), "carol");
-  await submit(doc.id, cut, "carol");
-  await submit(doc.id, put("m-quiet"), "carol");
   await submit(doc.id, put("m-brought"), "carol");
-  await until(() => told("m-brought"), (found) => found.length === 1);
-  for (const id of ["m-quiet", "m-brought"]) assert.deepEqual((await told(id)).map((event) => [event.author?.id, event.putBackAfter]), [["carol", undefined]], id);
-  assert.equal(await pending(hedy), 0, "nothing in Hedy's name");
-
-  // An id that is also a word of every field is an id like any other.
+  // An id the history names as something else first, in somebody's words or as a part of every field.
+  await submit(doc.id, words(JSON.stringify(field("bob", "bob", "range-words", doc.id, "m-words"))), "ada");
+  await submit(doc.id, put("m-words"), "carol");
   await submit(doc.id, put("APP_MENTION"), "carol");
-  await until(() => told("APP_MENTION"), (found) => found.length === 1);
-  assert.equal((await told("APP_MENTION"))[0].author?.id, "carol");
+  // A field completed by a second change was written whole by nobody.
+  await submit(doc.id, put("m-parts", (properties) => { delete properties.instruction; }), "carol");
+  await submit(doc.id, [bodyEdit(doc.id, [{ t: "r", len: 6, coverType: 0, body: { dataStream: "", customRanges: field("bob", "bob", "range-m-parts", doc.id, "m-parts").customRanges } }])], "carol");
+  await submit(doc.id, cut, "ada");
+  await submit(doc.id, put("m-parts"), "ada");
+  // The id of one person's mention, for another person.
+  await submit(doc.id, put("m-hers"), "hedy");
+  await until(() => told("m-hers"), (found) => found.length === 1);
+  await submit(doc.id, [bodyEdit(doc.id, [{ t: "i", body: field("carol", "carol", "range-carol", doc.id, "m-hers"), len: 8 }])], "ada");
+  await submit(doc.id, [bodyEdit(doc.id, [{ t: "d", len: 14 }])], "ada");
 
-  // Ada's mention, put back by Carol with a change of what it says of itself, is still Ada's, as Ada made it.
+  // Ada's mention, put back by Carol, is still Ada's; put back saying that it tells nobody, it tells nobody.
   await submit(doc.id, put("m-ada"), "ada");
   await until(() => pending(ada), (count) => count === 1);
   await submit(doc.id, cut, "carol");
-  await submit(doc.id, put("m-ada", (properties) => { properties.withoutNotifying = true; properties.pickedAt = 1_000; }), "carol");
+  await submit(doc.id, put("m-ada", quiet), "carol");
+  await submit(doc.id, cut, "carol");
+  await submit(doc.id, put("m-ada", undefined, "range-again"), "carol");
   await until(() => told("m-ada"), (found) => found.length === 2);
-  assert.deepEqual((await told("m-ada")).map((event) => event.author?.id), ["ada", "ada"]);
+  assert.deepEqual((await told("m-ada")).map((event) => [event.author?.id, typeof event.putBackAfter]), [["ada", "undefined"], ["ada", "number"]]);
 
   // A program's field that does not say where it was picked was told as Ada's; Carol puts it back from an editor, which
   // would tell nobody of such a field of its own: it is still Ada's.
@@ -440,8 +416,23 @@ test(database + ": a mention put back keeps its author and what they chose only 
   assert.deepEqual((await told("m-program")).map((event) => [event.author?.id, typeof event.putBackAfter]), [["ada", "undefined"], ["ada", "number"]]);
 
   await pastTheDelay(20);
-  const titles = (await list(bob)).notifications.filter((entry) => entry.app === "office");
-  assert.equal(titles.length, 5, "each of the five told once");
+  for (const id of ["m-quiet", "m-brought", "m-words", "APP_MENTION", "m-parts"]) assert.deepEqual(await told(id), [], id);
+  assert.deepEqual((await events("office.mention.created")).map((event) => [event.mention.anchor.id.split("/")[1], event.mention.id, event.author?.id]),
+    [["m-hers", "bob", "hedy"], ["m-ada", "bob", "ada"], ["m-ada", "bob", "ada"], ["m-program", "bob", "ada"], ["m-program", "bob", "ada"]]);
+  assert.deepEqual((await list(carol)).notifications.filter((entry) => entry.app === "office" && entry.category === "mention"), []);
+  assert.equal((await list(bob)).notifications.filter((entry) => entry.app === "office").length, 2, "Ada's two, each told once");
+});
+
+test(database + ": a text in a document's data is written whole: a change of some of its letters is refused, and the document keeps what it held", async (context) => {
+  const { ok, ada, submit, collaboration, caller } = await workspace(context, database, 1);
+  const doc = await ok<{ id: string }>("office.document.create", { kind: "doc", name: "Whole texts" }, ada);
+  const style = (component: object) => [{ id: "doc.mutation.rich-text-editing", params: { unitId: doc.id, actions: ["documentStyle", "note", component], textRanges: null } }];
+  await submit(doc.id, style({ i: "abc" }));
+  for (const component of [{ es: [3, "def"] }, { et: "text-unicode", e: [3, "def"] }]) {
+    await assert.rejects(submit(doc.id, style(component)), (error: Error & { code?: string }) => error.code === "invalid_input" && /written whole/.test(error.message));
+  }
+  await submit(doc.id, style({ r: "abc", i: "abcd" }));
+  assert.match(JSON.stringify(await collaboration().read(caller, doc.id)), /"note":"abcd"/);
 });
 
 test(database + ": whoever only edits around a mention does not become its author", async (context) => {

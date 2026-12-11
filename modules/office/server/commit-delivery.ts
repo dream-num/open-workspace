@@ -80,15 +80,14 @@ export function registerCommitDelivery(service: UniverCollabService, worktrees: 
       if (!draft && mentions && kind && revision > 0 && mayChangeMentions(kind, mutations)
         && events.definitions().some((event) => event.type === officeMentionEvents.created.type)) {
         const before = mentionsOf(kind, file, await unitData(revision - 1));
-        const writes = writesMention(mutations);
         // A deletion in a document that held no mention, the commonest case, needs nothing more read.
-        if (before.length || writes || bringsVersionBack(mutations)) {
+        if (before.length || writesMention(mutations) || bringsVersionBack(mutations)) {
           const change = compareMentions(before, mentionsOf(kind, file, await unitData(revision)));
           // Once per revision, however often the delivery is tried.
           await publishMentionChanges({ ...mentions, events }, actor, file,
-            { revision, createTime: record.createTime, writes, changes: (from, to) => service.dbAdapter.getChangesets(database, file, { from, to }),
+            { revision, createTime: record.createTime, kind, changes: (from, to) => service.dbAdapter.getChangesets(database, file, { from, to }),
               // Read for this alone and not kept: a commit may ask for several.
-              mentionsAt: async (at) => mentionsOf(kind, file, at === revision - 1 ? await unitData(at) : await materializedAt(at)) }, change,
+              contentAt: (at) => at === revision - 1 ? unitData(at) : materializedAt(at) }, change,
             (type, key, at) => digest([actor.workspace, file, at, type, key]));
         }
       }

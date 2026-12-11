@@ -42,7 +42,7 @@ import { attachDocCommentAnchors } from "./doc-comment-anchor.ts";
 import { visibleSheets, visibleSlides } from "./knowledge-comments.ts";
 import { indexPdf } from "./knowledge-pdf.ts";
 import { slideElementText } from "./slide-text.ts";
-import { formulaMentionProblem } from "./mentions.ts";
+import { formulaMentionProblem, partialTextProblem } from "./mentions.ts";
 
 /*
  * The documents of the editors on the Univer Server SDK's collaboration (W8; DOC-01 to DOC-05). A file of an
@@ -585,8 +585,8 @@ export function setUpCollaboration(options: CollaborationOptions) {
     const context = contextIn(ctx.customData);
     await require(ctx.customData, changeset.unitID, action, action === "edit" ? "You can view this document but not change it." : "You cannot comment on this document.");
     // A mention is off inside a formula (MN2, decision 0094 point 4): a field forced into one is refused, from any way in.
-    const formulaMention = action === "edit" ? formulaMentionProblem(changeset.mutations ?? []) : undefined;
-    if (formulaMention) throw new CollabError("INVALID_REQUEST", formulaMention);
+    const problem = action === "edit" ? formulaMentionProblem(changeset.mutations ?? []) ?? partialTextProblem(changeset.mutations ?? []) : undefined;
+    if (problem) throw new CollabError("INVALID_REQUEST", problem);
     // "Agent changes need review" (AGP-053): an agent's change to the content never reaches the main document, by
     // whatever way it came, a collaboration session opened with a delegation included. A comment is not content.
     if (action === "edit") {

@@ -5,7 +5,7 @@ import type {
 } from "@open-workspace/mail-contracts";
 import type { MailCredentials } from "../accounts.ts";
 import { languagesOf, sentDateOf } from "../dates.ts";
-import { mimeFileName, decodeWords, addressesOf, messageIdsOf, parseMessage, previewOf, writeMessage } from "../mime.ts";
+import { mimeFileName, decodeMimeParameters, addressesOf, messageIdsOf, parseMessage, previewOf, writeMessage } from "../mime.ts";
 import type { ImapFeatures, MailBindingRecord } from "../repository.ts";
 import { astring, imapSession, OAuthUnsupported, ServerUnreachable, SignInRefused, searchDate, type ImapFolder, type ImapSecret, type ImapSession, type ImapValue } from "./imap-client.ts";
 import { smtpCheck, smtpSend } from "./smtp-client.ts";
@@ -75,9 +75,11 @@ function imapFiles(value: ImapValue | undefined, id: string, path = ""): MailAtt
   if (role !== "attachment" && value[3]) return [];
   function parameter(parameters: ImapValue | undefined, key: string) {
     if (!Array.isArray(parameters)) return undefined;
-    for (let i = 0; i < parameters.length; i += 2) {
-      if (String(parameters[i]).toLowerCase() === key && parameters[i + 1]) return decodeWords(String(parameters[i + 1]));
+    const entries: [string, string][] = [];
+    for (let i = 0; i + 1 < parameters.length; i += 2) {
+      if (parameters[i] && parameters[i + 1]) entries.push([String(parameters[i]), String(parameters[i + 1])]);
     }
+    return decodeMimeParameters(entries).get(key);
   }
   const name = mimeFileName(type, role, parameter(Array.isArray(disposition) ? disposition[1] : null, "filename") ?? parameter(value[2], "name"));
   if (!name) return [];

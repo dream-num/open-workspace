@@ -272,7 +272,7 @@ test("MAT-08: a mailbox by IMAP and SMTP on an allowed server, read and sent fro
   const stand = await launch(t);
   const { mail, accounts, repository, secrets, audit, published } = setUp(stand);
   const grace = as("grace");
-  await control(stand, "deliver", { provider: "imap", to: GRACE, from: "carol@example.com", subject: "Quarterly plan", text: "The plan for the quarter is attached.", file: { name: "plan.txt", content: "Q1: ship" } });
+  await control(stand, "deliver", { provider: "imap", to: GRACE, from: "carol@example.com", subject: "Quarterly plan", text: "The plan for the quarter is attached.", file: { parameters: "filename*0*=UTF-8''%E5%8F%91; filename*1*=%E7%A5%A8.txt", content: "Q1: ship" } });
   await control(stand, "deliver", { provider: "imap", to: GRACE, from: "dave@example.com", subject: "Lunch", text: "Friday?" });
 
   // A server the organization does not allow is refused before anything is tried.
@@ -310,6 +310,8 @@ test("MAT-08: a mailbox by IMAP and SMTP on an allowed server, read and sent fro
   const thread = await mail.thread(grace, { mailbox: GRACE, message: inbox.messages[1].id });
   assert.equal(thread.messages[0].text, "The plan for the quarter is attached.");
   const listedFile = inbox.messages[1].attachments![0];
+  assert.equal(listedFile.name, "发票.txt");
+  assert.equal(thread.messages[0].attachments[0].name, listedFile.name);
   assert.equal(listedFile.blobId, thread.messages[0].attachments[0].blobId);
   const file = await mail.attachment(grace, { mailbox: GRACE, message: inbox.messages[1].id, attachment: listedFile.blobId });
   assert.equal(Buffer.from(file.content, "base64").toString(), "Q1: ship");

@@ -57,7 +57,7 @@ function rawMessage({ from, to = [], cc = [], subject = "", text = "", messageId
   if (!file) return Buffer.from([...head, "Content-Type: text/plain; charset=UTF-8", "", text, ""].join(CRLF));
   const boundary = "stand-in-boundary";
   return Buffer.from([...head, `Content-Type: multipart/mixed; boundary="${boundary}"`, "", `--${boundary}`, "Content-Type: text/plain; charset=UTF-8", "", text,
-    `--${boundary}`, `Content-Type: text/plain`, `Content-Disposition: attachment; filename="${file.name}"`, "Content-Transfer-Encoding: base64", "", Buffer.from(file.content).toString("base64"),
+    `--${boundary}`, `Content-Type: text/plain`, `Content-Disposition: attachment; ${file.parameters ?? `filename="${file.name}"`}`, "Content-Transfer-Encoding: base64", "", Buffer.from(file.content).toString("base64"),
     `--${boundary}--`, ""].join(CRLF));
 }
 /** The headers of a raw message, unfolded, by lower-case name. */
@@ -580,7 +580,13 @@ function fetchItems(message, items) {
   const literals = [];
   if (/FLAGS/i.test(items)) parts.push(`FLAGS (${message.flags.join(" ")})`);
   if (/INTERNALDATE/i.test(items)) parts.push(`INTERNALDATE "${imapDate(message.date)}"`);
-  if (/BODYSTRUCTURE/i.test(items)) parts.push(/content-disposition: attachment/i.test(message.raw.toString("utf8")) ? `BODYSTRUCTURE (("TEXT" "PLAIN" NIL NIL NIL "7BIT" 10 1)("TEXT" "PLAIN" NIL NIL NIL "BASE64" 10 1 NIL ("ATTACHMENT" ("FILENAME" "file.txt"))) "MIXED")` : `BODYSTRUCTURE ("TEXT" "PLAIN" ("CHARSET" "UTF-8") NIL NIL "7BIT" 10 1)`);
+  if (/BODYSTRUCTURE/i.test(items)) {
+    const disposition = /^Content-Disposition: attachment; ([^\r\n]*)/im.exec(message.raw.toString("utf8"))?.[1];
+    const parameters = [...(disposition ?? "").matchAll(/(?:^|;)\s*([\w*]+)=(?:"([^"]*)"|([^;\s]+))/g)]
+      .flatMap(match => [match[1].toUpperCase(), match[2] ?? match[3]]).map(value => JSON.stringify(value)).join(" ");
+    parts.push(disposition ? `BODYSTRUCTURE (("TEXT" "PLAIN" NIL NIL NIL "7BIT" 10 1)("TEXT" "PLAIN" NIL NIL NIL "BASE64" 10 1 NIL ("ATTACHMENT" (${parameters}))) "MIXED")`
+      : `BODYSTRUCTURE ("TEXT" "PLAIN" ("CHARSET" "UTF-8") NIL NIL "7BIT" 10 1)`);
+  }
   const partial = /BODY\.PEEK\[\]<0\.(\d+)>/i.exec(items);
   if (partial) { literals.push(message.raw.subarray(0, Number(partial[1]))); parts.push(`BODY[]<0> {${literals[0].length}}`); }
   else if (/BODY\.PEEK\[\]/i.test(items)) { literals.push(message.raw); parts.push(`BODY[] {${message.raw.length}}`); }

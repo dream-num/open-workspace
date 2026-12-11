@@ -92,7 +92,28 @@ export interface AccessList {
   settings: SettingInEffect[];
 }
 
+/** Candidate filters only. A match never authorizes disclosure of a passage or its existence. */
+export interface SearchAclProjection {
+  readonly allow: readonly string[];
+  readonly labels: readonly string[];
+  /** The module can only describe a superset of the readers. */
+  readonly dynamic?: boolean;
+}
+
+export interface CallerSearchTokens {
+  readonly allow: readonly string[];
+  readonly blockedLabels: readonly string[];
+}
+
+export type SearchTokenResolver = (resource: ResourceRef) => Promise<(SearchAclProjection & { parents?: string[] }) | undefined>;
+
 export interface Authorization {
+  /** Resource-specific audiences, supplemented with grants on the resource and its parents. */
+  registerSearchTokens?(type: string, project: SearchTokenResolver): void;
+  /** Containers whose membership is decided by their module, including explicitly enrolled service accounts. */
+  registerSearchMemberships?(provider: (context: ExecutionContext) => Promise<string[]>): void;
+  indexTokensFor?(resource: ResourceRef): Promise<SearchAclProjection>;
+  callerTokensFor?(context: ExecutionContext): Promise<CallerSearchTokens>;
   /** The caller supplies the parent grant's organization. Test the item's act, lifetime and current resource placement. */
   grantCovers?(context: ExecutionContext, grant: GrantItem, workspace: string, act: string, target: ResourceRef): Promise<boolean>;
   register(resolver: ResourceResolver): void;

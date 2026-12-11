@@ -2,14 +2,20 @@ import type { ResourceRef } from "@open-workspace/core/resource";
 import type { KnowledgeRepository, SearchEntities } from "@open-workspace/knowledge-server/repository";
 import { currentPassage, resourceJoin, resourceKey, resourceRevision, tick, type IndexSql } from "./knowledge.ts";
 
-// Search and ACL publications share the workspace clock, but only a content publication changes the source projection.
+// Search, erasure and ACL publications share the workspace clock.
 // Keep a pending full projection at its original position. Moving it to the ACL clock could put the content
 // behind the next page's cursor, leaving an ACL-only update for a document that was never exported.
+// Likewise a content edit must not let an offline host page past an unacknowledged erasure. Publish the latest
+// projection at the earlier purge position first, then allow subsequent changes to advance normally.
 const pending = `
-  SELECT resource_key,search_version AS version,0 AS acl_only FROM knowledge_resources
+  SELECT resource_key,search_version AS version,0 AS acl_only,0 AS purge FROM knowledge_resources
     WHERE workspace_id=$1 AND search_version>0 AND (search_version,resource_key)>($2,$3)
+      AND (purge_version=0 OR (purge_version,resource_key)<=($2,$3))
   UNION ALL
-  SELECT resource_key,acl_version AS version,1 AS acl_only
+  SELECT resource_key,purge_version AS version,0 AS acl_only,1 AS purge FROM knowledge_resources
+    WHERE workspace_id=$1 AND purge_version>0 AND (purge_version,resource_key)>($2,$3)
+  UNION ALL
+  SELECT resource_key,acl_version AS version,1 AS acl_only,0 AS purge
     FROM knowledge_resources WHERE workspace_id=$1 AND acl_version>search_version AND (search_version,resource_key)<=($2,$3) AND (acl_version,resource_key)>($2,$3)`;
 
 type SearchStore = Pick<KnowledgeRepository, "searchCheckpoint" | "saveSearchCheckpoint" | "resetSearchCheckpoint" |
@@ -65,6 +71,7 @@ export function searchStore(sql: IndexSql): SearchStore {
       return changes.map(row => {
         const cursor = { key: String(row.resource_key), version: Number(row.version) };
         if (Number(row.acl_only)) return { ...cursor, aclOnly: true as const, resource: resourceRevision(workspace, row).resource };
+        if (Number(row.purge)) return { ...cursor, purge: true as const };
         return cursor;
       });
     },

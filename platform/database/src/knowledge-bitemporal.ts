@@ -621,6 +621,7 @@ export function bitemporalRepository(
       return sql.atomically(async (tx) => {
         // Withdraw derived person and entity postings in the same transaction. A participant is not necessarily the
         // author, so erasing a person cannot remove another person's current document.
+        const generation = await tick(tx, workspace);
         const personKeys = [...new Set([userId, ...extraPersonKeys].map(k => personKey(k.trim())).filter(Boolean))];
         const args: Argument[] = [workspace, personEntityId];
         const marked = marks(args, personKeys);
@@ -630,11 +631,11 @@ export function bitemporalRepository(
              ON r.workspace_id=s.workspace_id AND r.id=s.relation_id WHERE s.workspace_id=$1 AND (r.from_id=$2 OR r.to_id=$2)))`, args);
         const erasedPassageIds = invalidated.map(row => String(row.id));
         const changed = [...new Set(invalidated.map(row => String(row.resource_key)))];
-        const generation = await tick(tx, workspace);
+        // Invalidate any source reservations made before erasure. Each node acknowledges the purge independently.
         for (let offset = 0; offset < changed.length; offset += 200) {
           const bindings: Argument[] = [workspace, generation];
           const resources = marks(bindings, changed.slice(offset, offset + 200));
-          await tx.write(`UPDATE knowledge_resources SET search_version=$2,projection_version=$2
+          await tx.write(`UPDATE knowledge_resources SET generation=$2,search_version=$2,projection_version=$2,purge_version=$2
             WHERE workspace_id=$1 AND resource_key IN (${resources})`, bindings);
         }
 
@@ -683,6 +684,22 @@ export function bitemporalRepository(
         if (personKeys.length) {
           const personArgs: Argument[] = [workspace];
           const personMarks = marks(personArgs, personKeys);
+          // A retained passage can be read directly or archived on the next edit. Scrub its attribution too,
+          // without dropping a co-author or rewriting the searchable text, embeddings or document revision.
+          for (let offset = 0; offset < erasedPassageIds.length; offset += 200) {
+            const bindings = [...personArgs];
+            const ids = marks(bindings, erasedPassageIds.slice(offset, offset + 200));
+            const current = await tx.rows(`SELECT id,passage FROM knowledge_passages WHERE workspace_id=$1 AND id IN (${ids})
+              AND id IN (SELECT passage_id FROM knowledge_passage_people WHERE workspace_id=$1 AND person IN (${personMarks}))`, bindings);
+            for (const row of current) {
+              const passage = JSON.parse(String(row.passage)) as KnowledgePassage;
+              if (!passage.people) continue;
+              passage.people = passage.people.filter(person => !personKeys.includes(personKey(person.trim())));
+              if (!passage.people.length) delete passage.people;
+              await tx.write("UPDATE knowledge_passages SET passage=$3 WHERE workspace_id=$1 AND id=$2",
+                [workspace, String(row.id), JSON.stringify(passage)]);
+            }
+          }
           await tx.write(`DELETE FROM knowledge_passage_people WHERE workspace_id=$1 AND person IN (${personMarks})`, personArgs);
 
           const histRows = await tx.rows(

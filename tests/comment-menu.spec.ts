@@ -26,7 +26,7 @@ test("a comment's More menu holds what decisions need, in the panel and beside t
   for (const page of accounts) { await page.setViewportSize({ width: 1440, height: 900 }); await workIn(page, "default"); }
   await call(hedy, "admin.featureSuites.set", { suiteId: "decisions.governance", enabled: true });
   const question = `Which week do we launch ${stamp}, given that marketing needs three weeks of notice before it?`;
-  const decision = await call<{ id: string }>(hedy, "decisions.decision.create", { question, deciderIds: [await sessionUserId(ada)] });
+  const decision = await call<{ id: string }>(hedy, "decisions.decision.create", { question, deciderIds: [await sessionUserId(ada), await sessionUserId(grace)] });
   await call(hedy, "decisions.option.add", { decisionId: decision.id, title: "The second week of March", summary: "With marketing" });
   await call(hedy, "decisions.decision.update", { id: decision.id, state: "ready" });
 
@@ -58,6 +58,50 @@ test("a comment's More menu holds what decisions need, in the panel and beside t
     }
   }
 
+  // A card shown by pointing at its cell is not the comment being read, and its menu is still its own.
+  const A12 = { x: 76, y: 288 };
+  const other = `And ${stamp} here?`;
+  await grid(ada).click({ position: A12 });
+  await menu(ada, "Insert", "Comment");
+  await ada.keyboard.type(other);
+  await ada.getByRole("button", { name: "Comment", exact: true }).click();
+  // Editing the first one's cell puts its card away and leaves its comment the active one.
+  await grid(ada).click({ position: A1 });
+  await grid(ada).dblclick({ position: A1 });
+  await ada.keyboard.press("Escape");
+  await grid(ada).hover({ position: A12 });
+  const pointed = ada.locator('[id^="CELL-"]').filter({ hasText: other });
+  await pointed.getByRole("button", { name: "More options" }).first().click();
+  await evidence(ada).click();
+  await expect(ada.getByTestId("use-as-evidence-quote")).toContainText(other);
+  await ada.getByTestId("use-as-evidence-cancel").click();
+
+  // So has a resolved one, which cannot be opened.
+  const done = ada.locator('[id^="PANEL-"]').filter({ hasText: other });
+  await done.getByText(other, { exact: true }).click();
+  await done.getByRole("button", { name: "Mark as resolved and hide discussion" }).click();
+  await expect(done.getByRole("button", { name: "Re-open" })).toBeVisible();
+  await done.getByRole("button", { name: "More options" }).click();
+  await evidence(ada).click();
+  await expect(ada.getByTestId("use-as-evidence-quote")).toContainText(other);
+  await ada.getByTestId("use-as-evidence-cancel").click();
+
+  // Proposed there, it says so there, and reading another comment leaves its form.
+  const proposeDone = async () => {
+    await done.getByRole("button", { name: "More options" }).click();
+    await ada.getByTestId("office-comment-propose-btn").filter({ visible: true }).click();
+    const form = done.getByTestId("office-comment-propose-form");
+    await expect(form.locator("select").first()).toBeVisible();
+    return form;
+  };
+  await proposeDone();
+  await ada.locator('[id^="PANEL-"]').filter({ hasText: text }).getByText(text, { exact: true }).click();
+  await expect(ada.getByTestId("office-comment-propose-form")).toHaveCount(0);
+  const resolved = await proposeDone();
+  await resolved.locator("select").first().selectOption(decision.id);
+  await resolved.getByRole("button", { name: "Propose for decision" }).click();
+  await expect(done.getByTestId("decision-stance-bar")).toBeVisible();
+
   // Proposing it opens the form in the card and closes the menu, for the author's and for another's alike; the long
   // question stays inside the card.
   const propose = async (page: Page) => {
@@ -72,8 +116,9 @@ test("a comment's More menu holds what decisions need, in the panel and beside t
     expect(inner!.x + inner!.width).toBeLessThanOrEqual(outer!.x + outer!.width);
     return { card, form };
   };
-  await (await propose(ada)).form.getByRole("button", { name: "Cancel" }).click();
-  const { card, form } = await propose(grace);
+  await (await propose(grace)).form.getByRole("button", { name: "Cancel" }).click();
+  // Only the author and the decision's owner may propose it.
+  const { card, form } = await propose(ada);
   await form.locator("select").first().selectOption(decision.id);
   await form.getByRole("button", { name: "Propose for decision" }).click();
   await expect(card.getByTestId("decision-stance-bar")).toBeVisible();
@@ -90,8 +135,15 @@ test("a phone's comment menu holds the entry too", async ({ browser }) => {
   await saved(ada, 60_000);
   await ada.getByRole("button", { name: "Add comment", exact: true }).click();
   await ada.mouse.click(600, 420);
-  await ada.keyboard.type("Is this right?");
-  await ada.getByRole("button", { name: "Comment", exact: true }).filter({ visible: true }).last().click();
+  // The card opens at the click and takes the keyboard a moment later.
+  const post = ada.getByRole("button", { name: "Comment", exact: true }).filter({ visible: true }).last();
+  await expect(post).toBeVisible();
+  await expect(async () => {
+    await ada.locator('[id^="CELL-"], [id^="PANEL-"]').filter({ has: ada.locator("canvas"), visible: true }).first().locator("canvas").first().click({ timeout: 2_000 });
+    await ada.keyboard.type("Is this right?");
+    await expect(post).toBeEnabled({ timeout: 2_000 });
+  }).toPass({ timeout: 20_000 });
+  await post.click();
 
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, storageState: await ada.context().storageState() });
   const phone = await context.newPage();

@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState, useSyncExternalStore, type FormEvent } from "react";
+import { memo, useCallback, useEffect, useState, useSyncExternalStore, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
-import { useFeatureSuite, useSession } from "@open-workspace/client-core/account";
+import { session as account, useFeatureSuite, useSession } from "@open-workspace/client-core/account";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import {
   hasDecisionEvidencePicker,
@@ -32,32 +32,64 @@ export interface ActiveOfficeComment {
   text?: string;
 }
 
-/** Where the entries go: into the SDK's open menu, which `close` closes, or into one beside Resolve where it gives none. */
-interface CommentMenu {
-  sdk: HTMLElement;
-  own: readonly HTMLElement[];
-  close(): void;
-}
+/** What a comment's menu can do with it for a decision. */
+type CommentAction = "evidence" | "propose";
+/** A place for the entries: an element, and the card it stands in, without the card's own place. */
+interface CommentPlace { node: HTMLElement; card: string }
 
 /**
- * Pure React view for an active Office comment thread (Z.17 E.15, BP90):
+ * Where the entries go: into the SDK's open menu, or into one of the workspace's beside Resolve
+ * in each card the SDK gives none. An entry is for the comment of the card its menu was opened on, whichever comment
+ * is being read: a card shown by pointing at its cell, or a resolved one, never becomes the active one.
+ */
+interface CommentMenu {
+  sdk: CommentPlace | null;
+  own: readonly CommentPlace[];
+  act(action: CommentAction, card: string, node: HTMLElement): void;
+}
+
+const CommentEntries = ({ place, evidence, propose, act }: { place: CommentPlace; evidence: boolean; propose: boolean; act: CommentMenu["act"] }) => {
+  const t = useT();
+  return <>
+    {evidence && (
+      <button type="button" data-testid="office-comment-use-as-evidence" onClick={() => act("evidence", place.card, place.node)}>
+        {t("office.comment.useAsEvidence")}
+      </button>
+    )}
+    {propose && (
+      <button type="button" data-testid="office-comment-propose-btn" onClick={() => act("propose", place.card, place.node)}>
+        {t("office.comment.proposeForDecision")}
+      </button>
+    )}
+  </>;
+};
+
+/** One of many, one in each card, so it is drawn again only when it changes. */
+const OwnMenu = memo(function OwnMenu(entries: Parameters<typeof CommentEntries>[0]) {
+  const t = useT();
+  return <Popover className="ow-office-comment-menu" label={t("office.comments.more")} icon={<EllipsisVertical size={20}/>}><CommentEntries {...entries}/></Popover>;
+});
+
+/**
+ * Pure React view for the Office comment being read, or the one being proposed (Z.17 E.15, BP90):
  *   - Renders `<DecisionStanceSlot>` STRICTLY when the comment thread is a linked proposal.
  *   - Ordinary comments show nothing of decisions. `"Use as evidence…"` and `"Propose for decision…"` wait in the
  *     comment's own More menu, as they do on a chat message: most comments are only people working together.
  */
 export function OfficeCommentStanceOverlay({
   fileId,
-  fileName,
-  getRevision,
   activeComment,
+  proposing = false,
+  onProposed,
   canPropose,
   initialTargets,
   menu,
 }: {
   fileId: string;
-  fileName?: string;
-  getRevision?: () => string | undefined;
   activeComment: ActiveOfficeComment | null;
+  /** The form to propose the comment is open. */
+  proposing?: boolean;
+  onProposed?(): void;
   canPropose: boolean;
   initialTargets?: ReadonlyMap<string, DecisionStanceProposalTarget>;
   menu?: CommentMenu;
@@ -73,7 +105,6 @@ export function OfficeCommentStanceOverlay({
   const [targets, setTargets] = useState<Map<string, DecisionStanceProposalTarget>>(
     () => new Map(initialTargets ?? []),
   );
-  const [pickerOpen, setPickerOpen] = useState(false);
   const [loadingDecisions, setLoadingDecisions] = useState(false);
   const [decisions, setDecisions] = useState<DecisionRecord[]>([]);
   const [decisionId, setDecisionId] = useState("");
@@ -141,9 +172,9 @@ export function OfficeCommentStanceOverlay({
   );
 
   useEffect(() => {
-    setPickerOpen(false);
     setError("");
-  }, [activeComment?.threadId]);
+    if (proposing) void loadDecisions();
+  }, [proposing, activeComment?.threadId]);
 
   const effectiveCanPropose = canPropose && governanceEnabled;
   const hasEntries = evidencePickerReady || effectiveCanPropose;
@@ -152,10 +183,8 @@ export function OfficeCommentStanceOverlay({
     ? (targets.get(sourceId) ?? targets.get(`${fileId}:${activeComment.threadId}`))
     : undefined;
 
-  async function openPicker() {
-    setPickerOpen(true);
+  async function loadDecisions() {
     setLoadingDecisions(true);
-    setError("");
     try {
       const res = await callCapability<{ decisions: DecisionRecord[] }>("decisions.decision.list", {
         states: ["open", "preparing", "ready"],
@@ -226,7 +255,7 @@ export function OfficeCommentStanceOverlay({
         });
         return next;
       });
-      setPickerOpen(false);
+      onProposed?.();
     } catch (failure) {
       setError(errorText(failure));
     } finally {
@@ -234,45 +263,23 @@ export function OfficeCommentStanceOverlay({
     }
   }
 
-  function openCommentAsEvidence() {
-    if (!activeComment) return;
-    const revision = getRevision?.();
-    openDecisionEvidencePicker(
-      buildOfficeCommentEvidenceTarget({
-        workspace,
-        fileId,
-        fileName,
-        subUnitId: activeComment.subUnitId,
-        threadId: activeComment.threadId,
-        commentId: activeComment.commentId,
-        text: activeComment.text,
-        ...(revision ? { revision } : {}),
-      }),
-    );
-  }
-
-  const entries = (before?: () => void) => <>
-    {evidencePickerReady && (
-      <button type="button" data-testid="office-comment-use-as-evidence" onClick={() => { before?.(); openCommentAsEvidence(); }}>
-        {t("office.comment.useAsEvidence")}
-      </button>
-    )}
-    {effectiveCanPropose && !linkedTarget && (
-      <button type="button" data-testid="office-comment-propose-btn" onClick={() => { before?.(); void openPicker(); }}>
-        {t("office.comment.proposeForDecision")}
-      </button>
-    )}
-  </>;
+  // A card is named as a proposal's source is, with other separators; an old source names no sheet or slide.
+  const followed = (card: string) => governanceEnabled && [...targets.keys()].some((source) => {
+    const parts = source.split(":");
+    return card === parts.join("-") || (parts.length === 2 && card.startsWith(`${parts[0]}-`) && card.endsWith(`-${parts[1]}`));
+  });
 
   return <>
-    {hasEntries && menu && createPortal(entries(menu.close), menu.sdk)}
-    {/* Opening one opens its comment as well, since the click reaches the card: the entries are for the open comment. */}
+    {hasEntries && menu?.sdk && createPortal(
+      <CommentEntries place={menu.sdk} evidence={evidencePickerReady} propose={effectiveCanPropose && !followed(menu.sdk.card)} act={menu.act}/>,
+      menu.sdk.node,
+    )}
     {hasEntries && menu?.own.map((place) => createPortal(
-      <Popover className="ow-office-comment-menu" label={t("office.comments.more")} icon={<EllipsisVertical size={20}/>}>{entries()}</Popover>,
-      place,
-      place.id,
+      <OwnMenu place={place} evidence={evidencePickerReady} propose={effectiveCanPropose && !followed(place.card)} act={menu.act}/>,
+      place.node,
+      place.node.id,
     ))}
-    {activeComment && (linkedTarget || pickerOpen) && (
+    {activeComment && (linkedTarget || proposing) && (
       <div className="ow-office-comment-stances" data-testid="office-comment-stance-overlay">
         {linkedTarget ? <DecisionStanceSlot target={linkedTarget}/> : (
           <form onSubmit={(e) => void submitProposal(e)} data-testid="office-comment-propose-form">
@@ -317,7 +324,7 @@ export function OfficeCommentStanceOverlay({
               )}
               {error && <p role="alert">{error}</p>}
               <div className="ow-office-comment-buttons">
-                <button type="button" disabled={busy} onClick={() => setPickerOpen(false)}>
+                <button type="button" disabled={busy} onClick={() => onProposed?.()}>
                   {t("office.comment.proposeCancel")}
                 </button>
                 <button type="submit" disabled={busy || loadingDecisions || !selectedDecision || !selectedOption}>
@@ -349,19 +356,49 @@ export function watchCommentStances(
   if (!session.commands.watchActiveComment) return () => {};
   const mountNode = document.createElement("div");
   mountNode.dataset.officeCommentStances = "1";
-  const ownMenus = new Map<Element, HTMLElement>();
+  const sdkNode = document.createElement("li");
+  const ownMenus = new Map<Element, CommentPlace>();
   let openMore: HTMLElement | null = null;
-  let menu: CommentMenu = { own: [], sdk: document.createElement("li"), close: () => openMore?.click() };
   let root: Root | undefined = createRoot(mountNode);
   let activeComment: ActiveOfficeComment | null = null;
+  /** The comment being proposed and the card its form stands in, which Sheets may leave and come back to in one click. */
+  let proposing: { comment: ActiveOfficeComment; card: string } | null = null;
+  /** The comment last read or proposed. */
+  let last = "";
+
+  const act: CommentMenu["act"] = async (action, card, node) => {
+    const id = node.closest('[id^="PANEL-"], [id^="CELL-"]')?.id ?? openMore?.closest('[id^="PANEL-"], [id^="CELL-"]')?.id;
+    if (node === sdkNode) openMore?.click();
+    const comment = await session.commands.commentOf?.(card);
+    if (!comment || !root) return;
+    if (action === "propose") {
+      last = comment.commentId;
+      proposing = { comment, card: id ?? `PANEL-${card}` };
+      render();
+      placeSoon();
+      return;
+    }
+    const revision = getRevision?.();
+    openDecisionEvidencePicker(buildOfficeCommentEvidenceTarget({
+      workspace: (await account())?.principal?.workspace?.id ?? "default", fileId, fileName, subUnitId: comment.subUnitId, threadId: comment.threadId,
+      commentId: comment.commentId, text: comment.text, ...(revision ? { revision } : {}),
+    }));
+  };
+  let menu: CommentMenu = { own: [], sdk: null, act };
 
   const render = () => {
     root?.render(
       <OfficeCommentStanceOverlay
         fileId={fileId}
-        fileName={fileName}
-        getRevision={getRevision}
-        activeComment={activeComment}
+        activeComment={proposing?.comment ?? activeComment}
+        proposing={proposing !== null}
+        onProposed={() => {
+          // What was proposed is shown where it was, though its card may never have been opened.
+          activeComment = proposing?.comment ?? activeComment;
+          proposing = null;
+          render();
+          placeSoon();
+        }}
         canPropose={canPropose}
         menu={menu}
       />,
@@ -381,30 +418,40 @@ export function watchCommentStances(
     waiting = 0;
     const cards = [...document.querySelectorAll(everyCard)];
     const thread = activeComment && `${activeComment.unitId}-${activeComment.subUnitId}-${activeComment.commentId}`;
-    const active = cards.filter((card) => card.id === `PANEL-${thread}` || card.id === `CELL-${thread}`);
-    put(mountNode, active.find((card) => card.id.startsWith("PANEL-")) ?? active[0]);
+    put(mountNode, proposing ? document.getElementById(proposing.card)
+      : document.getElementById(`PANEL-${thread}`) ?? document.getElementById(`CELL-${thread}`));
 
     const first = (card: Element) => card.querySelector(".univer-max-h-80 > :first-child");
     const sdkMore = (card: Element) => first(card)?.querySelector<HTMLElement>("button[aria-haspopup]");
-    openMore = active.map(sdkMore).find((button) => button?.dataset.state === "open") ?? null;
-    const opened = openMore?.getAttribute("aria-controls");
-    put(menu.sdk, opened ? document.getElementById(opened)?.querySelector("ul") : null);
+    const nameOf = (card: Element) => card.id.slice(card.id.indexOf("-") + 1);
+    const opened = cards.find((card) => sdkMore(card)?.dataset.state === "open");
+    openMore = opened ? sdkMore(opened) ?? null : null;
+    const list = openMore?.getAttribute("aria-controls");
+    put(sdkNode, list ? document.getElementById(list)?.querySelector("ul") : null);
+    let changed = menu.sdk?.card !== (opened && nameOf(opened));
 
     const without = new Set(cards.filter((card) => first(card) && !sdkMore(card)));
-    let changed = false;
-    for (const [card, node] of ownMenus) if (!without.has(card)) { node.remove(); ownMenus.delete(card); changed = true; }
+    for (const [card, place] of ownMenus) {
+      if (without.has(card) && place.card === nameOf(card)) continue;
+      place.node.remove();
+      ownMenus.delete(card);
+      changed = true;
+    }
     for (const card of without) {
-      let node = ownMenus.get(card);
-      if (!node) {
-        node = document.createElement("div");
-        node.id = `office-comment-more-${++menus}`;
-        node.dataset.officeCommentMore = "1";
-        ownMenus.set(card, node);
+      let place = ownMenus.get(card);
+      if (!place) {
+        place = { node: document.createElement("div"), card: nameOf(card) };
+        place.node.id = `office-comment-more-${++menus}`;
+        place.node.dataset.officeCommentMore = "1";
+        ownMenus.set(card, place);
         changed = true;
       }
-      put(node, card);
+      put(place.node, card);
     }
-    if (changed) { menu = { ...menu, own: [...ownMenus.values()] }; render(); }
+    if (changed) {
+      menu = { act, sdk: opened ? { node: sdkNode, card: nameOf(opened) } : null, own: [...ownMenus.values()] };
+      render();
+    }
   };
   const placeSoon = () => { waiting ||= requestAnimationFrame(place); };
   // A card beside a cell is drawn outside the editor's own element, so the page is watched.
@@ -413,6 +460,11 @@ export function watchCommentStances(
 
   const stopWatch = session.commands.watchActiveComment((info) => {
     activeComment = info;
+    // Going on to another comment leaves the form.
+    if (info && info.commentId !== last) {
+      last = info.commentId;
+      if (proposing?.comment.commentId !== last) proposing = null;
+    }
     render();
     placeSoon();
   });
@@ -425,7 +477,7 @@ export function watchCommentStances(
     root = undefined;
     queueMicrotask(() => {
       currentRoot?.unmount();
-      for (const node of [mountNode, menu.sdk, ...ownMenus.values()]) node.remove();
+      for (const node of [mountNode, sdkNode, ...[...ownMenus.values()].map((place) => place.node)]) node.remove();
     });
   };
 }

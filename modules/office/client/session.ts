@@ -20,6 +20,8 @@ export interface CommandBridge {
   watchActiveComment?(
     listener: (info: { unitId: string; subUnitId: string; threadId: string; commentId: string; text?: string } | null) => void,
   ): () => void;
+  /** The comment a card shows: `<unit>-<sheet, slide or part>-<comment>`, as the SDK names the card after its place. */
+  commentOf?(card: string): Promise<{ unitId: string; subUnitId: string; threadId: string; commentId: string; text?: string } | null>;
   /** Sets one of the SDK's context values, the switches its features read. */
   setContext(key: string, value: boolean): void;
 }

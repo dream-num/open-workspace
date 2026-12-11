@@ -46,7 +46,7 @@ const tokens = new Map(); // access token -> { provider, address }
 let importLifetime = 3600;
 const refreshes = new Map(); // refresh token -> { provider, address }
 const revoked = new Set(); // "provider address"
-const stats = { refreshCalls: 0, revokeCalls: 0, revokedTokens: [] };
+const stats = { gmailLists: 0, gmailMessageReads: 0, refreshCalls: 0, revokeCalls: 0, revokedTokens: [] };
 
 // --- Messages -----------------------------------------------------------------------------------------------------
 let counter = 1;
@@ -57,7 +57,7 @@ function rawMessage({ from, to = [], cc = [], subject = "", text = "", messageId
   if (!file) return Buffer.from([...head, "Content-Type: text/plain; charset=UTF-8", "", text, ""].join(CRLF));
   const boundary = "stand-in-boundary";
   return Buffer.from([...head, `Content-Type: multipart/mixed; boundary="${boundary}"`, "", `--${boundary}`, "Content-Type: text/plain; charset=UTF-8", "", text,
-    `--${boundary}`, `Content-Type: text/plain`, `Content-Disposition: attachment; filename="${file.name}"`, "Content-Transfer-Encoding: base64", "", Buffer.from(file.content).toString("base64"),
+    `--${boundary}`, `Content-Type: text/plain`, `Content-Disposition: attachment; ${file.parameters ?? `filename="${file.name}"`}`, "Content-Transfer-Encoding: base64", "", Buffer.from(file.content).toString("base64"),
     `--${boundary}--`, ""].join(CRLF));
 }
 /** The headers of a raw message, unfolded, by lower-case name. */
@@ -231,6 +231,19 @@ async function token(provider, request, response) {
   json(response, 200, { access_token: access, refresh_token: refresh, expires_in: importScope ? importLifetime : 3600, token_type: "Bearer", ...(importScope && { scope: importScope }) });
 }
 
+/** Gmail exposes lazy MIME parts separately from the raw message or base64 contents. */
+function gmailStructure(raw) {
+  const headers = headersOf(raw);
+  const contentType = headers["content-type"] ?? "text/plain";
+  const mimeType = contentType.split(";")[0].trim();
+  const boundary = /boundary="([^"]+)"/i.exec(contentType)?.[1];
+  const body = bodyText(raw);
+  const filename = /filename="([^"]+)"/i.exec(headers["content-disposition"] ?? "")?.[1] ?? "";
+  const parts = boundary ? body.split("--" + boundary).slice(1, -1).map(part => gmailStructure(part.replace(/^\r?\n/, ""))) : undefined;
+  return { mimeType, filename, headers: Object.entries(headers).map(([name, value]) => ({ name, value })),
+    ...(parts ? { parts } : { body: { size: headers["content-transfer-encoding"] === "base64" ? Buffer.from(body, "base64").length : Buffer.byteLength(body) } }) };
+}
+
 async function gmailApi(request, response, path, url, user) {
   const me = caller(request, "gmail");
   if (!me) return json(response, 401, { error: { code: 401, message: "Invalid Credentials" } });
@@ -243,10 +256,9 @@ async function gmailApi(request, response, path, url, user) {
     return status ? json(response, 200, { delegateEmail: decodeURIComponent(delegate[1]).toLowerCase(), verificationStatus: status }) : json(response, 404, { error: { code: 404, message: "Requested entity was not found." } });
   }
   const box = gmailBox(me);
-  const headers = (message) => { const all = headersOf(message.raw); return ["From", "To", "Subject", "Message-ID"].filter((name) => all[name.toLowerCase()] !== undefined).map((name) => ({ name, value: all[name.toLowerCase()] })); };
   const view = (message, format) => ({
     id: message.id, threadId: message.threadId, labelIds: message.labelIds, internalDate: message.internalDate, snippet: bodyText(message.raw).slice(0, 100),
-    ...(format === "raw" ? { raw: message.raw.toString("base64url") } : {}), ...(format === "metadata" ? { payload: { headers: headers(message) } } : {}),
+    ...(format === "raw" ? { raw: message.raw.toString("base64url") } : {}), ...((format === "metadata" || format === "full") ? { payload: gmailStructure(message.raw) } : {}),
   });
   if (path === "/profile") return json(response, 200, { emailAddress: me, messagesTotal: box.length });
   const labels = gmailLabels.get(me) ?? [];
@@ -306,6 +318,7 @@ async function gmailApi(request, response, path, url, user) {
     return json(response, 204);
   }
   if (path === "/messages" && request.method === "GET") {
+    stats.gmailLists++;
     const q = url.searchParams.get("q") ?? "";
     const label = url.searchParams.get("labelIds");
     const found = box.filter((message) => gmailMatches(message, q) && (q.includes("in:drafts") || !message.labelIds.includes("DRAFT")) && (q.includes("in:trash") || !message.labelIds.includes("TRASH"))
@@ -313,6 +326,9 @@ async function gmailApi(request, response, path, url, user) {
     const start = Number(url.searchParams.get("pageToken") ?? 0);
     const size = Number(url.searchParams.get("maxResults") ?? 100);
     const page = found.slice(start, start + size);
+    for (const message of page) {
+      if (message.removeAfterList) box.splice(box.indexOf(message), 1);
+    }
     return json(response, 200, { messages: page.map((message) => ({ id: message.id, threadId: message.threadId })), resultSizeEstimate: found.length, ...(start + size < found.length ? { nextPageToken: String(start + size) } : {}) });
   }
   if (path === "/messages/send" && request.method === "POST") {
@@ -342,6 +358,7 @@ async function gmailApi(request, response, path, url, user) {
   }
   const one = /^\/messages\/([^/]+)$/.exec(path);
   if (one) {
+    stats.gmailMessageReads++;
     const message = box.find((entry) => entry.id === one[1]);
     return message ? json(response, 200, view(message, url.searchParams.get("format") ?? "full")) : json(response, 404, { error: { code: 404, message: "Requested entity was not found." } });
   }
@@ -384,13 +401,14 @@ async function graphApi(request, response, path, url) {
     found.sort((left, right) => right.receivedDateTime.localeCompare(left.receivedDateTime));
     const skip = Number(url.searchParams.get("$skip") ?? 0);
     const top = Number(url.searchParams.get("$top") ?? 10);
-    return json(response, 200, { value: found.slice(skip, skip + top).map(shown), ...(url.searchParams.get("$count") ? { "@odata.count": found.length } : {}) });
+    return json(response, 200, { value: found.slice(skip, skip + top).map(message => ({ ...shown(message),
+      ...(url.searchParams.get("$expand")?.includes("attachments") ? { attachments: message.attachments.map(({ contentBytes: _bytes, ...file }) => file) } : {}) })), ...(url.searchParams.get("$count") ? { "@odata.count": found.length } : {}) });
   }
   if (list && request.method === "POST" && !list[1]) {
     const body = JSON.parse(await readBody(request));
     const props = Object.fromEntries((body.singleValueExtendedProperties ?? []).map((entry) => [entry.id, entry.value]));
     const draft = outlookPut(mailbox, {
-      from: body.from ?? who(mailbox), toRecipients: body.toRecipients ?? [], ccRecipients: body.ccRecipients ?? [], bccRecipients: body.bccRecipients ?? [], subject: body.subject ?? "",
+      from: body.from ?? who(mailbox), toRecipients: body.toRecipients ?? [], ccRecipients: body.ccRecipients ?? [], bccRecipients: body.bccRecipients ?? [], internetMessageHeaders: body.internetMessageHeaders, subject: body.subject ?? "",
       body: { contentType: (body.body?.contentType ?? "text").toLowerCase(), content: body.body?.content ?? "" }, props,
     }, "drafts");
     return json(response, 201, shown(draft));
@@ -498,14 +516,15 @@ const http = createServer(async (request, response) => {
       }
       return json(response, 200, { expired });
     }
-    if (path === "/control/stats" && request.method === "GET") return json(response, 200, { refreshCalls: stats.refreshCalls, revokeCalls: stats.revokeCalls, revokedCount: stats.revokedTokens.length });
+    if (path === "/control/stats" && request.method === "GET") return json(response, 200, { gmailLists: stats.gmailLists, gmailMessageReads: stats.gmailMessageReads, refreshCalls: stats.refreshCalls, revokeCalls: stats.revokeCalls, revokedCount: stats.revokedTokens.length });
     if (path === "/control/deliver" && request.method === "POST") {
       const body = JSON.parse(await readBody(request));
-      const raw = rawMessage({ from: body.from, to: [body.to], subject: body.subject, text: body.text, file: body.file });
+      const raw = body.raw ? Buffer.from(body.raw, "base64") : rawMessage({ from: body.from, to: [body.to], subject: body.subject, text: body.text, file: body.file });
       if (body.provider === "gmail") {
         const message = gmailPut(body.to, raw, ["INBOX", "UNREAD"]);
+        if (body.removeAfterList) message.removeAfterList = true;
         if (body.receivedAt !== undefined) message.internalDate = String(body.receivedAt);
-      } else if (body.provider === "microsoft") outlookPut(body.to, { from: who(body.from), toRecipients: [who(body.to)], subject: body.subject, body: { contentType: "text", content: body.text } });
+      } else if (body.provider === "microsoft") outlookPut(body.to, { from: who(body.from), toRecipients: [who(body.to)], subject: body.subject, body: { contentType: "text", content: body.text }, attachments: body.attachments ?? [] });
       else imapPut(body.to, "INBOX", raw);
       return json(response, 200, { delivered: true });
     }
@@ -567,7 +586,13 @@ function fetchItems(message, items) {
   const literals = [];
   if (/FLAGS/i.test(items)) parts.push(`FLAGS (${message.flags.join(" ")})`);
   if (/INTERNALDATE/i.test(items)) parts.push(`INTERNALDATE "${imapDate(message.date)}"`);
-  if (/BODYSTRUCTURE/i.test(items)) parts.push(/content-disposition: attachment/i.test(message.raw.toString("utf8")) ? `BODYSTRUCTURE (("TEXT" "PLAIN" NIL NIL NIL "7BIT" 10 1)("TEXT" "PLAIN" NIL NIL NIL "BASE64" 10 1 NIL ("ATTACHMENT" ("FILENAME" "file.txt"))) "MIXED")` : `BODYSTRUCTURE ("TEXT" "PLAIN" ("CHARSET" "UTF-8") NIL NIL "7BIT" 10 1)`);
+  if (/BODYSTRUCTURE/i.test(items)) {
+    const disposition = /^Content-Disposition: attachment; ([^\r\n]*)/im.exec(message.raw.toString("utf8"))?.[1];
+    const parameters = [...(disposition ?? "").matchAll(/(?:^|;)\s*([\w*]+)=(?:"([^"]*)"|([^;\s]+))/g)]
+      .flatMap(match => [match[1].toUpperCase(), match[2] ?? match[3]]).map(value => JSON.stringify(value)).join(" ");
+    parts.push(disposition ? `BODYSTRUCTURE (("TEXT" "PLAIN" NIL NIL NIL "7BIT" 10 1)("TEXT" "PLAIN" NIL NIL NIL "BASE64" 10 1 NIL ("ATTACHMENT" (${parameters}))) "MIXED")`
+      : `BODYSTRUCTURE ("TEXT" "PLAIN" ("CHARSET" "UTF-8") NIL NIL "7BIT" 10 1)`);
+  }
   const partial = /BODY\.PEEK\[\]<0\.(\d+)>/i.exec(items);
   if (partial) { literals.push(message.raw.subarray(0, Number(partial[1]))); parts.push(`BODY[]<0> {${literals[0].length}}`); }
   else if (/BODY\.PEEK\[\]/i.test(items)) { literals.push(message.raw); parts.push(`BODY[] {${message.raw.length}}`); }

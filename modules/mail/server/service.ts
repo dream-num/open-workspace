@@ -1,3 +1,4 @@
+import { fileLinkHeader } from "./list-files.ts";
 import type { Tasks } from "@open-workspace/server-core/tasks";
 import type { Sealer } from "@open-workspace/server-core/config/sealer";
 import type { HeldSend } from "@open-workspace/mail-contracts";
@@ -802,13 +803,14 @@ export function createMail(deps: {
     const outboundHeaders = attribution.actedBy === "agent"
       ? { ...(message.headers ?? {}), ...agentHeaders, "Auto-Submitted": "auto-generated" }
       : message.headers;
+    const links = fileLinkHeader(effectiveText, deps.origin?.());
     const effectiveMessage: Omit<OutgoingMessage, "send" | "messageId" | "from"> = {
       ...message, to: expandedTo, subject: effectiveSubject, text: effectiveText,
       ...(expandedCc ? { cc: expandedCc } : {}),
       ...(effectiveHtml ? { html: effectiveHtml } : {}),
       ...(expandedBcc ? { bcc: expandedBcc } : {}),
       ...(aiGeneratedHeader ? { aiGenerated: true } : {}),
-      ...(outboundHeaders && Object.keys(outboundHeaders).length ? { headers: outboundHeaders } : {}),
+      ...(outboundHeaders || Object.keys(links).length ? { headers: { ...outboundHeaders, ...links } } : {}),
     };
     const fingerprint = createHash("sha256").update(JSON.stringify([kind, from, message.to, message.cc ?? [], message.bcc ?? [], message.subject, message.text, message.inReplyTo ?? "",
       (message.attachments ?? []).map((file) => "bytes" in file ? createHash("sha256").update(file.bytes).digest("hex") : file.blobId)])).digest("hex");
@@ -1111,18 +1113,21 @@ export function createMail(deps: {
           .then(result => { if (result === "unsupported" && watch.push === push) watch.unsupported = true; })
           .catch(() => undefined).finally(() => { if (watch.push === push) { watch.listening = false; watch.push = undefined; } });
       }
-      const page = await incoming.search(watch.context.workspace, access, { folder: "inbox", limit: 25 });
+      const messages = incoming.inboxChanges
+        ? await incoming.inboxChanges(watch.context.workspace, access, 25, watch.known)
+        : (await incoming.search(watch.context.workspace, access, { folder: "inbox", limit: 25 })).messages;
       if (watches.get(key) !== watch) return;
       if (watch.known) {
-        const fresh = page.messages.filter((message) => !watch.known!.has(message.id) && message.receivedAt >= watch.newest);
+        const fresh = messages.filter((message) => !watch.known!.has(message.id) && message.receivedAt >= watch.newest);
         if (fresh.length) {
           await use(watch.context, watch.address);
           if (watches.get(key) !== watch) return;
           await deps.events?.publish(watch.context, "mail.message.arrived", { mailbox: mailbox.address, messages: fresh.map((message) => message.id) }, { subject: mailbox.address });
         }
       }
-      watch.known = new Set([...page.messages.map((message) => message.id), ...[...watch.known ?? []].slice(-200)]);
-      watch.newest = Math.max(watch.newest, ...page.messages.map((message) => message.receivedAt));
+      const previous = [...watch.known ?? []].slice(0, 200);
+      watch.known = new Set([...messages.map(message => message.id), ...previous]);
+      watch.newest = Math.max(watch.newest, ...messages.map((message) => message.receivedAt));
     } catch (error) {
       // One who may no longer read it, or a mailbox gone, ends the watch; a mail server that does not answer is asked again.
       if (error instanceof WorkspaceError && ["forbidden", "not_found", "not_configured", "precondition_failed"].includes(error.code)) unwatch(key);
@@ -1525,7 +1530,7 @@ export function createMail(deps: {
       const { mailbox: _mailbox, ...query } = input;
       // The inbox unless another folder is named, for every provider alike.
       const effectiveFolder = query.folder ?? "inbox";
-      const page = await providerFor(mailbox.provider).search(context.workspace, access, { ...query, folder: effectiveFolder, limit: Math.min(Math.max(input.limit ?? 50, 1), 100) });
+      const { fileLinkHeaders, ...page } = await providerFor(mailbox.provider).search(context.workspace, access, { ...query, folder: effectiveFolder, limit: Math.min(Math.max(input.limit ?? 50, 1), 100) });
       // BP22: enforce personal blocked senders only on the caller's own personal mailbox Inbox (never mutate shared or delegated mailboxes).
       if (effectiveFolder === "inbox" && !query.label && page.messages.length && mailbox.provider === "stalwart" && mailbox.kind === "personal") {
         const blocked = await repository.blockedSenders(context.workspace, context.actor.id);
@@ -1543,11 +1548,16 @@ export function createMail(deps: {
           if (toSpam.length) await providerFor(mailbox.provider).move?.(context.workspace, access, toSpam, "spam").catch(() => undefined);
           if (toTrash.length) await providerFor(mailbox.provider).move?.(context.workspace, access, toTrash, "trash").catch(() => undefined);
           if (toSpam.length || toTrash.length) {
-            return { mailbox: mailbox.address, ...page, messages: kept, total: Math.max(0, page.total - toSpam.length - toTrash.length) };
+            page.messages = kept;
+            page.total = Math.max(0, page.total - toSpam.length - toTrash.length);
           }
         }
       }
-      return { mailbox: mailbox.address, ...page };
+      const messages = await Promise.all(page.messages.map(async message => {
+        const cards = (await cardsOf(context, [fileLinkHeaders?.get(message.id), message.preview].join("\n"))).filter(card => card.access === "open");
+        return cards.length ? { ...message, cards } : message;
+      }));
+      return { mailbox: mailbox.address, ...page, messages };
     },
 
     /** A conversation of a mailbox, oldest first. */
@@ -1808,7 +1818,7 @@ export function createMail(deps: {
       const from = mailbox.address;
       const fields = { from, to, cc: valid(input.cc), bcc: valid(input.bcc), subject, text: input.text ?? "" };
       const messageId = `${randomUUID()}@${domainOf(from)}`;
-      const saved = await save(context.workspace, access, { ...fields, messageId, ...(inReplyTo ? { inReplyTo } : {}), ...(references?.length ? { references } : {}), attachments: [...kept, ...added] }, before?.id);
+      const saved = await save(context.workspace, access, { ...fields, messageId, headers: fileLinkHeader(fields.text, deps.origin?.()), ...(inReplyTo ? { inReplyTo } : {}), ...(references?.length ? { references } : {}), attachments: [...kept, ...added] }, before?.id);
       await deps.events?.publish(context, "mail.draft.changed", { mailbox: from, draft: saved.id, state: "saved", ...(before ? { replaces: before.id } : {}) }, { subject: from });
       return { mailbox: from, draft: { id: saved.id, ...fields, attachments: saved.attachments, ...(inReplyTo ? { inReplyTo } : {}), ...(references?.length ? { references } : {}), savedAt: now() } };
     },

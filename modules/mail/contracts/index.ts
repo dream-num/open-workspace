@@ -177,6 +177,9 @@ export interface MailSearch {
 /** One page of a folder or of what was found. */
 export interface MailPage { messages: MailSummary[]; total: number; position: number }
 
+/** Provider-only hints from the message headers. Mail resolves the links under the reader's Drive rights. */
+export interface ProviderMailPage extends MailPage { fileLinkHeaders?: Map<string, string> }
+
 /**
  * A file in a message, named by the provider's blob. Its bytes are read with the message's authorization (MAIL-061).
  * E4: a picture shown inside the message's HTML is `inline`, with the Content-ID its HTML names it by.
@@ -205,8 +208,6 @@ export interface MailMessage extends MailSummary {
   html?: string;
   /** How many remote pictures the cleaned HTML holds back until the reader asks for them (mail.remote.get). */
   remote?: number;
-  /** E4 (MAIL-050): the workspace's files the message links to, each as the reader may see it now. */
-  cards?: MailCard[];
   /** E4 (MAIL-064): what protects the message, never more than holds. */
   protection?: MailProtection;
   /** G7: the languages its body declares (Content-Language), as written; absent where it declares none or the provider does not say. */
@@ -519,6 +520,10 @@ export interface MailSummary {
   /** The conversation it is in, and whether it has files attached (E2). */
   threadId?: string;
   hasAttachment?: boolean;
+  /** Named MIME parts, without their contents. Inline body pictures are omitted from the list. */
+  attachments?: MailAttachment[];
+  /** Drive files referenced in the message, resolved for the current reader. */
+  cards?: MailCard[];
   /** The labels it carries, by their ids, where the provider keeps labels. */
   labels?: string[];
 }
@@ -600,7 +605,7 @@ export interface MailProvider {
   /** Conditions the provider cannot answer on its server, each with why (MAIL-027). The rest it answers. */
   readonly unsupportedConditions?: Partial<Record<MailCondition, string>>;
   /** Finds mail in a folder or the whole mailbox, on the provider's server (MAIL-027), newest first. */
-  search(workspace: string, mailbox: MailboxAccess, query: MailSearch): Promise<MailPage>;
+  search(workspace: string, mailbox: MailboxAccess, query: MailSearch): Promise<ProviderMailPage>;
   /** The conversation a message is in, or nothing when the mailbox has no such message. */
   thread(workspace: string, mailbox: MailboxAccess, message: string): Promise<MailThread | undefined>;
   /** Marks messages read or unread. */
@@ -615,6 +620,8 @@ export interface MailProvider {
   removeShared(workspace: string, address: string): Promise<void>;
   /** Whether the provider holds a person's mailbox at this address, for binding it to someone. */
   hasMailbox(workspace: string, address: string): Promise<boolean>;
+  /** Lists previously unseen inbox IDs and their delivery times without reading message bodies or file metadata. */
+  inboxChanges?(workspace: string, mailbox: MailboxAccess, limit: number, known: ReadonlySet<string> | undefined): Promise<Pick<MailSummary, "id" | "receivedAt">[]>;
   /** Resolves when push stops. An absent implementation or a connection loss falls back to inbox polling. */
   watchInbox?(workspace: string, mailbox: MailboxAccess, signal: AbortSignal, listening: () => void, changed: () => void): Promise<void | "unsupported">;
   /**

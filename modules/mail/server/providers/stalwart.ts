@@ -1,7 +1,8 @@
+import { fileLinksHeader, listedAttachments } from "../list-files.ts";
 import { readMailEvents } from "./jmap-events.ts";
 import { randomUUID } from "node:crypto";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import { sanitizeFolderName, type DeliveryStatus, type MailAbilities, type MailStarChange, type MailAttachment, type MailboxAccess, type MailFolder, type MailFolderList, type MailLabel, type MailMessage, type MailMove, type MailPage, type MailProvider, type MailProviderState, type MailSearch,
+import { sanitizeFolderName, type DeliveryStatus, type MailAbilities, type MailStarChange, type MailAttachment, type MailboxAccess, type MailFolder, type MailFolderList, type MailLabel, type MailMessage, type MailMove, type ProviderMailPage, type MailProvider, type MailProviderState, type MailSearch,
   type MailSummary, type MailThread, type OutgoingDraft, type OutgoingMessage, type RecipientOutcome, type ReportedDelivery, type SendOutcome,
 } from "@open-workspace/mail-contracts";
 import type { SenderSignature } from "@open-workspace/mail-contracts/signature";
@@ -55,14 +56,15 @@ interface Session {
 type Fetch = typeof fetch;
 
 /** The properties a list shows, and the ones reading a message adds. */
-const SUMMARY = ["id", "threadId", "messageId", "from", "to", "subject", "receivedAt", "sentAt", "preview", "keywords", "hasAttachment", "mailboxIds"];
-const FULL = [...SUMMARY, "cc", "bcc", "replyTo", "inReplyTo", "references", "mailboxIds", "textBody", "htmlBody", "attachments", "bodyValues", "header:Content-Language", "header:X-Open-Workspace-AI-Generated"];
+const SUMMARY = ["id", "threadId", "messageId", "from", "to", "subject", "receivedAt", "sentAt", "preview", "keywords", "hasAttachment", "mailboxIds", "attachments", `header:${fileLinksHeader}:asText`];
+const FULL = [...SUMMARY, "cc", "bcc", "replyTo", "inReplyTo", "references", "mailboxIds", "textBody", "htmlBody", "bodyValues", "header:Content-Language", "header:X-Open-Workspace-AI-Generated"];
 interface JmapAddress { email: string; name?: string | null }
 interface JmapPart { partId?: string | null; blobId?: string | null; type?: string; name?: string | null; size?: number; cid?: string | null; disposition?: string | null; language?: string[] | null }
 interface JmapEmail {
   id: string; threadId?: string; messageId?: string[] | null; from?: JmapAddress[] | null; to?: JmapAddress[] | null; cc?: JmapAddress[] | null; bcc?: JmapAddress[] | null;
   replyTo?: JmapAddress[] | null; subject?: string | null; receivedAt: string; sentAt?: string | null; preview?: string; keywords?: Record<string, boolean>; hasAttachment?: boolean;
   inReplyTo?: string[] | null; references?: string[] | null; mailboxIds?: Record<string, boolean>; textBody?: JmapPart[]; htmlBody?: JmapPart[]; attachments?: JmapPart[];
+  "header:X-Open-Workspace-File-Links:asText"?: string | null;
   "header:Content-Language"?: string | null;
   "header:X-Open-Workspace-AI-Generated"?: string | null;
   bodyValues?: Record<string, { value: string }>;
@@ -310,6 +312,10 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
   }
   const labelOf = (box: JmapMailbox): MailLabel => ({ id: box.id, name: box.name, total: box.totalEmails ?? 0, unread: box.unreadEmails ?? 0 });
 
+  const filesOf = (email: JmapEmail) => (email.attachments ?? []).filter((part) => part.blobId).map((part) => ({
+    blobId: part.blobId!, name: part.name ?? "attachment", type: part.type ?? "application/octet-stream", size: part.size ?? 0,
+    ...(part.cid ? { cid: part.cid.replace(/^<|>$/g, "") } : {}), ...(part.disposition === "inline" && part.cid ? { inline: true } : {}),
+  }));
   const summary = (email: JmapEmail, isLabel?: (id: string) => boolean): MailSummary => ({
     id: email.id, ...(email.messageId?.[0] ? { messageId: email.messageId[0] } : {}), from: emails(email.from)[0] ?? "", to: emails(email.to),
     subject: email.subject ?? "", receivedAt: Date.parse(email.receivedAt), ...(sentDateOfJmap(email.sentAt) ? { sent: sentDateOfJmap(email.sentAt) } : {}),
@@ -331,10 +337,7 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
     const language = [...new Set([...declared, ...body.flatMap((part) => part.language ?? [])])];
     return {
       ...summary(email, isLabel), threadId: email.threadId ?? email.id, cc: emails(email.cc), bcc: emails(email.bcc), replyTo: emails(email.replyTo), text,
-      attachments: (email.attachments ?? []).filter((part) => part.blobId).map((part) => ({
-        blobId: part.blobId!, name: part.name ?? "attachment", type: part.type ?? "application/octet-stream", size: part.size ?? 0,
-        ...(part.cid ? { cid: part.cid.replace(/^<|>$/g, "") } : {}), ...(part.disposition === "inline" && part.cid ? { inline: true } : {}),
-      })),
+      attachments: filesOf(email),
       ...(html ? { html } : {}), ...(language.length ? { language } : {}),
       ...(email["header:X-Open-Workspace-AI-Generated"]?.trim().toLowerCase() === "true" ? { aiGenerated: true } : {}),
       inReplyTo: email.inReplyTo ?? [], references: email.references ?? [], draft: Boolean(email.keywords?.$draft),
@@ -529,7 +532,7 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
       } finally { clearTimeout(timeout); }
     },
     /** Email/query with every condition given together, within a folder or the whole mailbox (MAIL-027). */
-    async search(access: MailboxAccess, query: MailSearch): Promise<MailPage> {
+    async search(access: MailboxAccess, query: MailSearch): Promise<ProviderMailPage> {
       const where = await reach(access);
       const folder = query.label ? "all" : query.folder ?? "inbox";
       const found = await folders(where);
@@ -553,7 +556,12 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
       ]);
       const list = result(responses, "g", "Email/get").list as JmapEmail[];
       const answered = result(responses, "q", "Email/query") as { total?: number; position?: number };
-      return { messages: list.map((email) => summary(email, found.isLabel)), total: answered.total ?? list.length, position: answered.position ?? position };
+      const messages = list.map(email => {
+        const attachments = listedAttachments(filesOf(email));
+        return { ...summary(email, found.isLabel), ...(attachments.length ? { attachments } : {}) };
+      });
+      const fileLinkHeaders = new Map(list.map(email => [email.id, email["header:X-Open-Workspace-File-Links:asText"] ?? ""]));
+      return { messages, fileLinkHeaders, total: answered.total ?? list.length, position: answered.position ?? position };
     },
     /** The conversation of a message, oldest first, with each message's text and files. */
     async thread(access: MailboxAccess, id: string): Promise<MailThread | undefined> {
@@ -703,6 +711,7 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
           mailboxIds: { [drafts]: true }, keywords: { $draft: true, $seen: true },
           from: [{ email: draft.from }], to: draft.to.map((email) => ({ email })), ...(draft.cc?.length ? { cc: draft.cc.map((email) => ({ email })) } : {}),
           ...(draft.bcc?.length ? { bcc: draft.bcc.map((email) => ({ email })) } : {}),
+          ...(draft.headers?.[fileLinksHeader] ? { [`header:${fileLinksHeader}:asText`]: draft.headers[fileLinksHeader] } : {}),
           subject: draft.subject, messageId: [bareId(draft.messageId)],
           ...(draft.inReplyTo ? { inReplyTo: [bareId(draft.inReplyTo)] } : {}), ...(draft.references?.length ? { references: draft.references.map(bareId) } : {}),
           bodyValues: { body: { value: draft.text } }, textBody: [{ partId: "body", type: "text/plain" }],

@@ -191,7 +191,7 @@ export function ExternalCalendarsDialog({ onClose, onChanged }: {
                       onChange={async () => {
                         setSyncingId(account.id); setProblem(undefined);
                         try { await calendarApi.syncMeetings(account.id, !account.meetingSyncEnabled, selected[account.id]); await load(); onChanged(t("calendar.coex.syncUpdated")); }
-                        catch (failure) { setProblem(failure instanceof Error ? failure.message : String(failure)); }
+                        catch (failure) { await load(); setProblem(failure instanceof Error ? failure.message : String(failure)); }
                         finally { setSyncingId(undefined); }
                       }}/>
                     <span>{t("calendar.coex.privateMeetings")}</span>

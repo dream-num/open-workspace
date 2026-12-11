@@ -1,5 +1,6 @@
-import type { CalendarCoexistenceRepository, GoogleEventLink } from "@open-workspace/calendar-server/coexistence-repository";
+import type { CalendarCoexistenceRepository } from "@open-workspace/calendar-server/coexistence-repository";
 import {
+  googleEventLinkFromRow, googleEventLinkValues, type GoogleEventLinkRow,
   calendarExternalAccountFromRow,
   calendarExternalAccountValues,
   calendarExternalBusyFromRow,
@@ -50,9 +51,18 @@ const UPSERT_BUSY_SQL = `INSERT INTO calendar_external_busy_cache (
 
 export function postgresCalendarCoexistence(database: PostgresDatabase): CalendarCoexistenceRepository {
   return repositoryOf<CalendarCoexistenceRepository>(database, {
-    googleEventLinks: async (on, workspace, account) => (await on.query<GoogleEventLink>(`SELECT workspace_id AS "workspace", account_id AS "accountId", event_id AS "eventId", google_id AS "googleId", etag, event_version AS "version", cancel_requested AS "cancelRequested" FROM calendar_google_event_links WHERE workspace_id = $1 AND account_id = $2`, [workspace, account])).rows,
-    putGoogleEventLink: async (on, link) => { await on.query(`INSERT INTO calendar_google_event_links (workspace_id, account_id, event_id, google_id, etag, event_version, cancel_requested) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (workspace_id, account_id, google_id) DO UPDATE SET etag = excluded.etag, event_version = excluded.event_version, cancel_requested = excluded.cancel_requested`, [link.workspace, link.accountId, link.eventId, link.googleId, link.etag, link.version, link.cancelRequested ? 1 : 0]); },
-    removeGoogleEventLink: async (on, workspace, account, id) => { await on.query("DELETE FROM calendar_google_event_links WHERE workspace_id = $1 AND account_id = $2 AND google_id = $3", [workspace, account, id]); },
+    googleEventLinks: async (on, workspace, account) =>
+      (await on.query<GoogleEventLinkRow>("SELECT * FROM calendar_google_event_links WHERE workspace_id = $1 AND account_id = $2", [workspace, account])).rows.map(googleEventLinkFromRow),
+    putGoogleEventLink: async (on, link) => {
+      await on.query(`INSERT INTO calendar_google_event_links (
+          workspace_id, account_id, event_id, google_id, etag, event_version, cancel_requested
+        ) VALUES (${ph(7)})
+        ON CONFLICT (workspace_id, account_id, google_id) DO UPDATE SET
+          etag = excluded.etag, event_version = excluded.event_version, cancel_requested = excluded.cancel_requested`, googleEventLinkValues(link));
+    },
+    removeGoogleEventLink: async (on, workspace, account, id) => {
+      await on.query("DELETE FROM calendar_google_event_links WHERE workspace_id = $1 AND account_id = $2 AND google_id = $3", [workspace, account, id]);
+    },
     providerConnections: async (on, workspace) =>
       (await on.query<CalendarProviderConnectionRow>(
         'SELECT * FROM calendar_provider_connections WHERE workspace_id = $1 ORDER BY created_at ASC, id COLLATE "C" ASC',

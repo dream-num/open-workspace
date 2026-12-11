@@ -43,6 +43,7 @@ export function memoryCalendarCoexistence(): CalendarCoexistenceRepository {
         for (const [ak, acct] of state.accounts) {
           if (acct.workspace === workspace && acct.connectionId === id) {
             state.accounts.delete(ak);
+            for (const [key, link] of state.links) if (link.workspace === workspace && link.accountId === acct.id) state.links.delete(key);
             for (const [bk, span] of state.busy) {
               if (span.workspace === workspace && span.accountId === acct.id) state.busy.delete(bk);
             }
@@ -74,6 +75,7 @@ export function memoryCalendarCoexistence(): CalendarCoexistenceRepository {
     async removeExternalAccount(workspace, id) {
       const existed = state.accounts.delete(k2(workspace, id));
       if (existed) {
+        for (const [key, link] of state.links) if (link.workspace === workspace && link.accountId === id) state.links.delete(key);
         for (const [bk, span] of state.busy) {
           if (span.workspace === workspace && span.accountId === id) state.busy.delete(bk);
         }

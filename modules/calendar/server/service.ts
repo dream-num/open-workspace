@@ -1,3 +1,4 @@
+import { syncAttachedMeetings } from "./attachments.ts";
 import { roughly, seriesBounds } from "./series-bounds.ts";
 export { seriesBounds } from "./series-bounds.ts";
 import { randomUUID } from "node:crypto";
@@ -384,15 +385,8 @@ export function eventCapabilities(options: {
       throw new WorkspaceError("conflict", "The event changed while saving. Read it again and retry.");
     }
   }
-  async function syncMeeting(context: ExecutionContext, record: EventRecord, cancelled = false) {
-    const sync = options.meetAttendeeSync?.();
-    if (!sync?.applySchedule) return;
-    for (const link of record.attachments) {
-      if (link.type === "meet.meeting") await sync.applySchedule(context, link.id, {
-        event: record.id, organizer: record.createdBy, title: record.title, series: record.series, attendees: record.attendees.filter(id => !id.startsWith("google-guest:")), cancelled,
-      });
-    }
-  }
+  const syncMeeting = (context: ExecutionContext, record: EventRecord, cancelled = false) =>
+    syncAttachedMeetings(options.meetAttendeeSync?.(), context, record, cancelled);
   const reviewTime = ({ kind, start, end, ...rest }: EventTime) => ({ kind, start, end, ...("timeZone" in rest ? { timeZone: rest.timeZone } : {}) });
   async function reviewCalendar(context: ExecutionContext, id: string) {
     const { calendar } = await access.require(context, id, "write");

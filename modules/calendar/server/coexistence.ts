@@ -22,6 +22,7 @@ import { epochMilliseconds, instant, type ITimeService } from "@open-workspace/i
 import type { AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { SecretStore } from "@open-workspace/server-core/config/secrets";
+import type { MeetAttendeeSync } from "@open-workspace/server-core/calls";
 import type { Tasks } from "@open-workspace/server-core/tasks";
 import type { Events } from "@open-workspace/server-core/events";
 import { hidesDetails, primaryId, type CalendarAccess } from "./access.ts";
@@ -529,6 +530,7 @@ export interface CalendarCoexistenceDeps {
   meetingLink?: (context: ExecutionContext, meetingId: string) => Promise<string>;
   people?: (workspace: string, ids: string[]) => Promise<{ id: string; email?: string }[]>;
   tasks?: Tasks;
+  meetAttendeeSync?: () => MeetAttendeeSync | undefined;
   canRunFor?: (workspace: string, person: string) => Promise<boolean>;
   cacheTtlMs?: number;
   failureBackoffMs?: number;
@@ -970,11 +972,11 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
     const permitted = async () => {
       const fresh = await resolveWriteTarget(context, accountId);
       const current = await calendarRepository.calendar(workspace, id);
-      if (!fresh.ok || !fresh.connection.abilities.readEvents || fresh.account.externalAccountLabel !== account.externalAccountLabel || !current?.googleSync?.enabled || current.owner !== actor.id)
+      if (!fresh.ok || fresh.connection.kind !== "google" || !fresh.connection.abilities.readEvents || fresh.account.externalAccountLabel !== account.externalAccountLabel || !current?.googleSync?.enabled || current.googleSync.label !== provider.accountLabel || current.owner !== actor.id)
         throw new WorkspaceError("forbidden", "The Google meeting synchronization permission changed.");
     };
     const changed = await syncGoogleMeetings({ calendar: mirror, caller: context, calendars: calendarRepository, links: repository, time, provider,
-      transport: providers.google.googleMeetings!, meetingLink: deps.meetingLink, people: ids => deps.people?.(workspace, ids) ?? Promise.resolve([]), permitted });
+      transport: providers.google.googleMeetings!, meetAttendeeSync: deps.meetAttendeeSync?.(), meetingLink: deps.meetingLink, people: ids => deps.people?.(workspace, ids) ?? Promise.resolve([]), permitted });
     if (changed) await events.publish(context, coexistenceEvents.meetingsSynced.type, { enabled: true, changed }, { subject: id });
     return { changed };
   }
@@ -986,13 +988,15 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
       priority: "batch", runAfter, idempotencyKey: JSON.stringify([jobKind, context.workspace, accountId, runAfter]),
     });
   }
-  async function refreshOnce(context: ExecutionContext, accountId: string) {
+  async function refreshOnce(context: ExecutionContext, accountId: string, enable?: true, selectedCalendar?: string) {
     const key = JSON.stringify([context.workspace, context.actor.id, accountId]);
     const running = runningMeetings.get(key);
-    if (running) return running;
-    const request = syncMeetings(context, accountId);
+    if (running && !enable) return running;
+    const request = running
+      ? running.catch(() => undefined).then(() => syncMeetings(context, accountId, enable, selectedCalendar))
+      : syncMeetings(context, accountId, enable, selectedCalendar);
     runningMeetings.set(key, request);
-    try { return await request; } finally { runningMeetings.delete(key); }
+    try { return await request; } finally { if (runningMeetings.get(key) === request) runningMeetings.delete(key); }
   }
   if (deps.tasks) {
     deps.tasks.defineQueue({ name: "calendar.google", concurrency: 1, timeoutMs: 120_000, maxWaiting: 100_000, maxWaitingPerOrganization: 10_000, organizationShare: 1 });
@@ -1017,8 +1021,8 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
     }),
     capability<{ accountId: string; enabled?: boolean; calendarId?: string }>(ops.syncMeetings, async (input, context) => {
       if (context.actor.kind !== "person" || context.delegation) throw new WorkspaceError("forbidden", "Connect and synchronize your own private calendar.");
-      if (input.enabled === undefined) return refreshOnce(context, input.accountId);
-      return syncMeetings(context, input.accountId, input.enabled, input.calendarId);
+      if (input.enabled === false) return syncMeetings(context, input.accountId, false);
+      return refreshOnce(context, input.accountId, input.enabled, input.calendarId);
     }),
     capability<{ kind?: ExternalCalendarProviderKind; includeDisabled?: boolean }>(ops.listProviders, async (input, context) => {
       const admin = await isProviderAdmin(context);

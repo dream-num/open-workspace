@@ -82,25 +82,28 @@ test("googleCalendarProvider requests narrow fields, strips titles, falls back t
     const method = init?.method ?? "GET";
     const headers = new Headers(init?.headers);
     calls.push({ url, method, body: typeof init?.body === "string" ? init.body : undefined, auth: headers.get("authorization") });
-    if (url.includes("/calendarList")) return jsonResponse({ items: [{ id: "primary" }] });
     if (url.includes("/calendar/v3/freeBusy")) {
       return jsonResponse({
         calendars: { "bob@example.com": { busy: [{ start: instant(T1), end: instant(T2) }] } },
       });
     }
-    if (url.includes("/calendars/primary/events") && method === "GET") {
+    if (url.includes("/calendars/bob%40example.com/events") && method === "GET") {
       if (forbidEventsList) return jsonResponse({ error: { message: "Forbidden" } }, 403);
+      if (new URL(url).searchParams.get("pageToken") === "second") return jsonResponse({
+        items: [{ eventType: "outOfOffice", start: { dateTime: instant(T3) }, end: { dateTime: instant(T4) } }],
+      });
       return jsonResponse({
+        nextPageToken: "second",
         items: [
           { status: "confirmed", eventType: "default", summary: "SECRET_GOOGLE_TITLE", start: { dateTime: instant(T1) }, end: { dateTime: instant(T2) } },
           { status: "confirmed", eventType: "focusTime", summary: "DEEP_WORK_SECRET", start: { dateTime: instant(T2) }, end: { dateTime: instant(T3) } },
-          { status: "confirmed", eventType: "outOfOffice", summary: "DOCTOR_SECRET", start: { dateTime: instant(T3) }, end: { dateTime: instant(T4) } },
           { status: "cancelled", eventType: "default", start: { dateTime: instant(T0) }, end: { dateTime: instant(T1) } },
+          { attendees: [{ self: true, responseStatus: "declined" }], start: { dateTime: instant(T0) }, end: { dateTime: instant(T1) } },
           { status: "confirmed", transparency: "transparent", start: { dateTime: instant(T0) }, end: { dateTime: instant(T1) } },
         ],
       });
     }
-    if (url.includes("/calendars/primary/events") && method === "POST") {
+    if (url.includes("/calendars/bob%40example.com/events") && method === "POST") {
       return jsonResponse({ id: "g-evt-1", iCalUID: "uid-g-1@open-workspace" });
     }
     return jsonResponse({}, 404);
@@ -117,15 +120,30 @@ test("googleCalendarProvider requests narrow fields, strips titles, falls back t
     { startAt: T3, endAt: T4, busyKind: "out_of_office" },
   ]);
   assert.equal(JSON.stringify(spans).includes("SECRET"), false);
-  const listCall = calls.find((c) => c.url.includes("/calendars/primary/events") && c.method === "GET");
-  assert.ok(listCall?.url.includes("fields=items%28status%2Ctransparency%2CeventType%2Cstart%2Cend%29"));
+  const listCall = calls.find((c) => c.url.includes("/calendars/bob%40example.com/events") && c.method === "GET");
+  assert.equal(new URL(listCall!.url).searchParams.get("maxAttendees"), "1");
+  assert.equal(new URL(listCall!.url).searchParams.get("fields"), "nextPageToken,timeZone,items(status,transparency,eventType,start,end,attendees(self,responseStatus))");
 
   forbidEventsList = true;
   const fallback = await provider.listWindowBusy(ctx, { from: T0, to: T4 });
   assert.deepEqual(fallback, [{ startAt: T1, endAt: T2, busyKind: "busy" }]);
 
-  const written = await provider.writeEvent(ctx, { title: "Review", startAt: T1, endAt: T2, timeZone: "UTC" });
+  const written = await provider.writeEvent(ctx, { title: "Review", startAt: T1, endAt: T2, timeZone: "UTC",
+    allDay: { start: "2026-12-08", end: "2026-12-09" }, recurrence: "FREQ=DAILY;COUNT=3" });
   assert.equal(written.externalEventId, "g-evt-1");
+  const body = JSON.parse(calls.at(-1)!.body!);
+  assert.deepEqual(body.recurrence, ["RRULE:FREQ=DAILY;COUNT=3"]);
+  assert.deepEqual(body.start, { date: "2026-12-08" });
+  assert.deepEqual(body.end, { date: "2026-12-09" });
+});
+
+test("Google per-calendar free/busy errors do not replace availability with an empty result", async () => {
+  const provider = googleCalendarProvider({ fetch: async () => jsonResponse({ calendars: {
+    primary: { errors: [{ reason: "notFound" }], busy: [] },
+  } }) });
+  await assert.rejects(provider.fetchFreeBusy({
+    workspace: "w1", userId: "bob", accountLabel: "primary", credential: { accessToken: "g-tok" },
+  }, { from: T0, to: T4 }), { code: "unavailable" });
 });
 
 test("microsoftCalendarProvider queries calendarView with narrow $select, parses Graph UTC datetimes, and writes events", async () => {

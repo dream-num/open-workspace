@@ -4,8 +4,8 @@ import { call, closeAccounts, prepareAccounts, signInAs, visit, workIn } from ".
 
 /*
  * Picture-in-picture (MC2; RTC-064 to RTC-067, CAP-002), as Google Meet offers it in Chrome on a computer: opened from
- * More options, acting on the call (microphone, camera, hand, captions, leave), Back to tab, and never leaving the call
- * when it closes. It opens by itself on sharing a window or a screen, as the person chose; the choice is kept in this
+ * More options, chosen to open by itself in Settings › General, acting on the call (microphone, camera, hand,
+ * captions, leave), Back to tab, and never leaving the call when it closes. It opens by itself on sharing a window or a screen, as the person chose; the choice is kept in this
  * browser. The window is Chrome's own Document Picture-in-Picture, which Playwright sees as a page of the context.
  * With the media service (WORKSPACE_TEST_EXPECT_MEDIA=ready) a shared screen opens it by itself and plays in it.
  */
@@ -22,7 +22,20 @@ const handOf = async (page: Page, callId: string, name: string) => Boolean((awai
 /** Opens More options in the call's bar and picks `item`; answers the floating window when the item opens one. */
 async function moreOptions(page: Page, item: string) {
   await page.locator(".mc-controls").getByRole("button", { name: "More options" }).click();
-  await page.getByRole("button", { name: item, exact: true }).or(page.getByRole("menuitemradio", { name: item, exact: true })).click();
+  await page.getByRole("button", { name: item, exact: true }).click();
+}
+/** The automatic choice in Settings › General, opened from More options as in Google Meet; `choose` picks one first. */
+async function automaticChoice(page: Page, choose?: string): Promise<string> {
+  await moreOptions(page, "Settings");
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await expect(dialog.getByRole("button", { name: "General" })).toHaveAttribute("aria-current", "page");
+  const group = dialog.getByRole("group", { name: "Automatic picture-in-picture" });
+  if (choose) await group.getByRole("radio", { name: choose, exact: true }).check();
+  const checked = await group.getByRole("radio", { checked: true }).getAttribute("value");
+  if (!choose) await test.info().attach("settings-general.png", { body: await dialog.screenshot(), contentType: "image/png" });
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(dialog).toBeHidden();
+  return checked ?? "";
 }
 async function openFloating(context: BrowserContext, page: Page): Promise<Page> {
   const opened = context.waitForEvent("page");
@@ -51,9 +64,7 @@ test("picture-in-picture opens from More options, acts on the call, and closing 
     const callId = (await call<{ meeting: { call?: { id: string } } }>(host, "meet.meeting.get", { code: meeting.code })).meeting.call!.id;
     await expect.poll(() => inTheCall(member, callId)).toEqual(["Ada Lovelace", "Hedy Lamarr"]);
     // The automatic choice is the person's; Google Meet opens it in both cases until they say otherwise.
-    await host.locator(".mc-controls").getByRole("button", { name: "More options" }).click();
-    await expect(host.getByRole("menuitemradio", { name: "Always" })).toHaveAttribute("aria-checked", "true");
-    await host.keyboard.press("Escape");
+    expect(await automaticChoice(host)).toBe("always");
 
     // Opened from More options: the people, the controls, Back to tab.
     let floating = await openFloating(own, host);
@@ -119,13 +130,11 @@ test("picture-in-picture opens from More options, acts on the call, and closing 
     }
 
     // The choice is kept in this browser, and "Never" opens nothing on sharing.
-    await moreOptions(host, "Never");
+    expect(await automaticChoice(host, "Never")).toBe("never");
     await host.reload();
     await host.getByRole("button", { name: "Join now" }).click();
     await expect(host.locator(".mc-controls")).toBeVisible({ timeout: 30_000 });
-    await host.locator(".mc-controls").getByRole("button", { name: "More options" }).click();
-    await expect(host.getByRole("menuitemradio", { name: "Never" })).toHaveAttribute("aria-checked", "true");
-    await host.keyboard.press("Escape");
+    expect(await automaticChoice(host)).toBe("never");
 
     // Leave from the window: the call is left and the window closes with it.
     floating = await openFloating(own, host);

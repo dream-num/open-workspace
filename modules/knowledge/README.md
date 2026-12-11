@@ -48,3 +48,4 @@ For a cited meeting decision or action, `knowledge.entity.get` and `knowledge.en
 | --- | --- | --- |
 | BP75, BP83, BP84 | Bitemporal precedent grounding (`BP75`), decision watch conditions and `Project` logs (`BP83`), and `Policy` bitemporal lookup (`BP84`) | planned |
 | BP92 | Forward-only evidence extraction across Office comments, chat, mail, transcripts, and minutes (`Z.17 E.7`, `E.16`) | done |
+| KG5 | Outside types: record types declared by connections, mapped to one ontology type each, outside records as entities without copies, imports resolved through the same mappings ([KNO-040 to KNO-046](../../docs/requirements-knowledge.md#25-outside-types)) | planned |

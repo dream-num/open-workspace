@@ -38,8 +38,8 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | BP74 | Decision rights in `modules/authorization` and delegated `agentDecision` modes (`Z.3`, `Z.3a`) | planned |
 | BP75 | Decision briefs, drafted rationale, and rights-filtered precedent search (`Z.4`–`Z.6`, `E.5`) | planned |
 | BP76 | Decision types Admin, post-decision reviews, retention/holds, learning datasets & value measures (`Z.7`–`Z.11`) | planned |
-| BP83 | Time fields, freshness, validity windows, execution plans & watched schedules (`Z.15`) | planned |
-| BP84 | Policies in force, exceptions & compliance acknowledgements (`Z.16`) | planned |
+| BP83 | Time fields, freshness, validity windows, execution plans & watched schedules (`Z.15`) | partial: Lite done (deadlines, option closing, validity windows, supersession, linked to-dos); freshness, execution plans and watches remain |
+| BP84 | Policies in force, exceptions & compliance acknowledgements (`Z.16`) | partial: Lite done (versions in force, My policies, answers by date, pins and exceptions); Policies Drive, acknowledgements, Site template and Admin page remain |
 | BP89 | Bitemporal evidence store, PROV-O lineage & independent confirmation counting, E.2 recommendation labels, live source-rights redaction, manual evidence path, `DECISION_EVIDENCE_PORT`, and `decision` anchor kind (`Z.17 E.1`–`E.4`, `E.9`, `E.11`, `E.14`, `E.16`) | done |
 | BP90 | One-click non-voting stances (`Z.17 E.15`) | done |
 | BP91 | `"Use as evidence"` in every app's menus without a model (`Z.17 E.16`) | planned |

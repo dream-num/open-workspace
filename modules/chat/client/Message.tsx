@@ -214,6 +214,7 @@ function MediaAttachmentCard({ card, message, conversation, me, viewer }: { card
         <img src={card.preview ?? routes.fileContent(card.id)} alt={name} loading="lazy" draggable={false}/>
       </button>
     )}
+    {video && message.clip && <p className="ch-clip-label"><Video size={16} aria-hidden="true"/>{t("chat.video.label", { time: clock(message.clip.seconds) })}</p>}
     {video && <InlineVideoCard card={card} driveHref={driveHref}/>}
     <a className="ch-card-row" href={driveHref}>
       <Icon size={20} className="ch-card-icon"/>

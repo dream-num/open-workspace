@@ -1,24 +1,15 @@
 # Engines: technical design
 
-How this part is built. What it owns and where it stands is in [README.md](README.md); the steps are in [PLAN.md](PLAN.md). Nothing here is built unless the README's "Today" line says so.
+The [plan](PLAN.md) and [status](README.md) track the implementation.
 
-## Shape
+## Search evaluation (SRC-001, SRC-012, KNO-050)
 
-`engines/<name>/` is one engine. An engine that comes as an npm package with its binary, such as mediasoup, has no directory here: it is a dependency of the module that uses it, and this part only records the evaluation.
+[Decision 0006](../docs/decisions/0006-chat-and-meet-built-here.md) lists two candidates. Meilisearch Community Edition (MIT) would require a separate server. [Tantivy](https://crates.io/crates/tantivy/0.27.0) is a maintained MIT Rust library, released on crates.io, with BM25, a whitespace tokenizer, memory-mapped indexes and an atomic commit payload. It fits the single-machine installation and takes pre-segmented words without a second language dictionary. The npm installation needs prebuilt Node bindings for each supported target. The public [napi-rs](https://crates.io/crates/napi/3.10.3) release (MIT) lets us ship these without a Rust toolchain at runtime. Building locally needs Rust 1.88 or later. Only the server loads the platform binary, expected to add several MB. Database search remains available when the native binding is absent.
 
 ## Contracts
 
-A sketch of the shape, not a published interface. Names are settled when the step that builds them starts.
+Each engine is a separate Cargo package in this workspace. The provider in Knowledge alone calls [search/index.ts](search/index.ts). The engine knows only opaque terms and passage identifiers. Knowledge supplies the tokens, hydrates hits and checks current access and revisions before revealing anything. This supports notice, preparation, discussion and review.
 
-```ts
-// No shared interface: each engine is hidden behind a provider of the module that uses it.
-```
+## Index lifetime
 
-## How it works
-
-- An engine must install with `pnpm install`: it ships prebuilt binaries for the supported platforms through the public registry, or it is not taken (decision 0006).
-- An engine knows nothing of users and permissions.
-
-## Open
-
-- How an engine written here in Rust publishes its binaries: one npm package per platform, as other native tools do
+The versioned directory under the data root uses the SHA-256 digest of the workspace identifier. Each commit carries the source change cursor with the segment metadata. Readers can compare the cursor with the database without a writer. A missing or corrupt index is a cache miss. A busy writer or a permission failure must never trigger destructive recovery. Only the provider decides when to drop a derived index and replay the database.

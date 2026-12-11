@@ -275,7 +275,23 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const kept = (await capability(fileSendingOperations.accessCheck, { files: [minutes.id], recipients: [{ kind: "user", id: "lee" }] }, ada)).body as FileAccessCheck;
     assert.deepEqual(kept.files[0].cannotOpen.map((entry) => [entry.id, entry.shareable]), [["lee", false]]);
     assert.notEqual((await capability("drive.access.grant", { id: minutes.id, subject: { kind: "user", id: "lee" }, role: "viewer" }, ada)).status, 200);
+    // Chat's check of a conversation, which it keeps itself, names the same roles: none above the sender's own.
+    assert.equal((await capability("drive.access.settings.update", { id: notes.id, key: "collaborators.invite", value: "viewer", expectedVersion: 0 }, ada)).status, 200);
+    const room = (await capability("chat.conversation.create", { kind: "space", name: "Notes", people: ["lee"] }, grace)).body as { id: string };
+    const inChat = await capability("chat.file.check", { conversation: room.id, files: [notes.id] }, grace);
+    assert.equal(inChat.status, 200, JSON.stringify(inChat.body));
+    const [found] = inChat.body.files as { canShare: boolean; grantable?: string[]; cannotOpen: { id: string }[] }[];
+    assert.deepEqual([found.cannotOpen.map((member) => member.id), found.canShare, found.grantable], [["lee"], true, ["viewer"]]);
+    assert.deepEqual((await tool("chat.file.check", { conversation: room.id, files: [notes.id] }, grace)).body, inChat.body);
+    assert.notEqual((await capability("chat.file.grant", { conversation: room.id, files: [notes.id], to: "members", role: "editor" }, grace)).status, 200);
+    assert.equal((await capability("chat.file.grant", { conversation: room.id, files: [notes.id], to: "members", role: "viewer" }, grace)).status, 200);
     assert.equal((await capability(fileSendingOperations.accessCheck, { files: [plan.id], recipients: [{ kind: "user", id: "lee" }] }, await person("mei", "member"))).status, 200, "everyone in the organization may open it now");
+    // To a guest the check names nobody: the directory is closed to them.
+    const gus = await person("gus", "guest");
+    assert.equal((await capability("drive.access.grant", { id: notes.id, subject: { kind: "user", id: "gus" }, role: "viewer" }, ada)).status, 200);
+    const toGuest = await capability(fileSendingOperations.accessCheck, { files: [notes.id], recipients: [{ kind: "user", id: "mei" }, { kind: "user", id: "nobody" }] }, gus);
+    assert.equal(toGuest.status, 200, JSON.stringify(toGuest.body));
+    assert.ok((toGuest.body as FileAccessCheck).files[0].cannotOpen.every((entry) => entry.name === undefined));
     const hidden = await file(grace, "Hidden");
     assert.equal((await capability(fileSendingOperations.accessCheck, { files: [hidden.id], recipients: [{ kind: "user", id: "lee" }] }, ada)).status, 404);
     assert.equal((await tool(fileSendingOperations.accessCheck, { files: [hidden.id], recipients: [{ kind: "user", id: "lee" }] }, ada)).refused, true);

@@ -160,6 +160,47 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
   });
 }
 
+test("OD3-AT-02: a space agent's sources are chosen in the workspace's picker: folders too, and a protected file says why it is not", async ({ page }) => {
+  await page.context().addCookies([{ name: "ow_session", value: sessions.ada, url: origin, httpOnly: true }]);
+  const files = origin + "/workspace-api/files";
+  const make = async (kind: string, name: string) => {
+    const made = await page.request.post(files, { data: { kind, name, parentId: null }, headers: { origin } });
+    expect(made.status(), await made.text()).toBe(201);
+    return (await made.json() as { id: string }).id;
+  };
+  await make("folder", "Policies");
+  const guarded = await make("doc", "Guarded plan");
+  const space = await call<ConversationView>(page, "chat.conversation.create", { kind: "space", name: "Sales", people: ["grace"] });
+  // As Drive lists a file it protects (EN2), which takes a Conditional Access policy to set up.
+  await page.route(files, async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    const answer = await route.fetch();
+    await route.fulfill({ response: answer, json: (await answer.json() as { id: string }[]).map((entry) => entry.id === guarded ? { ...entry, protected: true } : entry) });
+  });
+  await page.goto(origin + "/#/chat/c/" + space.id);
+  await menu(page).click();
+  await page.getByRole("button", { name: "Agent for this space" }).click();
+  const dialog = page.getByRole("dialog", { name: "Agent for this space" });
+  await dialog.getByRole("button", { name: "Add from Drive" }).click();
+  const picker = page.getByRole("dialog", { name: "Add from Drive" });
+  await expect(picker.getByRole("tab", { name: "Recent" })).toBeVisible();
+  // Nothing is uploaded for an agent, so there is no Upload.
+  await expect(picker.getByRole("tab", { name: "Upload" })).toHaveCount(0);
+  await picker.getByRole("tab", { name: "My files" }).click();
+  const shielded = picker.getByRole("option", { name: /Guarded plan/ });
+  await expect(shielded).toHaveAttribute("aria-disabled", "true");
+  await expect(shielded).toContainText("Protected: open it in an approved browser");
+  await shielded.focus();
+  await page.keyboard.press("Space");
+  await expect(shielded).toHaveAttribute("aria-selected", "false");
+  const folder = picker.getByRole("option", { name: /Policies/ });
+  await folder.click();
+  await expect(folder).toHaveAttribute("aria-selected", "true");
+  await picker.getByRole("button", { name: "Insert" }).click();
+  await expect(picker).toHaveCount(0);
+  await expect(dialog).toContainText("Policies");
+});
+
 /** A picture of what was checked, kept with the report for the reviewer who compares it with Google Chat. */
 async function info(page: Page, viewport: { width: number }, name: string) {
   await test.info().attach(`space-agent-${name}-${viewport.width}`, { body: await page.screenshot(), contentType: "image/png" });

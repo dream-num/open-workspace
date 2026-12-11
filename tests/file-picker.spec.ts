@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { api, call, closeAccounts, make, prepareAccounts, remove, visit } from "./support/accounts";
+import { api, call, closeAccounts, make, prepareAccounts, visit } from "./support/accounts";
 
 /*
  * The workspace's one Drive picker and its dialog of who cannot open a file (OD3, decision 0093, points 5 to 7), from
@@ -7,7 +7,8 @@ import { api, call, closeAccounts, make, prepareAccounts, remove, visit } from "
  * up to 20, folders opened), Upload into Chat/<conversation> in the uploader's Drive, a member who cannot open the
  * file, sharing from the dialog with a role, and where the file was sent recorded on it. Mail's and Copilot's use of
  * the same picker is in mail.spec.ts, mail-core.spec.ts and copilot.spec.ts, which this package moved onto it. Then the
- * keyboard alone, the limit, the options of a space's agent (folders, no protected files) and a phone's width.
+ * keyboard alone, the limit and a phone's width. Choosing folders and refusing protected files is in
+ * chat-space-agent.spec.ts, for a space's agent.
  */
 
 interface Conversation { id: string; name: string }
@@ -205,20 +206,12 @@ test("OD3-AT-01, OD3-AT-05: by the keyboard alone, a file in a folder is found, 
   expect((await call<Sent[]>(hedy, "drive.file.sent.list", { id: draft })).map((entry) => [entry.place, entry.by.id])).toEqual([[room.id, adaId]]);
 });
 
-test("OD3-AT-02: the options hold: a limit, for uploads too; folders, and protected files shown with the reason", async () => {
+test("OD3-AT-02: the limit holds, for uploads too, and the picker says what stayed out", async () => {
   test.setTimeout(180_000);
   const [, ada, grace] = accounts;
   const stamp = Date.now();
   const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: `Options ${stamp}`, people: [await idOf(grace)] });
-  const guarded = await make(ada, "doc", `Guarded ${stamp}`);
   await make(ada, "doc", `Open ${stamp}`);
-  const folder = await make(ada, "folder", `Sources ${stamp}`);
-  // As Drive lists a file a label protects (EN2), which takes a Conditional Access policy to set up.
-  await ada.route(api("files"), async (route) => {
-    if (route.request().method() !== "GET") return route.fallback();
-    const answer = await route.fetch();
-    await route.fulfill({ response: answer, json: (await answer.json() as Entry[]).map((entry) => entry.id === guarded ? { ...entry, protected: true } : entry) });
-  });
   await visit(ada, `#/chat/c/${room.id}`);
   await ada.getByRole("button", { name: "Add from Drive" }).click();
   const picker = ada.getByRole("dialog", { name: "Add from Drive" });
@@ -241,25 +234,6 @@ test("OD3-AT-02: the options hold: a limit, for uploads too; folders, and protec
   await expect(open).toHaveAttribute("aria-selected", "true");
   await expect(picker.getByText("20 selected")).toBeVisible();
   await picker.getByRole("button", { name: "Cancel" }).click();
-
-  // What a space's agent reads: folders are chosen as well as opened, and a protected file says why it is not.
-  await ada.locator(".ch-conversation-head").getByRole("button", { name: "More options", exact: true }).click();
-  await ada.getByRole("button", { name: "Agent for this space" }).click();
-  await ada.getByRole("dialog", { name: "Agent for this space" }).getByRole("button", { name: "Add from Drive" }).click();
-  await expect(picker.getByRole("tab", { name: "Upload" })).toHaveCount(0);
-  const shielded = picker.getByRole("option", { name: new RegExp(`Guarded ${stamp}`) });
-  await expect(shielded).toHaveAttribute("aria-disabled", "true");
-  await expect(shielded).toContainText("Protected: open it in an approved browser");
-  await shielded.click({ force: true });
-  await expect(shielded).toHaveAttribute("aria-selected", "false");
-  await picker.getByRole("tab", { name: "My files" }).click();
-  const sources = picker.getByRole("option", { name: new RegExp(`Sources ${stamp}`) });
-  await sources.click();
-  await expect(sources).toHaveAttribute("aria-selected", "true");
-  await picker.getByRole("button", { name: "Insert" }).click();
-  await expect(ada.getByRole("dialog", { name: "Agent for this space" })).toContainText(`Sources ${stamp}`);
-  await ada.unroute(api("files"));
-  await remove(ada, folder);
 });
 
 test("OD3 at a phone's width: the picker takes the window, and the dialog of who cannot open fits it", async () => {

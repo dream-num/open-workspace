@@ -57,12 +57,16 @@ export interface FileAccessDialogProps {
   onCancel(): void;
 }
 
-/** Drive's answer for people and groups (its access check), for an app whose recipients are those. */
-export const driveAccessCheck = (files: readonly string[], recipients: readonly Pick<FileRecipient, "kind" | "id">[]) =>
-  callCapability<FileAccessCheck>(fileSendingOperations.accessCheck, {
+/** Drive's answer for people and groups (its access check), for an app whose recipients are those, by the names it gives. */
+export async function driveAccessCheck(files: readonly string[], recipients: readonly FileRecipient[]): Promise<FileAccessCheck> {
+  const check = await callCapability<FileAccessCheck>(fileSendingOperations.accessCheck, {
     files: [...new Set(files)],
     recipients: recipients.filter((each) => each.kind === "user" || each.kind === "group").map(({ kind, id }) => ({ kind, id })),
   });
+  const named = new Map(recipients.map((each) => [`${each.kind}:${each.id}`, each.name]));
+  return { ...check, files: check.files.map((entry) => ({ ...entry,
+    cannotOpen: entry.cannotOpen.map((each) => ({ ...each, name: named.get(`${each.kind}:${each.id}`) ?? each.name })) })) };
+}
 
 /** Shares each file through Drive with each recipient who cannot open it and can be given a role from here. */
 export async function shareThroughDrive(check: FileAccessCheck, role: SendingRole) {

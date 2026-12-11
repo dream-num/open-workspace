@@ -233,7 +233,8 @@ export function sendingCapabilities(options: {
       const caller = callerOf(context);
       const users = [...new Set(recipients.filter((each) => each.kind === "user").map((each) => each.id))].filter((user) => user !== caller.user);
       const groups = [...new Set(recipients.filter((each) => each.kind === "group").map((each) => each.id))];
-      const people = await names(context.workspace, users);
+      // The directory is closed to guests, so the answer names nobody to them: the app knows whom it asked about.
+      const people = context.role === "guest" ? new Map<string, string>() : await names(context.workspace, users);
       const roles: Map<string, WorkspaceRole> = memberships?.roles ? await memberships.roles(context.workspace, users).catch(() => new Map()) : new Map();
       const out: FileAccessCheck["files"] = [];
       for (const id of [...new Set(files)]) {

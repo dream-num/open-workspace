@@ -131,9 +131,10 @@ export interface Documents {
    */
   putPart?(caller: Caller, id: string, part: NewFilePart): Promise<FilePart>;
   /**
-   * Refuses, with the reason `putPart` would give, a part of this size for a file that is yet to be made in a folder,
-   * or at the top of the caller's files for `null`: larger than a part may be, or more than the place has room for. A
-   * module whose file is nothing without its part, as an image file without its picture, asks before it makes one.
+   * Refuses a caller who may add nothing to the folder as making the file there would, and then, with the reason
+   * `putPart` would give, a part of this size for a file that is yet to be made in the folder, or at the top of the
+   * caller's files for `null`: larger than a part may be, or more than the place has room for. A module whose file is
+   * nothing without its part, as an image file without its picture, asks before it makes one.
    */
   checkPart?(caller: Caller, parentId: string | null, size: number): Promise<void>;
   /**

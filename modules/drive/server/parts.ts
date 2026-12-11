@@ -403,6 +403,8 @@ export function partsOf(options: PartsOptions) {
       },
       putPart: async (caller: Caller, id: string, part: NewFilePart): Promise<FilePart> => partOf((await put(caller, id, part)).part),
       async checkPart(caller: Caller, parentId: string | null, size: number): Promise<void> {
+        // How full a place is and what it takes is said to whoever may add to it, and to nobody else.
+        if (parentId) await access.check(caller, parentId, "create_child");
         const { maxBytes } = await limits(caller);
         if (size > maxBytes) throw tooLarge(maxBytes);
         if (size > 0) await options.checkQuota?.(caller, { parentId }, size, "upload");

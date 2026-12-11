@@ -80,7 +80,9 @@ test("OD1: a part is written once under the hash of its bytes, whole or as a str
   for (const bytes of [picture, chunked(picture)]) {
     const again = await parts.put(ada, "doc", { bytes, mediaType: "image/jpeg", fileName: "other.jpg" });
     assert.equal(again.added, false);
-    assert.deepEqual(again.part, first.part, "what the part was written with stays");
+    const { offeredAt, ...facts } = again.part;
+    assert.deepEqual(facts, first.part, "what the part was written with stays");
+    assert.ok(offeredAt! > first.part.createdAt, "that the bytes came again is noted, for a freeing of the file's space (OD2)");
   }
   assert.equal(events.length, 1);
   assert.equal(asked.length, 1, "bytes the file has cost nothing");
@@ -168,8 +170,10 @@ test("OD1: a part is held to the largest part, to the most parts of a file and t
   const had = randomBytes(60);
   const kept = await parts.put(ada, "doc", { bytes: had, mediaType: "image/png" });
   state.quota = 0;
-  for (const bytes of [had, chunked(had)]) assert.deepEqual((await parts.put(ada, "doc", { bytes, mediaType: "image/png" })).part, kept.part);
-  assert.deepEqual(await parts.put(ada, "doc", { bytes: chunked(had), size: 60, mediaType: "image/png" }), { part: kept.part, added: false });
+  for (const more of [{ bytes: had }, { bytes: chunked(had) }, { bytes: chunked(had), size: 60 }]) {
+    const { part: { offeredAt: _offeredAt, ...part }, added } = await parts.put(ada, "doc", { ...more, mediaType: "image/png" });
+    assert.deepEqual({ part, added }, { part: kept.part, added: false });
+  }
   assert.deepEqual(await keys(), [kept.part.blob]);
   state.quota = Infinity;
 
@@ -342,27 +346,4 @@ test("OD2: an agent's part for content kept in a worktree is taken although agen
   state.locked = false;
   state.quota = 0;
   assert.equal((await refused(parts.put(ada, "doc", { bytes: randomBytes(30), mediaType: "image/png", forDraft: true }))).code, "forbidden", "the quota still holds");
-});
-
-test("OD2: which parts a file's content uses is asked of the reader of its kind, and nothing answers for a kind nobody reads", async () => {
-  const { base } = await setup();
-  await base.put("default", "ada", entry("sheet", { kind: "sheet" }));
-  const { partsInUseReaders } = await import("./parts.ts");
-  const kept: { owner: string; body: string }[] = [];
-  const readers = partsInUseReaders(async (workspace, id) => (await base.catalog(workspace, [id])).find((file) => file.id === id)?.kind, async () => kept, () => 1000);
-  const asked: string[] = [];
-  readers.register(["doc", "smartdoc"], async (workspace, id) => { asked.push(`${workspace}/${id}`); return { names: ["a"], revision: 3, drafts: ["w"] }; });
-  assert.throws(() => readers.register(["smartdoc", "slide"], async () => undefined), /smartdoc/);
-  assert.deepEqual(await readers.inUse("default", "doc"), { names: ["a"], revision: 3, drafts: ["w"], keptDrafts: [], readAt: 1000 });
-  assert.equal(await readers.inUse("default", "sheet"), undefined);
-  assert.equal(await readers.inUse("default", "missing"), undefined);
-  assert.deepEqual(asked, ["default/doc"]);
-  // A person's draft Drive keeps is read by the content's module: its names are in use too.
-  kept.push({ owner: "grace", body: JSON.stringify({ picture: "b" }) });
-  assert.equal(await readers.inUse("default", "doc"), undefined, "a module that reads no content handed over cannot answer for a file with a kept draft");
-  readers.register(["sheet"], async () => ({ names: ["a"], revision: 4, drafts: [] }), async (kind, content) => kind === "sheet" ? [(content as { picture: string }).picture] : []);
-  await base.put("default", "ada", entry("book", { kind: "sheet" }));
-  assert.deepEqual(await readers.inUse("default", "book"), { names: ["a", "b"], revision: 4, drafts: [], keptDrafts: ["grace"], readAt: 1000 });
-  kept.push({ owner: "lee", body: "not json" });
-  assert.equal(await readers.inUse("default", "book"), undefined, "a draft that cannot be read cannot be judged");
 });

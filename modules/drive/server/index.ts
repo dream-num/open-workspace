@@ -27,7 +27,7 @@ import {
 } from "@open-workspace/core/drive-ai";
 import { driveApprovalEvents } from "@open-workspace/core/drive-approvals";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
-import { filePartAddedEvent } from "@open-workspace/core/file-parts";
+import { filePartAddedEvent, fileSpaceFreedEvent } from "@open-workspace/core/file-parts";
 import { agentCall } from "@open-workspace/server-core/agents";
 import { AUTHORIZATION, type AudienceGain } from "@open-workspace/server-core/authorization";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
@@ -83,7 +83,8 @@ import { enrichViewsWithLabels, fileLabelSummarySchema, fileLabelsPort, labelCap
 import { FILES_REPOSITORY, type FilesRepository, type OwnedFile, type StoredContent } from "./repository.ts";
 import { directUpload, sweepUploads, uploadCapabilities, uploadRoutesOf, uploadsOf } from "./uploads.ts";
 import { moveVerification } from "./verify.ts";
-import { partCapabilities, partOf, partRoutesOf, partsInUseReaders, partsOf, stageParts, type StagedParts } from "./parts.ts";
+import { partCapabilities, partOf, partRoutesOf, partsOf, stageParts, type StagedParts } from "./parts.ts";
+import { partsInUseReaders, spaceCapabilities, spaceOf } from "./space.ts";
 import { createDriveQuotaCheck, driveStorageContributor, driveStorageSummaryCap } from "./storage-quota.ts";
 import { draftEvents, draftsOf } from "./drafts.ts";
 import driveSettingsZhCN from "./drive-settings.zh-CN.ts";
@@ -116,6 +117,15 @@ const READABLE_SIZE = 1024 * 1024;
 /** The largest part of a file, in megabytes, and the most parts of one file, unless a setting says otherwise (see `settings`). */
 const DEFAULT_MAX_PART_MEGABYTES = 50;
 const DEFAULT_MAX_PARTS_PER_FILE = 15_000;
+/**
+ * How long a part no content has named yet is left alone when someone frees the file's space (OD2), in hours. 24, as
+ * GitLab's container registry leaves layers nothing refers to, for the same reason: they may belong to something on its
+ * way in. Its "online garbage collection deletes untagged and unreferenced manifests and layers that remain for longer
+ * than 24 hours" (https://docs.gitlab.com/administration/packages/container_registry_metadata_database/, read 2026-12-11).
+ * Google and Microsoft publish no such number.
+ */
+const DEFAULT_NEW_PART_HOURS = 24;
+const HOUR = 60 * 60 * 1000;
 
 /** The settings of the files (architecture, section 12): the deployment sets the largest upload, an organization may lower it. */
 const fileEvent = (type: string, description: string, properties: Record<string, unknown>) =>
@@ -131,6 +141,7 @@ const fileEvents = [
     { id: { type: "string" }, kind: { type: "string" }, fields: { type: "array", items: { type: "string" } } }),
   fileSavedEvent,
   filePartAddedEvent,
+  fileSpaceFreedEvent,
   fileEvent(folderItemAdded, "A file or subfolder was created in or moved directly into this folder.",
     { folder: { type: "string" }, item: { type: "string" }, kind: { type: "string" } }),
   fileEvent(folderItemEdited, "The content of a direct child of this folder was saved.",
@@ -184,6 +195,11 @@ const settings: ServerConfigDefinition[] = [{
   key: "files.maxPartsPerFile", version: 1, type: "integer", label: "Most parts of one file",
   description: "How many pictures or other parts one file can own beside its content. 15,000 by default, the most images one Google Site holds. An organization may set it lower than the deployment, never higher.",
   default: DEFAULT_MAX_PARTS_PER_FILE, minimum: 1, scopes: ["organization"], narrows: true, effect: "live",
+}, {
+  // The default is how long GitLab's container registry leaves layers nothing refers to (DEFAULT_NEW_PART_HOURS).
+  key: "files.newPartHours", version: 1, type: "integer", label: "Hours a new picture is safe from freeing space",
+  description: "When someone frees a file's space, a picture or other part that came into the file within this many hours and that its content never showed stays: it may still be on its way into the document, from a browser that lost its connection for example. A picture the content showed and no longer does can be freed at once. 24 by default.",
+  default: DEFAULT_NEW_PART_HOURS, minimum: 1, maximum: 720, scopes: ["organization"], effect: "live",
 }, {
   key: "files.allowFileCreation", version: 1, type: "boolean", label: "Allow creating and uploading files",
   description: "Allow people in this organization or group to create new documents, spreadsheets, presentations, folders and uploads. Existing files stay accessible.",
@@ -448,19 +464,24 @@ export const files: ServerModule = {
     services.provide(DOCUMENTS, docsPort);
     // Which parts a file's content uses now, as the module that owns the content reads it (OD2): asked when a person
     // frees a file's space, since Drive never reads content.
-    services.provide(PARTS_IN_USE, partsInUseReaders(
-      async (workspace, id) => (await repository.catalog(workspace, [id])).find((entry) => entry.id === id)?.kind,
-      (workspace, id) => repository.fileDrafts(workspace, id),
-    ));
+    const inUse = partsInUseReaders(repository);
+    services.provide(PARTS_IN_USE, inUse);
+    const space = spaceOf({
+      repository, access, inUse, announce, approvals, heldForReview,
+      newFor: async (workspace) => (await configuration.value<number>("files.newPartHours", placesOf(workspace)) ?? DEFAULT_NEW_PART_HOURS) * HOUR,
+      assertNoHold: (caller, file, driveId) => assertNoDriveLegalHold(retention, caller, file, driveId, "free"),
+      onError: (error, file) => app.log.warn({ err: error, file: file.id }, "The parts taken to free a file's space wait for the next sweep, or went back."),
+    });
     const labelsPort = fileLabelsPort({ repository, access, announce, assertUnlocked: approvals.assertUnlocked });
     services.provide(FILE_LABELS, labelsPort);
     services.find(CAPABILITIES)?.registerFileLabels(labelsPort);
     services.provide(MINUTES_DOCUMENTS, minutesDocuments(repository, documentStore, authorization, checkQuota));
     services.provide(FIRST_DAY_FILES, firstDayFiles(repository, documentStore, memberships, authorization, checkQuota));
     services.provide(CREATE_TEAM_DRIVE, (caller, name) => create(caller, { id: randomUUID(), kind: "project", name, parentId: null }));
-    // Once an hour, the bytes nothing names and the uploads given up on go (DRV-09). Every machine sweeps; what one
+    // Once an hour, freeings of space a process ended in the middle of are ended (OD2), and the bytes nothing names and
+    // the uploads given up on go (DRV-09). Every machine sweeps; what one
     // removes the others find gone.
-    const sweep = () => sweepUploads({ repository, blobs, now: Date.now() })
+    const sweep = () => space.finish().then(() => sweepUploads({ repository, blobs, now: Date.now() }))
       .then(() => sweepBlobs({ repository, blobs, now: Date.now(), pendingBefore: Date.now() - UPLOAD_LIFETIME }))
       .catch((error: unknown) => app.log.warn({ err: error }, "The sweep of the store of bytes did not finish."));
     const sweeping = setInterval(sweep, 60 * 60 * 1000);
@@ -1411,6 +1432,7 @@ export const files: ServerModule = {
     ];
     capabilities.push(...uploadCapabilities(uploads, repository));
     capabilities.push(...partCapabilities(parts, repository, blobs, taken));
+    capabilities.push(...spaceCapabilities(space, repository));
     capabilities.push(driveStorageSummaryCap(storageQuota, repository));
     capabilities.push(...sharedDriveGovernanceCapabilities({ repository, configuration, storageQuota }));
     // Batch cross-drive / folder move capability (BP32; DRV-BP-005).

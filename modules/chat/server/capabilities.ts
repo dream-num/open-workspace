@@ -253,7 +253,7 @@ const voice: JsonSchema = {
 };
 const clip: JsonSchema = {
   type: "object", required: ["kind", "seconds", "width", "height"],
-  description: "A video message (CHAT-166): the message's one file is the sender's camera recording, of this length and size. Sent where chat.videoMessages.enabled holds for the sender and no longer than chat.videoMessage.maxSeconds.",
+  description: "A video message (CHAT-166): the message's one file is the sender's camera recording, an uploaded file whose media type is video/*, of this length and size. Sent where chat.videoMessages.enabled holds for the sender and no longer than chat.videoMessage.maxSeconds.",
   properties: { kind: { type: "string", enum: ["video"] }, seconds: { type: "number", exclusiveMinimum: 0 }, width: { type: "integer", minimum: 0 }, height: { type: "integer", minimum: 0 } },
 };
 const meeting: JsonSchema = {

@@ -1,8 +1,7 @@
-import { CellValueType, CustomRangeType, type ICellData, type IDocumentBody } from "@univerjs/core";
-import { OFFICE_MENTION_FIELD, officeMentionPerson } from "@open-workspace/core/office-mention";
+import { CellValueType, type ICellData } from "@univerjs/core";
 import type { FUniver } from "@univerjs/core/facade";
 import { ToolInputError } from "./define.ts";
-import { withCurrentNames } from "../mentions.ts";
+import { mentionFields, withCurrentNames } from "../mentions.ts";
 
 /*
  * What a program does with a spreadsheet, through the Facade: read a block of cells, write one, and change
@@ -97,15 +96,6 @@ export interface SheetView {
 /** A rich text's words, as the cell shows them: without its marks and its last paragraph's end. */
 const richText = (dataStream: string) => dataStream.replace(/\r\n$/, "").replace(/\r/g, "\n").replace(/[\u0000-\u0009\u000b-\u001f]/g, "");
 
-/** The people a cell's rich text mentions (MN2), in the order it names them, with the name it shows. */
-function cellMentions(body: IDocumentBody) {
-  return [...body.customRanges ?? []].sort((left, right) => left.startIndex - right.startIndex).flatMap((range) => {
-    const properties = range.properties as { fieldType?: unknown; instruction?: unknown } | undefined;
-    const id = range.rangeType === CustomRangeType.FIELD && properties?.fieldType === OFFICE_MENTION_FIELD ? officeMentionPerson(properties.instruction) : undefined;
-    return id ? [{ id, name: body.dataStream.slice(range.startIndex, range.endIndex + 1).replace(/[\u0000-\u001f]/g, "").replace(/^@/, "") }] : [];
-  });
-}
-
 /** The values of a block: the one asked for, or everything the sheet holds. */
 export function readSheet(workbook: Workbook, sheetName?: string, range?: string, { includeSheets = true, sheetId, names }: { includeSheets?: boolean; sheetId?: string; names?: ReadonlyMap<string, string> } = {}): SheetView {
   const sheet = sheetId === undefined ? sheetNamed(workbook, sheetName, includeSheets) : workbook.getSheetBySheetId(sheetId);
@@ -124,7 +114,7 @@ export function readSheet(workbook: Workbook, sheetName?: string, range?: string
   const mentions: Record<string, { id: string; name: string }[]> = {};
   view.values = cells.getCellDatas().map((line, row) => line.map((cell, column): Cell => {
     if (cell?.v == null && cell?.p?.body && !cell.f && !cell.si) {
-      const found = cellMentions(cell.p.body).map((mention) => ({ id: mention.id, name: names?.get(mention.id) ?? mention.name }));
+      const found = mentionFields(cell.p.body).map(({ person, label }) => ({ id: person, name: names?.get(person) ?? label.replace(/^@/, "") }));
       if (found.length) mentions[cellName(asked.top + row, asked.left + column)] = found;
       // Each mention's own field shows the name the directory has now; text typed by hand stays as typed (PAT-06).
       return richText((names?.size ? withCurrentNames(cell.p.body, names) : cell.p.body)?.dataStream ?? "");

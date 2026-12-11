@@ -88,20 +88,21 @@ function mentionOfRange(value: unknown): Omit<FoundField, "label"> | undefined {
 /** The ranges of a text, and the text, as far as they are ones. */
 const rangesOf = (body: IDocumentBody | undefined) => Array.isArray(body?.customRanges) ? body.customRanges : [];
 
-/** The mention fields of one text, with what each shows. */
-function fieldsOf(body: IDocumentBody | undefined): FoundField[] {
+/** The mention fields of one text in its order, with what each shows. */
+export function mentionFields(body: IDocumentBody | undefined): FoundField[] {
   const text = typeof body?.dataStream === "string" ? body.dataStream : "";
   return rangesOf(body).flatMap((range) => {
     const said = mentionOfRange(range);
-    if (!said) return [];
+    return said ? [{ range, said }] : [];
+  }).sort((left, right) => left.range.startIndex - right.range.startIndex).map(({ range, said }) => {
     const label = text.slice(range.startIndex, range.endIndex + 1).replace(/[\u0000-\u001f]/g, "").slice(0, MOST_LABEL).replace(/\p{Surrogate}/gu, "");
-    return [{ ...said, label }];
+    return { ...said, label };
   });
 }
 
 /** The mentions of one text, at the place given. */
 const mentionsIn = (unit: string, body: IDocumentBody | undefined, place: OfficeMentionPlace, where: Pick<FoundMention, "segment" | "sheetId" | "row" | "column" | "pageId" | "elementId">): FoundMention[] =>
-  fieldsOf(body).map(({ mentionId, ...field }) => ({ ...field, ...where, anchor: { place, unit, mentionId } }));
+  mentionFields(body).map(({ mentionId, ...field }) => ({ ...field, ...where, anchor: { place, unit, mentionId } }));
 
 /**
  * The mentions in the texts of shapes and tables in a value of the SDK's: a text is the document it is kept as, however

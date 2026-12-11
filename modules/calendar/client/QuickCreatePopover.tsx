@@ -1,6 +1,6 @@
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { Checkbox } from "@open-workspace/client-core/ui/Checkbox";
-import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { appointmentMeetingType } from "@open-workspace/calendar-contracts/booking";
 import { useSession } from "@open-workspace/client-core/account";
 import { appById, turnedOff } from "@open-workspace/client-core/apps";
@@ -76,6 +76,16 @@ export function QuickCreatePopover({ draft, anchor, calendars, todoLists, todosO
 
   const floating = Boolean(anchor && typeof window !== "undefined" && window.innerWidth >= 768);
 
+  const closing = useRef<Animation | null>(null);
+  useEffect(() => () => closing.current?.cancel(), []);
+  const dismiss = useCallback(() => {
+    const node = popoverRef.current;
+    if (!node || window.matchMedia("(prefers-reduced-motion: reduce)").matches) { onClose(); return; }
+    if (closing.current) return;
+    closing.current = node.animate([{ opacity: 1 }, { opacity: 0, transform: "scale(.98)" }], { duration: 100, fill: "forwards" });
+    closing.current.onfinish = onClose;
+  }, [onClose]);
+
   useLayoutEffect(() => {
     if (!floating || !anchor) { setPos(undefined); return; }
     const node = popoverRef.current;
@@ -95,12 +105,12 @@ export function QuickCreatePopover({ draft, anchor, calendars, todoLists, todosO
       onClose();
     };
     const onKey = (ev: KeyboardEvent) => {
-      if (ev.key === "Escape" && !ev.defaultPrevented && !composing(ev)) { ev.preventDefault(); onClose(); }
+      if (ev.key === "Escape" && !ev.defaultPrevented && !composing(ev)) { ev.preventDefault(); dismiss(); }
     };
     const timer = window.setTimeout(() => document.addEventListener("pointerdown", onPointerDown), 0);
     window.addEventListener("keydown", onKey);
     return () => { window.clearTimeout(timer); document.removeEventListener("pointerdown", onPointerDown); window.removeEventListener("keydown", onKey); };
-  }, [floating, onClose]);
+  }, [floating, onClose, dismiss]);
 
   const buildDraftForFull = (): Draft => {
     const startMin = Number(startTime.slice(0, 2)) * 60 + Number(startTime.slice(3, 5));
@@ -178,7 +188,7 @@ export function QuickCreatePopover({ draft, anchor, calendars, todoLists, todosO
   const content = <form className="cal-quick-form" onSubmit={(ev) => void submit(ev)}>
     <div className="cal-dialog-head">
       <h2 id={heading} className="cal-visually-hidden">{t(mode === "task" ? "calendar.tasks.newTask" : "calendar.newEvent")}</h2>
-      <button type="button" className="cal-round" aria-label={t("calendar.close")} title={t("calendar.close")} onClick={onClose}><X size={18}/></button>
+      <button type="button" className="cal-round" aria-label={t("calendar.close")} title={t("calendar.close")} onClick={dismiss}><X size={18}/></button>
     </div>
     <input className="cal-title-field" aria-label={t("calendar.addTitle")} placeholder={t("calendar.addTitle")} autoFocus value={title}
       onChange={(ev) => setTitle(ev.target.value)}/>
@@ -293,7 +303,7 @@ export function QuickCreatePopover({ draft, anchor, calendars, todoLists, todosO
       : { left: 16, top: 80 };
     const place = pos ?? fallbackPos;
     return <div ref={popoverRef} role="dialog" aria-labelledby={heading} className="cal-floating-popover cal-event-dialog cal-quick-popover"
-      style={{ left: place.left, top: place.top }}>
+      style={{ left: place.left, top: place.top, transformOrigin: place.left >= anchor!.right ? "left top" : "right top" }}>
       {content}
     </div>;
   }

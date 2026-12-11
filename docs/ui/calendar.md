@@ -164,3 +164,13 @@ The grid composer shows a date and time summary followed by time zone and recurr
 The comparison below shows the title, event-type choices and schedule summary at the same scale in Chrome. The available event types depend on the enabled applications and account.
 
 ![Google Calendar and Open Workspace quick event controls](screens/calendar-quick-controls.png)
+
+### Toolbar, Tasks and search
+
+The drawer precedes the calendar mark. On desktop the date navigation starts beside the 256 px sidebar. Search, Calendar settings, the current view and the Calendar/Tasks switch sit at the other end of the flexible title. Returning from Tasks restores the previous calendar view and date. A deployment without the to-do service shows the unavailable choice disabled.
+
+Opening Search focuses the 720 px search field and keeps the current grid visible. Submitting replaces the grid with chronological occurrence rows. The date, color, time and title lead each row. A result opens the existing event detail view. Back returns to the original date and view. Search options cover calendar, participant or organizer, location, excluded words and inclusive dates. By default the selected calendar year and five years on either side are searched. Read access and occurrence-specific invitations apply to results.
+
+Quick create fades and scales into place from the side of the selected time slot over 180 ms. Closing the anchored card with its close button or Escape takes 100 ms. Reduced-motion preferences bypass both effects.
+
+![Google Calendar and Open Workspace search results in Chrome](screens/calendar-search-results.png)

@@ -62,6 +62,40 @@ test("the week is laid out with Google Calendar's measures", async ({ page }) =>
   await expect(page.locator(".cal-month-row")).toHaveCount(5);
 });
 
+test("Calendar search keeps the original view, finds occurrences across years and opens their details", async ({ page, request }) => {
+  const record = await capability<{ id: string }>(request, "calendar.event.create", {
+    title: "Orion review", description: "Navigation acceptance", location: "Room Orion",
+    time: { kind: "allDay", start: "2028-04-17", end: "2028-04-18" }, recurrence: "FREQ=YEARLY;COUNT=2",
+  });
+  try {
+    await page.goto("/#/calendar/month/2026-11-20");
+    const modes = page.getByRole("group", { name: "Calendar and Tasks" });
+    await modes.getByRole("link", { name: "Tasks", exact: true }).click();
+    await expect(page).toHaveURL(/#\/calendar\/tasks$/);
+    await modes.getByRole("link", { name: "Calendar", exact: true }).click();
+    await expect(page).toHaveURL(/month\/2026-11-20$/);
+    await page.getByRole("button", { name: "Search", exact: true }).click();
+    const field = page.getByRole("searchbox", { name: "Search" });
+    await expect(field).toBeFocused();
+    await page.getByRole("button", { name: "Search options" }).click();
+    await page.getByLabel("Where", { exact: true }).fill("orion");
+    await field.fill("navigation acceptance");
+    await field.press("Enter");
+    const results = page.getByRole("button", { name: /Orion review/ });
+    await expect(results).toHaveCount(2);
+    await results.last().click();
+    await expect(dialog(page, "Orion review")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await field.fill("no-such-event-4762");
+    await field.press("Enter");
+    await expect(page.getByRole("status").filter({ hasText: "No results found" })).toBeVisible();
+    await page.getByRole("button", { name: "Back to Calendar" }).click();
+    await expect(page).toHaveURL(/month\/2026-11-20$/);
+  } finally {
+    await capability(request, "calendar.event.delete", { event: record.id });
+  }
+});
+
 test("drag-to-select multi-time and multi-day spans, move/resize timed events, and switch all 6 views with shortcuts", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/#/calendar/week/2026-11-20");
@@ -280,6 +314,12 @@ test.describe("with accounts", () => {
         await hedy.getByLabel("Search for people").press("Enter");
         await expect(side(hedy).getByRole("list", { name: "People shown" })).toContainText("Grace Hopper");
         await expect(hedy.locator("body")).not.toContainText("Numbers");
+        const search = { from: "2022-01-01T00:00:00Z", to: "2032-01-01T00:00:00Z", timeZone: "UTC", search: { words: stamp } };
+        expect((await call<{ occurrences: Occurrence[] }>(hedy, "calendar.event.list", search)).occurrences).toEqual([]);
+        await call(grace, "calendar.event.update", { event: made.id, expectedVersion: 1, visibility: "private" });
+        await call(grace, "calendar.access.share", { calendar: hers.id, subject: { kind: "user", id: mine.owner.id }, level: "read" });
+        expect((await call<{ occurrences: Occurrence[] }>(hedy, "calendar.event.list", search)).occurrences).toEqual([]);
+        expect((await call<{ occurrences: Occurrence[] }>(grace, "calendar.event.list", search)).occurrences).toHaveLength(1);
       } finally {
         await call(grace, "calendar.event.delete", { event: made.id });
         await call(grace, "calendar.access.remove", { calendar: hers.id, subject: { kind: "user", id: mine.owner.id } });

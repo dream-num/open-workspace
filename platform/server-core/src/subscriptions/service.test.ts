@@ -207,6 +207,21 @@ test("an address away for an hour is tried again with growing pauses and the sam
   assert.deepEqual((await subscriptions.read(ada, { subscription: subscription.id, after: page.cursor })).events, []);
 });
 
+test("recent events page backwards across visible records within retention", async () => {
+  const { subscriptions, made, advance } = setup();
+  await made(ada, "f1");
+  advance(8 * 24 * HOUR);
+  await made(ada, "f2");
+  await made(bob, "private");
+  await made(ada, "f3");
+  const filter = { newestFirst: true, types: ["files.file.created"], limit: 1 };
+  const latest = await subscriptions.read(ada, filter);
+  assert.deepEqual(latest.events.map(event => event.subject), ["f3"]);
+  const earlier = await subscriptions.read(ada, { ...filter, after: latest.cursor });
+  assert.deepEqual(earlier.events.map(event => event.subject), ["f2"]);
+  assert.equal(earlier.more, false);
+});
+
 test("Retry-After is honoured, 410 Gone pauses at once, and a delivery whose attempts are all used pauses the subscription", async () => {
   const { subscriptions, received, made, settle, advance, answer, repository, outbox, tasks } = setup();
   const subscription = await subscriptions.create(ada, { address: "https://93.184.215.14/hooks", types: ["files.file.created"] });

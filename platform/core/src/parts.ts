@@ -9,8 +9,9 @@ import type { AccessLimit, Role, Subject } from "./access.ts";
  * parent does.
  *
  * Nothing here knows a document: a part's kind and its actions are the owning module's words. The service knows three
- * actions of its own: `view`, which is the parent's `read`; `manage`, changing the part's line and who is named on it;
- * and every other action, which needs the parent's `edit` and then passes the part's line.
+ * actions of its own: `view`, which is the parent's `read`; `manage`, changing the part's line and who is named on it,
+ * which is for the parent's owner and managers and nobody else (the owner, 2026-12-11); and every other action, which
+ * needs the parent's `edit` and then passes the part's line.
  *
  * Not the protected places of decision 0044, which open only in approved browsers: those are about where content may
  * be read; a part is about who may change something inside it.
@@ -27,9 +28,12 @@ export type PartReach = (typeof partReaches)[number];
  */
 export interface PartLine { edit: PartReach; actions?: Record<string, PartReach> }
 
-/** The roles a grant on a part gives: passing its line, or that and managing it. */
-export const partRoles = ["editor", "manager"] as const;
-export type PartRole = (typeof partRoles)[number];
+/**
+ * The role a grant on a part gives: passing its line. There is no other: naming a viewer would give nothing, and who
+ * manages a protection is who manages the parent, never someone the part names.
+ */
+export const PART_ROLE = "editor";
+export type PartRole = typeof PART_ROLE;
 
 /** The actions the service knows on every part. Any other is the owning module's, decided as `edit` with its own line. */
 export const partActions = ["view", "edit", "manage"] as const;
@@ -60,8 +64,9 @@ export interface Part {
   changedAt: number;
   version: number;
   /**
-   * Since when the parent's content no longer holds it, as its module reported. A part whose content binds it again,
-   * by an undo or a restored version, is in effect again with the grants it has then.
+   * Since when the parent's content does not hold it, as its module reported: from its making until its content binds
+   * it, and from when its content lost it. A part whose content binds it again, by an undo or a restored version, is in
+   * effect again with the grants it has then.
    */
   removedAt?: number;
 }
@@ -74,8 +79,8 @@ export interface PartDraft {
   name?: string;
   line: PartLine;
   detail?: Record<string, unknown>;
-  /** The people and sets of people it names at once, each with the role on it. */
-  grants?: { subject: Subject; role: PartRole }[];
+  /** The people and sets of people it names at once. */
+  named?: Subject[];
 }
 
 /** A change of a part: its name, its line, its module's detail, against the version it was read at when one is given. */
@@ -89,13 +94,13 @@ export interface PartDecision {
   id: string;
   /** Whether the id names a part of this parent at all. One that does not is answered closed: no one changes it. */
   known: boolean;
-  /** The caller's role on the part by name, if any; the parent's owner is not named but passes every line. */
-  role: PartRole | null;
+  /** Whether the part names the caller, by name or in a set of people; the parent's owner passes without it. */
+  named: boolean;
   /** Whether the caller is the parent's owner, who passes every part's line (the owner, 2026-12-11). */
   owner: boolean;
   /**
-   * Whether the caller passes the part's own line, whatever the parent lets them do: the parent's owner, someone named
-   * on it as editor or manager, or anyone when its line is `all`. Copies ask this (the owner's decision 4).
+   * Whether the caller passes the part's own line, whatever the parent lets them do: the parent's owner, someone it
+   * names, or anyone when its line is `all`. Copies ask this (the owner's decision 4).
    */
   passes: boolean;
   answers: Record<string, PartAnswer>;
@@ -104,23 +109,27 @@ export interface PartDecision {
 /** Why the caller may or may not do what they ask with a part: the parent's answer first, then the part's own line. */
 export interface PartExplanation {
   part: Part;
-  role: PartRole | null;
+  named: boolean;
   owner: boolean;
   passes: boolean;
-  /** Where the caller's role on the part comes from: by name, a group, a role, a set of people a module keeps. */
-  sources: { via: "direct" | "group" | "role" | "members"; role: PartRole; subject: Subject }[];
+  /** How the part names the caller: by name, a group, a role, a set of people a module keeps. */
+  sources: { via: "direct" | "group" | "role" | "members"; subject: Subject }[];
   /** The caller's role on the parent, and where it was checked. */
   parent: { type: string; id: string; role: Role | null };
   actions: Record<string, PartAnswer>;
 }
 
-/** A grant on a part as a list shows it. */
-export interface PartGrant { subject: Subject; role: PartRole; grantedBy: string; grantedAt: number }
+/** A grant on a part as a list shows it: someone it names. */
+export interface PartGrant { subject: Subject; grantedBy: string; grantedAt: number }
 
 /** The detail of a refusal because of parts the caller does not pass, such as a copy refused (the owner's decision 4). */
 export interface PartsRefusal {
-  parts: { type: string; id: string; name: string; kind: string }[];
+  parts: { type: string; id: string; parent: string; name: string; kind: string }[];
 }
 
-/** The event the service publishes when a part is made, changed, taken out of its content or put back. */
+/** What happened to a part, as its event says: made, its name or line changed, in effect since its content holds it, or out of effect since it does not. */
+export const partChanges = ["created", "changed", "bound", "unbound"] as const;
+export type PartChanged = (typeof partChanges)[number];
+
+/** The event the service publishes when a part is made, changed, bound into its parent's content or taken out of it. */
 export const PART_CHANGED = "authorization.part.changed";

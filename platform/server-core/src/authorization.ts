@@ -1,6 +1,6 @@
 import type { AccessExplanation, AccessSetting, Action, FileCapabilities, Grant, ModuleSubjectKind, Role, SettingInEffect, Subject } from "@open-workspace/core/access";
 import type { GrantItem } from "@open-workspace/core/grant";
-import type { Part, PartChange, PartDecision, PartDraft, PartExplanation, PartGrant, PartKind, PartRole } from "@open-workspace/core/parts";
+import type { Part, PartChange, PartDecision, PartDraft, PartExplanation, PartGrant, PartKind } from "@open-workspace/core/parts";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { WorkspaceError } from "@open-workspace/core/errors";
 import type { ContentUse, ProtectedPlace } from "@open-workspace/core/protection";
@@ -187,26 +187,35 @@ export interface Authorization {
    * from the rest, decided as a narrowing under it. Optional, for implementations made before them. Nothing here
    * changes how a resource itself is decided.
    */
-  /** A kind of part under a registered type of resource: `{ type: "office.part", parent: "drive.file" }`. */
-  registerParts?(kind: PartKind): void;
   /**
-   * Makes a part: `protect` on its parent. Its maker is named on it as manager unless they own the parent, and the
-   * grants the draft names are given with it, each checked as a grant on the parent would be.
+   * A kind of part under a registered type of resource: `{ type: "office.part", parent: "drive.file" }`. `ready` is
+   * the owning module's, asked before the parts of a parent are counted for a copy: it reports what the parent's
+   * content binds, where nobody has looked since the content came.
+   */
+  registerParts?(kind: PartKind, ready?: (workspace: string, parent: string) => Promise<void>): void;
+  /**
+   * Makes a part: `protect` on its parent. It names its maker, unless they own the parent, and whom the draft names,
+   * each checked as a grant on the parent would be. It is in effect once its parent's content binds it (`boundParts`).
    */
   createPart?(context: ExecutionContext, draft: PartDraft): Promise<Part>;
-  /** Changes a part's name, line or detail: managing it, which the parent's owner and managers and its own managers do. */
+  /** Changes a part's name, line or detail: managing it, which the parent's owner and managers do. */
   changePart?(context: ExecutionContext, part: ResourceRef, change: PartChange): Promise<Part>;
-  /** The parts of a parent, or those of these ids: `read` on the parent. Parts no longer in its content are left out unless asked for. */
+  /** The parts of a parent, or those of these ids: `read` on the parent. Parts not in its content are left out unless asked for. */
   partsOf?(context: ExecutionContext, type: string, parent: string, options?: { ids?: string[]; removed?: boolean }): Promise<Part[]>;
   /** What the caller may do with each of these ids under the parent, for the actions asked: one read for all of them. */
   decideParts?(context: ExecutionContext, type: string, parent: string, ids: string[], actions: string[]): Promise<Map<string, PartDecision>>;
   /** Refuses unless the caller may do the action with the part, naming the part and what drew the line. */
   checkPart?(context: ExecutionContext, part: ResourceRef, action: string): Promise<PartDecision>;
   explainPart?(context: ExecutionContext, part: ResourceRef): Promise<PartExplanation>;
-  /** Who is named on a part: `read` on the parent and `list_access` there, or managing the part. */
+  /** Whom a part names: `read` on the parent and `list_access` there, or managing the part. */
   partGrants?(context: ExecutionContext, part: ResourceRef): Promise<PartGrant[]>;
   /** Names a subject on a part: managing it, and the subject must be one a grant on the parent may name. */
-  grantPart?(context: ExecutionContext, part: ResourceRef, subject: Subject, role: PartRole): Promise<PartGrant[]>;
+  grantPart?(context: ExecutionContext, part: ResourceRef, subject: Subject): Promise<PartGrant[]>;
+  /**
+   * Names someone who asked for access to a part, as the answer to their request: for who manages it, and for its
+   * author as long as they may change it themselves (the owner's decision 4). Its author changes nothing else of it.
+   */
+  admitToPart?(context: ExecutionContext, part: ResourceRef, asker: string): Promise<PartGrant[]>;
   /** Takes a subject off a part: managing it, or one's own. */
   revokePart?(context: ExecutionContext, part: ResourceRef, subject: Subject): Promise<PartGrant[]>;
   /**
@@ -215,16 +224,21 @@ export interface Authorization {
    */
   unpassedParts?(context: ExecutionContext, parent: ResourceRef): Promise<Part[]>;
   /**
-   * For the module that owns the content, after a change it accepted: which parts of a parent its content holds now.
-   * The others are marked out of it and those held again put back, so that a version restored or an undo keeps them.
+   * For the module that owns the content: which parts of a parent its content holds now. They are in effect, and the
+   * others out of it, so that a version restored or an undo keeps them. With `adding`, as before a change that binds
+   * some is taken, the others stay as they are. `by` is who made the change.
    */
-  boundParts?(workspace: string, type: string, parent: string, bound: string[]): Promise<void>;
+  boundParts?(workspace: string, type: string, parent: string, bound: string[], options?: { adding?: boolean; by?: ExecutionContext }): Promise<void>;
   /**
-   * For the module that owns the content, when content new to a parent holds parts that are not the parent's, as a
-   * copy or an import does: makes a part of the parent for each, with the line of the part it came from where that is
-   * in the same organization, named on nobody but `by` (unless `by` owns the parent). Answers the new id of each.
+   * For the module that owns the content, when a parent's content holds parts that are not the parent's: makes a part
+   * of it for each. Content new to the parent, a copy's or an import's, gets a new id for each, with the line of the
+   * part it came from where that is in the same organization; with `keep`, for content the parent has had since before
+   * its parts were kept, the id stays unless another parent's part has it. A part made so names nobody but `names`:
+   * whom the original names is not the copy's audience. A part the parent has already stays as it is, and takes the name
+   * the content gives it when it has none. Answers each part's id now, by the id the content holds.
    */
-  adoptParts?(workspace: string, type: string, parent: string, found: { id: string; kind: string; name?: string; line?: Part["line"]; detail?: Record<string, unknown> }[], by: string): Promise<Map<string, string>>;
+  adoptParts?(workspace: string, type: string, parent: string, found: { id: string; kind: string; name?: string; line?: Part["line"]; detail?: Record<string, unknown> }[],
+    options: { by: string; names?: string; keep?: boolean }): Promise<Map<string, string>>;
 }
 
 export const AUTHORIZATION = token<Authorization>("workspace.authorization", "who may do what to which resource");

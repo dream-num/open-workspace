@@ -1,3 +1,4 @@
+import { Avatar } from "./PersonAvatar";
 import type { ResolvedCard, ResolvedCardOk } from "@open-workspace/core/resource-links";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { appById } from "./apps";
@@ -260,7 +261,6 @@ export function ResourceCard({
         : t("workspace.resourceCard.activity.edited"))
       : t("workspace.resourceCard.activity.noChanges");
 
-  const ownerInitial = [...(card.owner.name.trim() || "?")][0]!.toUpperCase();
 
   const AppIcon = !isDriveFileCardType(card.ref.type) && appById(card.ref.type.split(".")[0])?.icon;
   const defaultBody = (
@@ -282,9 +282,7 @@ export function ResourceCard({
       )}
       <div className="ow-rc-meta">
         <div className="ow-rc-row ow-rc-owner">
-          {card.owner.avatar
-            ? <img className="ow-rc-avatar" src={card.owner.avatar} alt="" width={20} height={20}/>
-            : <span className="ow-rc-avatar" aria-hidden="true">{ownerInitial}</span>}
+          <Avatar user={{ ...card.owner, picture: card.owner.avatar }} className="ow-rc-avatar" size={20}/>
           <span className="ow-rc-owner-text" title={ownerLine}>{ownerLine}</span>
           {accessControl && (
             <div className="ow-rc-access" onClick={(event) => event.stopPropagation()}>

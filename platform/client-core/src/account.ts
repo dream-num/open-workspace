@@ -122,6 +122,12 @@ export function useSession() {
   return who;
 }
 
+/** Use the confirmed policy on first paint to avoid fetching portraits in initials-only workspaces. */
+export function useDefaultAvatarStyle() {
+  const who = useSession();
+  return (who === undefined ? sessions.current() : who)?.defaultAvatarStyle;
+}
+
 /** Whether the active organization has at least one configured AI model (false while loading or absent). */
 export function useModelsConfigured(): boolean {
   return Boolean(useSession()?.modelsConfigured);

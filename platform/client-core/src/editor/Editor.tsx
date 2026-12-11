@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState, type ComponentType, type RefObjec
 import type { FileCapabilities } from "@open-workspace/core/access";
 import type { FileSyncFreshness } from "@open-workspace/core/data-sync";
 import type { ReturnTarget } from "@open-workspace/core/navigation";
+import { memberPicture } from "@open-workspace/core/member-portraits";
 import { callCapability } from "../capabilities";
 import { AccountMenu, Avatar } from "../AccountMenu";
 import { AppPanels } from "../panels";
@@ -502,7 +503,7 @@ function Editor({ file, kind, back, closing, returnTo, reviewOnPhone }: { review
       const session: EditorSession = await product.mount(container, entry, person ? undefined : snapshot, {
         // The native phone workbenches expose authoring controls. Readers use the permission-filtered workspace toolbar.
         locale: getLocale(), formFactor: reviewOnPhone ? "desktop" : form,
-        ...(person && opened ? { collaboration: { user: { id: person.id, name: person.name, avatar: person.picture } } } : {}),
+        ...(person && opened ? { collaboration: { user: { id: person.id, name: person.name, avatar: memberPicture(person.id, person.picture, who?.defaultAvatarStyle) } } } : {}),
       });
       if (!alive) {
         session.dispose();

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { kindById } from "../apps";
-import { formFactor as currentFormFactor } from "../form-factor";
+import { formFactor as currentFormFactor } from "../formFactor";
 import { getLocale, loadLocale } from "../i18n";
 import type { Kind, WorkspaceFile } from "../model";
 import { serverStatus } from "../server";

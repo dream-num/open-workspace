@@ -262,7 +262,7 @@ An unencrypted space shows a **Tasks** icon button (`ListChecks`, 20px icon in t
 | Task row & completion ring | `.ch-task-row` padding `8px 6px`, gap `10px`, radius `8px`; `.ch-task-ring` `20 × 20px` circle (`24 × 24px` phone), `2px` border | Ring enabled only for the to-do's owner (`opacity: 0.45`, `cursor: not-allowed` with owner-only tooltip for other members); due chip `12px`, overdue chip on `--ow-error-container` / `--ow-on-error-container`; source "Thread" link opens the original thread |
 | Thread reminder card | `.ch-todo-reminder`, `max-width: 420px`, radius `12px`, padding `8px 12px`, `1px` `--ow-outline-variant` border on `--ow-surface-container-low` | Shown beneath a reminder message; **Mark done** button (`min-height: 44px` on phone) appears only for the owner while open, switching to a **Done** state once completed |
 
-`tests/chat-space-todos.spec.ts` verifies and attaches screenshots of the private pending proposal, space task board, and thread reminder card at 1440 × 900 and 390 × 844.
+`tests/chat-space-todos.spec.ts` verifies and attaches screenshots of the private pending proposal, space task board, and thread reminder card at 1440 × 900 and 390 × 844. The [open-thread comparison](screens/chat-reminder-card.png) shows the same public reminder in two 390 × 844 clients for each participant. Once the worker records the task, the owner sees **Mark done** and the other member sees **Open**.
 
 ### Arranging meetings from a space
 

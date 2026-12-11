@@ -136,7 +136,16 @@ export interface Documents {
    * no such file. `by` is kept as the part's writer.
    */
   adoptPart?(workspace: string, id: string, part: NewFilePart & { name: string; by: string; createdAt?: number }): Promise<FilePart | undefined>;
+  /**
+   * What a part was that someone's freeing of the file's space removed (OD2), whoever may see it, or `undefined` when
+   * the file never had such a part or has it still or again: for a module that shows older versions of its content,
+   * whose pictures are then shown as removed instead of as missing. It grants nothing, like `partEntry`.
+   */
+  freedPart?(workspace: string, id: string, name: string): Promise<FreedFilePart | undefined>;
 }
+
+/** A part that is gone because a person freed its file's space: what it was, and when it went. Its bytes are gone. */
+export interface FreedFilePart extends FilePart { freedAt: number }
 
 /**
  * Which parts a file's content uses at this moment, as the module that owns the content reads it (OD2, the owner's
@@ -154,36 +163,50 @@ export interface PartsInUse {
   revision: number;
   /** The open drafts the module keeps that were read, by their ids. */
   drafts: string[];
+  /**
+   * Of the names asked about, those some committed content of the file has named at some time, which the module's
+   * history shows. Left out when the module keeps no history it can look in.
+   */
+  named?: string[];
   /** The people whose drafts Drive keeps of the file and were read, by their ids. Drive adds them. */
   keptDrafts?: string[];
   /** When the reading began, in milliseconds since 1970: a part written at or after it is in use whatever the names say. Drive adds it. */
   readAt?: number;
 }
 
-/** Reads which parts a file's content uses now, or `undefined` when it cannot tell, in which case nothing may be judged unused. */
-export type PartsInUseReader = (workspace: string, id: string) => Promise<PartsInUse | undefined>;
+/**
+ * Reads which parts a file's content uses now, or `undefined` when it cannot tell, in which case nothing may be judged
+ * unused. A name that moves between the content and an open draft while both are read must be in the answer: a module
+ * with drafts reads them before the content, and those that appeared meanwhile after it.
+ *
+ * `arrived` are parts whose bytes came lately. Bytes always come before the content that names them, so such a part may
+ * be on its way into the content; one the content has named since it came is not, and the module says so in `named`.
+ */
+export type PartsInUseReader = (workspace: string, id: string, arrived: readonly string[]) => Promise<PartsInUse | undefined>;
 
-/** The names of the parts a content of a file of this kind uses, read by the module that owns the content: for drafts Drive keeps. */
-export type PartNamesReader = (kind: string, content: unknown) => Promise<string[]>;
+/**
+ * The names of the parts a content of a file of this kind uses, read by the module that owns the content, or `undefined`
+ * when it cannot read it: for what Drive keeps itself, the saved content and the drafts people keep.
+ */
+export type PartNamesReader = (kind: string, content: unknown) => Promise<string[] | undefined>;
 
 /** Where the modules that own content say how to read which parts their files use, one reader per kind of file. */
 export interface PartsInUseReaders {
   /**
    * Registers the reader of the files of these kinds, and how to read the names in a content Drive hands over, for the
-   * drafts Drive keeps of a file. A kind has one reader: a second for it is refused. Without `namesIn`, a file of whose
-   * drafts Drive keeps one has no answer.
+   * content Drive has saved and the drafts it keeps of a file. A kind has one reader: a second for it is refused.
+   * Without `namesIn`, a file of whose drafts Drive keeps one has no answer.
    */
   register(kinds: readonly string[], reader: PartsInUseReader, namesIn?: PartNamesReader): void;
   /**
-   * The parts a file's content uses now, by the reader of its kind, with the names the drafts Drive keeps of the file use;
-   * `undefined` when no reader answers for the file.
+   * The parts a file's content uses now, by the reader of its kind, with the names the content Drive has saved and the
+   * drafts it keeps of the file use; `undefined` when nothing can answer for the file.
    */
-  inUse(workspace: string, id: string): Promise<PartsInUse | undefined>;
+  inUse(workspace: string, id: string, arrived?: readonly string[]): Promise<PartsInUse | undefined>;
 }
 
 /** Drive provides it, since it holds the parts; the modules that own content register their readers in it. */
 export const PARTS_IN_USE = token<PartsInUseReaders>("documents.parts-in-use", "which parts a file's content and its open drafts use, read by the content's module");
-
 
 /** A part with the key of its bytes in the `blobs` area of the store of bytes. The key never leaves the server. */
 export type StoredFilePart = FilePart & { key: string };

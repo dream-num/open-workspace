@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { Ajv } from "ajv";
 import { routes } from "./api.ts";
 import {
-  FILE_PART_FILE_NAME_LENGTH, FILE_PART_NAME, FILE_PART_SHA256, filePartAddedEvent, filePartFileName, filePartMediaType, filePartOperations, filePartSchema,
+  FILE_PART_FILE_NAME_LENGTH, FILE_PART_NAME, FILE_PART_SHA256, filePartAddedEvent, filePartFileName, filePartMediaType, filePartOperations, filePartSchema, fileSpaceFreedEvent, fileSpaceOperations,
   UNKNOWN_PART_TYPE, type FilePart,
 } from "./file-parts.ts";
 
@@ -33,11 +33,15 @@ test("a part's schema takes a part and refuses what is not one", () => {
   assert.ok(!valid(untyped));
 });
 
-test("the capabilities and the event of parts are Drive's, and nothing removes a part", () => {
+test("the capabilities and the events of parts are Drive's, and none removes a part by its name", () => {
   assert.deepEqual(filePartOperations, { list: "drive.file.part.list", get: "drive.file.part.get", put: "drive.file.part.put" });
   assert.equal(filePartAddedEvent.type, "files.file.part.added");
   assert.equal(filePartAddedEvent.resource, "drive.file");
   assert.deepEqual(filePartAddedEvent.data.required, ["id", "kind", "name", "sha256", "size", "mediaType"]);
+  assert.deepEqual(fileSpaceOperations, { get: "drive.file.space.get", free: "drive.file.space.free" });
+  assert.equal(fileSpaceFreedEvent.type, "files.file.space.freed");
+  assert.equal(fileSpaceFreedEvent.resource, "drive.file");
+  assert.deepEqual(fileSpaceFreedEvent.data.required, ["id", "kind", "names", "bytes"]);
 });
 
 test("a part keeps a plain media type and a bare file name", () => {

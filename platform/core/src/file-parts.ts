@@ -1,7 +1,8 @@
 /*
  * The parts of a file (OD1, decision 0093): named bytes a file owns beside its content, such as a picture placed in
  * a document or the source of an image file. A part is written once and never rewritten, is read and written under
- * its file's own access, is copied with the file and goes with it. The page reaches parts through the client core,
+ * its file's own access, is copied with the file and goes with it, or when a person frees the file's space (OD2): then
+ * the parts neither the file's content nor an open draft of it uses go. The page reaches parts through the client core,
  * server modules through the documents port, programs through the capabilities named here; all of them meet in
  * these types, which is why they are the platform's and not one module's.
  *
@@ -66,7 +67,10 @@ export interface FilePartContent extends FilePart {
 /** The most bytes a capability's answer carries of a part: what `drive.file.read` reads of an upload. A larger part is read at its address. */
 export const FILE_PART_INLINE_BYTES = 1024 * 1024;
 
-/** The capabilities of parts, served over HTTP, MCP, the command line and flows. No capability removes a part: it goes with its file. */
+/**
+ * The capabilities of parts, served over HTTP, MCP, the command line and flows. None removes a part by its name: a part
+ * goes with its file, or with the others nothing uses when a person frees the file's space (`fileSpaceOperations`).
+ */
 export const filePartOperations = {
   list: "drive.file.part.list",
   get: "drive.file.part.get",
@@ -89,6 +93,63 @@ export const filePartAddedEvent = {
       sha256: { type: "string", description: "The SHA-256 of the part's bytes." },
       size: { type: "integer", description: "How many bytes the part holds." },
       mediaType: { type: "string", description: "What the bytes are, as a media type." },
+    },
+  },
+} as const satisfies EventDefinition;
+
+/**
+ * What a file's parts take of the storage and what of it can be freed (OD2, the owner's decision of 2026-12-11 on issue
+ * #1287), served over HTTP, MCP, the command line and flows to the file's owner and managers. `get` reads it; `free`
+ * removes the parts that neither the file's current content nor any open draft of it uses, for good: older versions
+ * then show those pictures as removed. The module that owns the content answers at that moment which parts are in use.
+ */
+export const fileSpaceOperations = { get: "drive.file.space.get", free: "drive.file.space.free" } as const;
+
+/** A number of parts and the bytes they hold together. */
+export interface FilePartsTotal { count: number; bytes: number }
+
+/** What a file's parts take, and what of it only older versions use. */
+export interface FileSpace {
+  /** The file. */
+  id: string;
+  /** The bytes the file takes of the storage: its content and its parts. */
+  bytes: number;
+  /** Every part of the file. */
+  parts: FilePartsTotal;
+  /** The parts neither the current content nor an open draft uses, which `drive.file.space.free` removes. */
+  unused: FilePartsTotal;
+  /**
+   * Parts nothing uses yet whose bytes arrived only lately, as a picture does on its way into a document: they are
+   * left alone until the organization's setting `files.newPartHours` has passed.
+   */
+  waiting: FilePartsTotal;
+  /** Whether the content's module could say which parts are in use. When it could not, nothing of the file is freed. */
+  judged: boolean;
+}
+
+/** What freeing a file's space did. */
+export interface FileSpaceFreed {
+  /** The file. */
+  id: string;
+  /** The parts removed, the oldest first. */
+  removed: FilePart[];
+  /** How many bytes they held together, which left the storage. */
+  bytes: number;
+  /** Whether the content's module could say which parts are in use. When it could not, nothing was removed. */
+  judged: boolean;
+}
+
+/** A file's space was freed: the parts only older versions of its content used are gone. A deleted file's parts go with `files.file.deleted`. */
+export const fileSpaceFreedEvent = {
+  type: "files.file.space.freed", version: 1, resource: FILE_RESOURCE_TYPE,
+  description: "Someone freed a file's space: the parts, such as pictures, that neither its current content nor an open draft used were removed for good. Its content is unchanged; older versions show those pictures as removed. It names the parts and how many bytes left the storage, not the bytes.",
+  data: {
+    type: "object", required: ["id", "kind", "names", "bytes"],
+    properties: {
+      id: { type: "string", description: "The file." },
+      kind: { type: "string", description: "The file's kind." },
+      names: { type: "array", items: { type: "string" }, description: "The names of the parts removed." },
+      bytes: { type: "integer", description: "How many bytes the removed parts held together, which left the storage." },
     },
   },
 } as const satisfies EventDefinition;

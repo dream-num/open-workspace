@@ -170,6 +170,27 @@ Needs: PE1, W8, MN1. Decision [0094](../../docs/decisions/0094-mentions-held-the
 | MN2-21 | @ in the formula bar mentions someone in the cell; in a formula the panel stays closed | `tests/office-mentions.spec.ts` |
 | MN2-22 | A program mentions a person in a document, a cell and a slide over HTTP and MCP; a person who cannot read the document is refused with `person_cannot_read` and nothing is written, unless `withoutNotifying` is set, and then nobody is told | `apps/api/src/office-mentions.test.ts` |
 
+## MN3: Mentions in comments (in progress)
+
+Needs: MN1, MN2. Decision [0094](../../docs/decisions/0094-mentions-held-then-told-and-in-the-editors.md), points 1, 5 and 6 (the `notice` and `discuss` stages); requirements PEO-003 to PEO-007 in [requirements-people-and-mentions.md](../../docs/requirements-people-and-mentions.md). Issue [#1292](https://github.com/dream-num/open-workspace/issues/1292).
+
+1. Checked, not rebuilt: someone who may only comment starts, answers, edits and deletes their own threads in Docs (`client/doc-comment.ts`, `server/doc-comment-anchor.ts`).
+2. The server reads the `MENTION` ranges of each comment as it is committed and publishes `office.mention.created` and `office.mention.removed` through MN1's contract, with an anchor per comment and person. Planned
+3. Programs: comments listed, started, answered, edited and deleted, with the people they mention; `office.mention.list` with the mentions in comments. Planned
+4. The page: the panel of MN2 on the SDK's default comment editor, the notice and its Undo. Planned
+
+| Id | Scenario | Held by |
+| --- | --- | --- |
+| MN3-1 | @ in the draft of a new thread, of a reply and of an edited comment opens the workspace's people panel; the pick is the comment's own `MENTION` range, the person's id as its `rangeId` | `tests/office-comment-mentions.spec.ts`, `client/mention-text.test.ts` |
+| MN3-2 | The panel's keys (arrows, Enter, Tab, Escape) are taken before the comment editor: nothing is sent, no line is broken and the draft stays | `tests/office-comment-mentions.spec.ts` |
+| MN3-3 | Nobody is told of a draft. Once the comment is sent the author sees MN1's notice, and the person is told once after the delay; Undo takes the mention out of the sent comment and nobody is told | `tests/office-comment-mentions.spec.ts`, `apps/api/src/office-comment-mentions.test.ts` |
+| MN3-4 | An edit that keeps a mention tells nobody again, one that names someone new tells only them; a mention edited out, and a comment or a whole thread deleted, within the delay tells nobody | `apps/api/src/office-comment-mentions.test.ts` |
+| MN3-5 | The server reads the comment's content: a person only in the list the SDK sends, "@Bob" typed, and a mention pasted from elsewhere tell nobody (PAT-06) | `apps/api/src/office-comment-mentions.test.ts`, `server/comment-mentions.test.ts` |
+| MN3-6 | PAT-04 as the owner settled it on 2026-12-11: Bob, who cannot read the document, is not told of Ada's mention in a comment; telling Ada before sending is OD4's dialog for a person and `person_cannot_read` for a program | `apps/api/src/office-comment-mentions.test.ts` |
+| MN3-7 | A mention in a comment survives reopening and reaches a second person's editor; someone who may only comment mentions people like anyone, in Docs and in Sheets | `tests/office-comment-mentions.spec.ts` |
+| MN3-8 | A program lists, starts, answers, edits and deletes comments with mentions over HTTP and MCP, under the rights a person has; names are the directory's current ones (PAT-05) | `apps/api/src/office-comment-mentions.test.ts` |
+| MN3-9 | A mention whose comment was committed when the server stopped is published once after it starts again | `server/comment-mentions.test.ts` |
+
 ## OD2, step 3: Pictures as parts of the file (in progress)
 
 Needs: OD1 (Drive's parts), W8. [Decision 0093](../../docs/decisions/0093-one-drive-file-parts-and-one-picker.md), point 4, and the owner's decision of 2026-12-11 on [#1287](https://github.com/dream-num/open-workspace/issues/1287): parts go only with their file, and Office answers which parts are in use for step 4. The design is [Pictures as parts](DESIGN.md#pictures-as-parts-of-the-file-od2-step-3). One pull request ([#1326](https://github.com/dream-num/open-workspace/pull/1326)).

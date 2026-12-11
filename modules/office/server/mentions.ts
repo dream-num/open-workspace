@@ -3,7 +3,7 @@ import { RevertRevisionMutation } from "@univerjs-pro/collaboration";
 import type { ISlideData } from "@univerjs-pro/slides";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import { mentionCreatedEvent, mentionRemovedEvent, type MentionCreated, type MentionRef, type MentionRemoved } from "@open-workspace/core/mention";
+import { MOST_MENTION_DELAY_SECONDS, mentionCreatedEvent, mentionRemovedEvent, type MentionCreated, type MentionRef, type MentionRemoved } from "@open-workspace/core/mention";
 import {
   OFFICE_MENTION_BODY, OFFICE_MENTION_FIELD, OFFICE_MENTION_ID, OFFICE_MENTION_PICKED_IN, OFFICE_MENTION_WITHOUT_NOTIFYING, isOfficeMentionId, officeMentionAnchor,
   officeMentionPerson, type OfficeMention, type OfficeMentionAnchor, type OfficeMentionPlace,
@@ -33,7 +33,7 @@ const PEOPLE_GET = peopleCapabilities.get.id;
 
 /** The events, declared by the document tools' module with the rest of Office's. */
 export const officeMentionEvents = {
-  created: mentionCreatedEvent("office", "drive.file", "Someone picked a person with @ in the text of a document, a cell, a shape or a slide of the editors, or a program wrote such a mention: the person by id, the document, the mention's own anchor (its unit and the mention's id), who wrote it, and the revision as its order. Published from the committed content of a revision in which the mention appears; a copy or a paste within the document, which keeps the mention's id, publishes nothing, and neither does what an import, a template, a copied file or a version brings, or a mention made withoutNotifying. One taken out and put back is published again with putBackAfter. The person is told once, when the organization's delay ends, if they may read the document then, unless it is undone or removed first (notifications.mention.dropped, office.mention.removed)."),
+  created: mentionCreatedEvent("office", "drive.file", "Someone picked a person with @ in the text of a document, a cell, a shape or a slide of the editors, or a program wrote such a mention: the person by id, the document, the mention's own anchor (its unit and the mention's id), who wrote it, and the revision as its order. Published from the committed content of a revision in which the mention appears; a copy or a paste within the document, which keeps the mention's id, publishes nothing, and neither does what an import, a template, a copied file or a version brings, or a mention made withoutNotifying. One taken out and put back within 30 seconds of being written is published again as its author's, with putBackAfter. The person is told once, when the organization's delay ends, if they may read the document then, unless it is undone or removed first (notifications.mention.dropped, office.mention.removed)."),
   removed: mentionRemovedEvent("office", "drive.file", "A mention is no longer in the text of a document, a cell, a shape or a slide: a committed revision took it out, given as its order. Whoever it named is not told of it when they were not told yet."),
 };
 
@@ -78,9 +78,10 @@ function mentionOfRange(value: unknown): Omit<FoundField, "label"> | undefined {
   // A pasted field has a range id of its own and the mention's id of the field it was copied from.
   const mentionId = properties[OFFICE_MENTION_ID] ?? range.rangeId;
   if (!person || !isOfficeMentionId(mentionId)) return undefined;
+  // The range's id changes with every paste: only a field with an id of its own can say where it was picked.
   const pickedIn = properties[OFFICE_MENTION_PICKED_IN];
   return {
-    person, mentionId, ...(pickedIn !== undefined ? { pickedIn: isOfficeMentionId(pickedIn) ? pickedIn : "" } : {}),
+    person, mentionId, ...(pickedIn !== undefined ? { pickedIn: isOfficeMentionId(pickedIn) && properties[OFFICE_MENTION_ID] !== undefined ? pickedIn : "" } : {}),
     ...(properties[OFFICE_MENTION_WITHOUT_NOTIFYING] === true ? { withoutNotifying: true as const } : {}),
   };
 }
@@ -244,85 +245,71 @@ export interface PastChange { revision: number; userID: string; createTime?: num
 const HISTORY_PAGE = 200;
 export const HISTORY_READ = 10_000;
 
-/** What the history says of a mention a commit put in. */
-export interface FirstWritten {
-  /** The change that put it in; where that is not known, the first change that shows the document had it. */
-  change: PastChange;
-  /** What the mention said in the document then of where it was picked, and of telling; nothing where that cannot be read. */
-  field?: Pick<FoundField, "pickedIn" | "withoutNotifying">;
-  /** Whether that change put it in: the document before it did not hold the mention, and the document after it does. */
-  placed: boolean;
-}
-/** A mention older than the history that is read: it was told of long ago, or its author told nobody. */
-export const OLDER = "older";
-
-/** How many changes are checked, for one commit, to have put a mention in: each reads the document before and after it. */
+/** The revision a document begins with. What it holds then came with it, by an import, a template or a copy. */
+const FIRST_REVISION = 1;
+/** How many revisions a commit reads, at most, to see how the mentions it put back were first written. */
 const CHECKED = 20;
 
 /**
- * The mention fields a change's content carries, however deep. A string is read as JSON only where the SDK keeps
- * JSON: the data of a plugin's resource that holds text. Any other string is somebody's words.
+ * Content without the escapes JSON writes, so that a text is found in it however it was written: a change is kept as
+ * JSON, and a plugin's resource as JSON within that.
  */
-function fieldsIn(value: unknown, found: (field: Omit<FoundField, "label">) => void, depth = 0): void {
-  if (depth > 60 || value === null || typeof value !== "object") return;
-  const field = mentionOfRange(value);
-  if (field) found(field);
-  const { name, data } = value as { name?: unknown; data?: unknown };
-  if (typeof data === "string" && (name === DOC_SHAPES || name === SHEET_SHAPES || name === SLIDE_TABLES)) fieldsIn(resourceOf({ resources: [{ name, data }] }, name), found, depth + 1);
-  for (const part of Array.isArray(value) ? value : Object.values(value)) fieldsIn(part, found, depth + 1);
+function unescaped(text: string): string {
+  for (let depth = 0; depth < 2 && text.includes("\\"); depth++) {
+    text = text.replace(/\\+(?:u([0-9a-fA-F]{4})|([^\\]))/g, (_escape, code: string | undefined, letter: string) => code ? String.fromCharCode(parseInt(code, 16)) : letter);
+  }
+  return text;
+}
+/** Which of these ids a content names anywhere, as whatever it was written there. */
+function idsIn(content: string, ids: ReadonlySet<string>): string[] {
+  const plain = unescaped(content);
+  return [...ids].filter((id) => plain.includes(unescaped(id)));
 }
 
 /**
- * Which change of the document's history before `revision` put each of these mentions in, by `mentionKeyOf`: such a
- * mention is back in its place, not new. The server asks its own history and not the page, since only the first tells
- * its person. Read once for all the mentions of a commit, and over the last `HISTORY_READ` changes at most.
- *
- * A change that carries a mention's field is only where to look. What the document held before and after it says
- * whether it put the mention in; one that did not is passed over. One the document held when the part of the history
- * that is read begins, or may have held where that cannot be read, is `OLDER`.
+ * The first change of a document's history, up to `to`, that names each of these mention ids, whatever it names them
+ * as. An id is made up when somebody picks a person, so that change is its author's; whoever moves, pastes, restores
+ * or completes the mention afterwards is not the first. Read once for all of them, over the changes after `from`.
  */
-export async function firstWritten(mentions: readonly FoundMention[], revision: number, { changes, mentionsAt }: Pick<MentionCommit, "changes" | "mentionsAt">): Promise<Map<string, FirstWritten | typeof OLDER>> {
-  const found = new Map<string, FirstWritten | typeof OLDER>();
-  // Each revision is read once. One that can no longer be read proves nothing, and must not keep the rest from being told.
-  const documents = new Map<number, Promise<Map<string, FoundMention> | undefined>>();
-  const heldAt = (at: number) => {
-    let held = documents.get(at);
-    if (!held) documents.set(at, held = mentionsAt(at).then((all) => new Map(all.map((mention) => [mentionKeyOf(mention), mention])), () => undefined));
-    return held;
-  };
-  // By the id and the person, as a field says them, to the mention's key.
-  const named = (field: Pick<FoundField, "person" | "mentionId">) => `${field.person}\u0000${field.mentionId}`;
-  const sought = new Map(mentions.map((mention) => [named({ person: mention.person, mentionId: mention.anchor.mentionId }), mentionKeyOf(mention)]));
-  const start = Math.max(0, revision - 1 - HISTORY_READ);
-  if (start > 0) {
-    const held = await heldAt(start);
-    for (const [name, key] of [...sought]) if (!held || held.has(key)) { found.set(key, OLDER); sought.delete(name); }
-  }
-  const checked = new Set<number>();
-  for (let from = start; sought.size && from < revision - 1; from += HISTORY_PAGE) {
-    const page = [...await changes(from, Math.min(from + HISTORY_PAGE, revision - 1)) ?? []].sort((left, right) => left.revision - right.revision);
+export async function firstNamed(mentionIds: Iterable<string>, from: number, to: number, changes: MentionCommit["changes"]): Promise<Map<string, PastChange>> {
+  const found = new Map<string, PastChange>(), sought = new Set(mentionIds);
+  for (; sought.size && from < to; from += HISTORY_PAGE) {
+    const page = [...await changes(from, Math.min(from + HISTORY_PAGE, to)) ?? []].sort((left, right) => left.revision - right.revision);
     for (const change of page) {
-      if (change.revision >= revision) break;
-      const carried = new Set<string>();
+      if (change.revision > to) break;
       for (const { data } of change.mutations) {
-        if (!data?.includes(OFFICE_MENTION_FIELD)) continue;
-        try { fieldsIn(JSON.parse(data), (field) => { if (sought.has(named(field))) carried.add(named(field)); }); } catch { /* No mutation's parameters. */ }
-      }
-      for (const name of carried) {
-        const key = sought.get(name)!;
-        if (!checked.has(change.revision) && checked.size >= CHECKED) { found.set(key, { change, placed: false }); sought.delete(name); continue; }
-        checked.add(change.revision);
-        const before = await heldAt(change.revision - 1);
-        const was = before?.get(key), after = before && !was ? await heldAt(change.revision) : undefined;
-        const is = after?.get(key);
-        // Neither before nor after it: the change only speaks of it.
-        if (before && !was && after && !is) continue;
-        found.set(key, { change, field: was ?? is, placed: Boolean(is) });
-        sought.delete(name);
+        for (const id of data && sought.size ? idsIn(data, sought) : []) { found.set(id, change); sought.delete(id); }
       }
     }
   }
   return found;
+}
+
+/**
+ * Why a change cannot be taken: it edits a text inside a document's data letter by letter. The editors never do, they
+ * write such a text whole, and what is written whole can be found again in the history.
+ */
+export function partialTextProblem(mutations: readonly { data?: string; params?: unknown }[]): string | undefined {
+  for (const mutation of mutations) {
+    let params = mutation.params;
+    if (params === undefined && typeof mutation.data === "string") {
+      if (!/"es"|"et"\s*:\s*(?!"text-x")|\\u/.test(mutation.data)) continue;
+      try { params = JSON.parse(mutation.data); } catch { continue; }
+    }
+    if (params === null || typeof params !== "object") continue;
+    if (Object.values(params).some((value) => Array.isArray(value) && editsText(value))) return "A text in a document's data is written whole, not letter by letter.";
+  }
+  return undefined;
+}
+/** Whether an operation on a document's JSON holds an edit of a string; the SDK's edits of a document's text are of another kind. */
+function editsText(operation: readonly unknown[], depth = 0): boolean {
+  if (depth > 200) return true;
+  return operation.some((part) => {
+    if (Array.isArray(part)) return editsText(part, depth + 1);
+    if (part === null || typeof part !== "object") return false;
+    const { es, et } = part as { es?: unknown; et?: unknown };
+    return Array.isArray(es) || (typeof et === "string" && et !== "text-x" && "e" in part);
+  });
 }
 
 /**
@@ -400,16 +387,16 @@ export async function findable(telling: Omit<MentionTelling, "events">, author: 
   return new Set((await telling.memberships.people(author.workspace, people)).map((person) => person.id));
 }
 
-/** The commit whose mentions are published, and the document's history before it. */
+/** The commit whose mentions are published, and the document's history up to it. */
 export interface MentionCommit {
   revision: number;
   /** When it was committed, in seconds, as the collaboration database keeps it. */
   createTime?: number;
-  /** Whether the commit itself writes a mention's field, and does not only bring a version back. */
-  writes: boolean;
+  kind: MentioningKind;
+  /** The changes after one revision up to another, the commit's own among them. */
   changes(from: number, to: number): Promise<readonly PastChange[] | null | undefined>;
-  /** The document's mentions at an earlier revision. */
-  mentionsAt(revision: number): Promise<readonly FoundMention[]>;
+  /** The document's content at an earlier revision. */
+  contentAt(revision: number): Promise<unknown>;
 }
 
 /** Whether a field tells its person in this document: picked in it, or by a program that did not say where. */
@@ -424,18 +411,18 @@ const tells = (field: Pick<FoundField, "pickedIn" | "withoutNotifying">, file: s
  *   published for a revision in which the mention appears, picked here (`pickedIn`), and `office.mention.removed` for
  *   one from which it went, each once per revision. A copy or a paste within the document adds no mention, since it
  *   keeps the mention's id; one from another document was picked there.
- * - One taken out and put back, by a cut and paste, an Undo and Redo or an earlier version, is the same mention:
- *   the document's own history says when it was first written and by whom, and the event carries both
- *   (`putBackAfter`, `author`). The notifications module then holds it again where the delay would still run, and
- *   tells nobody of it otherwise. What its author said there of telling stands, whatever the field says now.
- * - Its author is named only for a mention they put in themselves: the document before their change did not hold it,
- *   the document after it does, and it told there. Anything else is the mention of whoever commits it now, in their
- *   own name and by what its field says.
- * - Of a long history only the last `HISTORY_READ` changes are read. One the document held before them tells nobody.
+ * - Its author is whoever committed the first change of the history that names its id, as anything at all. One whose
+ *   id the document had when it began was picked by nobody here.
+ * - One taken out and put back, by a cut and paste, an Undo and Redo or an earlier version, is the same mention, and
+ *   still its author's, whoever puts it back: the event says how long ago they wrote it (`putBackAfter`), and the
+ *   notifications module holds it again where the delay still runs. After the longest delay there is nothing to hold.
+ * - It is told only when it told as its author first wrote it, and tells as it stands now. Where the first change
+ *   that names the id did not write this mention, nobody is named and nobody told.
  * - A program that writes a mention is an author picking it. `office.mention.create` says where, like the panel; a
  *   field another program wrote without saying so counts as picked here. From an editor's session such a field is
  *   what an import, a template or a paste brought, and tells nobody (the owner, 2026-12-11).
- * - A mention its author made without notifying is published to nobody, put back or not.
+ * - Of a long history only the last `HISTORY_READ` changes are read, and the document as it was before them.
+ * - What cannot be read fails the delivery, which is tried again; its events are published once by their ids.
  * - Only people the author may find in the directory are named. A removal is published for whoever it names, whoever
  *   removes it. Whether they may read the document is not asked
  *   here: the event reaches every reader of the file and must not tell them who else may read it. MN1 asks when the
@@ -453,22 +440,33 @@ export async function publishMentionChanges(telling: MentionTelling, actor: Omit
     await telling.events.publish(context, officeMentionEvents.removed.type, data, { subject: file, id: eventId(officeMentionEvents.removed.type, mentionKeyOf(mention), revision) });
   }
   const told: { mention: FoundMention; author: ExecutionContext["actor"]; putBackAfter?: number }[] = [];
-  const history = change.created.length ? await firstWritten(change.created, revision, commit) : new Map<string, FirstWritten | typeof OLDER>();
-  for (const mention of change.created) {
-    const first = history.get(mentionKeyOf(mention));
-    if (first === OLDER) continue;
-    const made = first?.change.metadata?.[MADE_BY] as ChangeMaker | undefined;
-    // The database keeps whole seconds.
-    const putBackAfter = first ? Math.max(0, (commit.createTime ?? 0) - (first.change.createTime ?? 0)) * 1000 : undefined;
-    const { userID } = first?.change ?? {};
-    const own = tells(mention, file, actor.channel);
-    if (first && (!first.field || tells(first.field, file, made?.channel))) {
-      if (first.placed) told.push({ mention, putBackAfter, author: { id: userID!, name: userID!, kind: made?.kind ?? "person", ...(made?.agent ? { agent: made.agent } : {}) } });
-      // It was there before, as far as the history can be read: back, and nobody's but the committer's.
-      else if (own) told.push({ mention, putBackAfter, author: actor.actor });
-    } else if (own && commit.writes && !(first && mention.pickedIn === undefined)) told.push({ mention, author: actor.actor });
-    // A field that does not say where it was picked and was here before is moved, not picked.
-    // Neither in the history nor written now: the content the document began with had it, and a version brought it back.
+  const begin = Math.max(FIRST_REVISION, revision - 1 - HISTORY_READ);
+  const idOf = (mention: FoundMention) => mention.anchor.mentionId;
+  const first = await firstNamed(change.created.map(idOf), begin, revision, commit.changes);
+  const makerOf = (by: PastChange) => by.metadata?.[MADE_BY] as ChangeMaker | undefined;
+  // The database keeps whole seconds.
+  const since = (by: PastChange) => Math.max(0, (commit.createTime ?? 0) - (by.createTime ?? 0)) * 1000;
+  let candidates = change.created.filter((mention) => {
+    const by = first.get(idOf(mention));
+    if (!by) return false;
+    return by.revision === revision ? tells(mention, file, actor.channel) : since(by) <= MOST_MENTION_DELAY_SECONDS * 1000 && tells(mention, file, makerOf(by)?.channel);
+  });
+  if (candidates.length) {
+    const there = new Set(idsIn(JSON.stringify(await commit.contentAt(begin)) ?? "", new Set(candidates.map(idOf))));
+    candidates = candidates.filter((mention) => !there.has(idOf(mention)));
+  }
+  // How each was first written, the newest first: those are the ones whose delay may still run.
+  const written = new Map<number, Promise<Map<string, FoundMention>>>();
+  for (const mention of candidates.sort((left, right) => first.get(idOf(right))!.revision - first.get(idOf(left))!.revision)) {
+    const by = first.get(idOf(mention))!;
+    if (by.revision === revision) { told.push({ mention, author: actor.actor }); continue; }
+    if (!written.has(by.revision)) {
+      if (written.size >= CHECKED) break;
+      written.set(by.revision, commit.contentAt(by.revision).then((content) => new Map(mentionsOf(commit.kind, file, content).map((each) => [mentionKeyOf(each), each]))));
+    }
+    const was = (await written.get(by.revision)!).get(mentionKeyOf(mention)), made = makerOf(by);
+    if (!was || !tells(was, file, made?.channel)) continue;
+    told.push({ mention, putBackAfter: since(by), author: { id: by.userID, name: by.userID, kind: made?.kind ?? "person", ...(made?.agent ? { agent: made.agent } : {}) } });
   }
   // Only who is told depends on what the mention's author may find in the directory.
   const named = new Map<string, Set<string>>();

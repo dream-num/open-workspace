@@ -263,6 +263,23 @@ test("the editor's menus do not wait for the picture's part, and a change made b
   expect(Buffer.compare(await partBytes(request, id, part.name), original)).toBe(0);
 });
 
+test("a picture whose part cannot be put stays inside its content, and the change is saved all the same", async ({ page, request }) => {
+  test.setTimeout(120_000);
+  const original = picture(120, 80);
+  const { id, earlier } = await earlierFile(request, original);
+  // The server refuses the part, as it does over the largest part or the quota.
+  await page.route((url) => url.pathname === `/workspace-api/files/${id}/parts`, (route) => route.request().method() === "POST"
+    ? route.fulfill({ status: 413, json: { code: "too_large", message: "The part is larger than this organization allows." } }) : route.continue());
+  await page.goto(`/#/file/${id}`);
+  await opened(page);
+  await expect(page.getByTestId("image-canvas")).toHaveAttribute("data-width", "80");
+  await turn(page);
+  await expect.poll(async () => (await content(request, id)).transform.turns, { timeout: 30_000 }).toBe(1);
+  await saved(page, 30_000);
+  expect(await content(request, id)).toMatchObject({ version: 1, source: earlier.source, transform: { turns: 1 } });
+  expect(await partsOf(request, id)).toEqual([]);
+});
+
 test("two people open the same file that keeps its picture inside, and the change of the one whose part landed last is saved", async ({ browser, page, request }) => {
   test.setTimeout(120_000);
   const { id, earlier } = await earlierFile(request, picture(120, 80));

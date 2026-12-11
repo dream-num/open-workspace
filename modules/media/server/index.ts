@@ -94,26 +94,33 @@ async function opened(documents: Documents, context: ExecutionContext, id: strin
   return { caller, entry, document, revision };
 }
 
+/** Where the module says why an image file stayed at version 1: the server's log. */
+interface Log { info(details: object, message: string): void; warn(details: object, message: string): void }
+
 /**
  * A version 1 content as version 2, its source put as a part of the file first, for a change that saves the file
  * anyway. Whatever refuses the part (the largest part a file takes, the quota, a lock, the file's protection) leaves
  * the content at version 1, which every reader still reads; a refusal that holds for the save too is told by the save.
+ * The log says why, for whoever looks into a file that stays version 1: a refusal as information, anything else, such
+ * as the storage failing, as a warning.
  */
-async function onParts(documents: Documents, caller: Caller, id: string, document: ImageContent): Promise<ImageContent> {
+async function onParts(documents: Documents, caller: Caller, id: string, document: ImageContent, log: Log): Promise<ImageContent> {
   if (!isInline(document) || !documents.putPart) return document;
   try {
     const bytes = Buffer.from(document.source.data, "base64");
     const part = await documents.putPart(caller, id, { bytes: new Uint8Array(bytes), mediaType: document.source.type, size: bytes.length });
     return upgraded(document, part.name);
-  } catch {
+  } catch (error) {
+    if (error instanceof WorkspaceError || error instanceof CatalogError) log.info({ file: id, reason: error.message }, "The image file keeps its picture inside its content: the part was refused.");
+    else log.warn({ err: error, file: id }, "The image file keeps its picture inside its content: the part could not be put.");
     return document;
   }
 }
 
 /** Keeps a transform as the file's content, over the revision it was made from. */
-async function kept(documents: Documents, file: Awaited<ReturnType<typeof opened>>, transform: ImageTransform, base: number | undefined) {
+async function kept(documents: Documents, log: Log, file: Awaited<ReturnType<typeof opened>>, transform: ImageTransform, base: number | undefined) {
   const { caller, entry, document, revision } = file;
-  const next: ImageContent = { ...await onParts(documents, caller, entry.id, document), transform };
+  const next: ImageContent = { ...await onParts(documents, caller, entry.id, document, log), transform };
   try {
     // The small picture a file list shows is drawn by a browser, so it stays as it was until the file is next opened.
     await documents.save(caller, entry.id, { snapshot: next, preview: entry.preview ?? "" }, base ?? revision);
@@ -128,7 +135,7 @@ const shared = { version: 1, module: "media", openWorld: false, channels: ["http
 const idInput = { type: "string", minLength: 1, description: "The image file's id, from drive.file.list or drive.file.search, where its kind is image." } as const;
 const baseInput = { type: "integer", minimum: 0, description: "The revision you read with media.image.get. When the file was saved since, nothing changes and the call fails with conflict. Without it the change is made over the file as it is." } as const;
 
-function capabilities(documents: Documents): Capability<any, State>[] {
+function capabilities(documents: Documents, log: Log): Capability<any, State>[] {
   const get: Capability<{ id: string }, State> = {
     definition: {
       ...shared, id: "media.image.get", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
@@ -173,7 +180,7 @@ function capabilities(documents: Documents): Capability<any, State>[] {
       const frame = input.frame ?? (input.ratio !== undefined ? largest(picture, angle, input.ratio) : shrunk(picture, turnedTo.frame, angle));
       const checked = checkedTransform(source, { turns: turnedTo.turns, angle, frame });
       if ("reason" in checked) throw new WorkspaceError("invalid_input", checked.reason);
-      return kept(documents, file, checked.transform, input.base);
+      return kept(documents, log, file, checked.transform, input.base);
     },
   };
   const reset: Capability<{ id: string; base?: number }, State> = {
@@ -186,7 +193,7 @@ function capabilities(documents: Documents): Capability<any, State>[] {
     },
     run: async ({ id, base }, context) => {
       const file = await opened(documents, context, id, true);
-      return kept(documents, file, identity(file.document.source), base);
+      return kept(documents, log, file, identity(file.document.source), base);
     },
   };
   return [get, transform, reset];
@@ -194,7 +201,7 @@ function capabilities(documents: Documents): Capability<any, State>[] {
 
 export const media: ServerModule = {
   manifest: { id: "media", version: "0.1.0", platform: PLATFORM_API, requires: [DOCUMENTS] },
-  start(_context, services) {
-    return { capabilities: capabilities(services.get(DOCUMENTS)) };
+  start(context, services) {
+    return { capabilities: capabilities(services.get(DOCUMENTS), context.app.log) };
   },
 };

@@ -629,7 +629,7 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
   const [original, setOriginal] = useState(false);
   // A voice message's words are behind "View transcript"; a translation beside words not shown would stand alone.
   const app = message.sender.kind === "app";
-  const pendingTodoReminder = !message.todoReminder && conversation.kind === "space" && app
+  const pendingTodoReminder = !message.todoReminder && conversation.kind === "space" && message.sender.kind === "app"
     && (message.sender.personalAgent || message.sender.organizationAgent) && message.id.startsWith(TODO_REMINDER_MESSAGE_PREFIX);
   const mine = !app && message.sender.id === me;
   const readable = Boolean(message.text && !message.voice && !message.unavailable && !message.removed && !message.notice);

@@ -183,6 +183,12 @@ test("OD2: Drive's refusals reach the editors as the SDK's: too large is 413, no
     (error: FileError) => error.code === "UNAUTHENTICATED");
   assert.equal(fake.parts.size, 0);
   assert.equal(sdk.records.size, 0);
+  // A refused upload is read to its end all the same: whoever still sends it would lose the answer with the connection.
+  let sent = 0;
+  const content = (async function* () { for (; sent < 5; sent += 1) yield randomBytes(100); })();
+  await assert.rejects(files.upload({ name: "p.png", contentType: "image/png", size: 500, source: FileSource.UnitEmbedded, assign: "doc", flate: false, content }, { userID: "ada", customData: { context: context() } }),
+    (error: FileError) => error.code === "PAYLOAD_TOO_LARGE");
+  assert.equal(sent, 5);
   // A full storage is no matter of access: the editors are told 413, with Drive's words.
   const full = await service({ full: true });
   await assert.rejects(upload(full.files, "doc", randomBytes(20)), (error: FileError) => error.code === "PAYLOAD_TOO_LARGE" && /Storage quota exceeded/.test(error.message));

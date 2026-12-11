@@ -76,6 +76,18 @@ export function fileErrorOf(error: unknown): unknown {
 }
 
 /**
+ * Reads what is left of an upload that was refused before its bytes were, and drops it. The SDK's endpoint ends the
+ * connection of a request it did not read whole, which takes the answer away from whoever is still sending: an editor
+ * may see a broken connection instead of the reason. Drive reads a file that is too large to its end likewise (`capped`
+ * in its blobs.ts).
+ */
+async function readRest(content: AsyncIterable<Uint8Array>): Promise<void> {
+  try {
+    for await (const _chunk of content) { /* dropped */ }
+  } catch { /* whoever was sending has gone, or what was read before closed it: there is nothing left to read */ }
+}
+
+/**
  * Where the export's middleware says that this call of the file service reads pictures for an export, and which
  * document it checked the caller may export: the empty string when it named none (exchange.ts).
  */
@@ -183,7 +195,10 @@ export function partsFileStore(options: PartsFileStoreOptions): { database: IFil
           ...(typeof request.size === "number" && Number.isSafeInteger(request.size) && request.size > 0 && !request.flate ? { size: request.size } : {}),
         });
         return { blobKey: partKey(request.assign, part.name), size: part.size };
-      } catch (error) { throw fileErrorOf(error); }
+      } catch (error) {
+        await readRest(input.content);
+        throw fileErrorOf(error);
+      }
     },
     async open(blobKey, context): Promise<FileContent> {
       if (blobKey.startsWith(FREED)) return Readable.from([REMOVED_PICTURE]) as FileContent;

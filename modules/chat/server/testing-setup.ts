@@ -182,6 +182,8 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
   approvalCards?: (context: ExecutionContext, conversationId: string, messages: readonly string[]) => Promise<Map<string, ChatApprovalCard>>;
   /** Optional configuration service for testing chat.policy.update. */
   configuration?: import("@open-workspace/server-core/config/service").ConfigurationService;
+  /** Optional custom cover avatar store for tests. */
+  avatars?: () => import("./avatar.ts").ConversationAvatarStore;
 } = {}) {
   const repository = memoryChat();
   const settingsValues: Record<string, unknown> = { "chat.matrix.url": url, ...values };
@@ -219,6 +221,7 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
     registry, repository, provider, settings, memberships, documents: drive.documents, authorization: drive.authorization, events,
     ...(options.mentionDelaySeconds ? { mentionDelay: async () => options.mentionDelaySeconds! } : {}),
     ...(options.approvalCards ? { approvalCards: options.approvalCards } : {}),
+    ...(options.avatars ? { avatars: options.avatars } : {}),
     onRecallBridged: async (workspace, conversation, message) => await onRecallBridged?.(workspace, conversation, message) ?? [],
     ...(options.models ? { models: options.models } : {}), ...(options.now ? { now: options.now } : {}),
     ...(options.agents ? { spaceAgents: {

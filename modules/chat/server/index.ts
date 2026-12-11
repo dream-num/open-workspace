@@ -109,6 +109,7 @@ import { routingChatProvider } from "./providers/routing.ts";
 import { CHAT_REPOSITORY } from "./repository.ts";
 import { chatResourceLinkResolver, chatResourceLinks } from "./resource-links.ts";
 import { chatSearch } from "./search.ts";
+import { CHAT_AVATARS_AREA, createConversationAvatarStore, registerConversationAvatarRoute } from "./avatar.ts";
 import { createLinkPreviewService, LINK_PREVIEW_FETCHER, registerLinkPreviewRoute, type LinkPreviewService } from "./link-preview.ts";
 import { spacePlaceMemoryPolicy } from "./place-memory.ts";
 import { createChat } from "./service.ts";
@@ -290,6 +291,7 @@ export const chat: ServerModule = {
     let surveyCardReader: ((context: ExecutionContext, messages: readonly string[]) => Promise<Map<string, ChatSurveyView>>) | undefined;
     let onRecallBridged: ((workspace: string, conversation: string, message: string) => Promise<import("@open-workspace/chat-contracts").BridgeRecallWarning[]>) | undefined;
     let linkPreviewService: LinkPreviewService | undefined;
+    const conversationAvatars = createConversationAvatarStore(services.find(BLOB_STORAGE)?.area(CHAT_AVATARS_AREA));
     const service = createChat({
       // The notifications module keeps the delay before a mention is told; without it Chat's mentions alert at once.
       mentionDelay: async (workspace) => await services.find(MENTION_DELAY)?.seconds(workspace) ?? 0,
@@ -331,6 +333,7 @@ export const chat: ServerModule = {
       // Without the models module a voice message is its recording alone.
       models: services.find(MODELS), log: (error) => app.log.error(error),
       linkPreviews: () => linkPreviewService,
+      avatars: () => conversationAvatars,
       configuration,
       publicUrl: config.url,
       inboxForward: () => services.find(INBOX_FORWARD),
@@ -351,6 +354,11 @@ export const chat: ServerModule = {
       checkConversation: (context, conversationId) => service.conversationGuestCheck(context, conversationId),
     });
     registerLinkPreviewRoute({ app, allow }, linkPreviewService);
+    registerConversationAvatarRoute(
+      { app, allow },
+      (workspace, userId, conversationId, avatarKey) => service.canReadAvatar(workspace, userId, conversationId, avatarKey),
+      conversationAvatars,
+    );
     // App posts and queued mentions enter through ports, outside the capability pipeline's module check.
     async function admit(input: ChatPostTarget) {
       if (await isOn(input.workspace)) return service.admitApp(input);

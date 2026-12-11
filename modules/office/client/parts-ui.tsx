@@ -55,8 +55,8 @@ const reaches = ["owner", "members", "all"] as const;
 
 /** The permission dialog of Docs, Slides, Bases and Boards. The SDK opens it and closes it (`openObjectPermissionDialog`). */
 function permissionDialog(injector: Injector) {
-  const permissions = injector.get(ObjectPermissionService);
   return function PartDialog({ target, name, commandId, exists, onClose }: IObjectPermissionButtonProps & { onClose: () => void }) {
+    const permissions = injector.get(ObjectPermissionService);
     const t = useT();
     const among = useAmong(injector, target.unitId);
     const [policy, setPolicy] = useState<IObjectPermissionPolicy>();
@@ -128,34 +128,33 @@ const PAGE = 50;
 
 /** The permission panel: the objects that can be protected, each opening the dialog above. */
 function permissionPanel(injector: Injector) {
-  const permissions = injector.get(ObjectPermissionService);
-  const texts = injector.get(LocaleService);
-  return function PartPanel({ getTargets, expandable }: { unitId: string; getTargets: () => Iterable<IObjectPermissionButtonProps>; expandable?: UnitObject }) {
+  return function PartPanel({ unitId, getTargets }: { unitId: string; getTargets: () => Iterable<IObjectPermissionButtonProps> }) {
+    const permissions = injector.get(ObjectPermissionService);
+    const texts = injector.get(LocaleService);
     const t = useT();
     const [query, setQuery] = useState("");
-    const [open, setOpen] = useState(!expandable);
     const [limit, setLimit] = useState(PAGE);
     const [, drawAgain] = useState(0);
     useEffect(() => {
       const subscription = permissions.changed$.subscribe(() => drawAgain((count) => count + 1));
       return () => subscription.unsubscribe();
-    }, []);
+    }, [permissions]);
     const called = (type: number) => texts.t(`ui.objectPermission.${objectTexts[type] ?? "entity"}`);
     const shown: IObjectPermissionButtonProps[] = [];
     let more = false;
     let at = 0;
     for (const item of getTargets()) {
+      // Who may edit the file as a whole is Share's.
+      if (item.target.objectId === unitId) continue;
       at += 1;
-      if (!open && at > 1) break;
       const name = texts.t("ui.objectPermission.objectName", called(item.target.objectType), item.name || String(at));
-      if (!permissions.supports(item.target) || (open && !name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))) continue;
+      if (!permissions.supports(item.target) || !name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())) continue;
       if (shown.length === limit) { more = true; break; }
       shown.push({ ...item, name });
     }
     return <div className="part-panel">
-      {expandable !== undefined && <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>{called(expandable)}</button>}
-      {open && <input type="search" value={query} placeholder={texts.t("ui.objectPermission.search")} aria-label={texts.t("ui.objectPermission.search")}
-        onChange={(event) => { setQuery(event.target.value); setLimit(PAGE); }}/>}
+      <input type="search" value={query} placeholder={texts.t("ui.objectPermission.search")} aria-label={texts.t("ui.objectPermission.search")}
+        onChange={(event) => { setQuery(event.target.value); setLimit(PAGE); }}/>
       <ul className="parts-list">{shown.map((item) => <li key={`${item.target.objectType}/${item.target.objectId}`}>
         <span className="parts-name">{item.name}</span>
         {permissions.hasPolicy(item.target) && <span className="part-mark">{t("office.parts.protected")}</span>}
@@ -170,16 +169,17 @@ function permissionPanel(injector: Injector) {
 /** The part of Sheets' protection panel that says who may edit. */
 async function sheetPeople(injector: Injector, unitId: string) {
   const { SheetPermissionUserManagerService } = await import("@univerjs/sheets-ui");
-  const chosen = injector.get(SheetPermissionUserManagerService);
-  const authz = injector.get(IAuthzIoService);
   return function SheetPartPeople({ editState, onEditStateChange, permissionId }: { editState?: string; onEditStateChange: (next: never) => void; permissionId?: string }) {
+    // Asked for as the panel is drawn: the editor's own services are not there yet when this is registered.
+    const chosen = injector.get(SheetPermissionUserManagerService);
+    const authz = injector.get(IAuthzIoService);
     const t = useT();
     const among = useAmong(injector, unitId);
     const [people, setPeople] = useState<ICollaborator[]>([]);
     useEffect(() => {
       const subscription = chosen.selectUserList$.subscribe(setPeople);
       return () => subscription.unsubscribe();
-    }, []);
+    }, [chosen]);
     useEffect(() => {
       let live = true;
       const show = (editors: ICollaborator[]) => { chosen.setSelectUserList(editors); chosen.setOldCollaboratorList(editors); };

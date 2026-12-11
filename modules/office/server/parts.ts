@@ -363,8 +363,9 @@ export function officeParts(options: OfficePartsOptions) {
         { unitID?: string; name?: string; collaborators?: { id: string; role?: UnitRole }[]; strategies?: { role: UnitRole; action: UnitAction }[]; scope?: { edit?: ObjectScope } } | undefined;
       if (!payload?.unitID) throw new WorkspaceError("invalid_input", "A protection is made in a document.");
       const type = Number(body.objectType ?? objectType);
+      // Only Sheets' panel asks for a name; the other editors send the id of the object for one.
       const part = await supported().createPart(context, {
-        type: PART_TYPE, parent: payload.unitID, kind: kindOf(type), name: payload.name ?? "", line: lineOf(payload.scope, payload.strategies),
+        type: PART_TYPE, parent: payload.unitID, kind: kindOf(type), name: kindOf(type).startsWith("sheet") ? payload.name ?? "" : "", line: lineOf(payload.scope, payload.strategies),
         detail: { objectType: type, ...(payload.strategies?.length ? { strategies: payload.strategies } : {}) },
         // Whom it names is said as it is made: an editor who protects a part does not manage it afterwards.
         named: payload.scope?.edit === ObjectScope.SomeCollaborator || !payload.scope ? namedBy(payload.collaborators) : [],
@@ -376,8 +377,8 @@ export function officeParts(options: OfficePartsOptions) {
       const part = await partIn(context, unitID, objectID);
       const strategies = body.strategies as { role: UnitRole; action: UnitAction }[] | undefined;
       const scope = body.scope as { edit?: ObjectScope } | undefined;
-      // The SDK's panels send an empty name with every change; it is no new name.
-      const renamed = typeof body.name === "string" && body.name ? body.name : undefined;
+      // Sheets' panel sends an empty name with every change, and the other editors the id of the object: no new name.
+      const renamed = part.kind.startsWith("sheet") && typeof body.name === "string" && body.name ? body.name : undefined;
       if (scope || strategies?.length || renamed) {
         await supported().changePart(context, ref(context, part.id), {
           ...(renamed ? { name: renamed } : {}),

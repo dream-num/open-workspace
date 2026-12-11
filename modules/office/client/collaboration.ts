@@ -178,8 +178,10 @@ export async function collaborationPlugins(
         ? `${base()}/authz/view`
         : `${base()}/authz`,
       // Protected parts beyond a workbook's ranges and sheets (PP1, decision 0095), which every editor of the SDK but
-      // the PDF's offers. The workspace answers each as a part under the file and checks every change against it.
+      // the PDF's offers. The workspace answers each as a part under the file and checks every change against it. The
+      // document itself is among them: an editor asks about the parts of a document only once it asked about that.
       objectPermissionTypes: [
+        UnitObject.Document, UnitObject.Slide, UnitObject.Base, UnitObject.Board,
         UnitObject.DocumentSection, UnitObject.DocumentParagraph, UnitObject.DocumentEntity, UnitObject.SlidePage, UnitObject.SlideMaster, UnitObject.SlideElement,
         UnitObject.BaseTable, UnitObject.BaseField, UnitObject.BaseRecord, UnitObject.BaseView, UnitObject.BaseDashboard, UnitObject.BoardElement,
       ],

@@ -249,8 +249,19 @@ export const VOICE_MESSAGE_SECONDS = 600;
  */
 export const SCREEN_RECORDING_SECONDS = 180;
 export const SCREEN_RECORDING_SECONDS_LIMIT = 1800;
-/** What a conversation's composer may capture (CHAT-169). */
-export interface ConversationCapture { screenshots: boolean; screenRecording: boolean; screenRecordingSeconds: number }
+/** Google Chat's longest video message, three minutes: the default and the most `chat.videoMessage.maxSeconds` allows (CHAT-166). */
+export const VIDEO_MESSAGE_SECONDS = 180;
+/** What a conversation's composer may capture (CHAT-169), and whether it records video messages (CHAT-166). */
+export interface ConversationCapture {
+  screenshots: boolean; screenRecording: boolean; screenRecordingSeconds: number;
+  /** Video messages are offered here, up to `videoMessageSeconds`. Absent from a server older than VM1. */
+  videoMessage?: boolean; videoMessageSeconds?: number;
+}
+/**
+ * A video message (CHAT-166): a message whose one file is a recording of the sender's camera, shown as a video message
+ * and played inline. The file is an ordinary Drive file; `clip` says what it is.
+ */
+export interface MessageClip { kind: "video"; seconds: number; width: number; height: number }
 /** The most bytes a second of a recording may take: what 16 kHz 16-bit mono PCM takes, above any speech codec. */
 export const VOICE_BYTES_PER_SECOND = 32_000;
 
@@ -438,6 +449,8 @@ export interface ChatMessage {
   reactions: Reaction[];
   /** A voice message: its recording. Its `text` is the transcript once that is ready, and empty until then. */
   voice?: VoiceClip;
+  /** A video message: its one file is the sender's recording (CHAT-166). */
+  clip?: MessageClip;
   /** For a message of the main timeline: its thread. */
   replies?: ThreadState;
   notice?: Notice;

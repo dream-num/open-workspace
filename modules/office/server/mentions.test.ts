@@ -10,7 +10,7 @@ function mentioning(before: string, person: string, name: string, rangeId: strin
   const dataStream = `${before}${field}${after}\r\n`;
   return {
     dataStream,
-    paragraphs: [{ startIndex: dataStream.length - 2 }],
+    paragraphs: [{ startIndex: dataStream.length - 2, paragraphId: "p1" }],
     customRanges: [{
       rangeType: 1, rangeId, startIndex: before.length, endIndex: before.length + field.length - 1, wholeEntity: false,
       properties: { fieldType: "APP_MENTION", instruction: officeMentionInstruction(person), sourceKind: "complex" },

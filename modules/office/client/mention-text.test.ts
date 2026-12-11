@@ -16,10 +16,10 @@ test("an @ that begins a word asks for a person, in a document and in a cell tha
 });
 
 test("a picked person is a field with their id, styled, with a space after it; the field is found again and taken out", () => {
-  const body = mentionBody({ id: "u1", name: "Lina" }, { unit: "doc-1", mentionId: "r1", revision: 4 });
+  const body = mentionBody({ id: "u1", name: "Lina" }, { unit: "doc-1", mentionId: "r1" });
   assert.equal(body.dataStream, "\u001f@Lina\u001e ");
   assert.deepEqual(body.customRanges?.[0], { rangeType: 1, rangeId: "r1", startIndex: 0, endIndex: 6, wholeEntity: false,
-    properties: { fieldType: "APP_MENTION", instruction: "APP_MENTION \"u1\"", sourceKind: "complex", pickedIn: "doc-1", mentionId: "r1", pickedAt: 4 } });
+    properties: { fieldType: "APP_MENTION", instruction: "APP_MENTION \"u1\"", sourceKind: "complex", pickedIn: "doc-1", mentionId: "r1" } });
   assert.deepEqual([body.textRuns?.[0].st, body.textRuns?.[0].ed], [0, 7]);
 
   // "Ask " + the field + " " + "now", as the cell holds it.

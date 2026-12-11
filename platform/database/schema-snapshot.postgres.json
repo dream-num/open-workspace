@@ -1,7 +1,7 @@
 {
   "engine": "postgres",
-  "lastMigrationId": 834,
-  "migrationCount": 334,
+  "lastMigrationId": 835,
+  "migrationCount": 335,
   "migrations": {
     "1": {
       "name": "files",
@@ -1338,9 +1338,13 @@
     "834": {
       "name": "chat: a video message's description with its message (VM1)",
       "sha256": "e575ee436943bdd0fd61828c22115f1514b30ccbfa637f0a973407a444fd0f6d"
+    },
+    "835": {
+      "name": "recoverable personal contacts and dismissed duplicate suggestions",
+      "sha256": "df55e14ef6a73e03ce8d9f36040d8e1f27ed998b7e40f1183406b84866188c57"
     }
   },
-  "migrationsHash": "7037bbaf61e659a9597d78405bdb27a75596cd4c1282690333d2e30753aeef9c",
+  "migrationsHash": "c20815c8a0e54a312c5c6107a798aef10a4964279434627920c7e651c9ac3db7",
   "schemaVersion": 1,
   "tables": {
     "account_links": {
@@ -15828,6 +15832,70 @@
       ],
       "uniqueConstraints": []
     },
+    "contact_trash": {
+      "columns": {
+        "deleted_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "entry": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 3,
+          "type": "text"
+        },
+        "owner_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 2,
+          "type": "text"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 1,
+          "type": "text"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "contact_trash_age": {
+          "definition": "CREATE INDEX contact_trash_age ON public.contact_trash USING btree (deleted_at)",
+          "unique": false
+        }
+      },
+      "primaryKey": [
+        "workspace_id",
+        "owner_id",
+        "id"
+      ],
+      "uniqueConstraints": []
+    },
     "copilot_activity": {
       "columns": {
         "at": {
@@ -21080,6 +21148,51 @@
           "target_id"
         ]
       ]
+    },
+    "dismissed_contact_pairs": {
+      "columns": {
+        "owner_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 2,
+          "type": "text"
+        },
+        "pair": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 3,
+          "type": "text"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 1,
+          "type": "text"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {},
+      "primaryKey": [
+        "workspace_id",
+        "owner_id",
+        "pair"
+      ],
+      "uniqueConstraints": []
     },
     "drive_ai_organize_plans": {
       "columns": {
@@ -39792,6 +39905,13 @@
           "notNull": true,
           "primaryKey": 3,
           "type": "text"
+        },
+        "interactions": {
+          "default": "0",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "integer"
         },
         "modified_at": {
           "default": null,

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { documentRoute } from "@open-workspace/core/navigation";
 import { Agent, type AgentMessage, type AgentTool as PiTool, type StreamFn } from "@earendil-works/pi-agent-core";
 import {
   createAssistantMessageEventStream, getCurrentSystemPrompt, getCurrentTools,
@@ -41,6 +42,43 @@ const descriptor = (use: string) => ({
 
 const textOf = (content: readonly { type: string; text?: string }[]) => content.filter((part) => part.type === "text").map((part) => part.text ?? "").join("");
 
+const driveLink = /#\/file\/[^\s)<>?#]+/gu;
+
+/** Keep earlier references and authorized reads, but add links only for the files just saved. */
+function officeLinks(files: ReadonlyMap<string, string | null>, messages: Message[]) {
+  const known = new Set<string>();
+  const saved = new Map<string, string>();
+  for (const [id, name] of files) {
+    const link = "#" + documentRoute(id);
+    known.add(link);
+    if (name !== null) saved.set(link, name);
+  }
+  for (const message of messages) {
+    if (message.role !== "user" && message.role !== "assistant") continue;
+    const content = typeof message.content === "string" ? message.content : textOf(message.content);
+    for (const link of content.match(driveLink) ?? []) known.add(link);
+  }
+  return { known, saved };
+}
+
+/** Never stream a guessed Drive ID, even after a failed or pending export. */
+function withOfficeLinks(text: string, { known, saved }: ReturnType<typeof officeLinks>): string {
+  const missing = new Map(saved);
+  const answer = text.replace(/\[([^\]]+)\]\((#\/file\/[^)]+)\)/gu, (link, label: string, target: string) => {
+    if (known.has(target)) return link;
+    const match = [...saved].find(([, name]) => name === label);
+    return match ? "[" + label + "](" + match[0] + ")" : label;
+  }).replace(driveLink, target => {
+    missing.delete(target);
+    return known.has(target) ? target : "";
+  });
+  const links = [...missing].map(([target, name]) => {
+    const label = name.replace(/\s+/gu, " ").replace(/[\\\[\]*_<>]/gu, "\\$&");
+    return "[" + label + "](" + target + ")";
+  });
+  return [answer, ...links].filter(Boolean).join("\n\n");
+}
+
 /** pi's transcript in the models module's terms: the system prompt pi replays, then the conversation. */
 export function modelMessages(transcript: PiMessage[]): Message[] {
   const messages: Message[] = [];
@@ -68,7 +106,7 @@ export function modelMessages(transcript: PiMessage[]): Message[] {
  * The stream function pi calls for every model request: one `ModelService.generate` with the run's use, its text
  * streamed to pi as it arrives and its tool calls handed over at the end. A failure is told in the stream, as pi asks.
  */
-export function streamOver(models: Pick<ModelService, "generate">, task: Pick<AgentTask, "use" | "context" | "sourceRead" | "authorizeSources" | "maxTurns" | "onModelSource">): StreamFn {
+export function streamOver(models: Pick<ModelService, "generate">, task: Pick<AgentTask, "use" | "context" | "sourceRead" | "authorizeSources" | "maxTurns" | "onModelSource" | "officeFiles">): StreamFn {
   let requestedSource = false;
   let requestedAttachments = false;
   let requestedDraft = false;
@@ -173,13 +211,27 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
           const toolCalls = selected.map(input => ({ id: randomUUID(), name, input }));
           answer = { text: "", toolCalls, finish: "tool-calls", usage: {} };
         } else {
+          const office = task.officeFiles && officeLinks(task.officeFiles, messages);
+          const checkFirstReply = office && !modelCalls;
           modelCalls += material && material.parts.length > 1 ? material.parts.length + 1 : 1;
           answer = material ? await writeConversationSummary(models, { ...request, output: replyBody }, task.context, material, source?.conversationSource) : await models.generate({
             ...request,
             ...(offered.length && !proposal && !conversationSummary && { tools: offered }),
             ...(proposal && { output: proposal === "slideTitle" ? slideTitle : proposal === "slideText" ? slideText : replyBody }),
-            ...(!needsSource && !compose && !proposal && !conversationSummary && !documents && { onText: add }),
+            ...(!office && !needsSource && !compose && !proposal && !conversationSummary && !documents && { onText: add }),
           }, task.context);
+          // No action has run yet. A made-up Drive link must never reach the conversation or its next turn.
+          if (checkFirstReply && !answer.toolCalls.length) {
+            const unverified = (text: string) => !text.trim() || text.match(driveLink)?.some(link => !office.known.has(link));
+            if (unverified(answer.text) && modelCalls < task.maxTurns) {
+              modelCalls++;
+              answer = await models.generate({ ...request, tools: offered,
+                messages: [...messages, { role: "user", content: "No tool has run yet. Use the appropriate Drive or Office tool for the requested file, or ask for missing information. Only link a file ID returned by a tool." }],
+              }, task.context);
+            }
+            if (!answer.toolCalls.length && unverified(answer.text)) throw new Error("No saved Drive file could be verified.");
+          }
+          if (office) answer.text = answer.toolCalls.length ? "" : withOfficeLinks(answer.text, office);
           if (answer.source) task.onModelSource?.(answer.source);
         }
         if (proposal && answer.finish !== "stop") throw new Error("The model did not complete the proposed wording.");

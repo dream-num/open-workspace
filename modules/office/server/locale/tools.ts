@@ -116,8 +116,7 @@ const givenChoices = (input: Partial<CsvChoices>): Partial<CsvChoices> => Object
 /** The Univer name of a region the workbook keeps, the nearest it has. */
 function univerLocale(region: string): LocaleType {
   const values = Object.values(LocaleType) as string[];
-  const exact = region.replace("-", "");
-  if (values.includes(exact)) return exact as LocaleType;
+  if (values.includes(region)) return region as LocaleType;
   const language = region.split("-")[0];
   return (values.find((value) => value.startsWith(language)) ?? LocaleType.EN_US) as LocaleType;
 }

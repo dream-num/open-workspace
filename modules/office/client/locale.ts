@@ -20,12 +20,11 @@ const univerTypes = Object.values(LocaleType) as string[];
  * region preferred, else nothing, and Univer's region then follows its locale.
  */
 export function univerRegion(tag: string): LocaleType | undefined {
-  const exact = tag.replace("-", "");
-  if (univerTypes.includes(exact)) return exact as LocaleType;
+  if (univerTypes.includes(tag)) return tag as LocaleType;
   let wanted: Intl.Locale;
   try { wanted = new Intl.Locale(tag).maximize(); } catch { return undefined; }
   const candidates = univerTypes.map((type) => {
-    const locale = new Intl.Locale(`${type.slice(0, 2)}-${type.slice(2)}`).maximize();
+    const locale = new Intl.Locale(type).maximize();
     return { type, locale };
   }).filter(({ locale }) => locale.language === wanted.language && locale.script === wanted.script);
   return (candidates.find(({ locale }) => locale.region === wanted.region) ?? candidates[0])?.type as LocaleType | undefined;

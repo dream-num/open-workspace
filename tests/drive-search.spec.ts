@@ -6,12 +6,12 @@ import { cell, row, SERVER, startEmpty } from "./support/workspace";
  * Drive search (DS1), as the reference product's works: the box opens into a card with the Type, People and Modified
  * chips, recent searches and up to five suggested files; Enter opens the results page, whose address holds the query;
  * the chips there and Advanced search write the same query drive.file.search reads for programs; results say where
- * each file is; an Office original without a picture is named on its card.
+ * each file is. An Office original without a picture still shows its file mark.
  */
 test.beforeEach(startEmpty);
 
-async function make(page: Page, kind: string, name: string) {
-  const made = await page.request.post(`${SERVER}/workspace-api/files`, { data: { kind, name, parentId: null } });
+async function make(page: Page, kind: string, name: string, mediaType?: string) {
+  const made = await page.request.post(`${SERVER}/workspace-api/files`, { data: { kind, name, mediaType, parentId: null } });
   expect(made.status(), name).toBe(201);
   return (await made.json()).id as string;
 }
@@ -59,6 +59,9 @@ test("DS1: the search box suggests files, Enter opens results whose chips and ad
   await expect(suggested).toHaveCount(4);
   await expect(suggested.filter({ hasText: "Quarterly deck" })).toHaveCount(0);
   await expect(suggested.first().locator("b")).toHaveText("Quart");
+  const priceSuggestion = card.getByRole("option", { name: "Quarterly prices.xlsx", exact: true });
+  await expect(priceSuggestion.locator("strong")).toHaveText("Quarterly prices");
+  await expect(priceSuggestion.getByTestId("drive-format-badge")).toHaveText("XLSX");
   await expect(page.getByRole("heading", { name: "My files" })).toBeVisible();
   // A year typed is offered as that year's days.
   await box(page).fill(`quart ${new Date().getFullYear()}`);
@@ -70,7 +73,7 @@ test("DS1: the search box suggests files, Enter opens results whose chips and ad
   await expect(page).toHaveURL(/#\/search\?q=quart$/);
   await expect(page.getByRole("heading", { name: "Search results" })).toBeVisible();
   await expect(page.getByRole("columnheader", { name: "Location" })).toBeVisible();
-  await expect.poll(async () => (await names(page)).sort()).toEqual(["Quarterly folder", "Quarterly numbers", "Quarterly plan", "Quarterly prices.xlsx"]);
+  await expect.poll(async () => (await names(page)).sort()).toEqual(["Quarterly folder", "Quarterly numbers", "Quarterly plan", "Quarterly prices"]);
   // Folders come first, as on every page of Drive.
   await expect.poll(async () => (await names(page))[0]).toBe("Quarterly folder");
   await expect(row(page, "Quarterly plan").getByText("My files")).toBeVisible();
@@ -80,7 +83,7 @@ test("DS1: the search box suggests files, Enter opens results whose chips and ad
   await chips.getByRole("button", { name: "Type", exact: true }).click();
   await page.getByRole("menuitemradio", { name: "Spreadsheets" }).click();
   await expect(page).toHaveURL(/type%3Aspreadsheet/);
-  await expect.poll(async () => (await names(page)).sort()).toEqual(["Quarterly numbers", "Quarterly prices.xlsx"]);
+  await expect.poll(async () => (await names(page)).sort()).toEqual(["Quarterly numbers", "Quarterly prices"]);
   // The filter survives a reload, being in the address.
   await page.reload();
   await expect(chips.getByRole("button", { name: "Spreadsheets" })).toBeVisible();
@@ -124,32 +127,98 @@ test("DS1: the search box suggests files, Enter opens results whose chips and ad
   await expect.poll(() => names(page)).toEqual(["Quarterly deck"]);
 });
 
-test("DS1: an Office original without a picture is named on its card, apart from a file of an editor", async ({ page }) => {
+test("DS1: Drive hides suffixes identified by a mark or badge and searches the full filename", async ({ page }) => {
   await make(page, "sheet", "Native budget");
   await make(page, "base", "Customer records");
+  const originals = [
+    ["Legacy.XLS", "Legacy", "XLS", "legacy"], ["Letter.doc", "Letter", "DOC", "legacy"], ["Slides.ppt", "Slides", "PPT", "legacy"],
+    ["Letter.docx", "Letter", "DOCX", "modern"], ["Slides.pptx", "Slides", "PPTX", "modern"],
+    ["Budget.Q4.CsV", "Budget.Q4", "CSV", "delimited"], ["Rows.tsv", "Rows", "TSV", "delimited"],
+  ];
+  for (const [name] of originals) await make(page, "upload", name);
+  const attachments = [
+    ["Appendix.pdf", "Appendix"], ["Q4.photos.TAR.GZ", "Q4.photos"], ["Raw.bin", "Raw.bin"],
+    ["Quarterly.v2", "Quarterly.v2", "image/tiff"],
+  ];
+  for (const [name, , mediaType] of attachments) await make(page, "upload", name, mediaType);
+  await page.route("**/workspace-api/server", async route => {
+    const response = await route.fetch();
+    const status = await response.json();
+    status.modules.covers = { ready: false, reason: "unconfigured" };
+    await route.fulfill({ response, json: status });
+  });
   await page.goto("/#/files");
   await page.getByLabel("File upload").setInputFiles({ name: "Quarterly prices.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer: await readFile("tests/fixtures/prices.xlsx") });
   await page.getByRole("radio", { name: "Grid layout" }).click();
   const original = cell(page, "Quarterly prices.xlsx");
   await expect(original).toBeVisible();
-  await expect(original.getByTestId("drive-format-badge")).toHaveText("XLSX");
-  await expect(original.locator(".dr-card-glyph-label")).toHaveText("XLSX file");
+  await expect(original.locator(".dr-card-head use")).toHaveAttribute("href", /#file-sheet$/);
+  await expect(original.locator(".dr-card-glyph")).toHaveAttribute("title", "XLSX file");
   const native = cell(page, "Native budget");
-  await expect(native.locator(".dr-card-head")).toContainText("Sheets");
+  await expect(native.locator(".dr-card-head")).toHaveText("Native budget");
   await expect(native.locator(".dr-card-head use")).toHaveAttribute("href", /#app-sheets$/);
   await expect(original.locator(".dr-card-glyph use")).toHaveAttribute("href", /#file-sheet$/);
   await page.getByLabel("File upload").setInputFiles({ name: "Budget export", mimeType: "text/csv", buffer: Buffer.from("name,total\nBudget,125") });
-  const renamed = cell(page, "Budget export");
-  await expect(renamed.getByTestId("drive-format-badge")).toHaveText("CSV");
-  await expect(renamed.locator(".dr-card-glyph use")).toHaveAttribute("href", /#file-sheet$/);
+  await expect(cell(page, "Budget export").locator(".dr-card-head use")).toHaveAttribute("href", /#file-sheet$/);
+  originals.push(["Quarterly prices.xlsx", "Quarterly prices", "XLSX", "modern"], ["Budget export", "Budget export", "CSV", "delimited"]);
+  const checkNames = async (item: typeof cell) => {
+    for (const [name, title, format, style] of originals) {
+      const entry = item(page, name);
+      await expect(entry.locator("strong")).toHaveText(title);
+      await expect(entry.locator("strong")).toHaveAttribute("title", name);
+      await expect(entry.locator(`strong + .dr-format-badge.${style}`)).toHaveText(format);
+    }
+    for (const [name, title] of attachments) {
+      await expect(item(page, name).locator("strong")).toHaveText(title);
+      await expect(item(page, name).getByTestId("drive-format-badge")).toHaveCount(0);
+    }
+  };
+  await checkNames(cell);
+  await page.getByRole("radio", { name: "List layout" }).click();
+  await checkNames(row);
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.locator("html")).toHaveAttribute("data-form-factor", "mobile");
   await page.getByRole("radio", { name: "Grid layout" }).click();
   const compact = cell(page, "Customer records");
-  await expect(compact.locator(".dr-card-type")).toHaveText("Smart Tables");
+  await expect(compact.locator(".dr-card-head")).toHaveText("Customer records");
   const bounds = await compact.boundingBox();
   const title = await compact.getByText("Customer records", { exact: true }).boundingBox();
   const more = await compact.getByRole("button", { name: "Actions for Customer records" }).boundingBox();
   expect(title!.width).toBeGreaterThan(55);
   expect(more!.x + more!.width).toBeLessThanOrEqual(bounds!.x + bounds!.width);
+  const badge = await original.getByTestId("drive-format-badge").boundingBox();
+  const actions = await original.getByRole("button", { name: "Actions for Quarterly prices.xlsx" }).boundingBox();
+  expect(badge!.x + badge!.width).toBeLessThanOrEqual(actions!.x);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await box(page).fill(".pdf");
+  await expect(page.getByTestId("drive-search-suggestions").locator(".dr-suggest-name strong")).toHaveText("Appendix");
+  await page.getByRole("button", { name: "All results" }).click();
+  await page.getByRole("radio", { name: "List layout" }).click();
+  await expect(page.locator(".dr-row")).toHaveCount(1);
+  await expect(row(page, "Appendix.pdf").locator("strong")).toHaveText("Appendix");
+  await page.getByRole("radio", { name: "Grid layout" }).click();
+  await expect(page.locator(".dr-card")).toHaveCount(1);
+  await expect(cell(page, "Appendix.pdf").locator(".dr-card-head strong")).toHaveText("Appendix");
+});
+
+test("Home fits two full rows of suggestions and keeps the icon beside the title at desktop widths", async ({ page }) => {
+  for (let i = 0; i < 13; i++) await make(page, "sheet", `Budget ${i}`);
+  await page.setViewportSize({ width: 1911, height: 834 });
+  await page.goto("/");
+  const cards = page.locator(".dr-card");
+  await expect(cards).toHaveCount(12);
+  const first = cards.first();
+  const bounds = await first.boundingBox();
+  const icon = await first.locator(".dr-card-head .product-icon").boundingBox();
+  const title = await first.locator(".dr-card-head strong").boundingBox();
+  expect(icon!.x - bounds!.x).toBeCloseTo(16);
+  expect(title!.x - bounds!.x).toBeCloseTo(48);
+  expect(title!.y + title!.height / 2).toBeCloseTo(icon!.y + icon!.height / 2);
+  await expect(first.locator(".dr-card-foot .avatar")).toHaveCSS("width", "24px");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(cards).toHaveCount(8);
+  await page.getByRole("radio", { name: "List layout" }).click();
+  await expect(page.locator(".dr-row")).toHaveCount(10);
+  await page.getByRole("button", { name: "View more" }).click();
+  await expect(page.locator(".dr-row")).toHaveCount(13);
 });

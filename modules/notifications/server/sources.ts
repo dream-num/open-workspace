@@ -1,6 +1,7 @@
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { EventDefinition, EventEnvelope } from "@open-workspace/core/event";
 import type { NotificationRequest } from "@open-workspace/core/notification";
+import { mentionKeyKind } from "@open-workspace/core/office-mention";
 import type { MentionHolds, MentionToHold } from "./mentions.ts";
 import type { NotificationsService } from "./service.ts";
 
@@ -37,7 +38,7 @@ const MENTION_REMOVED = /^[a-z][a-z0-9]*\.mention\.removed$/;
 const APPS: Record<string, string> = { exchange: "office", rtc: "meet" };
 export const appOf = (module: string) => APPS[module] ?? module;
 
-const placeKey = (type: string, id: string, anchor?: { kind: string; id: string }) => `place:${type}:${id}${anchor ? `:${anchor.kind}:${anchor.id}` : ""}`;
+const placeKey = (type: string, id: string, anchor?: { kind: string; id: string }) => `place:${type}:${id}${anchor ? `:${mentionKeyKind(anchor.kind)}:${anchor.id}` : ""}`;
 /** Where a resource opens in the page, for the types whose address is known; else its app. */
 function linkOf(module: string, resource: { type: string; id: string }, anchor?: { kind: string; id: string }): string {
   if (resource.type === "drive.file") return `/d/${encodeURIComponent(resource.id)}`;

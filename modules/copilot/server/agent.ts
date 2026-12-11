@@ -55,6 +55,8 @@ export interface AgentTask {
   /** The conversation so far, as text. */
   history: { prompt: string; answer: string }[];
   prompt: string;
+  /** Saved Drive files by ID. A null name marks an existing reference, never a new deliverable. */
+  officeFiles?: ReadonlyMap<string, string | null>;
   /** Optional inline raster images attached to this turn for vision-capable chat models. */
   images?: { type: "image"; data: string; mimeType: string }[];
   /** The use of a model the run asks for. */

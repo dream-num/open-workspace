@@ -354,9 +354,10 @@ export function createMentionHolds(options: MentionHoldOptions): MentionHolds {
           return "kept" as const;
         }
         // Back in its place: held again only where it was taken out before anyone was told. Told, or refused when its
-        // delay ended, it has had its telling. A delivery can be behind the place itself, so the delay it was held for
-        // here counts too: its person was not told before that ended.
-        if (putBack) return kept.state === "told" || kept.reason === "access" || (late && at >= kept.dueAt) ? "kept" as const : undefined;
+        // delay ended, it has had its telling; and one its author undid stays undone, wherever its text goes. A delivery
+        // can be behind the place itself, so the delay it was held for here counts too: its person was not told before
+        // that ended.
+        if (putBack) return kept.state === "told" || kept.reason === "access" || kept.reason === "undone" || kept.origin.undone || (late && at >= kept.dueAt) ? "kept" as const : undefined;
         // Another event of the mention the row was made from: one request names a person at a place once, though a
         // module may say so in two events (Chat asks for the alert and publishes the mention). A telling, an Undo, or a
         // drop when the delay ended has no order of its own among the events, so a later one of them is no newer mention.
@@ -398,8 +399,9 @@ export function createMentionHolds(options: MentionHoldOptions): MentionHolds {
             await tell(context, mentionHoldEventTypes.dropped, row.author, { mention: row.id, person: row.user, reason, ...placeOf(row) });
             dropped.push(row.id);
           } else if (row.state === "dropped") {
-            // The newest event applied to the row says why it ended now: a mention made after it is a newer one.
-            await store.putMention({ ...row, order, reason });
+            // The newest event applied to the row says why it ended now: a mention made after it is a newer one. That
+            // its author took it back is kept beside it, for the same mention put back in its place.
+            await store.putMention({ ...row, ...(row.reason === "undone" ? { origin: { ...row.origin, undone: true } } : {}), order, reason });
           }
         }
         // Remembered also where nothing is held yet: the mention's own event may be handled after this one.

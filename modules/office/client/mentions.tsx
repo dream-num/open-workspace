@@ -16,8 +16,6 @@ import { rememberPick } from "@open-workspace/client-core/people/directory";
 import { FILE_RESOURCE_TYPE } from "@open-workspace/core/files";
 import { mentionHoldCapabilities, type PendingMention, type PendingMentions } from "@open-workspace/core/mention";
 import { officeMentionAnchorOf } from "@open-workspace/core/office-mention";
-import { onAgentPage } from "./agent-page";
-import { worktreeIn } from "./collaboration";
 import { commentMentionBody, settlingMentions, withoutCommentMention } from "./comment-mentions";
 import { isShapeEditor, type ShapeText } from "./mention-shapes";
 import { mentionBody, mentionQuery, mentionSpans, withoutSpan, writableName, type MentionQuery } from "./mention-text";
@@ -119,16 +117,6 @@ export function watchMentions(container: HTMLElement, host: MentionHost, file: {
       { componentKey: PANEL, direction: "vertical", onClickOutside: () => close() }, asking.editorId);
   }
 
-  /**
-   * The document's revision here, which holds nothing of a mention about to be written: the server reads the history
-   * from it on to tell a mention put back from one newly picked. Nothing where the page edits a worktree, whose revisions are its own.
-   */
-  function knownRevision() {
-    if (worktreeIn(file.id) || onAgentPage(file.id, window.location.hash)) return {};
-    const revision = instances.getUnit(file.id)?.getRev();
-    return revision === undefined ? {} : { revision };
-  }
-
   /** Writes the picked person in place of the question, if the question is still the one the list was for. */
   async function pick(entry: PickerEntry) {
     const asked = state.asking;
@@ -145,7 +133,7 @@ export function watchMentions(container: HTMLElement, host: MentionHost, file: {
         unitId: now.editorId, segmentId: now.segmentId,
         selection: { startOffset: now.query.start, endOffset: now.query.caret, collapsed: false },
         body: inComment ? commentMentionBody({ id: entry.id, name: entry.name }, { unit: file.id, mentionId })
-          : mentionBody({ id: entry.id, name: entry.name }, { unit: file.id, mentionId, ...knownRevision() }),
+          : mentionBody({ id: entry.id, name: entry.name }, { unit: file.id, mentionId }),
       });
       // A draft mentions nobody: the notice waits until the comment is sent.
       if (inComment) return;
@@ -248,43 +236,43 @@ export function watchMentions(container: HTMLElement, host: MentionHost, file: {
     const text = withoutCommentMention(comment.text, person);
     await commands.executeCommand(UpdateCommentCommand.id, { unitId: file.id, subUnitId: comment.subUnitId, payload: { commentId, text: structuredClone(text) } });
   }
+  async function takeOutOfCells(mentionId: string) {
+    const workbook = instances.getUnit<Workbook>(file.id);
+    for (const sheet of workbook?.getSheets() ?? []) {
+      const cells: { row: number; column: number; cell: ICellData }[] = [];
+      sheet.getCellMatrix().forValue((row, column, cell) => {
+        if (cell?.p?.body && mentionSpans(cell.p.body, mentionId).length) cells.push({ row, column, cell });
+      });
+      for (const { row, column, cell } of cells) {
+        let body = cell.p!.body!;
+        for (const span of mentionSpans(body, mentionId)) body = withoutSpan(body, span.start, span.end);
+        await commands.executeCommand("sheet.command.set-range-values", {
+          unitId: file.id, subUnitId: sheet.getSheetId(),
+          range: { startRow: row, endRow: row, startColumn: column, endColumn: column },
+          value: { p: { ...cell.p, body } },
+        });
+      }
+    }
+  }
   async function takeOut(mentions: PendingMention[]) {
     for (const mention of mentions) {
       const anchor = officeMentionAnchorOf(mention.anchor);
       if (!anchor || anchor.unit !== file.id || mention.resource?.id !== file.id) continue;
       if (anchor.place === "comment") { await takeOutOfComment(anchor.mentionId, mention.person.id); continue; }
-      // Every copy of it, wherever it stands now: a mention pasted or moved keeps its id.
-      if (anchor.place === "text" && host.kind === "doc") {
+      // Every copy of it, wherever it stands now and whatever text it was picked in: one pasted or moved keeps its id.
+      if (host.kind === "doc") {
         const unit = instances.getUnit<DocumentDataModel>(file.id);
         const segments = ["", ...Object.keys(unit?.getSnapshot().headers ?? {}), ...Object.keys(unit?.getSnapshot().footers ?? {})];
         for (const segmentId of segments) await takeOutOfText(file.id, segmentId, anchor.mentionId);
-      } else if (anchor.place === "shape") {
-        if (shapeEditor) await takeOutOfText(shapeEditor, "", anchor.mentionId);
-        for (const shape of host.shapes?.() ?? []) {
-          const data = shape.data();
-          let body = data?.body;
-          const spans = mentionSpans(body, anchor.mentionId);
-          if (!data || !body || !spans.length) continue;
-          for (const span of spans) body = withoutSpan(body, span.start, span.end);
-          shape.write({ ...data, body });
-        }
-      } else if (anchor.place === "cell" && host.kind === "sheet") {
-        const workbook = instances.getUnit<Workbook>(file.id);
-        for (const sheet of workbook?.getSheets() ?? []) {
-          const cells: { row: number; column: number; cell: ICellData }[] = [];
-          sheet.getCellMatrix().forValue((row, column, cell) => {
-            if (cell?.p?.body && mentionSpans(cell.p.body, anchor.mentionId).length) cells.push({ row, column, cell });
-          });
-          for (const { row, column, cell } of cells) {
-            let body = cell.p!.body!;
-            for (const span of mentionSpans(body, anchor.mentionId)) body = withoutSpan(body, span.start, span.end);
-            await commands.executeCommand("sheet.command.set-range-values", {
-              unitId: file.id, subUnitId: sheet.getSheetId(),
-              range: { startRow: row, endRow: row, startColumn: column, endColumn: column },
-              value: { p: { ...cell.p, body } },
-            });
-          }
-        }
+      } else if (host.kind === "sheet") await takeOutOfCells(anchor.mentionId);
+      if (shapeEditor) await takeOutOfText(shapeEditor, "", anchor.mentionId);
+      for (const shape of host.shapes?.() ?? []) {
+        const data = shape.data();
+        let body = data?.body;
+        const spans = mentionSpans(body, anchor.mentionId);
+        if (!data || !body || !spans.length) continue;
+        for (const span of spans) body = withoutSpan(body, span.start, span.end);
+        shape.write({ ...data, body });
       }
     }
   }

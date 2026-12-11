@@ -53,9 +53,6 @@
 .fl-decision { display: flex; flex-direction: column; gap: 4px; padding: 12px; border-radius: var(--ow-radius-8); background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); font-size: var(--ow-font-size-14); }
 .fl-decision p { margin: 0; }
 .fl-discover-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
-.fl-panel-tabs button { height: var(--ow-control-height-32); padding: 0 16px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); background: transparent; color: var(--ow-color-on-surface-variant); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); cursor: pointer; }
-.fl-panel-tabs button.on { border-color: transparent; background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); }
-
 /* My flows and Activity */
 .fl-table { width: 100%; border-collapse: collapse; font-size: var(--ow-font-size-14); }
 .fl-table th { padding: 8px; border-bottom: 1px solid var(--ow-color-divider); color: var(--ow-color-on-surface-variant); font-weight: var(--ow-font-weight-medium); text-align: start; }
@@ -242,9 +239,13 @@
 .fl-option-title { display: inline-flex; align-items: center; gap: 8px; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
 .fl-option-line { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); }
 
-/* The panel in every app's header */
+/* The quick panel in Chat */
 .fl-panel { display: flex; flex-direction: column; gap: 12px; padding: 0 16px 16px; }
-.fl-panel-tabs { display: flex; gap: 8px; }
+.fl-panel-tabs { display: flex; margin-inline: -16px; padding-inline: 8px; border-bottom: 1px solid var(--ow-color-divider); }
+.fl-panel-tabs button { position: relative; flex: 1; height: var(--ow-control-height-48); padding: 0 4px; border: 0; background: transparent; color: var(--ow-color-on-surface-variant); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); cursor: pointer; }
+.fl-panel-tabs button[aria-selected="true"] { color: var(--ow-color-primary); }
+.fl-panel-tabs button span { position: relative; display: inline-flex; align-items: center; height: 100%; }
+.fl-panel-tabs button[aria-selected="true"] span::after { content: ""; position: absolute; inset: auto 0 0; height: 3px; background: currentColor; border-radius: var(--ow-radius-8) var(--ow-radius-8) 0 0; }
 .fl-panel .fl-describe { padding: 12px; }
 .fl-panel .fl-table th:nth-child(n+3), .fl-panel .fl-table td:nth-child(n+3) { white-space: nowrap; }
 .fl-panel-open { align-self: flex-start; }

@@ -532,6 +532,37 @@ test("a mention taken out and put back within its delay is told once, in whateve
   }
 });
 
+test("a mention its author undid stays undone when its text is moved or put back, by anyone; picked anew, it is a new one (MN2)", async () => {
+  const made = (order: number, more: object = {}, request = "ada-session") =>
+    envelope("exchange", "exchange.mention.created", { mention: place("bob", "r1"), author: { id: "ada", kind: "person" }, readable: true, order, ...more }, { requestid: request });
+  const taken = (order: number) => envelope("exchange", "exchange.mention.removed", { mention: place("bob", "r1"), order }, { requestid: "carol-session", actorid: "carol" });
+  for (const order of [["taken", "back"], ["back", "taken", "again"]] as const) {
+    const { holds, handle, clock, work, titles } = await setUp();
+    await handle(made(1));
+    const [held] = (await holds.pending(as("ada"))).mentions;
+    await holds.undo(as("ada"), held.id);
+    for (const [at, step] of order.entries()) await handle(step === "taken" ? taken(at + 2) : made(at + 2, { putBackAfter: 1000 * (at + 1) }, "carol-session"));
+    assert.deepEqual((await holds.pending(as("ada"))).mentions, [], order.join(", "));
+    clock.now += 60_000;
+    await work();
+    assert.deepEqual(await titles("bob"), [], order.join(", "));
+    await handle(made(9, {}, "ada-later"));
+    assert.equal((await holds.pending(as("ada"))).mentions.length, 1, "picked again by a later request");
+  }
+});
+
+test("a mention moved to another kind of text of its document is the same mention: what takes it out there drops what is held (MN2)", async () => {
+  const at = (kind: string) => ({ ...place("bob", "r1"), anchor: { kind, id: "f1/m1" } });
+  const { holds, handle, clock, work, titles } = await setUp();
+  await handle(envelope("exchange", "exchange.mention.created", { mention: at("text"), author: { id: "ada", kind: "person" }, readable: true, order: 1 }));
+  assert.equal((await holds.pending(as("ada"))).mentions.length, 1);
+  await handle(envelope("exchange", "exchange.mention.removed", { mention: at("shape"), order: 3 }));
+  assert.deepEqual((await holds.pending(as("ada"))).mentions, []);
+  clock.now += 60_000;
+  await work();
+  assert.deepEqual(await titles("bob"), []);
+});
+
 test("a mention put back once its delay would have ended tells nobody, told before or not, by any session and however long after (MN2)", async () => {
   const made = (order: number, more: object = {}, request = "ada-session") =>
     envelope("exchange", "exchange.mention.created", { mention: place("bob", "r1"), author: { id: "ada", kind: "person" }, readable: true, order, ...more }, { requestid: request });

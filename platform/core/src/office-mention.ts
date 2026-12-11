@@ -36,11 +36,6 @@ export const OFFICE_MENTION_FIELD = "APP_MENTION";
 
 /** The field's property naming the unit the mention was picked in: only there does it tell anyone. */
 export const OFFICE_MENTION_PICKED_IN = "pickedIn";
-/**
- * The field's property with the document's newest revision the writer knew when it wrote the mention: no revision up to
- * it holds the mention. It only spares the server reading the history before it, and is left out where not known.
- */
-export const OFFICE_MENTION_PICKED_AT = "pickedAt";
 /** The field's property holding the mention's own id, which copies of the field keep; its range id where absent. */
 export const OFFICE_MENTION_ID = "mentionId";
 
@@ -53,6 +48,16 @@ export const OFFICE_MENTION_WITHOUT_NOTIFYING = "withoutNotifying";
 /** The field's instruction for a person, by their directory id. */
 export const officeMentionInstruction = (person: string) => `${OFFICE_MENTION_FIELD} "${encodeURIComponent(person)}"`;
 
+/** The most letters a mention's own id, or the unit a field names, may have; what the editors write has 36. */
+const MOST_ID = 128;
+/**
+ * Whether a value of a field can stand as an id: a short string of whole characters, with no control characters. A
+ * document's fields are whatever its editors wrote, and an id becomes part of an address and of a key: a field whose
+ * id is none is no mention, and says nothing about the others.
+ */
+export const isOfficeMentionId = (value: unknown, most = MOST_ID): value is string =>
+  typeof value === "string" && value.length > 0 && value.length <= most && !/[\u0000-\u001f\u007f]/.test(value) && !/\p{Surrogate}/u.test(value);
+
 /** The person a field's instruction names; `undefined` when it is not a mention's instruction. */
 export function officeMentionPerson(instruction: unknown): string | undefined {
   if (typeof instruction !== "string") return undefined;
@@ -60,7 +65,7 @@ export function officeMentionPerson(instruction: unknown): string | undefined {
   if (!match) return undefined;
   try {
     const person = decodeURIComponent(match[1]);
-    return person && person.length <= 256 && !/[\u0000-\u001f\u007f]/.test(person) ? person : undefined;
+    return isOfficeMentionId(person, 256) ? person : undefined;
   } catch {
     return undefined;
   }
@@ -71,8 +76,6 @@ export interface OfficeMentionWriting {
   /** The document's unit it is picked in. */
   unit: string;
   mentionId: string;
-  /** The document's newest revision the writer knows; left out where not known, as in a worktree. */
-  revision?: number;
   withoutNotifying?: boolean;
 }
 
@@ -80,7 +83,6 @@ export interface OfficeMentionWriting {
 export const officeMentionProperties = (person: string, writing: OfficeMentionWriting): Record<string, unknown> => ({
   fieldType: OFFICE_MENTION_FIELD, instruction: officeMentionInstruction(person), sourceKind: "complex",
   [OFFICE_MENTION_PICKED_IN]: writing.unit, [OFFICE_MENTION_ID]: writing.mentionId,
-  ...(writing.revision !== undefined ? { [OFFICE_MENTION_PICKED_AT]: writing.revision } : {}),
   ...(writing.withoutNotifying ? { [OFFICE_MENTION_WITHOUT_NOTIFYING]: true } : {}),
 });
 
@@ -137,6 +139,12 @@ export function officeMentionAnchorOf(anchor: MentionAnchor | undefined): Office
     return undefined;
   }
 }
+
+/**
+ * The kind a mention's notification is kept under, by its anchor's kind. The kinds of text of a document are one: a
+ * mention moved from the text to a shape is the same mention, so what takes it out there finds what was held here.
+ */
+export const mentionKeyKind = (kind: string): string => kind === "cell" || kind === "shape" ? "text" : kind;
 
 /** The capabilities for programs: a document's mentions listed, and one written. */
 export const officeMentionCapabilities = { list: "office.mention.list", create: "office.mention.create" } as const;

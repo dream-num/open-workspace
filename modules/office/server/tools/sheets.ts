@@ -1,8 +1,7 @@
-import { CellValueType, CustomRangeType, type CellValue, type IDocumentBody } from "@univerjs/core";
-import { OFFICE_MENTION_FIELD, officeMentionPerson } from "@open-workspace/core/office-mention";
+import { CellValueType, type ICellData } from "@univerjs/core";
 import type { FUniver } from "@univerjs/core/facade";
 import { ToolInputError } from "./define.ts";
-import { withCurrentNames } from "../mentions.ts";
+import { mentionFields, withCurrentNames } from "../mentions.ts";
 
 /*
  * What a program does with a spreadsheet, through the Facade: read a block of cells, write one, and change
@@ -97,15 +96,6 @@ export interface SheetView {
 /** A rich text's words, as the cell shows them: without its marks and its last paragraph's end. */
 const richText = (dataStream: string) => dataStream.replace(/\r\n$/, "").replace(/\r/g, "\n").replace(/[\u0000-\u0009\u000b-\u001f]/g, "");
 
-/** The people a cell's rich text mentions (MN2), in the order it names them, with the name it shows. */
-function cellMentions(body: IDocumentBody) {
-  return [...body.customRanges ?? []].sort((left, right) => left.startIndex - right.startIndex).flatMap((range) => {
-    const properties = range.properties as { fieldType?: unknown; instruction?: unknown } | undefined;
-    const id = range.rangeType === CustomRangeType.FIELD && properties?.fieldType === OFFICE_MENTION_FIELD ? officeMentionPerson(properties.instruction) : undefined;
-    return id ? [{ id, name: body.dataStream.slice(range.startIndex, range.endIndex + 1).replace(/[\u0000-\u001f]/g, "").replace(/^@/, "") }] : [];
-  });
-}
-
 /** The values of a block: the one asked for, or everything the sheet holds. */
 export function readSheet(workbook: Workbook, sheetName?: string, range?: string, { includeSheets = true, sheetId, names }: { includeSheets?: boolean; sheetId?: string; names?: ReadonlyMap<string, string> } = {}): SheetView {
   const sheet = sheetId === undefined ? sheetNamed(workbook, sheetName, includeSheets) : workbook.getSheetBySheetId(sheetId);
@@ -124,7 +114,7 @@ export function readSheet(workbook: Workbook, sheetName?: string, range?: string
   const mentions: Record<string, { id: string; name: string }[]> = {};
   view.values = cells.getCellDatas().map((line, row) => line.map((cell, column): Cell => {
     if (cell?.v == null && cell?.p?.body && !cell.f && !cell.si) {
-      const found = cellMentions(cell.p.body).map((mention) => ({ id: mention.id, name: names?.get(mention.id) ?? mention.name }));
+      const found = mentionFields(cell.p.body).map(({ person, label }) => ({ id: person, name: names?.get(person) ?? label.replace(/^@/, "") }));
       if (found.length) mentions[cellName(asked.top + row, asked.left + column)] = found;
       // Each mention's own field shows the name the directory has now; text typed by hand stays as typed (PAT-06).
       return richText((names?.size ? withCurrentNames(cell.p.body, names) : cell.p.body)?.dataStream ?? "");
@@ -142,15 +132,22 @@ export function readSheet(workbook: Workbook, sheetName?: string, range?: string
   return view;
 }
 
+// A string supplied by a program is text, even when the editor could parse it as a number or date.
+function literalCell(value: Cell): ICellData | null {
+  if (value === null) return null;
+  if (typeof value === "boolean") return { v: Number(value), t: CellValueType.BOOLEAN };
+  return { v: value, t: typeof value === "number" ? CellValueType.NUMBER : CellValueType.STRING };
+}
+
 /** Checks what a program sent as rows, and makes every row as long as the longest. */
-function table(rows: unknown): Cell[][] {
+function table(rows: unknown): (ICellData | null)[][] {
   if (!Array.isArray(rows) || !rows.length || rows.some((row) => !Array.isArray(row))) throw new SheetError("rows must be a list of rows, each a list of cell values.");
   const width = Math.max(...(rows as unknown[][]).map((row) => row.length));
   if (!width) throw new SheetError("rows has no cells in it.");
   return (rows as unknown[][]).map((row) => Array.from({ length: width }, (_, column) => {
     const value = row[column] ?? null;
     if (value !== null && !["string", "number", "boolean"].includes(typeof value)) throw new SheetError("A cell holds text, a number, true or false, or null for empty.");
-    return value as Cell;
+    return typeof value === "string" && value.startsWith("=") ? { f: value } : literalCell(value as Cell);
   }));
 }
 
@@ -166,7 +163,7 @@ export async function writeRows(api: FUniver, workbook: Workbook, sheetName: str
   if (start.row + values.length > sheet.getMaxRows()) sheet.setRowCount(start.row + values.length);
   if (start.column + values[0].length > sheet.getMaxColumns()) sheet.setColumnCount(start.column + values[0].length);
   // The Facade empties a cell that is given null, though its types leave null out.
-  sheet.getRange(start.row, start.column, values.length, values[0].length).setValues(values as CellValue[][]);
+  sheet.getRange(start.row, start.column, values.length, values[0].length).setValues(values as ICellData[][]);
   await api.getFormula().onCalculationResultApplied(20_000);
   return readSheet(workbook, sheet.getSheetName(), `${cellName(start.row, start.column)}:${cellName(start.row + values.length - 1, start.column + values[0].length - 1)}`);
 }
@@ -185,9 +182,7 @@ export async function setInputCell(api: FUniver, workbook: Workbook, sheetId: st
   const { row, column } = position(address);
   const cell = workbook.getSheetBySheetId(sheetId)!.getRange(row, column, 1, 1);
   if (!before.input) throw new SheetError("Formula and rich-text cells cannot be replaced by a scalar input.");
-  const literal = value === null ? null : typeof value === "boolean" ? { v: Number(value), t: CellValueType.BOOLEAN }
-    : { v: value, t: typeof value === "number" ? CellValueType.NUMBER : CellValueType.STRING };
-  cell.setValues([[literal]] as unknown as CellValue[][]);
+  cell.setValues([[literalCell(value)]] as ICellData[][]);
   await api.getFormula().onCalculationResultApplied(20_000);
   return { value: readSheet(workbook, undefined, address, { sheetId, includeSheets: false }).values[0][0] };
 }

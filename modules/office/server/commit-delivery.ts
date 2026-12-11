@@ -5,10 +5,11 @@ import type { ChangesetRecord, CommitChangesetMiddlewareContext, UniverCollabSer
 import type { IWorktreeDatabaseAdapter, UniverCollabWorktreeService } from "@univerjs-pro/collaboration-worktree-service";
 import { UniverType } from "@univerjs/protocol";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
+import { OFFICE_MENTION_FIELD } from "@open-workspace/core/office-mention";
 import type { Events } from "@open-workspace/server-core/events";
 import { RetryLater, type Tasks } from "@open-workspace/server-core/tasks";
 import { commitNotices } from "./commit-events.ts";
-import { bringsVersionBack, compareMentions, mayChangeMentions, mentionsOf, officeMentionEvents, publishMentionChanges, writesMention, type MentioningKind, type MentionTelling } from "./mentions.ts";
+import { bringsVersionBack, changeMaker, compareMentions, mayChangeMentions, mentionsOf, officeMentionEvents, publishMentionChanges, writesMention, type MentioningKind, type MentionTelling } from "./mentions.ts";
 import { officeEvents } from "./tools/events.ts";
 
 /** The documents whose text is read for mentions. */
@@ -85,7 +86,9 @@ export function registerCommitDelivery(service: UniverCollabService, worktrees: 
           const change = compareMentions(before, mentionsOf(kind, file, await unitData(revision)));
           // Once per revision, however often the delivery is tried.
           await publishMentionChanges({ ...mentions, events }, actor, file,
-            { revision, createTime: record.createTime, writes, changes: (from, to) => service.dbAdapter.getChangesets(database, file, { from, to }) }, change,
+            { revision, createTime: record.createTime, writes, changes: (from, to) => service.dbAdapter.getChangesets(database, file, { from, to }),
+              // Read for this alone and not kept: a commit may ask for several.
+              mentionsAt: async (at) => mentionsOf(kind, file, at === revision - 1 ? await unitData(at) : await materializedAt(at)) }, change,
             (type, key, at) => digest([actor.workspace, file, at, type, key]));
         }
       }
@@ -100,6 +103,8 @@ export function registerCommitDelivery(service: UniverCollabService, worktrees: 
     // A worktree unit's SDK metadata belongs to its branch; its workspace comes from the Drive-backed trunk.
     const unit = draft ? await service.dbAdapter.getUnit(database, file) : ctx.unit;
     if (unit?.metadata.file !== true || unit.metadata.workspace !== workspace) return;
+    // Whether a person or their agent wrote a mention, for when it is put back: the SDK keeps only the person.
+    if (!draft && ctx.changeset.mutations.some(({ data }) => data.includes(OFFICE_MENTION_FIELD))) Object.assign(ctx.changeset.metadata, changeMaker(caller));
     const intent: Intent = { file, revision, submission: submission(ctx.changeset), ...(draft ? { draft } : {}),
       actor: { workspace, actor, channel, requestId, causationId, correlationId } };
     const task = await tasks.enqueue(kind, intent, { workspace, actor: SYSTEM_ACTOR, channel: "automation", scopes: [], requestId },

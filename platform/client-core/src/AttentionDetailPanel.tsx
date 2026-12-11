@@ -312,13 +312,13 @@ export default function AttentionDetailPanel({ id }: { id: string }) {
             <p className="at-actions">
               <span className="at-badge" data-testid="attention-detail-content-badge">{t("workspace.attention.contentTriggeredBadge")}</span>
               {(item.provenance.sourceLabel || item.provenance.sourceKind) && (
-                <span className="at-note">{item.personalAgent?.name ?? item.provenance.sourceLabel ?? item.provenance.sourceKind}</span>
+                <span className="at-note">{item.provenance.sourceLabel ?? item.provenance.sourceKind}</span>
               )}
             </p>
           )}
           <p className="at-note">
             {t("workspace.attention.provenanceInitiation", { initiation: t(`workspace.attention.trigger.${item.provenance.triggerKind}`) })}
-            {(item.provenance.sourceLabel || item.provenance.sourceKind) && <> · {item.personalAgent?.name ?? item.provenance.sourceLabel ?? item.provenance.sourceKind}</>}
+            {(item.provenance.sourceLabel || item.provenance.sourceKind) && <> · {item.provenance.sourceLabel ?? item.provenance.sourceKind}</>}
           </p>
           {item.provenance.outsideOrg && (
             <p className="at-warn"><TriangleAlert size={14}/> {t("workspace.attention.outsideOrgWarning")}</p>

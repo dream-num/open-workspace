@@ -1,9 +1,10 @@
 import { expect, test } from "@playwright/test";
 import { CORE, freshServer, makeAdministrator, skipStarterPack } from "./support/first-run";
+import { indexedPassage } from "./support/knowledge";
 
 test("a person creates, finds, reviews and merges their own contacts in the address book", async ({ page }, info) => {
   test.setTimeout(150_000);
-  const server = await freshServer(CORE + ",contacts,knowledge");
+  const server = await freshServer(CORE + ",contacts,knowledge", "embedded");
   try {
     await page.goto(server.link);
     await makeAdministrator(page);
@@ -46,11 +47,8 @@ test("a person creates, finds, reviews and merges their own contacts in the addr
     await page.getByRole("searchbox", { name: "Search your contacts" }).fill("やまだ");
     await page.getByRole("button", { name: /山田 太郎/ }).click();
     await expect(page.getByText("Personal address book · Imported vCard", { exact: true })).toBeVisible();
-    const response = await page.request.post(server.origin + "/workspace-api/capabilities/knowledge.search", {
-      headers: { origin: server.origin }, data: { query: "太郎", module: "contacts", ranking: "keyword" },
-    });
-    expect(response.ok()).toBe(true);
-    const [citation] = (await response.json()).passages;
+    const citation = await indexedPassage(page, server.origin, "contacts", "太郎");
+    if (citation.anchor.kind !== "source") throw new Error("Expected a contact citation");
     await page.goto(server.origin + "/" + citation.anchor.href);
     await expect(page.getByRole("heading", { name: "山田 太郎" })).toBeVisible();
     await page.getByRole("button", { name: "Delete contact" }).click();

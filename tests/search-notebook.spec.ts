@@ -30,11 +30,11 @@ test("KNO-BP-AT-01: unified cross-app search filters by app, date and owner acro
   await call("todos.item.create", { title: `${word} Review Checklist` });
   await call("contacts.contact.create", { contact: { name: { full: `${word} Vendor Lead` }, emails: ["lead@solstice.test"] } });
 
-  // Wait for Drive document indexing before searching in the UI.
+  // Each product publishes its own index update.
   await expect.poll(async () => {
     const res = await call<{ passages: { resource: { type: string } }[] }>("knowledge.search", { query: word, ranking: "keyword" });
-    return res.passages.some(p => p.resource.type === "drive.file");
-  }, { timeout: 25_000 }).toBe(true);
+    return res.passages.map(p => p.resource.type);
+  }, { timeout: 25_000 }).toEqual(expect.arrayContaining(["drive.file", "calendar.event", "todos.item", "contacts.contact"]));
 
   await page.goto("/#/copilot/search");
   const searchRegion = page.getByRole("region", { name: "Search workspace content" });

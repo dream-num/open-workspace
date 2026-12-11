@@ -153,7 +153,14 @@ function decodeBody(body: Buffer, encoding: string | undefined): Buffer {
   }
 }
 
-const MAX_MIME_DEPTH = 32;
+export const MAX_MIME_DEPTH = 32;
+
+/** Use the same leaf classification for a provider's list and the message-scoped download. */
+export function mimeFileName(type: string, disposition: string | undefined, name: string | undefined): string | undefined {
+  if (name) return name;
+  if (disposition === "attachment" || (type && !type.startsWith("text/"))) return type === "message/rfc822" ? "message.eml" : "attachment";
+  return undefined;
+}
 
 /**
  * Reads a message. A message cut short, as a list reads only its start, is read as far as it goes: a part without its
@@ -181,14 +188,13 @@ export function parseMessage(raw: Uint8Array): ParsedMessage {
       });
       return;
     }
-    const name = disposition.params.get("filename") ?? type.params.get("name");
+    const name = mimeFileName(type.value, disposition.value, disposition.params.get("filename") ?? type.params.get("name"));
     const decoded = decodeBody(partBody, partHeaders.get("content-transfer-encoding")?.[0]);
     const cid = partHeaders.get("content-id")?.[0]?.trim().replace(/^<|>$/g, "");
-    // A part that is not text is a file: a picture the HTML shows by its Content-ID, or one attached (E4).
-    if (disposition.value === "attachment" || (name && !type.value.startsWith("text/")) || (type.value && !type.value.startsWith("text/"))) {
+    if (name) {
       const inline = disposition.value !== "attachment" && Boolean(cid);
       attachments.push({
-        part: path || "1", blobId: path || "1", name: name ?? (type.value === "message/rfc822" ? "message.eml" : "attachment"), type: type.value || "application/octet-stream",
+        part: path || "1", blobId: path || "1", name, type: type.value || "application/octet-stream",
         size: decoded.byteLength, bytes: new Uint8Array(decoded), ...(cid ? { cid } : {}), ...(inline ? { inline: true } : {}),
       });
       return;

@@ -5,7 +5,7 @@ import type {
 } from "@open-workspace/mail-contracts";
 import type { MailCredentials } from "../accounts.ts";
 import { languagesOf, sentDateOf } from "../dates.ts";
-import { decodeWords, addressesOf, messageIdsOf, parseMessage, previewOf, writeMessage } from "../mime.ts";
+import { mimeFileName, decodeWords, addressesOf, messageIdsOf, parseMessage, previewOf, writeMessage } from "../mime.ts";
 import type { ImapFeatures, MailBindingRecord } from "../repository.ts";
 import { astring, imapSession, OAuthUnsupported, ServerUnreachable, SignInRefused, searchDate, type ImapFolder, type ImapSecret, type ImapSession, type ImapValue } from "./imap-client.ts";
 import { smtpCheck, smtpSend } from "./smtp-client.ts";
@@ -71,17 +71,17 @@ function imapFiles(value: ImapValue | undefined, id: string, path = ""): MailAtt
   }
   const type = String(value[0]).toLowerCase() + "/" + String(value[1]).toLowerCase();
   const disposition = value.find(item => Array.isArray(item) && typeof item[0] === "string" && /^(inline|attachment)$/i.test(item[0]));
-  const attached = Array.isArray(disposition) && String(disposition[0]).toLowerCase() === "attachment";
-  if (!attached && value[3]) return [];
+  const role = Array.isArray(disposition) ? String(disposition[0]).toLowerCase() : undefined;
+  if (role !== "attachment" && value[3]) return [];
   function parameter(parameters: ImapValue | undefined, key: string) {
     if (!Array.isArray(parameters)) return undefined;
     for (let i = 0; i < parameters.length; i += 2) {
       if (String(parameters[i]).toLowerCase() === key && parameters[i + 1]) return decodeWords(String(parameters[i + 1]));
     }
   }
-  const name = parameter(Array.isArray(disposition) ? disposition[1] : null, "filename") ?? parameter(value[2], "name");
-  if (!name && !attached && type !== "message/rfc822") return [];
-  return [{ blobId: id + "/" + (path || "1"), type, name: name || (type === "message/rfc822" ? "message.eml" : "attachment"), size: Number(value[6]) || 0 }];
+  const name = mimeFileName(type, role, parameter(Array.isArray(disposition) ? disposition[1] : null, "filename") ?? parameter(value[2], "name"));
+  if (!name) return [];
+  return [{ blobId: id + "/" + (path || "1"), type, name, size: Number(value[6]) || 0 }];
 }
 
 /** The folders a role is found in. */

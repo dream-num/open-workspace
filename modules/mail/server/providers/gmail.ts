@@ -6,15 +6,14 @@ import type {
 import type { MailCredentials } from "../accounts.ts";
 import { fileLinksHeader } from "../list-files.ts";
 import { languagesOf, sentDateOf } from "../dates.ts";
-import { addressesOf, messageIdsOf, parseMessage, previewOf, writeMessage } from "../mime.ts";
+import { MAX_MIME_DEPTH, mimeFileName, addressesOf, messageIdsOf, parseMessage, previewOf, writeMessage } from "../mime.ts";
 
 /*
  * Gmail through its API (E3; MAIL-007, MAT-06), as the person who signed in through the organization's application,
  * with their token and no one else's. A mailbox delegated to them in Gmail (MAIL-025) is reached at /users/<address>
  * with the token the organization's service account is given for it, once Google says the delegation holds (accounts.ts);
  * what they send there carries their own address as its Sender, as Gmail's "sent by" does. Messages are read whole in Gmail's raw format and parsed by mime.ts, so a file is
- * named by its place among the parts. Written against Gmail API v1's reference and checked against the stand-in in
- * tests/support/mail-providers.mjs only, not against Google.
+ * named by its place among the parts. List requests select MIME metadata without downloading body bytes.
  */
 
 export const gmailAbilities: MailAbilities = {
@@ -45,18 +44,19 @@ const headerOf = (part: GmailPart | undefined, name: string) => part?.headers?.f
 // Gmail's partial response selects MIME structure, never body.data (including small inline attachments).
 const partFields = "mimeType,filename,headers(name,value),body(size)";
 let structureFields = partFields;
-for (let depth = 0; depth < 16; depth++) structureFields = partFields + ",parts(" + structureFields + ")";
+for (let depth = 0; depth < MAX_MIME_DEPTH - 1; depth++) structureFields = partFields + ",parts(" + structureFields + ")";
 const listFields = "id,threadId,labelIds,snippet,internalDate,payload(" + structureFields + ")";
 
 function filesOf(id: string, part: GmailPart, path = ""): MailAttachment[] {
-  const type = part.mimeType?.toLowerCase() ?? "application/octet-stream";
+  const type = part.mimeType?.toLowerCase() ?? "text/plain";
   if (type.startsWith("multipart/")) {
     return (part.parts ?? []).flatMap((child, i) => filesOf(id, child, path ? path + "." + (i + 1) : String(i + 1)));
   }
   const disposition = headerOf(part, "Content-Disposition")?.split(";")[0].toLowerCase().trim();
   if (disposition !== "attachment" && headerOf(part, "Content-ID")) return [];
-  if (!part.filename && disposition !== "attachment" && type !== "message/rfc822") return [];
-  return [{ blobId: id + "/" + (path || "1"), name: part.filename || (type === "message/rfc822" ? "message.eml" : "attachment"), type, size: part.body?.size ?? 0 }];
+  const name = mimeFileName(type, disposition, part.filename);
+  if (!name) return [];
+  return [{ blobId: id + "/" + (path || "1"), name, type, size: part.body?.size ?? 0 }];
 }
 
 interface GmailMessage { id: string; threadId: string; labelIds?: string[]; snippet?: string; internalDate?: string; raw?: string; payload?: GmailPart }

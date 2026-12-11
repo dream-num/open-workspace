@@ -514,7 +514,7 @@ const http = createServer(async (request, response) => {
     if (path === "/control/stats" && request.method === "GET") return json(response, 200, { refreshCalls: stats.refreshCalls, revokeCalls: stats.revokeCalls, revokedCount: stats.revokedTokens.length });
     if (path === "/control/deliver" && request.method === "POST") {
       const body = JSON.parse(await readBody(request));
-      const raw = rawMessage({ from: body.from, to: [body.to], subject: body.subject, text: body.text, file: body.file });
+      const raw = body.raw ? Buffer.from(body.raw, "base64") : rawMessage({ from: body.from, to: [body.to], subject: body.subject, text: body.text, file: body.file });
       if (body.provider === "gmail") {
         const message = gmailPut(body.to, raw, ["INBOX", "UNREAD"]);
         if (body.receivedAt !== undefined) message.internalDate = String(body.receivedAt);

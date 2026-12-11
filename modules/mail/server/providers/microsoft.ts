@@ -37,8 +37,7 @@ const SELECT = "id,conversationId,internetMessageId,from,toRecipients,subject,re
 
 type Fetch = typeof fetch;
 interface Recipient { emailAddress?: { address?: string; name?: string } }
-interface GraphFile { id: string; name?: string; contentType?: string; size?: number; isInline?: boolean }
-const listSelect = SELECT + ",internetMessageHeaders&$expand=attachments($select=id,name,contentType,size,isInline)";
+interface GraphFile { "@odata.type"?: string; id: string; name?: string; contentType?: string; size?: number; isInline?: boolean }
 interface GraphMessage {
   attachments?: GraphFile[];
   id: string; conversationId?: string; internetMessageId?: string; from?: Recipient; toRecipients?: Recipient[]; ccRecipients?: Recipient[]; bccRecipients?: Recipient[];
@@ -130,8 +129,9 @@ export function microsoftProvider(credentials: MailCredentials, options: { fetch
     const fileLinkHeaders = new Map<string, string>();
     const messages = found.map(message => {
       const links = message.internetMessageHeaders?.find(header => header.name.toLowerCase() === fileLinksHeader.toLowerCase());
-      if (links) fileLinkHeaders.set(message.id, links.value);
-      const attachments = (message.attachments ?? []).filter(file => !file.isInline).map(file => ({
+      const linkSource = links?.value ?? message.body?.content;
+      if (linkSource) fileLinkHeaders.set(message.id, linkSource);
+      const attachments = (message.attachments ?? []).filter(file => !file.isInline && (!file["@odata.type"] || file["@odata.type"] === "#microsoft.graph.fileAttachment")).map(file => ({
         blobId: message.id + "|" + file.id, name: file.name || "attachment", type: file.contentType || "application/octet-stream", size: file.size ?? 0,
       }));
       return { ...summaryOf(message), ...(attachments.length ? { attachments } : {}) };
@@ -161,6 +161,8 @@ export function microsoftProvider(credentials: MailCredentials, options: { fetch
       return (await provider.search(workspace, { address: mailbox }, { folder: "inbox", limit: query.limit })).messages;
     },
     async search(workspace, access, query): Promise<ProviderMailPage> {
+      // Graph allows custom headers at creation. Reply drafts may instead have links in their editable body.
+      const listSelect = SELECT + (query.folder === "drafts" ? ",body" : "") + ",internetMessageHeaders&$expand=attachments($select=id,name,contentType,size,isInline)";
       const position = query.position ?? 0;
       const where = !query.folder || query.folder === "all" ? `${root(access)}/messages` : `${root(access)}/mailFolders/${FOLDER[query.folder]}/messages`;
       const kqlQuery = graphSearch(query);
@@ -336,9 +338,10 @@ export function microsoftProvider(credentials: MailCredentials, options: { fetch
         const filter = encodeURIComponent(`internetMessageId eq '<${bare(draft.inReplyTo)!.replace(/'/g, "''")}>'`);
         original = (await json<{ value?: GraphMessage[] }>(workspace, access, `${root(access)}/messages?$filter=${filter}&$select=id`, {}, "read").catch(() => ({ value: [] }))).value?.[0]?.id;
       }
+      const headers = Object.entries(draft.headers ?? {}).map(([name, value]) => ({ name, value }));
       const made = original
         ? await json<GraphMessage>(workspace, access, `${root(access)}/messages/${encodeURIComponent(original)}/createReply`, { method: "POST" }, "write in")
-        : await json<GraphMessage>(workspace, access, `${root(access)}/messages`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(fields) }, "write in");
+        : await json<GraphMessage>(workspace, access, `${root(access)}/messages`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...fields, ...(headers.length ? { internetMessageHeaders: headers } : {}) }) }, "write in");
       if (original) await json(workspace, access, `${root(access)}/messages/${encodeURIComponent(made.id)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(fields) }, "write in");
       const attachments: MailAttachment[] = [];
       for (const file of files) {

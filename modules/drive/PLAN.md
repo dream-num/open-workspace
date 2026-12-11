@@ -112,6 +112,8 @@ Leaves for OD2: Office's pictures and the image editor's source kept as parts, a
 
 ## OD2, step 1: Unused parts removed
 
+Dropped by the owner on 2026-12-11 ([on #1287](https://github.com/dream-num/open-workspace/issues/1287#issuecomment-7602535788)): parts are removed only with their file, and a file's space is freed by a person's choice in OD2's fourth step ([Settled by the owner](DESIGN.md#settled-by-the-owner)). The steps below were built, and their code reached main after the decision; it judges only a file whose content declared its parts, no editor declares, so it removes nothing. Whether it stays, as the base of the fourth step or not at all, is the owner's to settle.
+
 Needs: OD1. The owner's decision of 2026-12-10 on [#1287](https://github.com/dream-num/open-workspace/issues/1287); the design is [Unused parts](DESIGN.md#unused-parts-od2). Serves the `prepare` and `discuss` stages of a decision, as parts do.
 
 1. The contracts in `platform/core/src/file-parts.ts`: `FilePart.unusedSince`, `filePartOperations.clean`, `filePartsRemovedEvent`, `FILE_PARTS_USED_FIELD`. Done
@@ -134,7 +136,7 @@ Beside them, in the same file on both databases: a part a person's kept draft ma
 
 Proves: the scenarios above; the rules with a set clock in `server/unused-parts.test.ts` (a save racing with the removal, the same bytes handed in while the pass removes their part, a version released by its owner, a save that said nothing, content written keeping its revision, a lowered limit, Trash, a lock, a legal hold, a copy); the repository's contract in `server/testing.ts`, in memory, on SQLite and on PostgreSQL; the move to PostgreSQL in `platform/database/src/tools/move.test.ts`; the page's side in `platform/client-core/src/storage/parts.test.ts`.
 
-Leaves for OD2's next steps: the image editor saving its source as a part and naming it with every save (`saveContent`'s `parts`); Office naming its pictures with every `mirror` and `save`, with `earlierVersions: "kept"`, and releasing the versions it prunes; and what is written under "Open" in the design.
+Leaves for OD2's next steps, as the owner set them on 2026-12-11: the image editor keeping its source as a part (step 2), Office's pictures on parts (step 3) and freeing a file's space by a person's choice (step 4). None of them declares parts with its saves.
 
 ## FR3: The first-day files
 

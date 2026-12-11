@@ -92,6 +92,7 @@ export function startRecording(picture: MediaStream, sounds: MediaStream[], opti
   }
 
   const [video] = picture.getVideoTracks();
+  const begun = video?.getSettings();
   const voices = streams.flatMap((stream) => stream.getAudioTracks());
   let mixer: AudioContext | undefined;
   let sound: MediaStreamTrack | undefined = voices[0];
@@ -126,9 +127,10 @@ export function startRecording(picture: MediaStream, sounds: MediaStream[], opti
   }
 
   async function close() {
+    // An ended track says nothing of its size: read it while it is live, or as it was when the recording began.
+    const settings = video?.readyState === "live" ? video.getSettings() : begun;
     release();
     void mixer?.close().catch(() => {});
-    const settings = video?.getSettings();
     try {
       settle(kept && chunks.length ? {
         blob: await finished(chunks, type!, recorder.mimeType || type!.mimeType, ran),

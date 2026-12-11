@@ -158,6 +158,14 @@ export default {
     label: "录屏最长时长（秒）",
     description: "输入框录屏的最长时长，单位为秒（10 到 1800）。默认 180 秒，与 Google Chat 录制消息的三分钟一致；上限为 Google Vids 录屏工具的 30 分钟。",
   },
+  "chat.videoMessages.enabled": {
+    label: "视频消息",
+    description: "输入框的录制菜单是否提供“视频消息”：成员录制自己的摄像头和麦克风，回看后可以重录或发送。视频和其他上传一样，保存在发送者的 Drive 中。默认开启，与 Google Chat 一致。"
+  },
+  "chat.videoMessage.maxSeconds": {
+    label: "视频消息最长时长（秒）",
+    description: "视频消息的最长时长，单位为秒（10 到 180）。默认值和上限都是 Google Chat 的三分钟。"
+  },
   "chat.linkPreviews.cacheMinutes": {
     label: "外部链接预览缓存时长（分钟）",
     description: "每个组织缓存已抓取外部链接预览的分钟数；设为 0 表示禁用缓存（默认 60 分钟）。",

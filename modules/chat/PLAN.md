@@ -242,7 +242,7 @@ Needs: M1, BP33. Decision stages: `discuss` and `decide`.
 ## CP1: Captures from the composer
 
 - **CP1 (Screenshots and screen recordings):** The split capture button (`client/Capture.tsx`); a screenshot through the workspace's capture source, the annotator and the upload queue of CL2, with the picture on the clipboard; a screen recording kept for the page in `client/capture-recording.ts` (options, countdown, bar, review), added to the queue with its file's link on the clipboard; `chat.screenshots.enabled`, `chat.screenRecording.enabled` and `chat.screenRecording.maxSeconds`, told to the composer in a conversation's `capture`. Done ([requirements](../../docs/requirements-chat.md#42-captures-from-the-composer-screenshots-screen-recordings-and-video-messages-cp1-vm1), [decision 0096](../../docs/decisions/0096-chat-captures-beyond-google-chat.md)).
-- **VM1 (Video messages):** Voice message and Video message under the record button, with `clip` on the message. Planned.
+- **VM1 (Video messages):** A button beside the microphone records the sender's camera (`client/VideoMessage.tsx`) with client-core's recorder: countdown, time against the limit, Pause, Stop, review with Re-record and Send; the upload and the question of who may open it as for any file. `clip` on the message (contracts, both providers, migration 834), two settings, and the server's checks on send. Done: `tests/chat-video-message.spec.ts`, `apps/api/src/chat-video-message.test.ts` on both databases.
 
 ## Group & Space collage avatars and custom covers
 

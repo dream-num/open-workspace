@@ -12,7 +12,7 @@ import { accountsServer, type Headers } from "./testing.ts";
  * Capturing itself is the client's act (tests/chat-capture.spec.ts); a program reads here what the composer reads.
  */
 
-interface Capture { screenshots: boolean; screenRecording: boolean; screenRecordingSeconds: number }
+interface Capture { screenshots: boolean; screenRecording: boolean; screenRecordingSeconds: number; videoMessage?: boolean; videoMessageSeconds?: number }
 interface Conversation { id: string; capture: Capture }
 
 for (const engine of ["sqlite", "postgres"] as const) {
@@ -51,13 +51,13 @@ for (const engine of ["sqlite", "postgres"] as const) {
     };
 
     const space = await ok<Conversation>("chat.conversation.create", { kind: "space", name: "Launch", people: ["bob"] });
-    assert.deepEqual(space.capture, { screenshots: true, screenRecording: true, screenRecordingSeconds: 180 }, "both are offered, with Google Chat's three minutes");
+    assert.deepEqual(space.capture, { screenshots: true, screenRecording: true, screenRecordingSeconds: 180, videoMessage: true, videoMessageSeconds: 180 }, "both are offered, with Google Chat's three minutes");
     assert.deepEqual((await mcpOk<Conversation>("chat.conversation.get", { conversation: space.id }, bob)).capture, space.capture, "a member reads the same over MCP");
 
     // The organization takes screen recordings away and shortens them; screenshots stay.
     await change("chat.screenRecording.enabled", false);
     await change("chat.screenRecording.maxSeconds", 60);
-    const narrowed = { screenshots: true, screenRecording: false, screenRecordingSeconds: 60 };
+    const narrowed = { screenshots: true, screenRecording: false, screenRecordingSeconds: 60, videoMessage: true, videoMessageSeconds: 180 };
     assert.deepEqual((await ok<Conversation>("chat.conversation.get", { conversation: space.id }, bob)).capture, narrowed);
     assert.deepEqual((await mcpOk<Conversation>("chat.conversation.get", { conversation: space.id })).capture, narrowed);
 
@@ -70,7 +70,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await change("chat.screenRecording.maxSeconds", 1800);
     await change("chat.screenRecording.enabled", true);
     await change("chat.screenshots.enabled", false);
-    assert.deepEqual((await ok<Conversation>("chat.conversation.get", { conversation: space.id })).capture, { screenshots: false, screenRecording: true, screenRecordingSeconds: 1800 });
+    assert.deepEqual((await ok<Conversation>("chat.conversation.get", { conversation: space.id })).capture, { screenshots: false, screenRecording: true, screenRecordingSeconds: 1800, videoMessage: true, videoMessageSeconds: 180 });
 
     // Only an administrator changes them.
     const byMember = await capability("admin.setting.change", { key: "chat.screenshots.enabled", value: true, expectedVersion: 1 }, bob);

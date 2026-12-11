@@ -296,9 +296,9 @@ export function sqliteAccounts(database: SqliteDatabase): AccountsRepository {
       putUserAvatar.run(avatar.userId, avatar.mediaType, Buffer.from(avatar.data), avatar.sha256, avatar.updatedAt);
       return true;
     },
-    removeUserAvatar(userId) {
+    removeUserAvatar(userId, portraitUrl) {
       deleteUserAvatar.run(userId);
-      return clearUserPictureCustom.run(userId).changes > 0;
+      return portraitUrl ? setUserPictureCustom.run(portraitUrl, userId).changes > 0 : clearUserPictureCustom.run(userId).changes > 0;
     },
     personalOnboarding(workspace, userId) {
       const row = personalOnboarding.get(workspace, userId) as PersonalOnboardingDbRow | undefined;

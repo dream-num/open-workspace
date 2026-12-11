@@ -359,7 +359,7 @@ function Calls({ off }: { off: boolean }) {
           {shown.map((member) => <li key={member.userId}>
             <label>
               <input type="checkbox" checked={chosen.includes(member.userId)} onChange={(event) => setChosen(event.target.checked ? [...chosen, member.userId] : chosen.filter((id) => id !== member.userId))} aria-label={t("meet.calls.choose", { name: member.name })}/>
-              <Avatar name={member.name} picture={member.picture} size={40}/>
+              <Avatar id={member.userId} name={member.name} picture={member.picture} size={40}/>
               <span><strong>{member.name}</strong>{member.email && <small>{member.email}</small>}</span>
             </label>
           </li>)}

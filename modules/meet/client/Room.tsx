@@ -408,7 +408,8 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
     ...people.map((person) => {
       const mine = person.id === snapshot.you.participant;
       const track = mine ? own.tracks.camera : cameraOf(person.id)?.track;
-      return { key: person.id, name: person.user.name, ...(track ? { track } : {}), ...(mine ? { mirror: true } : {}), speaking: speaks(person.id) };
+      const user = person.kind === "agent" ? undefined : person.user;
+      return { key: person.id, name: person.user.name, user, ...(track ? { track } : {}), ...(mine ? { mirror: true } : {}), speaking: speaks(person.id) };
     }),
   ].slice(0, 4);
   const agentState = (participant: string): AgentState | undefined =>
@@ -426,7 +427,7 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
     const shown = mine ? (own.suspended.includes("camera") ? undefined : own.tracks.camera) : camera?.producer.paused ? undefined : camera?.track;
     const selfFilter = mine ? videoFilterOf(mediaPrefs.prefs.appearanceTouchUp, mediaPrefs.prefs.lightingAdjustment) : undefined;
     return <div key={person.id} className="mc-tile" data-participant={person.user.name} data-testid="tile" data-lighting={mine && mediaPrefs.prefs.lightingAdjustment ? "on" : undefined} data-appearance={mine && mediaPrefs.prefs.appearanceTouchUp !== "off" ? mediaPrefs.prefs.appearanceTouchUp : undefined}>
-      {shown ? <Track kind="video" track={shown} mirror={mine && own.facing !== "environment"} filter={selfFilter}/> : <Avatar name={person.user.name} picture={person.user.picture} size={phone ? 64 : 96}/>}
+      {shown ? <Track kind="video" track={shown} mirror={mine && own.facing !== "environment"} filter={selfFilter}/> : <Avatar id={person.user.id} name={person.user.name} picture={person.user.picture} size={phone ? 64 : 96}/>}
       {camera?.problem === "unsupported_codec" && <span className="mc-badge" role="status">{t("meet.call.trackUnsupported")}</span>}
       {known && !speaks(person.id) && <span className="mc-muted" role="img" aria-label={t("meet.call.micOff")}><MicOff size={16} filled/></span>}
       {away && <span className="mc-reconnecting" role="status">{t("meet.call.personReconnecting")}</span>}
@@ -984,7 +985,7 @@ function People({ snapshot, meeting, host, may, agentState, hosting, onFloorChan
     {host && waiting.length > 0 && <section>
       <h3>{t("meet.people.waiting")}</h3>
       <ul>{waiting.map((entry) => <li key={entry.id} className="mp-person">
-        <Avatar name={entry.user.name} picture={entry.user.picture} size={32}/><span>{entry.user.name}</span>
+        <Avatar id={entry.user.id} name={entry.user.name} picture={entry.user.picture} size={32}/><span>{entry.user.name}</span>
         <button type="button" className="mp-deny" onClick={() => act(() => callCapability("rtc.participant.admit", { call, participant: entry.id, admit: false }))}>{t("meet.people.deny")}</button>
         <button type="button" className="mp-admit" onClick={() => act(() => callCapability("rtc.participant.admit", { call, participant: entry.id, admit: true }))}>{t("meet.people.admit")}</button>
       </li>)}</ul>
@@ -1007,7 +1008,7 @@ function People({ snapshot, meeting, host, may, agentState, hosting, onFloorChan
         const hasFloor = Boolean(summary && hosting?.floor?.delegation === summary.delegation);
         return <AgentPerson key={entry.id} person={entry} state={agentState(entry.id)} call={call} host={host} summary={summary} hasFloor={hasFloor} onFloorChanged={onFloorChanged}/>;
       })() : <li key={entry.id} className="mp-person">
-        <Avatar name={entry.user.name} picture={entry.user.picture} size={32}/>
+        <Avatar id={entry.user.id} name={entry.user.name} picture={entry.user.picture} size={32}/>
         <span>{entry.user.name}{entry.id === snapshot.you.participant ? ` (${t("meet.call.you")})` : ""}<small>{entry.role === "participant" ? "" : t(`meet.role.${entry.role}`)}{entry.endpoints.length > 1 ? ` · ${t("meet.people.devices", { count: entry.endpoints.length })}` : ""}</small>
           {entry.stopped.audio && <small>{t("meet.people.audioStopped")}</small>}
         </span>
@@ -1050,7 +1051,7 @@ function People({ snapshot, meeting, host, may, agentState, hosting, onFloorChan
     </section>
     {invited.length > 0 && <section>
       <h3>{t("meet.people.invited")}</h3>
-      <ul>{invited.map((entry) => <li key={entry.invitee.id} className="mp-person"><Avatar name={entry.invitee.name} size={32}/><span>{entry.invitee.name}<small>{t("meet.people.ringing")}</small></span></li>)}</ul>
+      <ul>{invited.map((entry) => <li key={entry.invitee.id} className="mp-person"><Avatar id={entry.invitee.id} name={entry.invitee.name} size={32}/><span>{entry.invitee.name}<small>{t("meet.people.ringing")}</small></span></li>)}</ul>
     </section>}
   </div>;
 }

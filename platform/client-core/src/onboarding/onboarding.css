@@ -101,12 +101,7 @@
   justify-items: start;
 }
 
-.ob-avatar-actions > div {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
+.ob-avatar-actions .profile-avatar-controls { width: 100%; }
 
 .ob-button {
   display: inline-flex;

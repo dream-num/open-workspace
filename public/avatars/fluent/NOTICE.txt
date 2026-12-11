@@ -1,0 +1,34 @@
+Microsoft Fluent Emoji. Copyright (c) Microsoft Corporation. MIT License (LICENSE.txt).
+Source: https://github.com/microsoft/fluentui-emoji/tree/1ffb34c752ecf5d402f04cfb4b392c77f57c54bc/assets
+Office worker and technologist 3D portraits, cropped, placed on tinted backgrounds and encoded as 160 px WebP.
+
+101.webp  office-worker-light.webp
+102.webp  office-worker-medium-light.webp
+103.webp  office-worker-medium.webp
+104.webp  office-worker-medium-dark.webp
+105.webp  office-worker-dark.webp
+106.webp  man-office-worker-light.webp
+107.webp  man-office-worker-medium-light.webp
+108.webp  man-office-worker-medium.webp
+109.webp  man-office-worker-medium-dark.webp
+110.webp  man-office-worker-dark.webp
+111.webp  woman-office-worker-light.webp
+112.webp  woman-office-worker-medium-light.webp
+113.webp  woman-office-worker-medium.webp
+114.webp  woman-office-worker-medium-dark.webp
+115.webp  woman-office-worker-dark.webp
+116.webp  technologist-light.webp
+117.webp  technologist-medium-light.webp
+118.webp  technologist-medium.webp
+119.webp  technologist-medium-dark.webp
+120.webp  technologist-dark.webp
+121.webp  man-technologist-light.webp
+122.webp  man-technologist-medium-light.webp
+123.webp  man-technologist-medium.webp
+124.webp  man-technologist-medium-dark.webp
+125.webp  man-technologist-dark.webp
+126.webp  woman-technologist-light.webp
+127.webp  woman-technologist-medium-light.webp
+128.webp  woman-technologist-medium.webp
+129.webp  woman-technologist-medium-dark.webp
+130.webp  woman-technologist-dark.webp

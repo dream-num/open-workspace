@@ -4,6 +4,7 @@ import {
   accountEvents,
   accountProfileSettings,
   accountRoutes,
+  avatarStyles,
   AVATAR_MAX_BASE64_LENGTH,
   AVATAR_MAX_BYTES,
   avatarUrl,
@@ -15,6 +16,7 @@ import {
   type SetAvatarInput,
   type UpdateProfileInput,
 } from "@open-workspace/core/accounts";
+import { memberPortraitIds, memberPortraitUrl } from "@open-workspace/core/member-portraits";
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -43,6 +45,18 @@ export const PROFILE_ROUTE = "/workspace-api/identity/profile";
 /** Organization-scoped live settings controlling whether members may edit their own name and avatar. */
 export const profileSettings: ConfigDefinition[] = [
   {
+    key: accountProfileSettings.defaultAvatarStyle,
+    version: 1,
+    type: "enum",
+    options: [...avatarStyles],
+    optionLabels: { portraits: "3D portraits", initials: "Name initials" },
+    label: "Default member avatar",
+    description: "Choose how members appear when they have no profile picture.",
+    default: "portraits",
+    scopes: ["organization"],
+    effect: "live",
+  },
+  {
     key: accountProfileSettings.memberCanEditName,
     version: 1,
     type: "boolean",
@@ -57,7 +71,7 @@ export const profileSettings: ConfigDefinition[] = [
     version: 1,
     type: "boolean",
     label: "Members may change their own profile photo",
-    description: "Whether members can upload a custom raster avatar (PNG, JPEG, GIF, or WebP) or remove it. Turn off for organizations that manage employee badge photos centrally.",
+    description: "Allow members to choose a built-in portrait, upload a photo (PNG, JPEG, GIF, or WebP), or restore the organization default.",
     default: true,
     scopes: ["organization"],
     effect: "live",
@@ -246,6 +260,36 @@ export function profileAndOnboardingService(options: ProfileOnboardingOptions) {
     return context.actor.id;
   };
 
+  async function saveAvatar(userId: string, input: SetAvatarInput): Promise<AvatarView> {
+    if ("portraitId" in input) {
+      if (!memberPortraitIds.includes(input.portraitId)) throw new WorkspaceError("invalid_input", "Unknown member portrait.");
+      const picture = memberPortraitUrl(input.portraitId);
+      const saved = await repository.atomically(store => store.removeUserAvatar(userId, picture));
+      if (!saved) throw new WorkspaceError("not_found", "Account profile was not found.");
+      return { userId, picture, avatarCustomized: true };
+    }
+    if (!isAllowedAvatarMediaType(input.mediaType)) {
+      throw new WorkspaceError("invalid_input", "Unsupported avatar media type. Upload a PNG, JPEG, GIF, or WebP image (SVG is not allowed).");
+    }
+    const bytes = decodeAvatarBase64(input.dataBase64);
+    const detected = detectRasterAvatarType(bytes);
+    if (!detected) {
+      throw new WorkspaceError("invalid_input", "Unsupported avatar image format. Upload a PNG, JPEG, GIF, or WebP image (SVG is not allowed).");
+    }
+    if (detected !== input.mediaType) {
+      throw new WorkspaceError("invalid_input", `Avatar image bytes (${detected}) do not match declared media type (${input.mediaType}).`);
+    }
+    const digest = createHash("sha256").update(bytes).digest("hex");
+    const picture = avatarUrl(userId, digest.slice(0, 12));
+    const updatedAt = clock();
+    const saved = await repository.atomically(store => store.putUserAvatar(
+      { userId, mediaType: detected, data: bytes, sha256: digest, updatedAt },
+      picture,
+    ));
+    if (!saved) throw new WorkspaceError("not_found", "Account profile was not found.");
+    return { userId, picture, mediaType: detected, sha256: digest, updatedAt, avatarCustomized: true };
+  }
+
   const capabilities: Capability[] = [
     capability<UpdateProfileInput>(accountCapabilities.updateProfile, async (input, context) => {
       const userId = requireInPerson(context, "update your profile");
@@ -310,36 +354,9 @@ export function profileAndOnboardingService(options: ProfileOnboardingOptions) {
       if (!policy.canEditAvatar) {
         throw new WorkspaceError("forbidden", "Your organization manages profile photos centrally.");
       }
-      if (!isAllowedAvatarMediaType(input.mediaType)) {
-        throw new WorkspaceError("invalid_input", "Unsupported avatar media type. Upload a PNG, JPEG, GIF, or WebP image (SVG is not allowed).");
-      }
-      const bytes = decodeAvatarBase64(input.dataBase64);
-      const detected = detectRasterAvatarType(bytes);
-      if (!detected) {
-        throw new WorkspaceError("invalid_input", "Unsupported avatar image format. Upload a PNG, JPEG, GIF, or WebP image (SVG is not allowed).");
-      }
-      if (detected !== input.mediaType) {
-        throw new WorkspaceError("invalid_input", `Avatar image bytes (${detected}) do not match declared media type (${input.mediaType}).`);
-      }
-      const digest = createHash("sha256").update(bytes).digest("hex");
-      const picture = avatarUrl(userId, digest.slice(0, 12));
-      const updatedAt = clock();
-      const saved = await repository.putUserAvatar(
-        { userId, mediaType: detected, data: bytes, sha256: digest, updatedAt },
-        picture,
-      );
-      if (!saved) {
-        throw new WorkspaceError("not_found", "Account profile was not found.");
-      }
+      const avatar = await saveAvatar(userId, input);
       await events?.publish(context, accountEvents.profileChanged.type, { account: userId, fields: ["avatar"] }, { subject: userId });
-      return {
-        userId,
-        picture,
-        mediaType: detected,
-        sha256: digest,
-        updatedAt,
-        avatarCustomized: true,
-      } satisfies AvatarView;
+      return avatar;
     }),
 
     capability<Record<string, never>>(accountCapabilities.removeAvatar, async (_input, context) => {
@@ -348,7 +365,7 @@ export function profileAndOnboardingService(options: ProfileOnboardingOptions) {
       if (!policy.canEditAvatar) {
         throw new WorkspaceError("forbidden", "Your organization manages profile photos centrally.");
       }
-      const removed = await repository.removeUserAvatar(userId);
+      const removed = await repository.atomically(store => store.removeUserAvatar(userId));
       if (!removed) {
         throw new WorkspaceError("not_found", "Account profile was not found.");
       }

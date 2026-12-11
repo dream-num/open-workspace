@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { Avatar } from "./PersonAvatar";
 import type { User } from "@open-workspace/core/api";
 import { useSession } from "./account";
 import { useBrand } from "./brand";
@@ -20,24 +21,7 @@ const TOOLTIP_DELAY_MS = 160;
 const TOOLTIP_GAP_PX = 6;
 const VIEWPORT_MARGIN_PX = 8;
 
-// Someone without a picture gets their initial on a color from the active interface pack's avatar palette.
-const tones = [
-  "var(--ow-palette-avatar-0, #1a73e8)", "var(--ow-palette-avatar-1, #d93025)",
-  "var(--ow-palette-avatar-2, #188038)", "var(--ow-palette-avatar-3, #e37400)",
-  "var(--ow-palette-avatar-4, #9334e6)", "var(--ow-palette-avatar-5, #129eaf)",
-  "var(--ow-palette-avatar-6, #c2185b)", "var(--ow-palette-avatar-7, #5f6368)",
-];
-const toneOf = (id: string) => tones[[...id].reduce((sum, letter) => (sum * 31 + letter.codePointAt(0)!) >>> 0, 7) % tones.length];
-
-export function Avatar({ user, name = user.name, size }: { user: User; name?: string; size: number }) {
-  const circle = { width: size, height: size };
-  // A picture kept elsewhere is fetched without saying which page asked for it.
-  if (user.picture) return <img className="avatar" style={circle} src={user.picture} alt="" referrerPolicy="no-referrer"/>;
-  const source = name.trim() || user.email?.trim() || "";
-  return <span className="avatar" style={{ ...circle, background: toneOf(user.id), fontSize: Math.round(size / 2) }} aria-hidden>
-    {[...source][0]?.toLocaleUpperCase() ?? "?"}
-  </span>;
-}
+export { Avatar } from "./PersonAvatar";
 
 /**
  * The organization's own mark in a header, before the account, where Google Workspace shows a company's logo

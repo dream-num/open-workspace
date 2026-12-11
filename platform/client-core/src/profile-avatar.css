@@ -1,0 +1,34 @@
+.profile-avatar-controls { flex: 1 1 200px; min-width: 0; }
+.profile-avatar-row { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 14px; align-items: center; }
+.profile-avatar-row .profile-avatar-controls { display: contents; }
+.profile-avatar-row .profile-avatar-controls > :not(.profile-avatar-actions) { grid-column: 1 / -1; }
+.profile-avatar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.profile-avatar-controls .profile-avatar-actions button {
+  display: inline-flex; width: auto; min-height: 34px; align-items: center; justify-content: center;
+  padding: 5px 12px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-pill);
+  background: var(--ow-color-surface); color: var(--ow-color-primary); cursor: pointer;
+  font: var(--ow-font-weight-medium) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-body);
+}
+.profile-avatar-gallery {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(48px, 1fr)); gap: 6px;
+  width: 100%; margin-top: 12px;
+}
+.profile-avatar-collections { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 14px; }
+.profile-avatar-controls .profile-avatar-collections button {
+  width: auto; padding: 4px 8px; border: 1px solid transparent; border-radius: var(--ow-radius-pill);
+  background: transparent; color: var(--ow-color-on-surface); cursor: pointer;
+  font: var(--ow-font-weight-medium) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-body);
+}
+.profile-avatar-controls .profile-avatar-collections button[aria-pressed="true"] {
+  border-color: var(--ow-color-primary); color: var(--ow-color-primary);
+}
+.profile-avatar-controls .profile-avatar-gallery button {
+  display: grid; place-items: center; justify-self: center; width: 48px; height: 48px; padding: 0;
+  border: 2px solid transparent; border-radius: 50%; background: transparent; cursor: pointer;
+}
+.profile-avatar-gallery img { display: block; border-radius: 50%; }
+.profile-avatar-controls .profile-avatar-gallery button:is(:hover, [aria-pressed="true"]) { border-color: var(--ow-color-primary); }
+.profile-avatar-controls button:focus-visible { outline: 2px solid var(--ow-color-primary); outline-offset: 2px; }
+.profile-avatar-controls button:disabled { cursor: default; }
+.profile-avatar-controls > span { display: block; margin-top: 8px; font-size: var(--ow-font-size-13); }
+.profile-avatar-controls > [role="alert"] { color: var(--ow-color-error); }

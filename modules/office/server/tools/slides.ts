@@ -2,7 +2,7 @@ import { slideElementText } from "../slide-text.ts";
 import { generateRandomId, ImageSourceType, LocaleType } from "@univerjs/core";
 import type { FUniver } from "@univerjs/core/facade";
 import {
-  CreateSlideByLayoutCommand, getSlidesEmptySnapshot, PageElementTypeEnum, PlaceholderTypeEnum, SlidePageLayoutTypeEnum,
+  applySlideElementPlainText, CreateSlideByLayoutCommand, getSlidesEmptySnapshot, PageElementTypeEnum, PlaceholderTypeEnum, SlidePageLayoutTypeEnum,
   type ISlideData, type ISlideImageElement, type ISlidePage, type ISlidePageElement, type ISlidePlaceholderElement,
 } from "@univerjs-pro/slides";
 import { fitSlideImageBox, type Box } from "../generate/illustration.ts";
@@ -90,7 +90,8 @@ export function reviewSlideTitle(presentation: Presentation, slideId: string, re
   const { elements, elementOrder = [] } = slide.getData();
   const title = elementOrder.map(id => elements[id]).find((element): element is ISlidePlaceholderElement =>
     element?.type === PageElementTypeEnum.Placeholder && TITLES.includes(element.placeholder.type));
-  if (!title?.text?.trim() || title.placeholder.textConfig?.textData || title.placeholder.textConfig?.textDataByLevel) {
+  const config = title?.placeholder.textConfig;
+  if (!title?.text?.trim() || (config?.textData && !title.custom?.brief) || config?.textDataByLevel) {
     throw new SlideError("Select a slide with a plain-text title.");
   }
   if (replacement === undefined) return title.text;
@@ -98,7 +99,7 @@ export function reviewSlideTitle(presentation: Presentation, slideId: string, re
   if (!current || !replacement.trim()) throw new SlideError("A replacement title must contain text.");
   const index = elementOrder.indexOf(title.id);
   slide.deleteElement(current);
-  slide.insertElement({ ...title, text: replacement }, index);
+  slide.insertElement(withWording(title, replacement), index);
   return replacement;
 }
 
@@ -112,6 +113,18 @@ function slideAt(presentation: Presentation, given: string | number | undefined)
   const slide = slides[index];
   if (!slide) throw new SlideError(`There is no slide ${given}. The presentation has ${slides.length} slide${slides.length === 1 ? "" : "s"}, numbered from 1.`);
   return { slide, index };
+}
+
+/** Replacing a brief's words must retain their contrast against the slide background. */
+function withWording(element: ISlidePlaceholderElement, text: string) {
+  const style = element.placeholder.textConfig?.textData?.documentStyle;
+  if (element.custom?.brief && style) {
+    return applySlideElementPlainText(element, text, {
+      textStyle: style.textStyle, horizontalAlign: style.renderConfig?.horizontalAlign, verticalAlign: style.renderConfig?.verticalAlign,
+    }) ?? { ...element, text };
+  }
+  const { textConfig: _text, ...placeholder } = element.placeholder;
+  return { ...element, placeholder, text };
 }
 
 /** The layout page a slide follows, with its placeholders. */
@@ -140,10 +153,8 @@ function fillPlaceholder(presentation: Presentation, slide: Slide, roles: string
     const current = slide.getElementById(own.id);
     if (current) slide.deleteElement(current);
   }
-  const { textConfig: _text, ...placeholder } = source;
-  slide.insertElement({
-    id: own?.id ?? generateRandomId(6), type: PageElementTypeEnum.Placeholder, placeholder, transform, text: text.replace(/\r\n?/g, "\n"),
-  } as ISlidePlaceholderElement, index);
+  const element: ISlidePlaceholderElement = own ?? { id: generateRandomId(6), type: PageElementTypeEnum.Placeholder, placeholder: source, transform };
+  slide.insertElement(withWording(element, text.replace(/\r\n?/g, "\n")), index);
 }
 
 export interface NewSlide { layout?: Layout; title?: string; body?: string; notes?: string }

@@ -2,11 +2,13 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalSt
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { sessionScope, useSession } from "@open-workspace/client-core/account";
+import { attentionCardHost } from "@open-workspace/client-core/attention";
+import { MaterialButton } from "@open-workspace/client-core/ui/MaterialButton";
 import { appById, appName } from "@open-workspace/client-core/apps";
 import { requestPage } from "@open-workspace/core/request";
 import { knowledgeCapabilities } from "@open-workspace/core/knowledge";
 import { UserText } from "@open-workspace/client-core/text";
-import { callCapability } from "@open-workspace/client-core/capabilities";
+import { callCapability, capabilityLabel } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import type { WorkspaceFile } from "@open-workspace/client-core/model";
 import { errorText } from "@open-workspace/client-core/shell";
@@ -182,8 +184,8 @@ function Step({ step, scoped = false }: { step: RunStep; scoped?: boolean }) {
   const title = stepTitle(step.capability, scoped, t);
   return <li className={`cp-step cp-step-${step.outcome}`} data-capability={step.capability}>
     <Build size={18} className="cp-step-tool"/>
-    <div className="cp-step-title"><span>{title || step.title}</span>{title
-      ? <details><summary>{t("copilot.source.details")}</summary><code>{step.capability}</code></details> : <code>{step.capability}</code>}
+    <div className="cp-step-title">
+      <details><summary>{title || capabilityLabel(t, step.capability, step.title)}</summary><code>{step.capability}</code></details>
       {step.reason && step.outcome !== "done" && <span className="cp-step-reason">{step.reason}</span>}</div>
     <span className="cp-step-outcome">{outcomeIcon(step.outcome)}{t(`copilot.step.${step.outcome}`)}</span>
   </li>;
@@ -217,6 +219,9 @@ function TurnView({ turn, target, store, sourceLabels, showFeedbackRequest }: { 
   const { say, answer } = store;
   const t = useT();
   const { run } = turn;
+  const ask = turn.ask;
+  const input = ask?.input;
+  const folder = ask?.capability === "drive.folder.create" && input && typeof input === "object" ? input : undefined;
   const article = useRef<HTMLElement>(null);
   const scoped = Boolean(run.sourceSelection?.length);
   useEffect(() => {
@@ -344,14 +349,21 @@ function TurnView({ turn, target, store, sourceLabels, showFeedbackRequest }: { 
         skillId={run.skills?.[0]?.id}
       />}
     </>}
+    {turn.ask && <div ref={attentionCardHost}/>}
     {turn.ask && <div className="cp-ask" role="alertdialog" aria-label={t("copilot.ask.title")}>
       <p className="cp-ask-title">{t("copilot.ask.title")}</p>
-      <p className="cp-ask-what"><code>{turn.ask.capability}</code></p>
+      <p className="cp-ask-what">
+        {folder && "project" in folder && folder.project === true
+          ? t("copilot.ask.sharedDrive")
+          : capabilityLabel(t, turn.ask.capability, run.steps.find(step => step.call === turn.ask?.call)?.title)}
+        {folder && "name" in folder && typeof folder.name === "string" && <> · <UserText>{folder.name}</UserText></>}
+      </p>
       <p className="cp-ask-effect">{t(turn.ask.effect === "destructive" ? "copilot.ask.destructive" : turn.ask.capability === capability("organization.invitation.create") ? "copilot.ask.invitation" : turn.ask.effect === "write" ? "copilot.ask.write" : "copilot.ask.external")}</p>
       {turn.run.context?.providerId === SETUP_CONTEXT && turn.ask.input !== undefined && <pre className="cp-ask-input">{JSON.stringify(turn.ask.input, null, 2)}</pre>}
+      <details className="cp-ask-details"><summary>{t("copilot.source.details")}</summary><code>{turn.ask.capability}</code></details>
       <div className="cp-ask-actions">
-        <button type="button" className="secondary" onClick={() => void answer(turn, false)}>{t("copilot.ask.deny")}</button>
-        <button type="button" className="primary" onClick={() => void answer(turn, true)}>{t("copilot.ask.allow")}</button>
+        <MaterialButton variant="outlined" onClick={() => void answer(turn, false)}>{t("copilot.ask.deny")}</MaterialButton>
+        <MaterialButton variant="filled" onClick={() => void answer(turn, true)}>{t("copilot.ask.allow")}</MaterialButton>
       </div>
       {/* The question is a request (AP3): it is decided here, on its page, or on a phone, by the same decision. */}
       <p className="cp-ask-elsewhere">{t("copilot.ask.elsewhere")} <a href={turn.ask.link ?? `#/requests/${encodeURIComponent(turn.ask.id)}`}>{t("copilot.ask.open")}</a></p>
@@ -1182,6 +1194,7 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
     />}
     {/* Typing or speaking into the composer ends an answer that is being read aloud. */}
     <div className="cp-dock">
+      {privateThread && !conversation.turns.some(turn => turn.ask) && <div className="cp-thread-card" ref={attentionCardHost}/>}
       {!privateThread && <ContextChip {...active}/>}
       <input
         ref={fileInputRef}

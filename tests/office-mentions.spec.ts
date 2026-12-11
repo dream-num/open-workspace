@@ -135,7 +135,7 @@ test("Sheets: @ in a cell writes the field into the cell's text and Undo takes i
   await ada.keyboard.press("Escape");
 });
 
-test("Docs: the panel's keys, the editor's own Undo, and a second person's editor seeing the mention as it is written", async () => {
+test("Docs: the panel's keys, the editor's own Undo and Redo within the delay, and a second person's editor seeing the mention as it is written", async () => {
   test.setTimeout(180_000);
   const [, ada, gracePage] = accounts;
   await clear(gracePage);
@@ -168,11 +168,19 @@ test("Docs: the panel's keys, the editor's own Undo, and a second person's edito
   const fields = async (page: Page) => ((await downloadSnapshot(page)) as { data: { body: { customRanges?: { rangeType: number }[] } } }).data.body.customRanges?.filter((range) => range.rangeType === 1).length ?? 0;
   await expect.poll(() => fields(gracePage), { timeout: 30_000 }).toBe(1);
 
-  // The editor's own Undo takes the pick back: the mention leaves the text, and Grace is not told.
+  // The editor's own Undo takes the pick back within the delay: the mention leaves the text, and the notice goes.
   await ada.keyboard.press("Control+z");
   await expect.poll(() => mentioned(ada, doc.id), { timeout: 30_000 }).toEqual([]);
-  await pastTheDelay(ada);
+  await expect(notice(ada)).toHaveCount(0, { timeout: 15_000 });
   expect(await officeMentions(gracePage)).toEqual([]);
+  // Redo puts it back before the delay ended: it is held again, the notice returns, and Grace is told once.
+  await ada.keyboard.press("Control+y");
+  await expect.poll(() => mentioned(ada, doc.id), { timeout: 30_000 }).toEqual([expect.objectContaining({ person: { id: grace, name: "Grace Hopper" } })]);
+  await expect(notice(ada)).toContainText(/^Grace Hopper will be notified/, { timeout: 15_000 });
+  await expect.poll(() => officeMentions(gracePage), { timeout: 40_000 }).toHaveLength(1);
+  await pastTheDelay(ada);
+  expect(await officeMentions(gracePage)).toHaveLength(1);
+  await clear(gracePage);
 });
 
 test("Sheets: a cell whose draft became a formula while it holds a mention is not committed, with the reason", async () => {

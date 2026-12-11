@@ -22,7 +22,7 @@ const TEXT_MAX = 10_000;
 interface MentionInput { person: string; replace?: string; withoutNotifying?: boolean }
 interface Written { text: string; mentions?: MentionInput[] }
 interface Listed {
-  commentId: string; author: { id: string; name: string }; text: string; createdAt: number;
+  commentId: string; replyToCommentId?: string; author: { id: string; name: string }; text: string; createdAt: number;
   mentions: { person: { id: string; name: string }; withoutNotifying?: true }[];
 }
 
@@ -40,6 +40,7 @@ const mentions: JsonSchema = {
 };
 const threadId: JsonSchema = { type: "string", minLength: 1, maxLength: 200, description: "The thread's id, as office.comment.list gives it." };
 const commentId: JsonSchema = { type: "string", minLength: 1, maxLength: 200, description: "The comment's id, as office.comment.list gives it." };
+const replyToCommentId: JsonSchema = { ...commentId, description: "The id of the comment this reply answers within the same thread. Omit it for an ordinary thread reply." };
 const person: JsonSchema = { type: "object", required: ["id", "name"], properties: { id: { type: "string" }, name: { type: "string" } } };
 const place = {
   quote: { type: "string", minLength: 1, maxLength: 1000, pattern: "^[^\\u0000-\\u001f]*$", description: "In a doc or a smart doc: the words of the body it is about, exactly as they are there and inside one paragraph; their first occurrence." },
@@ -53,7 +54,7 @@ const place = {
 const comment: JsonSchema = {
   type: "object", required: ["commentId", "author", "text", "createdAt", "mentions"],
   properties: {
-    commentId: { type: "string" }, author: person, text: { type: "string" }, createdAt: { type: "number", description: "When it was written, in milliseconds." },
+    commentId: { type: "string" }, replyToCommentId, author: person, text: { type: "string" }, createdAt: { type: "number", description: "When it was written, in milliseconds." },
     mentions: { type: "array", items: { type: "object", required: ["person"], properties: { person, withoutNotifying: { type: "boolean", description: "Set when its author chose to tell nobody of it." } } } },
   },
 };
@@ -74,7 +75,7 @@ export function commentTools({ kit, comments, authorization, names, findable }: 
     const mentioned = kept.map((each) => [...commentMentions(file, each.content).values()]);
     const now = await names(context, mentioned.flat().map((mention) => mention.person));
     return kept.map((each, index) => ({
-      commentId: each.commentId, author: each.author, text: readComment(each.body, now), createdAt: each.createdAt,
+      commentId: each.commentId, ...(each.replyToCommentId !== undefined ? { replyToCommentId: each.replyToCommentId } : {}), author: each.author, text: readComment(each.body, now), createdAt: each.createdAt,
       mentions: mentioned[index].map((mention) => ({
         person: { id: mention.person, name: now.get(mention.person) ?? mention.label.replace(/^@/, "") }, ...(mention.withoutNotifying ? { withoutNotifying: true as const } : {}),
       })),
@@ -108,13 +109,14 @@ export function commentTools({ kit, comments, authorization, names, findable }: 
   const speaking = (tool: Capability): Capability => ({
     ...tool,
     async confirmation(given, context) {
-      const input = given as unknown as Written & { id: string; threadId?: string; commentId?: string } & CommentPlace;
+      const input = given as unknown as Written & { id: string; threadId?: string; commentId?: string; replyToCommentId?: string } & CommentPlace;
       const told = (input.mentions ?? []).filter((mention) => !mention.withoutNotifying).map((mention) => mention.person);
       const now = await names(context, told);
       return {
         shown: told.length ? { recipients: told.map((each) => now.get(each) ?? each) } : {},
         bound: {
           file: input.id, thread: input.threadId ?? null, comment: input.commentId ?? null, place: Object.keys(place).map((name) => input[name as keyof CommentPlace] ?? null),
+          ...(input.replyToCommentId !== undefined ? { replyToCommentId: input.replyToCommentId } : {}),
           mentions: input.mentions ?? [], text: createHash("sha256").update(input.text).digest("hex"),
         },
       };
@@ -162,15 +164,18 @@ export function commentTools({ kit, comments, authorization, names, findable }: 
       const started = await comments.start(context, file.id, at, body);
       return answer(context, file.id, started.threadId, started.commentId);
     })),
-    speaking(capability<{ id: string; threadId: string } & Written>({
+    speaking(capability<{ id: string; threadId: string; replyToCommentId?: string } & Written>({
       ...command, id: "office.comment.reply", idempotent: false, acts,
       description: `Answers in a comment thread of a document of the editors, as its caller; commenting access is enough. ${TELLING}`,
-      input: { type: "object", required: ["id", "threadId", "text"], additionalProperties: false, properties: { id, threadId, text, mentions } },
+      input: { type: "object", required: ["id", "threadId", "text"], additionalProperties: false, properties: { id, threadId, replyToCommentId, text, mentions } },
       output: made,
     }, async (input, context) => {
       const file = await kit.fileOf(context, input.id, ...KINDS);
-      await threadOf(context, file.id, input.threadId);
-      const written = await comments.reply(context, file.id, input.threadId, await bodyOf(context, file.id, input));
+      const thread = await threadOf(context, file.id, input.threadId);
+      if (input.replyToCommentId !== undefined && !thread.comments.some((comment) => comment.commentId === input.replyToCommentId)) {
+        throw new WorkspaceError("not_found", "The comment to reply to no longer exists in this thread.");
+      }
+      const written = await comments.reply(context, file.id, input.threadId, await bodyOf(context, file.id, input), input.replyToCommentId);
       return answer(context, file.id, written.threadId, written.commentId);
     })),
     speaking(capability<{ id: string; threadId: string; commentId: string } & Written>({

@@ -55,6 +55,7 @@ const shared = "Your answer is given where several people hear or read it. Answe
 interface Index {
   search(input: KnowledgeSearchInput, context: ExecutionContext): Promise<KnowledgeSearchPage>;
   get(id: string, context: ExecutionContext): Promise<KnowledgePassage>;
+  shareable?(passage: KnowledgePassage): boolean;
   expand?(input: KnowledgeSearchInput, context: ExecutionContext, seeds: KnowledgePassage[],
     common: (resources: ResourceRef[]) => Promise<Set<string>>): Promise<KnowledgePassage[]>;
   visible?(context: ExecutionContext, candidates: KnowledgePassage[], additional?: undefined, mode?: "candidate"): Promise<Set<string>>;
@@ -189,7 +190,7 @@ export function audienceAnswers(index: Index, audiences: Audiences, models: Mode
       const pinned: KnowledgePassage[] = [];
       for (const ref of evidence.slice(0, most)) {
         const current = await index.get(ref.id, reader).catch(() => undefined);
-        if (!current || current.revision !== ref.revision || ref.id.startsWith("source.")) throw new WorkspaceError("precondition_failed", "The selected sources changed. Search again.");
+        if (!current || current.revision !== ref.revision || ref.id.startsWith("source.") || index.shareable?.(current) === false) throw new WorkspaceError("precondition_failed", "The selected sources changed. Search again.");
         pinned.push(current);
       }
       found = await filterForPartner(pinned, partner, most);
@@ -238,7 +239,7 @@ export function audienceAnswers(index: Index, audiences: Audiences, models: Mode
         const pinned: KnowledgePassage[] = [];
         for (const ref of evidence.slice(0, most)) {
           const current = await index.get(ref.id, reader).catch(() => undefined);
-          if (!current || current.revision !== ref.revision || ref.id.startsWith("source.")) throw new WorkspaceError("precondition_failed", "The selected sources changed. Search again.");
+          if (!current || current.revision !== ref.revision || ref.id.startsWith("source.") || index.shareable?.(current) === false) throw new WorkspaceError("precondition_failed", "The selected sources changed. Search again.");
           pinned.push(current);
         }
         found = await cut(pinned, place, most);

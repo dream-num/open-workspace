@@ -467,7 +467,7 @@ export const knowledge: ServerModule = {
       const targets = await graph.clueTargets(seeds, context, undefined, common);
       const clues = await index.clues(input, context, seeds, targets);
       return clues.map(clue => clue.passage).filter(publicSource);
-    }, get: searchSources.get, visible: index.visible }, audiences, services.find(MODELS), async reader => {
+    }, shareable: publicSource, get: searchSources.get, visible: index.visible }, audiences, services.find(MODELS), async reader => {
       if (!await host.isOn(reader.workspace, { fresh: true })) throw new WorkspaceError("not_enabled", "Knowledge is unavailable.");
     }));
     const tasks = services.get(TASKS);

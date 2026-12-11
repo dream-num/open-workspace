@@ -242,13 +242,13 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
     async function matches(refs: readonly ResourceRef[]): Promise<(ref: ResourceRef, passage?: string) => boolean> {
       // Only the policy source can attest that a policy is in force. An incidental graph mention cannot.
       if (type === "Policy") return ref => ref.type === "decisions.policy";
-      if (!term) return () => true;
+      if (!type) return () => true;
       const links = await store.searchEntities(context.workspace, refs);
       const ids = [...new Set(links.flatMap(link => link.entityIds))];
       const admitted = new Map<string, string | undefined>();
       for (let at = 0; at < ids.length && entityVisible; at += 100) {
         for (const entity of await store.entities(context.workspace, ids.slice(at, at + 100))) {
-          if (entity.type !== type || term.topic && entity.quote !== term.topic) continue;
+          if (entity.type !== type || term?.topic && entity.quote !== term.topic) continue;
           try {
             await entityVisible(entity.id, context);
             admitted.set(entity.id, entity.passage);

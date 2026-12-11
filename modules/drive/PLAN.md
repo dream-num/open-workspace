@@ -136,6 +136,16 @@ Proves: the scenarios above; the rules with a set clock in `server/unused-parts.
 
 Leaves for OD2's next steps: the image editor saving its source as a part and naming it with every save (`saveContent`'s `parts`); Office naming its pictures with every `mirror` and `save`, with `earlierVersions: "kept"`, and releasing the versions it prunes; and what is written under "Open" in the design.
 
+## OD2, step 3: Office's pictures on parts (Drive's share)
+
+Office's step ([Office's plan](../office/PLAN.md#od2-step-3-pictures-as-parts-of-the-file-in-progress)) needs three things of Drive, built in the same pull request ([#1326](https://github.com/dream-num/open-workspace/pull/1326)):
+
+- [x] `partEntry` on the documents port: a part whoever may see it, for a module whose own guard asks the caller.
+- [x] `adoptPart` on the documents port: bytes a module kept before parts become a part under their name, without access, lock, Trash, quota or limit, and without an event; run again, it answers the part there is.
+- [x] `PARTS_IN_USE`: the registry of the readers of which parts a file's content uses, one per kind.
+
+Proves: `server/parts.test.ts` (adopted bytes, the entry, the registry); through Office, OD2-AT-11 to OD2-AT-16 in `apps/api/src/office-pictures.test.ts` on SQLite and PostgreSQL. No table changes.
+
 ## FR3: The first-day files
 
 - [x] Describe durable per-person sample ownership and the live checklist in the [Drive design](DESIGN.md#first-day-samples-fr3).

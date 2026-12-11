@@ -64,8 +64,9 @@ export interface FoundMention extends Omit<FoundField, "mentionId"> {
   commentId?: string;
 }
 
-/** The most letters of a field's text taken for the name it shows. */
-const MOST_LABEL = 300;
+/** The name a mention shows, from its place in a text: its first 300 letters, without marks and broken characters. */
+export const shownName = (text: string, start: number, end: number) =>
+  text.slice(start, end + 1).replace(/[\u0000-\u001f]/g, "").slice(0, 300).replace(/\p{Surrogate}/gu, "");
 
 /**
  * What a range says as a mention; nothing where it is none. A document's content is what its editors wrote, so each
@@ -97,10 +98,7 @@ export function mentionFields(body: IDocumentBody | undefined): FoundField[] {
   return rangesOf(body).flatMap((range) => {
     const said = mentionOfRange(range);
     return said ? [{ range, said }] : [];
-  }).sort((left, right) => left.range.startIndex - right.range.startIndex).map(({ range, said }) => {
-    const label = text.slice(range.startIndex, range.endIndex + 1).replace(/[\u0000-\u001f]/g, "").slice(0, MOST_LABEL).replace(/\p{Surrogate}/gu, "");
-    return { ...said, label };
-  });
+  }).sort((left, right) => left.range.startIndex - right.range.startIndex).map(({ range, said }) => ({ ...said, label: shownName(text, range.startIndex, range.endIndex) }));
 }
 
 /** The mentions of one text, at the place given. */

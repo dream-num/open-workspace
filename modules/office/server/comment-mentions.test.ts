@@ -129,3 +129,15 @@ test("a comment kept while the events cannot be published is told once by the ta
   await recover();
   assert.deepEqual(took(), []);
 });
+
+test("a comment or a person whose id is not well formed is no mention, and the others of the thread are told of and taken back all the same", async () => {
+  const { watched, context, took, tasks, logged } = store();
+  const reply = (replyID: string, content: string) => ({ unitID: "file", threadID: "t1", replyID, authorUserID: "ada", content, mentions: [] }) as never;
+  await watched.createRoot(root(comment(picked("b\ud800"), " and ", picked("bob"))), context);
+  assert.deepEqual(took(), [{ type: "created", person: "bob", comment: "file/t1" }]);
+  for (const id of ["r\ud800", "a\u0000b", "x".repeat(200)]) await watched.createReply(reply(id, comment(picked("carol"))), context);
+  assert.deepEqual(took(), []);
+  await watched.deleteComment({ unitID: "file", threadID: "t1" } as never, context);
+  assert.deepEqual(took(), [{ type: "removed", person: "bob", comment: "file/t1", reason: "deleted" }]);
+  assert.deepEqual([tasks.size, logged], [0, []]);
+});

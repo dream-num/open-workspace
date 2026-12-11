@@ -3,9 +3,9 @@ import { CustomRangeType, type IDocumentBody } from "@univerjs/core";
 import type { CommentRecord, ICommentDatabaseAdapter } from "@univerjs-pro/collaboration-comment-service";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import type { MentionCreated, MentionRemoved } from "@open-workspace/core/mention";
-import { OFFICE_MENTION_PICKED_IN, OFFICE_MENTION_WITHOUT_NOTIFYING, type OfficeMentionAnchor } from "@open-workspace/core/office-mention";
+import { OFFICE_MENTION_PICKED_IN, OFFICE_MENTION_WITHOUT_NOTIFYING, isOfficeMentionId, type OfficeMentionAnchor } from "@open-workspace/core/office-mention";
 import type { Tasks } from "@open-workspace/server-core/tasks";
-import { authorOf, findable, mentionRefOf, officeMentionEvents, type MentionTelling } from "./mentions.ts";
+import { authorOf, findable, mentionRefOf, officeMentionEvents, shownName, type MentionTelling } from "./mentions.ts";
 
 /*
  * Mentions in comments, read on the server (MN3; decision 0094, points 5 and 6). In a comment a mention is the SDK's own
@@ -46,8 +46,7 @@ export function commentBody(content: string): IDocumentBody {
 
 /** The `MENTION` ranges of a comment that name a person, in the order of the text. */
 export const commentMentionRanges = (body: IDocumentBody) => (Array.isArray(body.customRanges) ? body.customRanges : [])
-  .filter((range) => range?.rangeType === CustomRangeType.MENTION && typeof range.rangeId === "string" && range.rangeId && range.rangeId.length <= 256
-    && !/[\u0000-\u001f\u007f]/.test(range.rangeId) && Number.isSafeInteger(range.startIndex) && Number.isSafeInteger(range.endIndex) && range.endIndex >= range.startIndex)
+  .filter((range) => range?.rangeType === CustomRangeType.MENTION && isOfficeMentionId(range.rangeId, 256) && Number.isSafeInteger(range.startIndex) && Number.isSafeInteger(range.endIndex) && range.endIndex >= range.startIndex)
   .sort((left, right) => left.startIndex - right.startIndex);
 
 /**
@@ -66,7 +65,7 @@ export function commentMentions(unit: string, content: string | undefined): Map<
     const before = found.get(range.rangeId);
     if (before && (before.tells || !tells)) continue;
     found.set(range.rangeId, {
-      person: range.rangeId, label: body.dataStream.slice(range.startIndex, range.endIndex + 1).replace(/[\u0000-\u001f]/g, ""), tells,
+      person: range.rangeId, label: shownName(body.dataStream, range.startIndex, range.endIndex), tells,
       ...(quiet ? { withoutNotifying: true as const } : {}),
     });
   }
@@ -144,9 +143,10 @@ export function watchCommentMentions(store: ICommentDatabaseAdapter) {
     write: () => Promise<Result>, done: (result: Result) => boolean): Promise<Result> {
     const caller = context.customData.context as ExecutionContext | undefined;
     const { unitID: file, threadID: thread } = at;
-    const comments = touched.map(({ id, before }) => ({ id, told: [...commentMentions(file, before).values()].filter((mention) => mention.tells).map((mention) => mention.person) }));
+    // A comment whose id is not well formed is no place of a mention, and does not keep the others of its thread from being told of.
+    const comments = touched.filter(({ id }) => isOfficeMentionId(id)).map(({ id, before }) => ({ id, told: [...commentMentions(file, before).values()].filter((mention) => mention.tells).map((mention) => mention.person) }));
     const tell = telling;
-    if (!tell || !caller || !(comments.some((comment) => comment.told.length) || commentMentions(file, after).size)
+    if (!tell || !caller || !comments.length || !isOfficeMentionId(thread) || !(comments.some((comment) => comment.told.length) || commentMentions(file, after).size)
       || !tell.events.definitions().some((event) => event.type === officeMentionEvents.created.type) || !await tell.isFile(caller.workspace, file)) return write();
     const { workspace, actor, channel, requestId, correlationId, causationId } = caller;
     const intent: Intent = { write: randomUUID(), file, thread, comments, actor: { workspace, actor, channel, requestId, correlationId, causationId } };

@@ -621,7 +621,7 @@ jobs:
           done
           curl -fsS "$WORKSPACE_RTC_CALL_VOICE_URL/health/ready"
           export WORKSPACE_TEST_EXPECT_CALL_VOICE=ready
-          specs=(tests/meet-media.spec.ts tests/meet-noise.spec.ts tests/meet-captions.spec.ts tests/meet-stays.spec.ts)
+          specs=(tests/meet-media.spec.ts tests/meet-noise.spec.ts tests/meet-captions.spec.ts tests/meet-stays.spec.ts tests/meet-floating.spec.ts)
           if [ "$NATIVE_RECORDING" = true ]; then
             if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
               sudo apt-get update -qq

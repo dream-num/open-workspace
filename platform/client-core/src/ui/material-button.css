@@ -1,0 +1,8 @@
+.ow-material-button {
+  --md-sys-color-primary: var(--ow-color-primary);
+  --md-sys-color-secondary-container: var(--ow-color-secondary-container);
+  --md-sys-color-on-secondary-container: var(--ow-color-on-secondary-container);
+  --md-sys-color-outline: var(--ow-color-outline);
+  --md-sys-color-on-surface: var(--ow-color-on-surface);
+  --md-sys-typescale-label-large-font: var(--ow-font-family-body);
+}

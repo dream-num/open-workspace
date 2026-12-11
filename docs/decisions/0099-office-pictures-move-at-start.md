@@ -1,4 +1,4 @@
-# 0098 Office's stored pictures move onto parts at each start, and the SDK's records stay read-only meanwhile
+# 0099 Office's stored pictures move onto parts at each start, and the SDK's records stay read-only meanwhile
 
 Date: 2026-12-11. Status: proposed with OD2's third step ([#1326](https://github.com/dream-num/open-workspace/pull/1326)), for the owner to accept. Applies [decision 0093](0093-one-drive-file-parts-and-one-picker.md), point 4 ("Pictures already stored move forward on both databases"), and [decision 0075](0075-trial-internet-stored-data-imports-data-nodes.md) (stored data never loses what people saved).
 

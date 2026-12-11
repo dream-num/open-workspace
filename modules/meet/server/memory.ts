@@ -40,13 +40,19 @@ export function memoryMeet(): MeetRepository {
       state.meetings.set(meeting.id, copy(meeting));
       return true;
     },
+    async projectSchedule(workspace, id, change) {
+      const room = state.meetings.get(id);
+      const next = room?.workspace === workspace ? change(copy(room)) : undefined;
+      if (next) state.meetings.set(id, copy(next));
+      return next;
+    },
     async putMeeting(meeting) {
       if ([...state.meetings.values()].some((entry) => entry.code === meeting.code && entry.id !== meeting.id)) throw new Error(`The code ${meeting.code} is taken.`);
       state.meetings.set(meeting.id, copy(meeting));
     },
     async meetingsOf(workspace, user, limit) {
       return [...state.meetings.values()]
-        .filter((meeting) => meeting.workspace === workspace && (meeting.host === user || meeting.cohosts.includes(user) || meeting.invitees.includes(user)))
+        .filter((meeting) => meeting.workspace === workspace && !meeting.calendarSchedule?.cancelled && (meeting.host === user || meeting.cohosts.includes(user) || meeting.invitees.includes(user)))
         .sort((left, right) => right.createdAt - left.createdAt || right.id.localeCompare(left.id)).slice(0, limit).map(copy);
     },
     async messages(workspace, call, limit) {

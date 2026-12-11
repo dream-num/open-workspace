@@ -94,10 +94,10 @@ export interface EventView {
   id: string; calendar: string; uid: string; time: EventTime; recurrence?: string; exdates?: string[]; title: string; description?: string; location?: string;
   eventKind?: EventKind; autoDecline?: boolean; declineMessage?: string; resources?: EventResourceView[];
   mailSource?: { mailbox: string; messageId: string; subject: string; category: string };
-  attendees: { id: string; name?: string }[]; attachments: { type: string; id: string }[]; busy: boolean; visibility: Visibility; defaults?: string[];
+  attendees: { id: string; name?: string; picture?: string }[]; attachments: { type: string; id: string }[]; busy: boolean; visibility: Visibility; defaults?: string[];
   version: number; canEdit: boolean; invited?: true; hidden?: true; reminderMinutes?: number | null;
   /** G7: guests of one occurrence only, and what invitees answered (MA10 adds attending-agent badge & private update). */
-  occurrences?: { recurrenceId: string; attendees: { id: string; name?: string }[] }[];
+  occurrences?: { recurrenceId: string; attendees: { id: string; name?: string; picture?: string }[] }[];
   responses?: { person: string; recurrenceId?: string; response: Response; agentName?: string; label?: string; update?: string }[];
   allowAttendingAgents?: boolean;
   externalSync?: ExternalWriteOutcome;

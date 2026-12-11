@@ -190,6 +190,8 @@ export interface ModelUseDeclaration {
   priority?: "interactive" | "batch";
   /** The module’s organization boolean setting which restricts this use to connections marked private. */
   privateConnectionSetting?: string;
+  /** A use with its own primary may recover with the organization's confirmed role models after its explicit fallbacks. */
+  roleFallback?: boolean;
   /**
    * The kinds of data a call of this use sends to its model (data-policy.ts): what an organization's policy keeps on
    * connections marked private (A2). A use that says nothing is held to every kind a policy names.

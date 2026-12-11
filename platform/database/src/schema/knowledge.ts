@@ -97,7 +97,7 @@ const corrections = `CREATE TABLE knowledge_expertise_exclusions (
 export const knowledgeExpertiseMigration: Migration = {
   id: 318, name: "personal exclusions from evidence-backed expertise suggestions", sqlite: corrections, postgres: corrections,
 };
-export const knowledgeGraphTables = ["knowledge_entities", "knowledge_relations", "knowledge_provenance", "knowledge_expertise_exclusions", "knowledge_search_checkpoints"] as const;
+export const knowledgeGraphTables = ["knowledge_entities", "knowledge_relations", "knowledge_provenance", "knowledge_expertise_exclusions", "knowledge_search_checkpoints", "knowledge_search_targets"] as const;
 
 const ontologyVersions = `CREATE TABLE knowledge_ontology_versions (
   workspace_id TEXT NOT NULL REFERENCES workspaces(id), revision INTEGER NOT NULL, published INTEGER NOT NULL,

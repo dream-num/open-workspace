@@ -111,3 +111,20 @@ export const knowledgeLexicalTokensMigration: Migration = {
   sqlite: "SELECT 1;",
   postgres: localeIndependentPostgres,
 };
+
+// A legacy worker may still be writing the single-cluster checkpoint during a rolling upgrade.
+const searchTargets = `
+  CREATE TABLE knowledge_search_targets (
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    target TEXT NOT NULL, version BIGINT NOT NULL, resource_key TEXT NOT NULL,
+    PRIMARY KEY(workspace_id,target)
+  );
+  INSERT INTO knowledge_search_targets(workspace_id,target,version,resource_key)
+    SELECT workspace_id,target,version,resource_key FROM knowledge_search_checkpoints;
+  ALTER TABLE knowledge_resources ADD COLUMN acl_version BIGINT NOT NULL DEFAULT 0;
+  CREATE INDEX knowledge_acl_versions ON knowledge_resources(workspace_id,acl_version,resource_key);`;
+
+export const knowledgeTargetsMigration: Migration = {
+  id: 837, name: "independent keyword index checkpoints and resource access revisions",
+  sqlite: searchTargets, postgres: searchTargets,
+};

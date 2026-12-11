@@ -5,6 +5,7 @@ import { addFacts, dropFactsIn, dropFactsOf, entityFilters, forgetExtractions, g
 import { archivePreviousPassages, bitemporalRepository, closeFactsOfDeletedResource } from "./knowledge-bitemporal.ts";
 import { currentPassage, resourceJoin } from "./knowledge-passage.ts";
 import { sourceTermCounts } from "./knowledge-terms.ts";
+import { searchStore } from "./knowledge-search.ts";
 export { currentPassage, resourceJoin } from "./knowledge-passage.ts";
 
 export type Argument = string | number | null;
@@ -44,7 +45,7 @@ const validPlace = (workspace: string, place: ResourceRef) => {
   return resourceKey(place);
 };
 
-async function tick(sql: IndexSql, workspace: string) {
+export async function tick(sql: IndexSql, workspace: string) {
   const [row] = await sql.rows(`INSERT INTO knowledge_epochs(workspace_id,generation) VALUES($1,1)
     ON CONFLICT(workspace_id) DO UPDATE SET generation=knowledge_epochs.generation+1 RETURNING generation`, [workspace]);
   return Number(row.generation);
@@ -79,27 +80,7 @@ export function knowledgeRepository(rootSql: IndexSql, search: SearchDialect, en
     ...graphRepository(sql, engine),
     ...bitemporalRepository(sql, engine),
     bitemporalAtomically: work => sql.atomically(tx => work(make(tx))),
-    async searchCheckpoint(workspace, target) {
-      const [row] = await sql.rows("SELECT version,resource_key FROM knowledge_search_checkpoints WHERE workspace_id=$1 AND target=$2", [workspace, target]);
-      return row ? { version: Number(row.version), key: String(row.resource_key) } : { version: 0, key: "" };
-    },
-    async searchChanges(workspace, after, limit) {
-      return (await sql.rows(`SELECT resource_key,search_version FROM knowledge_resources WHERE workspace_id=$1 AND search_version>0
-        AND (search_version>$2 OR (search_version=$2 AND resource_key>$3)) ORDER BY search_version,resource_key LIMIT $4`, [workspace, after.version, after.key, limit]))
-        .map(row => ({ key: String(row.resource_key), version: Number(row.search_version) }));
-    },
-    async searchExport(workspace, key, after, limit) {
-      return (await sql.rows(`SELECT p.id,p.module,p.resource_type,p.passage,p.words,m.passage_revision FROM knowledge_passages p ${resourceJoin}
-        WHERE p.workspace_id=$1 AND p.resource_key=$2 AND p.id>$3 ORDER BY p.id LIMIT $4`, [workspace, key, after, limit])).map(row => ({
-        id: String(row.id), module: String(row.module), type: String(row.resource_type), words: String(row.words), revision: currentPassage(row).revision,
-      }));
-    },
-    saveSearchCheckpoint: (workspace, target, previous, next) => sql.atomically(async tx => {
-      const [current] = await tx.rows("SELECT target,version,resource_key FROM knowledge_search_checkpoints WHERE workspace_id=$1", [workspace]);
-      if (current && current.target === target && (Number(current.version) !== previous.version || String(current.resource_key) !== previous.key)) return;
-      await tx.write(`INSERT INTO knowledge_search_checkpoints(workspace_id,target,version,resource_key) VALUES($1,$2,$3,$4)
-        ON CONFLICT(workspace_id) DO UPDATE SET target=excluded.target,version=excluded.version,resource_key=excluded.resource_key`, [workspace, target, next.version, next.key]);
-    }),
+    ...searchStore(sql),
     async claimOcr(workspace, id, version, owner, now) {
       return sql.atomically(async tx => {
         // The remote Read API retains a completed result for 24 hours. No document content lives in this receipt.
@@ -277,10 +258,10 @@ export function knowledgeRepository(rootSql: IndexSql, search: SearchDialect, en
     replaceExtraction: (resource, generation, revision, facts) => sql.atomically(async tx => {
       const coordinates = [resource.workspace, resourceKey(resource), generation, revision];
       const schema = await checkBitemporalSchema(tx);
-      await tx.write("UPDATE knowledge_epochs SET generation=generation+1 WHERE workspace_id=$1", [resource.workspace]);
-      const claimed = await tx.rows(`UPDATE knowledge_resources SET extracted_revision=$4 WHERE workspace_id=$1 AND resource_key=$2
+      const published = await tick(tx, resource.workspace);
+      const claimed = await tx.rows(`UPDATE knowledge_resources SET extracted_revision=$4,search_version=$5,projection_version=$5 WHERE workspace_id=$1 AND resource_key=$2
         AND extraction_generation=$3 AND extraction_revision=$4 AND extracted_revision IS NULL
-        AND EXISTS (SELECT 1 FROM knowledge_passages p WHERE p.workspace_id=$1 AND p.resource_key=$2) RETURNING module`, coordinates);
+        AND EXISTS (SELECT 1 FROM knowledge_passages p WHERE p.workspace_id=$1 AND p.resource_key=$2) RETURNING module`, [...coordinates, published]);
       if (!claimed.length) return;
       await dropFactsOf(tx, resource, "model", schema.facts);
       await addFacts(tx, resource, facts, Date.now(), schema.facts);
@@ -289,7 +270,17 @@ export function knowledgeRepository(rootSql: IndexSql, search: SearchDialect, en
       const [row] = await sql.rows(`SELECT p.passage,m.passage_revision,m.passage_updated_at FROM knowledge_passages p ${resourceJoin} WHERE p.workspace_id=$1 AND p.id=$2`, [workspace, id]);
       return row && currentPassage(row);
     },
-    search: query => query.place && query.place.workspace !== query.workspace ? Promise.resolve([]) : search(query, sql),
+    async search(query) {
+      if (query.place && query.place.workspace !== query.workspace) return [];
+      if (!query.about || query.words.length || usableVector(query.vector)) return search(query, sql);
+      if (query.limit <= 0 || query.after && query.after.score < 1) return [];
+      const args: Argument[] = [query.workspace];
+      const filters = passageFilters(query, value => "$" + args.push(value), "$1", engine);
+      if (query.after?.score === 1) filters.push("p.id>$" + args.push(query.after.id));
+      const rows = await sql.rows(`SELECT p.id,p.passage,m.passage_revision,m.passage_updated_at FROM knowledge_passages p ${resourceJoin}
+        WHERE ${filters.join(" AND ")} ORDER BY p.id LIMIT $${args.push(query.limit)}`, args);
+      return rows.map(row => ({ passage: currentPassage(row), cursor: { score: 1, id: String(row.id) } }));
+    },
     enabled: (workspace, module, places) => allowed(sql, workspace, module, places),
     async scopeState({ workspace, module, place }) {
       const [row] = await sql.rows("SELECT enabled,generation FROM knowledge_scopes WHERE workspace_id=$1 AND module=$2 AND place=$3",

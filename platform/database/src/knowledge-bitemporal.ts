@@ -9,8 +9,8 @@ import type {
   StoredKnowledgeConflict,
   StoredPassageVersion,
 } from "@open-workspace/knowledge-server/repository";
-import { currentPassage, personKey, postgresWordsQuery, resourceJoin, resourceKey, type Argument, type IndexSql, type Row } from "./knowledge.ts";
-import type { Engine } from "./knowledge-graph.ts";
+import { currentPassage, personKey, postgresWordsQuery, resourceJoin, resourceKey, tick, type Argument, type IndexSql, type Row } from "./knowledge.ts";
+import { entityFilters, type Engine } from "./knowledge-graph.ts";
 
 /*
  * Bitemporal knowledge persistence shared by SQLite and PostgreSQL (BP68; U.1, U.3, U.5, U.6, U.7).
@@ -449,18 +449,7 @@ export function bitemporalRepository(
         if (query.place) {
           filters.push(`EXISTS (SELECT 1 FROM knowledge_places l WHERE l.workspace_id=${alias}.workspace_id AND l.resource_key=${alias}.resource_key AND l.place=${bind(resourceKey(query.place))})`);
         }
-        if (query.entities) {
-          const typePred = query.entities.type ? ` AND e.type=${bind(query.entities.type)}` : "";
-          filters.push(`EXISTS (SELECT 1 FROM knowledge_entities e WHERE e.workspace_id=${alias}.workspace_id AND e.resource_key=${alias}.resource_key${typePred})`);
-        }
-        if (query.about) {
-          const entity = bind(query.about);
-          filters.push(
-            `(EXISTS (SELECT 1 FROM knowledge_entities e WHERE e.workspace_id=${alias}.workspace_id AND e.id=${entity} AND e.resource_key=${alias}.resource_key)
-              OR EXISTS (SELECT 1 FROM knowledge_provenance s JOIN knowledge_relations r ON r.workspace_id=s.workspace_id AND r.id=s.relation_id
-                WHERE s.workspace_id=${alias}.workspace_id AND s.resource_key=${alias}.resource_key AND (r.from_id=${entity} OR r.to_id=${entity})))`,
-          );
-        }
+        filters.push(...entityFilters(query, bind, alias));
         if (options.includePerson && query.person) {
           const pk = bind(personKey(query.person));
           if (alias === "p") {
@@ -630,6 +619,25 @@ export function bitemporalRepository(
 
     async erasePersonFacts(workspace, userId, personEntityId, extraPersonKeys = []) {
       return sql.atomically(async (tx) => {
+        // Withdraw derived person and entity postings in the same transaction. A participant is not necessarily the
+        // author, so erasing a person cannot remove another person's current document.
+        const personKeys = [...new Set([userId, ...extraPersonKeys].map(k => personKey(k.trim())).filter(Boolean))];
+        const args: Argument[] = [workspace, personEntityId];
+        const marked = marks(args, personKeys);
+        const invalidated = await tx.rows(`SELECT p.id,p.resource_key FROM knowledge_passages p WHERE p.workspace_id=$1 AND
+          (p.id IN (SELECT passage_id FROM knowledge_passage_people WHERE workspace_id=$1 AND person IN (${marked}))
+           OR p.resource_key IN (SELECT s.resource_key FROM knowledge_provenance s JOIN knowledge_relations r
+             ON r.workspace_id=s.workspace_id AND r.id=s.relation_id WHERE s.workspace_id=$1 AND (r.from_id=$2 OR r.to_id=$2)))`, args);
+        const erasedPassageIds = invalidated.map(row => String(row.id));
+        const changed = [...new Set(invalidated.map(row => String(row.resource_key)))];
+        const generation = await tick(tx, workspace);
+        for (let offset = 0; offset < changed.length; offset += 200) {
+          const bindings: Argument[] = [workspace, generation];
+          const resources = marks(bindings, changed.slice(offset, offset + 200));
+          await tx.write(`UPDATE knowledge_resources SET search_version=$2,projection_version=$2
+            WHERE workspace_id=$1 AND resource_key IN (${resources})`, bindings);
+        }
+
         // 1. Find & physically delete EVERY bitemporal version of facts about or attributed to this person (both raw userId and hashed personEntityId).
         const matchingFacts = await tx.rows(
           `SELECT id FROM knowledge_facts
@@ -671,7 +679,6 @@ export function bitemporalRepository(
           [workspace, userId],
         );
         const exclusionsDeleted = exclusions.length;
-        const personKeys = [...new Set([userId, ...extraPersonKeys].map((k) => k.trim()).filter(Boolean))];
         const personKeySet = new Set(personKeys.map((k) => k.toLowerCase()));
         if (personKeys.length) {
           const personArgs: Argument[] = [workspace];
@@ -728,7 +735,7 @@ export function bitemporalRepository(
           }
         }
 
-        return { factsDeleted, relationsDeleted, conflictsCleaned, exclusionsDeleted };
+        return { factsDeleted, relationsDeleted, conflictsCleaned, exclusionsDeleted, erasedPassageIds };
       });
     },
   };

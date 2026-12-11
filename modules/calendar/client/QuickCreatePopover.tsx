@@ -1,4 +1,6 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
+import { Checkbox } from "@open-workspace/client-core/ui/Checkbox";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { appointmentMeetingType } from "@open-workspace/calendar-contracts/booking";
 import { useSession } from "@open-workspace/client-core/account";
 import { appById, turnedOff } from "@open-workspace/client-core/apps";
@@ -7,12 +9,12 @@ import { MaterialButton } from "@open-workspace/client-core/ui/MaterialButton";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { Modal } from "@open-workspace/client-core/shell";
 import { composing } from "@open-workspace/client-core/text";
-import { AlignLeft, Building, CalendarDays, Clock3, ListChecks, Video, X } from "@open-workspace/client-core/ui/icons";
+import { AlignLeft, Building, CalendarDays, ChevronDown, Clock3, ListChecks, Users, Video, X } from "@open-workspace/client-core/ui/icons";
 import type { PlainDate, TimeZoneId } from "@open-workspace/core/localization";
 import { addDays } from "@open-workspace/intl/time";
 import { calendarApi, type CalendarView, type EventKind, type TimeInput } from "./api";
 import type { Draft } from "./EventDialog";
-import { dateText } from "./format";
+import { datesText, dateText, wallClockText } from "./format";
 import { anchoredPopoverPosition, repeatChoices, type AnchorRect } from "./layout";
 import { dueInput, todosApi, type TodoList } from "./todos";
 
@@ -65,18 +67,36 @@ export function QuickCreatePopover({ draft, anchor, calendars, todoLists, todosO
   const [description, setDescription] = useState(draft.description ?? "");
   const [calendar, setCalendar] = useState(draft.calendar ?? writable.find((entry) => entry.primary)?.id ?? writable[0]?.id ?? "");
   const [taskList, setTaskList] = useState(todoLists.find((entry) => entry.primary)?.id ?? todoLists[0]?.id ?? "");
-  const [addMeeting, setAddMeeting] = useState(draft.addMeeting ?? false);
+  const [guests, setGuests] = useState(draft.attendees ?? []);
+  const [meetingChoice, setAddMeeting] = useState(draft.addMeeting);
+  const addMeeting = meetingChoice ?? (canAddMeet && guests.length > 0 && calendars.some(entry => entry.defaultConferencing));
   const createdMeeting = useRef<string>(undefined);
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string>();
 
   const floating = Boolean(anchor && typeof window !== "undefined" && window.innerWidth >= 768);
 
+  const closing = useRef<Animation | null>(null);
+  useEffect(() => () => closing.current?.cancel(), []);
+  const dismiss = useCallback(() => {
+    const node = popoverRef.current;
+    if (!node || window.matchMedia("(prefers-reduced-motion: reduce)").matches) { onClose(); return; }
+    if (closing.current) return;
+    closing.current = node.animate([{ opacity: 1 }, { opacity: 0, transform: "scale(.98)" }], { duration: 100, fill: "forwards" });
+    closing.current.onfinish = onClose;
+  }, [onClose]);
+
   useLayoutEffect(() => {
     if (!floating || !anchor) { setPos(undefined); return; }
-    const height = popoverRef.current?.offsetHeight || 480;
-    setPos(anchoredPopoverPosition(anchor, 448, height, { width: window.innerWidth, height: window.innerHeight }));
-  }, [floating, anchor, mode, allDay, addMeeting, problem]);
+    const node = popoverRef.current;
+    if (!node) return;
+    const position = () => setPos(anchoredPopoverPosition(anchor, node.offsetWidth, node.offsetHeight, { width: window.innerWidth, height: window.innerHeight }));
+    position();
+    const observer = new ResizeObserver(position);
+    observer.observe(node);
+    window.addEventListener("resize", position);
+    return () => { observer.disconnect(); window.removeEventListener("resize", position); };
+  }, [floating, anchor]);
 
   useEffect(() => {
     if (!floating) return;
@@ -85,12 +105,12 @@ export function QuickCreatePopover({ draft, anchor, calendars, todoLists, todosO
       onClose();
     };
     const onKey = (ev: KeyboardEvent) => {
-      if (ev.key === "Escape" && !composing(ev)) { ev.preventDefault(); onClose(); }
+      if (ev.key === "Escape" && !ev.defaultPrevented && !composing(ev)) { ev.preventDefault(); dismiss(); }
     };
     const timer = window.setTimeout(() => document.addEventListener("pointerdown", onPointerDown), 0);
     window.addEventListener("keydown", onKey);
     return () => { window.clearTimeout(timer); document.removeEventListener("pointerdown", onPointerDown); window.removeEventListener("keydown", onKey); };
-  }, [floating, onClose]);
+  }, [floating, onClose, dismiss]);
 
   const buildDraftForFull = (): Draft => {
     const startMin = Number(startTime.slice(0, 2)) * 60 + Number(startTime.slice(3, 5));
@@ -99,7 +119,7 @@ export function QuickCreatePopover({ draft, anchor, calendars, todoLists, todosO
       date: startDate as PlainDate,
       endDate: endDate as PlainDate,
       minutes: startMin,
-      endMinutes: endMin > startMin ? endMin : Math.min(startMin + 60, 24 * 60 - 1),
+      endMinutes: endDate > startDate || endMin > startMin ? endMin : Math.min(startMin + 60, 24 * 60 - 1),
       allDay,
       title,
       location,
@@ -107,8 +127,8 @@ export function QuickCreatePopover({ draft, anchor, calendars, todoLists, todosO
       eventKind,
       calendar,
       recurrence: rule,
-      attendees: draft.attendees,
-      addMeeting,
+      attendees: guests,
+      addMeeting: meetingChoice,
     };
   };
 
@@ -135,7 +155,7 @@ export function QuickCreatePopover({ draft, anchor, calendars, todoLists, todosO
       const timeInput: TimeInput = allDay
         ? { kind: "allDay", start: startDate, end: addDays(endDate < startDate ? startDate : endDate, 1) }
         : { kind: "zoned", start: `${startDate}T${startTime}:00`, end: `${endDate < startDate ? startDate : endDate}T${endTime}:00`, timeZone: zone };
-      const attendees = (draft.attendees ?? []).map(entry => entry.id).filter(id => id !== session?.principal?.user.id);
+      const attendees = guests.map(entry => entry.id).filter(id => id !== session?.principal?.user.id);
       if (addMeeting && !createdMeeting.current) createdMeeting.current = await createEventMeeting(timeInput, zone, title, rule, attendees);
       await calendarApi.create({
         ...(attendees.length ? { attendees } : {}),
@@ -158,16 +178,17 @@ export function QuickCreatePopover({ draft, anchor, calendars, todoLists, todosO
 
   const repeats = repeatChoices((startDate || draft.date) as PlainDate, !allDay);
   const selectedCalendar = writable.find((entry) => entry.id === calendar);
-  const summaryText = allDay
-    ? (startDate === endDate
-      ? dateText(startDate as PlainDate, locale, { weekday: "long", month: "long", day: "numeric" })
-      : `${dateText(startDate as PlainDate, locale, { weekday: "short", month: "short", day: "numeric" })} – ${dateText(endDate as PlainDate, locale, { weekday: "short", month: "short", day: "numeric" })}`)
-    : `${dateText(startDate as PlainDate, locale, { weekday: "long", month: "long", day: "numeric" })}`;
+  const date = (startDate || draft.date) as PlainDate;
+  const lastDate = (endDate || date) as PlainDate;
+  const summaryDate = datesText(date, lastDate, locale, { weekday: date === lastDate ? "long" : "short", month: "short", day: "numeric" });
+  const weekday = dateText(date, locale, { weekday: "long" });
+  const selectedRepeat = repeats.find(choice => choice.rule === rule);
+  const timeRange = allDay ? t("calendar.allDay") : [startTime, endTime].filter(Boolean).map(value => wallClockText(value, locale)).join(" – ");
 
   const content = <form className="cal-quick-form" onSubmit={(ev) => void submit(ev)}>
     <div className="cal-dialog-head">
       <h2 id={heading} className="cal-visually-hidden">{t(mode === "task" ? "calendar.tasks.newTask" : "calendar.newEvent")}</h2>
-      <button type="button" className="cal-round" aria-label={t("calendar.close")} title={t("calendar.close")} onClick={onClose}><X size={18}/></button>
+      <button type="button" className="cal-round" aria-label={t("calendar.close")} title={t("calendar.close")} onClick={dismiss}><X size={18}/></button>
     </div>
     <input className="cal-title-field" aria-label={t("calendar.addTitle")} placeholder={t("calendar.addTitle")} autoFocus value={title}
       onChange={(ev) => setTitle(ev.target.value)}/>
@@ -188,8 +209,12 @@ export function QuickCreatePopover({ draft, anchor, calendars, todoLists, todosO
 
     <div className="cal-row">
       <Clock3 size={20} aria-hidden/>
-      <div className="cal-fields cal-quick-time">
-        <div className="cal-quick-date-summary">{summaryText}</div>
+      <details className="cal-quick-time">
+        <summary>
+          <ChevronDown size={16} aria-hidden/>
+          <span>{summaryDate} · {timeRange}</span>
+          <small>{zone}{mode === "event" && selectedRepeat && ` · ${t(`calendar.repeat.${selectedRepeat.id}`, { day: weekday })}`}</small>
+        </summary>
         <div className="cal-fields">
           <input type="date" aria-label={t("calendar.startDate")} value={startDate} onChange={(ev) => {
             const next = ev.target.value;
@@ -202,22 +227,35 @@ export function QuickCreatePopover({ draft, anchor, calendars, todoLists, todosO
           {(allDay || endDate !== startDate) && <input type="date" aria-label={t("calendar.endDate")} value={endDate} min={startDate} onChange={(ev) => setEndDate(ev.target.value)}/>}
         </div>
         <div className="cal-quick-time-opts">
-          <label className="cal-check"><input type="checkbox" checked={allDay} onChange={(ev) => setAllDay(ev.target.checked)}/>{t("calendar.allDay")}</label>
+          <label className="cal-check"><Checkbox checked={allDay} onChange={(ev) => setAllDay(ev.target.checked)}/>{t("calendar.allDay")}</label>
           {mode === "event" && <select aria-label={t("calendar.repeat")} value={rule ?? ""} onChange={(ev) => setRule(ev.target.value || null)}>
             {repeats.map((choice) => <option key={choice.id} value={choice.rule ?? ""}>
-              {t(`calendar.repeat.${choice.id}`, { day: new Intl.DateTimeFormat(locale, { weekday: "long", timeZone: "UTC" }).format(new Date(`${startDate || draft.date}T12:00:00Z`)) })}
+              {t(`calendar.repeat.${choice.id}`, { day: weekday })}
             </option>)}
           </select>}
         </div>
-      </div>
+      </details>
     </div>
+
+    {mode === "event" && <div className="cal-row"><Users size={20} aria-hidden/>
+      <div className="cal-fields cal-guests">
+        <PeoplePicker label={t("calendar.addGuests")} placeholder={t("calendar.addGuests")} kinds={["person", "agent"]}
+          exclude={[session?.principal?.user.id ?? "", ...guests.map(entry => entry.id)]}
+          onPick={entry => setGuests(current => [...current, { id: entry.id, name: entry.name }])}/>
+        {guests.length > 0 && <ul>{guests.map(entry => <li key={entry.id}>
+          {entry.name ?? entry.id}
+          <button type="button" className="cal-round small" aria-label={t("calendar.removeGuest", { name: entry.name ?? entry.id })}
+            onClick={() => setGuests(current => current.filter(other => other.id !== entry.id))}><X size={14}/></button>
+        </li>)}</ul>}
+      </div>
+    </div>}
 
     {mode === "event" && canAddMeet && <div className="cal-row cal-meet-row">
       <Video size={20} aria-hidden/>
       {addMeeting ? <div className="cal-meet-attached">
         <span>{t("calendar.meet.pending")}</span>
         <button type="button" className="cal-round tiny" aria-label={t("calendar.meet.remove")} onClick={() => setAddMeeting(false)}><X size={14}/></button>
-      </div> : <MaterialButton variant="outlined" onClick={() => setAddMeeting(true)}>{t("calendar.meet.add")}</MaterialButton>}
+      </div> : <MaterialButton variant="text" onClick={() => setAddMeeting(true)}>{t("calendar.meet.add")}</MaterialButton>}
     </div>}
 
     {mode === "event" && <div className="cal-row">
@@ -265,9 +303,9 @@ export function QuickCreatePopover({ draft, anchor, calendars, todoLists, todosO
       : { left: 16, top: 80 };
     const place = pos ?? fallbackPos;
     return <div ref={popoverRef} role="dialog" aria-labelledby={heading} className="cal-floating-popover cal-event-dialog cal-quick-popover"
-      style={{ left: place.left, top: place.top }}>
+      style={{ left: place.left, top: place.top, transformOrigin: place.left >= anchor!.right ? "left top" : "right top" }}>
       {content}
     </div>;
   }
-  return <Modal className="cal-event-dialog" labelledBy={heading} onClose={onClose}>{content}</Modal>;
+  return <Modal className="cal-event-dialog cal-quick-popover" labelledBy={heading} onClose={onClose}>{content}</Modal>;
 }

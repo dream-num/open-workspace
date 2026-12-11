@@ -1,3 +1,4 @@
+import { Checkbox } from "@open-workspace/client-core/ui/Checkbox";
 import { useEffect, useState } from "react";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import type { TimeZoneId } from "@open-workspace/core/localization";
@@ -17,7 +18,7 @@ export function PersonalTaskRules() {
     finally { setSaving(false); }
   }
   return <details className="cal-list cal-task-rules"><summary>{t("calendar.tasks.ruleSettings")}</summary>
-    {rules.map(rule => <label key={rule}><input type="checkbox" checked={settings.enabled.includes(rule)}
+    {rules.map(rule => <label key={rule}><Checkbox checked={settings.enabled.includes(rule)}
       disabled={saving || !settings.allowed.includes(rule) && !settings.enabled.includes(rule)} onChange={e => void toggle(rule, e.currentTarget.checked)}/>
       <span>{t(`calendar.tasks.rule.${rule}`)}{!settings.allowed.includes(rule) && <small> · {t("calendar.tasks.ruleLimited")}</small>}</span></label>)}
     {error && <p role="alert">{error}</p>}

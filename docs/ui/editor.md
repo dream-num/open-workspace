@@ -92,7 +92,7 @@ The threads, their editor and their commands are the SDK's; their look is the wo
 
 | Part | Here |
 | --- | --- |
-| Panel | Titled "Comments" in 16px/500; a 40px round close button; the filters are outlined chips 32px high, radius 8px |
+| Panel | Titled "Comments" in 16px/500; a 40px round close button; the filters are outlined chips 32px high, radius 8px, and on a phone the SDK's row of segments |
 | Thread | Radius 12px, padding 16px, 8px apart. At rest on the tonal surface; the one being read, or written, on white with a shadow, in the dark on a lighter surface |
 | Beside a cell | The same card, 320px wide, which scrolls as a whole beyond 480px or 70% of the window |
 | What it is on | One 12px line above the first comment: the quoted words, the cell and its sheet, the object and its slide |

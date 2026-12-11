@@ -32,6 +32,13 @@ export interface ActiveOfficeComment {
   text?: string;
 }
 
+/** Where the entries go: into the SDK's open menu, which `close` closes, or into one beside Resolve where it gives none. */
+interface CommentMenu {
+  sdk: HTMLElement;
+  own: readonly HTMLElement[];
+  close(): void;
+}
+
 /**
  * Pure React view for an active Office comment thread (Z.17 E.15, BP90):
  *   - Renders `<DecisionStanceSlot>` STRICTLY when the comment thread is a linked proposal.
@@ -53,8 +60,7 @@ export function OfficeCommentStanceOverlay({
   activeComment: ActiveOfficeComment | null;
   canPropose: boolean;
   initialTargets?: ReadonlyMap<string, DecisionStanceProposalTarget>;
-  /** Where the entries go: a place in the SDK's open menu, or beside Resolve for a comment the SDK gives no menu. */
-  menu?: { own: Element; sdk: Element };
+  menu?: CommentMenu;
 }) {
   const t = useT();
   const session = useSession();
@@ -141,17 +147,8 @@ export function OfficeCommentStanceOverlay({
 
   const effectiveCanPropose = canPropose && governanceEnabled;
   const hasEntries = evidencePickerReady || effectiveCanPropose;
-  // Resolve keeps its place when a comment is opened: the stylesheet leaves room for More on every comment.
-  useEffect(() => {
-    if (!hasEntries) return;
-    document.documentElement.dataset.officeCommentEntries = "1";
-    return () => { delete document.documentElement.dataset.officeCommentEntries; };
-  }, [hasEntries]);
-
-  if (!activeComment) return null;
-
-  const sourceId = `${fileId}:${activeComment.subUnitId}:${activeComment.threadId}`;
-  const linkedTarget = governanceEnabled
+  const sourceId = activeComment ? `${fileId}:${activeComment.subUnitId}:${activeComment.threadId}` : "";
+  const linkedTarget = governanceEnabled && activeComment
     ? (targets.get(sourceId) ?? targets.get(`${fileId}:${activeComment.threadId}`))
     : undefined;
 
@@ -254,26 +251,28 @@ export function OfficeCommentStanceOverlay({
     );
   }
 
-  const entries = <>
+  const entries = (before?: () => void) => <>
     {evidencePickerReady && (
-      <button type="button" data-testid="office-comment-use-as-evidence" onClick={openCommentAsEvidence}>
+      <button type="button" data-testid="office-comment-use-as-evidence" onClick={() => { before?.(); openCommentAsEvidence(); }}>
         {t("office.comment.useAsEvidence")}
       </button>
     )}
     {effectiveCanPropose && !linkedTarget && (
-      <button type="button" data-testid="office-comment-propose-btn" onClick={() => void openPicker()}>
+      <button type="button" data-testid="office-comment-propose-btn" onClick={() => { before?.(); void openPicker(); }}>
         {t("office.comment.proposeForDecision")}
       </button>
     )}
   </>;
 
   return <>
-    {menu && hasEntries && createPortal(entries, menu.sdk)}
-    {menu && hasEntries && createPortal(
-      <Popover className="ow-office-comment-menu" label={t("office.comments.more")} icon={<EllipsisVertical size={20}/>}>{entries}</Popover>,
-      menu.own,
-    )}
-    {(linkedTarget || pickerOpen) && (
+    {hasEntries && menu && createPortal(entries(menu.close), menu.sdk)}
+    {/* Opening one opens its comment as well, since the click reaches the card: the entries are for the open comment. */}
+    {hasEntries && menu?.own.map((place) => createPortal(
+      <Popover className="ow-office-comment-menu" label={t("office.comments.more")} icon={<EllipsisVertical size={20}/>}>{entries()}</Popover>,
+      place,
+      place.id,
+    ))}
+    {activeComment && (linkedTarget || pickerOpen) && (
       <div className="ow-office-comment-stances" data-testid="office-comment-stance-overlay">
         {linkedTarget ? <DecisionStanceSlot target={linkedTarget}/> : (
           <form onSubmit={(e) => void submitProposal(e)} data-testid="office-comment-propose-form">
@@ -334,10 +333,11 @@ export function OfficeCommentStanceOverlay({
 }
 
 /**
- * Watches the active Univer comment thread and keeps `<OfficeCommentStanceOverlay>` in that thread's own card, in the
- * side panel or beside its cell: stances at its foot, the entries in its More menu. The SDK draws and removes the card
- * and its menu as it likes and gives a menu only to who may edit the comment, so the nodes are put back as that
- * changes. React leaves a child it did not make alone, and the stylesheet gives each its place.
+ * Watches the active Univer comment thread and keeps `<OfficeCommentStanceOverlay>` in the threads' own cards, in the
+ * side panel and beside a cell: stances at the foot of the active one, the entries in each one's More menu. The SDK
+ * draws and removes the cards and their menus as it likes and gives a menu only to who may edit the comment, so the
+ * nodes are put back as that changes. React leaves a child it did not make alone, and the stylesheet gives each its
+ * place.
  */
 export function watchCommentStances(
   session: EditorSession,
@@ -349,8 +349,9 @@ export function watchCommentStances(
   if (!session.commands.watchActiveComment) return () => {};
   const mountNode = document.createElement("div");
   mountNode.dataset.officeCommentStances = "1";
-  const menu = { own: document.createElement("div"), sdk: document.createElement("li") };
-  menu.own.dataset.officeCommentMore = "1";
+  const ownMenus = new Map<Element, HTMLElement>();
+  let openMore: HTMLElement | null = null;
+  let menu: CommentMenu = { own: [], sdk: document.createElement("li"), close: () => openMore?.click() };
   let root: Root | undefined = createRoot(mountNode);
   let activeComment: ActiveOfficeComment | null = null;
 
@@ -372,22 +373,43 @@ export function watchCommentStances(
     if (!parent) node.remove();
     else if (node.parentElement !== parent) parent.appendChild(node);
   };
+  const here = `${CSS.escape(fileId)}-`;
+  const everyCard = `[id^="PANEL-${here}"], [id^="CELL-${here}"]`;
+  let menus = 0;
   let waiting = 0;
   const place = () => {
     waiting = 0;
+    const cards = [...document.querySelectorAll(everyCard)];
     const thread = activeComment && `${activeComment.unitId}-${activeComment.subUnitId}-${activeComment.commentId}`;
-    const card = thread ? document.getElementById(`PANEL-${thread}`) ?? document.getElementById(`CELL-${thread}`) : null;
-    const more = card?.querySelector(".univer-max-h-80 > :first-child button[aria-haspopup]");
-    const list = more?.getAttribute("data-state") === "open"
-      ? document.querySelector('[data-slot="popover-content"][data-state="open"] ul.univer-list-none') : null;
-    put(mountNode, card);
-    put(menu.own, more ? null : card);
-    put(menu.sdk, list);
+    const active = cards.filter((card) => card.id === `PANEL-${thread}` || card.id === `CELL-${thread}`);
+    put(mountNode, active.find((card) => card.id.startsWith("PANEL-")) ?? active[0]);
+
+    const first = (card: Element) => card.querySelector(".univer-max-h-80 > :first-child");
+    const sdkMore = (card: Element) => first(card)?.querySelector<HTMLElement>("button[aria-haspopup]");
+    openMore = active.map(sdkMore).find((button) => button?.dataset.state === "open") ?? null;
+    const opened = openMore?.getAttribute("aria-controls");
+    put(menu.sdk, opened ? document.getElementById(opened)?.querySelector("ul") : null);
+
+    const without = new Set(cards.filter((card) => first(card) && !sdkMore(card)));
+    let changed = false;
+    for (const [card, node] of ownMenus) if (!without.has(card)) { node.remove(); ownMenus.delete(card); changed = true; }
+    for (const card of without) {
+      let node = ownMenus.get(card);
+      if (!node) {
+        node = document.createElement("div");
+        node.id = `office-comment-more-${++menus}`;
+        node.dataset.officeCommentMore = "1";
+        ownMenus.set(card, node);
+        changed = true;
+      }
+      put(node, card);
+    }
+    if (changed) { menu = { ...menu, own: [...ownMenus.values()] }; render(); }
   };
   const placeSoon = () => { waiting ||= requestAnimationFrame(place); };
   // A card beside a cell is drawn outside the editor's own element, so the page is watched.
-  const cards = new MutationObserver(placeSoon);
-  cards.observe(document.body, { childList: true, subtree: true });
+  const drawn = new MutationObserver(placeSoon);
+  drawn.observe(document.body, { childList: true, subtree: true });
 
   const stopWatch = session.commands.watchActiveComment((info) => {
     activeComment = info;
@@ -397,13 +419,13 @@ export function watchCommentStances(
 
   return () => {
     stopWatch();
-    cards.disconnect();
+    drawn.disconnect();
     cancelAnimationFrame(waiting);
     const currentRoot = root;
     root = undefined;
     queueMicrotask(() => {
       currentRoot?.unmount();
-      for (const node of [mountNode, menu.own, menu.sdk]) node.remove();
+      for (const node of [mountNode, menu.sdk, ...ownMenus.values()]) node.remove();
     });
   };
 }

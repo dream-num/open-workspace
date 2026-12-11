@@ -48,18 +48,38 @@ export async function hydrate(store: KnowledgeRepository, query: IndexQuery, hit
   return candidates;
 }
 
-/** Keep both candidate sets bounded and independent of the page size, so RRF order is stable across pages. */
-export async function hybrid(store: KnowledgeRepository, ranker: KeywordRanker, query: IndexQuery) {
-  const window = { ...query, after: undefined, limit: 500 };
-  const results = await Promise.all([ranker.rank({ ...window, vector: undefined }), store.search({ ...window, words: [] })]);
-  const fused = new Map<string, IndexCandidate>();
-  for (const list of results) {
-    list.forEach(({ passage }, index) => {
-      const score = (fused.get(passage.id)?.cursor.score ?? 0) + 1 / (61 + index);
-      fused.set(passage.id, { passage, cursor: { score, id: passage.id } });
-    });
-  }
-  const { after } = query;
-  return [...fused.values()].filter(({ cursor }) => !after || cursor.score < after.score || cursor.score === after.score && cursor.id > after.id)
-    .sort((a, b) => b.cursor.score - a.cursor.score || a.cursor.id.localeCompare(b.cursor.id)).slice(0, query.limit);
+/** Re-rank a fixed prefix once per request. Continue in the database beyond it so an unreadable
+ * prefix cannot hide later matches. SQL scores sum cosine and a normalized lexical score (at most 2). */
+export function hybrid(store: KnowledgeRepository, ranker: KeywordRanker) {
+  let prefix: IndexCandidate[] | undefined;
+  const reranked = new Set<string>();
+  return async (query: IndexQuery) => {
+    if (!prefix) {
+      const window = { ...query, after: undefined, limit: 500 };
+      const lists = await Promise.all([ranker.rank({ ...window, vector: undefined }), store.search({ ...window, words: [] })]);
+      const fused = new Map<string, IndexCandidate>();
+      for (const list of lists) {
+        list.forEach(({ passage }, index) => {
+          const score = (fused.get(passage.id)?.cursor.score ?? 3) + 1 / (61 + index);
+          fused.set(passage.id, { passage, cursor: { score, id: passage.id } });
+          reranked.add(passage.id);
+        });
+      }
+      prefix = [...fused.values()].sort((a, b) => b.cursor.score - a.cursor.score || a.cursor.id.localeCompare(b.cursor.id));
+    }
+    const { after } = query;
+    const page = prefix.filter(({ cursor }) => !after || cursor.score < after.score || cursor.score === after.score && cursor.id > after.id).slice(0, query.limit);
+    let tail = after && after.score < 3 ? after : undefined;
+    while (page.length < query.limit) {
+      const limit = Math.max(query.limit - page.length, 100);
+      const rows = await store.search({ ...query, after: tail, limit });
+      for (const hit of rows) {
+        if (!reranked.has(hit.passage.id)) page.push(hit);
+        if (page.length === query.limit) break;
+      }
+      if (rows.length < limit) break;
+      tail = rows.at(-1)!.cursor;
+    }
+    return page;
+  };
 }

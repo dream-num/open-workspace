@@ -362,6 +362,7 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
     const localId = keyOf(localModel);
     const rankers = !shared && position?.model !== localId ? await external?.rankers(context) : undefined;
     const ranked = rankers?.find(ranker => !failed.includes(ranker.id) && (!position || keyOf([...localModel, ranker.id]) === position.model));
+    const fused = ranked && vector ? hybrid(store, ranked) : undefined;
     const model = ranked ? keyOf([...localModel, ranked.id]) : localId;
     if (position && position.model !== model) throw new WorkspaceError("invalid_input", "The search backend or model changed. Search again.", { detail: { reason: "cursor_expired" } });
     let after: CandidateCursor | undefined = position;
@@ -396,7 +397,7 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
         field: input.field, person: input.person, from: input.from, to: input.to, resources: narrowed ?? shared?.resources, includePlace: shared?.passages, after, limit: batchSize };
       let batch: IndexCandidate[];
       if (ranked) {
-        try { batch = vector ? await hybrid(store, ranked, rankedQuery) : await ranked.rank(rankedQuery); }
+        try { batch = fused ? await fused(rankedQuery) : await ranked.rank(rankedQuery); }
         catch {
           if (input.cursor) throw new WorkspaceError("invalid_input", "The search index changed or is unavailable. Start the search again.", { detail: { reason: "cursor_expired" } });
           return search(input, context, shared, [...failed, ranked.id]);
@@ -444,7 +445,7 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
     }
   }
   async function clues(input: KnowledgeSearchInput, context: ExecutionContext, seeds: KnowledgePassage[],
-    targets: { id: string; type: string; relation: string; resources: Set<string> }[]) {
+    targets: { id: string; type: string; relation: string; resources: ReadonlyMap<string, ResourceRef> }[]) {
     const found: NonNullable<KnowledgeSearchPage["relatedClues"]> = [];
     if (!targets.length) return found;
     const filter = await entityFilter(input.entityType, context);

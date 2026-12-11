@@ -37,7 +37,7 @@ import { VOICE_LIMITS, VOICE_TIDY, type VoiceEnding, type VoiceTidied } from "@o
 import { type AgentNotice, type RunAttachment, type RunSourceSelection, COPILOT_VOICE_USE, SETUP_CONTEXT, documentBlocked, documentPassage, driveDocument, openDocument, openPresentation, openSheet, presentationBlocked, sheetBlocked, hasDriveDocuments, matchesPassage, inlineDocument, slideTextBox, slideTitle, surfaceAction, type SurfaceAction, type PromptInput, type ResolvedContext, type RunStep, type RunView } from "@open-workspace/copilot-contracts";
 import { attend, read, stopReading, useReading } from "./speech";
 import { AgentVoicePlayer } from "./AgentVoicePlayer";
-import { AgentIntro } from "./AgentIntro";
+import { AgentIntro, AgentMark } from "./AgentIntro";
 import { useAgent } from "./agent-store";
 import { captureContext, conversationStore, prepareUploadFolder, running, type Turn } from "./store";
 import { proposalFor, type TidyProposal } from "./tidy";
@@ -321,8 +321,8 @@ function TurnView({ turn, target, store, sourceLabels, showFeedbackRequest }: { 
         >
           <Copy size={18} aria-hidden="true"/>
         </button>
+        <AiFeedbackControls outputId={run.id} outputKind="copilot_answer"/>
       </div>
-      <AiFeedbackControls outputId={run.id} outputKind="copilot_answer"/>
       {showFeedbackRequest && <AiFeedbackRequestBar
         outputId={run.id}
         outputKind="copilot_answer"
@@ -1022,6 +1022,7 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
     <div className="cp-scroll" onScroll={event => { const view = event.currentTarget; atEnd.current = view.scrollHeight - view.scrollTop - view.clientHeight < 40; }}>
       {!entries.length && <div className="cp-empty">
         {!setupStore && !privateThread && <AgentIntro/>}
+        {!setupStore && privateThread && <div className="cp-agent-welcome-mark"><AgentMark store={store} size={56}/></div>}
         {!setupStore && <h2 className="cp-greeting">{first ? t("copilot.greeting", { name: first }) : t("copilot.greetingNoName")}</h2>}
         <p className="cp-help">{t(setupStore ? "copilot.setup.help.intro" : "copilot.howCanIHelp")}</p>
         {inSlides && (generation !== null || slideNarration !== null || slideImageOffered !== null) && <div className="cp-suggestions">

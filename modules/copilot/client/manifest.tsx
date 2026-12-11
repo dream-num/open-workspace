@@ -1,6 +1,6 @@
 import { lazy } from "react";
 import type { AppManifest } from "@open-workspace/client-core/apps";
-import agentEntry from "./agent-entry.svg";
+import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
 import { AgentFaceView } from "./face";
 import OrganizationRequestIdentity from "./OrganizationRequestIdentity";
 import { registerMessages } from "@open-workspace/client-core/i18n";
@@ -31,7 +31,7 @@ export const copilot: AppManifest = {
     SkillsStep: lazy(() => import("./SetupAgent").then((m) => ({ default: m.AgentWorkAndSkillsStep }))),
   },
   header: lazy(() => import("./AgentCallHeader")),
-  sidePanel: { label: "Ask Copilot", icon: ({ size }) => <img src={agentEntry} width={size} height={size} alt=""/>, Identity: PersonalIdentity, namedLabel: "copilot.askNamed", Panel: lazy(() => import("./Panel")) },
+  sidePanel: { label: "Ask Copilot", icon: AgentEntryMark, Identity: PersonalIdentity, namedLabel: "copilot.askNamed", Panel: lazy(() => import("./Panel")) },
   title: (_route, _files, t) => t("copilot.pageTitle"),
   // A person's skill is a Drive file of its own kind (WA6): opened from Drive, it is Copilot's skill editor.
   kinds: [{

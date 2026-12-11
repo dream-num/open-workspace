@@ -8,7 +8,8 @@ import {
   type DecisionStanceProposalTarget,
 } from "@open-workspace/client-core/decision-stance-slot";
 import { registerMessages } from "@open-workspace/client-core/i18n";
-import { ListChecks } from "@open-workspace/client-core/ui/icons";
+import { artworkIcon } from "@open-workspace/client-core/ui/symbol";
+import sprite from "./product-mark.svg?no-inline";
 
 registerMessages("decisions", {
   "en-US": () => import("./messages"),
@@ -43,8 +44,8 @@ registerDecisionEvidencePicker(async (target) => {
 export const decisions: AppManifest = {
   id: "decisions",
   name: "Decisions",
-  color: "#1a73e8",
-  icon: ListChecks,
+  color: "#3267da",
+  icon: artworkIcon(sprite, "app-decisions"),
   requiresSuite: FEATURE_SUITES.decisionsCore,
   description: "Track working decisions, versioned options, pinned materials, recommendations, rationale, and proposed decisions.",
   Page: lazy(() => import("./Decisions")),

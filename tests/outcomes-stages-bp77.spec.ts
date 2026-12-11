@@ -20,11 +20,16 @@ import { api, call, closeAccounts, PAGE, prepareAccounts, visit, workIn } from "
  */
 
 let accounts: Page[];
+const minimumGroupSize = "organization.privacy.minimumGroupSize";
+let restoreGroupSize: { value?: number; expectedVersion: number } | undefined;
 test.beforeAll(async ({ browser }) => {
   test.setTimeout(60_000);
   // 4 OIDC members (hedy + ada + grace + katherine); the test adds a 5th own-account member via invite link
   // so the org has >= 5 active members for Part S.1 minimumGroupSize (5).
   accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper", "Katherine Johnson");
+});
+test.afterAll(async () => {
+  if (restoreGroupSize) await call(accounts[0], "admin.setting.change", { key: minimumGroupSize, ...restoreGroupSize });
 });
 test.afterAll(async () => {
   if (accounts?.[0]) {
@@ -75,13 +80,14 @@ test("BP77: Bitemporal Outcome Ladder progression, withdrawal & As-known-at time
   }
 
   // Set S.1 minimumGroupSize to 5 (default is 10) so our 5-member org displays org-wide Flows stage metrics cleanly.
-  const privSettings = await call<{ key: string; stored?: { version: number } }[]>(hedy, "admin.setting.list", { scope: "organization" });
-  const minGroupVersion = privSettings.find((e) => e.key === "organization.privacy.minimumGroupSize")?.stored?.version ?? 0;
-  await call(hedy, "admin.setting.change", {
-    key: "organization.privacy.minimumGroupSize",
+  const privSettings = await call<{ key: string; own?: { value?: number; version: number } }[]>(hedy, "admin.setting.list", { scope: "organization" });
+  const previous = privSettings.find((entry) => entry.key === minimumGroupSize)?.own;
+  const changed = await call<{ own: { version: number } }>(hedy, "admin.setting.change", {
+    key: minimumGroupSize,
     value: 5,
-    expectedVersion: minGroupVersion,
+    expectedVersion: previous?.version ?? 0,
   });
+  restoreGroupSize = { value: previous?.value, expectedVersion: changed.own.version };
 
   const session = (await (await ada.request.get(api("session"))).json()) as {
     modelsConfigured?: boolean;

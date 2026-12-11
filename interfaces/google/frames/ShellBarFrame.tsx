@@ -5,7 +5,7 @@ import type { ShellBarFrameProps } from "@open-workspace/client-core/frames/plac
  * middle, and the language, the panels, the launcher and the account at the end.
  */
 export function ShellBarFrame({ variant, drawer, mark, search, navigation, language, panels, launcher, account }: ShellBarFrameProps) {
-  return <header className={variant ? `ph-bar ${variant}` : "ph-bar"}>
+  return <header className={variant ? `ph-bar ${variant}` : "ph-bar"} data-tools-only={(!variant && !search && !navigation) || undefined}>
     <div className="ph-bar-start">{drawer}{mark}</div>
     {navigation ? <div className="ph-bar-navigation">{navigation}</div> : search || <div/>}
     <div className="ph-bar-end">{language}{panels}{launcher}{account}</div>

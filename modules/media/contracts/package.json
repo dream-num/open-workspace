@@ -4,9 +4,11 @@
   "license": "Apache-2.0",
   "private": true,
   "type": "module",
-  "description": "The image file of the media module: its content, its frame and the rules both sides check it by",
+  "description": "The image file of the media module: its content, its frame, how its result is drawn, and the rules both sides check it by",
   "exports": {
-    "./image": "./image.ts"
+    "./image": "./image.ts",
+    "./draw": "./draw.ts",
+    "./pictures": "./pictures.ts"
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*"

@@ -8,7 +8,7 @@ import {
   ANGLE_LIMIT, largest, limit, MIN_FRAME, outputSize, shrunk, toPicture, turnedSize,
   type ImageFrame, type ImageSize, type ImageTransform,
 } from "@open-workspace/media-contracts/image";
-import { drawPicture, drawResult } from "./render";
+import { drawPicture, drawResult } from "@open-workspace/media-contracts/draw";
 import type { ImageStore } from "./store";
 import "./media.css";
 

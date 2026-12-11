@@ -18,23 +18,27 @@
  */
 import { FILE_PART_NAME } from "@open-workspace/core/file-parts";
 
+export { animated, sniffed } from "./pictures.ts";
+
 /** The kind written into every image file. It never changes once files exist. */
 export const IMAGE_KIND = "image";
 
 /** The version of the content the editor writes where files own parts. */
 export const IMAGE_VERSION = 2;
 
-/** The media types a source may have: what every supported browser decodes to pixels. */
+/**
+ * The media types a source may have: what every supported browser decodes to pixels. An SVG and a TIFF are drawn to a
+ * PNG once, when the image file is made, and the upload beside it stays as it arrived.
+ */
 export const SOURCE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/bmp", "image/avif"] as const;
 export type SourceType = typeof SOURCE_TYPES[number];
 
 /**
- * The largest source an image file takes, in bytes. Version 1 carries it inside the content, which travels whole with
- * every save, so it stays well below the request limit. As a part it is also held to the largest part a file takes
- * (Drive's `files.maxPartMegabytes`, 50 MB by default), which is above it; an organization that lowers that setting
- * below 24 MB refuses a larger picture with Drive's reason.
+ * The largest source a page without a server takes, in bytes: there the content carries it, whole with every save
+ * (version 1). On a workspace server the source is a part of the file and only the organization's largest part holds
+ * it (Drive's `files.maxPartMegabytes`, 50 MB by default): the 24 MB went with decision 0100.
  */
-export const MAX_SOURCE_BYTES = 24 * 1024 * 1024;
+export const MAX_INLINE_BYTES = 24 * 1024 * 1024;
 /** How far the fine rotation goes either way, in degrees. */
 export const ANGLE_LIMIT = 90;
 /** The smallest side of a frame, in source pixels. */
@@ -179,39 +183,4 @@ export const partDocument = (type: SourceType, size: ImageSize, part: string): I
 export function upgraded(document: InlineImageDocument, part: string): ImageDocument {
   const { type, width, height } = document.source;
   return { version: 2, source: { type, part, width, height }, transform: document.transform };
-}
-
-const ascii = (bytes: Uint8Array, at: number, length: number) => String.fromCharCode(...bytes.subarray(at, at + length));
-const big = (bytes: Uint8Array, at: number) => ((bytes[at] << 24) | (bytes[at + 1] << 16) | (bytes[at + 2] << 8) | bytes[at + 3]) >>> 0;
-
-/** What the bytes are, by how they begin: a browser's word for an upload's type is often empty or wrong. */
-export function sniffed(bytes: Uint8Array): SourceType | "image/gif" | "image/svg+xml" | undefined {
-  if (bytes.length >= 8 && big(bytes, 0) === 0x89504e47 && big(bytes, 4) === 0x0d0a1a0a) return "image/png";
-  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
-  if (bytes.length >= 12 && ascii(bytes, 0, 4) === "RIFF" && ascii(bytes, 8, 4) === "WEBP") return "image/webp";
-  if (bytes.length >= 2 && ascii(bytes, 0, 2) === "BM") return "image/bmp";
-  if (bytes.length >= 12 && ascii(bytes, 4, 4) === "ftyp" && ["avif", "avis"].includes(ascii(bytes, 8, 4))) return "image/avif";
-  if (bytes.length >= 6 && ["GIF87a", "GIF89a"].includes(ascii(bytes, 0, 6))) return "image/gif";
-  const start = new TextDecoder().decode(bytes.subarray(0, 1024)).replace(/^﻿/, "").trimStart().toLowerCase();
-  if (start.startsWith("<svg") || (start.startsWith("<?xml") && start.includes("<svg")) || (start.startsWith("<!--") && start.includes("<svg"))) return "image/svg+xml";
-  return undefined;
-}
-
-/** Whether a PNG, WebP or AVIF moves. An editor shows one frame, so editing such a picture would drop the rest. */
-export function animated(bytes: Uint8Array): boolean {
-  const type = sniffed(bytes);
-  if (type === "image/png") {
-    // An animated PNG announces itself in an `acTL` chunk before the first picture data.
-    for (let at = 8; at + 8 <= bytes.length;) {
-      const length = big(bytes, at), name = ascii(bytes, at + 4, 4);
-      if (name === "acTL") return true;
-      if (name === "IDAT") return false;
-      at += 12 + length;
-    }
-    return false;
-  }
-  // The extended header's flags say whether a WebP has animation frames.
-  if (type === "image/webp") return bytes.length > 20 && ascii(bytes, 12, 4) === "VP8X" && (bytes[20] & 0x02) !== 0;
-  if (type === "image/avif") return ascii(bytes, 8, 4) === "avis";
-  return false;
 }

@@ -118,7 +118,12 @@ test("bytes are told apart by how they begin", () => {
   assert.equal(sniffed(bytes([0, 0, 0, 28], "ftypavif")), "image/avif");
   assert.equal(sniffed(bytes("GIF89a")), "image/gif");
   assert.equal(sniffed(bytes("<?xml version=\"1.0\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\"/>")), "image/svg+xml");
-  assert.equal(sniffed(bytes("II*", [0])), undefined);
+  assert.equal(sniffed(bytes("II*", [0])), "image/tiff");
+  assert.equal(sniffed(bytes("MM", [0], "*")), "image/tiff");
+  assert.equal(sniffed(bytes([0, 0, 0, 24], "ftypheic", [0, 0, 0, 0], "mif1heic")), "image/heic");
+  assert.equal(sniffed(bytes([0, 0, 0, 24], "ftypmif1", [0, 0, 0, 0], "mif1avif")), "image/avif");
+  assert.equal(sniffed(bytes([0, 0, 0, 24], "ftypisom", [0, 0, 0, 0], "isommp42")), undefined);
+  assert.equal(sniffed(bytes("plain text")), undefined);
 });
 
 test("a moving picture is recognized before it is opened for editing", () => {

@@ -764,8 +764,10 @@ test("RAT-01: where the organization turned calls off, a conversation's call but
   }
   // On again, the button starts calls again.
   await openConversation(ada, room.id);
-  await expect(ada.getByRole("button", { name: "Start a call" })).toBeEnabled();
-  await expect(ada.getByRole("button", { name: "Start a call" })).toHaveAttribute("title", "Start a call");
+  const start = ada.getByRole("button", { name: "Start a call" });
+  await expect(start).toBeEnabled();
+  await start.hover();
+  await expect(ada.getByRole("tooltip")).toHaveText("Start a call");
 });
 
 test("CAT-42: Admin shows the message server and the conversations with their members, never their text", async () => {

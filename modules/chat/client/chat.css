@@ -333,8 +333,8 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-composer { position: relative; flex: 0 0 auto; padding: 0 24px 16px; }
 .ch-editing { display: flex; align-items: center; justify-content: space-between; padding: 4px 8px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
 .ch-editing button { border: 0; background: transparent; color: var(--ow-color-primary); }
-.ch-field { --ch-tool-target: var(--ow-control-height-40); container-type: inline-size; border: 1px solid transparent; border-radius: var(--ow-radius-24); background: var(--ow-color-surface-tonal); transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), border-color var(--ow-motion-duration-short) var(--ow-motion-easing), box-shadow var(--ow-motion-duration-short) var(--ow-motion-easing); }
-.ch-field:focus-within { background: var(--ow-color-surface); border-color: var(--ow-color-outline-variant); box-shadow: 0 2px 8px color-mix(in srgb, var(--ow-color-on-surface) 8%, transparent); }
+.ch-field { --ch-tool-target: var(--ow-control-height-40); container-type: inline-size; border-radius: var(--ow-radius-24); background: var(--ow-color-surface-tonal); transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), box-shadow var(--ow-motion-duration-short) var(--ow-motion-easing); }
+.ch-field:focus-within { background: var(--ow-color-surface); box-shadow: inset 0 0 0 1px var(--ow-color-outline-variant), 0 2px 8px color-mix(in srgb, var(--ow-color-on-surface) 8%, transparent); }
 .ch-field textarea { display: block; width: 100%; min-height: 48px; max-height: 33vh; padding: 14px 20px 6px; border: 0; outline: 0; resize: none; background: transparent; font: inherit; color: inherit; }
 .ch-field:has(textarea:focus-visible) { outline: 2px solid var(--ow-color-focus-ring); outline-offset: -2px; }
 .ch-field textarea:focus { outline: none; box-shadow: none; }
@@ -604,6 +604,7 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
   .ch-layout { position: relative; }
   .ch-drawer, .ch.drawer-open .ch-scrim { position: absolute; inset-block: 0; }
   .ch-composer { padding: 0 12px 12px; }
+  .ch-mentions { inset-inline: 12px; }
   .ch-tools .ch-plus .popover-trigger { margin-inline-end: 0; }
 }
 

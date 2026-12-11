@@ -49,7 +49,7 @@ function sdkStore() {
 }
 
 /** Drive's port, in memory: a part per (workspace, file, name), written under the caller's edit access. */
-function drive(options: { editors?: string[]; maxBytes?: number } = {}) {
+function drive(options: { editors?: string[]; maxBytes?: number; full?: boolean } = {}) {
   const parts = new Map<string, StoredFilePart>();
   const bytes = new Map<string, Buffer>();
   const files = new Set(["default/doc", "default/copy"]);
@@ -61,6 +61,7 @@ function drive(options: { editors?: string[]; maxBytes?: number } = {}) {
       put.push({ caller, id, part: { ...part, bytes: undefined } as Omit<NewFilePart, "bytes"> });
       if (!files.has(`${caller.workspace}/${id}`)) throw new WorkspaceError("not_found", "There is no such file.");
       if (!(options.editors ?? ["ada"]).includes(caller.user)) throw new WorkspaceError("forbidden", "You may not edit this file.");
+      if (options.full) throw new WorkspaceError("forbidden", "Storage quota exceeded. Delete unused files or empty Trash to free space.", { detail: { reason: "STORAGE_QUOTA_EXCEEDED", scope: "user" } });
       if (options.maxBytes !== undefined && (part.size ?? 0) > options.maxBytes) {
         throw new WorkspaceError("invalid_input", "The part is too large.", { detail: { reason: "too_large", limit: options.maxBytes } });
       }
@@ -141,6 +142,9 @@ test("OD2: Drive's refusals reach the editors as the SDK's: too large is 413, no
     (error: FileError) => error.code === "UNAUTHENTICATED");
   assert.equal(fake.parts.size, 0);
   assert.equal(sdk.records.size, 0);
+  // A full storage is no matter of access: the editors are told 413, with Drive's words.
+  const full = await service({ full: true });
+  await assert.rejects(upload(full.files, "doc", randomBytes(20)), (error: FileError) => error.code === "PAYLOAD_TOO_LARGE" && /Storage quota exceeded/.test(error.message));
 });
 
 test("OD2: a conversion's files stay with the SDK, which sweeps them, and a picture of before parts is still read from there", async () => {

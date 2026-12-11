@@ -4,6 +4,7 @@ import {
 } from "@univerjs-pro/collaboration-file-service";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError } from "@open-workspace/core/errors";
+import { STORAGE_QUOTA_EXCEEDED } from "@open-workspace/core/storage-quota";
 import { callerOf, type Documents, type StoredFilePart } from "@open-workspace/server-core/documents";
 import type { BlobStorage } from "@open-workspace/server-core/storage";
 
@@ -54,11 +55,14 @@ export const recordOf = (unit: string, part: Pick<StoredFilePart, "name" | "file
   source: FileSource.UnitEmbedded, assign: unit, blobKey: partKey(unit, part.name), createdAt: part.createdAt,
 });
 
-/** A refusal of Drive's, as the SDK's endpoint answers it: 413 for a part too large, 403 with Drive's reason otherwise. */
+/**
+ * A refusal of Drive's, as the SDK's endpoint answers it: 413 with Drive's reason for a part too large or a storage that
+ * is full (the bytes do not fit, which is not a matter of access), 403 with Drive's reason otherwise.
+ */
 export function fileErrorOf(error: unknown): unknown {
   if (error instanceof FileError || !isWorkspaceError(error)) return error;
   const detail = error.toBody().detail as { reason?: string } | undefined;
-  if (detail?.reason === "too_large") return new FileError("PAYLOAD_TOO_LARGE", error.message, { cause: error });
+  if (detail?.reason === "too_large" || detail?.reason === STORAGE_QUOTA_EXCEEDED) return new FileError("PAYLOAD_TOO_LARGE", error.message, { cause: error });
   if (error.code === "invalid_input") return new FileError("INVALID_REQUEST", error.message, { cause: error });
   if (error.code === "unauthenticated") return new FileError("UNAUTHENTICATED", error.message, { cause: error });
   return new FileError("PERMISSION_DENIED", error.message, { cause: error });

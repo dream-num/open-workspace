@@ -214,6 +214,60 @@ test(database + ": To-dos gets the delay, the undo and the cancellation from its
   assert.deepEqual(told.notifications.filter((entry) => entry.category === "mention").map((entry) => [entry.app, entry.title, entry.resource]), [["todos", "ada mentioned you", { type: "todos.item", id: kept.id }]]);
 });
 
+test(database + ": in To-dos a person added again once the earlier mention ended is a new mention: the same notice and a new telling, whatever they did with the earlier notification", async (context) => {
+  const { ok, ada, bob, pending, list, events, delay, database: stores, handOnAgain } = await workspace(context, database);
+  await delay(DELAY_SECONDS, 0);
+  // Two to-dos Ada relates Bob to. He keeps what he is told of the first, read, and removes what he is told of the
+  // second from his list; Ada can see nothing of that.
+  const kept = await ok<{ id: string }>("todos.item.create", { title: "Draft the press release", related: ["bob"] }, ada);
+  const removed = await ok<{ id: string }>("todos.item.create", { title: "Book the room", related: ["bob"] }, ada);
+  const names = new Map([[kept.id, "kept"], [removed.id, "removed"]]);
+  const told = async () => (await list(bob)).notifications.filter((entry) => entry.category === "mention")
+    .map((entry) => ({ id: entry.id, todo: names.get(entry.resource!.id)!, unread: entry.readAt === undefined })).sort((left, right) => left.todo.localeCompare(right.todo));
+  const per = async (type: string) => (await events(type)).map((event) => names.get((event.data.resource as { id: string }).id)).sort();
+  const handled = async () => {
+    const entries = await told();
+    await ok("notifications.notification.read", { ids: [entries.find((entry) => entry.todo === "kept")!.id] }, bob);
+    await ok("notifications.notification.remove", { ids: [entries.find((entry) => entry.todo === "removed")!.id] }, bob);
+    assert.deepEqual((await told()).map((entry) => [entry.todo, entry.unread]), [["kept", false]]);
+  };
+  /** Ada takes Bob out of both to-dos and adds him again: what she sees, and what Bob is told when the delay ends. */
+  const again = async (heldBefore: number) => {
+    const before = await told();
+    for (const todo of [kept, removed]) {
+      await ok("todos.item.update", { item: todo.id, related: [] }, ada);
+      await ok("todos.item.update", { item: todo.id, related: ["bob"] }, ada);
+    }
+    const notice = (await until(() => pending(ada), (answer) => answer.mentions.length === 2)).mentions;
+    assert.deepEqual(notice.map((entry) => [names.get(entry.resource!.id), entry.person.id]).sort(), [["kept", "bob"], ["removed", "bob"]]);
+    assert.equal((await events("notifications.mention.held")).length, heldBefore + 2);
+    const after = await until(told, (entries) => entries.length === 2 && entries.every((entry) => entry.unread && !before.some((earlier) => earlier.id === entry.id)));
+    assert.deepEqual(after.map((entry) => entry.todo), ["kept", "removed"]);
+    await until(() => pending(ada), (answer) => answer.mentions.length === 0);
+  };
+
+  await until(told, (entries) => entries.length === 2);
+  await handled();
+  // The same day, while what became of the first mentions is still kept.
+  await again(2);
+  await handled();
+  // A day later, when that is forgotten: the rows of ended mentions are swept, as they are after a day.
+  await stores.notifications.sweepMentions(Date.now() + 1, 0);
+  await again(4);
+  assert.deepEqual(await per("notifications.mention.held"), ["kept", "kept", "kept", "removed", "removed", "removed"]);
+  assert.deepEqual(await until(() => per("notifications.mention.told"), (found) => found.length === 6), ["kept", "kept", "kept", "removed", "removed", "removed"]);
+  assert.deepEqual(await per("notifications.mention.dropped"), []);
+
+  // The last mention's event handed on again holds nothing and tells nobody twice.
+  const last = (await stores.work.outbox.list({ workspace: "default", type: "todos.mention.created", limit: 100 }))
+    .find((event) => (event.data as { mention: { resource: { id: string } } }).mention.resource.id === kept.id)!;
+  const entries = await told();
+  await handOnAgain(last.id);
+  assert.deepEqual((await pending(ada)).mentions, []);
+  await pastTheDelay();
+  assert.deepEqual([await told(), (await events("notifications.mention.held")).length], [entries, 6]);
+});
+
 test(database + ": Chat delivers the message at once and holds only the mention's own alert, which Undo or an edit takes back, for a name and for everyone", async (context) => {
   const { person, ok, ada, bob, pending, list, delay, database: stores, handOnAgain } = await workspace(context, database);
   const grace = await person("grace", "member");

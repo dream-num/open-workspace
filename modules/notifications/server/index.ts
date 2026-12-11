@@ -193,7 +193,7 @@ export const notifications: ServerModule = {
     // A mention is held for the organization's delay before its person is told, for every app alike (MN1).
     const holds = createMentionHolds({
       repository: services.get(NOTIFICATIONS_REPOSITORY), tasks: services.get(TASKS), configuration, events, memberships: services.find(MEMBERSHIPS),
-      notify: (context, request) => service.notify(context, request), authorization: () => services.find(AUTHORIZATION), isOn,
+      notify: (context, request, delivery) => service.notify(context, request, delivery), authorization: () => services.find(AUTHORIZATION), isOn,
       // Whether an alert tells its person anything is asked of the module that asked for it, Chat, when it is due.
       alerts: () => services.find(MENTION_ALERTS),
       log: (error) => app.log.error(error),

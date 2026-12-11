@@ -9,7 +9,7 @@ import type { NotificationsService } from "./service.ts";
  * what each becomes (K3). A module that only publishes what happened is told about here; one with more to say, such
  * as the calendar with an event's time, uses the port instead (platform/server-core/src/notifications.ts).
  *
- * - `<module>.mention.created`, from any module (PEO-006): the person mentioned is told once per place, and one who
+ * - `<module>.mention.created`, from any module (PEO-006): the person mentioned is told once per mention, and one who
  *   could not open the place only that they were mentioned (PEO-005). The data is `MentionCreated` of the core. They
  *   are told after the organization's delay, and not at all when the mention is taken back first (MN1, mentions.ts).
  * - `<module>.mention.removed`, from any module: a mention still held for that person at that place tells nobody.

@@ -28,13 +28,19 @@ import type { NotificationsRepository, StoredPendingMention } from "./repository
  *   row has seen changes nothing. So a removal handled before its mention still wins, since it leaves a row the
  *   mention is older than, and an event handed on again after an undo or a telling reopens nothing. What one request
  *   published about one person at one place is one mention, though it may be two events (Chat asks for the alert and
- *   publishes the mention): once undone, or dropped when the delay ended, neither reopens it, whichever comes last.
+ *   publishes the mention): once told, undone, or dropped when the delay ended, neither reopens it, whichever comes last.
+ * - A person named again at a place by a later request, once their earlier mention there ended (told, undone or
+ *   removed), is a new mention: held, shown to its author with Undo, and told again when the delay ends. Nothing here
+ *   asks what the person did with the notification of the earlier one, so what its author sees, and whether the person
+ *   is told, never depend on it: told once per mention, not once per person and place (PEO-006).
  * - When the delay ends, the task marks the row as being told, from which moment it can no longer be taken back, asks
  *   once more whether the person still belongs to the organization and may still read the place (a mention grants
  *   nothing, PEO-005), and tells them through the same `notify` as everything else. If that cannot be asked now the
- *   task fails and is tried again: nobody is told on a guess. The notification's key makes a second attempt tell
- *   nobody twice (PEO-006), so a held mention is told exactly once.
- * - A delay of 0 holds nothing: the mention is told at once, unless a removal of it was handled first.
+ *   task fails and is tried again: nobody is told on a guess. What the person was told under the key before gives way
+ *   to the mention, which is kept under an id of its own, so a second attempt finds it and tells nobody twice: a held
+ *   mention is told exactly once.
+ * - A delay of 0 holds nothing: the mention is told at once, unless a removal of it was handled first, and the key
+ *   tells nobody twice. Its author sees no notice then, whatever happens.
  * - An alert a module asks for apart from its mention events (Chat's `chat.alert.requested`) carries nothing of what
  *   its person chose: whether it tells them anything is asked of that module on the server when it is due
  *   (`MENTION_ALERTS`), so a member's mute, None or pause reaches nobody else by any event.
@@ -60,7 +66,11 @@ export interface MentionToHold {
   readable?: boolean;
   /** What is told: at once without a delay, otherwise when it ends. */
   request: NotificationRequest;
-  /** What the person was told under the same key before is taken back when this is told. */
+  /**
+   * Told at once, without a delay: what the person was told under the same key before, of another category, is taken
+   * back first (Chat's plain notification of the message). A held mention always takes the place of what was told
+   * under its key before.
+   */
   replaces?: boolean;
   /**
    * Asked for apart by its module, as Chat's alert is: whether it tells anything is asked of that module when it is
@@ -91,8 +101,8 @@ export interface MentionHoldOptions {
   repository: NotificationsRepository;
   tasks: Tasks;
   configuration: ConfigurationService;
-  /** The notifications service's own `notify`. */
-  notify(context: ExecutionContext, request: NotificationRequest): Promise<{ told: string[] }>;
+  /** The notifications service's own `notify`; `id`, the notification's own id, for one recipient. */
+  notify(context: ExecutionContext, request: NotificationRequest, delivery?: { id?: string }): Promise<{ told: string[] }>;
   events?: Events;
   memberships?: Memberships;
   /** Asked when a mention is due: whoever decides access may start after this module. */
@@ -217,21 +227,36 @@ export function createMentionHolds(options: MentionHoldOptions): MentionHolds {
     return pending.origin.otherwise;
   }
 
+  /** Takes back what a person was told under a key, read or not; of another category than `except` when one is given. */
+  const withdraw = (store: NotificationsRepository, origin: ExecutionContext, user: string, key: string, except?: string) =>
+    store.withdraw(origin.workspace, key, [user], "all", except).then(async (gone) => {
+      for (const { id } of gone) await events?.publish(origin, "notifications.notification.read", { notifications: [id], state: "removed" }, { subject: user });
+    });
+
   /**
-   * Tells a mention once, however often it is tried. What the person was told of the place before gives way to the
-   * mention, so one entry names it (`replaces`, Chat's plain notification of the message); the mention's own entry,
-   * stored by an attempt that told it and then failed before the row was settled, stays, and the notification's key
-   * then makes `notify` tell nobody a second time: no second entry, no second push.
+   * Tells a mention at once, with no delay. What the person was told of the place before, of another category, gives
+   * way to it (`replaces`, Chat's plain notification of the message); the notification's key tells nobody twice.
    */
-  async function deliver(origin: ExecutionContext, user: string, request: NotificationRequest, replaces: boolean) {
-    if (replaces) {
-      await repository.atomically(async (store) => {
-        for (const { id } of await store.withdraw(origin.workspace, request.key, [user], "all", request.category)) {
-          await events?.publish(origin, "notifications.notification.read", { notifications: [id], state: "removed" }, { subject: user });
-        }
-      });
-    }
+  async function deliverAtOnce(origin: ExecutionContext, user: string, request: NotificationRequest, replaces: boolean) {
+    if (replaces) await repository.atomically((store) => withdraw(store, origin, user, request.key, request.category));
     return options.notify(origin, request);
+  }
+
+  /**
+   * Tells a held mention once, however often it is tried, as the new mention it is. Whatever the person was told under
+   * its key before gives way to it, read, unread or removed by them alike: an earlier mention of the place, or Chat's
+   * plain notification of the message. So they are told of it, and nobody learns anything from whether they kept the
+   * earlier one. The mention is kept under the row's own id: an attempt after one that told it and then failed before
+   * the row was settled finds it, as its person left it, and tells nobody a second time: no second entry, no second push.
+   */
+  async function deliverHeld(origin: ExecutionContext, pending: StoredPendingMention, request: NotificationRequest) {
+    const toldBefore = await repository.atomically(async (store) => {
+      const ours = await store.get(origin.workspace, pending.id);
+      if (ours) return true;
+      await withdraw(store, origin, pending.user, request.key);
+      return false;
+    });
+    return toldBefore ? { told: [] } : options.notify(origin, request, { id: pending.id });
   }
 
   tasks.defineQueue({
@@ -258,7 +283,7 @@ export function createMentionHolds(options: MentionHoldOptions): MentionHolds {
       }
       if (!pending.request) return { skipped: "Nothing is to be told of it." };
       const request = await telling(pending);
-      const { told } = request ? await deliver(origin, pending.user, request, pending.origin.replaces === true) : { told: [] };
+      const { told } = request ? await deliverHeld(origin, pending, request) : { told: [] };
       await repository.atomically(async (store) => {
         if (await store.settleMention(pending.workspace, pending.id, { state: "told", at: now() })) {
           await tell(origin, mentionHoldEventTypes.told, pending.author, { mention: pending.id, person: pending.user, ...placeOf(pending) });
@@ -311,28 +336,29 @@ export function createMentionHolds(options: MentionHoldOptions): MentionHolds {
             return "kept" as const;
           }
         }
-        // Held or told already: once is enough. Handed on again, or older than the removal handled before it: nothing.
-        if (kept.state !== "dropped" || order <= kept.order) return "kept" as const;
+        // Held already: one row per person and place, so a second mention there meanwhile adds nothing (DESIGN.md, Open).
+        // Handed on again, or older than what the row has seen, such as the removal handled before it: nothing.
+        if (kept.state === "held" || order <= kept.order) return "kept" as const;
         // Another event of the mention the row was made from: one request names a person at a place once, though a
-        // module may say so in two events (Chat asks for the alert and publishes the mention). An Undo, or a drop when
-        // the delay ended, has no order of its own among the events, so a later one of them is no newer mention.
-        if (kept.origin.requestId === context.requestId && (kept.reason === "undone" || kept.reason === "access")) return "kept" as const;
+        // module may say so in two events (Chat asks for the alert and publishes the mention). A telling, an Undo, or a
+        // drop when the delay ended has no order of its own among the events, so a later one of them is no newer mention.
+        if (kept.origin.requestId === context.requestId && (kept.state === "told" || kept.reason === "undone" || kept.reason === "access")) return "kept" as const;
+        // Ended, and named again by a later request: a new mention, whatever the person did with the earlier one.
         return undefined;
       };
       if (seconds <= 0) {
         const refused = await stale(repository);
         if (refused) return refused;
         const request = mention.alert && !await alertTells(workspace, mention.person, mention.resource, mention.anchor) ? undefined : pending.request;
-        if (request) await deliver(context, mention.person, request, mention.replaces === true);
+        if (request) await deliverAtOnce(context, mention.person, request, mention.replaces === true);
         await tell(context, mentionHoldEventTypes.told, pending.author, { mention: pending.id, person: pending.user, ...placeOf(pending) });
         return "told";
       }
       return repository.atomically(async (store) => {
         const refused = await stale(store);
         if (refused) return refused;
-        // Told of this place before: once is enough (PEO-006). A mention that is to take that telling's place holds only
-        // where the person was not told of it as a mention already.
-        if (await store.told(workspace, pending.user, pending.key, mention.replaces ? request.category : undefined)) return "kept" as const;
+        // Held whatever the person keeps of the place: their own list is not asked, so its author's notice says nothing
+        // of it. What they were told there before gives way to this mention when it is told (`deliverHeld`).
         await store.putMention(pending);
         await tasks.enqueue(MENTION_TELL, { mention: pending.id }, systemContext(workspace, context),
           { runAfter: pending.dueAt, priority: "interactive", idempotencyKey: `${MENTION_TELL}:${pending.id}` });

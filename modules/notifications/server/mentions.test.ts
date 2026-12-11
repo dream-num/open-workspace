@@ -102,7 +102,7 @@ async function setUp(options: { stores?: Stores; delay?: number; repository?(sto
   } as unknown as Authorization;
   const service = createNotifications({ repository, tasks, renderer: createRenderer(), configuration, providers: [], events, memberships, now });
   service.catalog("notifications", { "en-US": english });
-  const holds = createMentionHolds({ repository, tasks, configuration, events, memberships, notify: (context, request) => service.notify(context, request), authorization: () => authorization,
+  const holds = createMentionHolds({ repository, tasks, configuration, events, memberships, notify: (context, request, delivery) => service.notify(context, request, delivery), authorization: () => authorization,
     alerts: () => down.chat ? undefined : alerts, now });
   /** Runs what is due in the queues until nothing is left to start now. */
   const work = async () => { for (let pass = 0; pass < 4; pass += 1) { await tasks.tick(); await tasks.idle(); } };
@@ -352,8 +352,8 @@ test("Chat: a telling tried again after it told tells nobody twice, and leaves t
   assert.equal(created.length, 2);
   assert.deepEqual((await second.published("notifications.notification.read")).filter((event) => event.subject === "bob" && (event.data as { state: string }).state === "removed").length, 1);
   assert.deepEqual((await second.published("notifications.mention.told")).map((event) => (event.data as { person: string }).person), ["bob"]);
-  // A mention event of the same message coming now, told already as a mention, holds nothing.
-  await second.handle(chatMention("bob", "m1", { requestid: "later" }));
+  // The mention's own event of the same request, handed on now, holds nothing: it is the mention told already.
+  await second.handle(chatMention("bob", "m1"));
   assert.deepEqual((await second.holds.pending(as("ada"))).mentions, []);
 });
 
@@ -375,6 +375,64 @@ test("Chat: what a held mention tells does not depend on which of its two events
   await work();
   assert.deepEqual(await titles("bob"), ["Ada Lovelace mentioned you in Chat", "Ada Lovelace mentioned you in Chat"]);
   assert.deepEqual(await titles("carol"), ["Ada Lovelace mentioned you in a message", "Ada Lovelace mentioned you in a message"]);
+});
+
+test("named again by a later request once the earlier mention ended, a person is a new mention, whatever they did with the earlier notification", async () => {
+  const { holds, handle, clock, work, published, service } = await setUp();
+  // Two places named as a whole, as a to-do's related members are: Bob keeps what he is told of the first and removes
+  // what he is told of the second. Ada can see nothing of that: both are held and told alike, every time.
+  const where = (file: string) => ({ kind: "person", id: "bob", resource: { workspace: "default", type: "drive.file", id: file } });
+  const named = (file: string, request: string) => envelope("exchange", "exchange.mention.created", { mention: where(file), author: { id: "ada", kind: "person" }, readable: true }, { requestid: request });
+  const takenOut = (file: string, request: string) => envelope("exchange", "exchange.mention.removed", { mention: where(file) }, { requestid: request });
+  const files = ["kept", "removed"];
+  const held = async () => (await holds.pending(as("ada"))).mentions.map((entry) => entry.resource?.id).sort();
+  const heldEvents = async (file: string) => (await published("notifications.mention.held")).filter((event) => (event.data as { resource: { id: string } }).resource.id === file).length;
+  const bobs = async () => (await service.list(as("bob"), {})).notifications.map((entry) => ({ id: entry.id, file: entry.link?.slice(3), unread: entry.readAt === undefined }))
+    .sort((left, right) => left.file!.localeCompare(right.file!));
+  const created = async () => (await published("notifications.notification.created")).filter((event) => event.subject === "bob").length;
+  /** What Bob does with what he was told: keeps the first, read, and removes the second from his list. */
+  const handled = async () => {
+    const entries = await bobs();
+    await service.read(as("bob"), { ids: [entries.find((entry) => entry.file === "kept")!.id] });
+    await service.remove(as("bob"), [entries.find((entry) => entry.file === "removed")!.id]);
+  };
+  /** Ada takes Bob out of both places and names him again: what she sees, and what Bob is told when the delay ends. */
+  const again = async (round: string) => {
+    const before = await bobs();
+    for (const file of files) await handle(takenOut(file, `${round}-out-${file}`));
+    const made = files.map((file) => named(file, `${round}-in-${file}`));
+    for (const event of made) await handle(event);
+    assert.deepEqual(await held(), ["kept", "removed"]);
+    assert.equal(await heldEvents("kept"), await heldEvents("removed"));
+    const told = await created();
+    clock.now += 5000;
+    await work();
+    const after = await bobs();
+    assert.deepEqual(after.map(({ file, unread }) => [file, unread]), [["kept", true], ["removed", true]]);
+    assert.ok(after.every((entry) => !before.some((earlier) => earlier.id === entry.id)), "each is a new notification");
+    assert.equal(await created(), told + 2);
+    return made;
+  };
+
+  for (const file of files) await handle(named(file, `first-${file}`));
+  clock.now += 5000;
+  await work();
+  assert.equal((await bobs()).length, 2);
+  await handled();
+  // The same day, while what became of the first mention is still kept.
+  await again("second");
+  await handled();
+  // A day later, when it is forgotten.
+  clock.now += 2 * 86_400_000;
+  const made = await again("third");
+  assert.deepEqual([await heldEvents("kept"), await heldEvents("removed")], [3, 3]);
+  // The same event handed on again, and another event of the same request, tell nobody twice and hold nothing.
+  const told = await created();
+  await handle(made[0]);
+  await handle(named("kept", "third-in-kept"));
+  clock.now += 5000;
+  await work();
+  assert.deepEqual([await held(), await created(), await heldEvents("kept")], [[], told, 3]);
 });
 
 test("Chat: an alert carries nothing of its person's choices; asked when due, one that tells nothing raises the marks alone, is undone like any other, and gives way to the mention's own event", async () => {

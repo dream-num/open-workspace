@@ -32,7 +32,11 @@ Set a step's state here when it is merged (`planned`, `in progress`, `done`), an
 
 ## Build and verify
 
-Prebuilt bindings require Node 24 and no compiler. To work on the native code, use Rust 1.90 or later and run `pnpm build:engines` and `pnpm test:engines` from the repository root. In `engines/`, run `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked` and `cargo deny check licenses advisories`. The release binding for Windows x64 measured 5,516,800 bytes before compression.
+Prebuilt bindings require Node 24 and no compiler. To work on the native code, use Rust 1.90 or later and run `pnpm build:engines` and `pnpm test:engines` from the repository root. In `engines/`, run `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked` and `cargo deny check licenses advisories`. The release binding for Windows x64 measured 5,523,968 bytes before compression.
+
+Run `node --experimental-strip-types --test scripts/knowledge-tantivy-10m.ts` for the selective-access benchmark. On Windows x64, 10 million indexed passages with 10,000 readable passages yielded 1.61 ms P95 for native top 50 and 18.14 ms for the authorized API. The [workload and limits](../modules/knowledge/README.md#local-keyword-search) explain how the corpus is constructed.
+
+The build discovers each package with an `openWorkspace.engine` declaration. The [matrix](../.github/workflows/rust-engines.yml) builds glibc Linux x64 and arm64, musl Linux x64, macOS x64 and arm64, and Windows x64. The npm server uses platform-specific optional dependencies. Offline installers stage their matching module, and the container builds against Debian's glibc. From a checkout, `pnpm engines:fetch` verifies the release digest before populating the local cache. Unreleased revisions can build locally. Keep generated binaries out of Git.
 
 ## Rules here
 

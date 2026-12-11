@@ -122,7 +122,9 @@ const searchTargets = `
   INSERT INTO knowledge_search_targets(workspace_id,target,version,resource_key)
     SELECT workspace_id,target,version,resource_key FROM knowledge_search_checkpoints;
   ALTER TABLE knowledge_resources ADD COLUMN acl_version BIGINT NOT NULL DEFAULT 0;
-  CREATE INDEX knowledge_acl_versions ON knowledge_resources(workspace_id,acl_version,resource_key);`;
+  ALTER TABLE knowledge_resources ADD COLUMN purge_version BIGINT NOT NULL DEFAULT 0;
+  CREATE INDEX knowledge_acl_versions ON knowledge_resources(workspace_id,acl_version,resource_key);
+  CREATE INDEX knowledge_purge_versions ON knowledge_resources(workspace_id,purge_version,resource_key) WHERE purge_version>0;`;
 
 export const knowledgeTargetsMigration: Migration = {
   id: 837, name: "independent keyword index checkpoints and resource access revisions",

@@ -141,7 +141,51 @@ for (const kind of ["sqlite", "postgres"] as const) {
     const [remaining] = await repository.searchExport("default", first.key, "", 5);
     assert.deepEqual(remaining.persons, []);
     assert.deepEqual(remaining.entityIds, []);
+    assert.equal((await repository.passage("default", "ledger"))?.people, undefined);
   });
+
+  test(kind + ": every search host purges erased attributions, even after a retry or a later publication", async context => {
+    const repository = await store(context, kind);
+    const workspace = "default", fast = "local:one", slow = "local:two";
+    const left = { ...file, id: "a" }, right = { ...file, id: "z" };
+    const original = index(left, "shared", "shared text");
+    original.passages[0].passage.people = ["ada", "bob", "Ada@Example.com"];
+    await publish(repository, original);
+    const other = index(right, "other", "other text");
+    other.facts = [fact("authorOf", person("ada"), thing("Document", right))];
+    await publish(repository, other);
+    const start = { version: 0, key: "" };
+    const changes = (after: typeof start, limit = 10) => repository.searchChanges(workspace, after, limit);
+    const [before, through] = await changes(start);
+    assert.equal(before.purge, undefined);
+    for (const host of [fast, slow]) await repository.saveSearchCheckpoint(workspace, host, start, through);
+    const pending = await repository.begin(left);
+    const erased = await repository.erasePersonFacts!(workspace, "ada", "person-ada", ["ada@example.com"]);
+    assert.deepEqual(erased.erasedPassageIds.sort(), ["other", "shared"]);
+    assert.equal(await repository.replace(left, pending, original), false, "a pre-erasure worker cannot restore attribution");
+    assert.deepEqual(await repository.passage(workspace, "shared"), { ...original.passages[0].passage, people: ["bob"] });
+    assert.deepEqual((await repository.search({ workspace, words: [], vector: vector([1, 0]), person: "bob", limit: 2 }))
+      .map(hit => hit.passage.id), ["shared"]);
+    const [first, second] = await changes(through);
+    assert.deepEqual([first.purge, second.purge], [true, true]);
+    assert.equal(first.version, second.version);
+    assert.deepEqual(await changes(start), [first, second], "a fresh cursor also observes outstanding purges");
+    await repository.saveSearchCheckpoint(workspace, fast, through, second);
+    await publish(repository, index({ ...file, id: "middle" }, "unrelated", "intervening change"));
+    await publish(repository, index(left, "revised", "revised text"));
+    await repository.refreshSearchAcl(right);
+    const lagging = await repository.searchCheckpoint(workspace, slow);
+    assert.deepEqual(await changes(lagging, 1), [first], "the newer edit cannot move the purge behind an intervening page");
+    assert.deepEqual(await changes(lagging, 1), [first], "retrying before acknowledgement repeats the purge");
+    await repository.saveSearchCheckpoint(workspace, slow, lagging, first);
+    assert.deepEqual(await changes(await repository.searchCheckpoint(workspace, slow), 1), [second]);
+    const caughtUp = await changes(await repository.searchCheckpoint(workspace, fast));
+    assert.equal(caughtUp.length, 3);
+    assert.ok(caughtUp.every(change => !change.purge));
+    assert.ok(caughtUp.at(-1)?.aclOnly);
+    assert.deepEqual(await changes(caughtUp.at(-1)!), []);
+  });
+
   test(kind + ": the graph keeps a relation while a source states it and an entity while a relation names it", async context => {
     const repository = await store(context, kind);
     const report = { ...file, id: "report" }, memo = { ...file, id: "memo" };

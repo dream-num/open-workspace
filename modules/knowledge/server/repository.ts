@@ -157,7 +157,8 @@ export interface IndexQuery extends Pick<KnowledgeFilters, "field" | "person" | 
 export interface IndexScope { workspace: string; module: string; place?: ResourceRef }
 
 export interface SearchCheckpoint { version: number; key: string }
-export type SearchChange = SearchCheckpoint & ({ aclOnly: true; resource: ResourceRef } | { aclOnly?: false });
+/** A local replica must physically purge old postings before acknowledging a marked publication. */
+export type SearchChange = SearchCheckpoint & ({ aclOnly: true; resource: ResourceRef; purge?: never } | { aclOnly?: false; purge?: true });
 export interface SearchEntities { resource: ResourceRef; entityIds: string[]; entityTypes: string[] }
 export interface SearchExport extends SearchEntities {
   id: string; revision: string; words: string; module: string; type: string;

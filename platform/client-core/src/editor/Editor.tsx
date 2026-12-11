@@ -554,6 +554,7 @@ function Editor({ file, kind, back, closing, returnTo, reviewOnPhone }: { review
         acted: refresh,
         // An editor registers many of its commands only once it has rendered or settled.
         grew: () => { if (alive) setStage((stage) => stage + 1); },
+        flush: () => flush(true),
       });
       setLoaded({ session, product });
       // A new file is saved once so it has content; a converted one so its card gets a preview.

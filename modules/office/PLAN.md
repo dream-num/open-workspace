@@ -157,8 +157,11 @@ Needs: PE1, W8, MN1. Decision [0094](../../docs/decisions/0094-mentions-held-the
 | MN2-9 | A mention survives reopening and is in a second person's editor | `tests/office-mentions.spec.ts` |
 | MN2-10 | A mention taken out right after it was written tells nobody, whichever commit's delivery reaches the outbox first (20 slips, worker at its default interval) | `apps/api/src/office-mentions.test.ts`, `modules/notifications/server/mentions.test.ts` |
 | MN2-11 | A person is told only of a mention newly picked for them: a paste within the document or from another, a removal put back, a copied document and a duplicated sheet tell nobody | `apps/api/src/office-mentions.test.ts`, `server/mentions.test.ts` |
-| MN2-12 | The panel's keys (arrows, Escape, Tab), the editor's own Undo with nobody told, and a second editor receiving the field as it is written | `tests/office-mentions.spec.ts` |
+| MN2-12 | The panel's keys (arrows, Escape, Tab), the editor's own Undo and Redo, and a second editor receiving the field as it is written | `tests/office-mentions.spec.ts` |
 | MN2-13 | A cell whose draft became a formula while it holds a mention is not committed, with the reason | `tests/office-mentions.spec.ts` |
+| MN2-14 | A mention taken out by someone who may not find its person in the directory tells nobody | `apps/api/src/office-mentions.test.ts` |
+| MN2-15 | A mention newly picked, taken out and put back within the delay (cut and paste, Undo and Redo) is held again and told once; put back after telling, it tells nobody | `apps/api/src/office-mentions.test.ts`, `tests/office-mentions.spec.ts` |
+| MN2-16 | A field a program writes without `pickedIn` is told like a person's | `apps/api/src/office-mentions.test.ts` |
 
 ## Every step
 

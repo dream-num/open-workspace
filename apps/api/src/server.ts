@@ -18,6 +18,7 @@ import serveFiles from "@fastify/static";
 import swagger from "@fastify/swagger";
 import fastify, { type FastifyBaseLogger } from "fastify";
 import { API, routes, type Principal, type ServerStatus, type Session } from "@open-workspace/core/api";
+import { accountProfileSettings, type AvatarStyle } from "@open-workspace/core/accounts";
 import { ancestorIdsOf } from "@open-workspace/core/departments";
 import { administrationLeftOut, type CapabilityDefinition } from "@open-workspace/core/capability";
 import { openBlobStores, s3BlobStores, s3Client, storageSkills } from "@open-workspace/connector-storage";
@@ -1221,10 +1222,14 @@ export async function compose(config: Config, available: ServerModule[] = instal
     const enabledSuites = workspace
       ? await featureSuites.visibleSuites(workspace, { modelsConfigured: Boolean(modelsConfigured) })
       : undefined;
+    const avatarStyle = workspace && configuration.definition(accountProfileSettings.defaultAvatarStyle)
+      ? await configuration.value<AvatarStyle>(accountProfileSettings.defaultAvatarStyle, { organization: workspace })
+      : undefined;
     return reply.header("Cache-Control", "no-store").send({
       ...session,
       ...(off.length ? { servicesOff: off } : {}),
       ...(enabledSuites ? { enabledSuites } : {}),
+      ...(avatarStyle ? { defaultAvatarStyle: avatarStyle } : {}),
       ...(visible.length ? { extensions: visible } : {}),
       ...(modelsConfigured !== undefined ? { modelsConfigured } : {}),
     });

@@ -61,7 +61,7 @@ import { checklistCommitDatabase, checklistSubmission } from "./checklist-commit
 import { brandedBlankSnapshot, readBrandingDefaults } from "./branding.ts";
 import { COLLABORATION, createMeetingHistoryWrapper, isFileUnit, setUpCollaboration, unitTypes } from "./collaboration.ts";
 import { EMBEDDED_FILES } from "./embedded-files.ts";
-import { partsFileStore, UNIT_HINT } from "./embedded-parts.ts";
+import { EXPORT_READS, exportReadsGuarded, partsFileStore, UNIT_HINT } from "./embedded-parts.ts";
 import { inlinePicturesToParts, partNamesIn } from "./pictures.ts";
 import { forgetPicturesMoved, movePictures } from "./pictures-move.ts";
 import { CALL_PRESENTATIONS, PRESENTATION_COLLAB } from "@open-workspace/server-core/call-presentations";
@@ -172,7 +172,19 @@ export const exchange: ServerModule = {
     // binds no documents, the SDK keeps them itself, as it did before.
     const driveBlobs = services.find(BLOB_STORAGE)?.area("blobs");
     const parts = documents?.partEntry && documents.putPart && driveBlobs ? { documents, blobs: driveBlobs } : undefined;
-    const fileService = new UniverFileService(parts ? partsFileStore({ legacy: sdkFiles, ...parts }) : sdkFiles);
+    // An export reads only pictures its caller may export (embedded-parts.ts, `exportReadsGuarded`): those of a document
+    // of the caller's organization, or without Drive, of a unit of the caller's organization.
+    const mayExport = async (customData: Record<string, unknown>, unit: string) => {
+      const caller = customData.context as ExecutionContext | undefined;
+      if (!caller) return false;
+      if (!documents) {
+        const held = await service.dbAdapter.getUnit({ userID: caller.actor.id, request: {}, customData: { trusted: true } }, unit).catch(() => undefined);
+        return Boolean(held) && held!.metadata.workspace === caller.workspace;
+      }
+      return Boolean(await documents.entry(caller.workspace, unit)) && await documents.allowed(callerOf(caller), unit, "export");
+    };
+    const stored = parts ? partsFileStore({ legacy: sdkFiles, ...parts }) : sdkFiles;
+    const fileService = new UniverFileService({ ...stored, database: exportReadsGuarded(stored.database, mayExport) });
     services.provide(EMBEDDED_FILES, parts ? {
       // Named by the SHA-256 of the bytes: the same picture placed again is the same part, and nothing is to take back.
       // An agent's change to a document held for review goes to its worktree, which is where it is reviewed, picture and
@@ -499,10 +511,13 @@ export const exchange: ServerModule = {
     exchangeService.use("export", async (context, next) => {
       const unitID = ("unitID" in context.request ? context.request.unitID : undefined) ?? context.snapshot?.snapshot.unitID;
       const caller = context.customData.context as ExecutionContext | undefined;
-      if (unitID && documents && caller && await documents.entry(caller.workspace, unitID)
-        && !await documents.allowed({ workspace: caller.workspace, user: caller.actor.id, context: caller }, unitID, "export")) {
+      const named = Boolean(unitID && documents && caller && await documents.entry(caller.workspace, unitID));
+      if (named && !await documents!.allowed({ workspace: caller!.workspace, user: caller!.actor.id, context: caller }, unitID!, "export")) {
         throw new CollabError("PERMISSION_DENIED", "Exporting this document is not allowed to you by its settings.");
       }
+      // The pictures it reads are its caller's to export: those of the document checked here, others each by its own
+      // document (embedded-parts.ts, `exportReadsGuarded`).
+      context.customData[EXPORT_READS] = named ? unitID! : "";
       // The export reads the document's pictures by their names, which are its own parts: it says which document
       // (embedded-parts.ts). The SDK hands this call's `customData` to the file service that loads them.
       if (unitID) context.customData[UNIT_HINT] = unitID;

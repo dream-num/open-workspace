@@ -9,7 +9,7 @@ import {
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Caller, NewFilePart, StoredFilePart } from "@open-workspace/server-core/documents";
-import { partsFileStore, UNIT_HINT } from "./embedded-parts.ts";
+import { EXPORT_READS, exportReadsGuarded, partsFileStore, UNIT_HINT } from "./embedded-parts.ts";
 import { inlinePicturesToParts, partNamesIn, partsToInline } from "./pictures.ts";
 import { forgetPicturesMoved, movePictures, MOVE_DONE } from "./pictures-move.ts";
 
@@ -262,4 +262,31 @@ test("OD2: a template carries its source's part pictures inline, which become pa
   const made = structuredClone(template);
   assert.equal(await inlinePicturesToParts(made, async (bytes) => sha256(bytes)), 2);
   assert.deepEqual(made.drawings.a, { imageSourceType: "UUID", source: name });
+});
+
+test("OD2: an export without a document reads only pictures the caller may read", async () => {
+  const sdk = sdkStore();
+  const picture = (fileID: string, assign: string, source = FileSource.UnitEmbedded): FileRecord =>
+    ({ fileID, name: `${fileID}.png`, size: 1, contentType: "image/png", source, assign, blobKey: `sdk/${fileID}`, createdAt: 1 });
+  for (const record of [picture("mine", "doc"), picture("theirs", "elsewhere"), picture("upload", "ada", FileSource.HttpImport)]) await sdk.database.create(record, { userID: "x", customData: {}, request: { fileID: record.fileID } });
+  const asked: string[] = [];
+  const database = exportReadsGuarded(sdk.database, async (customData, unit) => {
+    asked.push(unit);
+    return (customData.context as ExecutionContext).workspace === "default" && unit === "doc";
+  });
+  const get = async (fileID: string, customData: Record<string, unknown>) => (await database.get(fileID, { userID: "ada", customData, request: { fileID } }))?.fileID ?? null;
+  const ada = context();
+  // Not an export: as before, under the file service's middleware.
+  assert.equal(await get("theirs", { context: ada }), "theirs");
+  // An export that named a document it checked: that document's pictures, as before.
+  assert.equal(await get("mine", { context: ada, [EXPORT_READS]: "doc" }), "mine");
+  assert.deepEqual(asked, []);
+  // An export without one: each picture by its own document, and nothing of one the caller may not export.
+  assert.equal(await get("mine", { context: ada, [EXPORT_READS]: "" }), "mine");
+  assert.equal(await get("theirs", { context: ada, [EXPORT_READS]: "" }), null);
+  assert.equal(await get("theirs", { context: ada, [EXPORT_READS]: "doc" }), null);
+  assert.equal(await get("mine", { context: context("other", "eve"), [EXPORT_READS]: "" }), null);
+  // A conversion's own files are the caller's transfer, checked by the SDK's owner rule.
+  assert.equal(await get("upload", { context: ada, [EXPORT_READS]: "" }), "upload");
+  assert.deepEqual(asked, ["doc", "elsewhere", "elsewhere", "doc"]);
 });

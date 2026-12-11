@@ -10,12 +10,12 @@ import { Readable } from "node:stream";
 import { test, type TestContext } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { inflateRawSync } from "node:zlib";
+import { deflateRawSync, inflateRawSync } from "node:zlib";
 import { UniverInstanceType, type IDocumentData } from "@univerjs/core";
 import { UniverType } from "@univerjs/protocol";
 import { LocalFileBlobStore } from "@univerjs-pro/collaboration-file-blob-local";
 import { FileSource, UniverFileService } from "@univerjs-pro/collaboration-file-service";
-import { importBuffer } from "@univerjs-pro/exchange-node";
+import { importBuffer, importBufferToSnapshot } from "@univerjs-pro/exchange-node";
 import { routes } from "@open-workspace/core/api";
 import { filePartOperations, type FilePart } from "@open-workspace/core/file-parts";
 import type { FileView } from "@open-workspace/core/files";
@@ -153,6 +153,20 @@ async function documentWith(name: string): Promise<IDocumentData> {
   // The picture is in the drawings and again in the drawing plugin's resource, which is JSON text.
   const [inline] = Object.values(snapshot.drawings ?? {}) as unknown as { source: string }[];
   return JSON.parse(JSON.stringify(snapshot).split(inline.source).join(name).replaceAll("BASE64", "UUID")) as IDocumentData;
+}
+
+/**
+ * The Word file's snapshot for `unit` as the exchange client sends one to export, with its picture inline or naming a
+ * file of the SDK's file service by `name`.
+ */
+async function snapshotJson(unit: string, name?: string): Promise<Buffer> {
+  const placeholder = "od2-unit-to-replace";
+  const { snapshot } = await importBufferToSnapshot(WORD, { type: UniverInstanceType.UNIVER_DOC, fileName: "report.docx", unitId: placeholder });
+  const meta = new TextDecoder().decode(snapshot.doc!.originalMeta);
+  const [inline] = Object.values((JSON.parse(meta) as IDocumentData).drawings ?? {}) as unknown as { source: string }[];
+  const swap = (text: string) => (name ? text.split(inline.source).join(name).replaceAll("BASE64", "UUID") : text).replaceAll(placeholder, unit);
+  const doc = { ...snapshot.doc!, unitID: unit, resources: snapshot.doc!.resources.map((resource) => ({ ...resource, data: swap(resource.data) })), originalMeta: Buffer.from(swap(meta)).toString("base64") };
+  return Buffer.from(JSON.stringify({ snapshot: { ...snapshot, unitID: unit, doc }, sheetBlocks: {} }));
 }
 
 for (const engine of ["sqlite", "postgres"] as const) {
@@ -438,5 +452,53 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const later = await ok("office.template.org.use", { id: template.id, name: "After the source went" }, ada) as FileView;
     assert.equal((await server.call("POST", routes.fileUnit(later.id), {}, ada)).status, 200);
     assert.deepEqual((await picture(name, ada, later.id)).bytes, RED);
+  });
+
+  test(`OD2 on ${where}: an export without a document reads only pictures the caller may read`, async (context) => {
+    const place = await stores(context, engine);
+    const server = await on(context, engine, place);
+    const { upload, person, address } = server;
+    const ada = await person("ada", "member");
+    await server.organization("other", "Other");
+    const eve = await person("eve", "member", "other");
+    const doc = await server.ok("office.document.create", { kind: "doc", name: "Report", text: "Kept" }, ada) as FileView;
+    await server.revision(doc.id, ada);
+    // One picture the SDK kept before parts and one part, both of ada's document.
+    const old = new UniverFileService({ database: (await server.database.collaboration()).files, blobStore: new LocalFileBlobStore({ directory: join(place.data, "files") }), cleanup: false });
+    const kept = (await old.createFile({ name: "old.png", contentType: "image/png", source: FileSource.UnitEmbedded, assign: doc.id, content: Readable.from([RED]) }, { userID: "ada" })).fileID;
+    await old.dispose();
+    const placed = await upload(doc.id, BLUE, ada);
+    assert.equal(placed.status, 200);
+    /** A snapshot exported as the exchange client exports one: uploaded deflated, converted, and the result's pictures. */
+    const exportedBy = async (json: Buffer, who: Headers) => {
+      const form = new FormData();
+      form.set("file", new Blob([deflateRawSync(json)], { type: "application/json" }), "file.json");
+      const sent = await fetch(`${address}/universer-api/stream/file/upload?size=${json.length}&source=${FileSource.HttpImport}&flate=true`, { method: "POST", headers: { ...who, connection: "close" }, body: form });
+      const { FileId: jsonID } = await sent.json() as { FileId: string };
+      assert.equal(sent.status, 200);
+      const asked = await fetch(`${address}/universer-api/exchange/${UniverType.UNIVER_DOC}/export`, {
+        method: "POST", headers: { ...who, "content-type": "application/json", connection: "close" }, body: JSON.stringify({ jsonID, format: "docx" }),
+      });
+      const { taskID } = await asked.json() as { taskID?: string };
+      assert.ok(taskID);
+      for (const deadline = Date.now() + 60_000; ; await wait(100)) {
+        const state = await (await fetch(`${address}/universer-api/exchange/task/${taskID}`, { headers: { ...who, connection: "close" } })).json() as { status: string; export?: { fileID: string } };
+        if (state.status === "pending") { assert.ok(Date.now() < deadline, JSON.stringify(state)); continue; }
+        assert.equal(state.status, "done", JSON.stringify(state));
+        const signed = await (await fetch(`${address}/universer-api/file/${state.export!.fileID}/sign-url`, { headers: { ...who, connection: "close" } })).json() as { url: string };
+        const result = await fetch(new URL(signed.url, address), { headers: { ...who, connection: "close" } });
+        assert.equal(result.status, 200);
+        return zipMembers(Buffer.from(await result.arrayBuffer()), "word/media/");
+      }
+    };
+    const has = (pictures: Buffer[], bytes: Buffer) => pictures.some((picture) => picture.equals(bytes));
+    // A snapshot of a document the caller may read: its pictures, kept by the SDK or parts.
+    assert.ok(has(await exportedBy(await snapshotJson(doc.id, kept), ada), RED));
+    assert.ok(has(await exportedBy(await snapshotJson(doc.id, placed.body.FileId), ada), BLUE));
+    // Someone of another organization whose snapshot names those pictures: the export has none of them.
+    assert.ok(!has(await exportedBy(await snapshotJson(doc.id, kept), eve), RED));
+    assert.ok(!has(await exportedBy(await snapshotJson(doc.id, placed.body.FileId), eve), BLUE));
+    // A snapshot whose pictures are inline exports them, whoever exports it.
+    assert.ok(has(await exportedBy(await snapshotJson("eve-draft"), eve), RED));
   });
 }

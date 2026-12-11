@@ -68,6 +68,47 @@ export function fileErrorOf(error: unknown): unknown {
   return new FileError("PERMISSION_DENIED", error.message, { cause: error });
 }
 
+/**
+ * Where the export's middleware says that this call of the file service reads pictures for an export, and which
+ * document it checked the caller may export: the empty string when it named none (exchange.ts).
+ */
+export const EXPORT_READS = "open-workspace.exportReads";
+
+/**
+ * An export reads only pictures its caller may read (`exportReadsGuarded`): the exchange reads its pictures without the
+ * file service's middleware, so the check is made here. When the
+ * export names a document of the caller's organization that the caller may export, its middleware checked it, and a
+ * picture of that document is answered as before. Otherwise each picture is answered only when the document it
+ * belongs to is one the caller may export, and the export simply has no other picture. A picture inline in the
+ * snapshot is never read from here, so it exports as it did.
+ *
+ * Who exports with no document of the caller's organization named, and what they still get:
+ * - a program posting a snapshot of its own to `/universer-api/exchange/{type}/export` (as `scripts/exchange-smoke.mjs`
+ *   does): its inline pictures, and the pictures of the caller's documents it names;
+ * - Drive's preview of an uploaded Office file, whose unit is `preview:<file>`: it offers no export, and its pictures
+ *   are inline from the conversion;
+ * - an editor's snapshot whose unit is not a Drive file (none today: the editors export their file's snapshot under
+ *   the file's id, and Sites, Mail, Copilot, Meet and Drive's previews do not export through the exchange).
+ * The server's own exports name their file: `office.document.export` and the queued conversions by `unitID`, the board
+ * and the additional formats with `exportToBuffer` from the file's snapshot, covers from a snapshot with no file
+ * service, and organization templates, whose pictures are inline from publish (templates.ts).
+ */
+export function exportReadsGuarded(database: IFileDatabaseAdapter, mayExport: (customData: Record<string, unknown>, unit: string) => Promise<boolean>): IFileDatabaseAdapter {
+  return {
+    create: (record, context) => database.create(record, context),
+    async get(fileID, context) {
+      const record = await database.get(fileID, context);
+      const checked = context.customData?.[EXPORT_READS];
+      if (!record || typeof checked !== "string" || record.source !== FileSource.UnitEmbedded) return record;
+      if (checked && checked === record.assign) return record;
+      return record.assign && await mayExport(context.customData, record.assign) ? record : null;
+    },
+    delete: (fileID, context) => database.delete(fileID, context),
+    list: (query, context) => database.list(query, context),
+    dispose: () => database.dispose(),
+  };
+}
+
 export interface PartsFileStoreOptions {
   /** The SDK's own adapters, which keep conversion files and the records of pictures from before parts. */
   legacy: { database: IFileDatabaseAdapter; blobStore: IFileBlobStore };

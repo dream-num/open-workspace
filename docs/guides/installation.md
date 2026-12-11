@@ -139,6 +139,7 @@ Restart the Office processes one machine at a time. Select **Refresh node report
 | `WORKSPACE_DATABASE_REPLICA_URL` | With `postgres`: a read replica's address, for reports and other reads that may be a little late ([below](#postgresql-with-a-standby)). It holds a password |
 | `WORKSPACE_DATABASE_POOL` | With `postgres`: the connections each process keeps at most, 10 by default |
 | `WORKSPACE_DATABASE_FAILOVER_WAIT` | With `postgres`: how long, in seconds, a call waits for the primary while it fails over before it is refused as one to try again, 60 by default |
+| `WORKSPACE_LIVE_ROUTER` | Optional path to the [portable subscription index](#optional-live-routing). Empty by default |
 | `WORKSPACE_BUS` | The bus a cluster's machines share: `memory`, the default, for one machine, or the `redis://` or `rediss://` address of Redis or compatible Valkey ([below](#the-bus-between-machines)). It may hold a password |
 | `WORKSPACE_WEB_ROOT` | The built page (`pnpm build`, the `dist` folder) for the server to hand out at `/`, so that one process is the whole workspace. Without it the server answers its API alone and something else serves the page |
 | `WORKSPACE_WORKER` | Whether this process also delivers events and runs tasks: `embedded`, the default, beside the API; `off`, the API alone; `only`, the worker alone, listening for no requests. Processes on one database share the queues, so a deployment can run its API in some processes and its worker in others ([decision 0021](../decisions/0021-tasks-events-and-audit.md)) |

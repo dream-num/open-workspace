@@ -72,7 +72,7 @@ A route that programs need as a route, because bytes go in or out of it or a pro
 | `PUT /workspace-api/files/:id/bytes` | `drive.upload.start` replacing that file's bytes (`create` on the upload and `edit` on the file) |
 | `POST /workspace-api/uploads`, `PATCH /workspace-api/uploads/:id` | `drive.upload.start`; each part is asked and recorded again |
 | `GET`, `HEAD /workspace-api/uploads/:id`; `DELETE /workspace-api/uploads/:id` | `drive.upload.get`; `drive.upload.cancel` |
-| `GET /workspace-api/files/:id/parts`; `GET`, `HEAD /workspace-api/files/:id/parts/:name`; `POST /workspace-api/files/:id/parts` | `drive.file.part.list`; `drive.file.part.get`; `drive.file.part.put`, each on that file. `drive.file.part.clean` has no route of its own: it is called as a capability |
+| `GET /workspace-api/files/:id/parts`; `GET`, `HEAD /workspace-api/files/:id/parts/:name`; `POST /workspace-api/files/:id/parts` | `drive.file.part.list`; `drive.file.part.get`; `drive.file.part.put`, each on that file. `drive.file.space.get` and `.free` have no route of their own: they are called as capabilities |
 | `GET /workspace-api/recording/recordings/:id/objects/:name` | `recording.recording.export` on that recording |
 | Copilot's run events (`GET`, server-sent events) | `copilot.run.read` on that run |
 | The AG-UI endpoint | `copilot.run.start` |

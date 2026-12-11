@@ -86,6 +86,7 @@ const TeamDriveDialog = lazy(() => import("./TeamDrive"));
 const ImportWizard = lazy(() => import("@open-workspace/client-core/export-import"));
 const FileApprovalModal = lazy(() => import("./FileApprovalModal"));
 const FileApprovalsPanel = lazy(() => import("./FileApprovalsPanel").then((m) => ({ default: m.FileApprovalsPanel })));
+const FileSpace = lazy(() => import("./FileSpace"));
 const PublishToDriveModal = lazy(() => import("./PublishToDriveModal"));
 const AdvancedSearch = lazy(() => import("./AdvancedSearch"));
 const DateRangeDialog = lazy(() => import("./AdvancedSearch").then((m) => ({ default: m.DateRangeDialog })));
@@ -1343,6 +1344,9 @@ export function Drive({ route, files }: AppPageProps) {
       name={source => source.resource.type === FILE_RESOURCE ? files.find(file => file.id === source.resource.id)?.name : undefined}/>}
     {details && <DetailsDialog file={details} files={files} onClose={() => setDetails(undefined)}>
       {sharingHere() && <FileLabelsEditor file={files.find((entry) => entry.id === details.id) ?? details} canEdit={can(details, "canEdit")} definitions={labelDefs} onChanged={() => filesChanged()}/>}
+      {sharingHere() && !isContainer(details.kind) && !isTrashed(files, details) && !details.source && can(details, "canDelete") && <Suspense fallback={null}>
+        <FileSpace key={details.id} id={details.id} onFreed={filesChanged}/>
+      </Suspense>}
       {sharingHere() && !isContainer(details.kind) && <Suspense fallback={null}>
         <FileApprovalsPanel
           key={details.id}

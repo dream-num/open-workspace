@@ -1,7 +1,7 @@
 import { sessionEnded } from "../account";
 import { isMine, type WorkspaceFile } from "../model";
 import { CONTENT_KIND, CONTENT_REVISION, routes } from "../server";
-import { filePartsThrough, savedBody } from "./parts";
+import { filePartsThrough } from "./parts";
 import type { FileStore } from "./store";
 
 /*
@@ -78,8 +78,8 @@ export const remote: FileStore = {
     // JSON drops a field that is undefined, so null says "present and empty", as when a file leaves Trash.
     await call(routes.file(id), json("PATCH", Object.fromEntries(Object.entries(patch).map(([key, value]) => [key, value ?? null]))));
   },
-  async save(id, content, preview, options) {
-    const saved: WorkspaceFile = await (await call(routes.fileContent(id), json("PUT", savedBody(content, preview, known.get(id), options)))).json();
+  async save(id, content, preview) {
+    const saved: WorkspaceFile = await (await call(routes.fileContent(id), json("PUT", { content, preview, base: known.get(id) }))).json();
     if (saved.savedAt) known.set(id, saved.savedAt);
   },
   copy: async (id, name) => (await call(routes.fileCopy(id), json("POST", { name }))).json(),

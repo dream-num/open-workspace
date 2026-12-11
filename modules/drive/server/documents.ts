@@ -12,7 +12,6 @@ import { blobOf } from "./blobs.ts";
 import { assertSharedDrivePlacementLimits, type SharedDriveLimits } from "./limits.ts";
 import type { PutNewFile } from "./projects.ts";
 import type { FilesRepository } from "./repository.ts";
-import type { UnusedParts } from "./unused-parts.ts";
 import { stageParts } from "./parts.ts";
 
 /** Publishes what a change did, in its transaction (index.ts). */
@@ -36,9 +35,7 @@ export interface UploadBytes {
   /** BP65 (W.4): inspects newly stored upload/export bytes for C2PA / GB 45438 AI provenance metadata. */
   onFileBytesStored?: (workspace: string, fileId: string, bytes: Uint8Array, mediaType: string | undefined, filename: string) => Promise<void>;
   /** The parts files own, by the rules of parts.ts (OD1). Absent for the documents handed out inside a transaction. */
-  parts?: Pick<Documents, "parts" | "part" | "putPart" | "releasePartVersions" | "partEntry" | "adoptPart">;
-  /** What a save says of the parts its content uses, read before its transaction and kept inside it (OD2, unused-parts.ts). */
-  unused?: Pick<UnusedParts, "read" | "declare">;
+  parts?: Pick<Documents, "parts" | "part" | "putPart" | "partEntry" | "adoptPart" | "freedPart">;
 }
 
 /**
@@ -104,7 +101,6 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
       const snapshotBytes = (content ? Buffer.byteLength(JSON.stringify(content.snapshot), "utf8") : 0) + sourceParts.reduce((sum, part) => sum + part.size, 0);
       if (snapshotBytes > 0) await uploads.checkQuota?.(caller, { parentId: file.parentId }, snapshotBytes, "write");
       const driveLimits = file.parentId && uploads.readSharedDriveLimits ? await uploads.readSharedDriveLimits(caller.workspace) : undefined;
-      const declared = content ? await uploads.unused?.read(caller, content.parts) : undefined;
       const staged = sourceParts.length
         ? await stageParts({ blobs: uploads.blobs, workspace: caller.workspace, source: sourceParts, sourceId: derived!.source, target: file.id, by: caller.user })
         : undefined;
@@ -137,7 +133,6 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
           await staged.commit(store);
           took = true;
         }
-        if (declared) await uploads.unused!.declare(store, workspace, { fileId: entry.id, revision: contentRevision(entry), by: caller.user }, declared, now);
         await initialize?.(entry);
         await announce(caller, "files.file.created", { id: entry.id, kind: entry.kind, name: entry.name, parentId: entry.parentId }, entry.id);
         return entry;
@@ -353,7 +348,6 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
       const hash = createHash("sha256").update(serialized).digest("hex");
       const size = Buffer.byteLength(serialized, "utf8");
       const skipVersionTracking = Boolean(opts?.skipVersionTracking);
-      const declared = await uploads.unused?.read(by, content.parts, id);
       const mirrored = await repository.atomically(async (store) => {
         const { workspace } = by;
         const file = (await store.catalog(workspace)).find((entry) => entry.id === id);
@@ -373,7 +367,6 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
         const updated = { ...entry, preview: content.preview || entry.preview, savedAt: now, modifiedAt: now };
         await store.put(workspace, owner, updated);
         await store.putContent(workspace, id, { kind: "snapshot", body: serialized });
-        if (declared) await uploads.unused!.declare(store, workspace, { fileId: id, revision: now, replaced: contentRevision(entry), by: by.user }, declared, now);
         await announce(by, "files.file.saved", { id, kind: entry.kind, revision: now }, id, entry.parentId);
         const reset = skipVersionTracking
           ? undefined
@@ -395,16 +388,12 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
       const oldBytes = existing?.kind === "bytes" ? (existing.size ?? 0) : Buffer.byteLength(existing?.body ?? "", "utf8");
       const deltaBytes = Math.max(0, nextBytes - oldBytes);
       if (deltaBytes > 0) await uploads.checkQuota?.(caller, { fileId: id }, deltaBytes, "write");
-      const declared = await uploads.unused?.read(caller, content.parts, id);
       const saved = await repository.atomically(async (store) => {
         const { workspace, user } = caller;
         await uploads.approvals?.assertUnlocked(workspace, id, store);
-        const catalog = await store.catalog(workspace);
-        const replaced = catalog.find((file) => file.id === id);
-        const entry = planSave(catalog, id, content.preview, Date.now(), base);
+        const entry = planSave(await store.catalog(workspace), id, content.preview, Date.now(), base);
         await store.put(workspace, user, entry);
         await store.putContent(workspace, id, { kind: "snapshot", body: serialized });
-        if (declared) await uploads.unused!.declare(store, workspace, { fileId: id, revision: contentRevision(entry), replaced: replaced && contentRevision(replaced), by: user }, declared, entry.savedAt);
         await announce(caller, "files.file.saved", { id, kind: entry.kind, revision: contentRevision(entry) }, id, entry.parentId);
         const reset = await uploads.approvals?.onFileEditedInTransaction(store, caller, entry, { contentHash: hash, size: nextBytes, now: entry.savedAt });
         await onSaved?.(entry);

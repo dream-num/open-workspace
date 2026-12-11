@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { FilePart } from "@open-workspace/core/file-parts";
-import { filePartsThrough, savedBody } from "./parts.ts";
+import { filePartsThrough } from "./parts.ts";
 
 /*
  * The page's side of file parts (OD1), against a stand-in for the page's way of asking the server. The server's side
@@ -57,13 +57,4 @@ test("OD1: what the server refuses reaches the caller as it was said", async () 
   const parts = filePartsThrough(async () => { throw new Error("The file is in Trash. Restore it to reach its parts."); });
   await assert.rejects(parts.put("f1", new Blob([new Uint8Array([1])])), /in Trash/);
   await assert.rejects(parts.list("f1"), /in Trash/);
-});
-
-test("OD2: the page's save names the parts its content uses only when the editor says so", () => {
-  // An editor of today: nothing is said of parts, and the body is what it always was.
-  assert.deepEqual(savedBody({ a: 1 }, "first lines", 7), { content: { a: 1 }, preview: "first lines", base: 7 });
-  assert.deepEqual(Object.keys(savedBody({ a: 1 }, "first lines", undefined, {})), ["content", "preview", "base"]);
-  // Content that uses parts: each name once; none is an empty list, which is not the same as saying nothing.
-  assert.deepEqual(savedBody({}, "", 7, { parts: ["b", "a", "b"] }), { content: {}, preview: "", base: 7, parts: ["b", "a"] });
-  assert.deepEqual(savedBody({}, "", 7, { parts: [] }), { content: {}, preview: "", base: 7, parts: [] });
 });

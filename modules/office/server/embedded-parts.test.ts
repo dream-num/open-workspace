@@ -10,7 +10,9 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Caller, NewFilePart, StoredFilePart } from "@open-workspace/server-core/documents";
 import { EXPORT_READS, exportReadsGuarded, partsFileStore, UNIT_HINT } from "./embedded-parts.ts";
-import { inlinePicturesToParts, partNamesIn, partsToInline } from "./pictures.ts";
+import { pictureParts } from "./embedded-files.ts";
+import { inlineBytes, inlinePicturesToParts, namedInHistory, partsToInline } from "./pictures.ts";
+import { REMOVED_PICTURE } from "./removed-picture.ts";
 import { forgetPicturesMoved, movePictures, MOVE_DONE } from "./pictures-move.ts";
 
 /*
@@ -133,6 +135,45 @@ test("OD2: a picture the editors upload is a part of its document's file, named 
   assert.ok(fake.parts.get(`default/doc/${record.fileID}`));
 });
 
+test("OD2: a picture someone freed is shown as removed, whatever the SDK still keeps of it, and an attachment is not found", async () => {
+  const { sdk, fake, files } = await service();
+  const as = { userID: "ada", customData: { context: context(), [UNIT_HINT]: "doc" } };
+  const freed = new Map([["picture", "image/jpeg"], ["notes", "text/plain"]]);
+  Object.assign(fake.documents, {
+    freedPart: async (_workspace: string, id: string, name: string) => id === "doc" && freed.has(name)
+      ? { name, sha256: "0".repeat(64), size: 300, mediaType: freed.get(name)!, createdAt: 5, freedAt: 9 } : undefined,
+  });
+  // The SDK's own record of before parts is still there: it does not bring the picture back.
+  const old = { name: "old.jpg", size: 300, contentType: "image/jpeg", source: FileSource.UnitEmbedded, assign: "doc", createdAt: 5 };
+  for (const fileID of freed.keys()) {
+    await sdk.database.create({ ...old, fileID, blobKey: `sdk/${fileID}` }, { ...as, request: { fileID } } as never);
+    sdk.blobs.set(`sdk/${fileID}`, randomBytes(300));
+  }
+  const shown = await files.openDownload({ fileID: "picture" }, as);
+  assert.deepEqual(await buffer(Readable.from(shown.content)), REMOVED_PICTURE);
+  assert.deepEqual([shown.record.contentType, shown.record.size], ["image/png", REMOVED_PICTURE.length]);
+  assert.deepEqual((await files.signUrl({ fileID: "picture" }, as)).direct?.url, `/universer-api/file/picture/download?${UNIT_HINT}=doc`);
+  await assert.rejects(files.openDownload({ fileID: "notes" }, as), { code: "FILE_NOT_FOUND" });
+});
+
+test("OD2: the newest changes of a document say which of the parts that came lately its content has named", async () => {
+  const name = (digit: string) => digit.repeat(64);
+  const asked: [number, number][] = [];
+  const changes = new Map([[3, name("a")], [700, name("b")], [701, "short"]]);
+  const database = { async getChangesets(_context: unknown, unit: string, { from, to }: { from: number; to: number }) {
+    assert.equal(unit, "doc");
+    asked.push([from, to]);
+    return [...changes].filter(([revision]) => revision > from && revision <= to).map(([, data]) => ({ mutations: [{ id: "m", data: JSON.stringify({ source: data }) }] }));
+  } } as unknown as Parameters<typeof namedInHistory>[0];
+  assert.deepEqual((await namedInHistory(database, "doc", 720, [name("a"), name("b"), name("c"), "short"])).sort(), [name("a"), name("b")], "a short name may stand in a change by chance");
+  assert.deepEqual(asked, [[470, 720], [220, 470], [0, 220]], "the newest first, down to the first");
+  asked.length = 0;
+  assert.deepEqual(await namedInHistory(database, "doc", 720, [name("b")]), [name("b")]);
+  assert.equal(asked.length, 1, "no more than it takes");
+  assert.deepEqual(await namedInHistory(database, "doc", 90_000, [name("a")]), [], "nor farther back than some days of edits");
+  assert.equal(asked.length, 21);
+});
+
 test("OD2: Drive's refusals reach the editors as the SDK's: too large is 413, no right to edit is 403, and nothing is left behind", async () => {
   const { sdk, fake, files } = await service({ maxBytes: 100, editors: ["ada"] });
   await assert.rejects(upload(files, "doc", randomBytes(200)), (error: FileError) => error.code === "PAYLOAD_TOO_LARGE");
@@ -179,6 +220,9 @@ test("OD2: the move puts each picture the SDK kept onto a part of its document's
   const second = await sdkOnly.createFile({ name: "b.png", contentType: "image/png", source: FileSource.UnitEmbedded, assign: "copy", content: Readable.from([Buffer.from("bbb")]) }, as);
   const orphan = await sdkOnly.createFile({ name: "c.png", contentType: "image/png", source: FileSource.UnitEmbedded, assign: "gone", content: Readable.from([Buffer.from("ccc")]) }, as);
   await sdkOnly.createFile({ name: "r.xlsx", contentType: "application/octet-stream", source: FileSource.HttpExport, assign: "ada", content: Readable.from([Buffer.from("r")]) }, as);
+  // A minute apart, as the SDK lists them: the oldest first.
+  const kept = (fileID: string, createdAt: number) => { sdk.records.set(fileID, { ...sdk.records.get(fileID)!, createdAt }); };
+  [first, second, orphan].forEach((record, index) => kept(record.fileID, first.createdAt + index * 60_000));
   const workspaceOf = async (unit: string) => unit === "gone" ? undefined : "default";
   const opened: string[] = [];
   const legacy = { database: sdk.database, blobStore: { ...sdk.blobStore, open: async (key: string, ctx: Parameters<IFileBlobStore["open"]>[1]) => { opened.push(key); return sdk.blobStore.open(key, ctx); } } };
@@ -190,9 +234,17 @@ test("OD2: the move puts each picture the SDK kept onto a part of its document's
   // Now answered from the part, the document named.
   const signed = await files.signUrl({ fileID: first.fileID }, { userID: "ada", customData: { ...as.customData, [UNIT_HINT]: "doc" } });
   assert.match(signed.direct!.url, new RegExp(`/file/${first.fileID}/download\\?${UNIT_HINT}=doc$`));
-  // Run again: the pass left its mark, so nothing is read; the SDK's records stay, read-only, for copies made before parts.
+  // Run again: it goes on from the last page the mark names, and reads no bytes; the SDK's records stay, read-only, for
+  // copies made before parts.
   opened.length = 0;
-  assert.deepEqual(await movePictures({ legacy, documents: fake.documents, workspaceOf }), { scanned: 0, moved: 0, present: 0, orphans: 0, failed: 0, done: true });
+  assert.deepEqual(await movePictures({ legacy, documents: fake.documents, workspaceOf, pageSize: 2 }), { scanned: 1, moved: 0, present: 0, orphans: 1, failed: 0, resumed: true });
+  // A server of an older version kept a picture after the pass had finished, as in a rolling upgrade: it is moved too.
+  const late = await sdkOnly.createFile({ name: "late.png", contentType: "image/png", source: FileSource.UnitEmbedded, assign: "doc", content: Readable.from([Buffer.from("ddd")]) }, as);
+  kept(late.fileID, first.createdAt + 3 * 60_000);
+  assert.deepEqual(await movePictures({ legacy, documents: fake.documents, workspaceOf, pageSize: 2 }), { scanned: 2, moved: 1, present: 0, orphans: 1, failed: 0, resumed: true });
+  assert.ok(fake.parts.get(`default/doc/${late.fileID}`));
+  await sdk.database.delete(late.fileID, { ...as, request: { fileID: late.fileID } });
+  opened.length = 0;
   assert.deepEqual(opened, []);
   assert.ok(sdk.records.has(first.fileID) && sdk.records.has(orphan.fileID));
   // Without the mark, as after a start without parts, the pass reads the records again, and passes over what is moved.
@@ -233,16 +285,43 @@ test("OD2: the pictures a content carries inline, as an import makes them, becom
   assert.equal(refused.drawings.a.source, dataUrl);
 });
 
-test("OD2: the parts a content names are found in every kind's place for pictures and attachments", async () => {
-  const sheetDrawings = { sheet1: { data: { d1: { imageSourceType: "UUID", source: "sheet-float" } }, order: ["d1"] } };
-  const snapshot = {
-    drawings: { a: { imageSourceType: "UUID", source: "doc-picture" }, b: { imageSourceType: "URL", source: "https://example.com/x.png" }, c: { imageSourceType: "BASE64", source: "data:image/png;base64,AA==" } },
-    resources: [{ name: "SHEET_DRAWING_PLUGIN", data: JSON.stringify(sheetDrawings) }],
-    slides: { s: { elements: { i: { type: "image", source: "slide-picture" }, m: { type: "media", source: "slide-video" }, t: { type: "text", source: "no-picture" } } } },
-    background: { type: "image", source: "board-background" },
-    attachments: [{ id: "x", sourceType: "UUID", source: "base-attachment" }, { sourceType: "UUID", source: "../not-a-name" }],
-  };
-  assert.deepEqual((await partNamesIn(snapshot)).sort(), ["base-attachment", "board-background", "doc-picture", "sheet-float", "slide-picture", "slide-video"]);
+test("OD2: the picture that fills a shape, a background and a placeholder's image move both ways, and a place without a type only into a template", async () => {
+  const red = Buffer.from("red-bytes"), name = sha256(red), dataUrl = `data:image/png;base64,${red.toString("base64")}`;
+  const fill = (source: string, type?: string) => ({ shapeData: { shapeType: "rect", fill: { fillType: 5, fillImageSource: source, ...(type ? { fillImageSourceType: type } : {}) } } });
+  /** Every place an editor keeps a picture in, with the picture named or inline. */
+  const content = (source: string, type: string) => ({
+    slides: { s: {
+      background: { type: "image", source },
+      elements: {
+        shape: { type: "shape", ...fill(source, type) }, untyped: { type: "shape", ...fill(source) },
+        holder: { type: "placeholder", content: { kind: "image", source } },
+        framed: { type: "image", source, imageSourceType: type, ...fill(source, type) },
+      },
+    } },
+    text: { textStyle: { textFill: { type: "picture", picture: { source, sourceType: type } } } },
+    resources: [{ name: "SMART_ART", data: JSON.stringify({ art: { presentation: { shapes: { p1: fill(source, type) } } } }) }],
+    // Places that have no type of their own.
+    video: { type: "media", source: "https://example.com/film.mp4", poster: source },
+    bullet: { listId: "l", image: { source } },
+  });
+  const places = 8, untyped = 2;
+  assert.equal(await inlineBytes(content(name, "UUID"), async (part) => part === name ? red.length : undefined), red.length * (places + untyped));
+  const template = content(name, "UUID");
+  assert.equal(await partsToInline(template, async (part) => part === name ? { bytes: red, mediaType: "image/png" } : undefined), places + untyped);
+  assert.ok(!JSON.stringify(template).includes(name), "nothing in the template names the source's part");
+  assert.deepEqual(template.slides.s.elements.shape, { type: "shape", ...fill(dataUrl, "BASE64") });
+  assert.deepEqual(template.video, { type: "media", source: "https://example.com/film.mp4", poster: dataUrl });
+  // The document made from it has the picture as its own part; a place that cannot say its address is a name keeps it inline.
+  const made = structuredClone(template);
+  assert.equal(await inlinePicturesToParts(made, async (bytes) => sha256(bytes)), places);
+  assert.deepEqual(made.slides.s.elements.shape, { type: "shape", ...fill(name, "UUID") });
+  assert.deepEqual(made.slides.s.elements.untyped, { type: "shape", ...fill(name, "UUID") }, "the type is said once the address is a name");
+  assert.deepEqual([made.video.poster, made.bullet.image.source], [dataUrl, dataUrl]);
+  assert.ok(made.resources[0].data.includes(name));
+  // Text that is under the same key and is no part of the file stays as it is.
+  const link = { links: [{ source: "Coal", target: "Power" }] };
+  assert.equal(await partsToInline(link, async () => undefined), 0);
+  assert.deepEqual(link, { links: [{ source: "Coal", target: "Power" }] });
 });
 
 test("OD2: a template carries its source's part pictures inline, which become parts of each document made from it", async () => {
@@ -262,6 +341,36 @@ test("OD2: a template carries its source's part pictures inline, which become pa
   const made = structuredClone(template);
   assert.equal(await inlinePicturesToParts(made, async (bytes) => sha256(bytes)), 2);
   assert.deepEqual(made.drawings.a, { imageSourceType: "UUID", source: name });
+});
+
+test("OD2: a tool's picture is for a draft only when an agent's change to the document is held for review", async () => {
+  const { fake } = await service();
+  const agent: ReturnType<typeof context> = { ...context(), actor: { ...context().actor, kind: "agent" } };
+  const held = async () => ({ reason: "review" });
+  const picture = { unitId: "doc", name: "red.png", contentType: "image/png", bytes: new Uint8Array(randomBytes(20)) };
+  const asked = async (who: ReturnType<typeof context>, holds?: Parameters<typeof pictureParts>[1]) => {
+    fake.put.length = 0;
+    await pictureParts(fake.documents, holds)({ ...picture, context: who });
+    return fake.put[0].part.forDraft;
+  };
+  assert.equal(await asked(agent, held), true);
+  assert.equal(await asked(agent, async () => undefined), undefined, "its change goes into the document, so the hold is asked");
+  assert.equal(await asked(agent, async () => { throw new Error("no answer"); }), undefined, "nor when the hold cannot be read");
+  assert.equal(await asked(agent), undefined);
+  assert.equal(await asked(context(), held), undefined, "a person's change is no worktree's");
+});
+
+test("OD2: how much a content's pictures take inline is known from their sizes, each counted as often as the content holds it", async () => {
+  const name = sha256(Buffer.from("red"));
+  const content = {
+    drawings: { a: { imageSourceType: "UUID", source: name }, b: { imageSourceType: "BASE64", source: `data:image/png;base64,${Buffer.alloc(30).toString("base64")}` }, c: { imageSourceType: "UUID", source: "no-such-part" } },
+    resources: [{ name: "DOC_DRAWING_PLUGIN", data: JSON.stringify({ data: { a: { imageSourceType: "UUID", source: name } } }) }],
+  };
+  const before = structuredClone(content);
+  const asked: string[] = [];
+  assert.equal(await inlineBytes(content, async (part) => { asked.push(part); return part === name ? 100 : undefined; }), 230);
+  assert.deepEqual(asked.sort(), ["no-such-part", name].sort(), "each is asked once");
+  assert.deepEqual(content, before);
 });
 
 test("OD2: an export without a document reads only pictures the caller may read", async () => {

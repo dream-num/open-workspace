@@ -53,7 +53,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | PE2 | `GroupCard` beside `PersonCard`, shown wherever a group is named (PEO-009, PAT-11) | in progress: built, shown by `PersonName` and so on a person's card and in the Share dialog; a mention of a group is drawn by the apps that draw mentions, which none does yet |
 | FR1 | The set-up pages (`src/setup/`): the frame for `#/setup` with its own look and motion, the administrator's page, the steps modules register on their Admin page (`AdminPage.setup`) | in progress |
 | OD1 | A file's parts for the page: `putFilePart`, `readFilePart`, `listFileParts`, `filePartUrl` and `partsHere` in `storage.ts`, over `storage/parts.ts`; `FileStore.parts`, which the server's store has and the browser's own does not ([decision 0093](../../docs/decisions/0093-one-drive-file-parts-and-one-picker.md), point 2) | done: `src/storage/parts.test.ts`. Nothing on a screen uses them yet (OD2) |
-| OD2, step 1 | `saveContent`'s `options.parts` (`SaveOptions`), sent as `parts` in the body of the save by the server's store and ignored by the browser's own, which keeps no parts (the owner's decision of 2026-12-10, [#1287](https://github.com/dream-num/open-workspace/issues/1287)) | done: `src/storage/parts.test.ts`; the route in `apps/api/src/file-parts-unused.test.ts` |
+| OD2, step 1 | The page's save naming the parts its content uses | dropped by the owner on 2026-12-11 ([on #1287](https://github.com/dream-num/open-workspace/issues/1287#issuecomment-7602535788)) after it was built, and taken out by step 4 |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
 

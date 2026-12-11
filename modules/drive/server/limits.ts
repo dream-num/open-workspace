@@ -228,7 +228,7 @@ export async function assertNoDriveLegalHold(
   caller: Caller,
   file: OwnedFile,
   sourceDriveId: string | undefined,
-  action: "move_out" | "delete",
+  action: "move_out" | "delete" | "free",
 ): Promise<void> {
   if (!retention || !caller.context) return;
   const decision = await retention.canDeleteByPolicy(caller.context, {
@@ -239,8 +239,8 @@ export async function assertNoDriveLegalHold(
     createdAt: file.createdAt,
   });
   if (!decision.allowed && decision.blockedBy === "hold") {
-    const verb = action === "move_out" ? "moved out of its shared drive" : "permanently deleted";
-    throw new WorkspaceError("forbidden", `This item cannot be ${verb}: ${decision.reason}`, {
+    const refusal = action === "free" ? "This file's space cannot be freed" : `This item cannot be ${action === "move_out" ? "moved out of its shared drive" : "permanently deleted"}`;
+    throw new WorkspaceError("forbidden", `${refusal}: ${decision.reason}`, {
       detail: {
         reason: "LEGAL_HOLD",
         ...(decision.holdId ? { holdId: decision.holdId } : {}),

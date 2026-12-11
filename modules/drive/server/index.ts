@@ -27,7 +27,7 @@ import {
 } from "@open-workspace/core/drive-ai";
 import { driveApprovalEvents } from "@open-workspace/core/drive-approvals";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
-import { FILE_PART_NAME_PATTERN, FILE_PARTS_USED_FIELD, filePartAddedEvent, filePartsRemovedEvent } from "@open-workspace/core/file-parts";
+import { filePartAddedEvent, fileSpaceFreedEvent } from "@open-workspace/core/file-parts";
 import { agentCall } from "@open-workspace/server-core/agents";
 import { AUTHORIZATION, type AudienceGain } from "@open-workspace/server-core/authorization";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
@@ -83,8 +83,8 @@ import { enrichViewsWithLabels, fileLabelSummarySchema, fileLabelsPort, labelCap
 import { FILES_REPOSITORY, type FilesRepository, type OwnedFile, type StoredContent } from "./repository.ts";
 import { directUpload, sweepUploads, uploadCapabilities, uploadRoutesOf, uploadsOf } from "./uploads.ts";
 import { moveVerification } from "./verify.ts";
-import { partCapabilities, partOf, partRoutesOf, partsInUseReaders, partsOf, stageParts, type StagedParts } from "./parts.ts";
-import { UNUSED_PARTS_SWEEP, undeclaring, unusedPartCapabilities, unusedPartsOf } from "./unused-parts.ts";
+import { partCapabilities, partOf, partRoutesOf, partsOf, stageParts, type StagedParts } from "./parts.ts";
+import { partsInUseReaders, spaceCapabilities, spaceOf } from "./space.ts";
 import { createDriveQuotaCheck, driveStorageContributor, driveStorageSummaryCap } from "./storage-quota.ts";
 import { draftEvents, draftsOf } from "./drafts.ts";
 import driveSettingsZhCN from "./drive-settings.zh-CN.ts";
@@ -118,12 +118,14 @@ const READABLE_SIZE = 1024 * 1024;
 const DEFAULT_MAX_PART_MEGABYTES = 50;
 const DEFAULT_MAX_PARTS_PER_FILE = 15_000;
 /**
- * How long a part no kept version of its file's content names stays before it is removed (OD2), in days. 30, as long
- * as Google Drive keeps a file in Trash: "Files you move to the Trash are deleted forever after 30 days" (Delete
- * files in Google Drive, https://support.google.com/drive/answer/2375102, read 2026-12-10).
+ * How long a part no content has named yet is left alone when someone frees the file's space (OD2), in hours. 24, as
+ * GitLab's container registry leaves layers nothing refers to, for the same reason: they may belong to something on its
+ * way in. Its "online garbage collection deletes untagged and unreferenced manifests and layers that remain for longer
+ * than 24 hours" (https://docs.gitlab.com/administration/packages/container_registry_metadata_database/, read 2026-12-11).
+ * Google and Microsoft publish no such number.
  */
-const DEFAULT_UNUSED_PART_DAYS = 30;
-const DAY = 24 * 60 * 60 * 1000;
+const DEFAULT_NEW_PART_HOURS = 24;
+const HOUR = 60 * 60 * 1000;
 
 /** The settings of the files (architecture, section 12): the deployment sets the largest upload, an organization may lower it. */
 const fileEvent = (type: string, description: string, properties: Record<string, unknown>) =>
@@ -139,7 +141,7 @@ const fileEvents = [
     { id: { type: "string" }, kind: { type: "string" }, fields: { type: "array", items: { type: "string" } } }),
   fileSavedEvent,
   filePartAddedEvent,
-  filePartsRemovedEvent,
+  fileSpaceFreedEvent,
   fileEvent(folderItemAdded, "A file or subfolder was created in or moved directly into this folder.",
     { folder: { type: "string" }, item: { type: "string" }, kind: { type: "string" } }),
   fileEvent(folderItemEdited, "The content of a direct child of this folder was saved.",
@@ -194,11 +196,10 @@ const settings: ServerConfigDefinition[] = [{
   description: "How many pictures or other parts one file can own beside its content. 15,000 by default, the most images one Google Site holds. An organization may set it lower than the deployment, never higher.",
   default: DEFAULT_MAX_PARTS_PER_FILE, minimum: 1, scopes: ["organization"], narrows: true, effect: "live",
 }, {
-  // The default is how long Google Drive keeps a file in Trash: "Files you move to the Trash are deleted forever after
-  // 30 days" (https://support.google.com/drive/answer/2375102, read 2026-12-10).
-  key: "files.unusedPartDays", version: 1, type: "integer", label: "Days an unused part of a file is kept",
-  description: "How many days a picture or other part of a file is kept after the file's content stopped using it, before it is removed for good and leaves the storage, in a file whose content declared which parts it uses. 30 by default, as long as Google Drive keeps a file in Trash. A part used again within that time stays. No editor declares its parts, so nothing is removed today: parts are removed only with their file.",
-  default: DEFAULT_UNUSED_PART_DAYS, minimum: 1, maximum: 3650, scopes: ["organization"], effect: "live",
+  // The default is how long GitLab's container registry leaves layers nothing refers to (DEFAULT_NEW_PART_HOURS).
+  key: "files.newPartHours", version: 1, type: "integer", label: "Hours a new picture is safe from freeing space",
+  description: "When someone frees a file's space, a picture or other part that came into the file within this many hours and that its content never showed stays: it may still be on its way into the document, from a browser that lost its connection for example. A picture the content showed and no longer does can be freed at once. 24 by default.",
+  default: DEFAULT_NEW_PART_HOURS, minimum: 1, maximum: 720, scopes: ["organization"], effect: "live",
 }, {
   key: "files.allowFileCreation", version: 1, type: "boolean", label: "Allow creating and uploading files",
   description: "Allow people in this organization or group to create new documents, spreadsheets, presentations, folders and uploads. Existing files stay accessible.",
@@ -212,7 +213,7 @@ const settings: ServerConfigDefinition[] = [{
 
 export const files: ServerModule = {
   manifest: {
-    id: "files", version: "0.1.0", platform: 1, essential: true, requires: [FILES_REPOSITORY, CONFIGURATION, BLOB_STORAGE], optional: [ADDRESS_BOOK, ADDRESS_BOOK_DIRECTORY, EVENTS, AUTHORIZATION, AUDIENCES, MEMBERSHIPS, TRUSTED_DOMAINS, { ...ORGANIZATION_ROLES, lookup: "on-use" }, SERVICE_ACCOUNTS, PASSAGE_SOURCES, UPLOAD_PASSAGES, PDF_PASSAGES, AUDIT_LOG, REQUESTS, RESOURCE_LINKS, DOCUMENT_REVIEW, CAPABILITIES, DATA_EXPORTERS, STORAGE_QUOTA_PORT, RETENTION_PORT, MODELS, REGION_POLICY, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }], provides: [DOCUMENTS, DRIVE_APPROVALS_PORT, FILE_LABELS, FIRST_DAY_FILES, MINUTES_DOCUMENTS, CREATE_TEAM_DRIVE, DRIVE_SOURCES, HANDOVERS, DRIVE_IMPORT_PORT, UNUSED_PARTS_SWEEP, PARTS_IN_USE],
+    id: "files", version: "0.1.0", platform: 1, essential: true, requires: [FILES_REPOSITORY, CONFIGURATION, BLOB_STORAGE], optional: [ADDRESS_BOOK, ADDRESS_BOOK_DIRECTORY, EVENTS, AUTHORIZATION, AUDIENCES, MEMBERSHIPS, TRUSTED_DOMAINS, { ...ORGANIZATION_ROLES, lookup: "on-use" }, SERVICE_ACCOUNTS, PASSAGE_SOURCES, UPLOAD_PASSAGES, PDF_PASSAGES, AUDIT_LOG, REQUESTS, RESOURCE_LINKS, DOCUMENT_REVIEW, CAPABILITIES, DATA_EXPORTERS, STORAGE_QUOTA_PORT, RETENTION_PORT, MODELS, REGION_POLICY, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }], provides: [DOCUMENTS, DRIVE_APPROVALS_PORT, FILE_LABELS, FIRST_DAY_FILES, MINUTES_DOCUMENTS, CREATE_TEAM_DRIVE, DRIVE_SOURCES, HANDOVERS, DRIVE_IMPORT_PORT, PARTS_IN_USE],
     resourceLinks: [driveResourceLinks],
     configuration: translateSettings(settings, { "zh-CN": settingsZhCN }), events: [...fileEvents, ...draftEvents],
     // Who made a file, for the knowledge graph (KNO-020). Taken from the file, so only those who may read it are shown
@@ -242,8 +243,7 @@ export const files: ServerModule = {
         app.log.warn({ err: error }, "The unreferenced bytes will be checked again by the sweep.");
       }
     };
-    // Every write of content that says nothing of parts makes what the file declared of them unknown (OD2).
-    const repository = undeclaring(releasing(filesRepository, release));
+    const repository = releasing(filesRepository, release);
     const storageQuota = services.find(STORAGE_QUOTA_PORT);
     const retention = services.find(RETENTION_PORT);
     const models = services.find(MODELS);
@@ -443,25 +443,9 @@ export const files: ServerModule = {
       const [enriched] = await enrichViewsWithDisclosure(workspace, [view]);
       return enriched;
     };
-    // Which parts a file's content uses, and the removal of those nothing uses (OD2).
-    const unused = unusedPartsOf({
-      repository, access, announce, approvals,
-      maxNames: async ({ workspace, user }) => await configuration.value<number>("files.maxPartsPerFile", placesOf(workspace, user)) ?? DEFAULT_MAX_PARTS_PER_FILE,
-      grace: async (workspace) => (await configuration.value<number>("files.unusedPartDays", placesOf(workspace)) ?? DEFAULT_UNUSED_PART_DAYS) * DAY,
-      // A legal hold keeps everything of a file, the parts its content no longer uses too (BP21).
-      held: async (context, file, driveId) => {
-        if (!retention) return undefined;
-        const decision = await retention.canDeleteByPolicy(context, {
-          app: "drive", resourceId: file.id, ...(driveId ? { containerId: driveId, scope: driveId } : {}), userIds: [file.owner], createdAt: file.createdAt,
-        });
-        return !decision.allowed && decision.blockedBy === "hold" ? { reason: decision.reason ?? "A legal hold keeps this file.", ...(decision.holdId ? { holdId: decision.holdId } : {}) } : undefined;
-      },
-      onError: (error, file) => app.log.warn({ err: error, file: file.id }, "The unused parts of a file were left for the next pass."),
-    });
-    services.provide(UNUSED_PARTS_SWEEP, { sweep: (at) => unused.sweep(at) });
     // The parts files own (OD1): one set of rules for the page's routes, the capabilities and the documents port.
     const parts = partsOf({
-      repository, access, blobs, announce, release, checkQuota, approvals, heldForReview, arrived: unused.arrived,
+      repository, access, blobs, announce, release, checkQuota, approvals, heldForReview,
       limits: async ({ workspace, user }) => {
         const places = placesOf(workspace, user);
         const [megabytes, count] = await Promise.all([configuration.value<number>("files.maxPartMegabytes", places), configuration.value<number>("files.maxPartsPerFile", places)]);
@@ -473,51 +457,37 @@ export const files: ServerModule = {
       // Quota checks query storage_quotas and cross-app repositories, so they must run outside an active
       // Drive transaction (store !== repository); transactional publishers check quota before entering it. A part's
       // bytes are written before its transaction too, so the documents handed out inside one offer no parts.
-      // What a save declares of its parts is read against a setting, so it too is offered outside a transaction only.
-      ...(store === repository ? { checkQuota, readSharedDriveLimits: readLimits, parts: { ...parts.port, releasePartVersions: unused.release }, unused } : {}),
+      ...(store === repository ? { checkQuota, readSharedDriveLimits: readLimits, parts: parts.port } : {}),
       largest: async ({ workspace, user }) => (await configuration.value<number>("files.maxUploadMegabytes", placesOf(workspace, user)) ?? 1024) * 1024 * 1024,
     });
     const docsPort = documentStore(repository);
     services.provide(DOCUMENTS, docsPort);
     // Which parts a file's content uses now, as the module that owns the content reads it (OD2): asked when a person
     // frees a file's space, since Drive never reads content.
-    services.provide(PARTS_IN_USE, partsInUseReaders(
-      async (workspace, id) => (await repository.catalog(workspace, [id])).find((entry) => entry.id === id)?.kind,
-      (workspace, id) => repository.fileDrafts(workspace, id),
-    ));
+    const inUse = partsInUseReaders(repository);
+    services.provide(PARTS_IN_USE, inUse);
+    const space = spaceOf({
+      repository, access, inUse, announce, approvals, heldForReview,
+      newFor: async (workspace) => (await configuration.value<number>("files.newPartHours", placesOf(workspace)) ?? DEFAULT_NEW_PART_HOURS) * HOUR,
+      assertNoHold: (caller, file, driveId) => assertNoDriveLegalHold(retention, caller, file, driveId, "free"),
+      onError: (error, file) => app.log.warn({ err: error, file: file.id }, "The parts taken to free a file's space wait for the next sweep, or went back."),
+    });
     const labelsPort = fileLabelsPort({ repository, access, announce, assertUnlocked: approvals.assertUnlocked });
     services.provide(FILE_LABELS, labelsPort);
     services.find(CAPABILITIES)?.registerFileLabels(labelsPort);
     services.provide(MINUTES_DOCUMENTS, minutesDocuments(repository, documentStore, authorization, checkQuota));
     services.provide(FIRST_DAY_FILES, firstDayFiles(repository, documentStore, memberships, authorization, checkQuota));
     services.provide(CREATE_TEAM_DRIVE, (caller, name) => create(caller, { id: randomUUID(), kind: "project", name, parentId: null }));
-    // Once an hour, the bytes nothing names and the uploads given up on go (DRV-09). Every machine sweeps; what one
+    // Once an hour, freeings of space a process ended in the middle of are ended (OD2), and the bytes nothing names and
+    // the uploads given up on go (DRV-09). Every machine sweeps; what one
     // removes the others find gone.
-    const sweep = () => sweepUploads({ repository, blobs, now: Date.now() })
+    const sweep = () => space.finish().then(() => sweepUploads({ repository, blobs, now: Date.now() }))
       .then(() => sweepBlobs({ repository, blobs, now: Date.now(), pendingBefore: Date.now() - UPLOAD_LIFETIME }))
       .catch((error: unknown) => app.log.warn({ err: error }, "The sweep of the store of bytes did not finish."));
     const sweeping = setInterval(sweep, 60 * 60 * 1000);
     const firstSweep = setTimeout(sweep, 60 * 1000);
     sweeping.unref?.();
     firstSweep.unref?.();
-    // Once an hour the worker removes the parts no content has used for the organization's period of grace (OD2, a
-    // removal the owner dropped on 2026-12-11; it judges only files whose content declared its parts, which none does):
-    // only where the worker runs, as the other periodic work of modules, and on every machine that runs it.
-    // A pass that takes longer than the hour, as the first after many periods end at once may, is not overlapped by
-    // the next one in this process.
-    let passing = false;
-    const sweepUnusedParts = () => {
-      if (passing) return;
-      passing = true;
-      unused.sweep()
-        .then((done) => { if (done.parts) app.log.info(done, "Unused parts of files were removed."); })
-        .catch((error: unknown) => app.log.warn({ err: error }, "The removal of unused parts did not finish."))
-        .finally(() => { passing = false; });
-    };
-    const unusedSweeping = config.worker !== "off" ? setInterval(sweepUnusedParts, 60 * 60 * 1000) : undefined;
-    const firstUnusedSweep = config.worker !== "off" ? setTimeout(sweepUnusedParts, 2 * 60 * 1000) : undefined;
-    unusedSweeping?.unref?.();
-    firstUnusedSweep?.unref?.();
     // Files sent in parts (K4): the same rules for the page's routes and for programs' capabilities.
     const uploads = uploadsOf({ repository, putNewFile, access, blobs, announce, largest, release, checkCreation, checkQuota, readSharedDriveLimits: readLimits, approvals, onFileBytesStored: inspectDriveBlob, enrichView: enrichSingleViewWithDisclosure });
     /** A file of the organization the caller may do `action` to, or a refusal. */
@@ -711,8 +681,6 @@ export const files: ServerModule = {
           if (entry.kind === "project") await announce(caller, teamDriveEvents.created.type, { id }, id);
           if (content) await store.putContent(workspace, id, content);
           await staged!.commit(store);
-          // The copy's content is the source's, so it uses what the source's content declared (OD2).
-          await unused.inherit(store, workspace, original, entry, caller.user);
           await announce(caller, "files.file.created", { id, kind: entry.kind, name: entry.name, parentId: entry.parentId }, id);
           return entry;
         });
@@ -973,26 +941,16 @@ export const files: ServerModule = {
         return reply.send(bytes);
       });
 
-      scope.put<WithId & { Body: { content: unknown; preview: string; base?: number; parts?: unknown } }>(routes.fileContent(":id"), {
+      scope.put<WithId & { Body: { content: unknown; preview: string; base?: number } }>(routes.fileContent(":id"), {
         // The content saved is part of the call: a confirmation of it binds a digest of the snapshot and the version it
-        // is saved over (AGP-031), not the file's id alone, and of the parts it says the content uses (OD2), which
-        // leave the others to be removed.
-        preHandler: allow("write", { capability: "drive.file.update", input: (request) => {
-          const body = request.body as { content?: unknown; parts?: unknown } | undefined;
-          const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value ?? null)).digest("hex");
-          return {
-            id: (request.params as { id: string }).id,
-            content: digest(body?.content),
-            ...(body?.parts !== undefined ? { [FILE_PARTS_USED_FIELD]: digest(body.parts) } : {}),
-          };
-        } }), bodyLimit: WHOLE_FILE,
+        // is saved over (AGP-031), not the file's id alone.
+        preHandler: allow("write", { capability: "drive.file.update", input: (request) => ({
+          id: (request.params as { id: string }).id,
+          content: createHash("sha256").update(JSON.stringify((request.body as { content?: unknown } | undefined)?.content ?? null)).digest("hex"),
+        }) }), bodyLimit: WHOLE_FILE,
         schema: {
           summary: "Save an editor's content", tags, params: idParams,
-          description: `With ${FILE_PARTS_USED_FIELD}, a list of part names, the save says which parts of the file this content uses (OD2), for the automatic removal of unused parts, which the owner dropped: parts are removed only with their file, and no editor gives it. Given, a part no saved content names any more is removed after the organization's period of grace. Left out, the save says nothing of parts.`,
-          body: { type: "object", required: ["content", "preview"], properties: {
-            content: {}, preview: { type: "string" }, base: { type: "number" },
-            [FILE_PARTS_USED_FIELD]: { type: "array", items: { type: "string", pattern: FILE_PART_NAME_PATTERN }, description: "The names of the parts of the file this content uses." },
-          } },
+          body: { type: "object", required: ["content", "preview"], properties: { content: {}, preview: { type: "string" }, base: { type: "number" } } },
         },
       }, async (request, reply) => {
         const caller = me(request);
@@ -1001,8 +959,6 @@ export const files: ServerModule = {
         await access.check(caller, id, "edit");
         await approvals.assertUnlocked(workspace, id);
         await heldForReview(caller, id);
-        const given = request.body[FILE_PARTS_USED_FIELD];
-        const declared = given === undefined ? undefined : await unused.read(caller, { names: given }, id);
         const serialized = JSON.stringify(request.body.content);
         const contentHash = createHash("sha256").update(serialized).digest("hex");
         const serializedBytes = Buffer.byteLength(serialized, "utf8");
@@ -1013,13 +969,9 @@ export const files: ServerModule = {
         let contentReset: { file: { id: string; name: string }; resetRequestsToWithdraw: string[]; resetApprovalIds: string[] } | undefined;
         const file = await repository.atomically(async (store) => {
           await approvals.assertUnlocked(workspace, id, store);
-          const catalog = await store.catalog(workspace);
-          const replaced = catalog.find((file) => file.id === id);
-          const entry = planSave(catalog, id, request.body.preview, Date.now(), request.body.base);
+          const entry = planSave(await store.catalog(workspace), id, request.body.preview, Date.now(), request.body.base);
           await store.put(workspace, user, entry);
           await store.putContent(workspace, id, { kind: "snapshot", body: serialized });
-          // The page's save says which parts this content uses; it never says what a module keeps of earlier versions.
-          if (declared) await unused.declare(store, workspace, { fileId: id, revision: contentRevision(entry), replaced: replaced && contentRevision(replaced), by: user, fromPage: true }, declared, entry.savedAt);
           await announce(caller, "files.file.saved", { id, kind: entry.kind, revision: contentRevision(entry) }, id, entry.parentId);
           const reset = await approvals.onFileEditedInTransaction(store, caller, entry, { contentHash, size: serializedBytes, now: entry.savedAt });
           if (reset.resetRequestsToWithdraw.length || reset.resetApprovalIds.length) {
@@ -1480,7 +1432,7 @@ export const files: ServerModule = {
     ];
     capabilities.push(...uploadCapabilities(uploads, repository));
     capabilities.push(...partCapabilities(parts, repository, blobs, taken));
-    capabilities.push(...unusedPartCapabilities(unused, repository));
+    capabilities.push(...spaceCapabilities(space, repository));
     capabilities.push(driveStorageSummaryCap(storageQuota, repository));
     capabilities.push(...sharedDriveGovernanceCapabilities({ repository, configuration, storageQuota }));
     // Batch cross-drive / folder move capability (BP32; DRV-BP-005).
@@ -1723,8 +1675,6 @@ export const files: ServerModule = {
       async close() {
         clearInterval(sweeping);
         clearTimeout(firstSweep);
-        if (unusedSweeping) clearInterval(unusedSweeping);
-        if (firstUnusedSweep) clearTimeout(firstUnusedSweep);
       },
     };
   },

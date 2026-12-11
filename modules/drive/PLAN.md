@@ -110,33 +110,9 @@ Proves: the scenarios above; the rules alone in `server/parts.test.ts`; the repo
 
 Leaves for OD2: Office's pictures and the image editor's source kept as parts, and what is written under "Open" in the design.
 
-## OD2, step 1: Unused parts removed
+## OD2, step 1: Unused parts removed (dropped)
 
-Dropped by the owner on 2026-12-11 ([on #1287](https://github.com/dream-num/open-workspace/issues/1287#issuecomment-7602535788)): parts are removed only with their file, and a file's space is freed by a person's choice in OD2's fourth step ([Settled by the owner](DESIGN.md#settled-by-the-owner)). The steps below were built, and their code reached main after the decision; it judges only a file whose content declared its parts, no editor declares, so it removes nothing. Whether it stays, as the base of the fourth step or not at all, is the owner's to settle.
-
-Needs: OD1. The owner's decision of 2026-12-10 on [#1287](https://github.com/dream-num/open-workspace/issues/1287); the design is [Unused parts](DESIGN.md#unused-parts-od2). Serves the `prepare` and `discuss` stages of a decision, as parts do.
-
-1. The contracts in `platform/core/src/file-parts.ts`: `FilePart.unusedSince`, `filePartOperations.clean`, `filePartsRemovedEvent`, `FILE_PARTS_USED_FIELD`. Done
-2. The documents port: `SavedContent.parts` (`UsedParts`) and `releasePartVersions`. Done
-3. `file_part_declarations`, `file_part_uses` and `file_parts.unused_since` on both databases (migration 831), the repository's methods with their contract, the tables copied by a move to PostgreSQL. Done
-4. `server/unused-parts.ts`: what a save declares, read and kept in the save's transaction on the page's route and on the port's `create`, `save` and `mirror`; marks; the worker's hourly pass over the files it can judge; `drive.file.part.clean`; `files.file.part.removed`; a copy starting with what its source declared; `files.unusedPartDays`; nothing removed while someone keeps a draft of the file; every write of content that keeps the revision making the declaration unknown (`undeclaring`). Done
-5. The page's `saveContent(id, snapshot, preview, { parts })` in `platform/client-core`. Done
-
-The acceptance scenarios, each a test in `apps/api/src/file-parts-unused.test.ts` through HTTP and MCP on SQLite and PostgreSQL:
-
-- **OD2-AT-01.** A part no longer named after a save is marked, is still there and counted before the period has passed, and after it is gone with its bytes; the storage falls by its size, and one event tells of it.
-- **OD2-AT-02.** Named again within the period, a part loses its mark and stays.
-- **OD2-AT-03.** A part named only by an older version a module keeps stays, whatever time passes, and is there after that version is restored. The page's save cannot give up what the module keeps. Once the module releases the version, the part goes after the period.
-- **OD2-AT-04.** A copy made within the period has the part, bytes and all, and loses it after a period of its own unless its content names it again.
-- **OD2-AT-05.** A file that never declared its parts loses nothing, by the pass or at once. A save that says nothing of parts changes nothing and removes nothing. A part added and not yet named is not swept before the period has passed since it was added, and is not cleaned at once.
-- **OD2-AT-06.** `drive.file.part.clean` removes a file's unused parts at once, over HTTP and MCP, for its owner and, in a shared drive, its managers; an editor, a content manager, a reader and a stranger are refused; a part in use is never removed; a file in Trash is refused.
-- **OD2-AT-07.** The period of grace is the setting `files.unusedPartDays`, the deployment's, which an organization's administrators change in Admin.
-
-Beside them, in the same file on both databases: a part a person's kept draft may name stays while the draft is kept, and the draft kept as a copy has it; content written without a word of parts and without a new revision (an imported snapshot, bytes put into a document) removes nothing until a save declares again; a limit on parts lowered below what a document owns stops no save that names the parts it owns.
-
-Proves: the scenarios above; the rules with a set clock in `server/unused-parts.test.ts` (a save racing with the removal, the same bytes handed in while the pass removes their part, a version released by its owner, a save that said nothing, content written keeping its revision, a lowered limit, Trash, a lock, a legal hold, a copy); the repository's contract in `server/testing.ts`, in memory, on SQLite and on PostgreSQL; the move to PostgreSQL in `platform/database/src/tools/move.test.ts`; the page's side in `platform/client-core/src/storage/parts.test.ts`.
-
-Leaves for OD2's next steps, as the owner set them on 2026-12-11: the image editor keeping its source as a part (step 2), Office's pictures on parts (step 3) and freeing a file's space by a person's choice (step 4). None of them declares parts with its saves.
+Dropped by the owner on 2026-12-11 ([on #1287](https://github.com/dream-num/open-workspace/issues/1287#issuecomment-7602535788)): parts are removed only with their file, and a file's space is freed by a person's choice in the fourth step. What had been built, and had reached main, judged only files whose content declared its parts, which none did. The fourth step takes it out: the declarations, the marks, the worker's pass, `drive.file.part.clean`, `files.file.part.removed` and `files.unusedPartDays`, with OD2-AT-01 to OD2-AT-07. Migration 831 stays, since stored schema only moves forward.
 
 ## OD2, step 3: Office's pictures on parts (Drive's share)
 
@@ -149,6 +125,29 @@ Office's step ([Office's plan](../office/PLAN.md#od2-step-3-pictures-as-parts-of
 - [x] `forDraft` on a part a server module adds: an agent's part for content kept in a worktree is taken although the document's agent changes need review; nothing else is waived.
 
 Proves: `server/parts.test.ts` (adopted bytes, the entry, the registry); through Office, OD2-AT-11 to OD2-AT-16 in `apps/api/src/office-pictures.test.ts` on SQLite and PostgreSQL. No table changes.
+
+## OD2, step 4: Freeing a file's space
+
+Needs: OD2's third step. The owner's decision of 2026-12-11 on [#1287](https://github.com/dream-num/open-workspace/issues/1287); the design is [Freeing a file's space](DESIGN.md#freeing-a-files-space-od2-step-4). Serves the `prepare` stage of a decision.
+
+- [x] The contract in `platform/core/src/file-parts.ts`: `fileSpaceOperations`, what they answer, `files.file.space.freed`; on the documents port `freedPart`, and which lately come parts the content has named in the answer of `PARTS_IN_USE`.
+- [x] The dropped removal taken out, migration 831 left as it is.
+- [x] Migration 842 on both databases: `file_parts.offered_at` and `file_parts_freed`; the repository's methods (`offerPart`, `freeParts`, `settleFreedParts`, `freedParts`, `freedPart`, `unsettledFrees`) with their contract; the table copied by a move to PostgreSQL.
+- [x] `server/space.ts`: what a file takes and what freeing would remove; the freeing in two transactions with the content read on both sides; the sweep that ends one a process left open; bytes handed in again noted on their part.
+- [x] The readers: Office's, the image editor's, and what Drive keeps itself.
+- [x] The page: `client/FileSpace.tsx` in a file's details.
+
+The acceptance scenarios, each a test through HTTP and MCP on SQLite and PostgreSQL in `apps/api/src/file-space.test.ts`, and in the page in `tests/file-space.spec.ts` where it shows:
+
+- **OD2-AT-20.** A picture taken out of a document and freed is gone with its bytes and the storage falls by its size; one event and an audit entry tell of it. (Page too.)
+- **OD2-AT-21.** A picture an open draft uses stays, and so does one whose bytes came and that no content has named yet.
+- **OD2-AT-22.** A picture placed again while its file's space is freed is never missing, whatever the order; asked twice at once, a part is freed and told once.
+- **OD2-AT-23.** The current content is the same before and after, and an older version shows the picture as removed. (Page too.)
+- **OD2-AT-24.** A viewer, or an editor who is not a manager, sees no action and is refused both capabilities, and so is an app that may only read; in a shared drive a manager frees and a contributor does not. A locked file, one under a legal hold, a protected one and one in Trash are refused. (Page too.)
+- **OD2-AT-25.** A file whose content nobody can read, of a kind without a reader or of a content the module does not know, keeps everything.
+- **OD2-AT-26.** The picture that fills a shape is in use while the presentation shows the shape, and while an open draft does after the presentation lost it; it is freed once neither does.
+
+Proves: the scenarios above; `server/space.test.ts`, with a set clock and the moment each other change happens: an undo, a pasted picture, an upload, a merged worktree and a kept draft before the first reading, between it and the taking, and between the taking and the second reading; an undo after the second reading, which shows the picture as removed until it is placed again; a name in a place the module does not know; a module that fails at the second reading; a process that ended in between; Trash, a lock, a legal hold. The repository's contract in `server/testing.ts`, in memory and on both databases.
 
 ## FR3: The first-day files
 

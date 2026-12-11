@@ -30,6 +30,7 @@ import { translateSettings, type ConfigDefinition } from "@open-workspace/core/c
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { fileLockRefusalMessage } from "@open-workspace/core/drive-approvals";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
+import { partNamesInText } from "@open-workspace/core/file-parts";
 import { agentCall } from "@open-workspace/server-core/agents";
 import { AI_DISCLOSURE_PORT, inspectAiProvenance, MAX_AI_INSPECT_BYTES } from "@open-workspace/server-core/ai-disclosure";
 import { BUS } from "@open-workspace/server-core/bus";
@@ -56,13 +57,13 @@ import { TASKS } from "@open-workspace/server-core/tasks";
 import { SettingError, turnedOffReason, WHOLE_FILE, type ServerModule } from "@open-workspace/server-core/module";
 import { isAllowedOrigin, parseTrustedProxies, requestTransport } from "@open-workspace/server-core/transport";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
-import type { UnitAction } from "@univerjs/protocol";
+import type { UnitAction, UniverType } from "@univerjs/protocol";
 import { checklistCommitDatabase, checklistSubmission } from "./checklist-commit.ts";
 import { brandedBlankSnapshot, readBrandingDefaults } from "./branding.ts";
 import { COLLABORATION, createMeetingHistoryWrapper, isFileUnit, setUpCollaboration, unitTypes } from "./collaboration.ts";
-import { EMBEDDED_FILES } from "./embedded-files.ts";
+import { EMBEDDED_FILES, pictureParts } from "./embedded-files.ts";
 import { EXPORT_READS, exportReadsGuarded, partsFileStore, UNIT_HINT } from "./embedded-parts.ts";
-import { inlinePicturesToParts, partNamesIn } from "./pictures.ts";
+import { inlinePicturesToParts, namedInHistory } from "./pictures.ts";
 import { forgetPicturesMoved, movePictures } from "./pictures-move.ts";
 import { CALL_PRESENTATIONS, PRESENTATION_COLLAB } from "@open-workspace/server-core/call-presentations";
 import { PENDING_CHANGES_PORT } from "@open-workspace/server-core/pending-changes";
@@ -186,15 +187,7 @@ export const exchange: ServerModule = {
     const stored = parts ? partsFileStore({ legacy: sdkFiles, ...parts }) : sdkFiles;
     const fileService = new UniverFileService({ ...stored, database: exportReadsGuarded(stored.database, mayExport) });
     services.provide(EMBEDDED_FILES, parts ? {
-      // Named by the SHA-256 of the bytes: the same picture placed again is the same part, and nothing is to take back.
-      // An agent's change to a document held for review goes to its worktree, which is where it is reviewed, picture and
-      // all: the part is then for that content (`forDraft`), so the hold does not refuse it. Asked of the same hold the
-      // document tools route by, so it is said only of a picture whose change is a worktree's.
-      async save({ unitId, context, name, contentType, bytes }) {
-        const forDraft = agentCall(context) && Boolean(await holds?.(context, unitId).catch(() => false));
-        const part = await parts.documents.putPart!(callerOf(context), unitId, { bytes, mediaType: contentType, fileName: name, ...(forDraft ? { forDraft } : {}) });
-        return { fileId: part.name };
-      },
+      save: pictureParts(parts.documents, async (context, unit) => holds?.(context, unit)),
     } : {
       async save({ unitId, context, name, contentType, bytes }) {
         const record = await fileService.createFile({
@@ -431,43 +424,57 @@ export const exchange: ServerModule = {
      * from what Drive keeps. What only the history names is not in use: an older version then shows it as removed.
      */
     const trusted = { userID: "workspace", customData: { trusted: true } };
-    services.find(PARTS_IN_USE)?.register(Object.keys(unitTypes), async (workspace, id) => {
-      const unit = await service.dbAdapter.getUnit({ ...trusted, request: {} }, id);
+    services.find(PARTS_IN_USE)?.register(Object.keys(unitTypes), async (workspace, id, { parts: asked, arrived }) => {
       const names = new Set<string>();
-      let revision: number;
-      const type = unit?.type;
-      if (unit) {
-        if (!isFileUnit(unit.metadata) || unit.metadata.workspace !== workspace) return undefined;
-        const loaded = await service.getUnitLoadDataWithBlocks({ unitID: id, type: unit.type, revision: 0 }, trusted);
-        for (const name of await partNamesIn(await collaborating.dataOf(unit.type, loaded))) names.add(name);
-        revision = loaded.targetRevision;
-      } else {
-        const source = await documents?.coverSource?.(workspace, id);
-        if (!source) return undefined;
-        for (const name of await partNamesIn(source.snapshot)) names.add(name);
-        revision = source.revision;
-      }
       const drafts: string[] = [];
-      // A document whose unit is not made yet has no worktree either: one branches from the unit.
-      if (type === undefined) return { names: [...names], revision, drafts };
-      const unitType = type;
-      for (const worktree of await reviews?.worktrees(workspace, id) ?? []) {
-        if (worktree.state !== "written" && worktree.state !== "submitted") continue;
-        const loaded = await worktreeService.getUnitLoadData({ worktreeID: worktree.id, unitID: id, type: unitType, revision: 0 }, trusted);
-        // A sheet's cells, and the pictures in them, are kept in blocks beside the snapshot, which names them.
-        const sheetBlocks = [];
-        for (const { blocks } of Object.values(loaded.snapshot.workbook?.blockMeta ?? {})) {
-          for (const blockID of blocks) {
-            const { block } = await worktreeService.getSheetBlock({ worktreeID: worktree.id, unitID: id, type: unitType, blockID }, trusted);
-            if (block) sheetBlocks.push(block);
+      const read = new Set<string>();
+      /** The parts whose names stand anywhere in a content, whatever the SDK or a plugin keeps there. */
+      const takeNames = (content: unknown) => { for (const name of partNamesInText(JSON.stringify(content), asked)) names.add(name); };
+      /** Reads the open worktrees not read yet; `unitType` is the document's. */
+      const readWorktrees = async (unitType: UniverType) => {
+        for (const worktree of await reviews?.worktrees(workspace, id) ?? []) {
+          if (read.has(worktree.id) || (worktree.state !== "written" && worktree.state !== "submitted")) continue;
+          const loaded = await worktreeService.getUnitLoadData({ worktreeID: worktree.id, unitID: id, type: unitType, revision: 0 }, trusted);
+          // A sheet's cells, and the pictures in them, are kept in blocks beside the snapshot, which names them.
+          const sheetBlocks = [];
+          for (const { blocks } of Object.values(loaded.snapshot.workbook?.blockMeta ?? {})) {
+            for (const blockID of blocks) {
+              const { block } = await worktreeService.getSheetBlock({ worktreeID: worktree.id, unitID: id, type: unitType, blockID }, trusted);
+              if (block) sheetBlocks.push(block);
+            }
           }
+          takeNames(await collaborating.dataOf(unitType, { ...loaded, sheetBlocks }));
+          read.add(worktree.id);
+          drafts.push(worktree.id);
         }
-        for (const name of await partNamesIn(await collaborating.dataOf(unitType, { ...loaded, sheetBlocks }))) names.add(name);
-        drafts.push(worktree.id);
+      };
+      const unit = await service.dbAdapter.getUnit({ ...trusted, request: {} }, id);
+      if (!unit) {
+        const source = await documents?.coverSource?.(workspace, id);
+        // A document whose unit is not made yet has no worktree either, since one branches from the unit, and its content
+        // is the one Drive has saved, which Drive reads itself.
+        return source && { names: [], revision: source.revision, drafts };
       }
-      return { names: [...names], revision, drafts };
-    // A person's draft Drive keeps of a document (EN1) is the editor's content as it was: its pictures are read the same way.
-    }, async (_kind, content) => partNamesIn(content));
+      if (!isFileUnit(unit.metadata) || unit.metadata.workspace !== workspace) return undefined;
+      // A worktree merged while this reads moves its pictures into the document, and one opened takes the document's:
+      // the worktrees are read before the document, and those that appeared meanwhile after it.
+      await readWorktrees(unit.type);
+      const loaded = await service.getUnitLoadDataWithBlocks({ unitID: id, type: unit.type, revision: 0 }, trusted);
+      takeNames(await collaborating.dataOf(unit.type, loaded));
+      await readWorktrees(unit.type);
+      const revision = loaded.targetRevision;
+      const named = arrived.length ? await namedInHistory(service.dbAdapter, id, revision, arrived) : [];
+      const rest = arrived.filter((name) => !named.includes(name) && !names.has(name));
+      if (rest.length) {
+        // The pictures of an imported document, or of one made from a template, came with the content it was made with.
+        const first = await service.getUnitLoadDataWithBlocks({ unitID: id, type: unit.type, revision: 1 }, trusted).catch(() => undefined);
+        // As in the history, a short name may stand there by chance, and saying so wrongly would let the part go.
+        if (first) named.push(...partNamesInText(JSON.stringify(await collaborating.dataOf(unit.type, first)), rest.filter((name) => name.length >= 16)));
+      }
+      return { names: [...names], revision, drafts, named };
+    // The content Drive has saved, and a person's draft it keeps of a document (EN1), is the editor's content as it was:
+    // Drive finds the names in it as text, and this module knows of no others.
+    }, async () => []);
 
     // The pictures the SDK kept before parts move onto parts of their documents' files, where the worker runs, in the
     // background, each time the server starts; a picture moved already is passed over (pictures-move.ts).

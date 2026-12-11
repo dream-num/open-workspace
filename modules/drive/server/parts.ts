@@ -7,13 +7,13 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import {
   FILE_PART_FILE_NAME_PARAMETER, FILE_PART_INLINE_BYTES, FILE_PART_NAME, FILE_PART_NAME_PATTERN, FILE_PART_SHA256, FILE_PART_TYPE_PARAMETER, UNKNOWN_PART_TYPE,
-  filePartAddedEvent, filePartFileName, filePartMediaType, filePartOperations, filePartSchema, type FilePart, type FilePartContent,
+  filePartAddedEvent, filePartFileName, filePartMediaType, filePartOperations, filePartSchema, fileSpaceOperations, type FilePart, type FilePartContent,
 } from "@open-workspace/core/file-parts";
 import { CatalogError, isTrashed } from "@open-workspace/core/files";
 import type { ContentUse } from "@open-workspace/core/protection";
 import { recordedFirst } from "@open-workspace/server-core/audit";
 import type { Capability } from "@open-workspace/server-core/capabilities";
-import { callerOf, type Caller, type NewFilePart, type PartNamesReader, type PartsInUseReader, type PartsInUseReaders, type StoredFilePart as PortPart } from "@open-workspace/server-core/documents";
+import { callerOf, type Caller, type FreedFilePart, type NewFilePart, type StoredFilePart as PortPart } from "@open-workspace/server-core/documents";
 import type { ProgramRoute } from "@open-workspace/server-core/module";
 import type { BlobStorage } from "@open-workspace/server-core/storage";
 import { driveIdOf, type FilesAccess } from "./access.ts";
@@ -28,8 +28,8 @@ import type { FilesRepository, OwnedFile, StoredFilePart } from "./repository.ts
  *
  * - A part is written once. Its name is the SHA-256 of its bytes for the page and for programs, or an id a server
  *   module gave through the documents port. The same bytes again answer the part there is; other bytes under a name
- *   the file has are refused. Nothing rewrites a part. A part goes with its file, or when no kept version of the
- *   file's content names it any more (OD2, unused-parts.ts).
+ *   the file has are refused. Nothing rewrites a part. A part goes with its file, or when someone frees the file's
+ *   space and nothing in use names it (OD2, space.ts).
  * - The bytes are an object of Drive's area of the store of bytes under a key that is this part's alone, written and
  *   verified before the row that names it is, in the transaction that tells of it (blobs.ts). A copy of a file
  *   copies its parts' bytes to keys of the copy's own, so no two rows ever name one object and a removal never has
@@ -65,11 +65,6 @@ export interface PartsOptions {
   approvals?: Pick<FileApprovalService, "assertUnlocked">;
   /** Refuses an agent's part for a document whose agent changes need review (AGP-053). */
   heldForReview?(caller: Caller, id: string): Promise<void>;
-  /**
-   * Told in the transaction when a part was added or its bytes were handed in again (OD2, unused-parts.ts): a part
-   * no kept version of the content names is unused from that moment, and has the period of grace to be named.
-   */
-  arrived?(store: FilesRepository, workspace: string, fileId: string, name: string): Promise<void>;
   now?: () => number;
 }
 
@@ -84,6 +79,7 @@ const inTrash = () => new WorkspaceError("conflict", "The file is in Trash. Rest
 const otherBytes = () => new WorkspaceError("conflict", "The file already has a part of this name with other bytes. A part is written once and never rewritten.", { detail: { reason: "part_exists" } });
 const noFile = () => new WorkspaceError("not_found", "There is no such file.");
 const noPart = () => new WorkspaceError("not_found", "The file has no such part.");
+const freedPart = () => new WorkspaceError("not_found", "The part was removed to free the file's space. Only older versions of the content used it.", { detail: { reason: "part_freed" } });
 const isContainer = (kind: string) => kind === "folder" || kind === "project";
 const mounted = () => new WorkspaceError("forbidden", "The file is kept outside the workspace and only reads here: it owns no parts.");
 /**
@@ -94,8 +90,8 @@ const misnamed = (name: string | undefined, sha256: string) => name !== undefine
 const notItsHash = () => invalid("A part named by 64 hexadecimal digits is named by the SHA-256 of its bytes.", { reason: "name_not_hash" });
 
 /** A part as it is told: without the key of its bytes, the file it is in and who wrote it. */
-export const partOf = ({ name, sha256, size, mediaType, fileName, createdAt, unusedSince }: StoredFilePart): FilePart =>
-  ({ name, sha256, size, mediaType, ...(fileName !== undefined ? { fileName } : {}), createdAt, ...(unusedSince !== undefined ? { unusedSince } : {}) });
+export const partOf = ({ name, sha256, size, mediaType, fileName, createdAt }: StoredFilePart): FilePart =>
+  ({ name, sha256, size, mediaType, ...(fileName !== undefined ? { fileName } : {}), createdAt });
 
 /** The parts of one file copied for another: their bytes under keys of the copy's own, and the rows to write in the copy's transaction. */
 export interface StagedParts {
@@ -108,8 +104,8 @@ export interface StagedParts {
 /**
  * Copies a file's parts for a copy of the file (decision 0093: "copied with its file"). The bytes go first, to keys of
  * the copy's own; `commit` writes the rows in the transaction that makes the copy, and refuses when the source gained
- * a part in between, since a copy lacking a part its content names would show a hole. Parts are only ever added, so
- * the names are all there is to compare.
+ * or lost a part in between, or someone is freeing its space, since a copy lacking a part its content names would show
+ * a hole.
  */
 export async function stageParts(options: { blobs: BlobStorage; workspace: string; source: StoredFilePart[]; sourceId: string; target: string; by: string }): Promise<StagedParts> {
   const { blobs, workspace, source, sourceId, target, by } = options;
@@ -122,7 +118,8 @@ export async function stageParts(options: { blobs: BlobStorage; workspace: strin
       if (!copied) throw new CatalogError("A part of the file is unavailable.");
       keys.push(key);
       // The copy's part keeps when its bytes were first written, so the parts keep their order; the row is the copier's.
-      rows.push({ ...part, fileId: target, blob: key, size: copied.size, createdBy: by });
+      const { offeredAt: _offeredAt, ...facts } = part;
+      rows.push({ ...facts, fileId: target, blob: key, size: copied.size, createdBy: by });
     }
   } catch (error) {
     for (const key of keys) await blobs.remove(key).catch(() => undefined);
@@ -133,7 +130,8 @@ export async function stageParts(options: { blobs: BlobStorage; workspace: strin
     async commit(store) {
       const copied = new Set(rows.map((row) => row.name));
       const current = await store.parts(workspace, sourceId);
-      if (current.length !== rows.length || current.some((part) => !copied.has(part.name))) {
+      const freeing = (await store.freedParts(workspace, sourceId)).some((part) => part.blob);
+      if (freeing || current.length !== rows.length || current.some((part) => !copied.has(part.name))) {
         throw new WorkspaceError("conflict", "The source's parts changed while it was being copied. Try again.", { retryable: true });
       }
       for (const row of rows) await store.putPart(workspace, row);
@@ -182,25 +180,24 @@ export function partsOf(options: PartsOptions) {
   };
 
   /**
-   * Bytes handed in again for a part that is marked as unused are on their way back into the content, as a picture
-   * pasted again is: the part is unused from now, not from when it was first left out (OD2), so the save that names
-   * it has the whole period of grace to arrive. The part is found and marked anew in one transaction, under the lock
-   * its removal is written in: answers `undefined` when it was removed since it was read, and the bytes are then
-   * added again, never answered as a part the file no longer has.
+   * Bytes handed in again for a part the file has are on their way into the content, as a picture pasted again is: the
+   * part is noted as offered anew, so that someone freeing the file's space leaves it alone until the content names it
+   * (OD2, space.ts). It is found and noted in one transaction, under the lock a freeing takes parts in: answers
+   * `undefined` when it was taken since it was read, and the bytes are then added again, never answered as a part the
+   * file no longer has.
    */
-  async function again(workspace: string, answer: { part: StoredFilePart; added: boolean }, inside?: FilesRepository): Promise<{ part: StoredFilePart; added: boolean } | undefined> {
-    const { arrived } = options;
-    if (answer.part.unusedSince === undefined || !arrived) return answer;
-    const { fileId, name, sha256 } = answer.part;
-    const mark = async (store: FilesRepository) => {
-      const there = await store.part(workspace, fileId, name);
+  async function again(workspace: string, existing: StoredFilePart, sha256: string, inside?: FilesRepository): Promise<{ part: StoredFilePart; added: boolean } | undefined> {
+    same(existing, sha256);
+    const note = async (store: FilesRepository) => {
+      const there = await store.part(workspace, existing.fileId, existing.name);
       if (!there) return undefined;
-      // Removed and added again under its name meanwhile: a module's name may stand for other bytes.
-      if (there.sha256 !== sha256) throw otherBytes();
-      await arrived(store, workspace, fileId, name);
-      return { part: await store.part(workspace, fileId, name) ?? there, added: false };
+      // Taken and added again under its name meanwhile: a module's name may stand for other bytes.
+      same(there, sha256);
+      const offeredAt = now();
+      await store.offerPart(workspace, there.fileId, there.name, offeredAt);
+      return { part: { ...there, offeredAt }, added: false };
     };
-    return inside ? mark(inside) : repository.atomically(mark);
+    return inside ? note(inside) : repository.atomically(note);
   }
 
   /**
@@ -244,7 +241,7 @@ export function partsOf(options: PartsOptions) {
       const sha256 = createHash("sha256").update(whole).digest("hex");
       if (misnamed(input.name, sha256)) throw notItsHash();
       const existing = await repository.part(workspace, id, input.name ?? sha256);
-      const kept = existing && await again(workspace, same(existing, sha256));
+      const kept = existing && await again(workspace, existing, sha256);
       if (kept) return kept;
       if ((await repository.partTotals(workspace, id)).count >= maxCount) throw tooMany(maxCount);
     }
@@ -259,7 +256,7 @@ export function partsOf(options: PartsOptions) {
         for await (const _chunk of capped(input.bytes as AsyncIterable<Uint8Array>, maxBytes, counted)) { /* unkept */ }
         const sha256 = counted.hash.digest("hex");
         const existing = counted.bytes <= maxBytes ? await repository.part(workspace, id, input.name ?? sha256) : undefined;
-        const kept = existing?.sha256 === sha256 ? await again(workspace, { part: existing, added: false }) : undefined;
+        const kept = existing?.sha256 === sha256 ? await again(workspace, existing, sha256) : undefined;
         if (kept) return kept;
         throw error;
       }
@@ -281,8 +278,8 @@ export function partsOf(options: PartsOptions) {
       if (misnamed(input.name, facts.sha256)) throw notItsHash();
       const name = input.name ?? facts.sha256;
       const before = await repository.part(workspace, id, name);
-      // The file has these bytes: those just written are not needed, unless the part was removed meanwhile.
-      const kept = before && await again(workspace, same(before, facts.sha256));
+      // The file has these bytes: those just written are not needed, unless the part was taken meanwhile.
+      const kept = before && await again(workspace, before, facts.sha256);
       if (kept) {
         await release([key]);
         state = "named";
@@ -303,13 +300,13 @@ export function partsOf(options: PartsOptions) {
         if (current.file.source) throw mounted();
         const there = await store.part(workspace, id, name);
         // Read in this transaction, the part is there until it ends: `again` answers it.
-        if (there) return (await again(workspace, same(there, facts.sha256), store))!;
+        if (there) return (await again(workspace, there, facts.sha256, store))!;
+        // A part of this name was freed before: the file's history names it, and its bytes are handed in anew.
+        if (await store.freedPart(workspace, id, name)) row.offeredAt = row.createdAt;
         if ((await store.partTotals(workspace, id)).count >= maxCount) throw tooMany(maxCount);
         if (!await store.putPart(workspace, row)) throw noFile();
-        // In a file whose content declares its parts, a part is unused until a save names it (OD2).
-        await options.arrived?.(store, workspace, id, name);
         await announce(caller, filePartAddedEvent.type, { id, kind: current.file.kind, name, sha256: row.sha256, size: row.size, mediaType }, id);
-        return { part: await store.part(workspace, id, name) ?? row, added: true };
+        return { part: row, added: true };
       });
       // Another request named the same bytes first: these are not needed.
       if (!outcome.added) await release([key]);
@@ -334,6 +331,9 @@ export function partsOf(options: PartsOptions) {
     const entry = await entryOf(workspace, id);
     if (!entry) return undefined;
     if (isContainer(entry.file.kind)) throw invalid("A folder or a shared drive owns no parts: name a file.");
+    // Someone freed it since it was first moved: what the module still keeps does not bring it back (OD2).
+    const freed = await repository.freedPart(workspace, id, input.name);
+    if (freed) return { ...freed, blob: freed.blob ?? "" };
     const mediaType = filePartMediaType(input.mediaType);
     const fileName = filePartFileName(input.fileName);
     const key = newBlobKey(id);
@@ -387,7 +387,7 @@ export function partsOf(options: PartsOptions) {
     async get(caller: Caller, id: string, name: string): Promise<StoredFilePart> {
       await shown(caller, id);
       const part = FILE_PART_NAME.test(name) ? await repository.part(caller.workspace, id, name) : undefined;
-      if (!part) throw noPart();
+      if (!part) throw FILE_PART_NAME.test(name) && await repository.freedPart(caller.workspace, id, name) ? freedPart() : noPart();
       return part;
     },
     /** The documents port's three, for server modules (platform/server-core/src/documents.ts). */
@@ -404,53 +404,21 @@ export function partsOf(options: PartsOptions) {
       putPart: async (caller: Caller, id: string, part: NewFilePart): Promise<FilePart> => partOf((await put(caller, id, part)).part),
       /** A part whoever may see it, for a module whose own guard asks the caller afterwards (OD2). */
       async partEntry(workspace: string, id: string, name: string): Promise<PortPart | undefined> {
-        const part = FILE_PART_NAME.test(name) ? await repository.part(workspace, id, name) : undefined;
-        return part && { ...partOf(part), key: part.blob };
+        if (!FILE_PART_NAME.test(name)) return undefined;
+        // While a freeing makes sure that no content names the part again, its bytes are still read.
+        const part = await repository.part(workspace, id, name) ?? await repository.freedPart(workspace, id, name);
+        return part?.blob ? { ...partOf({ ...part, blob: part.blob }), key: part.blob } : undefined;
+      },
+      /** What a part someone freed was, for a module that shows older versions of its content (OD2). */
+      async freedPart(workspace: string, id: string, name: string): Promise<FreedFilePart | undefined> {
+        if (!FILE_PART_NAME.test(name) || await repository.part(workspace, id, name)) return undefined;
+        const freed = await repository.freedPart(workspace, id, name);
+        return freed && !freed.blob ? { ...partOf({ ...freed, blob: "" }), freedAt: freed.freedAt } : undefined;
       },
       adoptPart: async (workspace: string, id: string, part: NewFilePart & { name: string; by: string; createdAt?: number }): Promise<FilePart | undefined> => {
         const adopted = await adopt(workspace, id, part);
         return adopted && partOf(adopted);
       },
-    },
-  };
-}
-
-/**
- * The readers of which parts a file's content uses, one per kind of file, which the modules that own content register
- * (OD2; server-core's `PARTS_IN_USE`). Drive asks the reader of a file's kind, then adds what the drafts it keeps of the
- * file for people use (EN1), read by the same module from the drafts' content, and the moment the reading began. A kind
- * nobody reads answers nothing, nor does a file with a kept draft whose module reads no content handed over: nothing of
- * such a file may then be judged unused.
- */
-export function partsInUseReaders(
-  kindOf: (workspace: string, id: string) => Promise<string | undefined>,
-  keptDrafts: (workspace: string, id: string) => Promise<{ owner: string; body: string }[]> = async () => [],
-  now: () => number = Date.now,
-): PartsInUseReaders {
-  const readers = new Map<string, { read: PartsInUseReader; namesIn?: PartNamesReader }>();
-  return {
-    register(kinds, reader, namesIn) {
-      const taken = kinds.filter((kind) => readers.has(kind));
-      if (taken.length) throw new Error(`The parts in use of ${taken.join(", ")} files have a reader already.`);
-      for (const kind of kinds) readers.set(kind, { read: reader, ...(namesIn ? { namesIn } : {}) });
-    },
-    async inUse(workspace, id) {
-      const readAt = now();
-      const kind = await kindOf(workspace, id);
-      const reader = kind === undefined ? undefined : readers.get(kind);
-      if (!reader) return undefined;
-      const answer = await reader.read(workspace, id);
-      if (!answer) return undefined;
-      const drafts = await keptDrafts(workspace, id);
-      if (drafts.length && !reader.namesIn) return undefined;
-      const names = new Set(answer.names);
-      for (const draft of drafts) {
-        let content: unknown;
-        // A draft whose content cannot be read cannot be judged: nothing of the file is then unused.
-        try { content = JSON.parse(draft.body); } catch { return undefined; }
-        for (const name of await reader.namesIn!(kind!, content)) names.add(name);
-      }
-      return { ...answer, names: [...names], keptDrafts: drafts.map((draft) => draft.owner), readAt };
     },
   };
 }
@@ -590,7 +558,7 @@ export function partCapabilities(parts: Parts, repository: FilesRepository, blob
   const list: CapabilityDefinition = {
     ...base, id: filePartOperations.list, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
     acts: [{ act: "read", resource: "drive.file", target: "id" }],
-    description: `Lists the parts a file owns: named bytes beside its content, such as the pictures placed in a document or the source of an image file. Each has a name, which is the SHA-256 of its bytes unless a server module named it, its size, its media type and when it was written, the oldest first. A part no kept version of the content names any more, in a file whose content declared which parts it uses, carries unusedSince: it is removed after the organization's period of grace, or at once by ${filePartOperations.clean}; no editor declares, so none carries it today, and parts are removed only with their file. For whoever may read the file; a file in Trash shows none.`,
+    description: "Lists the parts a file owns: named bytes beside its content, such as the pictures placed in a document or the source of an image file. Each has a name, which is the SHA-256 of its bytes unless a server module named it, its size, its media type and when it was written, the oldest first. For whoever may read the file; a file in Trash shows none.",
     input: { type: "object", additionalProperties: false, required: ["id"], properties: { id } },
     output: { type: "array", items: filePartSchema },
   };
@@ -614,7 +582,7 @@ export function partCapabilities(parts: Parts, repository: FilesRepository, blob
   const put: CapabilityDefinition = {
     ...base, id: filePartOperations.put, kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
     acts: [{ act: "edit", resource: "drive.file", target: "id" }],
-    description: `Adds a part to a file: bytes the file owns beside its content, such as a picture a document shows. The part is named by the SHA-256 of its bytes and is written once: the same bytes again answer the part there is, and nothing changes a part. A part stays with the file until the file is deleted for good; only in a file whose content declared which parts it uses, which no editor does, is a part no saved version names removed after the organization's period of grace. It counts in the file's storage. Give the bytes in base64; bytes too large for one call are sent over HTTP instead, with POST to the file's parts address as application/octet-stream. For whoever may edit the file, which must be outside Trash and not locked. Answers the part.`,
+    description: `Adds a part to a file: bytes the file owns beside its content, such as a picture a document shows. The part is named by the SHA-256 of its bytes and is written once: the same bytes again answer the part there is, and nothing changes a part. It stays until the file is deleted for good, or until the file's owner or a manager frees the file's space (${fileSpaceOperations.free}) while nothing uses it. It counts in the file's storage. Give the bytes in base64; bytes too large for one call are sent over HTTP instead, with POST to the file's parts address as application/octet-stream. For whoever may edit the file, which must be outside Trash and not locked. Answers the part.`,
     input: {
       type: "object", additionalProperties: false, required: ["id", "data", "mediaType"],
       properties: {

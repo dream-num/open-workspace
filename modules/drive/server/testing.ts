@@ -241,125 +241,69 @@ export function filesRepositoryContract(name: string, make: () => FilesRepositor
     assert.deepEqual((await store.referencedBlobs(["p1.k1", "p1.k2", "p1.k3", "p2.k1", "pg.k1"])).sort(), ["p2.k1", "pg.k1"]);
   });
 
-  test(`${name}: a file's content declares the parts it uses, a part no kept version names is marked, and marked parts are found and removed (OD2)`, async () => {
+  test(`${name}: parts of a file are freed by name, in its organization, whole or not at all, and go back or go for good (OD2)`, async () => {
     const store = await make();
     await store.put(one, "ada", entry("d1", { kind: "doc" }));
     await store.put(one, "ada", entry("d2", { kind: "doc" }));
-    await store.put(two, "grace", entry("dg", { kind: "doc" }));
     const hash = (digit: string) => digit.repeat(64);
-    const part = (fileId: string, digit: string, createdAt: number) =>
-      ({ fileId, name: hash(digit), sha256: hash(digit), size: 5, mediaType: "image/png", blob: `${fileId}.${digit}`, createdBy: "ada", createdAt });
-    for (const [digit, at] of [["a", 10], ["b", 11], ["c", 12]] as const) assert.equal(await store.putPart(one, part("d1", digit, at)), true);
-    assert.equal(await store.putPart(one, part("d2", "a", 10)), true);
-    assert.equal(await store.putPart(two, part("dg", "a", 10)), true);
-    const marks = async (workspace: string, fileId: string) => Object.fromEntries((await store.parts(workspace, fileId)).map((entry) => [entry.name[0], entry.unusedSince]));
+    const part = (digit: string, at: number, file = "d1") => ({ fileId: file, name: hash(digit), sha256: hash(digit), size: 5, mediaType: "image/png", blob: `${file}.${digit}`, createdBy: "ada", createdAt: at });
+    for (const [digit, at] of [["a", 30], ["b", 10], ["c", 20], ["d", 40]] as const) await store.putPart(one, part(digit, at));
+    await store.putPart(one, part("a", 30, "d2"));
 
-    // A file that never declared is never judged: nothing is marked, whatever is asked.
-    assert.equal(await store.partDeclaration(one, "d1"), undefined);
-    assert.deepEqual(await store.partUses(one, "d1"), []);
-    await store.markUnusedParts(one, "d1", 100);
-    assert.deepEqual(await marks(one, "d1"), { a: undefined, b: undefined, c: undefined });
-    assert.deepEqual(await store.workspacesWithUnusedParts(), []);
+    // Bytes handed in again are noted on the part, in its organization alone.
+    await store.offerPart(two, "d1", hash("b"), 99);
+    assert.equal((await store.part(one, "d1", hash("b")))?.offeredAt, undefined);
+    await store.offerPart(one, "d1", hash("b"), 50);
+    assert.deepEqual(plain(await store.part(one, "d1", hash("b"))), { ...part("b", 10), offeredAt: 50 });
 
-    // The first declaration: revision 50 names a and b, and a name the file has no part for.
-    const declared = { fileId: "d1", revision: 50, keptFrom: 50, keepsVersions: false, declaredBy: "ada", declaredAt: 100 };
-    await store.putPartDeclaration(one, declared);
-    await store.usePartNames(one, "d1", 50, [hash("a"), hash("b"), "source", hash("a")]);
-    assert.deepEqual(plain(await store.partDeclaration(one, "d1")), declared);
-    assert.deepEqual(await store.partUses(one, "d1"), [{ name: hash("a"), revision: 50 }, { name: hash("b"), revision: 50 }, { name: "source", revision: 50 }]);
-    await store.markUnusedParts(one, "d1", 100);
-    assert.deepEqual(await marks(one, "d1"), { a: undefined, b: undefined, c: 100 });
-    // A mark is not moved by asking again, unless it is asked to be.
-    await store.markUnusedParts(one, "d1", 200);
-    assert.deepEqual(await marks(one, "d1"), { a: undefined, b: undefined, c: 100 });
-    await store.markUnusedParts(one, "d1", 300, true);
-    assert.deepEqual(await marks(one, "d1"), { a: undefined, b: undefined, c: 300 });
-    // Naming a marked part marks it anew, and never marks a part a version names.
-    await store.markUnusedParts(one, "d1", 350, [hash("c"), hash("a"), "no-such-part"]);
-    assert.deepEqual(await marks(one, "d1"), { a: undefined, b: undefined, c: 350 });
-    await store.markUnusedParts(one, "d1", 300, true);
-
-    // A later version names b and c, the earlier one being kept: a name keeps the latest revision that names it.
-    await store.putPartDeclaration(one, { ...declared, revision: 60, keepsVersions: true, declaredAt: 400 });
-    await store.usePartNames(one, "d1", 60, [hash("b"), hash("c")]);
-    assert.deepEqual(plain(await store.partDeclaration(one, "d1")), { ...declared, revision: 60, keepsVersions: true, declaredAt: 400 });
-    assert.deepEqual(await store.partUses(one, "d1"), [{ name: hash("a"), revision: 50 }, { name: hash("b"), revision: 60 }, { name: hash("c"), revision: 60 }, { name: "source", revision: 50 }]);
-    // An earlier revision never takes a name back.
-    await store.usePartNames(one, "d1", 55, [hash("b")]);
-    assert.equal((await store.partUses(one, "d1")).find((use) => use.name === hash("b"))?.revision, 60);
-    await store.markUnusedParts(one, "d1", 400);
-    assert.deepEqual(await marks(one, "d1"), { a: undefined, b: undefined, c: undefined }, "a part named again loses its mark");
-
-    // The versions before 60 are no longer kept: what only they named is unused from now.
-    await store.releasePartUses(one, "d1", 60);
-    assert.deepEqual(await store.partUses(one, "d1"), [{ name: hash("b"), revision: 60 }, { name: hash("c"), revision: 60 }]);
-    await store.markUnusedParts(one, "d1", 500);
-    assert.deepEqual(await marks(one, "d1"), { a: 500, b: undefined, c: undefined });
-
-    // Marked parts are found by organization and by file, up to a time, in pages, in files whose declaration is their
-    // content's.
-    await store.put(one, "ada", entry("d1", { kind: "doc", savedAt: 60 }));
-    await store.put(one, "ada", entry("d2", { kind: "doc", savedAt: 70 }));
-    await store.put(two, "grace", entry("dg", { kind: "doc", savedAt: 70 }));
-    await store.putPartDeclaration(one, { fileId: "d2", revision: 70, keptFrom: 70, keepsVersions: false, declaredBy: "ada", declaredAt: 600 });
-    await store.markUnusedParts(one, "d2", 600);
-    await store.putPartDeclaration(two, { fileId: "dg", revision: 70, keptFrom: 70, keepsVersions: false, declaredBy: "grace", declaredAt: 700 });
-    await store.markUnusedParts(two, "dg", 700);
-    assert.deepEqual(await store.workspacesWithUnusedParts(), [one, two].sort());
-    assert.deepEqual(await store.filesWithUnusedParts(one, 499, 10), []);
-    assert.deepEqual(await store.filesWithUnusedParts(one, 500, 10), ["d1"]);
-    assert.deepEqual(await store.filesWithUnusedParts(one, 600, 10), ["d1", "d2"]);
-    assert.deepEqual(await store.filesWithUnusedParts(one, 600, 1), ["d1"]);
-    assert.deepEqual(await store.filesWithUnusedParts(one, 600, 1, "d1"), ["d2"]);
-    assert.deepEqual(await store.filesWithUnusedParts(two, 700, 10), ["dg"]);
-    // A file that cannot be judged now is not found, so that a pass does not visit it for ever: its content saved
-    // since without a declaration, in Trash, a draft kept of it, or locked.
-    await store.put(one, "ada", entry("d2", { kind: "doc", savedAt: 71 }));
-    assert.deepEqual(await store.filesWithUnusedParts(one, 600, 10), ["d1"]);
-    await store.put(one, "ada", entry("d2", { kind: "doc", savedAt: 70 }));
-    await store.put(one, "ada", entry("d1", { kind: "doc", savedAt: 60, trashedAt: 65 }));
-    assert.deepEqual(await store.filesWithUnusedParts(one, 600, 10), ["d2"]);
-    await store.put(one, "ada", entry("d1", { kind: "doc", savedAt: 60 }));
-    await store.putDraft(one, { fileId: "d2", owner: "grace", body: "{}", preview: "", reason: "conflict", keptAt: 80 });
-    assert.deepEqual(await store.filesWithUnusedParts(one, 600, 10), ["d1"]);
-    await store.removeDraft(one, "d2", "grace");
-    await store.putFileLock(one, { fileId: "d1", locked: true, lockedBy: "ada", lockedAt: 90, lockReason: "manual" });
-    assert.deepEqual(await store.filesWithUnusedParts(one, 600, 10), ["d2"]);
-    await store.putFileLock(one, { fileId: "d1", locked: false });
-    assert.deepEqual(await store.filesWithUnusedParts(one, 600, 10), ["d1", "d2"]);
-
-    // An organization neither declares for, marks nor removes from another's file.
-    await store.putPartDeclaration(two, { ...declared, declaredBy: "grace" });
-    await store.usePartNames(two, "d1", 99, [hash("a")]);
-    await store.releasePartUses(two, "d1", 1000);
-    await store.markUnusedParts(two, "d1", 900, true);
-    assert.deepEqual(await store.removeParts(two, "d1", [hash("a")]), []);
-    assert.equal(await store.partDeclaration(two, "d1"), undefined);
-    assert.deepEqual(await store.partUses(two, "d1"), []);
-    assert.equal((await store.partDeclaration(one, "d1"))?.revision, 60);
-    assert.deepEqual(await marks(one, "d1"), { a: 500, b: undefined, c: undefined });
-
-    // A removal that fails removes nothing.
+    // Another organization frees nothing of the file, and a freeing that fails frees nothing.
+    assert.deepEqual(await store.freeParts(two, "d1", [hash("a")], "grace", 100), []);
     await assert.rejects(store.atomically(async (inside) => {
-      assert.equal((await inside.removeParts(one, "d1", [hash("a")])).length, 1);
+      assert.equal((await inside.freeParts(one, "d1", [hash("a")], "ada", 100)).length, 1);
       throw new Error("the change failed");
     }), /the change failed/);
-    assert.equal((await store.parts(one, "d1")).length, 3);
-    // Removing answers the parts that were there, and their bytes are no longer named.
-    const removed = await store.removeParts(one, "d1", [hash("a"), hash("a"), "no-such-part"]);
-    assert.deepEqual(removed.map((entry) => [entry.name, entry.blob, entry.unusedSince]), [[hash("a"), "d1.a", 500]]);
-    assert.deepEqual((await store.parts(one, "d1")).map((entry) => entry.name), [hash("b"), hash("c")]);
-    assert.deepEqual(await store.partTotals(one, "d1"), { count: 2, bytes: 10 });
-    assert.deepEqual((await store.referencedBlobs(["d1.a", "d1.b", "d1.c"])).sort(), ["d1.b", "d1.c"]);
-    assert.deepEqual(await store.removeParts(one, "d1", []), []);
+    assert.equal((await store.parts(one, "d1")).length, 4);
+    assert.deepEqual(await store.freedParts(one, "d1"), []);
 
-    // What a file declared goes with the file.
+    // It answers the parts that were there, the oldest first. They are no parts any more; their bytes are still named.
+    const taken = await store.freeParts(one, "d1", [hash("a"), hash("a"), hash("b"), hash("c"), "no-such-part"], "ada", 100);
+    assert.deepEqual(taken.map(plain), [{ ...part("b", 10), offeredAt: 50 }, part("c", 20), part("a", 30)]);
+    assert.deepEqual((await store.parts(one, "d1")).map((row) => row.name), [hash("d")]);
+    assert.deepEqual(await store.partTotals(one, "d1"), { count: 1, bytes: 5 });
+    assert.deepEqual(await store.partSizes(one), { d1: 5, d2: 5 });
+    assert.deepEqual((await store.freedParts(one, "d1")).map((row) => [row.name, row.blob, row.freedBy, row.freedAt]),
+      [[hash("b"), "d1.b", "ada", 100], [hash("c"), "d1.c", "ada", 100], [hash("a"), "d1.a", "ada", 100]]);
+    assert.equal(await store.freedPart(two, "d1", hash("a")), undefined);
+    assert.equal(await store.freedPart(one, "d2", hash("a")), undefined);
+    assert.deepEqual((await store.referencedBlobs(["d1.a", "d1.b", "d1.c", "d1.d"])).sort(), ["d1.a", "d1.b", "d1.c", "d1.d"]);
+    assert.deepEqual(await store.unsettledFrees(100, 10), []);
+    assert.deepEqual(await store.unsettledFrees(101, 10), [{ workspace: one, fileId: "d1" }]);
+
+    // One goes back as it was, one went into the file anew meanwhile, and one is gone for good.
+    assert.equal(await store.putPart(one, { ...part("c", 120), blob: "d1.c2", offeredAt: 120 }), true);
+    assert.deepEqual(await store.settleFreedParts(two, "d1", [hash("a")], []), { back: [], gone: [], released: [] });
+    const settled = await store.settleFreedParts(one, "d1", [hash("a"), hash("b"), hash("c")], [hash("b"), hash("c")]);
+    assert.deepEqual({ back: settled.back.map(plain), gone: settled.gone.map(plain), released: [...settled.released].sort() },
+      { back: [{ ...part("b", 10), offeredAt: 50 }], gone: [part("a", 30)], released: ["d1.a", "d1.c"] });
+    assert.deepEqual((await store.parts(one, "d1")).map((row) => [row.name, row.blob]), [[hash("b"), "d1.b"], [hash("d"), "d1.d"], [hash("c"), "d1.c2"]]);
+    assert.deepEqual((await store.referencedBlobs(["d1.a", "d1.b", "d1.c", "d1.c2"])).sort(), ["d1.b", "d1.c2"]);
+    // What was freed stays known without its bytes, and is settled once.
+    assert.deepEqual(plain(await store.freedPart(one, "d1", hash("a"))), { ...plain({ ...part("a", 30), blob: undefined }), freedBy: "ada", freedAt: 100 });
+    assert.equal(await store.freedPart(one, "d1", hash("b")), undefined);
+    assert.deepEqual(await store.unsettledFrees(1000, 10), []);
+    assert.deepEqual(await store.settleFreedParts(one, "d1", [hash("a")], [hash("a")]), { back: [], gone: [], released: [] });
+
+    // The same name is added again and freed again: what went last is what is known.
+    assert.equal(await store.putPart(one, { ...part("a", 200), blob: "d1.a2" }), true);
+    assert.equal((await store.freeParts(one, "d1", [hash("a")], "grace", 300)).length, 1);
+    const again = await store.freedPart(one, "d1", hash("a"));
+    assert.deepEqual([again?.blob, again?.createdAt, again?.freedBy, again?.freedAt], ["d1.a2", 200, "grace", 300]);
+    assert.deepEqual(await store.freeParts(one, "d1", [], "ada", 400), []);
+    // Freed parts go with their file, and their bytes are named no more.
     await store.remove(one, ["d1"]);
-    assert.equal(await store.partDeclaration(one, "d1"), undefined);
-    assert.deepEqual(await store.partUses(one, "d1"), []);
-    await store.put(one, "ada", entry("d1", { kind: "doc" }));
-    assert.equal(await store.partDeclaration(one, "d1"), undefined, "a file made anew under the id has declared nothing");
-    assert.deepEqual(await store.partUses(one, "d1"), []);
+    assert.deepEqual(await store.freedParts(one, "d1"), []);
+    assert.deepEqual(await store.referencedBlobs(["d1.a2"]), []);
+    assert.deepEqual(await store.unsettledFrees(1000, 10), []);
   });
 
   test(`${name}: a change made atomically is kept whole or not at all`, async () => {
@@ -460,16 +404,11 @@ export function filesRepositoryContract(name: string, make: () => FilesRepositor
     assert.deepEqual(await store.drafts(two, "ada"), []);
     // A file of another organization takes no draft.
     await assert.rejects(store.putDraft(two, { fileId: "drafted", owner: "ada", body: "{}", preview: "", reason: "failed", keptAt: 14 }));
-    // Whether anyone keeps a draft of a file, which keeps its parts (OD2): one person's is enough, in its organization.
-    assert.equal(await store.draftKept(one, "drafted-2"), true);
-    assert.equal(await store.draftKept(two, "drafted-2"), false);
     // Every person's draft of one file, the oldest first, in its organization alone (OD2: the parts they use).
     assert.deepEqual((await store.fileDrafts(one, "drafted")).map((draft) => [draft.owner, draft.keptAt]), [["grace", 11], ["ada", 13]]);
     assert.deepEqual(await store.fileDrafts(two, "drafted"), []);
     assert.equal(await store.removeDraft(one, "drafted-2", "ada"), true);
     assert.equal(await store.removeDraft(one, "drafted-2", "ada"), false);
-    assert.equal(await store.draftKept(one, "drafted-2"), false);
-    assert.equal(await store.draftKept(one, "drafted"), true);
     // A draft kept in a change that fails is not kept.
     await assert.rejects(store.atomically(async (inside) => {
       await inside.removeDraft(one, "drafted", "grace");
@@ -479,7 +418,6 @@ export function filesRepositoryContract(name: string, make: () => FilesRepositor
     await store.remove(one, ["drafted", "drafted-2"]);
     assert.equal(await store.draft(one, "drafted", "ada"), undefined);
     assert.equal(await store.draft(one, "drafted", "grace"), undefined);
-    assert.equal(await store.draftKept(one, "drafted"), false);
   });
 
   test(`${name}: organization classification label definitions and file label assignments are isolated and cascade on file delete (BP30)`, async () => {

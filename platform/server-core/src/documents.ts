@@ -117,21 +117,10 @@ export interface Documents {
    * locked; the bytes count in the file's quota and are held to the organization's limits for one part and for the
    * parts of one file. Without `name` the part is named by the SHA-256 of its bytes. A name the file already has
    * answers that part when its bytes are the same, and is refused with `conflict` when they are not: a part is never
-   * rewritten. A part is removed only with its file (the owner, 2026-12-11, issue #1287). The automatic removal of
-   * parts no kept version names, which the owner dropped then, reached main and judges only a file whose content
-   * declared its parts (`SavedContent.parts`); no module declares, so it removes nothing.
+   * rewritten. A part is removed with its file, or when the file's owner or a manager frees the file's space and no
+   * content of the file uses it at that moment (OD2, `PARTS_IN_USE`).
    */
   putPart?(caller: Caller, id: string, part: NewFilePart): Promise<FilePart>;
-  /**
-   * Says that the module no longer keeps the versions of a file's content it saved before `before`, a content
-   * revision as `read` and `save` give it: the time of a save, in milliseconds (OD2, for the automatic removal of
-   * unused parts the owner dropped on 2026-12-11; no module calls it). The parts only those versions named would
-   * become unused and be removed after the organization's period of grace. For a module that said
-   * `earlierVersions: "kept"` when it saved and has since pruned its history; the current content is always kept,
-   * whatever `before` is. A file the organization does not have, or whose content never declared its parts, is left
-   * as it is. Like `mirror`, this is the content's owner speaking of what it keeps, not a person's change.
-   */
-  releasePartVersions?(workspace: string, id: string, before: number): Promise<void>;
   /**
    * One part of a file and where its bytes are, whoever may see it, or `undefined` when the organization has no such
    * file or the file no such part (OD2): for a module that answers a store of its own by parts and asks the caller
@@ -147,7 +136,16 @@ export interface Documents {
    * no such file. `by` is kept as the part's writer.
    */
   adoptPart?(workspace: string, id: string, part: NewFilePart & { name: string; by: string; createdAt?: number }): Promise<FilePart | undefined>;
+  /**
+   * What a part was that someone's freeing of the file's space removed (OD2), whoever may see it, or `undefined` when
+   * the file never had such a part or has it still or again: for a module that shows older versions of its content,
+   * whose pictures are then shown as removed instead of as missing. It grants nothing, like `partEntry`.
+   */
+  freedPart?(workspace: string, id: string, name: string): Promise<FreedFilePart | undefined>;
 }
+
+/** A part that is gone because a person freed its file's space: what it was, and when it went. Its bytes are gone. */
+export interface FreedFilePart extends FilePart { freedAt: number }
 
 /**
  * Which parts a file's content uses at this moment, as the module that owns the content reads it (OD2, the owner's
@@ -155,8 +153,10 @@ export interface Documents {
  * space, and then Drive, which never reads content, asks the content's module at that moment. The answer covers the
  * current content, every draft of it the module keeps open (an Office worktree) and every draft Drive keeps of it for a
  * person (EN1, `drive.draft.keep`), whose content the module reads for Drive; what only older versions name is not in use.
- * It is a moment: a part written at or after `readAt` (its `createdAt`), such as a picture pasted while the content was
- * read, may be named by content the answer did not see, and is never judged unused by it.
+ * It is true of the moment it was read and of no later one. A picture's bytes come before the change that names them, so a
+ * part may be on its way into the content whatever `names` says, and whether it was added before `readAt` does not tell:
+ * nothing may be removed on one answer alone. Drive leaves parts that came lately and were never named (`named`), takes
+ * the others out of the file and reads once more before their bytes go (modules/drive/server/space.ts).
  */
 export interface PartsInUse {
   /** The names of the parts in use, each once, in no particular order. A name the file has no part for may be among them. */
@@ -165,57 +165,63 @@ export interface PartsInUse {
   revision: number;
   /** The open drafts the module keeps that were read, by their ids. */
   drafts: string[];
+  /**
+   * Of the names asked about, those some committed content of the file has named at some time, which the module's
+   * history shows. Left out when the module keeps no history it can look in.
+   */
+  named?: string[];
   /** The people whose drafts Drive keeps of the file and were read, by their ids. Drive adds them. */
   keptDrafts?: string[];
-  /** When the reading began, in milliseconds since 1970: a part written at or after it is in use whatever the names say. Drive adds it. */
+  /** When the reading began, in milliseconds since 1970. A part that came at or after it was not looked for. Drive adds it. */
   readAt?: number;
 }
 
-/** Reads which parts a file's content uses now, or `undefined` when it cannot tell, in which case nothing may be judged unused. */
-export type PartsInUseReader = (workspace: string, id: string) => Promise<PartsInUse | undefined>;
+/**
+ * Reads which parts a file's content uses now, or `undefined` when it cannot tell, in which case nothing may be judged
+ * unused. A name that moves between the content and an open draft while both are read must be in the answer: a module
+ * with drafts reads them before the content, and those that appeared meanwhile after it.
+ *
+ * Of `asked.parts` the module answers every name that stands anywhere in what it reads, also in a place it does not
+ * know as one for a picture: it searches the content as text (`partNamesInText` in the core), since an SDK or a plugin
+ * keeps names where the module has not looked yet, and what is not answered is removed for good.
+ */
+export type PartsInUseReader = (workspace: string, id: string, asked: PartsAsked) => Promise<PartsInUse | undefined>;
 
-/** The names of the parts a content of a file of this kind uses, read by the module that owns the content: for drafts Drive keeps. */
-export type PartNamesReader = (kind: string, content: unknown) => Promise<string[]>;
+/** The parts of a file a reader is asked about, by their names. */
+export interface PartsAsked {
+  /** The file's parts that may be judged unused. */
+  parts: readonly string[];
+  /**
+   * Parts whose bytes came lately. Bytes always come before the content that names them, so such a part may be on its way
+   * into the content; one the content has named since it came is not, and the module says so in `named`.
+   */
+  arrived: readonly string[];
+}
+
+/**
+ * The names of the parts a content of a file of this kind uses, read by the module that owns the content, or `undefined`
+ * when it cannot read it: for what Drive keeps itself, the saved content and the drafts people keep. Drive adds every
+ * name it was asked about that stands in the content as text.
+ */
+export type PartNamesReader = (kind: string, content: unknown) => Promise<string[] | undefined>;
 
 /** Where the modules that own content say how to read which parts their files use, one reader per kind of file. */
 export interface PartsInUseReaders {
   /**
    * Registers the reader of the files of these kinds, and how to read the names in a content Drive hands over, for the
-   * drafts Drive keeps of a file. A kind has one reader: a second for it is refused. Without `namesIn`, a file of whose
-   * drafts Drive keeps one has no answer.
+   * content Drive has saved and the drafts it keeps of a file. A kind has one reader: a second for it is refused.
+   * Without `namesIn`, a file of whose drafts Drive keeps one has no answer.
    */
   register(kinds: readonly string[], reader: PartsInUseReader, namesIn?: PartNamesReader): void;
   /**
-   * The parts a file's content uses now, by the reader of its kind, with the names the drafts Drive keeps of the file use;
-   * `undefined` when no reader answers for the file.
+   * Which of these parts a file's content uses now, by the reader of its kind, with the names the content Drive has saved
+   * and the drafts it keeps of the file use; `undefined` when nothing can answer for the file.
    */
-  inUse(workspace: string, id: string): Promise<PartsInUse | undefined>;
+  inUse(workspace: string, id: string, asked: PartsAsked): Promise<PartsInUse | undefined>;
 }
 
 /** Drive provides it, since it holds the parts; the modules that own content register their readers in it. */
 export const PARTS_IN_USE = token<PartsInUseReaders>("documents.parts-in-use", "which parts a file's content and its open drafts use, read by the content's module");
-
-/**
- * Which parts a version of a file's content uses, as the module that owns the content would say it when it saves (OD2,
- * the owner's decision of 2026-12-10 on issue #1287, replaced on 2026-12-11: parts are removed only with their file,
- * and nothing is declared on every save). Drive never reads content: this list is all it would know of what a version
- * names, and a part neither the current content nor a kept version names would be removed after the organization's
- * period of grace. No module passes it; the code reached main and stays until the owner settles whether it does.
- */
-export interface UsedParts {
-  /**
-   * The names of the parts this version of the content uses, each as `putPart` answered it; none is an empty list.
-   * A name the file has no part for is kept all the same, so that a part added under it later is in use at once.
-   */
-  names: readonly string[];
-  /**
-   * `kept` when the module can still restore the versions it saved before this one, as Office can from its history:
-   * Drive then keeps what those versions named beside what this one names, until `releasePartVersions` says they
-   * are gone. Left out, only this version's names are kept, which is right for content whose earlier versions
-   * nothing can bring back; a file whose earlier versions were kept until now stops keeping them.
-   */
-  earlierVersions?: "kept";
-}
 
 /** A part with the key of its bytes in the `blobs` area of the store of bytes. The key never leaves the server. */
 export type StoredFilePart = FilePart & { key: string };
@@ -271,12 +277,8 @@ export interface CoverSource {
   mediaType?: string;
 }
 
-/**
- * An editor's snapshot, the few lines of text a file list shows of it and, for content that uses parts, which ones
- * (OD2). A save that leaves `parts` out says nothing of parts: what Drive knows of the file's parts stays as it is,
- * and nothing is removed from the file until a save says which parts its content uses.
- */
-export interface SavedContent { snapshot: unknown; preview: string; parts?: UsedParts }
+/** An editor's snapshot, and the few lines of text a file list shows of it. */
+export interface SavedContent { snapshot: unknown; preview: string }
 
 /** The files for modules that work on what is inside them. The files module provides it. */
 export const DOCUMENTS = token<Documents>("workspace.documents", "the files, for the modules that work on what is inside them");

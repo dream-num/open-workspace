@@ -1,7 +1,7 @@
 {
   "engine": "postgres",
-  "lastMigrationId": 836,
-  "migrationCount": 336,
+  "lastMigrationId": 842,
+  "migrationCount": 337,
   "migrations": {
     "1": {
       "name": "files",
@@ -1346,9 +1346,13 @@
     "836": {
       "name": "calendar: member-opted-in Google meeting synchronization identities",
       "sha256": "d6abfb45cd5a7e540435fd2612f37268f26a455f10be3f180990d1693e8c3545"
+    },
+    "842": {
+      "name": "the parts freed from a file",
+      "sha256": "d7847f2345b67d07f6cfa1c709289702b7f9625174481e1dcdc83dfae42584ec"
     }
   },
-  "migrationsHash": "7ecd588b069e62982528ef3408c623865bff9382a160bf5fa7bd1d778129849e",
+  "migrationsHash": "85d1511f47c9cb4cb705f4d722129720d7e99228bb1ce15efdb14a04d8f0df4b",
   "schemaVersion": 1,
   "tables": {
     "account_links": {
@@ -23591,6 +23595,13 @@
           "primaryKey": 3,
           "type": "text"
         },
+        "offered_at": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
         "sha256": {
           "default": null,
           "generated": false,
@@ -23653,6 +23664,139 @@
         },
         "file_parts_unused": {
           "definition": "CREATE INDEX file_parts_unused ON public.file_parts USING btree (workspace_id, file_id, unused_since) WHERE (unused_since IS NOT NULL)",
+          "unique": false
+        }
+      },
+      "primaryKey": [
+        "workspace_id",
+        "file_id",
+        "name"
+      ],
+      "uniqueConstraints": []
+    },
+    "file_parts_freed": {
+      "columns": {
+        "blob_key": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "created_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "created_by": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "file_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 2,
+          "type": "text"
+        },
+        "file_name": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "freed_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "freed_by": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "media_type": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "name": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 3,
+          "type": "text"
+        },
+        "offered_at": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "sha256": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "size": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 1,
+          "type": "text"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "workspace_id",
+            "file_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "files",
+          "to": [
+            "workspace_id",
+            "id"
+          ]
+        },
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "file_parts_freed_blob": {
+          "definition": "CREATE INDEX file_parts_freed_blob ON public.file_parts_freed USING btree (blob_key) WHERE (blob_key IS NOT NULL)",
           "unique": false
         }
       },

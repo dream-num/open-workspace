@@ -59,6 +59,7 @@ The enrolled guide and checklist carry the translated “Sample” label beside 
 | Storage sorted by size | Lists uploads. The size of an editor's file is not recorded |
 | Download | An upload downloads as it was uploaded; an editor's file as a Univer snapshot |
 | Details panel, activity, the full table of keyboard shortcuts | Not there. File information is a dialog |
+| Free up space in a document's details | A deliberate difference: for the owner and managers, under "Storage" in File information, "This file takes 12 MB, of which 8.0 MB are pictures only older versions use." with the text button "Free up space" and a confirmation. Google Docs has no such action (from public documentation, not measured). The section follows the dialog's other ones: the same heading and text, no measure of its own |
 
 ## How uploads are shown
 

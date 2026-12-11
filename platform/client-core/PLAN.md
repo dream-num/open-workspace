@@ -84,17 +84,6 @@ Proves: the requests the page makes and the refusals it passes on, in `src/stora
 
 Leaves for OD2: the editors and the image editor as the first callers.
 
-## OD2, step 1: A save names the parts its content uses
-
-Needs: `FILE_PARTS_USED_FIELD` of `platform/core`; Drive's content route.
-
-1. `storage/parts.ts`: `SaveOptions` and `savedBody`, the body of the page's save with `parts` only when the editor gave them. Done
-2. `storage.ts`: `saveContent(id, snapshot, preview, options)`; `FileStore.save` takes the options, and the browser's own store ignores them. Done
-
-Proves: the body with and without parts, in `src/storage/parts.test.ts`; what the server does with it in `apps/api/src/file-parts-unused.test.ts`.
-
-Leaves for OD2's next steps: the image editor as the first caller.
-
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

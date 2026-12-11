@@ -19,6 +19,7 @@ import { importBuffer, importBufferToSnapshot } from "@univerjs-pro/exchange-nod
 import { routes } from "@open-workspace/core/api";
 import { filePartOperations, type FilePart } from "@open-workspace/core/file-parts";
 import type { FileView } from "@open-workspace/core/files";
+import type { PersonalStorageSummary } from "@open-workspace/core/storage-quota";
 import type { DocumentWorktree } from "@open-workspace/core/office-review";
 import { removeTestDirectory } from "@open-workspace/database/testing/directory";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
@@ -347,8 +348,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
     // The SDK's record stays, read-only, for a copy made before parts, which names the original's picture.
     const kept = await second.database.collaboration();
     assert.equal((await kept.files.get(record.fileID, { userID: "ada", customData: {}, request: { fileID: record.fileID } }))?.assign, doc.id);
-    // The finished pass left its mark in the SDK's store, so the next start reads the records no more.
-    for (const deadline = Date.now() + 10_000; !await kept.files.get("open-workspace.pictures-moved.v1", { userID: "ada", customData: {}, request: { fileID: "open-workspace.pictures-moved.v1" } }); await wait(100)) {
+    // The finished pass left its mark in the SDK's store, so the next start goes on from there.
+    for (const deadline = Date.now() + 10_000; !await kept.files.get("open-workspace.pictures-moved.v2", { userID: "ada", customData: {}, request: { fileID: "open-workspace.pictures-moved.v2" } }); await wait(100)) {
       assert.ok(Date.now() < deadline, "the finished move left no mark");
     }
   });
@@ -364,7 +365,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const slide = (await read()).slides[0].id;
     const placed = await ok("office.slide.image.place", { id: deck.id, slideId: slide, expectedRevision: await server.revision(deck.id, ada), data: RED.toString("base64"), mediaType: "image/png", alt: "Red" }, ada) as { element: { id: string; fileId: string } };
     assert.equal(placed.element.fileId, sha256(RED));
-    const used = await readers().inUse("default", deck.id);
+    const asked = { parts: [sha256(RED), sha256(BLUE)], arrived: [] };
+    const used = await readers().inUse("default", deck.id, asked);
     assert.deepEqual(used && { names: used.names, drafts: used.drafts }, { names: [sha256(RED)], drafts: [] });
 
     // An agent's change is held for review in its worktree, which branches from the presentation with the picture.
@@ -378,12 +380,14 @@ for (const engine of ["sqlite", "postgres"] as const) {
     // Ada takes the picture out of the presentation: only the open draft still names it, so it stays in use.
     await ok("office.slide.change", { id: deck.id, slide, change: "delete_element", element: placed.element.id }, ada);
     assert.ok(!(await read()).slides[0].elements.some((element) => element.id === placed.element.id));
-    const held = await readers().inUse("default", deck.id);
+    const held = await readers().inUse("default", deck.id, asked);
     assert.deepEqual(held && { names: held.names, drafts: held.drafts }, { names: [sha256(RED)], drafts: [worktree.id] });
     assert.equal(held?.revision, await server.revision(deck.id, ada));
     // Once the draft is discarded nothing names it: it is no longer in use, though it stays a part until freed.
     await ok("office.worktree.discard", { id: deck.id, worktree: worktree.id }, ada);
-    const freed = await readers().inUse("default", deck.id);
+    // Drive reads the content it has saved too, which follows the presentation a moment later.
+    await server.content(deck.id, ada, (saved) => !JSON.stringify(saved).includes(sha256(RED)));
+    const freed = await readers().inUse("default", deck.id, asked);
     assert.deepEqual(freed && { names: freed.names, drafts: freed.drafts, keptDrafts: freed.keptDrafts }, { names: [], drafts: [], keptDrafts: [] });
     assert.deepEqual((await server.parts(deck.id, ada)).map((part) => part.name), [sha256(RED)]);
     // A person's draft Drive keeps after a save failed (EN1) names the picture: it is in use again while the draft is kept.
@@ -391,7 +395,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const deckContent = await server.content<{ slides: Record<string, { elements: Record<string, unknown> }> }>(deck.id, ada, () => true);
     deckContent.slides[slide].elements[placed.element.id] = { id: placed.element.id, type: "image", source: sha256(RED), imageSourceType: "UUID" };
     await ok("drive.draft.keep", { id: deck.id, content: deckContent, reason: "failed" }, ada);
-    const withDraft = await readers().inUse("default", deck.id);
+    const withDraft = await readers().inUse("default", deck.id, asked);
     assert.deepEqual(withDraft && { names: withDraft.names, keptDrafts: withDraft.keptDrafts }, { names: [sha256(RED)], keptDrafts: ["ada"] });
     assert.ok((withDraft?.readAt ?? 0) >= before, "the answer says when its reading began");
 
@@ -399,11 +403,11 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const made = await server.call("POST", routes.files, { kind: "doc", name: "Unopened", parentId: null }, ada);
     const unopened = (made.body as FileView).id;
     assert.equal((await server.call("PUT", routes.fileContent(unopened), { content: await documentWith("named-before-opening"), preview: "" }, ada)).status, 200);
-    const fromDrive = await readers().inUse("default", unopened);
+    const fromDrive = await readers().inUse("default", unopened, { parts: ["named-before-opening", "not-named-there"], arrived: [] });
     assert.deepEqual(fromDrive?.names, ["named-before-opening"]);
-    assert.equal(await readers().inUse("elsewhere", deck.id), undefined);
+    assert.equal(await readers().inUse("elsewhere", deck.id, asked), undefined);
     const folder = await server.call("POST", routes.files, { kind: "folder", name: "Folder", parentId: null }, ada);
-    assert.equal(await readers().inUse("default", (folder.body as FileView).id), undefined);
+    assert.equal(await readers().inUse("default", (folder.body as FileView).id, asked), undefined);
   });
 
   test(`OD2-AT-18 and OD2-AT-19 on ${where}: a document made from an organization template, or translated, owns the pictures it shows`, async (context) => {
@@ -447,11 +451,64 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(seen.status, 200);
     assert.deepEqual(seen.bytes, RED);
     assert.equal((await picture(name, lee, made.id)).status, 403);
+    // A list of templates carries no content, and a template with more pictures than one may hold is refused in words.
+    const [listed] = await ok("office.template.org.list", {}, ada) as Record<string, unknown>[];
+    assert.ok(listed && listed.id === template.id && !("snapshot" in listed));
+    await ok("admin.setting.change", { key: "office.template.maxPictureMegabytes", value: 1, expectedVersion: 0 }, ada);
+    const large = await ok("office.document.create", { kind: "doc", name: "Photo book", text: "Photos" }, ada) as FileView;
+    // A document holds each picture twice: 600 KB of it are over a megabyte in a template.
+    const photo = Buffer.concat([BLUE, randomBytes(600 * 1024)]);
+    await ok("office.doc.image.place", { id: large.id, expectedRevision: await server.revision(large.id, ada), data: photo.toString("base64"), mediaType: "image/png", alt: "Photo" }, ada);
+    const over = await server.capability("office.template.org.publish", { title: "Photo book", sourceFileId: large.id }, ada);
+    assert.equal(over.status, 400, JSON.stringify(over.body));
+    assert.match(over.body.message, /^The pictures take 1\.2 MB in a template, and one template may hold 1 MB of them\./);
+    assert.deepEqual(over.body.detail, { reason: "template_pictures_too_large", limit: 1024 * 1024, bytes: photo.length * 2 });
+    assert.equal((await ok("office.template.org.list", {}, ada) as unknown[]).length, 1);
     // It does not lean on the source: with the source in Trash, a new document from the template still shows it.
     await ok("drive.file.trash", { id: doc.id }, ada);
     const later = await ok("office.template.org.use", { id: template.id, name: "After the source went" }, ada) as FileView;
     assert.equal((await server.call("POST", routes.fileUnit(later.id), {}, ada)).status, 200);
     assert.deepEqual((await picture(name, ada, later.id)).bytes, RED);
+  });
+
+  test(`OD2-AT-27 on ${where}: a template carries the picture that fills a shape, and a document made from it owns it`, async (context) => {
+    const server = await on(context, engine, await stores(context, engine));
+    const { ok, upload, picture, parts, person, content } = server;
+    await server.database.accounts.addAdministrator("ada@example.com", Date.now());
+    const ada = await person("ada", "admin");
+    await server.database.accounts.claimAdministrator("ada@example.com", "ada");
+    type Deck = { slideOrder: string[]; slides: Record<string, { elementOrder: string[]; elements: Record<string, { shapeData?: { fill: Record<string, unknown> } }> }> };
+    const seed = await ok("office.document.create", { kind: "slide", name: "Seed", slides: [{ layout: "title_and_body", title: "Quarter", body: "Numbers" }] }, ada) as FileView;
+    const plain = await content<Deck>(seed.id, ada, (snapshot) => Boolean(snapshot?.slideOrder));
+    const source = (await server.call("POST", routes.files, { kind: "slide", name: "Filled", parentId: null }, ada)).body as FileView;
+    const name = (await upload(source.id, RED, ada)).body.FileId;
+    const filled = JSON.parse(JSON.stringify(plain).replaceAll(seed.id, source.id)) as Deck;
+    const slide = filled.slides[filled.slideOrder[0]];
+    slide.elementOrder.push("filled");
+    slide.elements.filled = {
+      id: "filled", type: "shape", name: "Filled", transform: { left: 300, top: 200, width: 200, height: 150, rotation: 0 },
+      shapeData: { shapeType: "rect", fill: { fillType: 5, fillImageSource: name, fillImageSourceType: "UUID", imageFillMode: 1 } },
+    } as object;
+    assert.equal((await server.call("PUT", routes.fileContent(source.id), { content: filled, preview: "" }, ada)).status, 200);
+    await server.revision(source.id, ada);
+    const template = await ok("office.template.org.publish", { title: "Filled", sourceFileId: source.id }, ada) as { id: string };
+    // The source goes: nothing made from the template leans on it.
+    await ok("drive.file.trash", { id: source.id }, ada);
+    const made = await ok("office.template.org.use", { id: template.id, name: "From the template" }, ada) as FileView;
+    await server.revision(made.id, ada);
+    const [part, ...others] = await parts(made.id, ada);
+    assert.deepEqual([part?.sha256, others], [sha256(RED), []]);
+    assert.deepEqual((await picture(part.name, ada, made.id)).bytes, RED);
+    const shows = await content<Deck>(made.id, ada, (snapshot) => JSON.stringify(snapshot).includes(part.name));
+    const { fillImageSource, fillImageSourceType } = shows.slides[shows.slideOrder[0]].elements.filled.shapeData!.fill;
+    assert.deepEqual({ fillImageSource, fillImageSourceType }, { fillImageSource: part.name, fillImageSourceType: "UUID" });
+    // With the storage full, the shape panel's upload is refused as too large, in Drive's words, and leaves nothing.
+    const { byApp } = await ok("drive.storage.summary", {}, ada) as PersonalStorageSummary;
+    await ok("admin.storage.limits.set", { userLimit: { userId: "ada", limitBytes: Object.values(byApp).reduce((sum, bytes) => sum + bytes, 0) + 10 } }, ada);
+    const full = await upload(made.id, BLUE, ada);
+    assert.equal(full.status, 413, JSON.stringify(full.body));
+    assert.match(JSON.stringify(full.body), /Your storage quota .* is full/);
+    assert.equal((await parts(made.id, ada)).length, 1);
   });
 
   test(`OD2 on ${where}: an export without a document reads only pictures the caller may read`, async (context) => {

@@ -47,7 +47,7 @@ Nothing is redrawn when the file is saved. Pixels are made in three places only:
 In the workspace database, in both of its forms, every row with its workspace.
 
 - Projects are the content of files in Drive. The module has no table of its own.
-- An image file's picture is a part of that file in Drive (OD2), named by its content.
+- An image file's picture is a part of that file in Drive (OD2), named by its content. When someone frees the file's space, the module tells Drive which part that is (`PARTS_IN_USE`), so it is never removed; an upload no editor opened yet has no answer and keeps everything.
 - A file's versions are Drive's.
 
 ## How it works

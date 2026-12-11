@@ -1,5 +1,5 @@
 import { routes } from "@open-workspace/core/api";
-import { FILE_PART_FILE_NAME_PARAMETER, FILE_PART_TYPE_PARAMETER, FILE_PARTS_USED_FIELD, type FilePart } from "@open-workspace/core/file-parts";
+import { FILE_PART_FILE_NAME_PARAMETER, FILE_PART_TYPE_PARAMETER, type FilePart } from "@open-workspace/core/file-parts";
 
 /*
  * The parts of a file, for the page (OD1, decision 0093; the contract is platform/core/src/file-parts.ts): named
@@ -46,18 +46,3 @@ export function filePartsThrough(call: (path: string, init?: RequestInit) => Pro
     },
   };
 }
-
-/** What an editor says with a save beside the content itself. */
-export interface SaveOptions {
-  /**
-   * The names of the parts this content uses (OD2), each as `put` answered it; none is an empty list. It belongs to
-   * the automatic removal of unused parts, which the owner dropped on 2026-12-11 (issue #1287): parts are removed only
-   * with their file, so no editor gives it. Given, the server would remove after the organization's period of grace a
-   * part no saved content names; left out, the save says nothing of parts and nothing is removed on its account.
-   */
-  parts?: readonly string[];
-}
-
-/** The body of the page's save: the content, its first lines, the revision it was made from and, when given, the parts it uses. */
-export const savedBody = (content: unknown, preview: string, base: number | undefined, options: SaveOptions = {}) =>
-  ({ content, preview, base, ...(options.parts ? { [FILE_PARTS_USED_FIELD]: [...new Set(options.parts)] } : {}) });

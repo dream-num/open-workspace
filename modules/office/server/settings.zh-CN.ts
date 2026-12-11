@@ -58,6 +58,10 @@ export default {
     label: "默认表格表头样式",
     description: "在新建电子表格中为第 1 行表头单元格应用组织强调色和品牌字体，并设置工作表标签颜色。",
   },
+  "office.template.maxPictureMegabytes": {
+    label: "单个模板的图片上限（MB）",
+    description: "一个组织模板最多可包含多少 MB 的图片。模板把图片保存在自身内容中，而文档会把每张图片保存两次，因此图片按内容中出现的次数计算。超过上限的模板在发布时会被拒绝。默认 50，与文件的最大附属部分相同。",
+  },
   "office.worktree.staleResyncDays": {
     label: "工作树陈旧自动同步与提醒天数",
     description: "未合并的智能体工作树在触发自动重新同步并向所有者发送 P2 提醒前等待的天数。默认为 7 天（参考行业版本控制与拉取请求陈旧默认值）。",

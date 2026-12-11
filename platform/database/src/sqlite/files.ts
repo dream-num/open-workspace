@@ -15,9 +15,9 @@ import {
   teamDriveMember, teamDriveRow, type OrganizePlanRow, type PublishSubmissionRow, type TeamDriveMemberRow, type TeamDriveRow,
 } from "../schema/drive.ts";
 import {
-  catalogQuery, contentColumns, contentValues, draftColumns, draftValues, fileColumns, fileEntry, fileValues, markOf, ownedEntry, partColumns, partDeclarationColumns,
-  partDeclarationValues, partValues, storedContent, storedDraft, storedPart, storedPartDeclaration, storedUpload, uploadColumns, uploadValues,
-  type ContentRow, type DraftRow, type FileRow, type MarkRow, type PartDeclarationRow, type PartRow, type UploadRow,
+  catalogQuery, contentColumns, contentValues, draftColumns, draftValues, fileColumns, fileEntry, fileValues, freedPartColumns, freedPartUpdates, freedPartValues, markOf, ownedEntry, partColumns, partValues,
+  settlement, storedContent, storedDraft, storedFreedPart, storedPart, storedUpload, uploadColumns, uploadValues,
+  type ContentRow, type DraftRow, type FileRow, type FreedPartRow, type MarkRow, type PartRow, type UploadRow,
 } from "../schema/files.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
@@ -219,6 +219,7 @@ export function sqliteFiles(database: SqliteDatabase): FilesRepository {
         SELECT blob_key AS key FROM file_contents WHERE kind = 'bytes' AND blob_key IN (SELECT key FROM requested)
         UNION SELECT blob_key AS key FROM retained_file_blobs WHERE blob_key IN (SELECT key FROM requested)
         UNION SELECT blob_key AS key FROM file_parts WHERE blob_key IN (SELECT key FROM requested)
+        UNION SELECT blob_key AS key FROM file_parts_freed WHERE blob_key IN (SELECT key FROM requested)
         UNION SELECT file_id AS key FROM file_contents WHERE kind = 'bytes' AND blob_key IS NULL AND file_id IN (SELECT key FROM requested)
       `).all(JSON.stringify(keys)) as { key: string }[]).map((row) => row.key));
       return keys.filter((key) => found.has(key));
@@ -245,66 +246,43 @@ export function sqliteFiles(database: SqliteDatabase): FilesRepository {
       const rows = database.prepare("SELECT file_id, SUM(size) AS bytes FROM file_parts WHERE workspace_id = ? GROUP BY file_id").all(workspace) as { file_id: string; bytes: number }[];
       return Object.fromEntries(rows.map((row) => [row.file_id, Number(row.bytes) || 0]));
     },
-    partDeclaration(workspace, fileId) {
-      const row = database.prepare("SELECT * FROM file_part_declarations WHERE workspace_id = ? AND file_id = ?").get(workspace, fileId) as PartDeclarationRow | undefined;
-      return row && storedPartDeclaration(row);
+    offerPart(workspace, fileId, name, at) {
+      database.prepare("UPDATE file_parts SET offered_at = ? WHERE workspace_id = ? AND file_id = ? AND name = ?").run(at, workspace, fileId, name);
     },
-    // A declaration belongs to a file of the same organization; a file has one, which the next replaces.
-    putPartDeclaration(workspace, declaration) {
-      database.prepare(`
-        INSERT INTO file_part_declarations (${partDeclarationColumns.join(", ")}) SELECT ${partDeclarationColumns.map(() => "?").join(", ")}
-        WHERE EXISTS (SELECT 1 FROM files WHERE workspace_id = ? AND id = ?)
-        ON CONFLICT (workspace_id, file_id) DO UPDATE SET revision = excluded.revision, kept_from = excluded.kept_from,
-          keeps_versions = excluded.keeps_versions, declared_by = excluded.declared_by, declared_at = excluded.declared_at
-      `).run(...partDeclarationValues(workspace, declaration), workspace, declaration.fileId);
-    },
-    partUses(workspace, fileId) {
-      return (database.prepare("SELECT name, revision FROM file_part_uses WHERE workspace_id = ? AND file_id = ? ORDER BY name").all(workspace, fileId) as { name: string; revision: number }[])
-        .map((row) => ({ name: row.name, revision: Number(row.revision) }));
-    },
-    // A name is kept once, with the latest revision that names it.
-    usePartNames(workspace, fileId, revision, names) {
-      database.prepare(`
-        INSERT INTO file_part_uses (workspace_id, file_id, name, revision)
-        SELECT DISTINCT ?, ?, value, ? FROM json_each(?) WHERE EXISTS (SELECT 1 FROM files WHERE workspace_id = ? AND id = ?)
-        ON CONFLICT (workspace_id, file_id, name) DO UPDATE SET revision = MAX(file_part_uses.revision, excluded.revision)
-      `).run(workspace, fileId, revision, JSON.stringify(names), workspace, fileId);
-    },
-    releasePartUses(workspace, fileId, before) {
-      database.prepare("DELETE FROM file_part_uses WHERE workspace_id = ? AND file_id = ? AND revision < ?").run(workspace, fileId, before);
-    },
-    // Only a file whose content declared its parts has any marked: an undeclared file is never judged.
-    markUnusedParts(workspace, fileId, at, again) {
-      const named = "EXISTS (SELECT 1 FROM file_part_uses u WHERE u.workspace_id = file_parts.workspace_id AND u.file_id = file_parts.file_id AND u.name = file_parts.name)";
-      database.prepare(`UPDATE file_parts SET unused_since = NULL WHERE workspace_id = ? AND file_id = ? AND unused_since IS NOT NULL AND ${named}`).run(workspace, fileId);
-      database.prepare(`
-        UPDATE file_parts SET unused_since = ? WHERE workspace_id = ? AND file_id = ?
-          AND (unused_since IS NULL OR ? = 1 OR name IN (SELECT value FROM json_each(?))) AND NOT ${named}
-          AND EXISTS (SELECT 1 FROM file_part_declarations d WHERE d.workspace_id = file_parts.workspace_id AND d.file_id = file_parts.file_id)
-      `).run(at, workspace, fileId, again === true ? 1 : 0, JSON.stringify(Array.isArray(again) ? again : []));
-    },
-    removeParts(workspace, fileId, names) {
+    freeParts(workspace, fileId, names, by, at) {
       const given = JSON.stringify(names);
-      const rows = database.prepare("SELECT * FROM file_parts WHERE workspace_id = ? AND file_id = ? AND name IN (SELECT value FROM json_each(?)) ORDER BY created_at, name")
-        .all(workspace, fileId, given) as PartRow[];
+      const taken = (database.prepare("SELECT * FROM file_parts WHERE workspace_id = ? AND file_id = ? AND name IN (SELECT value FROM json_each(?)) ORDER BY created_at, name")
+        .all(workspace, fileId, given) as PartRow[]).map(storedPart);
+      const freed = database.prepare(`
+        INSERT INTO file_parts_freed (${freedPartColumns.join(", ")}) VALUES (${freedPartColumns.map(() => "?").join(", ")})
+        ON CONFLICT (workspace_id, file_id, name) DO UPDATE SET ${freedPartUpdates}
+      `);
+      for (const part of taken) freed.run(...freedPartValues(workspace, part, by, at));
       database.prepare("DELETE FROM file_parts WHERE workspace_id = ? AND file_id = ? AND name IN (SELECT value FROM json_each(?))").run(workspace, fileId, given);
-      return rows.map(storedPart);
+      return taken;
     },
-    workspacesWithUnusedParts() {
-      return (database.prepare("SELECT DISTINCT workspace_id FROM file_parts WHERE unused_since IS NOT NULL ORDER BY workspace_id").all() as { workspace_id: string }[]).map((row) => row.workspace_id);
+    settleFreedParts(workspace, fileId, names, back) {
+      const pending = (database.prepare("SELECT * FROM file_parts_freed WHERE workspace_id = ? AND file_id = ? AND blob_key IS NOT NULL AND name IN (SELECT value FROM json_each(?)) ORDER BY created_at, name")
+        .all(workspace, fileId, JSON.stringify(names)) as FreedPartRow[]).map(storedFreedPart);
+      const owned = new Set((database.prepare("SELECT name FROM file_parts WHERE workspace_id = ? AND file_id = ?").all(workspace, fileId) as { name: string }[]).map((row) => row.name));
+      const settled = settlement(pending, owned, back);
+      for (const part of settled.back) {
+        database.prepare("DELETE FROM file_parts_freed WHERE workspace_id = ? AND file_id = ? AND name = ?").run(workspace, fileId, part.name);
+        database.prepare(`INSERT INTO file_parts (${partColumns.join(", ")}) VALUES (${partColumns.map(() => "?").join(", ")})`).run(...partValues(workspace, part));
+      }
+      database.prepare("UPDATE file_parts_freed SET blob_key = NULL WHERE workspace_id = ? AND file_id = ? AND name IN (SELECT value FROM json_each(?))").run(workspace, fileId, JSON.stringify(names));
+      return settled;
     },
-    // Only files that can be judged now, so that a pass does not visit for ever what it can never clean.
-    filesWithUnusedParts(workspace, before, limit, after = "") {
-      return (database.prepare(`
-        SELECT DISTINCT p.file_id FROM file_parts p
-          JOIN files f ON f.workspace_id = p.workspace_id AND f.id = p.file_id
-          JOIN file_part_declarations d ON d.workspace_id = p.workspace_id AND d.file_id = p.file_id
-        WHERE p.workspace_id = ? AND p.unused_since IS NOT NULL AND p.unused_since <= ? AND p.file_id > ?
-          AND d.revision = COALESCE(f.saved_at, f.created_at) AND f.trashed_at IS NULL
-          AND NOT EXISTS (SELECT 1 FROM file_drafts r WHERE r.workspace_id = p.workspace_id AND r.file_id = p.file_id)
-          AND NOT EXISTS (SELECT 1 FROM drive_file_locks l WHERE l.workspace_id = p.workspace_id AND l.file_id = p.file_id AND l.locked = 1)
-        ORDER BY p.file_id LIMIT ?
-      `).all(workspace, before, after, limit) as { file_id: string }[]).map((row) => row.file_id);
+    freedParts(workspace, fileId) {
+      return (database.prepare("SELECT * FROM file_parts_freed WHERE workspace_id = ? AND file_id = ? ORDER BY created_at, name").all(workspace, fileId) as FreedPartRow[]).map(storedFreedPart);
+    },
+    freedPart(workspace, fileId, name) {
+      const row = database.prepare("SELECT * FROM file_parts_freed WHERE workspace_id = ? AND file_id = ? AND name = ?").get(workspace, fileId, name) as FreedPartRow | undefined;
+      return row && storedFreedPart(row);
+    },
+    unsettledFrees(before, limit) {
+      return (database.prepare("SELECT DISTINCT workspace_id, file_id FROM file_parts_freed WHERE blob_key IS NOT NULL AND freed_at < ? ORDER BY file_id LIMIT ?").all(before, limit) as { workspace_id: string; file_id: string }[])
+        .map((row) => ({ workspace: row.workspace_id, fileId: row.file_id }));
     },
     putUpload(upload) {
       database.prepare(`INSERT INTO file_uploads (${uploadColumns.join(", ")}) VALUES (${uploadColumns.map(() => "?").join(", ")})`).run(...uploadValues(upload));
@@ -354,9 +332,6 @@ export function sqliteFiles(database: SqliteDatabase): FilesRepository {
     },
     fileDrafts(workspace, fileId) {
       return (database.prepare("SELECT * FROM file_drafts WHERE workspace_id = ? AND file_id = ? ORDER BY kept_at, owner").all(workspace, fileId) as DraftRow[]).map(storedDraft);
-    },
-    draftKept(workspace, fileId) {
-      return database.prepare("SELECT 1 FROM file_drafts WHERE workspace_id = ? AND file_id = ? LIMIT 1").get(workspace, fileId) !== undefined;
     },
     expiredUploads(now, limit) {
       return (database.prepare("SELECT * FROM file_uploads WHERE expires_at < ? ORDER BY expires_at, id LIMIT ?").all(now, limit) as UploadRow[]).map(storedUpload);

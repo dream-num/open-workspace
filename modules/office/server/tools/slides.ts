@@ -59,13 +59,13 @@ export interface SlideElementView {
 export interface SlideView { id: string; number: number; layout?: string; notes?: string; elements: SlideElementView[] }
 export interface PresentationView { name: string; width: number; height: number; slides: SlideView[] }
 
-function slideView(presentation: Presentation, slide: Slide, number: number): SlideView {
+function slideView(presentation: Presentation, slide: Slide, number: number, names?: ReadonlyMap<string, string>): SlideView {
   const data = slide.getData();
   const layoutType = data.layoutPageId ? presentation.save().layoutPages?.[data.layoutPageId]?.layoutType : undefined;
   const elements = (data.elementOrder ?? []).map((id) => data.elements[id]).filter(Boolean).map((element): SlideElementView => {
     const { left = 0, top = 0, width = 0, height = 0 } = element.transform ?? {};
     const role = roleOf(element);
-    const text = slideElementText(element);
+    const text = slideElementText(element, names);
     return { id: element.id, type: element.type, ...(role ? { role } : {}), ...(text ? { text } : {}), left, top, width, height };
   });
   const layout = layoutName(layoutType) ?? layoutType;
@@ -73,14 +73,14 @@ function slideView(presentation: Presentation, slide: Slide, number: number): Sl
 }
 
 /** Every slide in order, or one native slide at its current position. */
-export function readPresentation(presentation: Presentation, slideId?: string): PresentationView {
+export function readPresentation(presentation: Presentation, slideId?: string, names?: ReadonlyMap<string, string>): PresentationView {
   const { width, height } = presentation.getPageSize();
   const deck = { name: presentation.getName(), width, height };
   const slides = presentation.getSlides();
-  if (slideId === undefined) return { ...deck, slides: slides.map((slide, index) => slideView(presentation, slide, index + 1)) };
+  if (slideId === undefined) return { ...deck, slides: slides.map((slide, index) => slideView(presentation, slide, index + 1, names)) };
   const index = slides.findIndex(slide => slide.getId() === slideId);
   if (index < 0) throw new SlideError("The selected slide is no longer available.");
-  return { ...deck, slides: [slideView(presentation, slides[index], index + 1)] };
+  return { ...deck, slides: [slideView(presentation, slides[index], index + 1, names)] };
 }
 
 /** A reviewed title names an existing native slide literally, including IDs made solely of digits. */

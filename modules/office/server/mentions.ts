@@ -1,9 +1,12 @@
 import { CustomRangeType, type ICellData, type IDocumentBody, type IDocumentData, type IMutationInfo, type IWorkbookData } from "@univerjs/core";
+import { RevertRevisionMutation } from "@univerjs-pro/collaboration";
+import type { ISlideData } from "@univerjs-pro/slides";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { mentionCreatedEvent, mentionRemovedEvent, type MentionCreated, type MentionRef, type MentionRemoved } from "@open-workspace/core/mention";
 import {
-  OFFICE_MENTION_BODY, OFFICE_MENTION_FIELD, OFFICE_MENTION_ID, OFFICE_MENTION_PICKED_IN, officeMentionAnchor, officeMentionPerson, type OfficeMention, type OfficeMentionAnchor,
+  OFFICE_MENTION_BODY, OFFICE_MENTION_FIELD, OFFICE_MENTION_ID, OFFICE_MENTION_PICKED_AT, OFFICE_MENTION_PICKED_IN, OFFICE_MENTION_WITHOUT_NOTIFYING, officeMentionAnchor,
+  officeMentionInstruction, officeMentionPerson, type OfficeMention, type OfficeMentionAnchor, type OfficeMentionPlace,
 } from "@open-workspace/core/office-mention";
 import { GET_LIMIT, peopleCapabilities } from "@open-workspace/core/people";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
@@ -18,6 +21,9 @@ import type { Memberships } from "@open-workspace/server-core/memberships";
  * holds each for the organization's delay and drops it when it is removed first (MN1). Nothing the page says about a
  * mention is taken for it: the page only writes the field, as it writes any text.
  *
+ * The same form is read wherever the editors keep text: a document's segments, a workbook's cells, and the text of shapes,
+ * which Slides keeps in the slide's elements and Docs and Sheets in a resource of the snapshot.
+ *
  * Before anyone is told, the person named must be a member of the organization and may read the document; the
  * notifications module asks the second again when the delay ends. A field forced into a formula is refused where a
  * change is submitted (`formulaMentionProblem`), and one that is in a formula all the same is no mention.
@@ -27,28 +33,39 @@ const PEOPLE_GET = peopleCapabilities.get.id;
 
 /** The events, declared by the document tools' module with the rest of Office's. */
 export const officeMentionEvents = {
-  created: mentionCreatedEvent("office", "drive.file", "Someone newly picked a person with @ in the text of a document or a cell of the editors: the person by id, the document, the mention's own anchor (its unit and the mention's id), who wrote it, and the revision as its order. Published from the committed content of a revision in which the mention appears; a copy or a paste within the document, which keeps the mention's id, publishes nothing, and one taken out and put back is published again. The person is told once, when the organization's delay ends, if they may read the document then, unless it is undone or removed first (notifications.mention.dropped, office.mention.removed)."),
-  removed: mentionRemovedEvent("office", "drive.file", "A mention is no longer in the text of a document or a cell: a committed revision took it out, given as its order. Whoever it named is not told of it when they were not told yet."),
+  created: mentionCreatedEvent("office", "drive.file", "Someone picked a person with @ in the text of a document, a cell, a shape or a slide of the editors, or a program wrote such a mention: the person by id, the document, the mention's own anchor (its unit and the mention's id), who wrote it, and the revision as its order. Published from the committed content of a revision in which the mention appears; a copy or a paste within the document, which keeps the mention's id, publishes nothing, and neither does what an import, a template, a copied file or a version brings, or a mention made withoutNotifying. One taken out and put back is published again with putBackAfter. The person is told once, when the organization's delay ends, if they may read the document then, unless it is undone or removed first (notifications.mention.dropped, office.mention.removed)."),
+  removed: mentionRemovedEvent("office", "drive.file", "A mention is no longer in the text of a document, a cell, a shape or a slide: a committed revision took it out, given as its order. Whoever it named is not told of it when they were not told yet."),
 };
 
-/** One mention found in a document's committed content. */
-export interface FoundMention {
+/** What a mention's field says of it, wherever the text is. */
+interface FoundField {
   person: string;
-  /** Who it is: the unit and the mention's id. */
-  anchor: OfficeMentionAnchor;
-  /** The unit it was picked in. Only a mention picked in the document itself tells anyone there. */
-  pickedIn?: string;
+  mentionId: string;
   /** The text the field shows, "@" and the name as it was written. */
   label: string;
+  /** The unit it was picked in. Only a mention picked in the document itself tells anyone there. */
+  pickedIn?: string;
+  /** A revision of the document that does not hold it yet, as its writer knew. */
+  pickedAt?: number;
+  /** Its author chose to tell nobody. */
+  withoutNotifying?: true;
+}
+
+/** One mention found in a document's committed content. */
+export interface FoundMention extends Omit<FoundField, "mentionId"> {
+  /** Who it is: the unit and the mention's id. */
+  anchor: OfficeMentionAnchor;
   segment?: string;
   sheetId?: string;
   row?: number;
   column?: number;
+  pageId?: string;
+  elementId?: string;
 }
 
 /** The mention fields of one text, with what each shows. */
-function fieldsOf(body: IDocumentBody | undefined): { person: string; mentionId: string; label: string; pickedIn?: string }[] {
-  const found: { person: string; mentionId: string; label: string; pickedIn?: string }[] = [];
+function fieldsOf(body: IDocumentBody | undefined): FoundField[] {
+  const found: FoundField[] = [];
   for (const range of body?.customRanges ?? []) {
     if (range.rangeType !== CustomRangeType.FIELD || !range.rangeId) continue;
     const properties = range.properties as Record<string, unknown> | undefined;
@@ -56,15 +73,47 @@ function fieldsOf(body: IDocumentBody | undefined): { person: string; mentionId:
     const person = officeMentionPerson(properties.instruction);
     if (!person) continue;
     const label = (body?.dataStream ?? "").slice(range.startIndex, range.endIndex + 1).replace(/[\u0000-\u001f]/g, "");
-    const pickedIn = properties[OFFICE_MENTION_PICKED_IN];
+    const pickedIn = properties[OFFICE_MENTION_PICKED_IN], pickedAt = properties[OFFICE_MENTION_PICKED_AT];
     // A pasted field has a range id of its own and the mention's id of the field it was copied from.
     const own = properties[OFFICE_MENTION_ID];
-    found.push({ person, mentionId: typeof own === "string" && own ? own : range.rangeId, label, ...(typeof pickedIn === "string" ? { pickedIn } : {}) });
+    found.push({
+      person, mentionId: typeof own === "string" && own ? own : range.rangeId, label, ...(typeof pickedIn === "string" ? { pickedIn } : {}),
+      ...(Number.isSafeInteger(pickedAt) && Number(pickedAt) >= 0 ? { pickedAt: Number(pickedAt) } : {}),
+      ...(properties[OFFICE_MENTION_WITHOUT_NOTIFYING] === true ? { withoutNotifying: true as const } : {}),
+    });
   }
   return found;
 }
 
-/** The mentions in a document's body, headers and footers. */
+/** The mentions of one text, at the place given. */
+const mentionsIn = (unit: string, body: IDocumentBody | undefined, place: OfficeMentionPlace, where: Pick<FoundMention, "segment" | "sheetId" | "row" | "column" | "pageId" | "elementId">): FoundMention[] =>
+  fieldsOf(body).map(({ mentionId, ...field }) => ({ ...field, ...where, anchor: { place, unit, mentionId } }));
+
+/**
+ * The mentions in the texts of shapes and tables in a value of the SDK's: a text is the document it is kept as, however
+ * deep the element keeps it. Each is named by the nearest element around it, by the key `named` reads.
+ */
+function shapeMentions(unit: string, value: unknown, where: Pick<FoundMention, "sheetId" | "pageId" | "elementId">, named: (element: Record<string, unknown>) => unknown, depth = 0): FoundMention[] {
+  if (depth > 40 || value === null || typeof value !== "object") return [];
+  if (Array.isArray(value)) return value.flatMap((part) => shapeMentions(unit, part, where, named, depth + 1));
+  const element = value as Record<string, unknown>;
+  if (typeof element.dataStream === "string" && Array.isArray(element.customRanges)) return mentionsIn(unit, element as unknown as IDocumentBody, "shape", where);
+  const name = named(element);
+  const at = typeof name === "string" && name ? { ...where, elementId: name } : where;
+  return Object.values(element).flatMap((part) => shapeMentions(unit, part, at, named, depth + 1));
+}
+
+/** The resources of a snapshot that hold the text of shapes, read; a plugin keeps its resource as a JSON string. */
+const DOC_SHAPES = "DOC_SHAPE_PLUGIN", SHEET_SHAPES = "SHEET_SHAPE_PLUGIN", SLIDE_TABLES = "SLIDE_TABLE_PLUGIN";
+function resourceOf(snapshot: { resources?: { name: string; data?: string }[] } | undefined, name: string): unknown {
+  const data = snapshot?.resources?.find((resource) => resource.name === name)?.data;
+  // Most have no mention, and a large one is then not read at all.
+  if (typeof data !== "string" || !data.includes(OFFICE_MENTION_FIELD)) return undefined;
+  try { return JSON.parse(data); } catch { return undefined; }
+}
+const shapeId = (element: Record<string, unknown>) => element.shapeData ? element.id : undefined;
+
+/** The mentions in a document's body, headers and footers, and in the text of its shapes. */
 export function documentMentions(unit: string, data: IDocumentData | undefined): FoundMention[] {
   if (!data) return [];
   const segments: [string, IDocumentBody | undefined][] = [
@@ -72,29 +121,49 @@ export function documentMentions(unit: string, data: IDocumentData | undefined):
     ...Object.entries(data.headers ?? {}).map(([id, header]) => [id, header?.body] as [string, IDocumentBody | undefined]),
     ...Object.entries(data.footers ?? {}).map(([id, footer]) => [id, footer?.body] as [string, IDocumentBody | undefined]),
   ];
-  return segments.flatMap(([segment, body]) => fieldsOf(body).map(({ person, mentionId, label, pickedIn }) => ({
-    person, label, segment, anchor: { place: "text" as const, unit, mentionId }, ...(pickedIn ? { pickedIn } : {}),
-  })));
+  return [...segments.flatMap(([segment, body]) => mentionsIn(unit, body, "text", { segment })), ...shapeMentions(unit, resourceOf(data, DOC_SHAPES), {}, shapeId)];
 }
 
 /** Whether a cell holds a formula: whatever text it carries is the formula's, never a mention. */
 const formulaCell = (cell: ICellData) => Boolean(cell.f || cell.si);
 
-/** The mentions in the text of a workbook's cells. A cell with a formula has none. */
+/** The mentions in the text of a workbook's cells and shapes. A cell with a formula has none. */
 export function workbookMentions(unit: string, data: IWorkbookData | undefined): FoundMention[] {
   const found: FoundMention[] = [];
   for (const [sheetId, sheet] of Object.entries(data?.sheets ?? {})) {
     for (const [row, cells] of Object.entries((sheet?.cellData ?? {}) as Record<string, Record<string, ICellData | null | undefined>>)) {
       for (const [column, cell] of Object.entries(cells ?? {})) {
         if (!cell?.p?.body || formulaCell(cell)) continue;
-        for (const { person, mentionId, label, pickedIn } of fieldsOf(cell.p.body)) {
-          found.push({ person, label, sheetId, row: Number(row), column: Number(column), anchor: { place: "cell", unit, mentionId }, ...(pickedIn ? { pickedIn } : {}) });
-        }
+        found.push(...mentionsIn(unit, cell.p.body, "cell", { sheetId, row: Number(row), column: Number(column) }));
       }
+    }
+  }
+  for (const [sheetId, shapes] of Object.entries((resourceOf(data, SHEET_SHAPES) ?? {}) as Record<string, unknown>)) {
+    if (data?.sheets?.[sheetId]) found.push(...shapeMentions(unit, shapes, { sheetId }, shapeId));
+  }
+  return found;
+}
+
+/** The mentions in the text of a presentation's slides: its shapes, text boxes, placeholders and tables. */
+export function presentationMentions(unit: string, data: ISlideData | undefined): FoundMention[] {
+  const found: FoundMention[] = [];
+  const tables = (resourceOf(data, SLIDE_TABLES) as { tables?: Record<string, unknown> } | undefined)?.tables ?? {};
+  for (const [pageId, page] of Object.entries(data?.slides ?? {})) {
+    for (const [elementId, element] of Object.entries(page?.elements ?? {})) {
+      found.push(...shapeMentions(unit, element, { pageId, elementId }, () => undefined));
+      // A table's cells are kept apart from its place on the slide, under the table's id.
+      const table = (element as { tableId?: string }).tableId ?? elementId;
+      if (tables[table]) found.push(...shapeMentions(unit, tables[table], { pageId, elementId }, () => undefined));
     }
   }
   return found;
 }
+
+/** The kinds of document whose text is read for mentions. */
+export type MentioningKind = "doc" | "sheet" | "slide";
+/** A document's mentions, of the kind its unit is. */
+export const mentionsOf = (kind: MentioningKind, unit: string, data: unknown): FoundMention[] =>
+  kind === "doc" ? documentMentions(unit, data as IDocumentData) : kind === "sheet" ? workbookMentions(unit, data as IWorkbookData) : presentationMentions(unit, data as ISlideData);
 
 /**
  * One mention once per person and anchor, the unit and the mention's id: a field copied into a second cell, pasted, put
@@ -113,25 +182,62 @@ export function compareMentions(before: readonly FoundMention[], after: readonly
 }
 
 const SHEET_REMOVALS = new Set(["sheet.mutation.set-range-values", "sheet.mutation.remove-rows", "sheet.mutation.remove-col", "sheet.mutation.remove-sheet",
-  "sheet.mutation.move-range"]);
+  "sheet.mutation.move-range", "sheet.mutation.remove-shape", "sheet.mutation.update-shape-data"]);
+const DOC_REMOVALS = new Set(["doc.mutation.remove-shape", "doc.mutation.update-shape-data"]);
+/** A presentation's mutations that touch no text of an element: where it is, what is in view, how the deck looks. */
+const SLIDE_ASIDE = new Set(["slide.mutation.add-slide-page", "slide.mutation.move-slide-page", "slide.mutation.set-active-slide", "slide.mutation.set-slide-element-order",
+  "slide.mutation.set-slide-name", "slide.mutation.set-slide-page-size", "slide.mutation.set-slide-speaker-notes", "slide.mutation.set-slide-theme",
+  "slide.mutation.set-slide-transition", "slide.mutation.update-slide-page-background", "slide.mutation.set-presentation-background-graphics"]);
 
 /**
  * Whether a commit's mutations may have added or taken out a mention, so that its content is worth comparing: a field
- * is written, or something that can remove one is. Typing alone, which only inserts plain text, never does.
+ * is written, or something that can remove one is. Typing alone, which only inserts plain text, never does. A version
+ * restored in the editor is one mutation that names only its revision, and may do either.
  */
-export function mayChangeMentions(kind: "doc" | "sheet", mutations: readonly IMutationInfo[]): boolean {
+export function mayChangeMentions(kind: MentioningKind, mutations: readonly IMutationInfo[]): boolean {
   for (const mutation of mutations) {
+    if (mutation.id === RevertRevisionMutation.id) return true;
     const text = JSON.stringify(mutation.params ?? {});
     if (text.includes(OFFICE_MENTION_FIELD)) return true;
     if (kind === "sheet" && SHEET_REMOVALS.has(mutation.id)) return true;
+    if (kind === "doc" && DOC_REMOVALS.has(mutation.id)) return true;
     // A document's edits: a deletion, or a JSON1 removal or replacement of a part of the document.
     if (kind === "doc" && mutation.id === "doc.mutation.rich-text-editing" && /"t":"d"|"r":/.test(text)) return true;
+    if (kind === "slide" && !SLIDE_ASIDE.has(mutation.id)) {
+      // An element's change names the parts it changes: one that only moves or recolors it names no text.
+      if (mutation.id !== "slide.mutation.set-drawing-apply" || /"(?:shapeText|textData|textConfig|text|body)"|"r":true|"r":\{"element"/.test(text)) return true;
+    }
   }
   return false;
 }
 
-/** Whether a commit's mutations write a mention's field. */
+/** Whether a commit's mutations write a mention's field themselves. */
 export const writesMention = (mutations: readonly IMutationInfo[]) => mutations.some((mutation) => JSON.stringify(mutation.params ?? {}).includes(OFFICE_MENTION_FIELD));
+/** Whether one of them brings an earlier version back, which may put a mention in without writing it. */
+export const bringsVersionBack = (mutations: readonly IMutationInfo[]) => mutations.some((mutation) => mutation.id === RevertRevisionMutation.id);
+
+/** A change of the document's history, as the collaboration database keeps it. */
+export interface PastChange { revision: number; userID: string; createTime?: number; mutations: readonly { data?: string }[] }
+/** How many changes of the history are read at once. */
+const HISTORY_PAGE = 200;
+
+/**
+ * The first change of the document that carries a mention and its person, before the one at `revision`: the mention is then back in its
+ * place, not new. The server asks its own history and not the page, since only the first tells its person. The history
+ * is read from the revision the field says it was picked at, which spares what is older; a field that names one after
+ * its own first change would only have itself told again, as picking the person anew does.
+ */
+export async function firstChangeWith(mention: FoundMention, revision: number, changes: (from: number, to: number) => Promise<readonly PastChange[] | null | undefined>): Promise<PastChange | undefined> {
+  // As a mutation's JSON holds them; a part the SDK keeps as a string inside it has its quotes escaped.
+  const named = [mention.anchor.mentionId, officeMentionInstruction(mention.person)].map((value) => JSON.stringify(value));
+  const carries = (data: string) => named.every((value) => data.includes(value) || data.includes(JSON.stringify(value).slice(1, -1)));
+  for (let from = Math.min(mention.pickedAt ?? 0, revision); from < revision - 1; from += HISTORY_PAGE) {
+    const page = [...await changes(from, Math.min(from + HISTORY_PAGE, revision - 1)) ?? []].sort((left, right) => left.revision - right.revision);
+    const first = page.find((change) => change.revision < revision && change.mutations.some((mutation) => mutation.data && carries(mutation.data)));
+    if (first) return first;
+  }
+  return undefined;
+}
 
 /**
  * Why a change cannot be taken: it puts a field's boundary marks into a cell's formula, where a mention is off. The
@@ -183,7 +289,7 @@ export interface MentionTelling {
  * author: a field written by hand with any member's id names nobody the author could not have picked. Without the
  * capability, the members of the organization; without the directory, nobody.
  */
-async function findable(telling: MentionTelling, author: Omit<ExecutionContext, "scopes">, people: string[]): Promise<Set<string>> {
+export async function findable(telling: Omit<MentionTelling, "events">, author: Omit<ExecutionContext, "scopes">, people: string[]): Promise<Set<string>> {
   if (!people.length) return new Set();
   const registry = telling.capabilities?.();
   if (registry && registry.definitions().some((definition) => definition.id === PEOPLE_GET)) {
@@ -208,38 +314,67 @@ async function findable(telling: MentionTelling, author: Omit<ExecutionContext, 
   return new Set((await telling.memberships.people(author.workspace, people)).map((person) => person.id));
 }
 
+/** The commit whose mentions are published, and the document's history before it. */
+export interface MentionCommit {
+  revision: number;
+  /** When it was committed, in seconds, as the collaboration database keeps it. */
+  createTime?: number;
+  /** Whether the commit itself writes a mention's field, and does not only bring a version back. */
+  writes: boolean;
+  changes(from: number, to: number): Promise<readonly PastChange[] | null | undefined>;
+}
+
 /**
  * Publishes what a committed revision changed in a document's mentions, with the revision as the order of the
  * mention's events (MN1 takes it over the outbox's, so a removal delivered before its mention still wins).
  *
- * - A person is told only of a mention someone newly picked for them in this document, and once. `office.mention.created`
- *   is published for a revision in which the mention appears, picked here (`pickedIn`), and `office.mention.removed`
- *   for one from which it went, each once per revision. A copy or a paste within the document adds no mention, since
- *   it keeps the mention's id; one from another document was picked there. A mention taken out and put back, by a
- *   cut and paste or an Undo and Redo, is held again while it was not told yet, and the notifications module tells
- *   nobody twice under one anchor once it was.
+ * - A person is told only of a mention someone picked for them in this document, and once. `office.mention.created` is
+ *   published for a revision in which the mention appears, picked here (`pickedIn`), and `office.mention.removed` for
+ *   one from which it went, each once per revision. A copy or a paste within the document adds no mention, since it
+ *   keeps the mention's id; one from another document was picked there.
+ * - One taken out and put back, by a cut and paste, an Undo and Redo or an earlier version, is the same mention:
+ *   the document's own history says when it was first written and by whom, and the event carries both
+ *   (`putBackAfter`, `author`). The notifications module then holds it again where the delay would still run, and
+ *   tells nobody of it otherwise.
+ * - A program that writes a mention is an author picking it. `office.mention.create` says where, like the panel; a
+ *   field another program wrote without saying so counts as picked here. From an editor's session such a field is
+ *   what an import, a template or a paste brought, and tells nobody (the owner, 2026-12-11).
+ * - A mention its author made without notifying is published to nobody, put back or not.
  * - Only people the author may find in the directory are named. A removal is published for whoever it names, whoever
  *   removes it. Whether they may read the document is not asked
  *   here: the event reaches every reader of the file and must not tell them who else may read it. MN1 asks when the
  *   delay ends, and someone who cannot read it is not told (the owner, 2026-12-11; decision 0094's amendment).
  */
-export async function publishMentionChanges(telling: MentionTelling, actor: Omit<ExecutionContext, "scopes">, file: string, revision: number,
+export async function publishMentionChanges(telling: MentionTelling, actor: Omit<ExecutionContext, "scopes">, file: string, commit: MentionCommit,
   change: ReturnType<typeof compareMentions>, eventId: (type: string, key: string, revision: number) => string) {
   const { workspace } = actor;
-  // A field that names no document it was picked in was written by a program or an import here: its author picked it
-  // (decision 0094, point 6). One that names another document was copied from there.
-  const told = change.created.filter((mention) => (mention.pickedIn ?? file) === file);
-  // Only who is told depends on the author's view of the directory. A removal reveals nothing the text and the mention's
-  // own event did not, and must not wait on the remover's view: whoever takes a mention out, it tells nobody.
-  const named = await findable(telling, actor, [...new Set(told.map((mention) => mention.person))]);
+  const { revision } = commit;
   const context: ExecutionContext = { ...actor, scopes: [] };
+  // A removal reveals nothing the text and the mention's own event did not, and must not wait on the remover's view of
+  // the directory: whoever takes a mention out, it tells nobody.
   for (const mention of change.removed) {
     const data: MentionRemoved = { mention: mentionRefOf(workspace, file, mention), reason: "removed", order: revision };
     await telling.events.publish(context, officeMentionEvents.removed.type, data, { subject: file, id: eventId(officeMentionEvents.removed.type, mentionKeyOf(mention), revision) });
   }
-  for (const mention of told) {
-    if (!named.has(mention.person)) continue;
-    const data: MentionCreated = { mention: mentionRefOf(workspace, file, mention), author: authorOf(actor.actor), readable: true, order: revision };
+  const told: { mention: FoundMention; author: ExecutionContext["actor"]; putBackAfter?: number }[] = [];
+  for (const mention of change.created) {
+    if (mention.withoutNotifying || (mention.pickedIn === undefined ? actor.channel === "page" : mention.pickedIn !== file)) continue;
+    const first = await firstChangeWith(mention, revision, commit.changes);
+    if (first) {
+      // The database keeps whole seconds.
+      const putBackAfter = Math.max(0, (commit.createTime ?? 0) - (first.createTime ?? 0)) * 1000;
+      told.push({ mention, putBackAfter, author: first.userID === actor.actor.id ? actor.actor : { id: first.userID, name: first.userID, kind: "person" } });
+    } else if (commit.writes) told.push({ mention, author: actor.actor });
+    // Neither in the history nor written now: the content the document began with had it, and a version brought it back.
+  }
+  // Only who is told depends on what the mention's author may find in the directory.
+  const named = new Map<string, Set<string>>();
+  for (const author of new Map(told.map((entry) => [entry.author.id, entry.author])).values()) {
+    named.set(author.id, await findable(telling, { ...actor, actor: author }, [...new Set(told.filter((entry) => entry.author.id === author.id).map((entry) => entry.mention.person))]));
+  }
+  for (const { mention, author, putBackAfter } of told) {
+    if (!named.get(author.id)?.has(mention.person)) continue;
+    const data: MentionCreated = { mention: mentionRefOf(workspace, file, mention), author: authorOf(author), readable: true, order: revision, ...(putBackAfter !== undefined ? { putBackAfter } : {}) };
     await telling.events.publish(context, officeMentionEvents.created.type, data, { subject: file, id: eventId(officeMentionEvents.created.type, mentionKeyOf(mention), revision) });
   }
 }
@@ -284,7 +419,11 @@ export async function listedMentions(names: ReadonlyMap<string, string>, found: 
     return [{
       person: { id: mention.person, name }, anchor: officeMentionAnchor(mention.anchor), place: mention.anchor.place,
       ...(mention.segment !== undefined ? { segment: mention.segment } : {}),
-      ...(mention.sheetId !== undefined ? { sheetId: mention.sheetId, cell: cellAddress(mention.row ?? 0, mention.column ?? 0) } : {}),
+      ...(mention.sheetId !== undefined ? { sheetId: mention.sheetId } : {}),
+      ...(mention.row !== undefined && mention.column !== undefined ? { cell: cellAddress(mention.row, mention.column) } : {}),
+      ...(mention.pageId !== undefined ? { pageId: mention.pageId } : {}),
+      ...(mention.elementId !== undefined ? { elementId: mention.elementId } : {}),
+      ...(mention.withoutNotifying ? { withoutNotifying: true as const } : {}),
     }];
   });
 }

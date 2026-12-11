@@ -1,8 +1,10 @@
 import { ImageSourceType } from "@univerjs/core";
+import type { ExecutionContext } from "@open-workspace/core/context";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { inspectAiProvenance, type AiDisclosurePort } from "@open-workspace/server-core/ai-disclosure";
 import type { EmbeddedImageStore } from "../embedded-files.ts";
 import { allowedImageTypes, decodeImageInput, MAX_IMAGE_ALT, safeImageFilename, sanitizeAlt, type AllowedImageType } from "../generate/illustration.ts";
+import { presentationMentions } from "../mentions.ts";
 import { capability, command, id, kinds, query } from "./define.ts";
 import type { ToolKit } from "./kit.ts";
 import type { UnitKind } from "./session.ts";
@@ -69,7 +71,8 @@ const slide = { type: ["integer", "string"], description: "Use a slide ID from o
 const paragraphs = { type: "array", items: { type: "array", items: { type: "string" } }, description: "The paragraphs and their formatted text spans, in their existing order." };
 const secondVersion = { type: "object", required: ["element", "paragraphs"], properties: { element: { type: "string", description: "The id of the text box added below the original." }, paragraphs } };
 
-export function slideTools(kit: ToolKit, embedded?: EmbeddedImageStore, aiDisclosure?: () => AiDisclosurePort | undefined): Capability[] {
+export function slideTools(kit: ToolKit, embedded?: EmbeddedImageStore, aiDisclosure?: () => AiDisclosurePort | undefined,
+  currentNames?: (context: ExecutionContext, people: string[]) => Promise<ReadonlyMap<string, string>>): Capability[] {
   return [
     capability<{ id: string; slideId?: string; titleRevision?: number; element?: string; expectedRevision?: number }>({
       ...query, id: "office.slide.read",
@@ -87,7 +90,11 @@ export function slideTools(kit: ToolKit, embedded?: EmbeddedImageStore, aiDisclo
         if (!slideId) throw new SlideError("A reviewed title needs the native slide ID.");
         return kit.read(context, file, presentations, (_api, deck) => reviewSlideTitle(deck, slideId), titleRevision);
       }
-      return kit.read(context, file, presentations, (_api, presentation) => readPresentation(presentation, slideId));
+      return kit.read(context, file, presentations, async (_api, presentation) => {
+        // Each mention reads with its person's name now (MN2, PAT-05).
+        const people = currentNames ? presentationMentions(file.id, presentation.save()).map((mention) => mention.person) : [];
+        return readPresentation(presentation, slideId, people.length ? await currentNames!(context, people) : undefined);
+      });
     }),
     capability<{ id: string; slides: NewSlide[]; at?: number }>({
       ...command, id: "office.slide.add", idempotent: false,

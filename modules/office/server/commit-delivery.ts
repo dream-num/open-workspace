@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { IDocumentData, IWorkbookData } from "@univerjs/core";
+import type { IWorkbookData } from "@univerjs/core";
 import { parseProtocolChangeset } from "@univerjs-pro/collaboration";
 import type { ChangesetRecord, CommitChangesetMiddlewareContext, UniverCollabService, UnitLoadDataWithBlocks } from "@univerjs-pro/collaboration-service";
 import type { IWorktreeDatabaseAdapter, UniverCollabWorktreeService } from "@univerjs-pro/collaboration-worktree-service";
@@ -8,8 +8,11 @@ import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/contex
 import type { Events } from "@open-workspace/server-core/events";
 import { RetryLater, type Tasks } from "@open-workspace/server-core/tasks";
 import { commitNotices } from "./commit-events.ts";
-import { compareMentions, documentMentions, mayChangeMentions, officeMentionEvents, publishMentionChanges, workbookMentions, writesMention, type MentionTelling } from "./mentions.ts";
+import { bringsVersionBack, compareMentions, mayChangeMentions, mentionsOf, officeMentionEvents, publishMentionChanges, writesMention, type MentioningKind, type MentionTelling } from "./mentions.ts";
 import { officeEvents } from "./tools/events.ts";
+
+/** The documents whose text is read for mentions. */
+const MENTIONING: Partial<Record<UniverType, MentioningKind>> = { [UniverType.UNIVER_DOC]: "doc", [UniverType.UNIVER_SHEET]: "sheet", [UniverType.UNIVER_SLIDE]: "slide" };
 
 interface Intent {
   file: string; draft?: string; revision: number; submission: string;
@@ -40,7 +43,7 @@ export function registerCommitDelivery(service: UniverCollabService, worktrees: 
         return;
       }
       if (submission(record) !== intent.submission) return;
-      const type = record.type === UniverType.UNIVER_DOC ? UniverType.UNIVER_DOC : UniverType.UNIVER_SHEET;
+      const type = record.type as UniverType;
       const load = (revision: number) => service.getUnitLoadDataWithBlocks({ unitID: file, type, revision },
         { userID: database.userID, customData: { trusted: true } });
       let current: UnitLoadDataWithBlocks | undefined;
@@ -72,16 +75,17 @@ export function registerCommitDelivery(service: UniverCollabService, worktrees: 
       }
       // Mentions in the text (MN2): what the main document's committed content holds now against the revision before.
       // A draft of a worktree tells nobody; its merge is a commit of the main document, compared like any other.
-      const kind = record.type === UniverType.UNIVER_DOC ? "doc" : record.type === UniverType.UNIVER_SHEET ? "sheet" : undefined;
+      const kind = MENTIONING[type];
       if (!draft && mentions && kind && revision > 0 && mayChangeMentions(kind, mutations)
         && events.definitions().some((event) => event.type === officeMentionEvents.created.type)) {
-        const found = (data: unknown) => kind === "doc" ? documentMentions(file, data as IDocumentData) : workbookMentions(file, data as IWorkbookData);
-        const before = found(await unitData(revision - 1));
+        const before = mentionsOf(kind, file, await unitData(revision - 1));
+        const writes = writesMention(mutations);
         // A deletion in a document that held no mention, the commonest case, needs nothing more read.
-        if (before.length || writesMention(mutations)) {
-          const change = compareMentions(before, found(await unitData(revision)));
+        if (before.length || writes || bringsVersionBack(mutations)) {
+          const change = compareMentions(before, mentionsOf(kind, file, await unitData(revision)));
           // Once per revision, however often the delivery is tried.
-          await publishMentionChanges({ ...mentions, events }, actor, file, revision, change,
+          await publishMentionChanges({ ...mentions, events }, actor, file,
+            { revision, createTime: record.createTime, writes, changes: (from, to) => service.dbAdapter.getChangesets(database, file, { from, to }) }, change,
             (type, key, at) => digest([actor.workspace, file, at, type, key]));
         }
       }

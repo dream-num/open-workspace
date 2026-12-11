@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
-import { test, type TestContext } from "node:test";
+import { test } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import { ObjectScope, UnitAction, UnitObject } from "@univerjs/protocol";
 import { routes } from "@open-workspace/core/api";
-import type { FileView } from "@open-workspace/core/files";
-import { startTestPostgres } from "@open-workspace/database/testing/postgres";
-import { accountsServer, type Headers } from "./testing.ts";
+import { world } from "./protected-parts.testing.ts";
+import type { Headers } from "./testing.ts";
 
 /*
  * Protected parts of documents (PP1, decision 0095; the owner's decisions of 2026-12-11), through the page's routes,
@@ -20,42 +19,6 @@ import { accountsServer, type Headers } from "./testing.ts";
  *   the copy's parts are its own.
  * - Explain says why.
  */
-
-type Engine = "sqlite" | "postgres";
-
-async function world(context: TestContext, engine: Engine) {
-  const pg = engine === "postgres" ? await startTestPostgres() : undefined;
-  let server: Awaited<ReturnType<typeof accountsServer>>;
-  try {
-    server = await accountsServer(context, { WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50", ...(pg ? { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database() } : {}) });
-  } finally {
-    // After the server closes: a database stopped under a server's open pool keeps it waiting at close.
-    if (pg) context.after(() => pg.stop());
-  }
-  const { call, capability, person, mcp, app } = server;
-  const ada = await person("ada", "member");
-  const bob = await person("bob", "member");
-  const cleo = await person("cleo", "member");
-  const dan = await person("dan", "member");
-  const made = (await call("POST", routes.files, { kind: "sheet", name: "Budget", parentId: null }, ada)).body as FileView;
-  for (const [who, role] of [["bob", "editor"], ["cleo", "manager"], ["dan", "viewer"]] as const) {
-    const shared = await capability("drive.access.grant", { id: made.id, subject: { kind: "user", id: who }, role }, ada);
-    assert.equal(shared.status, 200, JSON.stringify(shared.body));
-  }
-  assert.equal((await call("POST", routes.fileUnit(made.id), {}, ada)).status, 200);
-  const tool = async (name: string, input: object, who: Headers) => {
-    const result = (await mcp("tools/call", { name: name.replaceAll(".", "_"), arguments: input }, who)).body?.result;
-    return { refused: Boolean(!result || result.isError), text: String(result?.content?.[0]?.text ?? ""), structured: result?.structuredContent };
-  };
-  /** What the editors' permission service is answered for an object of the sheet. */
-  const allowed = async (who: Headers, objectID: string, actions: UnitAction[], objectType = UnitObject.SelectRange) => {
-    const answered = await call("POST", "/universer-api/authz/-/object/-/batch_allowed", { requests: [{ unitID: made.id, objectID, objectType, actions }] }, who);
-    assert.equal(answered.status, 200, JSON.stringify(answered.body));
-    return Object.fromEntries((answered.body.objectActions[0].actions as { action: UnitAction; allowed: boolean }[]).map(({ action, allowed: yes }) => [UnitAction[action], yes]));
-  };
-  const write = (who: Headers, cell = "A1") => capability("office.sheet.write", { id: made.id, cell, rows: [[7]] }, who);
-  return { ...server, call, capability, tool, app, ada, bob, cleo, dan, sheet: made, allowed, write };
-}
 
 for (const engine of ["sqlite", "postgres"] as const) {
   test(`PP1 on ${engine}: the editors' permission routes make, list and answer protected parts from the authorization service`, async (context) => {
@@ -126,15 +89,15 @@ for (const engine of ["sqlite", "postgres"] as const) {
     // A manager of the file is limited until named; the owner is not.
     assert.equal((await write(cleo, "B1")).status, 403);
     assert.equal((await write(ada, "B1")).status, 200);
-    assert.equal((await capability("office.part.grant", { file: sheet.id, part, subject: { kind: "user", id: "cleo" }, role: "editor" }, cleo)).status, 200);
+    assert.equal((await capability("office.part.grant", { file: sheet.id, part, subject: { kind: "user", id: "cleo" } }, cleo)).status, 200);
     assert.equal((await write(cleo, "B1")).status, 200);
     // A viewer named on a part gains nothing.
-    assert.equal((await capability("office.part.grant", { file: sheet.id, part, subject: { kind: "user", id: "dan" }, role: "editor" }, ada)).status, 200);
+    assert.equal((await capability("office.part.grant", { file: sheet.id, part, subject: { kind: "user", id: "dan" } }, ada)).status, 200);
     assert.equal((await write(dan, "A2")).status, 403);
     // An editor may not name themselves; the owner names Bob over MCP, and he writes.
-    assert.equal((await capability("office.part.grant", { file: sheet.id, part, subject: { kind: "user", id: "bob" }, role: "editor" }, bob)).status, 403);
+    assert.equal((await capability("office.part.grant", { file: sheet.id, part, subject: { kind: "user", id: "bob" } }, bob)).status, 403);
     const adas = await app("Ada's assistant", ada, "read write");
-    const granted = await tool("office.part.grant", { file: sheet.id, part, subject: { kind: "user", id: "bob" }, role: "editor" }, adas.headers);
+    const granted = await tool("office.part.grant", { file: sheet.id, part, subject: { kind: "user", id: "bob" } }, adas.headers);
     assert.equal(granted.refused, false, granted.text);
     assert.equal((await write(bob, "A1")).status, 200);
     // The list says who it names and what each caller may do.

@@ -112,6 +112,8 @@ export interface Authorization {
   registerSearchTokens?(type: string, project: SearchTokenResolver): void;
   /** Containers whose membership is decided by their module, including explicitly enrolled service accounts. */
   registerSearchMemberships?(provider: (context: ExecutionContext) => Promise<string[]>): void;
+  /** Advance a derived index's access clock in the transaction that changes a resource grant. */
+  registerSearchInvalidation?(invalidate: (resource: ResourceRef) => Promise<void>): void;
   indexTokensFor?(resource: ResourceRef): Promise<SearchAclProjection>;
   callerTokensFor?(context: ExecutionContext): Promise<CallerSearchTokens>;
   /** The caller supplies the parent grant's organization. Test the item's act, lifetime and current resource placement. */

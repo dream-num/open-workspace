@@ -661,6 +661,7 @@ test("Office requests keep native creation and readback, with a separate path fo
     ["写一份文档", "doc"], ["Make a Word report", "doc"], ["写一份周报，不要直接生成 .docx", "doc"],
     ["做一份 Excel 预算表，不要导出 XLSX", "sheet"], ["Make a PowerPoint", "slide"],
     ["Use input.csv to create a native workbook", "sheet"], ["Create a document from notes.docx", "doc"],
+    ["请根据预算.xlsx创建一份原生工作簿", "sheet"],
   ];
   const copies = ["再导出一份", "Save as DOCX", "请转为 Excel 副本", "Export an XLSX copy, no CSV", "导出 Excel，不要导出 CSV"];
   for (const size of [0, 150]) {
@@ -679,11 +680,16 @@ test("Office requests keep native creation and readback, with a separate path fo
 });
 
 test("a later task query records the completed Office copy, never an unrelated task's file", async () => {
-  const catalog = registry([catalogTool("office.document.export", "office", "command"), catalogTool("workspace.task.get", "workspace")]);
+  const catalog = registry([
+    { ...catalogTool("office.document.export", "office", "command"), acts: [{ act: "export", resource: "drive.file", target: "id" }] },
+    { ...catalogTool("office.tool.result", "office"), acts: [{ act: "read", resource: "workspace.task" }] },
+    catalogTool("workspace.task.get", "workspace"),
+  ]);
   const handle = { id: "job", kind: "workspace.capability.run" };
   let polls = 0;
   catalog.execute = async (capability, input) => {
     if (capability === "office.document.export") return { ...handle, state: "queued" };
+    if (capability === "office.tool.result") return { value: "Ready" };
     const { id } = input as { id: string };
     if (!polls++) return { ...handle, state: "waiting" };
     return { ...handle, id, state: "done", output: { id: id + "-file", kind: "upload", name: "Stock.xlsx", parentId: null } };
@@ -699,6 +705,7 @@ test("a later task query records the completed Office copy, never an unrelated t
           const exportFile = tools.find(t => t.capability === "office.document.export")!;
           const poll = tools.find(t => t.capability === "workspace.task.get")!;
           await exportFile.execute("submit", { id: "source", format: "xlsx" }, signal);
+          await tools.find(t => t.capability === "office.tool.result")!.execute("read", { id: "office-job" }, signal);
           await poll.execute("other", { id: "other" }, signal);
           await poll.execute("finish", { id: "job" }, signal);
           return { answer: JSON.stringify([...task.officeFiles!]), state: "done" };

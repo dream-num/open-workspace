@@ -1,4 +1,7 @@
 export default {
+  "contacts.createMany": "创建多个联系人",
+  "contacts.enterNames": "每行输入一个姓名、邮箱，或姓名 <邮箱>。",
+  "contacts.titleCompany": "职务与公司",
   "contacts.noFrequent": "暂无常用联系人。",
   "contacts.removeFromLabel": "从所选联系人移除此标签",
   "contacts.unavailable": "此操作需要启用相应服务并有可联系的收件人。",

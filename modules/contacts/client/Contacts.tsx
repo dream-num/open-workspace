@@ -9,7 +9,7 @@ import { PeoplePicker, type PickerEntry } from "@open-workspace/client-core/peop
 import { PersonName } from "@open-workspace/client-core/people/PersonCard";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import {
-  Menu, RotateCcw, Star, Building, ChevronLeft, CloudUpload, Contact as ContactIcon, Copy, Download, Merge, Pencil, Plus, Smartphone, Tag, Trash2, UserPlus, Users, X,
+  ChevronDown, Menu, RotateCcw, Star, Building, ChevronLeft, CloudUpload, Contact as ContactIcon, Copy, Download, Merge, Pencil, Plus, Smartphone, Tag, Trash2, UserPlus, Users, X,
 } from "@open-workspace/client-core/ui/icons";
 import type {
   TrashedContact, Contact, ContactBirthday, ContactChanges, ContactExportFormat, ContactLabel, ContactMatch, DuplicatePair, OtherContact, SharedExternalContact,
@@ -22,6 +22,7 @@ import "./contacts.css";
 
 type Section = "contacts" | "other" | "directory" | "external" | "mergeFix" | "trash" | "frequent";
 type ModalKind =
+  | "createMany"
   | "create"
   | "edit"
   | "delete"
@@ -89,9 +90,11 @@ export default function Contacts({ app, route }: AppPageProps) {
 
   const [chosen, setChosen] = useState<Contact[]>([]);
   const [trash, setTrash] = useState<TrashedContact[]>([]);
+  const [undoSave, setUndoSave] = useState<{ saved: Contact; before?: Contact }>();
   const [undo, setUndo] = useState<Contact[]>([]);
   const [drawer, setDrawer] = useState(false);
   const [removeLabel, setRemoveLabel] = useState(false);
+  const [names, setNames] = useState("");
   const [newLabelName, setNewLabelName] = useState("");
   const [assignLabel, setAssignLabel] = useState("");
   const [loading, setLoading] = useState(true);
@@ -102,7 +105,7 @@ export default function Contacts({ app, route }: AppPageProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, writeNotice] = useState("");
-  function setNotice(text: string, recovery: Contact[] = []) { writeNotice(text); setUndo(recovery); }
+  function setNotice(text: string, recovery: Contact[] = []) { writeNotice(text); setUndo(recovery); setUndoSave(undefined); }
 
   const [importMode, setImportMode] = useState<"vcard" | "csv">("vcard");
   const [file, setFile] = useState<File>();
@@ -219,6 +222,7 @@ export default function Contacts({ app, route }: AppPageProps) {
     setDrawer(false);
     if (value === "assign") { setRemoveLabel(false); setNewLabelName(""); setAssignLabel(labels[0]?.id ?? ""); }
     if (value === "export") setExportScope(chosen.length ? "selected" : section === "external" ? "external" : activeLabelId ? "label" : "all");
+    if (value === "createMany") setNames("");
     if (value === "createLabel") setLabelName("");
     if (typeof value === "object" && "kind" in value && value.kind === "renameLabel") setLabelName(value.label.name);
     if (value === "carddav") setCopiedUrl(false);
@@ -239,7 +243,7 @@ export default function Contacts({ app, route }: AppPageProps) {
       const record = modal === "edit" && selected
         ? await callCapability<Contact>("contacts.contact.update", { id: selected.id, expectedVersion: selected.version, contact })
         : await callCapability<Contact>("contacts.contact.create", { contact });
-      setUndo([]); setSelected(record); setNotice(t("contacts.saved"));
+      setSelected(record); setNotice(t("contacts.saved")); setUndoSave({ saved: record, before: modal === "edit" ? selected : undefined });
     });
   }
 
@@ -296,6 +300,15 @@ export default function Contacts({ app, route }: AppPageProps) {
   }
 
   async function confirm() {
+    if (modal === "createMany") {
+      const contacts = names.split(/\r?\n/).map(line => line.trim()).filter(Boolean).map(line => {
+        const match = /^(.*?)\s*<([^<>]+)>$/.exec(line);
+        if (match) return { name: { full: match[1].trim() || match[2] }, emails: [match[2]] };
+        return { name: { full: line }, ...(line.includes("@") && { emails: [line] }) };
+      });
+      await callCapability("contacts.contact.createMany", { contacts });
+      setNotice(t("contacts.saved")); return;
+    }
     if (modal === "import" && file) {
       if (importMode === "vcard") {
         if (file.size > 262144) throw new Error(t("contacts.fileSize"));
@@ -367,6 +380,20 @@ export default function Contacts({ app, route }: AppPageProps) {
     }
   }
 
+  async function undoSavedContact() {
+    if (!undoSave) return;
+    const { before, saved } = undoSave;
+    if (before) {
+      const { id, version: _version, sources: _sources, ...details } = before;
+      const row = await callCapability<Contact>("contacts.contact.update", {
+        id, expectedVersion: saved.version, contact: { ...details, labelIds: before.labelIds ?? [], photo: before.photo ?? "", starred: !!before.starred, extraFields: before.extraFields ?? [] },
+      });
+      setSelected(row); setNotice(t("contacts.recovered"));
+    } else {
+      await callCapability("contacts.contact.trash", { contacts: refs([saved]) });
+      leaveDetail(); setNotice(t("contacts.deleted"), [saved]);
+    }
+  }
   async function changeTrash(rows: Contact[], action: "recover" | "undo" | "purge") {
     await callCapability("contacts.trash.change", { contacts: refs(rows), action });
     leaveDetail(); setChosen([]); setUndo([]); setNotice(t(action === "purge" ? "contacts.purged" : "contacts.recovered"));
@@ -401,7 +428,8 @@ export default function Contacts({ app, route }: AppPageProps) {
     : t("contacts.mergeFix.title");
 
   const navigation = <nav className="ct-nav" aria-label={t("contacts.title")}>
-        <button className="ct-create" onClick={() => open("create")}><Plus size={24}/>{t("contacts.create")}</button>
+        <div className="ct-create-group"><button className="ct-create" onClick={() => open("create")}><Plus size={24}/>{t("contacts.create")}</button>
+          <button className="ct-create-more" aria-label={t("contacts.createMany")} title={t("contacts.createMany")} onClick={() => open("createMany")}><ChevronDown size={18}/></button></div>
         <button className={section === "contacts" && !activeLabelId ? "ct-home" : ""} onClick={() => { switchSection("contacts"); setQuery(""); }}>
           <ContactIcon size={20} filled={section === "contacts" && !activeLabelId}/>{t("contacts.title")}
         </button>
@@ -450,6 +478,7 @@ export default function Contacts({ app, route }: AppPageProps) {
       <section className="ct-panel">
         {!modal && error && <p role="alert">{error}</p>}
         {notice && <div role="status" className="ct-notice">{notice}
+          {undoSave && <button disabled={busy} onClick={() => void change(undoSavedContact)}>{t("contacts.undo")}</button>}
           {undo.length > 0 && <button disabled={busy} onClick={() => void change(() => changeTrash(undo, "undo"))}>{t("contacts.undo")}</button>}
           <button aria-label={t("contacts.done")} onClick={() => { setNotice(""); setUndo([]); }}><X size={16}/></button></div>}
 
@@ -644,6 +673,12 @@ export default function Contacts({ app, route }: AppPageProps) {
 
     {(modal === "create" || modal === "edit") && <ContactEditor contact={modal === "edit" ? selected : undefined} labels={labels} busy={busy} error={error} onClose={close} onSave={save}/>}
 
+    {modal === "createMany" && <Modal className="ct-modal" labelledBy="ct-create-many" onClose={close}>
+      <h2 id="ct-create-many">{t("contacts.createMany")}</h2>
+      <label>{t("contacts.enterNames")}<textarea rows={6} value={names} onChange={e => setNames(e.target.value)}/></label>
+      {error && <p role="alert">{error}</p>}
+      <footer><button disabled={busy} onClick={close}>{t("contacts.cancel")}</button><button className="ct-primary" disabled={busy || !names.trim()} onClick={() => void change(confirm)}>{t("contacts.save")}</button></footer>
+    </Modal>}
     {modal === "import" && <Modal className="ct-modal" labelledBy="ct-import-title" onClose={close}>
       <h2 id="ct-import-title">{t("contacts.import")}</h2>
       <div className="ct-format-tabs" role="tablist">

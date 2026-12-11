@@ -757,6 +757,22 @@ function contactCapabilities(options: {
     })),
 
     operation({
+      ...write, id: "contacts.contact.createMany", idempotent: false, acts: acts("create"),
+      description: "Create personal contacts from a reviewed list of names and optional details, validating all rows before completing the batch.",
+      input: object({ contacts: { type: "array", minItems: 1, maxItems: 500, items: detailsSchema } }),
+      output: listOf(contactSchema),
+    }, (input, ctx) => repository.atomically(async store => {
+      const rows: Contact[] = [];
+      for (const changes of input.contacts as ContactChanges[]) {
+        const details = checkedDetails(changes);
+        if (details.labelIds?.length) await ensureLabelsExist(store, ctx.workspace, ctx.actor.id, details.labelIds);
+        const id = randomUUID();
+        rows.push(await save(store, ctx, { ...details, id, version: 1, sources: [{ provider: "personal", id }] }, "created", !!details.labelIds?.length));
+      }
+      return rows;
+    })),
+
+    operation({
       ...write, id: "contacts.contact.update", acts: acts("edit"),
       description: "Replace the editable details of your contact at the version you reviewed. Preserve every source reference.",
       input: object({ id: identifier, expectedVersion: version, contact: detailsSchema }), output: contactSchema,

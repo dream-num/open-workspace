@@ -55,7 +55,7 @@ export function ContactList({ rows, chosen, labels, onSelect, onAll, onOpen, onE
       <button aria-label={t("contacts.exportDownload")} title={t("contacts.exportDownload")} onClick={() => onAction("export")}><Download/></button>
       <button aria-label={t("contacts.listSettings")} title={t("contacts.listSettings")} onClick={() => setSettings(true)}><SlidersHorizontal/></button>
     </div>
-    <div className="ct-book-head"><span>{t("contacts.name")}</span>{columns.map(key => <span key={key}>{t("contacts." + key)}</span>)}</div>
+    <div className="ct-book-head"><span>{t("contacts.name")}</span>{columns.map(key => <span key={key}>{t(key === "jobTitle" ? "contacts.titleCompany" : "contacts." + key)}</span>)}</div>
     {rows.map((row, index) => {
       const group = Array.from(row.name.full)[0]?.toLocaleUpperCase();
       const start = index === 0 || group !== Array.from(rows[index - 1].name.full)[0]?.toLocaleUpperCase();
@@ -86,7 +86,7 @@ export function ContactList({ rows, chosen, labels, onSelect, onAll, onOpen, onE
       <label><span><input type="checkbox" checked={dense} onChange={e => writePreference(key + "-density", e.target.checked ? "compact" : null)}/> {t("contacts.compact")}</span></label>
       {columns.map((column, index) => <label key={index}>{t("contacts.column", { count: index + 1 })}
         <select value={column} onChange={e => { const next = [...columns]; const other = columns.indexOf(e.target.value as Column); [next[index], next[other]] = [next[other], next[index]]; setColumns(next); }}>
-          {defaults.map(key => <option key={key} value={key}>{t("contacts." + key)}</option>)}</select></label>)}
+          {defaults.map(key => <option key={key} value={key}>{t(key === "jobTitle" ? "contacts.titleCompany" : "contacts." + key)}</option>)}</select></label>)}
       <footer><button onClick={() => setSettings(false)}>{t("contacts.done")}</button></footer></Modal>}
   </div>;
 }

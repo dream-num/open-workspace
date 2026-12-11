@@ -202,3 +202,6 @@
   .ct-page .ph-search:focus-within { position: absolute; inset-inline: 8px; top: 8px; width: auto; z-index: 5; }
   .ct-book-head { display: none; }
 }
+.ct-create-group { display: flex; align-self: flex-start; margin: 8px 0 18px; border-radius: 16px; background: var(--ow-color-secondary-container); }
+.ct-create-group .ct-create { margin: 0; padding-inline-end: 4px; }
+.ct-nav .ct-create-more { height: 56px; padding: 0 10px; color: var(--ow-color-on-secondary-container); }

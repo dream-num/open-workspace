@@ -16,6 +16,10 @@ export function postgresCalendar(database: PostgresDatabase): CalendarRepository
 
 function calendar(database: PostgresDatabase, reads: string[]) {
   return repositoryOf<Omit<CalendarRepository, "deliverAtomically">>(database, {
+    async listForIndex(on, workspace, after, limit) {
+      const { rows } = await on.query<{ id: string }>("SELECT id FROM calendar_events WHERE workspace_id=$1 AND id>$2 ORDER BY id LIMIT $3", [workspace, after, limit]);
+      return rows.map(row => row.id);
+    },
     reminder: async (on, workspace, event, person) => (await on.query<EventReminder>("SELECT person_id AS person, minutes, selection FROM calendar_event_reminders WHERE workspace_id=$1 AND event_id=$2 AND person_id=$3", [workspace, event, person])).rows[0],
     reminders: async (on, workspace, event) => (await on.query<EventReminder>("SELECT person_id AS person, minutes, selection FROM calendar_event_reminders WHERE workspace_id=$1 AND event_id=$2", [workspace, event])).rows,
     async reminderEvents(on, workspace, person) {

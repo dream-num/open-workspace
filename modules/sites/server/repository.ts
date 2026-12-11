@@ -107,6 +107,7 @@ export interface StoredHome {
 }
 
 export interface SitesRepository {
+  listForIndex(workspace: string, after: string, limit: number): Promise<string[]>;
   /** Retains a Drive revision while its source descriptor still matches the active Drive content. */
   retainFile(workspace: string, holder: string, pin: RetainedFile): Promise<boolean>;
   retainedFile(workspace: string, holder: string, source: string, hash: string): Promise<string | undefined>;

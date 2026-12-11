@@ -231,6 +231,7 @@ export interface GuestAppointmentRecord {
 export interface EventReminder { person: string; minutes: number; selection: string }
 
 export interface CalendarRepository {
+  listForIndex(workspace: string, after: string, limit: number): Promise<string[]>;
   reminder(workspace: string, event: string, person: string): Promise<EventReminder | undefined>;
   reminders(workspace: string, event: string): Promise<EventReminder[]>;
   /** Events with a saved reminder, optionally for just one person changing their time zone. */

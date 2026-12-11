@@ -7,6 +7,9 @@ export function memoryTodos(): TodoRepository {
   const key = (workspace: string, id: string) => `${workspace}\n${id}`;
   const all = (workspace: string) => [...state.todos.values()].filter((todo) => todo.workspace === workspace);
   const store: TodoRepository = {
+    async listForIndex(workspace, after, limit) {
+      return [...state.todos.values()].filter(row => row.workspace === workspace && row.id > after).map(row => row.id).sort().slice(0, limit);
+    },
     proposeAtomically: change => store.atomically(change),
     async lists(workspace, owner) {
       return [...state.lists.values()].filter((list) => list.workspace === workspace && list.owner === owner)

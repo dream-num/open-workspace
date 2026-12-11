@@ -25,6 +25,10 @@ function attachLabels(contact: Contact, labelIds: string[]): Contact {
 
 export function postgresContacts(database: PostgresDatabase): ContactsRepository {
   return repositoryOf<ContactsRepository>(database, {
+    async listForIndex(on, workspace, owner, after, limit) {
+      return (await on.query<{ owner: string; id: string }>("SELECT owner_id AS owner, id FROM personal_contacts WHERE workspace_id=$1 AND (owner_id,id)>($2,$3) ORDER BY owner_id,id LIMIT $4",
+        [workspace, owner, after, limit])).rows;
+    },
     async list(on, workspace, owner) {
       const rows = (await on.query<{ id: string; contact: string }>(
         "SELECT id, contact FROM personal_contacts WHERE workspace_id=$1 AND owner_id=$2 ORDER BY id",

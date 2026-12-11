@@ -42,6 +42,10 @@ export function sqliteSites(database: SqliteDatabase): SitesRepository {
   const putHome = sql(`UPDATE site_home SET site_id = ?, drive_id = ?, name = ?, logo = ?, theme = ?, navigation = ?, version = ?,
     designated_at = ?, designated_by = ?, updated_at = ?, updated_by = ? WHERE workspace_id = ? AND version = ?`);
   return repositoryOf<SitesRepository>(database, {
+    listForIndex(workspace, after, limit) {
+      const rows = database.prepare("SELECT id FROM site_projects WHERE workspace_id=? AND id>? AND release_id IS NOT NULL ORDER BY id LIMIT ?").all(workspace, after, limit) as { id: string }[];
+      return rows.map(row => row.id);
+    },
     retainFile(workspace, holder, pin) {
       const matching = sql("SELECT 1 FROM file_contents WHERE workspace_id = ? AND file_id = ? AND kind = 'bytes' AND COALESCE(blob_key, file_id) = ?").get(workspace, pin.source, pin.key);
       if (!matching) return false;

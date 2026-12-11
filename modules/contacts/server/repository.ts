@@ -11,6 +11,7 @@ export interface StoredOtherContact extends OtherContact {
 
 /** Every operation is scoped by workspace (and owner for personal records), including opaque id lookups. */
 export interface ContactsRepository {
+  listForIndex(workspace: string, owner: string, after: string, limit: number): Promise<{ owner: string; id: string }[]>;
   atomically<T>(work: (store: ContactsRepository) => Promise<T>): Promise<T>;
   list(workspace: string, owner: string): Promise<Contact[]>;
   get(workspace: string, owner: string, id: string): Promise<Contact | undefined>;

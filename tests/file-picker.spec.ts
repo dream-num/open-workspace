@@ -74,6 +74,8 @@ test("OD3-AT-01 to OD3-AT-06: Chat chooses from each tab and uploads with the sh
   await expect(picker.getByRole("list", { name: "Uploads" })).toContainText("Uploaded");
   await expect(picker.getByText("5 selected")).toBeVisible();
   await test.info().attach("od3-picker", { body: await picker.screenshot(), contentType: "image/png" });
+  // The action reads on its color, whatever the app around the dialog says of its own buttons.
+  await expect(picker.getByRole("button", { name: "Insert" })).toHaveCSS("color", "rgb(255, 255, 255)");
   await picker.getByRole("button", { name: "Insert" }).click();
   await expect(picker).toHaveCount(0);
   const files = await (await ada.request.get(api("files"))).json() as Entry[];
@@ -101,10 +103,10 @@ test("OD3-AT-01 to OD3-AT-06: Chat chooses from each tab and uploads with the sh
   const brieflyShared = await call<{ role: string | null }>(grace, "drive.access.explain", { id: brief });
   expect(brieflyShared.role).toBe("commenter");
 
-  // Where each file was sent is recorded on it, for whoever may read it (OD3-AT-06).
+  // Where each file was sent is recorded on it once the message has gone (OD3-AT-06), for Ada and for Grace, who is in the space.
   for (const id of [brief, inFolder, theirs, inDrive, uploaded.id]) {
-    const sent = await call<Sent[]>(ada, "drive.file.sent.list", { id });
-    expect(sent.map((entry) => [entry.app, entry.place, entry.name, entry.by.id])).toEqual([["chat", room.id, `Picker ${stamp}`, adaId]]);
+    await expect.poll(async () => (await call<Sent[]>(ada, "drive.file.sent.list", { id })).map((entry) => [entry.app, entry.place, entry.name, entry.by.id]))
+      .toEqual([["chat", room.id, `Picker ${stamp}`, adaId]]);
   }
   expect((await call<Sent[]>(grace, "drive.file.sent.list", { id: brief })).length).toBe(1);
 });
@@ -203,7 +205,7 @@ test("OD3-AT-01, OD3-AT-05: by the keyboard alone, a file in a folder is found, 
   await expect(timeline(ada)).toContainText(`Draft for you ${stamp}`);
   expect((await grace.request.get(api(`files/${draft}`))).status()).toBe(404);
   // Hedy, who owns the draft and is in the space, reads where it was sent.
-  expect((await call<Sent[]>(hedy, "drive.file.sent.list", { id: draft })).map((entry) => [entry.place, entry.by.id])).toEqual([[room.id, adaId]]);
+  await expect.poll(async () => (await call<Sent[]>(hedy, "drive.file.sent.list", { id: draft })).map((entry) => [entry.place, entry.by.id])).toEqual([[room.id, adaId]]);
 });
 
 test("OD3-AT-02: the limit holds, for uploads too, and the picker says what stayed out", async () => {

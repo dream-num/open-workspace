@@ -239,7 +239,7 @@ export function FilePicker(props: FilePickerProps) {
         </>}
     </div>
     <footer className="fp-foot">
-      <span className="fp-count" role="status">{chosen.length ? t("workspace.picker.chosen", { count: chosen.length }) : ""}{left !== undefined ? ` ${t("workspace.picker.left", { count: left })}` : ""}</span>
+      <span className="fp-count" role="status">{[chosen.length ? t("workspace.picker.chosen", { count: chosen.length }) : "", left !== undefined ? t("workspace.picker.left", { count: left }) : ""].filter(Boolean).join(" · ")}</span>
       <button type="button" className="fp-text" onClick={onClose}>{t("workspace.cancel")}</button>
       <button type="button" className="fp-primary" disabled={!chosen.length || sent.some((entry) => entry.state === "uploading")} onClick={() => finish()}>{action ?? t("workspace.picker.select")}</button>
     </footer>

@@ -181,6 +181,21 @@ While a person in a call opens a Doc or another app in the same tab, the call go
 
 Not compared yet: the dock beside Google Chat's and Google Meet's small call surfaces. That needs a Google Meet call joined in the test workspace, which asks for the camera and the microphone, which only the owner may allow.
 
+## Picture-in-picture (MC2)
+
+Google Meet's picture-in-picture, in Chrome on a computer ([Google Meet Help](https://support.google.com/meet/answer/13665919), [decision 0098](../decisions/0098-picture-in-picture-in-the-browser.md)): More options in the call's bar, a 48px round button like the bar's others before Leave, opens a menu with **Open picture-in-picture** and, under the heading **Automatic picture-in-picture**, the four choices Google Meet's settings offer: Never, Only for switching tabs, Only for sharing a window or screen, Always (checked until the person chooses). The values below were read in Chrome on 2026-12-11 ([`meet-floating.spec.ts`](../../tests/meet-floating.spec.ts) attaches the window's picture).
+
+| Part | As built |
+| --- | --- |
+| The window | Asked of the browser at 360 × 480, the size of a portrait phone call; the person may move and resize it. Dark like the call: `#131314` |
+| Top | 48px: the meeting's name in 14px/20px medium, and Back to tab as a text button, 32px high, `#a8c7fa`, at the end, as Google Meet puts it top right |
+| Tiles | A column, 8px apart and from the sides, each `#3c4043` with 8px corners and the person's name at the bottom start in 12px white; a camera fills the tile, a shared screen is fitted on black and named "<name> is presenting"; without a camera, a 48px initial. The one speaking has a 3px `#a8c7fa` ring. Four at most, what is presented first |
+| Caption | While captions are on, the latest one under the tiles: the speaker in bold and the text, white on `rgba(32, 33, 36, .9)`, 8px corners |
+| Controls | The docked call's controls (MC1) in a 64px row, centred: microphone, camera, hand and captions as 40px round buttons on `#333537` (`#ea4335` when a device is off, `#a8c7fa` when the hand or captions are on), and Leave, 56 × 40 on `#db372d` |
+| When it cannot open | Where the browser has no floating window the item is disabled with "Picture-in-picture is available in Chrome on a computer."; when the browser refused to open it by itself after sharing, the call says "Picture-in-picture didn't open by itself. Open it from More options." for 8 seconds |
+
+Not compared yet: the window beside Google Meet's. That needs a Google Meet call joined in the test workspace, which asks for the camera and the microphone, which only the owner may allow; the automatic opening on a tab switch also needs a real Chrome with the site's permission.
+
 ## Not measured
 
 A call with several cameras on, screen sharing by someone else, a breakout room that is open, live streaming, the notes and recording as they arrive in Drive, and a narrow window.

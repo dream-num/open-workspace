@@ -152,6 +152,12 @@ export function attentionKindName(t: (id: string) => string, id: string, descrip
   return label === key ? description || id : label;
 }
 
+/** Private agent messages use the general notice delivery policy, including on older servers. */
+export function attentionSource(t: (id: string) => string, item: AttentionItemView) {
+  if (item.personalAgent && item.kind === "notifications.notice") return t("workspace.attention.privateAgent");
+  return attentionKindName(t, item.kind, t("workspace.attention.notification"));
+}
+
 /** These exact defaults are also present in older stored notifications. Preserve custom labels and summaries. */
 const attentionDefaults: Record<string, string> = {
   "Action: drive.file.update": "updateFile",

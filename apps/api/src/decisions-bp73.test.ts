@@ -954,7 +954,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const dashboardDecisions = [];
     for (const question of ["Review support staffing?", "Renew the supplier contract?"]) {
       dashboardDecisions.push(await okHttp<DecisionRecord>("decisions.decision.create", {
-        question, projectId: dashboardProject, deciderIds: [adaId],
+        question, projectId: dashboardProject,
       }, ada));
     }
     await okHttp("decisions.decision.create", { question: "Private staffing review?", projectId: dashboardProject }, dave);

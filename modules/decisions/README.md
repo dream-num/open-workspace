@@ -52,4 +52,6 @@ Set a step's state here when it is merged (`planned`, `in progress`, `done`), an
 
 From a decision detail page, the secretary can read the open decision and, when the policies suite is enabled, the policy versions pinned to it. The page passes references. Each read runs with the caller's current access.
 
+The waiting queue follows the same decision rights as final sign-off. A matching rule assigns the deciders. Otherwise the decision's named deciders apply, or its owner when none are named. Opening a decision from a project queue keeps the return path to that queue.
+
 Open Decisions to see the decisions visible to you, those awaiting your decision, those being carried out and those already decided. The last count includes execution, completion and review. Choose a project to scope the counts and follow a count into the matching queue. The project table shows projects with at least one visible decision, ordered by decisions waiting for you. Decisions without a project still count in the overall view. The list capability accepts `overviewOnly` for the same counts and a returned `nextCursor` for additional records.

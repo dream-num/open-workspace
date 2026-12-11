@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
+import { DECISION_RIGHTS_REPOSITORY, type DecisionRightsRepository } from "@open-workspace/authorization-server/decision-rights-repository";
 import type { Session } from "@open-workspace/core/api";
 import { DEPARTMENT_ADMIN_ROLE_ID } from "@open-workspace/core/admin-roles";
 import { toolName, type CatalogEntry } from "@open-workspace/core/capability";
@@ -22,6 +23,7 @@ import {
 } from "@open-workspace/server-core/decisions";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { EVENTS } from "@open-workspace/server-core/events";
+import { MEMBERSHIPS, type Memberships } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { installed } from "./modules.ts";
 import { accountsServer, type Headers } from "./testing.ts";
@@ -91,6 +93,8 @@ async function setupServer(context: TestContext, engine: "sqlite" | "postgres") 
   if (pg) context.after(() => pg.stop());
 
   let rightsPort: DecisionRightsPort | undefined;
+  let memberships: Memberships | undefined;
+  let rightsRepository: DecisionRightsRepository | undefined;
   const capturedEvents: EventEnvelope[] = [];
   const probe: ServerModule = {
     manifest: {
@@ -101,17 +105,21 @@ async function setupServer(context: TestContext, engine: "sqlite" | "postgres") 
       requires: [],
       optional: [
         { ...DECISION_RIGHTS_PORT, lookup: "on-use" },
+        { ...MEMBERSHIPS, lookup: "on-use" },
+        DECISION_RIGHTS_REPOSITORY,
         EVENTS,
       ],
       provides: [],
     },
     start(_host, services) {
+      rightsRepository = services.find(DECISION_RIGHTS_REPOSITORY);
       const bus = services.find(EVENTS);
       bus?.listen((ev) => {
         capturedEvents.push(ev);
       });
       queueMicrotask(() => {
         rightsPort = services.find(DECISION_RIGHTS_PORT);
+        memberships = services.find(MEMBERSHIPS);
       });
       return {};
     },
@@ -165,6 +173,11 @@ async function setupServer(context: TestContext, engine: "sqlite" | "postgres") 
 
   return {
     ...harness,
+    getListingServices: () => {
+      assert.ok(memberships?.memberProfiles);
+      assert.ok(rightsRepository);
+      return { memberships: memberships as Required<Pick<Memberships, "memberProfiles">>, rightsRepository };
+    },
     getRightsPort: () => {
       assert.ok(rightsPort, "DECISION_RIGHTS_PORT must be provided by modules/authorization");
       return rightsPort;
@@ -186,6 +199,69 @@ async function setupServer(context: TestContext, engine: "sqlite" | "postgres") 
 }
 
 for (const engine of ["sqlite", "postgres"] as const) {
+  test(`BP74 (${engine}): the waiting queue follows sign-off rights and reuses directory reads`, async (context) => {
+    const { person, call, callHttp, callMcp, okHttp, getRightsPort, getListingServices, database } = await setupServer(context, engine);
+    const ada = await person("ada", "owner", "default");
+    await database.accounts.addAdministrator("ada@example.com", Date.now());
+    await database.accounts.claimAdministrator("ada@example.com", "ada");
+    const bob = await person("bob", "member", "default");
+    const idOf = async (headers: Headers) => ((await call("GET", "/workspace-api/session", undefined, headers)).body as Session).principal!.user.id;
+    const adaId = await idOf(ada);
+    const bobId = await idOf(bob);
+    await okHttp("admin.featureSuites.set", { suiteId: "decisions.governance", enabled: true }, ada);
+    const rights = getRightsPort();
+    const portfolio = { decisionTypeId: "portfolio-routing" };
+    const adaContext = {
+      workspace: "default", actor: { kind: "person" as const, id: adaId, name: "Ada" },
+      role: "owner" as const, channel: "http" as const, requestId: "portfolio", scopes: ["read" as const],
+    };
+    assert.ok(rights.forListing);
+    const { memberships, rightsRepository } = getListingServices();
+    const listRules = context.mock.method(rightsRepository, "listRules");
+    const profiles = context.mock.method(memberships, "memberProfiles");
+    const beforeRule = rights.forListing(adaContext);
+    for (const amount of [10, 20, 30]) {
+      assert.deepEqual((await beforeRule({ ...portfolio, amount })).matchedRuleIds, []);
+    }
+    assert.equal(listRules.mock.callCount(), 1);
+    assert.equal(profiles.mock.callCount(), 0);
+    await okHttp(AUTHORIZATION_DECISION_RIGHTS_CAPABILITIES.upsert, {
+      ...portfolio, condition: { minAmount: 15 }, deciders: [{ kind: "user", id: bobId }],
+    }, ada);
+    listRules.mock.resetCalls();
+    profiles.mock.resetCalls();
+    const afterRule = rights.forListing(adaContext);
+    const noMatch = await afterRule({ ...portfolio, amount: 10 });
+    assert.deepEqual(noMatch.matchedRuleIds, []);
+    for (const amount of [20, 30]) {
+      assert.deepEqual((await afterRule({ ...portfolio, amount })).deciders.map(person => person.userId), [bobId]);
+    }
+    assert.equal(listRules.mock.callCount(), 1);
+    assert.equal(profiles.mock.callCount(), 1);
+    listRules.mock.restore();
+    profiles.mock.restore();
+
+    const projectId = "portfolio-signoff";
+    const routed = await okHttp<DecisionRecord>(DECISION_CAPABILITIES.decisionCreate, {
+      question: "Approve the portfolio change?", projectId, typeId: portfolio.decisionTypeId,
+      fields: { amount: 30 }, deciderIds: [adaId], options: [{ title: "Approve" }],
+    }, ada);
+    type Overview = { projects: { total: number; waiting: number }[] };
+    const ownerView = await okHttp<Overview>(DECISION_CAPABILITIES.decisionList, { projectId, overviewOnly: true }, ada);
+    assert.equal(ownerView.projects[0].total, 1);
+    assert.equal(ownerView.projects[0].waiting, 0);
+    const routedView = await callMcp(toolName(DECISION_CAPABILITIES.decisionList), { projectId, overviewOnly: true }, bob);
+    assert.equal(routedView.isError, false, routedView.text);
+    assert.equal((routedView.body as Overview).projects[0].waiting, 1);
+    const queue = await okHttp<{ decisions: DecisionRecord[] }>(DECISION_CAPABILITIES.decisionList, { projectId, role: "decider" }, bob);
+    assert.deepEqual(queue.decisions.map(row => row.id), [routed.id]);
+    const signoff = { decisionId: routed.id, optionId: routed.options[0].id, optionVersion: 1, rationale: "Funding confirmed" };
+    assert.equal((await callHttp(DECISION_CAPABILITIES.decide, signoff, ada)).status, 403);
+    await okHttp(DECISION_CAPABILITIES.decide, signoff, bob);
+    const signed = await okHttp<Overview>(DECISION_CAPABILITIES.decisionList, { projectId, overviewOnly: true }, bob);
+    assert.equal(signed.projects[0].waiting, 0);
+  });
+
   test(`BP74 (${engine}): DEC-BP-AT-04 & DEC-BP-AT-07a — unified decision rights, OOO routing, CSV round-trip, delegated agent decisions & atomic daily cap over HTTP + MCP`, async (context) => {
     const {
       call,

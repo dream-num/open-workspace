@@ -481,7 +481,10 @@ export const files: ServerModule = {
     services.provide(DOCUMENTS, docsPort);
     // Which parts a file's content uses now, as the module that owns the content reads it (OD2): asked when a person
     // frees a file's space, since Drive never reads content.
-    services.provide(PARTS_IN_USE, partsInUseReaders(async (workspace, id) => (await repository.catalog(workspace, [id])).find((entry) => entry.id === id)?.kind));
+    services.provide(PARTS_IN_USE, partsInUseReaders(
+      async (workspace, id) => (await repository.catalog(workspace, [id])).find((entry) => entry.id === id)?.kind,
+      (workspace, id) => repository.fileDrafts(workspace, id),
+    ));
     const labelsPort = fileLabelsPort({ repository, access, announce, assertUnlocked: approvals.assertUnlocked });
     services.provide(FILE_LABELS, labelsPort);
     services.find(CAPABILITIES)?.registerFileLabels(labelsPort);

@@ -507,6 +507,12 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
       await pause();
       return drafts.delete(draftKey(workspace, fileId, owner));
     },
+    async fileDrafts(workspace, fileId) {
+      await pause();
+      return [...drafts.values()].filter((draft) => draft.workspace === workspace && draft.fileId === fileId)
+        .sort((a, b) => a.keptAt - b.keptAt || (a.owner < b.owner ? -1 : 1))
+        .map(({ workspace: _workspace, ...draft }) => structuredClone(draft));
+    },
     async draftKept(workspace, fileId) {
       await pause();
       return [...drafts.values()].some((draft) => draft.workspace === workspace && draft.fileId === fileId);

@@ -348,12 +348,21 @@ test("OD2: which parts a file's content uses is asked of the reader of its kind,
   const { base } = await setup();
   await base.put("default", "ada", entry("sheet", { kind: "sheet" }));
   const { partsInUseReaders } = await import("./parts.ts");
-  const readers = partsInUseReaders(async (workspace, id) => (await base.catalog(workspace, [id])).find((file) => file.id === id)?.kind);
+  const kept: { owner: string; body: string }[] = [];
+  const readers = partsInUseReaders(async (workspace, id) => (await base.catalog(workspace, [id])).find((file) => file.id === id)?.kind, async () => kept, () => 1000);
   const asked: string[] = [];
   readers.register(["doc", "smartdoc"], async (workspace, id) => { asked.push(`${workspace}/${id}`); return { names: ["a"], revision: 3, drafts: ["w"] }; });
   assert.throws(() => readers.register(["smartdoc", "slide"], async () => undefined), /smartdoc/);
-  assert.deepEqual(await readers.inUse("default", "doc"), { names: ["a"], revision: 3, drafts: ["w"] });
+  assert.deepEqual(await readers.inUse("default", "doc"), { names: ["a"], revision: 3, drafts: ["w"], keptDrafts: [], readAt: 1000 });
   assert.equal(await readers.inUse("default", "sheet"), undefined);
   assert.equal(await readers.inUse("default", "missing"), undefined);
   assert.deepEqual(asked, ["default/doc"]);
+  // A person's draft Drive keeps is read by the content's module: its names are in use too.
+  kept.push({ owner: "grace", body: JSON.stringify({ picture: "b" }) });
+  assert.equal(await readers.inUse("default", "doc"), undefined, "a module that reads no content handed over cannot answer for a file with a kept draft");
+  readers.register(["sheet"], async () => ({ names: ["a"], revision: 4, drafts: [] }), async (kind, content) => kind === "sheet" ? [(content as { picture: string }).picture] : []);
+  await base.put("default", "ada", entry("book", { kind: "sheet" }));
+  assert.deepEqual(await readers.inUse("default", "book"), { names: ["a", "b"], revision: 4, drafts: [], keptDrafts: ["grace"], readAt: 1000 });
+  kept.push({ owner: "lee", body: "not json" });
+  assert.equal(await readers.inUse("default", "book"), undefined, "a draft that cannot be read cannot be judged");
 });

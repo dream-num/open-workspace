@@ -13,7 +13,7 @@ import { CatalogError, isTrashed } from "@open-workspace/core/files";
 import type { ContentUse } from "@open-workspace/core/protection";
 import { recordedFirst } from "@open-workspace/server-core/audit";
 import type { Capability } from "@open-workspace/server-core/capabilities";
-import { callerOf, type Caller, type NewFilePart, type PartsInUseReader, type PartsInUseReaders, type StoredFilePart as PortPart } from "@open-workspace/server-core/documents";
+import { callerOf, type Caller, type NewFilePart, type PartNamesReader, type PartsInUseReader, type PartsInUseReaders, type StoredFilePart as PortPart } from "@open-workspace/server-core/documents";
 import type { ProgramRoute } from "@open-workspace/server-core/module";
 import type { BlobStorage } from "@open-workspace/server-core/storage";
 import { driveIdOf, type FilesAccess } from "./access.ts";
@@ -413,21 +413,40 @@ export function partsOf(options: PartsOptions) {
 
 /**
  * The readers of which parts a file's content uses, one per kind of file, which the modules that own content register
- * (OD2; server-core's `PARTS_IN_USE`). Drive asks the reader of a file's kind; a kind nobody reads answers nothing, and
- * nothing of such a file may then be judged unused.
+ * (OD2; server-core's `PARTS_IN_USE`). Drive asks the reader of a file's kind, then adds what the drafts it keeps of the
+ * file for people use (EN1), read by the same module from the drafts' content, and the moment the reading began. A kind
+ * nobody reads answers nothing, nor does a file with a kept draft whose module reads no content handed over: nothing of
+ * such a file may then be judged unused.
  */
-export function partsInUseReaders(kindOf: (workspace: string, id: string) => Promise<string | undefined>): PartsInUseReaders {
-  const readers = new Map<string, PartsInUseReader>();
+export function partsInUseReaders(
+  kindOf: (workspace: string, id: string) => Promise<string | undefined>,
+  keptDrafts: (workspace: string, id: string) => Promise<{ owner: string; body: string }[]> = async () => [],
+  now: () => number = Date.now,
+): PartsInUseReaders {
+  const readers = new Map<string, { read: PartsInUseReader; namesIn?: PartNamesReader }>();
   return {
-    register(kinds, reader) {
+    register(kinds, reader, namesIn) {
       const taken = kinds.filter((kind) => readers.has(kind));
       if (taken.length) throw new Error(`The parts in use of ${taken.join(", ")} files have a reader already.`);
-      for (const kind of kinds) readers.set(kind, reader);
+      for (const kind of kinds) readers.set(kind, { read: reader, ...(namesIn ? { namesIn } : {}) });
     },
     async inUse(workspace, id) {
+      const readAt = now();
       const kind = await kindOf(workspace, id);
       const reader = kind === undefined ? undefined : readers.get(kind);
-      return reader ? reader(workspace, id) : undefined;
+      if (!reader) return undefined;
+      const answer = await reader.read(workspace, id);
+      if (!answer) return undefined;
+      const drafts = await keptDrafts(workspace, id);
+      if (drafts.length && !reader.namesIn) return undefined;
+      const names = new Set(answer.names);
+      for (const draft of drafts) {
+        let content: unknown;
+        // A draft whose content cannot be read cannot be judged: nothing of the file is then unused.
+        try { content = JSON.parse(draft.body); } catch { return undefined; }
+        for (const name of await reader.namesIn!(kind!, content)) names.add(name);
+      }
+      return { ...answer, names: [...names], keptDrafts: drafts.map((draft) => draft.owner), readAt };
     },
   };
 }

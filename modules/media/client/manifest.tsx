@@ -29,6 +29,7 @@ export const media: AppManifest = {
     // The same list as IMPORTS in ./editor, which loads only when a file opens, and TIFF, which the server converts.
     converts: ["png", "jpg", "jpeg", "webp", "bmp", "avif", "svg", "tif", "tiff"],
     fromUpload: async (upload, name) => (await import("./make")).fromUpload(upload, name),
+    picture: async (file) => (await import("./picture")).picture(file),
     editor: async () => (await import("./editor")).editor,
   }],
 };

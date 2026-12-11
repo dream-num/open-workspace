@@ -137,6 +137,11 @@ export interface FileKind {
    * where only the server can convert the upload. Answers nothing when Drive's own conversion does (uploads.ts).
    */
   fromUpload?: (upload: WorkspaceFile, name: string) => Promise<WorkspaceFile | undefined>;
+  /**
+   * The file as a picture, for a kind whose files are one, as an image file is: its result as it is now, in pixels,
+   * read under the person's own access. Pickers and editors that place pictures ask for it (pictures.ts).
+   */
+  picture?: (file: WorkspaceFile) => Promise<Blob | undefined>;
   /** The ones among them that become a file of this kind as they arrive, when the person asks for that. */
   convertsOnUpload?: string[];
 }

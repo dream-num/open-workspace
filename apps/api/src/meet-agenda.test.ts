@@ -146,7 +146,7 @@ async function workspace(t: TestContext, engine: "sqlite" | "postgres") {
       ...extra,
     });
     assert.equal(made.status, 200, JSON.stringify(made.body));
-    return (made.body as { meeting: { id: string; code: string } }).meeting;
+    return (made.body as { meeting: { id: string; code: string; calendarEventId: string } }).meeting;
   }
 
   async function join(id: string, code: string) {
@@ -266,11 +266,10 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal((await w.as("ada")("rtc.call.end", { call: firstCall.call })).status, 200);
     firstCall.client.socket.close();
 
-    // Create a Calendar event linked to the meeting with a 3-item structured agenda (AGH-140).
-    const calEv = await w.as("ada")("calendar.event.create", {
-      title: "Q4 Planning",
-      time: { kind: "instant", start: new Date(w.getNow()).toISOString(), end: new Date(w.getNow() + 30 * 60_000).toISOString() },
-      attachments: [{ type: "meet.meeting", id: m.id }],
+    // Set the structured agenda on the organizer's existing Calendar event (AGH-140).
+    const existing = await w.as("ada")("calendar.event.get", { event: m.calendarEventId });
+    const calEv = await w.as("ada")("calendar.event.update", {
+      event: m.calendarEventId, expectedVersion: existing.body.version,
       agenda: {
         goal: "Approve Q4 roadmap and budget",
         items: [
@@ -625,12 +624,10 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
     // 3b. A visibility: "private" Calendar event linked to a meeting NEVER leaks description/agenda into the call.
     const privMeeting = await w.meeting("ada", { title: "Private Cal Test", access: "open", guests: true });
-    const privEv = await w.as("ada")("calendar.event.create", {
-      title: "Private HR Sync",
-      description: "Secret board memo\n- Executive comp (15m)",
-      visibility: "private",
-      time: { kind: "instant", start: new Date(w.getNow() - 60_000).toISOString(), end: new Date(w.getNow() + 30 * 60_000).toISOString() },
-      attachments: [{ type: "meet.meeting", id: privMeeting.id }],
+    const original = await w.as("ada")("calendar.event.get", { event: privMeeting.calendarEventId });
+    const privEv = await w.as("ada")("calendar.event.update", {
+      event: privMeeting.calendarEventId, expectedVersion: original.body.version,
+      title: "Private HR Sync", description: "Secret board memo\n- Executive comp (15m)", visibility: "private",
       agenda: { goal: "Confidential comp review", items: [{ title: "Secret comp", minutes: 15 }] },
     });
     assert.equal(privEv.status, 200, JSON.stringify(privEv.body));

@@ -14,15 +14,26 @@ use tantivy::directory::error::OpenReadError;
 use tantivy::TantivyError;
 
 fn failure(error: TantivyError) -> Error {
-    match error {
+    let corrupt = match &error {
         TantivyError::DataCorruption(_)
         | TantivyError::SchemaError(_)
         | TantivyError::DeserializeError(_)
         | TantivyError::OpenReadError(OpenReadError::FileDoesNotExist(_))
-        | TantivyError::IncompatibleIndex(_) => {
-            Error::from_reason("search_index_corrupt: invalid metadata or segment")
+        | TantivyError::OpenReadError(OpenReadError::IncompatibleIndex(_))
+        | TantivyError::IncompatibleIndex(_) => true,
+        TantivyError::IoError(io_error)
+        | TantivyError::OpenReadError(OpenReadError::IoError { io_error, .. }) => {
+            matches!(
+                io_error.kind(),
+                std::io::ErrorKind::InvalidData | std::io::ErrorKind::UnexpectedEof
+            )
         }
-        other => Error::from_reason(other.to_string()),
+        _ => false,
+    };
+    if corrupt {
+        Error::from_reason("search_index_corrupt: invalid metadata or segment")
+    } else {
+        Error::from_reason(error.to_string())
     }
 }
 

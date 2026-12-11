@@ -82,6 +82,18 @@ pub static F: LazyLock<Fields> = LazyLock::new(|| {
     }
 });
 
+#[test]
+fn only_metadata_is_retrievable_as_stored_fields() {
+    for field in [F.words, F.acl_tokens, F.labels] {
+        let entry = F.schema.get_field_entry(field);
+        assert!(entry.is_indexed());
+        assert!(!entry.is_stored());
+    }
+    for field in [F.pid, F.revision, F.entity_ids] {
+        assert!(F.schema.get_field_entry(field).is_stored());
+    }
+}
+
 pub fn term(field: Field, value: &str) -> Term {
     Term::from_field_text(field, value)
 }

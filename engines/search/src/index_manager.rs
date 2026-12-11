@@ -1,6 +1,6 @@
 use crate::schema::{stored, term, ResourceAcl, SearchDocument, F};
 use napi_derive::napi;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -88,7 +88,9 @@ pub struct Writer {
     _lock: File,
     used: Instant,
     previous: Option<Checkpoint>,
-    versions: HashMap<String, i64>,
+    // An ACL refresh reads the last commit. Exclude staged replacements and tombstones from that snapshot.
+    pending: HashMap<String, Option<SearchDocument>>,
+    removed: HashSet<String>,
     purge: bool,
 }
 
@@ -114,7 +116,8 @@ impl Writer {
             _lock: lock,
             used: Instant::now(),
             previous: checkpoint(&index)?,
-            versions: HashMap::new(),
+            pending: HashMap::new(),
+            removed: HashSet::new(),
             purge: false,
         })
     }
@@ -122,6 +125,22 @@ impl Writer {
     pub fn delete(&mut self, field: Field, ids: &[String]) {
         for id in ids {
             self.writer.delete_term(term(field, id));
+            if field == F.pid {
+                self.pending.insert(id.clone(), None);
+            } else {
+                self.removed.insert(id.clone());
+            }
+        }
+        if field == F.resource {
+            let deleted: HashSet<_> = ids.iter().collect();
+            for item in self.pending.values_mut() {
+                if item
+                    .as_ref()
+                    .is_some_and(|doc| deleted.contains(&doc.resource))
+                {
+                    *item = None;
+                }
+            }
         }
         self.purge = true;
     }
@@ -129,27 +148,29 @@ impl Writer {
     pub fn upsert(&mut self, documents: Vec<SearchDocument>) -> Result<()> {
         let reader = searcher(self.writer.index())?;
         let terms = documents.iter().map(|doc| term(F.pid, &doc.pid));
+        let mut versions = HashMap::new();
         for address in reader.search(&TermSetQuery::new(terms), &DocSetCollector)? {
             let doc: TantivyDocument = reader.doc(address)?;
             let version = doc
                 .get_first(F.version)
                 .and_then(|v| v.as_u64())
                 .unwrap_or_default();
-            self.versions
-                .entry(stored(&doc, F.pid)?)
-                .or_insert(version as i64);
+            versions.insert(stored(&doc, F.pid)?, version as i64);
         }
         for doc in documents {
-            if self
-                .versions
+            if versions
                 .get(&doc.pid)
                 .is_some_and(|version| *version > doc.version)
+                || self
+                    .pending
+                    .get(&doc.pid)
+                    .and_then(Option::as_ref)
+                    .is_some_and(|pending| pending.version > doc.version)
             {
                 continue;
             }
             self.writer.delete_term(term(F.pid, &doc.pid));
-            self.writer.add_document(doc.document())?;
-            self.versions.insert(doc.pid, doc.version);
+            self.pending.insert(doc.pid.clone(), Some(doc));
         }
         Ok(())
     }
@@ -160,11 +181,29 @@ impl Writer {
         }
         let reader = searcher(self.writer.index())?;
         for acl in acls {
+            for doc in self
+                .pending
+                .values_mut()
+                .flatten()
+                .filter(|doc| doc.resource == acl.resource)
+            {
+                doc.acl_tokens.clone_from(&acl.acl_tokens);
+                doc.labels.clone_from(&acl.labels);
+            }
+            if self.removed.contains(&acl.resource) {
+                continue;
+            }
             let resource = term(F.resource, &acl.resource);
             let query = TermQuery::new(resource.clone(), IndexRecordOption::Basic);
-            self.writer.delete_term(resource);
-            for address in reader.search(&query, &DocSetCollector)? {
-                self.writer.add_document(acl.replace(&reader, address)?)?;
+            let matches = reader.search(&query, &DocSetCollector)?;
+            if !matches.is_empty() {
+                self.writer.delete_term(resource);
+            }
+            for address in matches {
+                let updated = acl.replace(&reader, address)?;
+                if !self.pending.contains_key(&stored(&updated, F.pid)?) {
+                    self.writer.add_document(updated)?;
+                }
             }
         }
         Ok(())
@@ -197,6 +236,9 @@ impl Writer {
         }
         if self.purge {
             self.writer.set_merge_policy(Box::new(NoMergePolicy));
+        }
+        for doc in self.pending.into_values().flatten() {
+            self.writer.add_document(doc.document())?;
         }
         let mut commit = self.writer.prepare_commit()?;
         if let Some(cursor) = next.or(self.previous) {
@@ -324,23 +366,25 @@ impl Manager {
         })
     }
 
+    fn open_writer(&self, key: &str, writers: &mut HashMap<String, Writer>) -> Result<Writer> {
+        if writers.len() >= self.capacity {
+            if let Some(oldest) = writers
+                .iter()
+                .min_by_key(|(_, w)| w.used)
+                .map(|(key, _)| key.clone())
+            {
+                self.readers.lock()?.remove(&oldest);
+                writers.remove(&oldest).unwrap().commit(None)?;
+            }
+        }
+        Writer::open(&self.path(key)?, self.heap)
+    }
+
     pub fn write(&self, key: String, change: impl FnOnce(&mut Writer) -> Result<()>) -> Result<()> {
         let mut writers = self.writers.lock()?;
         let mut writer = match writers.remove(&key) {
             Some(writer) => writer,
-            None => {
-                if writers.len() >= self.capacity {
-                    if let Some(oldest) = writers
-                        .iter()
-                        .min_by_key(|(_, w)| w.used)
-                        .map(|(key, _)| key.clone())
-                    {
-                        self.readers.lock()?.remove(&oldest);
-                        writers.remove(&oldest).unwrap().commit(None)?;
-                    }
-                }
-                Writer::open(&self.path(&key)?, self.heap)?
-            }
+            None => self.open_writer(&key, &mut writers)?,
         };
         change(&mut writer)?;
         writer.used = Instant::now();
@@ -349,14 +393,14 @@ impl Manager {
     }
 
     pub fn apply(&self, key: &str, batch: Batch) -> Result<()> {
-        let writers = self.writers.lock()?;
+        let mut writers = self.writers.lock()?;
         if writers.contains_key(key) {
             return Err(TantivyError::InvalidArgument(
                 "pending search writes".into(),
             ));
         }
         self.readers.lock()?.remove(key);
-        Writer::open(&self.path(key)?, self.heap)?.apply(batch)
+        self.open_writer(key, &mut writers)?.apply(batch)
     }
 
     pub fn commit(&self, key: &str, next: Option<Checkpoint>) -> Result<()> {
@@ -364,7 +408,7 @@ impl Manager {
         self.readers.lock()?.remove(key);
         match writers.remove(key) {
             Some(writer) => writer.commit(next),
-            None if next.is_some() => Writer::open(&self.path(key)?, self.heap)?.commit(next),
+            None if next.is_some() => self.open_writer(key, &mut writers)?.commit(next),
             None => Ok(()),
         }
     }

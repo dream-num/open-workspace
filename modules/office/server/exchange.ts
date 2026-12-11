@@ -176,9 +176,11 @@ export const exchange: ServerModule = {
     services.provide(EMBEDDED_FILES, parts ? {
       // Named by the SHA-256 of the bytes: the same picture placed again is the same part, and nothing is to take back.
       // An agent's change to a document held for review goes to its worktree, which is where it is reviewed, picture and
-      // all: the part is for that content (`forDraft`), so the hold does not refuse it here.
+      // all: the part is then for that content (`forDraft`), so the hold does not refuse it. Asked of the same hold the
+      // document tools route by, so it is said only of a picture whose change is a worktree's.
       async save({ unitId, context, name, contentType, bytes }) {
-        const part = await parts.documents.putPart!(callerOf(context), unitId, { bytes, mediaType: contentType, fileName: name, forDraft: true });
+        const forDraft = agentCall(context) && Boolean(await holds?.(context, unitId).catch(() => false));
+        const part = await parts.documents.putPart!(callerOf(context), unitId, { bytes, mediaType: contentType, fileName: name, ...(forDraft ? { forDraft } : {}) });
         return { fileId: part.name };
       },
     } : {

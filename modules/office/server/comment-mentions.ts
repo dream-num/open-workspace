@@ -75,13 +75,13 @@ export function commentMentions(unit: string, content: string | undefined): Map<
 /** A mention in a comment as `MentionRef` anchors it: the comment, in its document. */
 export const commentMentionAnchor = (unit: string, comment: string): OfficeMentionAnchor => ({ place: "comment", unit, mentionId: comment });
 
-/** A write: the comments it touches, and whom each told before it. */
+/** A write: the comments it touches, whom each told before it, and whom it newly names. */
 interface Intent {
   /** This write's own id, so that its events are published once, however often they are tried. */
   write: string;
   file: string;
   thread: string;
-  comments: { id: string; told: string[] }[];
+  comments: { id: string; told: string[]; names: string[] }[];
   actor: Pick<ExecutionContext, "workspace" | "actor" | "channel" | "requestId" | "correlationId" | "causationId">;
 }
 
@@ -116,7 +116,7 @@ export function watchCommentMentions(store: ICommentDatabaseAdapter) {
     const context: ExecutionContext = { ...actor, scopes: [] };
     const ref = (person: string, comment: string) => mentionRefOf(actor.workspace, file, { person, label: "", anchor: commentMentionAnchor(file, comment) });
     const created: { person: string; comment: string }[] = [];
-    for (const { id: comment, told } of comments) {
+    for (const { id: comment, told, names } of comments) {
       const row = now.get(comment);
       const named = commentMentions(file, row?.content);
       for (const person of told) {
@@ -124,7 +124,9 @@ export function watchCommentMentions(store: ICommentDatabaseAdapter) {
         const data: MentionRemoved = { mention: ref(person, comment), reason: row ? "removed" : "deleted" };
         await events.publish(context, officeMentionEvents.removed.type, data, { subject: file, id: digest([write, "removed", comment, person]) });
       }
-      for (const mention of named.values()) if (mention.tells && !told.includes(mention.person)) created.push({ person: mention.person, comment });
+      // Only whom this write named, where its comment is the writer's own and still names them: the thread is read as it
+      // is now, and may have been written again by others since.
+      if (row?.authorUserID === actor.actor.id) for (const person of names) if (named.get(person)?.tells) created.push({ person, comment });
     }
     // Only people the comment's author may find in the directory; whether they may read the document is asked when the delay ends.
     const known = await findable({ memberships, capabilities }, actor, [...new Set(created.map((entry) => entry.person))]);
@@ -144,7 +146,11 @@ export function watchCommentMentions(store: ICommentDatabaseAdapter) {
     const caller = context.customData.context as ExecutionContext | undefined;
     const { unitID: file, threadID: thread } = at;
     // A comment whose id is not well formed is no place of a mention, and does not keep the others of its thread from being told of.
-    const comments = touched.filter(({ id }) => isOfficeMentionId(id)).map(({ id, before }) => ({ id, told: [...commentMentions(file, before).values()].filter((mention) => mention.tells).map((mention) => mention.person) }));
+    const whoIsTold = (content: string | undefined) => [...commentMentions(file, content).values()].filter((mention) => mention.tells).map((mention) => mention.person);
+    const comments = touched.filter(({ id }) => isOfficeMentionId(id)).map(({ id, before }) => {
+      const told = whoIsTold(before);
+      return { id, told, names: whoIsTold(after).filter((person) => !told.includes(person)) };
+    });
     const tell = telling;
     if (!tell || !caller || !comments.length || !isOfficeMentionId(thread) || !(comments.some((comment) => comment.told.length) || commentMentions(file, after).size)
       || !tell.events.definitions().some((event) => event.type === officeMentionEvents.created.type) || !await tell.isFile(caller.workspace, file)) return write();

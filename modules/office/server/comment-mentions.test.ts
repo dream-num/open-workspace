@@ -38,7 +38,7 @@ test("whom a comment names is read from its MENTION ranges, each person once; on
 /** The SDK's store as far as it is used here, with the events and the tasks of a server that has one file. */
 function store() {
   const rows = new Map<string, CommentRecord>();
-  const events: { type: string; person: string; comment: string; reason?: string; id: string }[] = [];
+  const events: { type: string; person: string; comment: string; reason?: string; author?: string; id: string }[] = [];
   const tasks = new Map<string, unknown>();
   const logged: unknown[] = [];
   let down = false;
@@ -59,7 +59,8 @@ function store() {
       rows.set(at(threadID, replyID), { ...row, content });
       return { status: "edited" };
     },
-    async deleteComment({ threadID, replyID }: { threadID: string; replyID?: string }) {
+    async deleteComment({ threadID, replyID, fails }: { threadID: string; replyID?: string; fails?: boolean }) {
+      if (fails) throw new Error("The store is away.");
       for (const row of [...rows.values()]) if (row.threadID === threadID && (!replyID || row.replyID === replyID)) rows.delete(at(threadID, row.replyID));
       return { status: "deleted" };
     },
@@ -68,10 +69,10 @@ function store() {
   watched.tell({
     events: {
       definitions: () => [officeMentionEvents.created, officeMentionEvents.removed],
-      async publish(_context: unknown, type: string, data: { mention: { id: string; anchor: { id: string } }; reason?: string }, options: { id: string }) {
+      async publish(_context: unknown, type: string, data: { mention: { id: string; anchor: { id: string } }; reason?: string; author?: { id: string } }, options: { id: string }) {
         if (down) throw new Error("The outbox is away.");
         // An event is published once by its id.
-        if (!events.some((event) => event.id === options.id)) events.push({ type: type.split(".").at(-1)!, person: data.mention.id, comment: data.mention.anchor.id, ...(data.reason ? { reason: data.reason } : {}), id: options.id });
+        if (!events.some((event) => event.id === options.id)) events.push({ type: type.split(".").at(-1)!, person: data.mention.id, comment: data.mention.anchor.id, ...(data.reason ? { reason: data.reason } : {}), author: data.author?.id, id: options.id });
       },
     },
     tasks: {
@@ -84,8 +85,9 @@ function store() {
   } as unknown as CommentMentionsTelling);
   const caller: ExecutionContext = { workspace: "default", actor: { id: "ada", name: "Ada", kind: "person" }, channel: "page", scopes: ["write"], requestId: "r1" };
   const context = { userID: "ada", customData: { context: caller } } as never;
-  const took = () => events.splice(0).map(({ id: _id, ...event }) => event);
-  return { watched: watched.store, context, took, tasks, logged, setDown: (value: boolean) => { down = value; }, recover: async () => { for (const [id, payload] of tasks) { await run(payload as never); tasks.delete(id); } } };
+  const took = () => events.splice(0).map(({ id: _id, author: _author, ...event }) => event);
+  const authors = () => events.map((event) => [event.person, event.author]).sort();
+  return { watched: watched.store, context, took, authors, tasks, logged, setDown: (value: boolean) => { down = value; }, recover: async () => { for (const [id, payload] of tasks) { await run(payload as never); tasks.delete(id); } } };
 }
 const root = (content: string) => ({ unitID: "file", threadID: "t1", authorUserID: "ada", content, mentions: [] }) as never;
 const edit = (content: string) => ({ unitID: "file", threadID: "t1", replyID: "t1", content, mentions: [], expectedGeneration: 1 }) as never;
@@ -140,4 +142,18 @@ test("a comment or a person whose id is not well formed is no mention, and the o
   await watched.deleteComment({ unitID: "file", threadID: "t1" } as never, context);
   assert.deepEqual(took(), [{ type: "removed", person: "bob", comment: "file/t1", reason: "deleted" }]);
   assert.deepEqual([tasks.size, logged], [0, []]);
+});
+
+test("a telling that comes late names only whom its own write named, as the comment's author, and not whom another write has named since", async () => {
+  const { watched, context, authors, recover, setDown } = store();
+  const as = (id: string) => ({ ...context as object, userID: id, customData: { context: { ...(context as { customData: { context: object } }).customData.context, actor: { id, name: id, kind: "person" } } } }) as never;
+  const edit = (content: string) => ({ unitID: "file", threadID: "t1", replyID: "t1", expectedAuthorUserID: "ada", content, mentions: [] }) as never;
+  setDown(true);
+  await watched.createRoot(root(comment(picked("bob"))), context);
+  // Hedy, who manages the document, takes the thread away and fails; Ada names Carol meanwhile.
+  await watched.deleteComment({ unitID: "file", threadID: "t1", fails: true } as never, as("hedy")).catch(() => undefined);
+  await watched.editComment(edit(comment(picked("bob"), " and ", picked("carol"))), context);
+  setDown(false);
+  await recover();
+  assert.deepEqual(authors(), [["bob", "ada"], ["carol", "ada"]]);
 });

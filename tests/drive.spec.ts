@@ -163,6 +163,8 @@ test("previews uploaded files and groups files in shared drives", async ({ page 
   await expect(page.getByRole("status")).toContainText("3 files uploaded");
   // A generic thumbnail keeps its paper colors while the card header follows the theme.
   const archive = cell(page, "archive.bin");
+  await expect(archive.locator(".dr-card-head strong")).toHaveText("archive.bin");
+  await expect(cell(page, "pixel.png").locator(".dr-card-head strong")).toHaveText("pixel");
   await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
   await expect(archive.locator(".dr-card-thumb")).toHaveCSS("background-color", "rgb(255, 255, 255)");
   await expect(archive.locator(".dr-card-glyph .dr-mark")).toHaveCSS("color", "rgb(68, 71, 70)");
@@ -177,15 +179,18 @@ test("previews uploaded files and groups files in shared drives", async ({ page 
 
   // Markdown is rendered with tables and task lists; a file without a viewer offers its download.
   await cell(page, "notes.md").dblclick();
+  await expect(page.locator(".dv-bar h1")).toHaveText("notes");
   await expect(page.locator(".dv-prose h1")).toHaveText("Release notes");
   await expect(page.locator(".dv-prose td").first()).toHaveText("xlsx");
   await expect(page.locator(".dv-prose input[type=checkbox]")).toBeChecked();
   await expect(page).toHaveTitle("notes.md - Open Drive");
   await page.getByRole("link", { name: "Close" }).click();
   await cell(page, "pixel.png").dblclick();
+  await expect(page.locator(".dv-bar h1")).toHaveText("pixel");
   await expect(page.locator(".dv-stage img")).toBeVisible();
   await page.getByRole("link", { name: "Close" }).click();
   await cell(page, "archive.bin").dblclick();
+  await expect(page.locator(".dv-bar h1")).toHaveText("archive.bin");
   await expect(page.getByText("No preview available")).toBeVisible();
   await page.getByRole("link", { name: "Close" }).click();
 

@@ -369,7 +369,7 @@ export const office: ServerModule = {
           if (!branded) return documents.create(owner, file, undefined, (entry) => savedResult(entry.id, entry));
           return documents.create(owner, file, { snapshot: branded, preview: branding.headerText ?? "" }, (entry) => savedResult(entry.id, entry));
         }
-        const content = await initialContent(license, file, { rows, text, slides });
+        const content = await initialContent(license, file, { rows, text, slides, brief: Boolean(context.actor.agent && !branding.enabled) });
         const snapshot = branding.enabled
           ? (kind === "doc" || kind === "smartdoc"
             ? applyBrandingToDocSnapshot(content.snapshot as IDocumentData, branding, kind === "smartdoc")

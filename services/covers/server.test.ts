@@ -27,6 +27,13 @@ test("renders a saved spreadsheet with the separate Chromium service", {
   assert.deepEqual([...image.rawPayload.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
   // Sheets render at 1.5x HiDPI (~960x720) so cells stay razor sharp on Retina cards.
   assert.ok(image.rawPayload.readUInt32BE(16) >= 960 && image.rawPayload.readUInt32BE(20) >= 720);
+  const dashboard = { ...sheet, defaultColumnWidth: 106, mergeData: [{ startRow: 0, endRow: 0, startColumn: 0, endColumn: 7 }] };
+  const full = await service.inject({ method: "POST", url: "/cover/sheet", payload: {
+    id: "dashboard", name: "Dashboard", locale: "en-US", styles: {}, resources: [],
+    sheetOrder: [sheet.id], sheets: { [sheet.id]: dashboard },
+  } });
+  assert.equal(full.statusCode, 200);
+  assert.ok(full.rawPayload.readUInt32BE(16) >= 8 * 106 * 1.5, "the eighth column under the title is visible");
 });
 
 /** Minimal valid single-page PDF with visible text, so the PDF cover test needs no external fixture. */

@@ -70,7 +70,7 @@ export function watchMentions(container: HTMLElement, host: MentionHost, file: {
   const set = (next: Partial<PanelState>) => { state = { ...state, ...next }; for (const listener of [...listeners]) listener(); };
   const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
   /** The @ a person closed the panel on with Escape: it stays closed until they type another. */
-  let dismissed: string | undefined;
+  let dismissed: { editorId: string; segmentId: string; at: number } | undefined;
   /** While the panel writes a mention, its own edit asks for nobody. */
   let writing = false;
   let popup: IDisposable | undefined;
@@ -106,7 +106,8 @@ export function watchMentions(container: HTMLElement, host: MentionHost, file: {
   function look(editorId: string) {
     const asking = askingIn(editorId);
     const key = asking && `${asking.editorId}:${asking.segmentId}:${asking.query.start}`;
-    if (!asking || key === dismissed) { if (!asking) dismissed = undefined; close(); return; }
+    const left = dismissed && asking && dismissed.editorId === asking.editorId && dismissed.segmentId === asking.segmentId && dismissed.at === asking.query.start;
+    if (!asking || left) { close(); return; }
     set({ asking, ...(state.asking?.query.search !== asking.query.search ? { active: 0 } : {}) });
     if (attachedAt === key) return;
     popup?.dispose();
@@ -114,6 +115,14 @@ export function watchMentions(container: HTMLElement, host: MentionHost, file: {
     // Under the @ itself, so that the list stays where the question began as the person types on.
     popup = popups.attachPopupToRange({ startOffset: asking.query.start, endOffset: asking.query.start + 1, collapsed: false, segmentId: asking.segmentId },
       { componentKey: PANEL, direction: "vertical", onClickOutside: () => close() }, asking.editorId);
+  }
+
+  /** Forgets the @ the panel was closed on once it is deleted: one typed in its place, however soon, is another. */
+  function forgetDismissed(editorId: string) {
+    if (dismissed?.editorId !== editorId) return;
+    const unit = instances.getUnit<DocumentDataModel>(editorId);
+    const model = dismissed.segmentId ? unit?.getSelfOrHeaderFooterModel(dismissed.segmentId) : unit;
+    if (model?.getBody()?.dataStream[dismissed.at] !== "@") dismissed = undefined;
   }
 
   /** Writes the picked person in place of the question, if the question is still the one the list was for. */
@@ -154,7 +163,7 @@ export function watchMentions(container: HTMLElement, host: MentionHost, file: {
       if (results.length) set({ active: (active + (key === "ArrowDown" ? 1 : results.length - 1)) % results.length });
     } else if (key === "Escape") {
       const { editorId, segmentId, query } = state.asking;
-      dismissed = `${editorId}:${segmentId}:${query.start}`;
+      dismissed = { editorId, segmentId, at: query.start };
       close();
     } else if (results[active]) void pick(results[active]);
     return true;
@@ -200,6 +209,7 @@ export function watchMentions(container: HTMLElement, host: MentionHost, file: {
     if (command.id === RichTextEditingMutation.id) {
       const params = command.params as IRichTextEditingMutationParams | undefined;
       if (!params || params.isSync) return;
+      forgetDismissed(params.unitId);
       if (isShapeEditor(params.unitId)) shapeEditor = params.unitId;
       if (takes(params.unitId)) later(params.unitId);
     } else if (command.id === SetTextSelectionsOperation.id && state.asking) {

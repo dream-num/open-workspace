@@ -1,4 +1,4 @@
-# 0100 Keep Chat delivery on the workspace live channel
+# 0101 Keep Chat delivery on the workspace live channel
 
 Date: 2026-12-11. Status: accepted for [RT1](https://github.com/dream-num/open-workspace/issues/1359).
 

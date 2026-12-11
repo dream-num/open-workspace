@@ -128,7 +128,7 @@ A person's own agent is asked here like an app (AP3 step 6, #480): its request n
 
 ## Live delivery (RT1)
 
-Each event groups only readers ready in the same microtask. The authorization port can return independent decisions in request order, with the usual single check for other resolvers. An optional [Rust index](../../engines/DESIGN.md) narrows candidates. Every candidate still passes the same gates. An API process can discard and rebuild the index by reconnecting clients. [Decision 0100](../../docs/decisions/0100-chat-live-delivery.md) covers failure and deployment.
+Each event groups only readers ready in the same microtask. The authorization port can return independent decisions in request order, with the usual single check for other resolvers. An optional [Rust index](../../engines/DESIGN.md) narrows candidates. Every candidate still passes the same gates. An API process can discard and rebuild the index by reconnecting clients. [Decision 0101](../../docs/decisions/0101-chat-live-delivery.md) covers failure and deployment.
 
 ## The bus between machines (N3)
 

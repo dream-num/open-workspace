@@ -68,7 +68,7 @@ The same-engine migration helpers upgrade the SDK's own schema versions. The Exc
 
 ## Writer admission (RT1)
 
-Before acquiring a connection, each process admits up to four writers for a single declared partition. A smaller pool reserves room for a reader and, when possible, an unrelated writer. Each successor rejoins the global queue at its tail on commit or rollback. Multi-part and whole-store transactions still enter the ordinary queue. PostgreSQL takes the same ordered locks in every case. [Decision 0100](../../docs/decisions/0100-chat-live-delivery.md) describes the cursor constraint.
+Before acquiring a connection, each process admits up to four writers for a single declared partition. A smaller pool reserves room for a reader and, when possible, an unrelated writer. Each successor rejoins the global queue at its tail on commit or rollback. Multi-part and whole-store transactions still enter the ordinary queue. PostgreSQL takes the same ordered locks in every case. [Decision 0101](../../docs/decisions/0101-chat-live-delivery.md) describes the cursor constraint.
 
 ## Settled
 

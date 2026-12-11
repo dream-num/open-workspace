@@ -23,6 +23,8 @@ export interface Config {
   port: number;
   /** Where the server keeps what it stores. Each module has its own files or folder inside. */
   data: string;
+  /** Local keyword ranking. A configured external cluster still takes precedence. */
+  searchEngine?: "tantivy" | "database";
   /** The built render page that draws file covers (`pnpm build:render`). */
   renderPage: string;
   /** Deployment-selected optional service that draws file covers. */
@@ -393,10 +395,13 @@ export function readConfig(given: NodeJS.ProcessEnv = process.env): Config {
   const deploymentFile = readDeploymentFile(configFile);
   const metrics = metricsOf(env.WORKSPACE_METRICS, env.WORKSPACE_METRICS_TOKEN);
   const server = serverLicense(env);
+  const searchEngine = env.WORKSPACE_SEARCH_ENGINE?.trim() || "tantivy";
+  if (searchEngine !== "tantivy" && searchEngine !== "database") throw new Error("WORKSPACE_SEARCH_ENGINE must be tantivy or database.");
   return {
     host: env.HOST ?? "127.0.0.1",
     port: Number(env.PORT ?? 3010),
     data: resolve(env.WORKSPACE_DATA ?? ".data"),
+    searchEngine,
     renderPage: env.WORKSPACE_RENDER_PAGE ?? resolve(import.meta.dirname, "../../../dist-render"),
     coversUrl: env.WORKSPACE_COVERS_URL?.trim() || (typeof deploymentFile?.["workspace.coversUrl"] === "string" ? deploymentFile["workspace.coversUrl"].trim() : undefined),
     coversDebounceSeconds: (() => {

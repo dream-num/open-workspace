@@ -19,6 +19,7 @@ interface ImageDocument {
   version: 2;
   source: { type: SourceType; part: string; width: number; height: number };  // the picture as it arrived: a part of this file
   transform: { turns: 0 | 1 | 2 | 3; angle: number; frame: { cx: number; cy: number; width: number; height: number } };
+  original?: { type: SourceType; part: string; width: number; height: number };  // the picture that arrived, once a model made the source
 }
 ```
 
@@ -61,7 +62,7 @@ In the workspace database, in both of its forms, every row with its workspace.
 
 ## For programs
 
-Five capabilities ([server/index.ts](server/index.ts), [server/pictures.ts](server/pictures.ts)), under the file's own access, over HTTP, MCP, the command line and flows.
+Five capabilities ([server/index.ts](server/index.ts), [server/pictures.ts](server/pictures.ts)), and three that ask a model ([below](#what-asks-a-model)), under the file's own access, over HTTP, MCP, the command line and flows.
 
 | Capability | Does | Needs the covers service |
 | --- | --- | --- |
@@ -83,7 +84,29 @@ Five capabilities ([server/index.ts](server/index.ts), [server/pictures.ts](serv
 
 **Small pictures.** After a program's change the file's `preview` is drawn again on the queue `pictures` (`media.image.thumbnail`) and kept through the documents port's `keepPreview`, only while the file is at the revision it was drawn for. It makes no version, moves no date and tells `files.file.changed` with `preview`, so open lists show it. Without the service the old one stays until a person next saves.
 
-Events: `media.image.created` and `media.image.exported` ([server/events.ts](server/events.ts)).
+Events: `media.image.created`, `media.image.exported` and `media.image.edited` ([server/events.ts](server/events.ts)).
+
+## What asks a model
+
+P1.4, by [decision 0101](../../docs/decisions/0101-a-model-changes-a-picture.md). [server/changes.ts](server/changes.ts) declares it and [server/asks.ts](server/asks.ts) carries it out.
+
+| Capability | Does | Use | Feature an administrator turns on |
+| --- | --- | --- | --- |
+| `media.image.background.remove` | Keeps the subject on a transparent background; `subject` says which | `media.background` | `media.backgroundRemoval` |
+| `media.image.edit` | Changes the picture, or only `area`, as `prompt` says | `media.edit` | `media.imageEditing` |
+| `media.image.text.set` | Replaces the text `find` with `text`, removes it when `text` is empty, adds `text` when `find` is left out | `media.edit` | `media.imageEditing` |
+
+**One ask**, a task on the `capabilities` queue:
+
+1. The file is opened for someone who may change it and take a copy of it, and is not protected. `area` is checked against the result.
+2. The renderer draws what the model is sent: the result, or for a part a window around it with half the part's longer side as room, whole on a canvas of the nearest of three shapes ([contracts/asks.ts](contracts/asks.ts)). A mask is open where the part is.
+3. `MODELS.draw` with the use. The models module applies the organization's choice of model, its policy on private connections, budgets and the monthly allowance of images, waits its queue, and asks the rights and the file's revision again before it sends.
+4. The renderer makes the new picture: the place of the old one cut out of the answer, or the part laid over the old picture in its place with a soft edge of 2 to 24 pixels. The organization's mark is laid over it, and the bytes get their provenance (BP65).
+5. The new picture is put as a part, the content names it as `source` and keeps `original`, the file is saved at the revision that was read, and the disclosure is recorded.
+
+Nothing changes unless all of it succeeds. An event whose id the task determines is written with the save, so a task that runs again finds its change and asks no model twice.
+
+**In the editor** ([client/changes.ts](client/changes.ts), [client/ChangeBar.tsx](client/ChangeBar.tsx)) the page calls the same capabilities. It saves what was edited first (the shell's `flush`), keeps the picture on the stage unedited while the model works, and takes over what the server saved as one step of Undo. The store's steps are whole contents, and a step with another picture reads its part again. Leaving the editor leaves the task to the server. The bar and the menu entries come once the capability catalog says a change is ready, and for nobody else.
 
 ## Interface
 
@@ -99,4 +122,10 @@ The rule for following a Google product, and the screens to capture, are in [doc
 - **A picture from a HEIC or a TIFF grows as a PNG.** It keeps every pixel, and one of 48 megapixels can pass the 50 MB a part may have by default, which refuses it with Drive's reason. A JPEG would be smaller and lose a little; which is better is open until someone meets it.
 - **An uploaded TIFF or HEIC has no small picture in the file grid**, since the page makes those and cannot decode one. Its image file has one. Drive could ask the covers service for it as it asks for a PDF's cover.
 - **A vector picture a program gives** is refused: the covers service decodes none, so that nothing inside one is ever run or fetched on a server. A person's browser draws it.
-- **The export's sizes.** The picture's own size only, as the page's. Google Pics also offers 2K and 4K, which ask a model (P1.4).
+- **The export's sizes.** The picture's own size only, as the page's. Google Pics also offers 2K and 4K, which need a model made for enlarging; the ones P1.4 asks draw at most 1536 pixels on a side.
+- **A changed whole is as large as the model draws**, at most 1536 pixels on a side today, whatever the picture's size was; what was cropped away is not in it and comes back with Undo or a reset. A part keeps the picture's size. A model that draws larger, or one made for cutting out, would lift the first.
+- **A model's change is one picture, not a layer.** The subject of a removed background is as the model drew it, not the original's pixels.
+- **The visible mark is in the picture's pixels**, so a later crop can cut it off, and a later change sends it to the model as part of the picture. The provenance in the bytes and the file's record stay.
+- **The file's record of AI stays after a reset**, since earlier pictures and versions of it stay in the file. Clearing it would need the record to follow versions.
+- **Pictures a model made stay as parts of the file** after they were taken back, and count in its storage until the file is deleted: Drive removes no single part (OD2). Whatever would remove unused ones has to count `original` as used.
+- **No setting of ours says that a provider may not train on what it is sent.** The organization's means are its choice of connection, the policy that keeps documents on private connections, and labels that forbid downloads; all three hold here.

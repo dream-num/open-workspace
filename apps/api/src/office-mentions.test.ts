@@ -356,6 +356,39 @@ test(database + ": a mention taken out by one member and put back by another wit
   assert.equal((await office()).length, 1, "told once, however it comes back");
 });
 
+test(database + ": a mention put back is named after whoever the document's history shows put it in, and after nobody whose change left the document without it", async (context) => {
+  const { ok, hedy, ada, submit, events, pending } = await workspace(context, database, 30);
+  const doc = await ok<{ id: string }>("office.document.create", { kind: "doc", name: "Words and mentions" }, hedy);
+  for (const id of ["ada", "carol"]) await ok("drive.access.grant", { id: doc.id, subject: { kind: "user", id }, role: "editor" }, hedy);
+  await ok("drive.access.grant", { id: doc.id, subject: { kind: "user", id: "bob" }, role: "viewer" }, hedy);
+  const mention = (mentionId: string) => field("bob", "bob", `range-${mentionId}`, doc.id, mentionId);
+  const insert = (body: object, len: number) => [bodyEdit(doc.id, [{ t: "i", body, len }])];
+  const cut = [bodyEdit(doc.id, [{ t: "d", len: 6 }])];
+  const told = async (mentionId: string) => (await events("office.mention.created")).filter((event) => event.mention.anchor.id === `${doc.id}/${mentionId}`) as { author?: { id: string }; putBackAfter?: number }[];
+
+  // Ada writes words that read like a mention; Carol then writes the mention, takes it out and puts it back.
+  const words = JSON.stringify(mention("m-words"));
+  await submit(doc.id, insert({ dataStream: words }, words.length), "ada");
+  assert.deepEqual((await ok<OfficeMentions>("office.mention.list", { id: doc.id }, ada)).mentions, []);
+  await submit(doc.id, insert(mention("m-words"), 6), "carol");
+  await until(() => told("m-words"), (found) => found.length === 1);
+  await submit(doc.id, cut, "carol");
+  await submit(doc.id, insert(mention("m-words"), 6), "carol");
+  await until(() => told("m-words"), (found) => found.length === 2);
+  assert.deepEqual((await told("m-words")).map((event) => [event.author?.id, typeof event.putBackAfter]), [["carol", "undefined"], ["carol", "number"]]);
+  assert.equal(await pending(ada), 0, "nothing in Ada's name");
+
+  // The other way round: Ada's own mention stays hers, whatever words came before it and whoever puts it back.
+  const other = JSON.stringify(mention("m-ada"));
+  await submit(doc.id, insert({ dataStream: other }, other.length), "carol");
+  await submit(doc.id, insert(mention("m-ada"), 6), "ada");
+  await until(() => told("m-ada"), (found) => found.length === 1);
+  await submit(doc.id, cut, "carol");
+  await submit(doc.id, insert(mention("m-ada"), 6), "carol");
+  await until(() => told("m-ada"), (found) => found.length === 2);
+  assert.deepEqual((await told("m-ada")).map((event) => event.author?.id), ["ada", "ada"]);
+});
+
 test(database + ": a mention put back keeps its author and what they chose only where they put it in and told of it themselves; anything else is the mention of whoever writes it, in their own name", async (context) => {
   const { ok, hedy, ada, bob, submit, events, list, pending } = await workspace(context, database, 20);
   const doc = await ok<{ id: string }>("office.document.create", { kind: "doc", name: "Whose mention" }, hedy);

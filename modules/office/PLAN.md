@@ -169,6 +169,7 @@ Needs: PE1, W8, MN1. Decision [0094](../../docs/decisions/0094-mentions-held-the
 | MN2-20 | @ in a placeholder and a table's cell on a slide and in a shape in Docs and Sheets mentions someone; programs read it with its shape; Undo takes it out of the shape, also while its text is open | `tests/office-mentions.spec.ts`, `server/mentions.test.ts` |
 | MN2-21 | @ in the formula bar mentions someone in the cell; in a formula the panel stays closed | `tests/office-mentions.spec.ts` |
 | MN2-22 | A program mentions a person in a document, a cell and a slide over HTTP and MCP; a person who cannot read the document is refused with `person_cannot_read` and nothing is written, unless `withoutNotifying` is set, and then nobody is told | `apps/api/src/office-mentions.test.ts` |
+| MN2-23 | A mention put back is named after the change that put it in, the document before it without the mention and after it with it; words that read like a mention are none. Of a history longer than 10,000 changes, a mention the document held before them tells nobody | `apps/api/src/office-mentions.test.ts`, `server/mentions.test.ts` |
 
 ## OD2, step 3: Pictures as parts of the file (in progress)
 

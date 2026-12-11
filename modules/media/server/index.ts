@@ -50,7 +50,7 @@ const stateSchema = {
         type: { type: "string", description: "Its media type, such as image/png." },
         width: { type: "integer", description: "Pixels across." }, height: { type: "integer", description: "Pixels down." },
         part: { type: "string", description: `The name of the part of the file that holds the picture's bytes, the SHA-256 of the bytes: give it as name to ${filePartOperations.get} with the file's id.` },
-        url: { type: "string", description: "The address of the picture's bytes on the workspace server: GET it whole or with Range, with the same access." },
+        url: { type: "string", description: "The address of the picture's bytes on the workspace server: GET it whole or with Range. Whoever may read the file reads it, except in a shared drive, where reading a file's parts also needs the right to take a copy (download), as drive.file.read does; without it the address answers 403 though this state names it." },
       },
     },
     transform: {

@@ -11,7 +11,7 @@ const cache = join(root, ".data/engines-cache");
 const optional = process.argv.includes("--optional");
 for (const engine of engines()) {
   if (!platforms.includes(platform) || existsSync(join(root, engine.dir, engine.name + ".node"))) continue;
-  const file = join(cache, engine.name + "-" + platform + ".node");
+  const file = join(cache, asset(engine, platform));
   if (optional && (process.env.CI || process.env.npm_config_offline === "true" || existsSync(file))) continue;
   const require = createRequire(join(root, engine.dir, "package.json"));
   try { require.resolve(engine.npmPrefix + "-" + platform); continue; } catch { /* Try the release cache. */ }

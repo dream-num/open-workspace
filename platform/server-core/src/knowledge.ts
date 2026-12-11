@@ -175,6 +175,8 @@ export const INDEXING_CONTROLS = token<IndexingControls>("knowledge.indexing-con
 /** Cross-module port allowing M.4 sandbox replays and decision audits to query bitemporal knowledge at a fixed `knownAt` time (BP68 U.8). */
 export interface BitemporalKnowledgeQuery {
   query: string;
+  /** Include related, currently readable sources when checking conflicts at the requested time. */
+  expandEntities?: boolean;
   asOf?: number;
   knownAt: number;
   limit?: number;

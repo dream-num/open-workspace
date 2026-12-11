@@ -128,6 +128,48 @@ export type SharedRole = (typeof sharedRoles)[number];
 /** A meeting in a message (CHAT-073, AGH-252): it starts or joins a meeting where Meet provides one. */
 export interface MeetingCard { title?: string; link?: string; code?: string; start?: string; end?: string; agenda?: string }
 
+/** Authenticated route prefix serving custom conversation cover avatars from workspace blob storage. */
+export const CHAT_CONVERSATION_AVATARS = "/workspace-api/chat/avatars";
+/** Stored cover avatar key format: SHA-256 hex plus raster extension (never SVG). */
+export const CHAT_CONVERSATION_AVATAR_KEY = /^[a-f0-9]{64}\.(png|jpg|webp)$/;
+/** Maximum uploaded conversation cover size (bytes): 2 MB. */
+export const CHAT_CONVERSATION_AVATAR_MAX_BYTES = 2 * 1024 * 1024;
+/** Maximum number of members shown in a default group/space collage avatar. */
+export const CHAT_COLLAGE_MAX_MEMBERS = 9;
+
+/** Returns the authenticated workspace URL for a conversation's custom cover avatar. */
+export function chatConversationAvatarUrl(conversation: string, avatarKey: string): string {
+  return `${CHAT_CONVERSATION_AVATARS}/${encodeURIComponent(conversation)}/${avatarKey}`;
+}
+
+/**
+ * Balanced WeChat-style row distribution for 1..9 member avatars inside a square tile:
+ * 1→[1], 2→[2], 3→[1,2], 4→[2,2], 5→[2,3], 6→[3,3], 7→[1,3,3], 8→[2,3,3], 9→[3,3,3].
+ */
+export function collageRowPattern(count: number): readonly number[] {
+  const patterns: Record<number, readonly number[]> = {
+    1: [1],
+    2: [2],
+    3: [1, 2],
+    4: [2, 2],
+    5: [2, 3],
+    6: [3, 3],
+    7: [1, 3, 3],
+    8: [2, 3, 3],
+    9: [3, 3, 3],
+  };
+  return patterns[Math.max(1, Math.min(CHAT_COLLAGE_MAX_MEMBERS, Math.floor(count)))] ?? [1];
+}
+
+/**
+ * Maximum member tiles drawn in a group/space collage at a given pixel diameter:
+ * compact 24px drawer rows converge to 2×2 (4 tiles) so each member stays legible;
+ * 32px headers, 40px Home rows, and larger previews show up to 3×3 (9 tiles).
+ */
+export function collageMaxForSize(size: number): number {
+  return size < 32 ? 4 : CHAT_COLLAGE_MAX_MEMBERS;
+}
+
 /** Authenticated route prefix serving re-encoded outside link preview images from workspace blob storage (CHAT-131). */
 export const CHAT_LINK_PREVIEW_IMAGES = "/workspace-api/chat/link-previews";
 /** Public image key format stored in `chat-link-previews`: SHA-256 hex plus raster extension (never SVG). */
@@ -297,6 +339,7 @@ export type Notice =
   | { kind: "history"; by: string; enabled: boolean }
   | { kind: "ephemeral_timer"; by: string; readSeconds: number; unreadSeconds: number }
   | { kind: "ephemeral_ended"; by: string }
+  | { kind: "avatar"; by: string; action: "set" | "clear" }
   | AgentNotice
   | CallNotice;
 
@@ -506,6 +549,8 @@ export interface ConversationPermissions {
   toggleHistory: Permission;
   /** Ending an ephemeral conversation for both participants (CHAT-160). */
   endEphemeral?: Permission;
+  /** Uploading or clearing a custom cover avatar on a group conversation or space. */
+  changeAvatar?: Permission;
 }
 
 /**
@@ -716,6 +761,10 @@ export interface ConversationView {
   /** A space's name; empty for direct and group conversations, which the page names after their people, and for the conversation with oneself. */
   name: string;
   description?: string;
+  /** Workspace-hosted URL of a custom uploaded cover avatar for a group conversation or space; absent when using the default member collage. */
+  avatarUrl?: string;
+  /** Up to 9 earliest active members (sorted stably by join time) used to render a consistent default collage for every reader of a group or space. */
+  avatarPeople?: ChatPerson[];
   /** The members, up to 50, the caller first: enough to name the conversation and offer mentions. */
   people: ChatPerson[];
   /** Empty when connector tasks are unavailable. */
@@ -1123,7 +1172,7 @@ export const chatEvents: EventDefinition[] = [
     { message, state: { enum: ["queued", "sent", "refused"] } }),
   conversationEvent("chat.conversation.created", "A direct message, group conversation or space was made, or a person's conversation with themselves the first time it was used. Its first members are in chat.member.added events.",
     { conversation, kind: { type: "string", enum: [...conversationKinds] } }),
-  conversationEvent("chat.conversation.changed", "A conversation's name, description or settings changed, or a group conversation became a space. `fields` names what changed.",
+  conversationEvent("chat.conversation.changed", "A conversation's name, description, cover avatar or settings changed, or a group conversation became a space. `fields` names what changed.",
     { conversation, fields: { type: "array", items: { type: "string" } } }),
   conversationEvent("chat.conversation.deleted", "A space was deleted, with its messages, by a manager or an administrator.", { conversation }),
   conversationEvent("chat.member.added", "Someone was added to a conversation or joined it, with how much earlier history they may read.",

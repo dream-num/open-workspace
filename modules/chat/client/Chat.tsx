@@ -8,7 +8,7 @@ import { useSession } from "@open-workspace/client-core/account";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { AppDisplayName, AppsLauncher, appPath, errorText, Popover, ProductIcon } from "@open-workspace/client-core/shell";
-import { ArrowDown, ArrowUp, AtSign, BellOff, Check, CirclePause, ChevronDown, ChevronRight, Clock3, EllipsisVertical, FolderInput, House, Menu, MessageSquarePlus, Pencil, Pin, Plus, Search, Settings, Star, Trash2, Users, X } from "@open-workspace/client-core/ui/icons";
+import { ArrowDown, ArrowUp, AtSign, BellOff, Check, CirclePause, ChevronDown, ChevronRight, Clock3, EllipsisVertical, FolderInput, House, Menu, MessageSquarePlus, Pencil, Pin, Plus, Search, Settings, Star, Trash2, X } from "@open-workspace/client-core/ui/icons";
 import type { TranslationStatus } from "@open-workspace/core/translation";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent } from "react";
@@ -17,6 +17,7 @@ import { chatApi, type AgentHomeSpace } from "./api";
 import { chatStorage } from "./local";
 import { Conversation, nameOf } from "./Conversation";
 import { FindChatDialog, NewConversationDialog, NewEphemeralDialog, NewSpaceDialog, SectionDialog } from "./Dialogs";
+import { ConversationAvatar } from "./GroupAvatar";
 import { ChatSettings } from "./Settings";
 import { taskPlace, TaskView } from "./Task";
 import { Avatar, External } from "./Message";
@@ -419,8 +420,8 @@ export default function Chat({ app, route, files }: AppPageProps) {
       onDragEnd={() => { draggingRef.current = null; setDropTarget(null); }}
     >
       <a className={`ch-nav-item ${unread ? "unread" : ""}`} data-pinned={view.pinned ? "true" : undefined} data-kind={view.kind} href={`#${chatRoute({ conversation: view.id })}`} aria-current={current === view.id ? "page" : undefined}>
-        {view.kind === "space" ? <span className="ch-avatar space small" aria-hidden>{name[0]?.toUpperCase()}</span>
-          : view.kind === "group" ? <span className="ch-avatar small" aria-hidden><Users size={14}/></span>
+        {view.kind === "space" || view.kind === "group"
+          ? <ConversationAvatar conversation={view} size={24}/>
           : <Avatar person={other} size={24}/>}
         <span className="ch-nav-name">{name}</span>
         {view.pinned && <span className="ch-pin-badge" title={t("chat.pinned")} aria-label={t("chat.pinned")}><Pin size={14} filled/></span>}

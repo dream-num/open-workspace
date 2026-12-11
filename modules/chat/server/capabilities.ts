@@ -79,7 +79,10 @@ const conversation: JsonSchema = {
   type: "object", required: ["id", "kind", "name", "people", "mentionableConnectors", "memberCount", "role", "external", "unread", "threadUnread", "mentions", "may"],
   properties: {
     id: { type: "string" }, kind: { type: "string", enum: [...conversationKinds] }, name: { type: "string", description: "A space's name; empty for direct and group conversations." },
-    description: { type: "string" }, people: { type: "array", items: person, description: "Members, the caller first, up to 50." }, memberCount: { type: "integer" },
+    description: { type: "string" },
+    avatarUrl: { type: "string", description: "Authenticated workspace URL of a custom cover avatar uploaded for a group conversation or space." },
+    avatarPeople: { type: "array", items: person, description: "Up to 9 earliest active members in join order, used to render a consistent default collage for groups and spaces." },
+    people: { type: "array", items: person, description: "Members, the caller first, up to 50." }, memberCount: { type: "integer" },
     mentionableConnectors: { type: "array", items: chatConnectorSchema },
     mentionableOrganizationAgents: { type: "array", items: { type: "object", required: ["id", "name"], properties: { id: { type: "string" }, name: { type: "string" }, face: agentFaceSchema } } },
     agent: { type: "object", required: ["kind", "id", "name", "mode"], description: "The space's agent while one is appointed: which agent, whose it is and its mode. Read its duties and sources with chat.agent.get.",
@@ -454,7 +457,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       id: "chat.conversation.browse",
       acts: [{ act: "read", resource: "chat.conversation" }],
       description: "Lists the spaces of the organization a member may find and join, with whether the caller is in each. Guests cannot browse. Join one with chat.conversation.join.",
-      input: object({}), output: { type: "array", items: { type: "object", required: ["id", "name", "joined", "memberCount"], properties: { id: { type: "string" }, name: { type: "string" }, description: { type: "string" }, joined: { type: "boolean" }, joinApproval: { type: "boolean" }, memberCount: { type: "integer" } } } },
+      input: object({}), output: { type: "array", items: { type: "object", required: ["id", "name", "joined", "memberCount"], properties: { id: { type: "string" }, name: { type: "string" }, description: { type: "string" }, avatarUrl: { type: "string" }, avatarPeople: { type: "array", items: person }, joined: { type: "boolean" }, joinApproval: { type: "boolean" }, memberCount: { type: "integer" } } } },
     }, (_input, context) => chat.browse(context)),
     command({
       id: "chat.conversation.create", idempotent: false,
@@ -622,6 +625,23 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       }, ["conversation"]),
       output: conversation,
     }, (input, context) => chat.update(context, input as never)),
+    command({
+      id: "chat.conversation.avatar.set", idempotent: true,
+      acts: [{ act: "edit", resource: "chat.conversation", target: "conversation", reaches: ["people"] }],
+      description: "Uploads and sets a custom PNG, JPEG, or WebP cover avatar (up to 2 MB; metadata stripped, SVG refused) on a group conversation or space, overriding its default member collage. Allowed for space managers, the effective group manager (creator, or earliest active non-guest member after the creator leaves), and organization administrators.",
+      input: object({
+        conversation: conversationId,
+        content: { type: "string", minLength: 1, description: "Base64-encoded PNG, JPEG, or WebP image bytes (at most 2 MB)." },
+      }, ["conversation", "content"]),
+      output: conversation,
+    }, (input, context) => chat.setAvatar(context, { conversation: id(input), content: String(input.content) })),
+    command({
+      id: "chat.conversation.avatar.clear", idempotent: true,
+      acts: [{ act: "edit", resource: "chat.conversation", target: "conversation", reaches: ["people"] }],
+      description: "Removes a custom cover avatar from a group conversation or space so it returns to its default 9-member collage. Allowed for space managers, the effective group manager, and organization administrators.",
+      input: object({ conversation: conversationId }, ["conversation"]),
+      output: conversation,
+    }, (input, context) => chat.clearAvatar(context, id(input))),
     command({
       id: "chat.conversation.history.set", idempotent: true,
       acts: [{ act: "edit", resource: "chat.conversation", target: "conversation", reaches: ["people"] }],

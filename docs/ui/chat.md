@@ -398,6 +398,17 @@ Follows Google Chat's collapsible **Agents** drawer section (between shortcuts a
 | Composite space-message avatars (`AgentAvatar`, `32px`) | `32 × 32 px` owner circle with `16 × 16 px` borderless circular corner badge (`Math.max(14, Math.round(size * 0.5))`, `border-radius: 50%`, `border: 0px`, `2px` `--ow-color-surface` ring) | Shared across Chat and platform modules via `platform/client-core`; preserves RTL logical insets and departed/erased owner grayscale rules |
 | Private agent conversation header (`.cp-agent-heading .cp-face`) | `32 × 32 px` bare live face | Keeps `data-state` accurate while gating celebration ribbons (`data-ribbons`): `"off"` by default for `idle` and `done` (so ribbons do not spill over adjacent text), `"on"` while `working`, and `"on"` on non-touch pointer hover or enclosing control `:focus-visible`; always `"off"` when `still` or under `prefers-reduced-motion: reduce` |
 
+## Group & space collage avatars and custom covers
+
+Extends Google Chat's rounded-square space tile (`border-radius = 25%`, `--ow-color-surface-tonal` `#f0f4f9`, measured on 2026-11-23 above) uniformly to both group conversations (`group`) and spaces (`space`) with a WeChat-style balanced member collage by default and optional custom uploaded cover override. Verified in real Chrome at `1440 × 900` (desktop) and `390 × 844` (phone) with zero horizontal overflow in [chat-group-avatars.spec.ts](../../tests/chat-group-avatars.spec.ts):
+
+| Surface | Geometry & tokens | Behavior |
+| --- | --- | --- |
+| Drawer row (`24 × 24 px`) | Rounded square (`6px` radius, `1.5px` padding, `1px` gap, `--ow-color-surface-tonal`) | Default collage caps at `2×2` (max 4 members) for legibility; custom cover fills the rounded square (`object-fit: cover`) |
+| Conversation header (`32 × 32 px`) | Rounded square (`8px` radius, `2px` padding, `1.5px` gap, preserves `.ch-avatar.space` geometry for spaces) | Default collage renders up to `3×3` (9 members) in stable join order (`1:[1]`, `2:[2]`, `3:[1,2]`, `4:[2,2]`, `5:[2,3]`, `6:[3,3]`, `7:[1,3,3]`, `8:[2,3,3]`, `9:[3,3,3]`); clickable button opens **Change cover** when `may.changeAvatar.allowed` is true |
+| Home, Starred & Browse Spaces (`40 × 40 px`) | Rounded square (`10px` radius, `2.5px` padding, `2px` gap) | Same 1..9 join-order collage or custom cover; non-members browsing discoverable spaces see the space's cover |
+| Change cover dialog & Space settings (`56 × 56 px`) | `56 × 56 px` preview (`14px` radius) + **Upload cover** / **Replace cover** and **Restore default collage** controls (`>= 44px` height on `<= 720px` viewports) | Accepts PNG, JPEG, or WebP up to 2 MB (metadata stripped; SVG/GIF rejected); non-managers see **Change cover** disabled with localized refusal tooltip |
+
 
 
 

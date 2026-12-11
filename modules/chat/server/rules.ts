@@ -27,6 +27,8 @@ export interface PolicyRules {
   ephemeralEnabled?: boolean;
   /** True for a 1v1 direct conversation whose other participant is departed or erased (OFF2). */
   peerDeparted?: boolean;
+  /** True when the caller is the effective manager of a group conversation (creator, or earliest active non-guest member after creator leaves). */
+  isGroupManager?: boolean;
 }
 
 const defaultPolicyRules: PolicyRules = {
@@ -138,7 +140,35 @@ export function permissionsOf(conversation: StoredConversation, member: StoredMe
     endEphemeral: ephemeral
       ? (ephemeralEnded ? refused("ephemeralEnded", "This ephemeral conversation has already ended.") : allowed)
       : refused("notEphemeral", "Only ephemeral conversations can be ended for both participants."),
+    changeAvatar: (!space && !group)
+      ? refused("notGroupOrSpace", "Only group conversations and spaces can have a custom cover.")
+      : conversation.encrypted
+        ? refused("encrypted", "Encrypted conversations don't support custom covers.")
+      : guest
+        ? refused("guest", "Guests can't change a conversation's cover.")
+      : space
+        ? (isAdmin || manager ? allowed : refused("managers", "Only space managers or organization administrators can change the cover."))
+      : (isAdmin || Boolean(policy.isGroupManager) ? allowed : refused("groupManagers", "Only the group's manager or organization administrators can change the cover.")),
   };
+}
+
+/**
+ * Effective manager of a group conversation without introducing a separate group role:
+ * the creator while they remain an active non-guest member, otherwise the earliest
+ * active non-guest member in join order (`added_at`, `user_id`).
+ */
+export function groupManagerOf(
+  conversation: Pick<StoredConversation, "kind" | "createdBy">,
+  orderedActiveMembers: readonly string[],
+  roles: ReadonlyMap<string, WorkspaceRole>,
+): string | undefined {
+  if (conversation.kind !== "group") return undefined;
+  const eligible = orderedActiveMembers.filter((user) => {
+    const memberRole = roles.get(user);
+    return memberRole !== undefined && memberRole !== "guest";
+  });
+  if (eligible.includes(conversation.createdBy)) return conversation.createdBy;
+  return eligible[0];
 }
 
 /**

@@ -204,7 +204,7 @@ test("OD2: the move puts each picture the SDK kept onto a part of its document's
   const failing = { database: sdk.database, blobStore: { ...sdk.blobStore, open: async () => { throw new Error("unreadable"); } } };
   fake.parts.clear();
   assert.equal((await movePictures({ legacy: failing, documents: fake.documents, workspaceOf })).failed, 2);
-  assert.equal(await sdk.database.get(MOVE_DONE, { userID: "x", customData: {}, request: {} }), null);
+  assert.equal(await sdk.database.get(MOVE_DONE, { userID: "x", customData: {}, request: { fileID: MOVE_DONE } }), null);
   const empty = sdkStore();
   await movePictures({ legacy: empty, documents: fake.documents, workspaceOf });
   assert.equal(empty.records.size, 0);

@@ -275,6 +275,7 @@ function projectFact(stored: StoredBitemporalFact): BitemporalFact {
 }
 
 export interface BitemporalOptions {
+  eraseIndexedPassages?(workspace: string, ids: string[]): Promise<void>;
   store: KnowledgeRepository;
   sources: ReadonlyMap<string, IndexedSource>;
   off(workspace: string): Promise<ReadonlySet<string>>;
@@ -287,6 +288,7 @@ export interface BitemporalOptions {
 }
 
 export function createBitemporalKnowledge({
+  eraseIndexedPassages,
   store,
   sources,
   off,
@@ -1207,9 +1209,10 @@ export function createBitemporalKnowledge({
         if (profile.email) extraKeys.push(profile.email.toLowerCase());
       }
     }
-    const counts = store.erasePersonFacts
+    const { erasedPassageIds, ...counts } = store.erasePersonFacts
       ? await store.erasePersonFacts(context.workspace, targetUser, personEntityId, extraKeys)
-      : { factsDeleted: 0, relationsDeleted: 0, conflictsCleaned: 0, exclusionsDeleted: 0 };
+      : { factsDeleted: 0, relationsDeleted: 0, conflictsCleaned: 0, exclusionsDeleted: 0, erasedPassageIds: [] };
+    await eraseIndexedPassages?.(context.workspace, erasedPassageIds ?? []);
     const erasedAt = now();
 
     // Audit confirms erasure occurred with ZERO erased content (U.6).

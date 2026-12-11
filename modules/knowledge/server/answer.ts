@@ -147,7 +147,7 @@ export function knowledgeAnswers(
         passages = await index.evidence(requested, filters, context, await shared?.());
       } else {
         const searchPage = await search({ ...filters, query: question, limit }, context, shared);
-        passages = searchPage.passages;
+        passages = [...searchPage.passages, ...searchPage.relatedClues?.map(clue => clue.passage) ?? []].slice(0, 20);
         missingHistoricalVersions = searchPage.missingHistoricalVersions;
         if (searchPage.facts?.length) facts = searchPage.facts;
         if (searchPage.conflicts?.length) {

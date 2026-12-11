@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
+import { createSearchEngine } from "@open-workspace/engine-search";
 import { redactSearchQuery } from "@open-workspace/core/audit-families";
 import { translateSettings } from "@open-workspace/core/configuration";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
@@ -37,6 +38,8 @@ import { createBitemporalKnowledge, resolveBitemporalWindow } from "./bitemporal
 import { knowledgeExtraction, type ExtractionJob } from "./extraction.ts";
 import { expertiseCapabilities, knowledgeProfile } from "./expertise.ts";
 import { openSearch } from "./opensearch.ts";
+import { searchRankers } from "./ranker.ts";
+import { tantivy } from "./tantivy.ts";
 import { knowledgeAnswers, sharedRead } from "./answer.ts";
 import { audienceAnswers, passageReader } from "./audience.ts";
 import { KNOWLEDGE_REPOSITORY, type GraphFact } from "./repository.ts";
@@ -141,6 +144,9 @@ export const knowledge: ServerModule = {
         entityType: { type: "string" }, predicate: { type: "string" },
         winningFactId: { type: "string" }, resolvedBy: { type: "string" },
       } } },
+    { type: "knowledge.search.rebuilding", version: 1,
+      description: "An administrator requested a rebuild of the organization's derived local search index.",
+      data: { type: "object", properties: {}, additionalProperties: false } },
     { type: "knowledge.person.erased", version: 1,
       description: "Every bitemporal version of knowledge facts about or attributed to a person was physically erased without retaining erased content.",
       data: { type: "object", required: ["userId", "factsDeleted", "relationsDeleted", "conflictsCleaned", "exclusionsDeleted"], properties: {
@@ -206,7 +212,14 @@ export const knowledge: ServerModule = {
     const off = async (workspace: string): Promise<ReadonlySet<string>> =>
       new Set((await services.get(CONFIGURATION).value<string[]>("workspace.servicesOff", { organization: workspace }) ?? []).filter(id => !essential.has(id)));
     const key = () => secretKey(host.config.secretKey, join(host.config.data, "secret.key"));
-    const backend = openSearch(store, services.get(CONFIGURATION), key, workspace => host.isOn(workspace, { fresh: true }), services.find(REGION_POLICY));
+    const authorization = services.find(AUTHORIZATION);
+    const backend = openSearch(store, services.get(CONFIGURATION), key, workspace => host.isOn(workspace, { fresh: true }), services.find(REGION_POLICY), authorization);
+    const engine = host.config.searchEngine === "database" ? undefined : createSearchEngine({ directory: join(host.config.data, "search-index") });
+    const local = tantivy(store, engine, authorization, async (workspace, key) => {
+      const task = await tasks.enqueue("knowledge.search.local", {}, syncContext(workspace, key), { idempotencyKey: key, runAfter: now() + 200 });
+      if (task.state === "failed") await tasks.retry(task.id);
+    });
+    const ranking = searchRankers(authorization, backend, local);
     const uploads = uploadText(services.get(CONFIGURATION), services.find(REGION_POLICY), () => services.find(PDF_PASSAGES)?.read, store,
       async (workspace, places) => await host.isOn(workspace, { fresh: true }) && await store.enabled(workspace, "drive", places),
       async (resource, version, pending) => {
@@ -218,7 +231,7 @@ export const knowledge: ServerModule = {
     services.provide(UPLOAD_PASSAGES, uploads.port);
     const now = host.now ?? Date.now;
     let bitemporalRef: ReturnType<typeof createBitemporalKnowledge> | undefined;
-    const index = knowledgeService(store, types, key, services.find(MODELS), (id, context) => graph.require(id, context), backend, now, () => bitemporalRef);
+    const index = knowledgeService(store, types, key, services.find(MODELS), (id, context) => graph.require(id, context), ranking, now, () => bitemporalRef, authorization);
     async function extractionEnabled(workspace: string, type: string) {
       const source = extractionSources.find(entry => entry.type === type);
       return Boolean(source && await host.isOn(workspace, { fresh: true }) && await services.get(CONFIGURATION).value<boolean>(source.setting, { organization: workspace }));
@@ -227,7 +240,12 @@ export const knowledge: ServerModule = {
       await extractionEnabled(workspace, source.type) ? source.type : undefined))).filter(type => type !== undefined));
     const expertiseEnabled = async (workspace: string) => await host.isOn(workspace, { fresh: true }) &&
       await services.get(CONFIGURATION).value<boolean>("knowledge.expertise", { organization: workspace }) === true;
-    const graph = knowledgeGraph({ store, sources: types, ontology, visiblePassages: index.visible, people: services.find(MEMBERSHIPS), off, extractionTypes, expertise: expertiseEnabled, now });
+    const graph = knowledgeGraph({ store, sources: types, ontology, visiblePassages: index.visible, people: services.find(MEMBERSHIPS), off, extractionTypes, expertise: expertiseEnabled, now,
+      async blocked(context, resource) {
+        const acl = await authorization?.indexTokensFor?.(resource);
+        return !acl || !!context.delegation?.rules?.blockedSensitivityLabels?.some(label => acl.labels.includes("label:" + label.trim().toLowerCase()));
+      },
+    });
     const memberships = services.find(MEMBERSHIPS);
     const adminPrivileges = services.find(ADMIN_PRIVILEGES);
     const notifications = services.find(NOTIFICATIONS);
@@ -246,6 +264,7 @@ export const knowledge: ServerModule = {
       },
     });
     const bitemporal = createBitemporalKnowledge({
+      eraseIndexedPassages: local.erase,
       store,
       sources: types,
       off,
@@ -386,21 +405,30 @@ export const knowledge: ServerModule = {
         return results;
       },
     });
-    const searchSources = workspaceSearch(index, queries, key, off, (workspace, module, places) => store.enabled(workspace, module, places),
+    const federated = workspaceSearch(index, queries, key, off, (workspace, module, places) => store.enabled(workspace, module, places),
       async (ids, { entity, ...filters }, context, shared) => {
         if (!ids.length) return [];
         if (entity) await graph.require(entity, context);
         const rows = await store.searchPassages(context.workspace, ids, { ...filters, about: entity });
         const passages = rows.map(row => row.passage);
-        const allowed = await index.visible(context, passages, shared?.passages);
+        const allowed = await index.visible(context, passages, shared?.passages, undefined, filters.entityType);
         const result = [];
         for (const hit of passages) if (allowed.has(hit.id) && (!shared || await sharedRead(shared, hit.resource))) result.push(hit);
         return result;
       });
+    const searchSources = { ...federated, async search(...args: Parameters<typeof federated.search>) {
+      const [input, context, shared] = args;
+      const page = await federated.search(...args);
+      if (input.expandEntities && !shared && !input.cursor && input.asOf === undefined && input.knownAt === undefined && page.passages.length) {
+        const seeds = page.passages.filter(passage => !passage.id.startsWith("source."));
+        if (seeds.length) page.relatedClues = await index.clues(input, context, seeds, await graph.clueTargets(seeds, context));
+      }
+      return page;
+    } };
     // Audience safety (AX2): for one person present in a shared place, which indexed passages they may read now, as
     // each source's own module answers it.
     services.find(AUDIENCES)?.registerReader(passageReader(
-      async (workspace, ids) => (await store.searchPassages(workspace, ids, {})).map(row => row.passage), index.visible, workspace => host.isOn(workspace, { fresh: true })));
+      async (workspace, ids) => (await store.searchPassages(workspace, ids, {})).map(row => row.passage).filter(publicSource), index.visible, workspace => host.isOn(workspace, { fresh: true })));
     const answers = knowledgeAnswers(searchSources, services.find(MODELS), { bitemporal: () => bitemporal, now });
     const sharedAccess = (service: ExecutionContext, shared: NonNullable<Parameters<typeof answers.answer>[3]>) =>
       async (candidates?: readonly string[]) => {
@@ -419,21 +447,38 @@ export const knowledge: ServerModule = {
     // Answers given where others hear or read them (AX2): only what everyone present in the place may read.
     // Without the audience service no place has an audience, so nothing is answered there.
     const audiences = services.find(AUDIENCES) ?? { register() {}, registerReader() {}, of: async () => undefined, readable: async () => [] };
-    services.provide(AUDIENCE_ANSWERS, audienceAnswers({ search: (input, context) => index.search(input, context), get: searchSources.get, visible: index.visible }, audiences, services.find(MODELS), async reader => {
+    function publicSource(passage: { resource: ResourceRef }) { return !types.get(passage.resource.type)?.private; }
+    services.provide(AUDIENCE_ANSWERS, audienceAnswers({ async search(input, context) {
+      const page = await index.search(input, context);
+      return { passages: page.passages.filter(publicSource) };
+    }, get: searchSources.get, visible: index.visible }, audiences, services.find(MODELS), async reader => {
       if (!await host.isOn(reader.workspace, { fresh: true })) throw new WorkspaceError("not_enabled", "Knowledge is unavailable.");
     }));
     const tasks = services.get(TASKS);
     const timings = { index_jobs: 0, index_queue_ms: 0, index_run_ms: 0 };
     tasks.defineQueue({ name: "knowledge.index", concurrency: 2, organizationShare: 1, timeoutMs: 60_000, maxWaiting: 10_000, maxWaitingPerOrganization: 1000 });
     tasks.defineQueue({ name: "knowledge.search-sync", concurrency: 1, organizationShare: 1, timeoutMs: 180_000, maxWaiting: 1000, maxWaitingPerOrganization: 10 });
+    tasks.defineQueue({ name: "knowledge.local-index", concurrency: 1, organizationShare: 1, timeoutMs: 180_000, maxWaiting: 1000, maxWaitingPerOrganization: 20 });
     const syncContext = (workspace: string, requestId: string): ExecutionContext => ({ workspace, actor: SYSTEM_ACTOR, scopes: ["read"], channel: "automation", requestId });
     async function scheduleSearch(workspace: string) {
+      await local.schedule(workspace);
       const work = await backend.next(workspace);
       if (!work) return;
       const key = JSON.stringify(["search.sync.v1", work.b.target, work.changes[0]]);
       const task = await tasks.enqueue("knowledge.search.sync", {}, syncContext(workspace, key), { idempotencyKey: key });
       if (task.state === "failed") await tasks.retry(task.id);
     }
+    tasks.define({ kind: "knowledge.search.local", queue: "knowledge.local-index", description: "Update the local keyword index.",
+      async run(_input, { context, signal }) {
+        if (context.actor.kind !== "system") throw new WorkspaceError("forbidden", "Only the knowledge worker updates the search index.");
+        await local.sync(context.workspace, signal);
+      } });
+    tasks.define({ kind: "knowledge.acl.refresh", queue: "knowledge.index", description: "Refresh the access filters of one indexed resource.",
+      async run(resource: ResourceRef, { context }) {
+        if (context.actor.kind !== "system" || context.workspace !== resource.workspace) throw new WorkspaceError("forbidden", "A worker in the source organization is required.");
+        await store.refreshSearchAcl(resource);
+        await scheduleSearch(resource.workspace);
+      } });
     tasks.define({ kind: "knowledge.search.sync", queue: "knowledge.search-sync", waitForService: true, description: "Synchronize the workspace's opaque search terms with its approved cluster.",
       async run(_input, { context, signal }) {
         if (context.actor.kind !== "system") throw new WorkspaceError("forbidden", "Only the knowledge worker updates the search index.");
@@ -497,6 +542,7 @@ export const knowledge: ServerModule = {
     });
     services.provide(INDEXING_CONTROLS, indexingControls(store, () => [...types.values(), ...queries.values()], services.find(MEMBERSHIPS), async (context, target, enabled, version) => {
       await services.get(EVENTS).publish(context, "knowledge.indexing.changed", { ...target, enabled, version });
+      if (engine) await tasks.enqueue("knowledge.search.local", {}, syncContext(context.workspace, "scope:" + version));
       if (await services.get(CONFIGURATION).value<boolean>(backendKeys.enabled, { organization: context.workspace })) {
         await tasks.enqueue("knowledge.search.sync", {}, syncContext(context.workspace, "scope:" + version), { idempotencyKey: "scope:" + version });
       }
@@ -557,6 +603,7 @@ export const knowledge: ServerModule = {
       const unchecked = ontology.sourceTypes().filter(type => !types.has(type));
       if (unchecked.length) host.app.log.warn(`Facts taken from ${unchecked.join(", ")} are not kept: no module offers these resources to the content index, so nobody could be told whether they may read them.`);
       for (const workspace of await store.workspaceIds()) {
+        await local.ensure(workspace);
         await scheduleSearch(workspace);
         for (const [type, source] of types) {
           if ((await source.existing(workspace, undefined, 1)).resources.length)
@@ -589,6 +636,17 @@ export const knowledge: ServerModule = {
       },
     });
     services.get(EVENTS).subscribe({
+      name: "knowledge.acl", types: ["authorization.access.changed", "drive.file.label.changed", "todos.list.shared", "calendar.access.changed", "calendar.calendar.updated"],
+      async handle(event) {
+        const data = event.data as { type?: string; resource?: string; fileId?: string; list?: string; calendar?: string };
+        const type = data.fileId ? "drive.file" : data.list ? "todos.list" : data.calendar ? "calendar.calendar" : data.type;
+        const id = data.fileId ?? data.list ?? data.calendar ?? data.resource;
+        if (!type || !id || !types.has(type) && !["todos.list", "calendar.calendar"].includes(type)) return;
+        await tasks.enqueue("knowledge.acl.refresh", { type, id, workspace: event.workspace }, syncContext(event.workspace, event.id),
+          { priority: "interactive", idempotencyKey: event.id });
+      },
+    });
+    services.get(EVENTS).subscribe({
       name: "knowledge.index", types: ["*"],
       wants: event => ontology.feeds(event.type) || [...types.values()].some(source => source.events.includes(event.type)),
       async handle(event) {
@@ -606,7 +664,11 @@ export const knowledge: ServerModule = {
         }
         for (const [type, source] of types) {
           if (!source.events.includes(event.type)) continue;
-          for (const ref of await source.affected(event)) {
+          const refs = [...await source.affected(event)];
+          for (const place of source.affectedPlaces?.(event) ?? []) {
+            refs.push(...(await store.resourcesInPlace(event.workspace, place)).filter(ref => ref.type === type));
+          }
+          for (const ref of refs) {
             if (ref.workspace !== event.workspace || ref.type !== type) throw new Error("The index event named a resource outside its source.");
             // The task that carries a resource's facts indexes it too.
             if (withFacts.has(JSON.stringify(ref))) continue;
@@ -618,7 +680,7 @@ export const knowledge: ServerModule = {
     const sourceList: Capability = { definition: knowledgeCapabilities.sources, async run(_input, context) {
       const disabled = await off(context.workspace);
       const sources: { module: string; type: string }[] = [];
-      for (const [type, { module }] of [...types, ...queries]) {
+      for (const [type, { module }] of new Map<string, { module: string }>([...queries, ...types])) {
         if (!disabled.has(module) && await store.enabled(context.workspace, module, [])) sources.push({ type, module });
       }
       return { sources: sources.sort((a, b) => a.type.localeCompare(b.type)) };
@@ -701,7 +763,14 @@ export const knowledge: ServerModule = {
       } },
       { definition: knowledgeBackendCapabilities.status, async run(_input, context) {
         if (!context.scopes.includes("admin") && !administers(context.role)) throw new WorkspaceError("forbidden", "Only organization administrators inspect their index.");
-        return backend.state(context.workspace);
+        return { ...await backend.state(context.workspace), local: await local.status(context.workspace) };
+      } },
+      { definition: knowledgeBackendCapabilities.rebuild, async run(_input, context) {
+        if (!context.scopes.includes("admin") && !administers(context.role)) throw new WorkspaceError("forbidden", "Only organization administrators rebuild their index.");
+        if (!local.available) throw new WorkspaceError("not_enabled", "The embedded search engine is unavailable.");
+        await local.rebuild(context.workspace);
+        await services.get(EVENTS).publish(context, "knowledge.search.rebuilding", {});
+        return { queued: true };
       } },
       { definition: knowledgeBackendCapabilities.test, async run(_input, context) {
         if (context.actor.kind !== "person" || context.actor.agent || context.delegation || !context.scopes.includes("admin")) throw new WorkspaceError("forbidden", "Only a deployment administrator can test the OpenSearch connection.");
@@ -743,6 +812,10 @@ export const knowledge: ServerModule = {
         capabilities: () => services.find(CAPABILITIES),
       });
     }
-    return { measures: () => ({ ...timings, ...index.measures() }), capabilities: [sourceList, search, get, ...searchAdministration, describe, entity, entities, related, answer, ...expertise, ...organization.capabilities, ...notebooks, ...bitemporal.capabilities, ...evidenceExtraction.capabilities] as Capability[] };
+    return { close: () => engine?.close(), measures() {
+      const { state, docs, lag, diskBytes } = local.summary();
+      return { ...timings, ...index.measures(), search_active: Number(state === "active"), search_catching_up: Number(state === "catching_up"),
+        search_fallback_database: Number(state === "fallback_database"), search_documents: docs, search_lag: lag, search_disk_bytes: diskBytes };
+    }, capabilities: [sourceList, search, get, ...searchAdministration, describe, entity, entities, related, answer, ...expertise, ...organization.capabilities, ...notebooks, ...bitemporal.capabilities, ...evidenceExtraction.capabilities] as Capability[] };
   },
 };

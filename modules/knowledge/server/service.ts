@@ -6,7 +6,8 @@ import { confirmedSpeechType, knowledgeEmbeddingUse, speakerRelation, type Bitem
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { MISSING_HISTORICAL_VERSION_REASON, resolveBitemporalWindow, type BitemporalWindow } from "./bitemporal.ts";
 import { entityOf, relationId } from "./ontology.ts";
-import type { openSearch } from "./opensearch.ts";
+import type { Authorization } from "@open-workspace/server-core/authorization";
+import { hybrid, placeKey, type searchRankers } from "./ranker.ts";
 import type { ModelService } from "@open-workspace/server-core/models";
 import { passageVectors } from "./embeddings.ts";
 import type { IndexedSource, SharedFileAccess } from "@open-workspace/server-core/knowledge";
@@ -53,8 +54,8 @@ export interface ServiceBitemporalHooks {
  * `entityVisible` refuses, for a search limited to an entity of the graph, an entity the caller may not see (graph.ts).
  */
 export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMap<string, IndexedSource>, secret: () => Buffer, models?: ModelService,
-  entityVisible?: (id: string, context: ExecutionContext) => Promise<void>, external?: Pick<ReturnType<typeof openSearch>, "ranker">,
-  now: () => number = Date.now, bitemporal?: () => ServiceBitemporalHooks | undefined) {
+  entityVisible?: (id: string, context: ExecutionContext) => Promise<void>, external?: ReturnType<typeof searchRankers>,
+  now: () => number = Date.now, bitemporal?: () => ServiceBitemporalHooks | undefined, authorization?: Authorization) {
   /**
    * Indexes a resource as it is now. `facts` are what an event stated with this resource as their source (KG2): they
    * are kept only together with a current index of the resource, so a fact is never held for a source that is gone,
@@ -129,7 +130,7 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
     if (published && extractionRevision !== undefined) return { resource, revision: extractionRevision };
   }
 
-  async function visible(context: ExecutionContext, candidates: KnowledgePassage[], additional?: SharedAnswerScope["passages"], mode?: "candidate") {
+  async function visible(context: ExecutionContext, candidates: KnowledgePassage[], additional?: SharedAnswerScope["passages"], mode?: "candidate", entityType?: string) {
     const groups = new Map<string, KnowledgePassage[]>();
     for (const p of candidates) {
       if (p.resource.workspace !== context.workspace) continue;
@@ -144,9 +145,17 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
       const reader = additional?.type === type ? additional.reader : context;
       const unique = new Map(entries.map(p => [JSON.stringify(identityOf(p.resource)), p.resource]));
       const refs = [...unique.values()];
-      const revisions = await source.readableRevisions(reader, refs, mode);
+      const revisions = await source.readableRevisions(reader, refs, mode, entityType);
       if (revisions.length !== refs.length) throw new Error("A knowledge source returned an incomplete access check.");
       const byRef = new Map([...unique.keys()].map((key, i) => [key, revisions[i]]));
+      const blocked = reader.delegation?.rules?.blockedSensitivityLabels;
+      if (blocked?.length) {
+        const denied = new Set(blocked.map(label => "label:" + label.trim().toLowerCase()));
+        for (const [key, ref] of unique) {
+          const acl = await authorization?.indexTokensFor?.(ref);
+          if (!acl || acl.labels.some(label => denied.has(label))) byRef.delete(key);
+        }
+      }
       for (const p of entries) if (p.revision === byRef.get(JSON.stringify(identityOf(p.resource)))) allowed.add(p.id);
     }
     return allowed;
@@ -245,7 +254,7 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
     if (!Number.isFinite(value.score) || typeof value.id !== "string" || typeof value.model !== "string") throw bad();
     return value;
   }
-  async function search(input: KnowledgeSearchInput, context: ExecutionContext, shared?: SharedAnswerScope, databaseOnly = false): Promise<KnowledgeSearchPage> {
+  async function search(input: KnowledgeSearchInput, context: ExecutionContext, shared?: SharedAnswerScope, failed: string[] = []): Promise<KnowledgeSearchPage> {
     if (input.place && input.place.workspace !== context.workspace) throw new WorkspaceError("invalid_input", "The search place must belong to this organization.");
     const window = resolveBitemporalWindow(input, now());
     const words = indexWords(input.query, context.localization?.uiLocale ?? "und");
@@ -313,16 +322,16 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
     }
 
     const queryKey = keyOf([context.workspace, context.actor.kind, context.actor.id, context.delegation?.grant, input.query, words,
-      input.module, input.type, input.place && identityOf(input.place), input.entity, input.field, input.person, input.from, input.to, input.ranking]);
+      input.module, input.type, input.place && identityOf(input.place), input.entity, input.field, input.person, input.from, input.to, input.ranking,
+      input.entityType, input.expandEntities]);
     const position = input.cursor ? resume(queryKey, input.cursor) : undefined;
     const [vector] = input.ranking === "keyword" ? [] : await passageVectors(models, [input.query], context, undefined, shared?.authorize);
     const localModel = [vector?.connection, vector?.model, vector?.values.length];
     const localId = keyOf(localModel);
-    const canRank = !databaseOnly && position?.model !== localId && !vector && !shared && !input.place && !input.entity &&
-      !input.field && !input.person && input.from === undefined && input.to === undefined;
-    const ranked = canRank ? await external?.ranker(context) : undefined;
+    const rankers = !shared && position?.model !== localId ? await external?.rankers(context) : undefined;
+    const ranked = rankers?.find(ranker => !failed.includes(ranker.id) && (!position || keyOf([...localModel, ranker.id]) === position.model));
     const model = ranked ? keyOf([...localModel, ranked.id]) : localId;
-    if (position && position.model !== model) throw new WorkspaceError("invalid_input", "The semantic search model has changed since this page.");
+    if (position && position.model !== model) throw new WorkspaceError("invalid_input", "The search backend or model changed. Search again.", { detail: { reason: "cursor_expired" } });
     let after: CandidateCursor | undefined = position;
     const kept: IndexCandidate[] = [];
     const mode = needsProductGrant(context) ? "candidate" : undefined;
@@ -330,7 +339,7 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
       let passages = kept.map(hit => hit.passage);
       if (mode) {
         // Lookahead and denied-fanout scans must not spend a one-time grant on a resource outside this page.
-        const admitted = await visible(context, passages, shared?.passages);
+        const admitted = await visible(context, passages, shared?.passages, undefined, input.entityType);
         passages = passages.filter(hit => admitted.has(hit.id));
       }
       const factData = !shared && bitemporal?.()
@@ -351,17 +360,17 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
     const weighed = new Set<string>();
     let batches = 0;
     for (;;) {
-      const rankedQuery = { workspace: context.workspace, words, vector, module: input.module, type: input.type, place: input.place, about: input.entity,
+      const rankedQuery = { workspace: context.workspace, words, vector, module: input.module, type: input.type, place: input.place, about: input.entity, entityType: input.entityType,
         field: input.field, person: input.person, from: input.from, to: input.to, resources: narrowed ?? shared?.resources, includePlace: shared?.passages, after, limit: batchSize };
       let batch: IndexCandidate[];
       if (ranked) {
-        try { batch = await ranked.rank(rankedQuery); }
+        try { batch = vector ? await hybrid(store, ranked, rankedQuery) : await ranked.rank(rankedQuery); }
         catch {
           if (input.cursor) throw new WorkspaceError("unavailable", "The search index changed or is unavailable. Start the search again.");
-          return search(input, context, shared, true);
+          return search(input, context, shared, [...failed, ranked.id]);
         }
       } else batch = await store.search(rankedQuery);
-      const allowed = await visible(context, batch.map(c => c.passage), shared?.passages, mode);
+      const allowed = await visible(context, batch.map(c => c.passage), shared?.passages, mode, input.entityType);
       for (const hit of batch) {
         if (!allowed.has(hit.passage.id)) continue;
         if (shared) {
@@ -402,6 +411,32 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
       }
     }
   }
+  async function clues(input: KnowledgeSearchInput, context: ExecutionContext, seeds: KnowledgePassage[],
+    targets: { id: string; type: string; relation: string; resources: Set<string> }[]) {
+    const found: NonNullable<KnowledgeSearchPage["relatedClues"]> = [];
+    if (!targets.length) return found;
+    const seen = new Set(seeds.map(hit => hit.id));
+    const rankers = await external?.rankers(context) ?? [];
+    for (const { id, type, relation, resources } of targets) {
+      const query = { workspace: context.workspace, words: [], about: id, entityType: input.entityType, module: input.module,
+        type: input.type, field: input.field, person: input.person, place: input.place, from: input.from, to: input.to, limit: 40 };
+      let rows: IndexCandidate[] | undefined;
+      for (const ranker of rankers) {
+        rows = await ranker.rank(query).catch(() => undefined);
+        if (rows) break;
+      }
+      rows ??= await store.search(query);
+      const candidates = rows.map(row => row.passage).filter(p => !seen.has(p.id) && resources.has(placeKey(p.resource)));
+      const allowed = await visible(context, candidates, undefined, undefined, input.entityType);
+      for (const passage of candidates) {
+        if (!allowed.has(passage.id)) continue;
+        seen.add(passage.id);
+        found.push({ passage, viaEntity: { id, type }, relation });
+        if (found.length === 10) return found;
+      }
+    }
+    return found;
+  }
   async function get(id: string, context: ExecutionContext) {
     const passage = await store.passage(context.workspace, id);
     if (!passage || !(await visible(context, [passage])).has(id)) throw notFound();
@@ -418,5 +453,5 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
       if (elapsed < 1000) timings.search_within_one_second++;
     }
   }
-  return { index, search: measuredSearch, get, visible, visibleHistorical, readableResources, measures: () => ({ ...timings }) };
+  return { index, search: measuredSearch, clues, get, visible, visibleHistorical, readableResources, measures: () => ({ ...timings }) };
 }

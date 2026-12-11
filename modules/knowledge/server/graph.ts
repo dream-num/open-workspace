@@ -43,6 +43,7 @@ function nameOf(text: string) {
 }
 
 export interface GraphOptions {
+  blocked?(context: ExecutionContext, resource: ResourceRef): Promise<boolean>;
   store: KnowledgeRepository;
   sources: ReadonlyMap<string, IndexedSource>;
   ontology: Ontology;
@@ -56,7 +57,7 @@ export interface GraphOptions {
   now?: () => number;
 }
 
-export function knowledgeGraph({ store, sources, ontology, visiblePassages, people, off, extractionTypes, expertise, now = Date.now }: GraphOptions) {
+export function knowledgeGraph({ store, sources, ontology, visiblePassages, people, off, extractionTypes, expertise, blocked, now = Date.now }: GraphOptions) {
   /** One call's view: what the caller may read is asked once per resource and never kept beyond the call. */
   async function viewOf(context: ExecutionContext, entityStore: Pick<KnowledgeRepository, "entities"> = store, window?: BitemporalWindow) {
     const workspace = context.workspace;
@@ -74,6 +75,7 @@ export function knowledgeGraph({ store, sources, ontology, visiblePassages, peop
         // Another organization's resource, one nobody offers to the index, or one of a module turned off: unreadable.
         readable.set(key, undefined);
         if (ref.workspace !== workspace || !source || turnedOff.has(source.module)) continue;
+        if (context.delegation?.rules?.blockedSensitivityLabels?.length && await blocked?.(context, ref)) continue;
         groups.set(ref.type, [...groups.get(ref.type) ?? [], ref]);
       }
       for (const [type, group] of groups) {
@@ -375,5 +377,33 @@ export function knowledgeGraph({ store, sources, ontology, visiblePassages, peop
     const page = suggestions.slice(0, pageSize);
     return { suggestions: page, ...(!exact && page.length > 0 && (done || suggestions.length > page.length) && { nextAfter: page[page.length - 1].label }) };
   }
-  return { get, search, related, describe, require, recurring };
+  /** Only a visible edge connecting an admitted seed to its other endpoint can explain a clue. */
+  async function clueTargets(passages: KnowledgePassage[], context: ExecutionContext) {
+    const seeds = passages.slice(0, 5).map(passage => passage.resource);
+    const keys = new Set(seeds.map(keyOf));
+    const associations = await store.searchEntities(context.workspace, seeds);
+    const ids = [...new Set(associations.flatMap(row => row.entityIds))].slice(0, 5);
+    if (!ids.length) return [];
+    const view = await viewOf(context);
+    const relations = await store.relationsOf(context.workspace, ids, { limit: PAGE });
+    const visible = await view.seen(relations);
+    const targets = new Map<string, { id: string; type: string; relation: string; resources: Set<string> }>();
+    for (const edge of relations) {
+      const sources = visible.get(edge.id);
+      if (!sources) continue;
+      for (const [from, to] of [[edge.from, edge.to], [edge.to, edge.from]]) {
+        const seed = view.entities.get(from), other = view.entities.get(to);
+        if (!ids.includes(from) || !seed || !other || other.principal) continue;
+        if (!(seed.resource && keys.has(keyOf(seed.resource))) && !sources.some(source => keys.has(keyOf(source.resource)))) continue;
+        if (!targets.has(to) && targets.size === 10) continue;
+        const target = targets.get(to) ?? { id: to, type: other.type, relation: edge.type, resources: new Set<string>() };
+        if (other.resource) target.resources.add(keyOf(other.resource));
+        for (const source of sources) target.resources.add(keyOf(source.resource));
+        targets.set(to, target);
+      }
+    }
+    return [...targets.values()];
+  }
+
+  return { get, search, related, describe, require, recurring, clueTargets };
 }

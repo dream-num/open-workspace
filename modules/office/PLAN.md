@@ -142,7 +142,8 @@ Needs: OD1 (Drive's parts), W8. [Decision 0093](../../docs/decisions/0093-one-dr
 2. The SDK's file service answered from parts for every picture and attachment of a unit; the editors name the document in the address they sign; the export names it; a tool's picture a part named by its hash; an import into a unit the SDK makes refused (`server/embedded-parts.ts`, `exchange.ts`, `client/collaboration.ts`). Done
 3. An imported document's inline pictures made parts as its unit is made (`server/pictures.ts`, `collaboration.ts`). Done
 4. Pictures the SDK kept before parts moved onto parts at each start where the worker runs (`server/pictures-move.ts`). Done
-5. Which parts a document's content and open worktrees use, for Drive (`exchange.ts`). Done
+5. Which parts a document's content, open worktrees and Drive's kept drafts use, for Drive (`exchange.ts`). Done
+6. After the review: a document made from a template or translated owns its pictures; Drive's kept drafts in the parts in use; `forDraft` only for a worktree's change; a full storage told as such; a finished move remembered. Done
 
 | Id | Scenario | Held by |
 | --- | --- | --- |
@@ -151,7 +152,9 @@ Needs: OD1 (Drive's parts), W8. [Decision 0093](../../docs/decisions/0093-one-dr
 | OD2-AT-13 | The original and the copy exported to Word carry the picture | The same |
 | OD2-AT-14 | An imported Word file's picture is a part of the new document once its unit is made, the content names it, it is read and exported; the conversion's files are the SDK's, not parts, and the file it read is gone after the conversion; an import into a unit the SDK would make is refused | The same; the sweep of conversion files in `server/embedded-parts.test.ts` |
 | OD2-AT-15 | Pictures the SDK kept before render and export before the move, with or without the document named; the server's next start moves them onto parts of their files under the same names, without rewriting the content; they render and export after, under the document's access; the SDK's record stays | `apps/api/src/office-pictures.test.ts` on both databases; a run again in `server/embedded-parts.test.ts` |
-| OD2-AT-16 | Office answers which parts a presentation's content and its open worktrees use: a picture only an open worktree names is in use until the worktree is discarded; a document never opened is read from Drive; another organization's file and a folder have no answer | `apps/api/src/office-pictures.test.ts` on both databases |
+| OD2-AT-16 | Office answers which parts a presentation's content, its open worktrees and the drafts Drive keeps of it use: a picture only an open worktree names is in use until the worktree is discarded, and one only a kept draft names is in use while the draft is kept; the answer says when its reading began; a document never opened is read from Drive; another organization's file and a folder have no answer | `apps/api/src/office-pictures.test.ts` on both databases |
+| OD2-AT-18 | A document made from an organization template owns the pictures its source had as parts once opened, also after the source went to Trash, and they are refused to someone without access | `apps/api/src/office-pictures.test.ts` on SQLite and PostgreSQL |
+| OD2-AT-19 | A translated copy owns copies of its source's parts and shows the picture under its own access | The same |
 | OD2-AT-17 | In the page: a picture inserted in a Doc and a Sheet is a part of the file and renders after a reload; a copy made in Drive renders it; a viewer sees it; someone without access cannot read it by its address | `tests/office-pictures.spec.ts` in Chrome, on the server with accounts |
 
 ## Every step

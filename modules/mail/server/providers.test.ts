@@ -535,8 +535,13 @@ test("E2: Microsoft 365 counts its folders, archives, deletes and restores, and 
   const ada = as("ada");
   const OUTLOOK = "ada@contoso.test";
   await accounts.finish(ada, await signIn((await accounts.connect(ada, { provider: "microsoft" })).authorizationUrl));
-  await control(stand, "deliver", { provider: "microsoft", to: OUTLOOK, from: "carol@example.com", subject: "Report", text: "Attached soon." });
+  await control(stand, "deliver", { provider: "microsoft", to: OUTLOOK, from: "carol@example.com", subject: "Report", text: "Please review.", attachments: [
+    { "@odata.type": "#microsoft.graph.fileAttachment", id: "notes", name: "notes.txt", contentType: "text/plain", size: 1, contentBytes: "Qg==" },
+    { "@odata.type": "#microsoft.graph.itemAttachment", id: "invite", name: "Calendar invitation" },
+    { "@odata.type": "#microsoft.graph.referenceAttachment", id: "link", name: "Remote attachment" },
+  ] });
   const [report] = (await mail.search(ada, { mailbox: OUTLOOK })).messages;
+  assert.deepEqual(report.attachments?.map(file => file.name), ["notes.txt"]);
   assert.deepEqual((await mail.folders(ada, { mailbox: OUTLOOK })).folders.find((entry) => entry.folder === "inbox"), { folder: "inbox", total: 1, unread: 1 });
 
   await mail.move(ada, { mailbox: OUTLOOK, messages: [report.id], to: "trash" });

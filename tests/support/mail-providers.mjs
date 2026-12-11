@@ -403,7 +403,7 @@ async function graphApi(request, response, path, url) {
     const body = JSON.parse(await readBody(request));
     const props = Object.fromEntries((body.singleValueExtendedProperties ?? []).map((entry) => [entry.id, entry.value]));
     const draft = outlookPut(mailbox, {
-      from: body.from ?? who(mailbox), toRecipients: body.toRecipients ?? [], ccRecipients: body.ccRecipients ?? [], bccRecipients: body.bccRecipients ?? [], subject: body.subject ?? "",
+      from: body.from ?? who(mailbox), toRecipients: body.toRecipients ?? [], ccRecipients: body.ccRecipients ?? [], bccRecipients: body.bccRecipients ?? [], internetMessageHeaders: body.internetMessageHeaders, subject: body.subject ?? "",
       body: { contentType: (body.body?.contentType ?? "text").toLowerCase(), content: body.body?.content ?? "" }, props,
     }, "drafts");
     return json(response, 201, shown(draft));
@@ -518,7 +518,7 @@ const http = createServer(async (request, response) => {
       if (body.provider === "gmail") {
         const message = gmailPut(body.to, raw, ["INBOX", "UNREAD"]);
         if (body.receivedAt !== undefined) message.internalDate = String(body.receivedAt);
-      } else if (body.provider === "microsoft") outlookPut(body.to, { from: who(body.from), toRecipients: [who(body.to)], subject: body.subject, body: { contentType: "text", content: body.text } });
+      } else if (body.provider === "microsoft") outlookPut(body.to, { from: who(body.from), toRecipients: [who(body.to)], subject: body.subject, body: { contentType: "text", content: body.text }, attachments: body.attachments ?? [] });
       else imapPut(body.to, "INBOX", raw);
       return json(response, 200, { delivered: true });
     }

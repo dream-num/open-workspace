@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { api, call, closeAccounts, make, prepareAccounts, remove, visit } from "./support/accounts";
+import { resetPreferences, setLanguage } from "./support/localization";
 import { downloadSnapshot, firstSheet, madeSheet, menu, saved, startEmpty, tool } from "./support/workspace";
 
 /*
@@ -53,6 +54,33 @@ test.describe("one person", () => {
     await page.getByRole("button", { name: "Version history", exact: true }).click();
     await expect(page.getByText("Edit History").first()).toBeVisible();
   });
+
+  // Every product but Sheets draws its history with one shared panel of the SDK, whose words come in packs of their own.
+  // Without them the panel shows the ids of its messages.
+  for (const [kind, language, title, current] of [
+    ["slide", "en-US", "Version history", "Current version"],
+    ["slide", "zh-CN", "版本历史记录", "当前版本"],
+    ["doc", "en-US", "Version history", "Current version"],
+    ["base", "en-US", "Version history", "Current version"],
+    ["board", "en-US", "Version history", "Current version"],
+  ] as const) {
+    test(`the version history of a ${kind} has words in ${language}`, async ({ page, request }) => {
+      await resetPreferences({ request });
+      await setLanguage(request, language);
+      try {
+        await page.goto(`/#/${kind}`);
+        await page.locator(".ph-template").first().click();
+        const open = page.locator(".editor-header-actions").getByRole("button", { name: title, exact: true });
+        await expect(open).toBeEnabled({ timeout: 60_000 });
+        await open.click();
+        await expect(page.getByText(current, { exact: true })).toBeVisible({ timeout: 20_000 });
+        await expect(page.getByText(title, { exact: true }).filter({ visible: true }).first()).toBeVisible();
+        await expect(page.getByText("edit-history-ui.")).toHaveCount(0);
+      } finally {
+        await resetPreferences({ request });
+      }
+    });
+  }
 });
 
 let accounts: Page[];

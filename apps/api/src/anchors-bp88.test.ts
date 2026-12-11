@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import type { ExecutionContext } from "@open-workspace/core/context";
 import {
   OPEN_WORKSPACE_FRAGMENT_CONFORMS_TO,
   toWebAnnotationTarget,
@@ -15,6 +16,9 @@ import {
   type KnowledgeSearchPage,
 } from "@open-workspace/core/knowledge";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
+import { AUTHORIZATION, type Authorization } from "@open-workspace/server-core/authorization";
+import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { installed } from "./modules.ts";
 import { accountsServer, kindGrant, type Headers } from "./testing.ts";
 import { configureSpeech, finishedRecording } from "./transcription.testing.ts";
 
@@ -34,13 +38,18 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const stub = await startModelStub();
     t.after(() => stub.close());
     const pg = engine === "postgres" ? await startTestPostgres() : undefined;
+    let authorization!: Authorization;
+    const fixture: ServerModule = {
+      manifest: { id: "anchorfixture", platform: PLATFORM_API, version: "1.0.0", testing: true, requires: [AUTHORIZATION] },
+      start(_host, services) { authorization = services.get(AUTHORIZATION); return {}; },
+    };
     const api = await accountsServer(t, {
-      WORKSPACE_MODULES: "organization,authorization,admin,localization,files,drive,rtc,meet,recording,transcription,models,calendar,todos,knowledge",
+      WORKSPACE_MODULES: "organization,authorization,admin,localization,files,drive,rtc,meet,recording,transcription,models,calendar,todos,knowledge,anchorfixture",
       WORKSPACE_TESTING: "1",
       WORKSPACE_WORKER: "embedded",
       WORKSPACE_WORKER_INTERVAL: "50",
       ...(pg && { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() }),
-    }).finally(() => { if (pg) t.after(() => pg.stop()); });
+    }, [...installed, fixture]).finally(() => { if (pg) t.after(() => pg.stop()); });
 
     const admin = await api.person("manager", "owner", "default", 180_000);
     await api.database.accounts.addAdministrator("manager@example.com", Date.now());
@@ -198,22 +207,19 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await deniedPassage(transcriptHit.id, restrictedProgram.headers);
 
     // Grant bob viewer access to recording + transcript -> bob can read; revoke -> denied immediately.
-    for (const [grantType, resource] of [["drive.file", recordingId], ["transcription.transcript", transcriptId]]) {
-      await api.database.access.putGrant("default", {
-        type: grantType,
-        resource,
-        subject: { kind: "user", id: "bob" },
-        role: "viewer",
-        grantedBy: "ada",
-        grantedAt: Date.now(),
-      });
-    }
+    // Direct repository writes would skip search invalidation and the access event.
+    const owner: ExecutionContext = { workspace: "default", actor: { kind: "person", id: "ada", name: "ada" },
+      role: "member", scopes: ["read", "write"], channel: "http", requestId: "anchor-share" };
+    const subject = { kind: "user", id: "bob" } as const;
+    const transcript = { workspace: "default", type: "transcription.transcript", id: transcriptId };
+    await ok("drive.access.grant", { id: recordingId, subject, role: "viewer" });
+    await authorization.grant(owner, transcript, subject, "viewer");
     const [bobTranscriptHit] = await find("eighty-five percent Solstice discount", { module: "transcription" }, bob);
     assert.equal(bobTranscriptHit?.anchor.kind, "transcriptSegment");
     assert.deepEqual(await ok<KnowledgePassage>("knowledge.passage.get", { id: transcriptHit.id }, bob), bobTranscriptHit);
 
     // Revoke bob's access to the transcript -> immediate denial.
-    await api.database.access.removeGrant("default", "transcription.transcript", transcriptId, { kind: "user", id: "bob" });
+    await authorization.revoke(owner, transcript, subject);
     assert.deepEqual(await find("eighty-five percent Solstice discount", { module: "transcription" }, bob), []);
     await deniedPassage(transcriptHit.id, bob);
 

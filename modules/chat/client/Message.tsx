@@ -901,7 +901,13 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
         <span>{removedNoticeText(message, me, t)}</span>
         {isOwnRecall && canReedit && onReedit && <button type="button" className="ch-reedit" onClick={() => onReedit(message)}>{t("chat.reedit")}</button>}
       </p> : <p className="ch-removed">{t("chat.messageRemoved")}</p>) : <>
-        <div className={!app && !message.voice && !message.unavailable && (message.text || message.quote) ? "ch-bubble" : undefined}>
+        <div className={(() => {
+          const agentSender = message.sender.kind === "app" && Boolean(message.sender.personalAgent || message.sender.organizationAgent);
+          if ((!app || agentSender) && !message.voice && !message.unavailable && (message.text || message.quote)) {
+            return agentSender ? "ch-bubble ch-bubble-agent" : "ch-bubble";
+          }
+          return undefined;
+        })()}>
           {message.quote && <Quote quote={message.quote} conversation={conversation.id} me={me} link/>}
           {message.forwarded && <p className="ch-forward-origin">
             {t("chat.forward.origin", { conversation: message.forwarded.conversationName, author: message.forwarded.authorName,

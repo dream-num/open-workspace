@@ -226,7 +226,7 @@ export function ConversationCoverEditor({
         />
         <button
           type="button"
-          className="text-button ch-cover-btn"
+          className="ch-cover-btn ch-cover-primary"
           disabled={!allowed || busy}
           title={refusal}
           onClick={() => inputRef.current?.click()}
@@ -237,7 +237,7 @@ export function ConversationCoverEditor({
         {conversation.avatarUrl && (
           <button
             type="button"
-            className="text-button ch-cover-btn"
+            className="ch-cover-btn ch-cover-secondary"
             disabled={!allowed || busy}
             title={refusal}
             onClick={() => void onClear()}

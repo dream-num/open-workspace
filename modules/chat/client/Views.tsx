@@ -290,5 +290,5 @@ export function SearchView({ place, conversations, me, people }: {
 }
 
 export function EmptyPanel({ text }: { text: string }) {
-  return <section className="ch-panel ch-blank" aria-label={text}><MessageSquare size={64}/><p>{text}</p></section>;
+  return <section className="ch-panel ch-blank" aria-label={text}><span className="ch-blank-emblem" aria-hidden><MessageSquare size={32}/></span><p>{text}</p></section>;
 }

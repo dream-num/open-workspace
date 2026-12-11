@@ -25,6 +25,10 @@ import type { MentionAnchor } from "./mention.ts";
  * with an import or a paste when an editor's did.
  *
  * Mentions are off inside a formula: a field there is refused by the server, and the page does not offer the panel.
+ *
+ * In a comment (MN3; decision 0094, point 5) a mention is the SDK's own `MENTION` custom range instead, the person's id
+ * as its `rangeId`, in the comment's text. It is named by the comment and the person: however often one comment names
+ * someone, they are told once. Its `properties` carry the same `pickedIn`, `mentionId` and `withoutNotifying`.
  */
 
 /** The field type, and the start of the instruction, that make a `FIELD` custom range a mention of a person. */
@@ -89,18 +93,24 @@ export const OFFICE_MENTION_STYLE = { cl: { rgb: "#0b57d0" }, bg: { rgb: "#e9eef
 /** Whether a name can be written in a field: not empty, and without control characters or line separators. */
 export const writableMentionName = (name: string) => Boolean(name.trim()) && !/[\u0000-\u001f\u007f\u2028\u2029]/.test(name);
 
-/** The kind of place a mention is in: a document's text, a cell's text, or the text of a shape, wherever the shape is. */
-export type OfficeMentionPlace = "text" | "cell" | "shape";
-export const officeMentionPlaces: readonly OfficeMentionPlace[] = ["text", "cell", "shape"];
+/** The kind of place a mention is in: a document's text, a cell's text, the text of a shape, wherever the shape is, or a comment. */
+export type OfficeMentionPlace = "text" | "cell" | "shape" | "comment";
+export const officeMentionPlaces: readonly OfficeMentionPlace[] = ["text", "cell", "shape", "comment"];
 
 /** Which mention it is, in a document of the editors, by ids that stay through edits, copies within it and moves. */
 export interface OfficeMentionAnchor {
   place: OfficeMentionPlace;
   /** The document's unit, which is the file's id. */
   unit: string;
-  /** The mention's own id: the field's `mentionId`, or its range id where it has none. */
+  /** The mention's own id: the field's `mentionId`, or its range id where it has none. In a comment, the comment's id. */
   mentionId: string;
 }
+
+/** The properties of the `MENTION` range a mention in a comment is. The person is its `rangeId`, not among them. */
+export const officeCommentMentionProperties = (writing: Pick<OfficeMentionWriting, "unit" | "mentionId" | "withoutNotifying">): Record<string, unknown> => ({
+  [OFFICE_MENTION_PICKED_IN]: writing.unit, [OFFICE_MENTION_ID]: writing.mentionId,
+  ...(writing.withoutNotifying ? { [OFFICE_MENTION_WITHOUT_NOTIFYING]: true } : {}),
+});
 
 /** Where a mention stands now, besides who it is: a document's segment (`body`, or a header's or footer's id), or a sheet's id. */
 export interface OfficeMentionLocation extends OfficeMentionAnchor {
@@ -138,12 +148,14 @@ export interface OfficeMention {
   /** Its anchor, as the mention events name it. */
   anchor: MentionAnchor;
   place: OfficeMentionPlace;
-  /** For text, the segment; for a cell, the sheet's id and the cell's address, such as B2; for a shape, its id, and the slide's page or the sheet it is on. */
+  /** For text, the segment; for a cell, the sheet's id and the cell's address, such as B2; for a shape, its id, and the slide's page or the sheet it is on; for a comment, its thread's id and its own. */
   segment?: string;
   sheetId?: string;
   cell?: string;
   pageId?: string;
   elementId?: string;
+  threadId?: string;
+  commentId?: string;
   /** The author chose to tell nobody of it. */
   withoutNotifying?: true;
 }
@@ -165,12 +177,14 @@ export const officeMentionSchema: JsonSchema = {
   properties: {
     person: { type: "object", required: ["id", "name"], properties: { id: string, name: string }, description: "Whom it names: the directory id and the current name." },
     anchor: { type: "object", required: ["kind", "id"], properties: { kind: string, id: string }, description: "The mention's anchor, as office.mention.created names it." },
-    place: { type: "string", enum: [...officeMentionPlaces], description: "text in a document, cell in a sheet, shape for the text of a shape or a text box, in any of them." },
+    place: { type: "string", enum: [...officeMentionPlaces], description: "text in a document, cell in a sheet, shape for the text of a shape or a text box, comment for a comment, in any of them." },
     segment: { type: "string", description: "For text: body, or the header's or footer's id." },
     sheetId: { type: "string", description: "For a cell, and for a shape on a sheet: the worksheet's stable id." },
     cell: { type: "string", description: "For a cell: its address, such as B2." },
     pageId: { type: "string", description: "For a shape on a slide: the slide's id." },
     elementId: { type: "string", description: "For a shape: its id. For a table on a slide, the table's." },
+    threadId: { type: "string", description: "For a comment: its thread's id, as office.comment.list gives it." },
+    commentId: { type: "string", description: "For a comment: its own id." },
     withoutNotifying: { type: "boolean", description: "Set when its author chose to tell nobody of it." },
   },
 };

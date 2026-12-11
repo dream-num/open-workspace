@@ -159,7 +159,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.deepEqual((await app.capability("media.image.get", { id }, grace)).body.source, read.body.source);
     assert.equal((await app.capability("media.image.transform", { id, angle: 5 }, grace)).status, 403);
 
-    // A file of version 1 still works. Its first change moves the source into a part, as the page does on opening.
+    // A file of version 1 still works. Its first change moves the source into a part, as a person's first save in the page does.
     const small = { type: "image/png", data, width: 1600, height: 1000 };
     const old = await make("Old photo");
     await save(old, { version: 1, source: small, transform: whole });
@@ -187,5 +187,72 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.deepEqual(kept.source, large);
     near(kept.transform.frame.width, 2000);
     assert.deepEqual((await app.capability("drive.file.part.list", { id: big }, ada)).body, []);
+  });
+}
+
+for (const engine of ["sqlite", "postgres"] as const) {
+  test(`${engine}: an editor who only opens a version 1 image file changes nothing in it, and an approval under way stays as it was`, async (t) => {
+    const pg = engine === "postgres" ? await startTestPostgres() : undefined;
+    if (pg) t.after(() => pg.stop());
+    const app = await accountsServer(t, { WORKSPACE_TESTING: "1", WORKSPACE_MODULES: "admin,organization,authorization,files,drive,media",
+      ...(pg && { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database() }) });
+    const ada = await app.person("ada", "member"), grace = await app.person("grace", "member");
+    const bob = await app.person("bob", "member");
+    await app.person("linus", "member");
+    const ok = async (id: string, input: object, who: typeof ada) => {
+      const answer = await app.capability(id, input, who);
+      assert.equal(answer.status, 200, `${id}: ${JSON.stringify(answer.body)}`);
+      return answer.body;
+    };
+    const saved = async () => (await app.database.work.outbox.list({ workspace: "default", type: "files.file.saved", limit: 100 }))
+      .filter((event) => (event.data as { id?: string }).id === id).length;
+
+    // Ada's version 1 image file, shared with Grace and Linus, who approve it in turn, and with Bob, who may edit it.
+    const bytes = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(2048, 5)]);
+    const earlier = { version: 1, source: { type: "image/png", data: bytes.toString("base64"), width: 1600, height: 1000 }, transform: whole };
+    const made = await app.call("POST", "/workspace-api/files", { kind: "image", name: "Poster", parentId: null }, ada);
+    assert.equal(made.status, 201, JSON.stringify(made.body));
+    const id = made.body.id as string;
+    assert.equal((await app.call("PUT", `/workspace-api/files/${id}/content`, { content: earlier, preview: "" }, ada)).status, 200);
+    for (const [user, role] of [["grace", "editor"], ["linus", "editor"], ["bob", "editor"]] as const) {
+      await ok("drive.access.grant", { id, subject: { kind: "user", id: user }, role }, ada);
+    }
+    const requested = await ok("drive.approval.request", { fileId: id, mode: "sequential", approvers: [{ kind: "user", userId: "grace" }, { kind: "user", userId: "linus" }] }, ada);
+    await ok("drive.approval.decide", { id: requested.id, decision: "approved" }, grace);
+    const read = await ok("media.image.get", { id }, ada);
+    const before = { entry: (await app.call("GET", `/workspace-api/files/${id}`, undefined, ada)).body, versions: (await ok("drive.file.versions", { id }, ada)).versions.length, saved: await saved() };
+
+    // Bob opens it in the editor, which asks what the page asks: the content, then the picture put as a part of the
+    // file. An opening saves nothing.
+    const opening = await app.call("GET", `/workspace-api/files/${id}/content`, undefined, bob);
+    assert.deepEqual(opening.body, earlier);
+    const put = await app.server.app.inject({ method: "POST", url: `/workspace-api/files/${id}/parts?type=image%2Fpng`, payload: bytes,
+      headers: { host: new URL(app.config.url!).host, ...bob, "content-type": "application/octet-stream" } });
+    assert.equal(put.statusCode, 201, put.body);
+    const part = put.json().name as string;
+
+    // The approval is as Grace left it, the content and its revision are as they were, the file's date has not moved,
+    // no version was recorded, nothing was told as saved, and what a program read before still holds.
+    const approval = await ok("drive.approval.get", { id: requested.id }, ada);
+    assert.equal(approval.resetCount, 0);
+    assert.deepEqual(approval.steps.map((step: { decision: string }) => step.decision), ["approved", "pending"]);
+    assert.equal(approval.history.some((entry: { eventKind: string }) => entry.eventKind === "reset_on_edit"), false);
+    assert.deepEqual((await app.call("GET", `/workspace-api/files/${id}/content`, undefined, ada)).body, earlier);
+    const after = (await app.call("GET", `/workspace-api/files/${id}`, undefined, ada)).body;
+    assert.equal(after.modifiedAt, before.entry.modifiedAt);
+    assert.equal(after.savedAt, before.entry.savedAt);
+    assert.equal((await ok("drive.file.versions", { id }, ada)).versions.length, before.versions);
+    assert.equal(await saved(), before.saved);
+    assert.equal((await ok("media.image.get", { id }, ada)).revision, read.revision);
+
+    // Bob's first real change is the save that writes version 2, naming the part his opening put, over the revision
+    // he read: nobody else changed anything, so it is not refused. It is an edit, so the approval starts again.
+    const turned = { turns: 1, angle: 0, frame: { cx: 500, cy: 800, width: 1000, height: 1600 } };
+    const next = { version: 2, source: { type: "image/png", part, width: 1600, height: 1000 }, transform: turned };
+    const change = await app.call("PUT", `/workspace-api/files/${id}/content`, { content: next, preview: "", base: Number(opening.headers["x-content-revision"] ?? read.revision) }, bob);
+    assert.equal(change.status, 200, JSON.stringify(change.body));
+    assert.deepEqual((await app.call("GET", `/workspace-api/files/${id}/content`, undefined, ada)).body, next);
+    assert.equal(await saved(), before.saved + 1);
+    assert.equal((await ok("drive.approval.get", { id: requested.id }, ada)).resetCount, 1);
   });
 }

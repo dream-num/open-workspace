@@ -10,8 +10,9 @@ import { actions, cell, menu, menuItem, saved, SERVER, startEmpty } from "./supp
  *     decision 0093): the content carries no picture.
  *  4. File > Download writes the result as PNG at the frame's size.
  *  5. A copy made in Drive owns the part too, and opens with its picture.
- * And a file of content version 1, which keeps its picture inside, is upgraded when someone who may edit it opens it,
- * and left as it is for someone who may only view it.
+ * And a file of content version 1, which keeps its picture inside: someone who may edit it puts the picture as a part
+ * when they open it, and their first save writes version 2 naming it; an opening saves nothing, so it moves no date
+ * and makes nobody else's page stale. Someone who may only view it leaves it as it is.
  */
 
 test.beforeEach(startEmpty);
@@ -140,16 +141,43 @@ test("a picture in Drive is opened for editing as an image file, its frame is se
   await opened(page);
 });
 
-test("a file that keeps its picture inside is upgraded when an editor opens it, and left as it is for a viewer", async ({ page, request }) => {
-  test.setTimeout(120_000);
-  // A file of content version 1, as the editor wrote before its pictures became parts, made through the API.
-  const original = picture(120, 80);
-  const made = await request.post(`${SERVER}/workspace-api/files`, { data: { kind: "image", name: "Earlier picture", parentId: null } });
+/** A file of content version 1, as the editor wrote before its pictures became parts, made through the API. */
+async function earlierFile(request: APIRequestContext, original: Buffer, name = "Earlier picture") {
+  const made = await request.post(`${SERVER}/workspace-api/files`, { data: { kind: "image", name, parentId: null } });
   expect(made.status()).toBe(201);
   const { id } = await made.json() as { id: string };
-  const frame = { cx: 60, cy: 40, width: 80, height: 80 };
-  const earlier = { version: 1, source: { type: "image/png", data: original.toString("base64"), width: 120, height: 80 }, transform: { turns: 0, angle: 0, frame } };
+  const earlier = { version: 1, source: { type: "image/png", data: original.toString("base64"), width: 120, height: 80 }, transform: { turns: 0, angle: 0, frame: { cx: 60, cy: 40, width: 80, height: 80 } } };
   expect((await request.put(`${SERVER}/workspace-api/files/${id}/content`, { data: { content: earlier, preview: "" } })).status()).toBe(200);
+  return { id, earlier };
+}
+/** What a page sends that writes to the file `id`, other than noting that it was opened. */
+function writesTo(page: Page, id: string) {
+  const writes: string[] = [];
+  page.on("request", (sent) => {
+    const path = new URL(sent.url()).pathname;
+    if (sent.method() !== "GET" && path.includes(`/files/${id}/`) && !path.endsWith("/opened")) writes.push(`${sent.method()} ${path}`);
+  });
+  return writes;
+}
+/** Holds the page's puts of a part of the file `id` until `release` is called. */
+async function holdParts(page: Page, id: string) {
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => { release = resolve; });
+  let held = 0;
+  await page.route((url) => url.pathname === `/workspace-api/files/${id}/parts`, async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    held++;
+    await released;
+    await route.continue();
+  });
+  return { release, held: () => held };
+}
+const turn = (page: Page) => page.getByRole("button", { name: "Rotate 90° counterclockwise", exact: true }).click();
+
+test("a file that keeps its picture inside is upgraded by the first save of someone who may edit it, never by an opening, and left as it is for a viewer", async ({ page, request }) => {
+  test.setTimeout(120_000);
+  const original = picture(120, 80);
+  const { id, earlier } = await earlierFile(request, original);
   const canvas = page.getByTestId("image-canvas");
 
   // Someone who may only view the file: the server says so in the file's entry, which is answered here as it is for
@@ -162,33 +190,77 @@ test("a file that keeps its picture inside is upgraded when an editor opens it, 
     const viewer = (file: Listed & { capabilities?: object }) => file.id === id ? { ...file, capabilities: { ...file.capabilities, canEdit: false, canComment: false } } : file;
     await route.fulfill({ response, json: Array.isArray(answer) ? answer.map(viewer) : viewer(answer) });
   });
-  const writes: string[] = [];
-  page.on("request", (sent) => { if (sent.method() !== "GET" && sent.url().includes(`/files/${id}/`)) writes.push(`${sent.method()} ${new URL(sent.url()).pathname}`); });
+  const writes = writesTo(page, id);
   await page.goto(`/#/file/${id}`);
   await expect(canvas).toHaveAttribute("data-width", "80", { timeout: 30_000 });
   await opened(page);
   await expect(page.getByText("View only", { exact: true })).toBeVisible();
-  expect(writes.filter((write) => !write.endsWith("/opened"))).toEqual([]);
+  expect(writes).toEqual([]);
   expect(await content(request, id)).toEqual(earlier);
   expect(await partsOf(request, id)).toEqual([]);
 
-  // Someone who may edit it: on opening, the picture becomes a part of the file and version 2 names it. The frame
-  // stays, and the picture is drawn from the part from then on.
+  // Someone who may edit it: opening puts the picture as a part of the file and saves nothing, so the content, its
+  // revision and the file's date are as they were.
   await page.unroute(entry);
+  const dates = async () => {
+    const { modifiedAt, savedAt } = await (await request.get(`${SERVER}/workspace-api/files/${id}`)).json() as { modifiedAt: number; savedAt: number };
+    return { modifiedAt, savedAt };
+  };
+  const before = await dates();
   await page.reload();
   await opened(page);
+  await expect.poll(async () => (await partsOf(request, id)).length, { timeout: 30_000 }).toBe(1);
+  const [part] = await partsOf(request, id);
+  expect(Buffer.compare(await partBytes(request, id, part.name), original)).toBe(0);
+  await page.waitForTimeout(1_000);
+  expect(writes).toEqual([`POST /workspace-api/files/${id}/parts`]);
+  expect(await content(request, id)).toEqual(earlier);
+  expect(await dates()).toEqual(before);
+
+  // The person's first change is saved as version 2, which names the part: the frame turned, the picture's size
+  // and the part as they were.
+  await turn(page);
   await expect.poll(async () => (await content(request, id)).version, { timeout: 30_000 }).toBe(2);
+  await saved(page, 30_000);
   const upgraded = await content(request, id);
-  expect(upgraded.source).toMatchObject({ type: "image/png", width: 120, height: 80 });
+  expect(upgraded).toMatchObject({ version: 2, source: { type: "image/png", width: 120, height: 80, part: part.name }, transform: { turns: 1 } });
   expect(upgraded.source.data).toBeUndefined();
-  expect(upgraded.transform).toEqual(earlier.transform);
-  expect((await partsOf(request, id)).map((part) => part.name)).toEqual([upgraded.source.part]);
-  expect(Buffer.compare(await partBytes(request, id, upgraded.source.part!), original)).toBe(0);
+  expect(writes.filter((write) => write.startsWith("PUT "))).toEqual([`PUT /workspace-api/files/${id}/content`]);
+
+  // From then on the picture is drawn from the part.
   await page.reload();
   await expect(canvas).toHaveAttribute("data-width", "80", { timeout: 30_000 });
   await expect(canvas).toHaveAttribute("data-height", "80");
   await opened(page);
   expect(await content(request, id)).toEqual(upgraded);
+});
+
+test("the editor's menus do not wait for the picture's part, and a change made before it lands is saved once it has, naming it", async ({ page, request }) => {
+  test.setTimeout(120_000);
+  const original = picture(120, 80);
+  const { id, earlier } = await earlierFile(request, original);
+  const writes = writesTo(page, id);
+  const put = await holdParts(page, id);
+
+  // The part is held on its way; the editor opens with its menus all the same.
+  await page.goto(`/#/file/${id}`);
+  await opened(page);
+  await expect(page.getByTestId("image-canvas")).toHaveAttribute("data-width", "80");
+  expect(put.held()).toBe(1);
+
+  // A change made meanwhile waits for the part: nothing is saved yet, and the content is as it was.
+  await turn(page);
+  await page.waitForTimeout(1_500);
+  expect(writes).toEqual([`POST /workspace-api/files/${id}/parts`]);
+  expect(await content(request, id)).toEqual(earlier);
+
+  // Once the part has landed the change is saved, as version 2 naming it.
+  put.release();
+  await expect.poll(async () => (await content(request, id)).version, { timeout: 30_000 }).toBe(2);
+  await saved(page, 30_000);
+  const [part] = await partsOf(request, id);
+  expect(await content(request, id)).toMatchObject({ version: 2, source: { type: "image/png", width: 120, height: 80, part: part.name }, transform: { turns: 1 } });
+  expect(Buffer.compare(await partBytes(request, id, part.name), original)).toBe(0);
 });
 
 test("a moving picture is refused with the reason", async ({ page }) => {

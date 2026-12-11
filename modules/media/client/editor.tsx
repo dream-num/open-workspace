@@ -1,9 +1,9 @@
 import { createRoot } from "react-dom/client";
-import { isInline, partDocument, upgraded } from "@open-workspace/media-contracts/image";
+import { isInline, partDocument } from "@open-workspace/media-contracts/image";
 import type { EditorContext, EditorModule, EditorSession, MountOptions } from "@open-workspace/client-core/editor/session";
 import { translate } from "@open-workspace/client-core/i18n";
 import { can, type WorkspaceFile } from "@open-workspace/client-core/model";
-import { partsHere, putFilePart, saveContent } from "@open-workspace/client-core/storage";
+import { partsHere, putFilePart } from "@open-workspace/client-core/storage";
 import { Crop, Download, Redo2, Rotate90Ccw, Undo2 } from "@open-workspace/client-core/ui/icons";
 import type { MenuGroup } from "@open-workspace/client-core/ui/menu";
 import type { ToolEntry } from "@open-workspace/client-core/ui/Toolbar";
@@ -46,23 +46,15 @@ async function imported(picture: Picture, upload: File, file: WorkspaceFile, par
 }
 
 /**
- * A version 1 file as version 2: its source put as a part of the file, then the content that names it saved. The shell
- * saves only what the person changed, and takes the content from `save` at once, so the upgrade is done while the
- * file opens, before the shell watches the editor: the part first, the save once it has landed. Whatever refuses
- * either (the largest part, the quota, a lock, a save made elsewhere) leaves the file at version 1, which reads as
- * before, and the next opening tries again; a part put without its save stays with the file, unnamed.
+ * A version 1 file's picture put as a part of the file in the background, for version 2 (OD2): the store names it once
+ * it has landed, and the person's next save writes version 2. Nothing is saved for the opening itself, so an opening
+ * moves no date, records no version, resets no approval and makes no other tab's content stale; the menus do not
+ * wait for the put either.
  */
-async function upgrade(store: ImageStore, file: WorkspaceFile) {
+function upgrade(store: ImageStore, file: WorkspaceFile) {
   const document = store.document;
   if (!document || !isInline(document)) return;
-  try {
-    const part = await putFilePart(file.id, sourceBlob(document.source));
-    const next = upgraded(document, part.name);
-    await saveContent(file.id, next, store.thumbnail());
-    store.moved(next);
-  } catch (error) {
-    console.warn("The image file keeps its picture inside its content for now.", error);
-  }
+  store.upgrade(putFilePart(file.id, sourceBlob(document.source)).then((part) => part.name));
 }
 
 const ZOOMS = [50, 75, 100, 150, 200];
@@ -129,11 +121,22 @@ const imageEditor: EditorModule<ImageSession> = {
       if (key === "y" || event.shiftKey) store.redo(); else store.undo();
     };
     host.addEventListener("keydown", keys);
-    if (parts) await upgrade(store, file);
+    // An edit that waits for the part has not reached the shell, which warns before a page with unsaved changes
+    // closes; this warns for it.
+    const unsaved = (event: BeforeUnloadEvent) => {
+      if (!store.waiting) return;
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener("beforeunload", unsaved);
+    if (parts) upgrade(store, file);
     return {
       store,
       // A content this editor cannot read is kept as it is: opening a file never empties it.
       save: () => store.document ?? data,
+      // The shell asks before it saves for good (leaving the editor, a hidden page): an edit still waiting for the
+      // part is handed over then, and saved as it is.
+      prepareSave: () => store.release(),
       preview: () => store.thumbnail(),
       watch: (events) => {
         store.events = events;
@@ -143,6 +146,7 @@ const imageEditor: EditorModule<ImageSession> = {
       readOnly: (readOnly) => store.setReadOnly(readOnly),
       dispose: () => {
         host.removeEventListener("keydown", keys);
+        window.removeEventListener("beforeunload", unsaved);
         root.unmount();
         host.remove();
         store.close();

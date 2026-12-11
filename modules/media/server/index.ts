@@ -20,7 +20,7 @@ import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/mod
  *
  * The source's bytes are a part of the file in content version 2 and inside the content in version 1 (OD2, decision
  * 0093). Both are read here, by the size the content states: the bytes are never decoded. A change to a version 1 file
- * puts its source as a part first and saves version 2, as the page does when someone who may edit opens it.
+ * puts its source as a part first and saves version 2, as a person's first save in the page does.
  */
 
 const frameSchema = {

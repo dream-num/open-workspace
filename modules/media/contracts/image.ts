@@ -13,8 +13,8 @@
  *
  * Where the source's bytes are (OD2, decision 0093): in version 2 they are a part of the image file, which its content
  * names, so a save carries the frame and not the picture. Version 1 carried them in the content, in base64; such files
- * are read for good, and the editor upgrades one when someone who may edit it opens it on a workspace server. A page
- * without a server has no parts and keeps writing version 1.
+ * are read for good; on a workspace server the editor puts one's source as a part when someone who may edit it opens
+ * it, and their next save writes version 2. A page without a server has no parts and keeps writing version 1.
  */
 import { FILE_PART_NAME } from "@open-workspace/core/file-parts";
 

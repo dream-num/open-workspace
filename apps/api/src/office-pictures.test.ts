@@ -383,6 +383,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(held?.revision, await server.revision(deck.id, ada));
     // Once the draft is discarded nothing names it: it is no longer in use, though it stays a part until freed.
     await ok("office.worktree.discard", { id: deck.id, worktree: worktree.id }, ada);
+    // Drive reads the content it has saved too, which follows the presentation a moment later.
+    await server.content(deck.id, ada, (saved) => !JSON.stringify(saved).includes(sha256(RED)));
     const freed = await readers().inUse("default", deck.id);
     assert.deepEqual(freed && { names: freed.names, drafts: freed.drafts, keptDrafts: freed.keptDrafts }, { names: [], drafts: [], keptDrafts: [] });
     assert.deepEqual((await server.parts(deck.id, ada)).map((part) => part.name), [sha256(RED)]);

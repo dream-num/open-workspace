@@ -1,4 +1,4 @@
-import type { JsonSchema } from "./capability.ts";
+import { CAPABILITY_ID, type JsonSchema } from "./capability.ts";
 import { resourceRefSchema, type ResourceRef } from "./resource.ts";
 
 /*
@@ -133,7 +133,7 @@ export const contextEnvelopeSchema: JsonSchema & { type: "object" } = {
         type: "object", required: ["resource", "capability", "input", "description"], additionalProperties: false,
         properties: {
           resource: resourceRefSchema,
-          capability: { type: "string", pattern: "^[a-z][a-z0-9]*(\\.[a-z][a-z0-9]*){2,}$" },
+          capability: { type: "string", pattern: CAPABILITY_ID.source },
           input: { type: "object" },
           description: { type: "string", maxLength: 200 },
         },

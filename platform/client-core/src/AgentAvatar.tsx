@@ -10,7 +10,7 @@ import "./agent-avatar.css";
 /*
  * Shared composite agent avatar (AGV0; AGV-001 to AGV-005):
  * Draws the owner's avatar (person photo/initial or organization brand mark/initial) as the main circle with
- * the agent's AgentFace overlaid in a white rounded-square badge at the bottom-end corner. Automatically falls
+ * the agent's AgentFace filling a borderless white round badge at the bottom-end corner. Automatically falls
  * back to standalone AgentFace at tiny sizes (<= 23px) or when no owner badge is supplied, and renders departed
  * or erased owners in grayscale without broken image links.
  */

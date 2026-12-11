@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { CandidateCursor, IndexQuery } from "@open-workspace/knowledge-server/repository";
 import { currentPassage, knowledgeRepository, rankedPassages, resourceKey, usableVector, type Argument, type IndexSql } from "../knowledge.ts";
 import { repositoryOf, withTransactionReads, type PostgresDatabase, type Queryable } from "./database.ts";
+import { searchStore } from "../knowledge-search.ts";
 import { lexicalRank, lexicalResourceKeys } from "./knowledge-lexical.ts";
 
 interface RankedPage { version: string; cursors: CandidateCursor[] }
@@ -57,6 +58,8 @@ export function postgresKnowledge(database: PostgresDatabase) {
     const vector = (await store.rows("SELECT to_regtype('vector') IS NOT NULL AS available", []))[0].available;
     return rankedPassages(store, query, "postgres", vector === true);
   }, "postgres", (workspace, write) => mappings.atomically(workspace, tx => withTransactionReads(database, () => write(tx))));
+  // The access clock must advance in the same transaction as the grant.
+  repository.refreshSearchAcl = searchStore(repositoryOf<IndexSql>(database, statements, { joins: true, lock: "knowledge" })).refreshSearchAcl;
   repository.lexicalResources = query => lexicalResourceKeys(query, sql);
   return repository;
 }

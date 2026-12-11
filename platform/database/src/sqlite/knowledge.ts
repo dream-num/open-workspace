@@ -1,3 +1,4 @@
+import { searchStore } from "../knowledge-search.ts";
 import { load } from "sqlite-vec";
 import { knowledgeRepository, rankedPassages, resourceRevision, sqliteMatch, usableVector, type Argument, type IndexSql, type Row } from "../knowledge.ts";
 import { repositoryOf, withTransactionReads, type SqliteDatabase } from "./database.ts";
@@ -9,7 +10,7 @@ export function sqliteKnowledge(database: SqliteDatabase) {
     const source = sql.replace(/\$(\d+)/g, (_, index: string) => { args.push(values[Number(index) - 1]); return "?"; });
     return { query: database.prepare(source), args };
   }
-  const sql = repositoryOf<IndexSql>(database, {
+  const statements = {
     rows(source, values) {
       const { query, args } = statement(source, values);
       return query.all(...args) as Row[];
@@ -18,12 +19,15 @@ export function sqliteKnowledge(database: SqliteDatabase) {
       const { query, args } = statement(source, values);
       query.run(...args);
     },
-  });
+  };
+  const sql = repositoryOf<IndexSql>(database, statements);
   let vectorsLoaded = false;
   const repository = knowledgeRepository(sql, (query, store) => {
     if (usableVector(query.vector) && !vectorsLoaded) { load(database); vectorsLoaded = true; }
     return rankedPassages(store, query, "sqlite");
   }, "sqlite", (_workspace, write) => sql.atomically(tx => withTransactionReads(database, () => write(tx))));
+  // The access clock must advance in the same transaction as the grant.
+  repository.refreshSearchAcl = searchStore(repositoryOf<IndexSql>(database, statements, { joins: true })).refreshSearchAcl;
   repository.lexicalResources = async query => {
     const values = [query.workspace, sqliteMatch(query.words)];
     const module = query.module ? " AND p.module=$" + values.push(query.module) : "";

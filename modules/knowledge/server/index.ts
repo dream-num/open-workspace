@@ -213,6 +213,9 @@ export const knowledge: ServerModule = {
       new Set((await services.get(CONFIGURATION).value<string[]>("workspace.servicesOff", { organization: workspace }) ?? []).filter(id => !essential.has(id)));
     const key = () => secretKey(host.config.secretKey, join(host.config.data, "secret.key"));
     const authorization = services.find(AUTHORIZATION);
+    authorization?.registerSearchInvalidation?.(async resource => {
+      if (types.has(resource.type)) await store.refreshSearchAcl(resource);
+    });
     const backend = openSearch(store, services.get(CONFIGURATION), key, workspace => host.isOn(workspace, { fresh: true }), services.find(REGION_POLICY), authorization);
     const engine = host.config.searchEngine === "database" ? undefined : createSearchEngine({ directory: join(host.config.data, "search-index") });
     const local = tantivy(store, engine, authorization, host.config.database === "postgres" ? host.config.data : undefined);
@@ -640,6 +643,10 @@ export const knowledge: ServerModule = {
         const type = data.fileId ? "drive.file" : data.list ? "todos.list" : data.calendar ? "calendar.calendar" : data.type;
         const id = data.fileId ?? data.list ?? data.calendar ?? data.resource;
         if (!type || !id || !types.has(type) && !["todos.list", "calendar.calendar"].includes(type)) return;
+        if (event.type === "authorization.access.changed" && authorization?.registerSearchInvalidation && types.has(type)) {
+          await scheduleSearch(event.workspace);
+          return;
+        }
         await tasks.enqueue("knowledge.acl.refresh", { type, id, workspace: event.workspace }, syncContext(event.workspace, event.id),
           { priority: "interactive", idempotencyKey: event.id });
       },

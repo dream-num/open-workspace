@@ -35,6 +35,12 @@ test("half a server pair stops the server instead of mixing two licenses", () =>
   assert.throws(() => readConfig({ UNIVER_LICENSE_KEY: "key" }), /are a pair/);
 });
 
+test("local keyword search defaults to Tantivy and accepts only a known engine", () => {
+  assert.equal(readConfig({}).searchEngine, "tantivy");
+  assert.equal(readConfig({ WORKSPACE_SEARCH_ENGINE: " database " }).searchEngine, "database");
+  assert.throws(() => readConfig({ WORKSPACE_SEARCH_ENGINE: "other" }), /WORKSPACE_SEARCH_ENGINE/);
+});
+
 /* Where the bytes of files are kept (N1). */
 
 test("bytes stay in the data directory unless an object store is chosen", () => {

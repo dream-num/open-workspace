@@ -86,6 +86,10 @@ export default {
     label: "数据库",
     description: "存放工作区数据的数据库。",
   },
+  "workspace.searchEngine": {
+    label: "本地关键词搜索",
+    description: "在内置 Tantivy 索引可用时使用该索引，或直接搜索工作区数据库。",
+  },
   "workspace.databaseFailoverWait": {
     label: "故障切换等待时间",
     description: "PostgreSQL 主库故障切换期间，一次调用等待主库的时长（秒），超时后作为可重试的调用被拒绝。",

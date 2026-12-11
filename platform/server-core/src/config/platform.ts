@@ -24,6 +24,7 @@ export const serviceLanHttpsSetting = deployment("service.lanHttps", "WORKSPACE_
 export const platformSettings: ConfigDefinition[] = translateSettings([
   deployment("data", "WORKSPACE_DATA", "string", "Data directory", "Where the server keeps uploaded bytes, converted files and, with SQLite, its databases.", { default: ".data" }),
   deployment("database", "WORKSPACE_DATABASE", "enum", "Database", "Which database holds the workspace's data.", { options: ["sqlite", "postgres"], default: "sqlite" }),
+  deployment("searchEngine", "WORKSPACE_SEARCH_ENGINE", "enum", "Local keyword search", "Use the embedded Tantivy index when available or search the workspace database directly.", { options: ["tantivy", "database"], default: "tantivy" }),
   deployment("databaseUrl", "WORKSPACE_DATABASE_URL", "secret", "PostgreSQL address", "The address of the PostgreSQL database. It holds a password."),
   deployment("databaseReplicaUrl", "WORKSPACE_DATABASE_REPLICA_URL", "secret", "PostgreSQL replica address", "A read replica of the PostgreSQL database, for reports and other reads that may be a little late. It holds a password."),
   deployment("databasePool", "WORKSPACE_DATABASE_POOL", "integer", "PostgreSQL connections", "The connections to PostgreSQL each process keeps at most.", { default: 10, minimum: 2 }),

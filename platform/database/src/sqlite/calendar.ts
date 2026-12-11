@@ -68,6 +68,10 @@ export function sqliteCalendar(database: SqliteDatabase): CalendarRepository {
   const putMailImportSql = sql(`INSERT INTO calendar_mail_imports (workspace_id, person_id, source_key, mailbox, message_id, event_id, category, imported_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (workspace_id, person_id, source_key) DO UPDATE SET event_id = excluded.event_id, imported_at = excluded.imported_at`);
   const store = repositoryOf<Omit<CalendarRepository, "deliverAtomically">>(database, {
+    listForIndex(workspace, after, limit) {
+      const rows = database.prepare("SELECT id FROM calendar_events WHERE workspace_id=? AND id>? ORDER BY id LIMIT ?").all(workspace, after, limit) as { id: string }[];
+      return rows.map(row => row.id);
+    },
     reminder: (workspace, event, person) => sql("SELECT person_id AS person, minutes, selection FROM calendar_event_reminders WHERE workspace_id=? AND event_id=? AND person_id=?").get(workspace, event, person) as EventReminder | undefined,
     reminders: (workspace, event) => sql("SELECT person_id AS person, minutes, selection FROM calendar_event_reminders WHERE workspace_id=? AND event_id=?").all(workspace, event) as EventReminder[],
     reminderEvents(workspace, person) {

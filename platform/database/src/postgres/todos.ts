@@ -10,6 +10,10 @@ export function postgresTodos(database: PostgresDatabase): TodoRepository {
 
 function todos(database: PostgresDatabase, reads: string[]) {
   return repositoryOf<TodoStore>(database, {
+    async listForIndex(on, workspace, after, limit) {
+      const { rows } = await on.query<{ id: string }>("SELECT id FROM todos WHERE workspace_id=$1 AND id>$2 ORDER BY id LIMIT $3", [workspace, after, limit]);
+      return rows.map(row => row.id);
+    },
     lists: async (on, workspace, owner) =>
       (await on.query<TodoListRow>("SELECT * FROM todo_lists WHERE workspace_id = $1 AND owner_id = $2 ORDER BY is_primary DESC, created_at, id", [workspace, owner])).rows.map(todoListRow),
     async list(on, workspace, id) {

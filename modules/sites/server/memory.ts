@@ -10,6 +10,9 @@ export function memorySites(): SitesRepository {
   const copy = <T>(value: T): T => structuredClone(value);
   const key = (...parts: (string | number)[]) => parts.join("\u0000");
   const store: SitesRepository = {
+    async listForIndex(workspace, after, limit) {
+      return [...state.projects.values()].filter(row => row.workspace === workspace && row.id > after && row.release).map(row => row.id).sort().slice(0, limit);
+    },
     async retainFile(workspace, holder, pin) {
       state.retained.set(key(workspace, holder, pin.source, pin.hash), pin.key);
       return true;

@@ -131,6 +131,7 @@ export interface TodoRecord {
 }
 
 export interface TodoStore {
+  listForIndex(workspace: string, after: string, limit: number): Promise<string[]>;
   /** The lists a person owns, "My tasks" first, then by when they were made. */
   lists(workspace: string, owner: string): Promise<TodoListRecord[]>;
   list(workspace: string, id: string): Promise<TodoListRecord | undefined>;

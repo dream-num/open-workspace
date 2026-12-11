@@ -25,6 +25,10 @@ function attachLabels(contact: Contact, labelIds: string[]): Contact {
 
 export function sqliteContacts(database: SqliteDatabase): ContactsRepository {
   return repositoryOf<ContactsRepository>(database, {
+    listForIndex(workspace, owner, after, limit) {
+      return database.prepare("SELECT owner_id AS owner, id FROM personal_contacts WHERE workspace_id=? AND (owner_id,id)>(?,?) ORDER BY owner_id,id LIMIT ?")
+        .all(workspace, owner, after, limit) as { owner: string; id: string }[];
+    },
     list(workspace, owner) {
       const rows = database.prepare("SELECT id, contact FROM personal_contacts WHERE workspace_id=? AND owner_id=? ORDER BY id")
         .all(workspace, owner) as { id: string; contact: string }[];

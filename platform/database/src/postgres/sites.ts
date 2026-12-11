@@ -7,6 +7,10 @@ import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
 export function postgresSites(database: PostgresDatabase): SitesRepository {
   return repositoryOf<SitesRepository>(database, {
+    async listForIndex(on, workspace, after, limit) {
+      const { rows } = await on.query<{ id: string }>("SELECT id FROM site_projects WHERE workspace_id=$1 AND id>$2 AND release_id IS NOT NULL ORDER BY id LIMIT $3", [workspace, after, limit]);
+      return rows.map(row => row.id);
+    },
     async retainFile(on, workspace, holder, pin) {
       const matching = await on.query("SELECT 1 FROM file_contents WHERE workspace_id = $1 AND file_id = $2 AND kind = 'bytes' AND COALESCE(blob_key, file_id) = $3", [workspace, pin.source, pin.key]);
       if (!matching.rows.length) return false;

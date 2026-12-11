@@ -25,6 +25,10 @@ export function sqliteTodos(database: SqliteDatabase): TodoRepository {
   const remove = sql("DELETE FROM todos WHERE workspace_id = ? AND id = ?");
   const rows = (found: unknown[]) => (found as TodoRow[]).map(todoRow);
   const store = repositoryOf<TodoStore>(database, {
+    listForIndex(workspace, after, limit) {
+      const rows = database.prepare("SELECT id FROM todos WHERE workspace_id=? AND id>? ORDER BY id LIMIT ?").all(workspace, after, limit) as { id: string }[];
+      return rows.map(row => row.id);
+    },
     lists: (workspace, owner) => (lists.all(workspace, owner) as TodoListRow[]).map(todoListRow),
     list: (workspace, id) => { const row = list.get(workspace, id) as TodoListRow | undefined; return row && todoListRow(row); },
     putList: (entry) => void putList.run(...todoListValues(entry)),

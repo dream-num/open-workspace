@@ -18,6 +18,9 @@ export function memoryCalendar(): CalendarRepository {
   const key = (workspace: string, id: string, version?: number) => `${workspace}\n${id}${version === undefined ? "" : `\n${version}`}`;
   const overlaps = (event: EventRecord, from: number, to: number) => event.firstAt < to && (event.lastAt === null || event.lastAt > from);
   const store: Omit<CalendarRepository, "atomically"> = {
+    async listForIndex(workspace, after, limit) {
+      return [...state.events.values()].filter(row => row.workspace === workspace && row.id > after).map(row => row.id).sort().slice(0, limit);
+    },
     async reminder(workspace, event, person) { return copy(state.reminders.get(key(workspace, event))?.get(person)); },
     async reminders(workspace, event) { return [...state.reminders.get(key(workspace, event))?.values() ?? []].map(copy); },
     async reminderEvents(workspace, person) {

@@ -28,6 +28,7 @@ import {
 import { driveApprovalEvents } from "@open-workspace/core/drive-approvals";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import { FILE_PART_NAME_PATTERN, FILE_PARTS_USED_FIELD, filePartAddedEvent, filePartsRemovedEvent } from "@open-workspace/core/file-parts";
+import { fileSentEvent } from "@open-workspace/core/file-sending";
 import { agentCall } from "@open-workspace/server-core/agents";
 import { AUTHORIZATION, type AudienceGain } from "@open-workspace/server-core/authorization";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
@@ -84,6 +85,7 @@ import { FILES_REPOSITORY, type FilesRepository, type OwnedFile, type StoredCont
 import { directUpload, sweepUploads, uploadCapabilities, uploadRoutesOf, uploadsOf } from "./uploads.ts";
 import { moveVerification } from "./verify.ts";
 import { partCapabilities, partOf, partRoutesOf, partsOf, stageParts, type StagedParts } from "./parts.ts";
+import { sendingCapabilities } from "./sending.ts";
 import { UNUSED_PARTS_SWEEP, undeclaring, unusedPartCapabilities, unusedPartsOf } from "./unused-parts.ts";
 import { createDriveQuotaCheck, driveStorageContributor, driveStorageSummaryCap } from "./storage-quota.ts";
 import { draftEvents, draftsOf } from "./drafts.ts";
@@ -140,6 +142,7 @@ const fileEvents = [
   fileSavedEvent,
   filePartAddedEvent,
   filePartsRemovedEvent,
+  fileSentEvent,
   fileEvent(folderItemAdded, "A file or subfolder was created in or moved directly into this folder.",
     { folder: { type: "string" }, item: { type: "string" }, kind: { type: "string" } }),
   fileEvent(folderItemEdited, "The content of a direct child of this folder was saved.",
@@ -1473,6 +1476,8 @@ export const files: ServerModule = {
     ];
     capabilities.push(...uploadCapabilities(uploads, repository));
     capabilities.push(...partCapabilities(parts, repository, blobs, taken));
+    // Where a file was sent, and who cannot open files before they are sent (OD3).
+    capabilities.push(...sendingCapabilities({ repository, access, authorization, memberships, directory: () => services.find(ADDRESS_BOOK_DIRECTORY) }));
     capabilities.push(...unusedPartCapabilities(unused, repository));
     capabilities.push(driveStorageSummaryCap(storageQuota, repository));
     capabilities.push(...sharedDriveGovernanceCapabilities({ repository, configuration, storageQuota }));

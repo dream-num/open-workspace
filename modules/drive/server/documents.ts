@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { Action } from "@open-workspace/core/access";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { ContentUse } from "@open-workspace/core/protection";
-import { CatalogError, contentRevision, isTrashed, planCreate, planSave, planUpdate } from "@open-workspace/core/files";
+import { CatalogError, contentRevision, isTrashed, planCreate, planSave, planUpdate, type WorkspaceFile } from "@open-workspace/core/files";
 import type { Caller, Documents } from "@open-workspace/server-core/documents";
 import type { BlobStorage } from "@open-workspace/server-core/storage";
 import { newBlobKey } from "./blobs.ts";
@@ -12,6 +12,7 @@ import { blobOf } from "./blobs.ts";
 import { assertSharedDrivePlacementLimits, type SharedDriveLimits } from "./limits.ts";
 import type { PutNewFile } from "./projects.ts";
 import type { FilesRepository } from "./repository.ts";
+import { sendingOf, type CreateInTransaction } from "./sending.ts";
 import type { UnusedParts } from "./unused-parts.ts";
 
 /** Publishes what a change did, in its transaction (index.ts). */
@@ -74,7 +75,7 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
     return !(await repository.labelDefinitions(workspace, false)).some(def =>
       ids.has(def.id) && (def.rules?.noDownload || (def.rules as { noPreview?: boolean } | undefined)?.noPreview));
   }
-  return {
+  const documents: Documents = {
     find,
     permitsCover,
     async metadata(caller, id) {
@@ -125,7 +126,8 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
         await putNewFile(store, caller, entry);
         if (content) await store.putContent(workspace, entry.id, { kind: "snapshot", body: JSON.stringify(content.snapshot) });
         if (declared) await uploads.unused!.declare(store, workspace, { fileId: entry.id, revision: contentRevision(entry), by: caller.user }, declared, now);
-        await initialize?.(entry);
+        // Drive's own callers are handed the transaction's store as well (sending.ts).
+        await (initialize as ((entry: WorkspaceFile, store: FilesRepository) => Promise<void>) | undefined)?.(entry, store);
         await announce(caller, "files.file.created", { id: entry.id, kind: entry.kind, name: entry.name, parentId: entry.parentId }, entry.id);
         return entry;
       });
@@ -397,4 +399,7 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
       return saved.entry;
     },
   };
+  // Upload folders and the records of sending (OD3, sending.ts), made with the same create as any file.
+  const sending = sendingOf({ repository, announce, find, create: documents.create as unknown as CreateInTransaction });
+  return { ...documents, uploadFolder: sending.uploadFolder, sent: sending.sent };
 }

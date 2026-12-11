@@ -173,6 +173,8 @@ export async function startModelStub({ port = 0, key = STUB_KEY, onTranscription
         const sourceBytes = new Uint8Array(await image.arrayBuffer());
         const digest = createHash("sha256").update(sourceBytes).digest("hex");
         requests.push({ path: url.pathname, model, at: Date.now(), keyed, prompt, size, background, digest, bytes: sourceBytes.byteLength });
+        // As OpenAI's GPT image models answer, which always give base64.
+        if (form.has("response_format") && /^gpt-image/.test(model)) return json(response, 400, { error: { message: "Unknown parameter: 'response_format'.", type: "invalid_request_error" } });
         const queue = scripts.get(model);
         const scripted = queue?.shift();
         if (scripted?.status === 429) {

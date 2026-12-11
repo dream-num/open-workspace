@@ -44,6 +44,9 @@ export function sizeOf(model: string, shape: ImageShape): `${number}x${number}` 
   return shape === "landscape" ? `${long}x1024` : `1024x${long}`;
 }
 
+/** OpenAI's GPT image models always answer in base64 and refuse to be asked for it; other models answer an address unless asked. */
+const answersBase64 = (model: string) => /^(gpt-image|chatgpt-image)/i.test(model.split("/").at(-1) ?? model);
+
 async function editImage(baseURL: string, key: string | undefined, request: DrawingRequest): Promise<{ bytes: Uint8Array; mediaType: string }> {
   const source = request.sourceImage!;
   const form = new FormData();
@@ -51,7 +54,7 @@ async function editImage(baseURL: string, key: string | undefined, request: Draw
   form.set("prompt", request.prompt);
   form.set("n", "1");
   form.set("size", sizeOf(request.model, request.shape));
-  form.set("response_format", "b64_json");
+  if (!answersBase64(request.model)) form.set("response_format", "b64_json");
   if (request.transparentBackground) form.set("background", "transparent");
   const copy = new Uint8Array(source.bytes.byteLength);
   copy.set(source.bytes);

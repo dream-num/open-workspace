@@ -32,7 +32,7 @@ const drills = new Set([
 
 export function discover(suite) {
   const patterns = suite === "unit"
-    ? ["{platform,modules,protocols,connectors,apps}/**/*.test.ts", "platform/**/__tests__/*.spec.ts", "scripts/*.test.mjs"]
+    ? ["{platform,modules,protocols,connectors,apps}/**/*.test.ts", "{platform,apps}/**/__tests__/*.spec.ts", "scripts/*.test.mjs", "scripts/__tests__/*.spec.mjs"]
     : ["tests/**/*.@(spec|test).?(c|m)[jt]s?(x)"];
   return globSync(patterns, { exclude: ["**/node_modules/**"] })
     .map(file => file.replaceAll(sep, "/")).filter(file => !drills.has(file));

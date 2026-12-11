@@ -137,7 +137,7 @@ jobs:
       - run: node scripts/docs.mjs
       # A matrix-only edit still needs the runtime catalog and real test titles. Code changes run this in the static job.
       - if: needs.changes.outputs.parity_only == 'true'
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6
       - if: needs.changes.outputs.parity_only == 'true'
         run: pnpm install --frozen-lockfile
       - if: needs.changes.outputs.parity_only == 'true'
@@ -166,7 +166,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -199,7 +199,7 @@ jobs:
         if: needs.changes.outputs.full == 'true'
         run: |
           cd services/media
-          pnpm install --ignore-workspace --frozen-lockfile --prefer-offline
+          pnpm install --frozen-lockfile --prefer-offline
           # The worker comes prebuilt; without it the install would compile it, which this job has no time for.
           test -x node_modules/mediasoup/worker/out/Release/mediasoup-worker
           node --experimental-strip-types --no-warnings=ExperimentalWarning --test service.test.ts mediasoup.test.ts
@@ -208,7 +208,7 @@ jobs:
         if: needs.changes.outputs.full == 'true'
         run: |
           cd services/call-voice
-          pnpm install --ignore-workspace --frozen-lockfile --prefer-offline
+          pnpm install --frozen-lockfile --prefer-offline
           # The Opus addon comes prebuilt and must load: without it the tests on libopus would be skipped unseen.
           node -e "const { OpusEncoder } = require('@discordjs/opus'); new OpusEncoder(16000, 1)"
           node --experimental-strip-types --no-warnings=ExperimentalWarning --test
@@ -269,7 +269,7 @@ jobs:
           --health-cmd "valkey-cli ping" --health-interval 5s --health-timeout 5s --health-retries 12
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -278,7 +278,7 @@ jobs:
           cache: ${{ runner.environment == 'github-hosted' && 'pnpm' || '' }}
       - name: Keep the local pnpm store between trusted runs
         if: runner.environment == 'self-hosted'
-        run: echo "npm_config_store_dir=$RUNNER_TOOL_CACHE/open-workspace-pnpm-store" >> "$GITHUB_ENV"
+        run: echo "pnpm_config_store_dir=$RUNNER_TOOL_CACHE/open-workspace-pnpm-store" >> "$GITHUB_ENV"
       - run: pnpm install --frozen-lockfile --prefer-offline
       - name: Restore Node compile cache
         if: runner.environment == 'github-hosted'
@@ -361,7 +361,7 @@ jobs:
           --health-cmd "pg_isready -h 127.0.0.1 -U workspace" --health-interval 5s --health-timeout 5s --health-retries 12
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -415,7 +415,7 @@ jobs:
           WORKSPACE_TEST_STALWART_ARCHIVE: ${{ steps.mail_archives.outputs.stalwart }}
           WORKSPACE_TEST_VANDELAY_ARCHIVE: ${{ steps.mail_archives.outputs.vandelay }}
         run: |
-          pnpm --dir services/mail-import install --ignore-workspace --frozen-lockfile --prefer-offline
+          pnpm --dir services/mail-import install --frozen-lockfile --prefer-offline
           node --test --test-reporter=tap --test-concurrency=1 apps/server/mail.test.ts services/mail-import/*.test.ts tests/support/mail-vacation-native.ts | tee "$RUNNER_TEMP/native-mail.tap"
           grep -Eq '^# pass [1-9][0-9]*$' "$RUNNER_TEMP/native-mail.tap"
           grep -Fx '# skipped 0' "$RUNNER_TEMP/native-mail.tap"
@@ -488,7 +488,7 @@ jobs:
         directory: [dist, dist-render]
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -503,7 +503,7 @@ jobs:
         if: matrix.directory == 'dist-render'
         run: |
           cd services/covers
-          pnpm install --ignore-workspace --frozen-lockfile --prefer-offline
+          pnpm install --frozen-lockfile --prefer-offline
           WORKSPACE_RENDER_PAGE="$GITHUB_WORKSPACE/dist-render" UNIVER_RENDER_BROWSER="$(command -v google-chrome)" node --experimental-strip-types --test server.test.ts pictures.test.ts
       - uses: actions/upload-artifact@v4
         with:
@@ -539,9 +539,9 @@ jobs:
           --health-cmd "pg_isready -U workspace" --health-interval 5s --health-timeout 5s --health-retries 12
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
       - if: runner.os == 'macOS'
-        run: echo "npm_config_store_dir=$RUNNER_TOOL_CACHE/open-workspace-pnpm-store" >> "$GITHUB_ENV"
+        run: echo "pnpm_config_store_dir=$RUNNER_TOOL_CACHE/open-workspace-pnpm-store" >> "$GITHUB_ENV"
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -587,7 +587,7 @@ jobs:
           # A stand-in of our own: no HEIC decoder is installed here or anywhere in this repository (decision 0103).
           WORKSPACE_PICTURES_HEIC_DECODER: ${{ github.workspace }}/tests/support/heic-reader.sh
         run: |
-          pnpm --dir services/covers install --ignore-workspace --frozen-lockfile --prefer-offline
+          pnpm --dir services/covers install --frozen-lockfile --prefer-offline
           UNIVER_RENDER_BROWSER="$(command -v google-chrome)" node --experimental-strip-types services/covers/main.ts &
           covers_pid=$!
           trap 'kill "$covers_pid" || true' EXIT
@@ -608,7 +608,7 @@ jobs:
         run: |
           # The service and the workspace share a secret, and the workspace signs join grants with a key: both made here.
           export WORKSPACE_RTC_MEDIA_SECRET="$(openssl rand -hex 32)" WORKSPACE_RTC_GRANT_KEY="$(openssl rand -hex 32)"
-          pnpm --dir services/media install --ignore-workspace --frozen-lockfile --prefer-offline
+          pnpm --dir services/media install --frozen-lockfile --prefer-offline
           test -x services/media/node_modules/mediasoup/worker/out/Release/mediasoup-worker
           WORKSPACE_RTC_LISTEN_IP=127.0.0.1 WORKSPACE_RTC_WORKERS=1 node --experimental-strip-types services/media/main.ts &
           media_pid=$!
@@ -621,7 +621,7 @@ jobs:
           # The call voice service (MA2) hears the microphones for captions; the media service gives them to it on
           # the loopback, where packets may go in the clear.
           export WORKSPACE_RTC_CALL_VOICE_SECRET="$(openssl rand -hex 32)" WORKSPACE_RTC_CALL_VOICE_URL=http://127.0.0.1:3070
-          pnpm --dir services/call-voice install --ignore-workspace --frozen-lockfile --prefer-offline
+          pnpm --dir services/call-voice install --frozen-lockfile --prefer-offline
           # Its receiving ports stay below the Linux ephemeral client-port range too.
           PORT=3070 WORKSPACE_CALL_VOICE_PORTS=24200-24299 node --experimental-strip-types services/call-voice/main.ts &
           voice_pid=$!

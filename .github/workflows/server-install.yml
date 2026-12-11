@@ -43,9 +43,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10.33.4
+      - uses: pnpm/action-setup@v6
       - name: Select native private firewall acceptance
         id: scope
         env:
@@ -121,7 +119,7 @@ jobs:
         if: steps.scope.outputs.firewall == 'true'
         run: |
           cd "$RUNNER_TEMP/source"
-          pnpm --dir services/media install --ignore-workspace --frozen-lockfile --ignore-scripts
+          pnpm --dir services/media install --frozen-lockfile --ignore-scripts
           node apps/server/build-service.mjs media --standalone
           mkdir "$RUNNER_TEMP/firewall-media"
           npm pack ./services/media/dist --pack-destination "$RUNNER_TEMP/firewall-media"

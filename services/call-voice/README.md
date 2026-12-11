@@ -12,11 +12,11 @@ The service needs the secret the workspace has, and an address the media service
 
 ```sh
 cd services/call-voice
-pnpm install --ignore-workspace --frozen-lockfile
+pnpm install --frozen-lockfile
 WORKSPACE_RTC_CALL_VOICE_SECRET=… pnpm start
 ```
 
-`pnpm install` fetches the Opus addon prebuilt for the platform, by the addon's own install step, which this package allows (`pnpm.onlyBuiltDependencies`). Version 0.11.0 publishes binaries for Linux on x64 and arm64 with glibc (2.36 and 2.39 were checked, for Node 22 and 24), for macOS on arm64 and for Windows on x64. Where there is none, as on Alpine's musl, that step compiles the addon, which takes Python and a C++ toolchain: use the container image or a platform upstream builds for. A service whose addon is missing still starts, says so, and passes Opus through only.
+`pnpm install` fetches the Opus addon prebuilt for the platform, by the addon's own install step, which this package allows (`allowBuilds` in `pnpm-workspace.yaml`). Version 0.11.0 publishes binaries for Linux on x64 and arm64 with glibc (2.36 and 2.39 were checked, for Node 22 and 24), for macOS on arm64 and for Windows on x64. Where there is none, as on Alpine's musl, that step compiles the addon, which takes Python and a C++ toolchain: use the container image or a platform upstream builds for. A service whose addon is missing still starts, says so, and passes Opus through only.
 
 | Variable | Meaning | Default |
 | --- | --- | --- |

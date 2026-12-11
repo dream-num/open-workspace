@@ -30,7 +30,7 @@ For development, build the page in the main checkout and install the service's s
 
 ```sh
 pnpm build:render
-(cd services/covers && pnpm install --ignore-workspace --frozen-lockfile && pnpm start)
+(cd services/covers && pnpm install --frozen-lockfile && pnpm start)
 ```
 
 Start the workspace in another terminal with `WORKSPACE_COVERS_URL=http://127.0.0.1:3020 pnpm serve`. The service defaults to loopback. `UNIVER_RENDER_BROWSER` selects a local Chrome or Chromium executable. `WORKSPACE_RENDER_PAGE` selects a built page directory and `VITE_UNIVER_LICENSE` selects a browser license.

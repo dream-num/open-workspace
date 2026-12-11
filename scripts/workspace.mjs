@@ -3,6 +3,11 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, posix } from "node:path";
 
+/** pnpm stores its own dependencies before the project in a separate YAML document. */
+export function projectLockfileDocument(text) {
+  return text.replace(/\r\n/g, "\n").split(/^---[ \t]*\n/m).at(-1);
+}
+
 export function workspacePatterns(root) {
   const yaml = readFileSync(join(root, "pnpm-workspace.yaml"), "utf8");
   const patterns = [];

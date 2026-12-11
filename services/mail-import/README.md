@@ -13,7 +13,7 @@ Use only disposable loopback IMAP/JMAP accounts for the qualification. Credentia
 
 ## Running the qualification
 
-Install the optional local dependency with `pnpm --dir services/mail-import install --ignore-workspace --frozen-lockfile`. On Linux x86-64 or macOS ARM64 with Node 24 and OpenSSL, set `WORKSPACE_TEST_STALWART_ARCHIVE` and `WORKSPACE_TEST_VANDELAY_ARCHIVE` to the two official archives for that machine. Linux uses the x86_64-unknown-linux-gnu releases. Run `node --experimental-strip-types --test services/mail-import/qualification.test.ts`. The test verifies both release digests before execution, uses fresh loopback accounts, and erases the work directory. It uses no existing account or organization.
+Install the optional local dependency with `pnpm --dir services/mail-import install --frozen-lockfile`. On Linux x86-64 or macOS ARM64 with Node 24 and OpenSSL, set `WORKSPACE_TEST_STALWART_ARCHIVE` and `WORKSPACE_TEST_VANDELAY_ARCHIVE` to the two official archives for that machine. Linux uses the x86_64-unknown-linux-gnu releases. Run `node --experimental-strip-types --test services/mail-import/qualification.test.ts`. The test verifies both release digests before execution, uses fresh loopback accounts, and erases the work directory. It uses no existing account or organization.
 
 The test compares the source and target MIME bytes, folder membership, arrival dates, read and flagged states. It terminates the export process after the first actual target email, resumes from the same archive, repeats an unchanged run and copies a later arrival once. It separately checks two independent source IDs carrying identical bytes. The target remains reachable during the copy.
 

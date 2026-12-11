@@ -53,7 +53,7 @@ jobs:
       stable_v1_plus: ${{ steps.meta.outputs.stable_v1_plus }}
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v4
         with:
           node-version: 24

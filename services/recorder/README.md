@@ -35,7 +35,7 @@ The recorder acknowledges each track when the SDP input has opened its RTP and R
 
 ```sh
 cd services/recorder
-pnpm install --ignore-workspace --frozen-lockfile
+pnpm install --frozen-lockfile
 WORKSPACE_RECORDING_SECRET=… pnpm start
 ```
 

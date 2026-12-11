@@ -39,7 +39,7 @@ Open Workspace keeps one internal data model and aligns with or exchanges open s
 
 ## Quick start
 
-Requires **Node.js 24+** and **pnpm 10.33.4**.
+Requires **Node.js 24+** and **pnpm 12.29.0**.
 
 ```sh
 pnpm install --frozen-lockfile

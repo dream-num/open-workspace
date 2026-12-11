@@ -4,7 +4,7 @@
   "license": "Apache-2.0",
   "private": true,
   "type": "module",
-  "packageManager": "pnpm@10.33.4",
+  "packageManager": "pnpm@12.29.0",
   "engines": {
     "node": ">=24"
   },
@@ -26,7 +26,7 @@
     "verify": "pnpm check && pnpm test:unit && pnpm build && pnpm test:e2e",
     "preview": "vite preview",
     "test:client": "node --experimental-strip-types --test scripts/__tests__/client-consumer.spec.ts",
-    "test:unit": "node --experimental-strip-types --test \"platform/**/*.test.ts\" \"platform/**/__tests__/*.spec.ts\" \"modules/**/*.test.ts\" \"protocols/**/*.test.ts\" \"connectors/**/*.test.ts\" \"apps/**/*.test.ts\" \"scripts/*.test.mjs\"",
+    "test:unit": "node --experimental-strip-types --test \"platform/**/*.test.ts\" \"platform/**/__tests__/*.spec.ts\" \"modules/**/*.test.ts\" \"protocols/**/*.test.ts\" \"connectors/**/*.test.ts\" \"apps/**/*.test.ts\" \"apps/**/__tests__/*.spec.ts\" \"scripts/*.test.mjs\" \"scripts/__tests__/*.spec.mjs\"",
     "eval:agent-host": "node --experimental-strip-types tests/perf/agent-host-eval.mts",
     "bench:300": "node --experimental-strip-types scripts/benchmark-300-seats.ts",
     "test:capacity": "node --experimental-strip-types tests/capacity/wake-capacity.ts",

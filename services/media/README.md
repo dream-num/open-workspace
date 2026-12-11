@@ -12,11 +12,11 @@ The service needs the secret the workspace has, and addresses people's browsers 
 
 ```sh
 cd services/media
-pnpm install --ignore-workspace --frozen-lockfile
+pnpm install --frozen-lockfile
 WORKSPACE_RTC_MEDIA_SECRET=… WORKSPACE_RTC_ANNOUNCED_ADDRESS=media.example.com pnpm start
 ```
 
-`pnpm install` fetches the worker prebuilt for the platform, by mediasoup's own install step, which this package allows (`pnpm.onlyBuiltDependencies`). Where upstream publishes no prebuilt worker, that step compiles one, which takes Python, a C++ toolchain and many minutes: use the container image, or a platform upstream builds for.
+`pnpm install` fetches the worker prebuilt for the platform, by mediasoup's own install step, which this package allows (`allowBuilds` in `pnpm-workspace.yaml`). Where upstream publishes no prebuilt worker, that step compiles one, which takes Python, a C++ toolchain and many minutes: use the container image, or a platform upstream builds for.
 
 To install it without the source checkout on the target machine, build the private package with Node 24 from the repository root:
 
@@ -56,7 +56,7 @@ In a container, from the repository root: `docker build -f services/media/Docker
 
 ### Package media for a one-machine installation
 
-On the build host, install this service's pinned dependencies with `pnpm --dir services/media install --ignore-workspace --frozen-lockfile`. From the repository root run `node apps/server/build-service.mjs media --standalone` and `npm pack ./services/media/dist`. The private archive contains the JavaScript control process and third-party notices. Bring the worker from the corresponding upstream mediasoup release for the target OS and architecture (`node_modules/mediasoup/worker/out/Release/mediasoup-worker` on Unix, `mediasoup-worker.exe` on Windows). The current pin is in this service's package manifest. The [installed command](../../apps/server/README.md) copies both into the workspace data directory and supervises them. No package manager is needed on the target.
+On the build host, install this service's pinned dependencies with `pnpm --dir services/media install --frozen-lockfile`. From the repository root run `node apps/server/build-service.mjs media --standalone` and `npm pack ./services/media/dist`. The private archive contains the JavaScript control process and third-party notices. Bring the worker from the corresponding upstream mediasoup release for the target OS and architecture (`node_modules/mediasoup/worker/out/Release/mediasoup-worker` on Unix, `mediasoup-worker.exe` on Windows). The current pin is in this service's package manifest. The [installed command](../../apps/server/README.md) copies both into the workspace data directory and supervises them. No package manager is needed on the target.
 
 ## Protocol
 
@@ -91,7 +91,7 @@ A request is signed with HMAC-SHA-256 over the method, its timestamp, its nonce 
 node --experimental-strip-types --test service.test.ts mediasoup.test.ts
 ```
 
-`service.test.ts` runs the registry and the signed endpoint with an engine that forwards nothing, and needs no install beyond `@open-workspace/core`. `mediasoup.test.ts` runs the same registry on a real mediasoup worker and is skipped where the worker binary was not fetched. Neither connects a browser: no DTLS handshake happens and no packet is forwarded in them. The workspace's own test of a whole call against this service is [`apps/api/src/rtc-media-service.test.ts`](../../apps/api/src/rtc-media-service.test.ts).
+`service.test.ts` runs the registry and the signed endpoint with an engine that forwards nothing, and needs no install beyond `@open-workspace/core`. `mediasoup.test.ts` runs the same registry on a real mediasoup worker and is skipped where the worker binary was not fetched. Neither connects a browser: no DTLS handshake happens and no packet is forwarded in them. The workspace's own test of a whole call against this service is [`apps/api/src/__tests__/server.spec.ts`](../../apps/api/src/__tests__/server.spec.ts).
 
 The [single-host Compose profiles](../../docs/guides/installation.md#meet-media-and-recording) start one media worker and optionally a recorder. The [capacity measurements](../../tests/perf/meet-media-room.md) identify the hardware, the sources each listener subscribed to and the measured transport. The [recording qualification](../../tests/perf/meet-media-room.md#recording-and-concurrent-model-requests) also measures each listener while a real recording and a controlled speech request are active.
 

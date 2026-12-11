@@ -21,10 +21,10 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 FROM node:${NODE_VERSION}-bookworm-slim AS build
 WORKDIR /workspace
 # pnpm in the version package.json names.
-RUN corepack enable
 # The packages are fetched from the lockfile alone, so this layer is reused, and cached on CI, until the lockfile
 # changes; the source comes after it.
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+RUN npm install --global "$(node -p 'require("./package.json").packageManager')"
 RUN pnpm fetch
 COPY . .
 COPY --from=rust-builder /workspace/engines/target/release/*.so /tmp/engines/

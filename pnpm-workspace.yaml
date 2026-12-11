@@ -12,15 +12,16 @@ packages:
   - apps/*
   - packages/*
 
-onlyBuiltDependencies:
+allowBuilds:
   # The PostgreSQL the tests start for themselves: its install script links the libraries the binaries load.
-  - "@embedded-postgres/darwin-arm64"
-  - "@embedded-postgres/darwin-x64"
-  - "@embedded-postgres/linux-arm64"
-  - "@embedded-postgres/linux-x64"
-  - "@embedded-postgres/windows-x64"
-  - esbuild
-  - protobufjs
+  "@embedded-postgres/darwin-arm64": true
+  "@embedded-postgres/darwin-x64": true
+  "@embedded-postgres/linux-arm64": true
+  "@embedded-postgres/linux-x64": true
+  "@embedded-postgres/windows-x64": true
+  "@google/genai": false
+  esbuild: true
+  protobufjs: true
 
 # In the pinned Node SDK the render-runtime import is used only in index.d.ts.
 # The browser runtime belongs to the isolated cover service. Recheck this edge on SDK upgrades.

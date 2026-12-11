@@ -19,7 +19,7 @@ import { installed } from "./server.ts";
  * Calls' media and signaling through the server as it is put together (R3; docs/requirements-rtc-meet.md: RAT-09,
  * RAT-10, RAT-13, RAT-14, and the forged unmute of RAT-07), on both databases: the capabilities over HTTP, the
  * signaling channel over its WebSocket, and the media service's RPC against the stand-in of rtc-media.testing.ts,
- * which can lose answers and rooms as a real one must not on purpose. rtc-media-service.test.ts runs a call
+ * which can lose answers and rooms as a real one must not on purpose. the native media integration test runs a call
  * against services/media itself.
  */
 

@@ -3,13 +3,13 @@
 #   docker build -f services/media/Dockerfile -t open-workspace-media .
 ARG NODE_VERSION=22
 FROM node:${NODE_VERSION}-bookworm-slim
-RUN corepack enable
 WORKDIR /workspace/services/media
 COPY platform/core /workspace/platform/core
-COPY services/media/package.json services/media/pnpm-lock.yaml ./
+COPY services/media/package.json services/media/pnpm-lock.yaml services/media/pnpm-workspace.yaml ./
+RUN npm install --global "$(node -p 'require("./package.json").packageManager')"
 # mediasoup's install step fetches the worker prebuilt for this platform and kernel. The image has no compiler on
 # purpose: where no prebuilt worker exists the build stops here, instead of compiling one for half an hour.
-RUN pnpm install --ignore-workspace --prod --frozen-lockfile && pnpm store prune \
+RUN pnpm install --prod --frozen-lockfile && pnpm store prune \
     && test -x node_modules/mediasoup/worker/out/Release/mediasoup-worker
 COPY services/media/*.ts ./
 ENV HOST=0.0.0.0 PORT=3030 NODE_ENV=production WORKSPACE_RTC_PORTS=44000

@@ -277,7 +277,7 @@ The Copilot side panel uses the calm Option A layout across apps and desktop edi
 
 ### Drive-backed attachments in the composer and turns
 
-Attachment previews follow Google Workspace's compact thumbnail and file-card patterns inside the 2-tier composer and above sent user prompt bubbles (`modules/copilot/client/AttachmentCards.tsx`, `modules/copilot/client/DriveAttachmentPicker.tsx`, `modules/copilot/client/copilot.css`).
+Attachment previews follow Google Workspace's compact thumbnail and file-card patterns inside the 2-tier composer and above sent user prompt bubbles (`modules/copilot/client/AttachmentCards.tsx`, `modules/copilot/client/copilot.css`). Add from Drive opens the workspace's one picker ([drive.md](drive.md#the-shared-picker-od3)).
 
 | Part | Measured / specified size | Notes |
 | --- | --- | --- |

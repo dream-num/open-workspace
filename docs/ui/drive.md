@@ -184,6 +184,20 @@ Built with W5 ([design/permissions.md](../design/permissions.md)): [ShareDialog.
 - The viewer was not compared with Google's by measurement: opening a file in Google's viewer records a visit in the account, so it waits for the owner.
 - Home shows "Suggested files" and no "Suggested folders".
 
+## The shared picker (OD3)
+
+Every app chooses Drive files in one dialog, `platform/client-core/src/files/FilePicker.tsx` ([decision 0093](../decisions/0093-one-drive-file-parts-and-one-picker.md), point 5), after Google's file picker: a title, a search field over all of Drive, the tabs Recent, My files, Shared with me, Shared drives and Upload, a list of rows (the mark of being chosen, the file's icon, its name with the reason it cannot be chosen where it cannot, its place or owner, its date, and for a folder a button to open it), a path above the list inside a folder, and at the bottom how many are chosen, Cancel and the app's action (Insert, Add, Select).
+
+| What | Value | Source |
+| --- | --- | --- |
+| Dialog size | At most 1051×650 and at least 566×350 CSS pixels, less only where the window is smaller; the whole window on a phone | The Picker API's published bounds: "It has a minimum size of (566,350) and a maximum size of (1051,650)" ([PickerBuilder.setSize](https://developers.google.com/workspace/drive/picker/reference/picker.pickerbuilder.setsize), read 2026-12-11) |
+| Tabs | Recent, My files, Shared with me, Shared drives, Upload, in that order; a tab the app cannot use (Upload without a folder) is not shown | Google's picker's views (Recent, My Drive, Shared with me, Shared drives, Upload), by the same API's view ids; My Drive is called My files here as in Drive's own side column |
+| Everything else | The interface pack's tokens: 48px search on the tonal surface, 48px tabs with a 3px indicator in the primary color, 48px rows, 40px pill buttons | Not measured from Google's picker |
+
+**Not compared.** The picker has not been put beside Google's on screen: that needs the owner's signed-in browser in the Business Plus test organization (references.md, rule 7), which the machine it was built on did not have. Only the sizes above come from published material; heights, spacing, colors and type of Google's picker are still to be measured and recorded here, with what differs.
+
+The dialog of who cannot open a file, `platform/client-core/src/files/FileAccessDialog.tsx`, follows the shape of Google Drive's question after sharing a link with people without access ("Share with them?"): who cannot open which file, the choice of giving access with a role or not, and the button that shares and goes on, or goes on without sharing. It was not measured either; it is drawn with the pack's tokens, 512px wide with a 28px radius, as Material's basic dialog.
+
 ## Embedded picker
 
 The portal opens the file picker at `/embed/picker`. Its list contains the files the session grants. Search filters those files, and Select returns the chosen Drive resource to the host. Upload is disabled with an explanation because a picker session has read access.

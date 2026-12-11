@@ -4,6 +4,10 @@ import { registerMessages } from "@open-workspace/client-core/i18n";
 import { registerPersonAction } from "@open-workspace/client-core/people/actions";
 import { CalendarDays, ListChecks } from "@open-workspace/client-core/ui/icons";
 
+import { registerResourceCardBody } from "@open-workspace/client-core/resource-card-slot";
+import { ScheduleCard } from "./ScheduleCard";
+
+registerResourceCardBody("event", ScheduleCard);
 registerMessages("calendar", { "en-US": () => import("./messages"), "zh-CN": () => import("./messages.zh-CN") });
 
 registerPersonAction({

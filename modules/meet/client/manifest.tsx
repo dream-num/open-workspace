@@ -3,6 +3,10 @@ import type { AppManifest } from "@open-workspace/client-core/apps";
 import { registerMessages } from "@open-workspace/client-core/i18n";
 import { FileVideo, Video } from "@open-workspace/client-core/ui/icons";
 
+import { registerResourceCardBody } from "@open-workspace/client-core/resource-card-slot";
+import { ScheduleCard } from "./ScheduleCard";
+
+registerResourceCardBody("meeting", ScheduleCard);
 registerMessages("meet", { "en-US": () => import("./messages"), "zh-CN": () => import("./messages.zh-CN") });
 
 /**
@@ -17,6 +21,7 @@ export const meet: AppManifest = {
   icon: Video,
   description: "Video meetings with screen sharing, captions and recordings.",
   startPage: true,
+  sessionOverlay: lazy(() => import("./Ringer")),
   // One shared page adapts through useFormFactor so resizing across 600px keeps an active call mounted (RTC-058).
   Page: lazy(() => import("./Meet")),
   // A meeting's recording saved in Drive, as Google Meet saves one in its organizer's Meet Recordings (R5); the recording module makes it.

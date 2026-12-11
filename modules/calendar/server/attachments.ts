@@ -71,7 +71,13 @@ export function originEvents(options: { repository: CalendarRepository; events: 
       const candidates = (await repository.events(workspace, calendars, windowFrom, windowTo))
         .filter((record) => links(record, origin) && record.visibility !== "private");
       if (!candidates.length) return undefined;
-      const active = candidates.find((record) => under(record, pivot)) ?? candidates[0];
+      // A pre-existing event can carry the host's agenda alongside the automatically linked schedule.
+      // Prefer explicit agenda material among the events for this occurrence.
+      const current = candidates.filter(record => under(record, pivot));
+      const matching = current.length ? current : candidates;
+      const active = matching.find(record => record.createdBy === organizer && record.agenda)
+        ?? matching.find(record => record.createdBy === organizer && record.description?.trim())
+        ?? matching[0];
       const occs = around(active, pivot);
       const occ = occs.find((entry) => epochMilliseconds(entry.start) <= pivot && pivot < epochMilliseconds(entry.end)) ?? occs[0];
       return {

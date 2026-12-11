@@ -121,8 +121,13 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await page.getByRole("menuitem", { name: "Pin to board" }).click();
 
       const pinsBtn = page.locator(".ch-conversation-head").getByRole("button", { name: "Pinned messages" });
-      const pinsBtnBox = await pinsBtn.boundingBox();
       const pinsPanel = page.locator(".ch-side");
+      await expect(pinsPanel).toContainText("Release calendar is updated every Monday.");
+      await pinsPanel.getByRole("button", { name: "Close" }).click();
+      const phone = viewport.width <= 600;
+      const pinsBtnBox = await (phone ? menu(page) : pinsBtn).boundingBox();
+      if (phone) await menu(page).click();
+      await pinsBtn.click();
       await expect(pinsPanel).toContainText("Release calendar is updated every Monday.");
       const pinsPanelBox = await pinsPanel.boundingBox();
       await pinsPanel.getByRole("button", { name: "Unpin" }).click();

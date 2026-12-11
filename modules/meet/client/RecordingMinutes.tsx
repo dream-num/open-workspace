@@ -15,12 +15,15 @@ import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { PersonName } from "@open-workspace/client-core/people/PersonCard";
 import { serverStatus } from "@open-workspace/client-core/server";
 import { download, errorText } from "@open-workspace/client-core/shell";
+import { MaterialButton } from "@open-workspace/client-core/ui/MaterialButton";
+import { Download, Pencil, Play } from "@open-workspace/client-core/ui/icons";
 import type { PinnedAnchor } from "@open-workspace/core/anchors";
 import { API } from "@open-workspace/core/api";
 import { FEATURE_SUITES } from "@open-workspace/core/feature-suites";
 import { minutesDocumentCommand, proposeMinutesTodos, type MeetingSummary, type RecordingView, type Transcript, type TranscriptSegment } from "@open-workspace/core/call-artifacts";
 import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import type { DecisionRecord } from "@open-workspace/core/decisions";
+import { EvidenceMenu } from "./EvidenceMenu";
 import { buildMinutesItemEvidenceTarget, buildTranscriptSegmentEvidenceTarget } from "./evidence-anchor";
 import { useRecordingResult } from "./recording-result";
 import { passageTarget, recordingTimeLabel, type ReplayClocks, type ReplayTarget } from "./recording-timeline";
@@ -31,9 +34,9 @@ export function RecordingTime({ segment, target, play }: {
   segment: TranscriptSegment; target?: ReplayTarget; play(object: string, seconds: number): void;
 }) {
   const locale = useLocale();
-  return <button type="button" disabled={!target} onClick={() => {
+  return <MaterialButton icon={Play} disabled={!target} onClick={() => {
     if (target) play(target.object, target.seconds);
-  }}>{recordingTimeLabel(locale, segment.startMs / 1000)}</button>;
+  }}>{recordingTimeLabel(locale, segment.startMs / 1000)}</MaterialButton>;
 }
 
 function reviewPassages(minutes: MeetingSummary, transcript: Transcript) {
@@ -63,8 +66,8 @@ function EvidenceAccess({ minutes }: { minutes: MeetingSummary }) {
   return <details><summary>{t("meet.minutes.evidenceAccess")}</summary>
     <p>{t("meet.minutes.evidenceScope")}</p>
     <PeoplePicker kinds={["person"]} disabled={busy} label={t("meet.minutes.evidenceEmployee")} onPick={entry => { setPerson(entry); setNotice(""); setProblem(""); }}/>
-    {person && <><button type="button" disabled={busy} onClick={() => void change(true)}>{t("meet.minutes.shareEvidence", { name: person.name })}</button>
-      <button type="button" disabled={busy} onClick={() => void change(false)}>{t("meet.minutes.unshareEvidence", { name: person.name })}</button></>}
+    {person && <><MaterialButton disabled={busy} onClick={() => void change(true)}>{t("meet.minutes.shareEvidence", { name: person.name })}</MaterialButton>
+      <MaterialButton disabled={busy} onClick={() => void change(false)}>{t("meet.minutes.unshareEvidence", { name: person.name })}</MaterialButton></>}
     {problem && <p role="alert">{problem}</p>}{notice && <p role="status">{notice}</p>}
   </details>;
 }
@@ -289,14 +292,14 @@ export function RecordingMinutes({ transcript, recording, clocks, play, target }
   const minutes = (!transcript.recordingRef || found?.transcriptRef.workspace === transcript.recordingRef.workspace) && found?.transcriptRef.id === transcript.id &&
     found.sourceRevision === transcript.revision ? found : undefined;
   const passages = minutes?.state === "ready" ? reviewPassages(minutes, transcript) : undefined;
-  return <section aria-label={t("meet.minutes.title")} className="mr-transcript">
+  return <section aria-label={t("meet.minutes.title")} className="mr-transcript mr-minutes">
     <h2>{t("meet.minutes.title")}</h2>
     {!id && <><p>{t("meet.minutes.destination")}</p>
-      <button type="button" disabled={pending} onClick={() => void generate()}>{t("meet.minutes.generate")}</button></>}
+      <MaterialButton variant="filled-tonal" disabled={pending} onClick={() => void generate()}>{t("meet.minutes.generate")}</MaterialButton></>}
     {(problem || read.problem) && <p role="alert">{problem || read.problem}</p>}
     {minutes && <>
-      <p role="status">{t(`meet.minutes.state.${minutes.state}`)}</p>
-      {minutes.state === "ready" && (minutes.structuredResult.length ? <ol>{minutes.structuredResult.map((item, index) =>
+      <p role="status">{t(minutes.modelAccessDenied ? "meet.minutes.modelDenied" : `meet.minutes.state.${minutes.state}`)}</p>
+      {minutes.state === "ready" && (minutes.structuredResult.length ? <ol className="mr-minutes-list">{minutes.structuredResult.map((item, index) =>
         <li key={index} ref={target?.item === index ? linkedItem : undefined} tabIndex={target?.item === index ? -1 : undefined}><strong>{t(`meet.minutes.kind.${item.kind}`)}</strong><p>{item.text}</p>
           {item.edited && <span>{t("meet.minutes.edited")}</span>}
           {item.kind === "action" && <>
@@ -306,31 +309,31 @@ export function RecordingMinutes({ transcript, recording, clocks, play, target }
             <p>{item.dueDate ? <>{t("meet.minutes.dueDate")} <time dateTime={item.dueDate}>{item.dueDate}</time></> : t("meet.minutes.noDate")}</p>
             {item.suggestedDue && !item.dueDate && <p>{t("meet.minutes.quotedDate", { phrase: item.suggestedDue.phrase })} {item.suggestedDue.date && <time dateTime={item.suggestedDue.date}>{item.suggestedDue.date}</time>}</p>}
           </>}
+          {passages && passages.cited[index].length > 0 && <div className="mr-citations">
+            <span>{t("meet.minutes.sourcePassages")}</span>
+            {passages.cited[index].map(segment =>
+              <span key={segment.segmentId} ref={target?.item === index && target.segment === segment.segmentId ? linkedSegment : undefined}
+                tabIndex={target?.item === index && target.segment === segment.segmentId ? -1 : undefined}><RecordingTime segment={segment} target={passageTarget(clocks, segment)} play={play}/>
+                {target?.item === index && <q lang={segment.language}>{segment.text}</q>}</span>)}
+          </div>}
           {minutes.you?.edit && (draft?.item === index ? <div>
             <label>{t("meet.minutes.editText")}<textarea value={draft.text} disabled={pending} onChange={event => setDraft({ ...draft, text: event.target.value })}/></label>
             {item.kind === "action" && <>
               <PeoplePicker kinds={["person"]} disabled={pending} label={t("meet.minutes.chooseOwner")} onPick={person => setDraft({ ...draft, assigneeId: person.id })}/>
               {(draft.assigneeId === undefined ? item.assigneeId ?? item.suggestedOwner?.user : draft.assigneeId) && <>
                 <PersonName id={(draft.assigneeId ?? item.assigneeId ?? item.suggestedOwner?.user)!}/>
-                <button type="button" disabled={pending} onClick={() => setDraft({ ...draft, assigneeId: null })}>{t("meet.minutes.clearOwner")}</button>
+                <MaterialButton disabled={pending} onClick={() => setDraft({ ...draft, assigneeId: null })}>{t("meet.minutes.clearOwner")}</MaterialButton>
               </>}
               <label>{t("meet.minutes.dueDate")}<input type="date" disabled={pending} value={(draft.dueDate === undefined ? item.dueDate : draft.dueDate) ?? ""}
                 onChange={event => setDraft({ ...draft, dueDate: event.target.value || null })}/></label>
-              {item.suggestedDue?.date && <button type="button" disabled={pending} onClick={() => setDraft({ ...draft, dueDate: item.suggestedDue!.date })}>{t("meet.minutes.useDate")}</button>}
+              {item.suggestedDue?.date && <MaterialButton disabled={pending} onClick={() => setDraft({ ...draft, dueDate: item.suggestedDue!.date })}>{t("meet.minutes.useDate")}</MaterialButton>}
             </>}
-            <button type="button" disabled={pending || !draft.text.trim() || draft.revision !== minutes.revision} onClick={() => void save()}>{t("meet.minutes.save")}</button>
-            <button type="button" disabled={pending} onClick={() => { setDraft(undefined); setProblem(undefined); }}>{t("meet.minutes.cancel")}</button>
-          </div> : <button type="button" disabled={pending || !!draft} onClick={() => setDraft({ item: index, text: item.text, revision: minutes.revision })}>
-            {t(item.kind === "action" && !item.assigneeId && !item.suggestedOwner?.user ? "meet.minutes.chooseOwner" : "meet.minutes.edit")}</button>)}
-          {passages?.cited[index].map(segment =>
-            <span key={segment.segmentId} ref={target?.item === index && target.segment === segment.segmentId ? linkedSegment : undefined}
-              tabIndex={target?.item === index && target.segment === segment.segmentId ? -1 : undefined}><RecordingTime segment={segment} target={passageTarget(clocks, segment)} play={play}/>
-              {target?.item === index && <q lang={segment.language}>{segment.text}</q>}</span>)}
+            <MaterialButton variant="filled-tonal" disabled={pending || !draft.text.trim() || draft.revision !== minutes.revision} onClick={() => void save()}>{t("meet.minutes.save")}</MaterialButton>
+            <MaterialButton disabled={pending} onClick={() => { setDraft(undefined); setProblem(undefined); }}>{t("meet.minutes.cancel")}</MaterialButton>
+          </div> : <MaterialButton icon={Pencil} disabled={pending || !!draft} onClick={() => setDraft({ item: index, text: item.text, revision: minutes.revision })}>
+            {t(item.kind === "action" && !item.assigneeId && !item.suggestedOwner?.user ? "meet.minutes.chooseOwner" : "meet.minutes.edit")}</MaterialButton>)}
           {evidencePickerReady && (
-            <button
-              type="button"
-              className="mr-evidence-action"
-              data-testid={`minutes-item-use-as-evidence-${index}`}
+            <EvidenceMenu testId={`minutes-item-use-as-evidence-${index}`}
               onClick={() => openDecisionEvidencePicker(
                 buildMinutesItemEvidenceTarget({
                   workspace: minutes.transcriptRef.workspace || who?.principal?.workspace?.id || DEFAULT_WORKSPACE,
@@ -339,10 +342,7 @@ export function RecordingMinutes({ transcript, recording, clocks, play, target }
                   item,
                   title: `${t("meet.minutes.title")} · ${t(`meet.minutes.kind.${item.kind}`)}`,
                 }),
-              )}
-            >
-              {t("meet.evidence.useAsEvidence")}
-            </button>
+              )}/>
           )}
           {governanceEnabled && (() => {
             const sourceId = `${minutes.id}:${index}`;
@@ -395,24 +395,23 @@ export function RecordingMinutes({ transcript, recording, clocks, play, target }
                       )}
                     </>
                   )}
-                  <button type="submit" disabled={pending || loadingDecisions || !dec || !selectedOptionId}>
+                  <MaterialButton type="submit" disabled={pending || loadingDecisions || !dec || !selectedOptionId}>
                     {t("meet.minutes.proposeSubmit")}
-                  </button>
-                  <button type="button" disabled={pending} onClick={() => setProposingItem(null)}>
+                  </MaterialButton>
+                  <MaterialButton disabled={pending} onClick={() => setProposingItem(null)}>
                     {t("meet.minutes.cancel")}
-                  </button>
+                  </MaterialButton>
                 </form>
               );
             }
             return (
-              <button
-                type="button"
+              <MaterialButton
                 disabled={pending}
                 data-testid={`minutes-propose-item-${index}`}
                 onClick={() => void openProposePicker(index)}
               >
                 {t("meet.minutes.proposeForDecision")}
-              </button>
+              </MaterialButton>
             );
           })()}
         </li>)}</ol> : <p>{t("meet.minutes.empty")}</p>)}
@@ -424,10 +423,7 @@ export function RecordingMinutes({ transcript, recording, clocks, play, target }
           <p lang={segment.language}>{segment.text}</p>
           {segment.speaker.confirmedUserId && <p>{t("meet.transcript.confirmedSpeaker")} <PersonName id={segment.speaker.confirmedUserId}/></p>}
           {evidencePickerReady && recording.callId && (
-            <button
-              type="button"
-              className="mr-evidence-action"
-              data-testid={`minutes-uncited-use-as-evidence-${segment.segmentId}`}
+            <EvidenceMenu testId={`minutes-uncited-use-as-evidence-${segment.segmentId}`}
               onClick={() => openDecisionEvidencePicker(
                 buildTranscriptSegmentEvidenceTarget({
                   workspace: minutes.transcriptRef.workspace || who?.principal?.workspace?.id || DEFAULT_WORKSPACE,
@@ -436,17 +432,16 @@ export function RecordingMinutes({ transcript, recording, clocks, play, target }
                   segment,
                   title: t("meet.transcript.title"),
                 }),
-              )}
-            >
-              {t("meet.evidence.useAsEvidence")}
-            </button>
+              )}/>
           )}
         </li>)}</ol>}
       </details>}
-      {nativeEditor && minutes.documentRef && <a href={`#/file/${encodeURIComponent(minutes.documentRef.id)}`}>{t("meet.minutes.openDoc")}</a>}
-      {nativeEditor && minutes.you?.createDocument && <button type="button" disabled={pending} onClick={() => void createDocument()}>{t("meet.minutes.createDoc")}</button>}
-      {minutes.you?.export && <button type="button" disabled={pending} onClick={() => void exportText()}>{t("meet.minutes.download")}</button>}
-      {minutes.you?.proposeTodos && <button type="button" disabled={pending} onClick={() => void propose()}>{t("meet.minutes.proposeTasks")}</button>}
+      <div className="mr-transcript-actions">
+        {nativeEditor && minutes.documentRef && <a href={`#/file/${encodeURIComponent(minutes.documentRef.id)}`}>{t("meet.minutes.openDoc")}</a>}
+        {nativeEditor && minutes.you?.createDocument && <MaterialButton disabled={pending} onClick={() => void createDocument()}>{t("meet.minutes.createDoc")}</MaterialButton>}
+        {minutes.you?.export && <MaterialButton variant="outlined" icon={Download} disabled={pending} onClick={() => void exportText()}>{t("meet.minutes.download")}</MaterialButton>}
+        {minutes.you?.proposeTodos && <MaterialButton disabled={pending} onClick={() => void propose()}>{t("meet.minutes.proposeTasks")}</MaterialButton>}
+      </div>
       {minutes.you?.shareEvidence && <EvidenceAccess key={minutes.id} minutes={minutes}/>}
       {proposed !== undefined && <p role="status">{t("meet.minutes.tasksProposed", { count: proposed })}</p>}
       {minutes.state === "ready" && <>

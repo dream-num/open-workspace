@@ -328,14 +328,17 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-composer { position: relative; flex: 0 0 auto; padding: 0 24px 16px; }
 .ch-editing { display: flex; align-items: center; justify-content: space-between; padding: 4px 8px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
 .ch-editing button { border: 0; background: transparent; color: var(--ow-color-primary); }
-.ch-field { border-radius: var(--ow-radius-24); background: var(--ow-color-surface-tonal); }
+.ch-field { --ch-tool-target: var(--ow-control-height-40); container-type: inline-size; border-radius: var(--ow-radius-24); background: var(--ow-color-surface-tonal); }
 .ch-field:focus-within { background: var(--ow-color-surface-container); }
 .ch-field textarea { display: block; width: 100%; min-height: 48px; max-height: 33vh; padding: 14px 20px 6px; border: 0; outline: 0; resize: none; background: transparent; font: inherit; color: inherit; }
+.ch-field:has(textarea:focus-visible) { outline: 2px solid var(--ow-color-focus-ring); outline-offset: -2px; }
+.ch-field textarea:focus { outline: none; box-shadow: none; }
 .ch-format, .ch-tools { display: flex; align-items: center; gap: 2px; padding: 4px 8px; }
 .ch-format { border-bottom: 1px solid var(--ow-color-divider-subtle); }
-.ch-format button, .ch-tools > button, .ch-emoji-holder > button { display: grid; place-items: center; width: 36px; height: var(--ow-control-height-36); padding: 0; border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); }
+.ch-format button, .ch-tools > button, .ch-emoji-holder > button { display: grid; place-items: center; width: var(--ch-tool-target); height: var(--ch-tool-target); padding: 0; border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); }
 .ch-format button:hover, .ch-tools > button:hover:not(:disabled), .ch-tools > button.on { background: var(--ow-color-state-hover-variant); }
-.ch-field { container-type: inline-size; }
+.ch-emoji-holder > button:hover, .ch-emoji-holder > button[aria-expanded="true"] { background: var(--ow-color-state-hover-variant); }
+.ch-tools .ch-plus .popover-trigger { width: var(--ch-tool-target); height: var(--ch-tool-target); }
 .ch-tools > .ch-format-toggle { display: inline-flex; justify-content: center; }
 .ch-format-toggle span { display: none; }
 @container (min-width: 420px) {
@@ -346,12 +349,13 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-format-preview small { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
 .ch-format-preview .ch-text p { margin: 0; }
 .ch-grow { flex: 1; }
-.ch-tools .ch-send { color: var(--ow-color-primary); }
+.ch-tools > .ch-send:not(:disabled) { background: var(--ow-color-primary); color: var(--ow-color-on-primary); }
+.ch-tools > .ch-send:hover:not(:disabled) { background: color-mix(in srgb, var(--ow-color-primary) 92%, var(--ow-color-primary-shade)); }
 /* The microphone (V3, docs/ui/chat.md "Voice messages"): the shared voice input, or the recorder of voice messages, laid out as
    the row's own buttons. While it listens or records, the row is its own: the meter, the time, then its ways out. */
 .ch-tools { flex-wrap: wrap; }
 .ch-tools .ow-voice, .ch-tools .ch-rec { display: contents; }
-.ch-tools .ow-voice button, .ch-rec button { display: grid; place-items: center; flex: none; width: 36px; height: var(--ow-control-height-36); padding: 0; border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer; }
+.ch-tools .ow-voice button, .ch-rec button { display: grid; place-items: center; flex: none; width: var(--ch-tool-target); height: var(--ch-tool-target); padding: 0; border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer; }
 .ch-tools .ow-voice button:hover:not(:disabled, [aria-disabled="true"]), .ch-rec button:hover:not(:disabled) { background: var(--ow-color-state-hover-variant); }
 .ch-rec button:focus-visible { outline: 2px solid var(--ow-color-primary); outline-offset: 2px; }
 .ch-rec button:disabled { color: var(--ow-color-on-surface-disabled); cursor: default; }
@@ -369,12 +373,13 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 /* A microphone that cannot listen says why as its tooltip; the same words under every composer would shout. They stay for a screen reader. */
 .ch-tools .ow-voice:has(.ow-voice-mic[aria-disabled="true"]) .ow-voice-status { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .ch-rec-settings { position: relative; }
-.ch-rec-settings summary { display: grid; place-items: center; width: 32px; height: var(--ow-control-height-32); border-radius: var(--ow-radius-circle); color: var(--ow-color-on-surface-variant); cursor: pointer; list-style: none; }
+.ch-tools :is(.ow-voice-settings, .ch-rec-settings) summary { display: grid; place-items: center; width: var(--ch-tool-target); height: var(--ch-tool-target); border-radius: var(--ow-radius-circle); color: var(--ow-color-on-surface-variant); cursor: pointer; list-style: none; }
 .ch-rec-settings summary::-webkit-details-marker { display: none; }
 .ch-tools .ow-voice-settings > div, .ch-rec-settings > div { position: absolute; z-index: 30; bottom: calc(100% + 8px); inset-inline-start: 0; display: grid; gap: 8px; width: max-content; max-width: 280px; padding: 12px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-12); background: var(--ow-color-surface); box-shadow: var(--ow-elevation-menu); }
 .ch-mic-choice { display: grid; gap: 3px; }
 .ch-mic-choice small { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
 /* On a phone the microphone stands where Send is while the composer is empty, a target for a finger (VOI-031, decision 0062). */
+:root[data-form-factor="mobile"] .ch-field { --ch-tool-target: var(--ow-control-height-44); }
 :root[data-form-factor="mobile"] .ch-tools > .ch-grow { order: 1; }
 :root[data-form-factor="mobile"] .ch-tools :is(.ow-voice-settings, .ch-rec-settings) { order: 2; }
 :root[data-form-factor="mobile"] .ch-tools :is(.ow-voice-mic, .ch-rec-mic) { order: 3; width: 48px; height: var(--ow-control-height-48); }
@@ -469,6 +474,9 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-people-chosen:focus-within { border-color: var(--ow-color-primary); box-shadow: inset 0 0 0 1px var(--ow-color-primary); }
 .ch-people-chosen input { flex: 1; min-width: 160px; height: var(--ow-control-height-32); border: 0; outline: 0; box-shadow: none; background: transparent; font: inherit; color: inherit; }
 .ch-people-chosen input:focus { border: 0; box-shadow: none; }
+.ch-app-list { display: grid; gap: 12px; }
+.ch-app-list p { margin: 4px 0 0; color: var(--ow-color-on-surface-variant); }
+.ch-app-list .text-button { justify-self: start; }
 .ch-people-found, .ch-drive, .ch-members { max-height: 300px; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
 .ch-people-found li, .ch-drive li { display: flex; align-items: center; gap: 12px; padding: 8px; border-radius: var(--ow-radius-8); cursor: pointer; }
 .ch-people-found li:hover, .ch-drive li:hover, .ch-drive li[aria-selected="true"] { background: var(--ow-color-secondary-container); }
@@ -533,6 +541,16 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
   }
   .ch-conversation-head .ch-conversation-title { flex-basis: 12ch; }
   .ch-conversation-head .ch-conversation-tools { margin-inline-start: auto; max-width: 100%; flex-wrap: wrap; }
+}
+
+@media (max-width: 600px) {
+  .ch-bar { height: auto; grid-template-columns: auto minmax(0, 1fr); gap: 4px; }
+  .ch-bar-start { grid-area: 1 / 1; }
+  .ch-bar-end { grid-area: 1 / 2; flex-wrap: wrap; gap: 0; padding: 0; }
+  .ch-bar > .ch-search-box { grid-area: 2 / 1 / 3 / -1; }
+  .ch-bar > .ch-search-box button { flex-shrink: 0; }
+  .ch-layout { position: relative; }
+  .ch-drawer, .ch.drawer-open .ch-scrim { position: absolute; inset-block: 0; }
 }
 
 /* Translation (A5; docs/ui/chat.md, "Translate"): the text button under a translated message, as Google Chat's. */
@@ -1557,8 +1575,8 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
    filled button for a panel's main action, an outlined one for its second, text buttons for the rest.
    The capture button is a split button: full corners outside, small ones where its two parts meet, 2px apart. */
 .ch-capture { display: inline-flex; align-items: center; flex: none; gap: 2px; }
-.ch-capture .ch-capture-main, .ch-capture-more .popover-trigger { display: grid; place-items: center; height: var(--ow-control-height-36); padding: 0; border: 0; background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer; transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing); }
-.ch-capture .ch-capture-main { width: 36px; border-start-start-radius: var(--ow-radius-18); border-end-start-radius: var(--ow-radius-18); border-start-end-radius: var(--ow-radius-4); border-end-end-radius: var(--ow-radius-4); }
+.ch-capture .ch-capture-main, .ch-capture-more .popover-trigger { display: grid; place-items: center; height: var(--ch-tool-target); padding: 0; border: 0; background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer; transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing); }
+.ch-capture .ch-capture-main { width: var(--ch-tool-target); border-start-start-radius: var(--ow-radius-18); border-end-start-radius: var(--ow-radius-18); border-start-end-radius: var(--ow-radius-4); border-end-end-radius: var(--ow-radius-4); }
 .ch-capture-more .popover-trigger { width: 24px; border-start-start-radius: var(--ow-radius-4); border-end-start-radius: var(--ow-radius-4); border-start-end-radius: var(--ow-radius-18); border-end-end-radius: var(--ow-radius-18); }
 .ch-capture .ch-capture-main:only-child { border-radius: var(--ow-radius-18); }
 .ch-capture .ch-capture-main:hover:not(:disabled), .ch-capture-more .popover-trigger:hover, .ch-capture-more.open .popover-trigger { background: var(--ow-color-state-hover-variant); color: var(--ow-color-on-surface); }
@@ -1575,6 +1593,9 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 @container (max-width: 419.98px) {
   .ch-tools > .ch-capture { display: none; }
   .ch-plus .ch-narrow-only { display: flex; }
+}
+@container (max-width: 339px) {
+  .ch-tools > .ch-device-attachment { display: none; }
 }
 /* What a screen recording shows in the field: an outlined card with one row of content and its actions at the end. */
 .ch-capture-panel { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 4px 12px 8px; padding: 12px 16px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface); color: var(--ow-color-on-surface); font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }

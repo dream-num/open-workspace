@@ -2,13 +2,13 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } f
 import { appointmentMeetingType } from "@open-workspace/calendar-contracts/booking";
 import { useSession } from "@open-workspace/client-core/account";
 import { appById, turnedOff } from "@open-workspace/client-core/apps";
-import { callCapability } from "@open-workspace/client-core/capabilities";
+import { createEventMeeting } from "./event-meeting";
+import { MaterialButton } from "@open-workspace/client-core/ui/MaterialButton";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { Modal } from "@open-workspace/client-core/shell";
 import { composing } from "@open-workspace/client-core/text";
 import { AlignLeft, Building, CalendarDays, Clock3, ListChecks, Video, X } from "@open-workspace/client-core/ui/icons";
 import type { PlainDate, TimeZoneId } from "@open-workspace/core/localization";
-import { MEETING_CODE } from "@open-workspace/core/meeting-code";
 import { addDays } from "@open-workspace/intl/time";
 import { calendarApi, type CalendarView, type EventKind, type TimeInput } from "./api";
 import type { Draft } from "./EventDialog";
@@ -65,9 +65,8 @@ export function QuickCreatePopover({ draft, anchor, calendars, todoLists, todosO
   const [description, setDescription] = useState(draft.description ?? "");
   const [calendar, setCalendar] = useState(draft.calendar ?? writable.find((entry) => entry.primary)?.id ?? writable[0]?.id ?? "");
   const [taskList, setTaskList] = useState(todoLists.find((entry) => entry.primary)?.id ?? todoLists[0]?.id ?? "");
-  const [meetingCode, setMeetingCode] = useState<string>();
-  const [meetingId, setMeetingId] = useState<string>();
-  const [addingMeet, setAddingMeet] = useState(false);
+  const [addMeeting, setAddMeeting] = useState(draft.addMeeting ?? false);
+  const createdMeeting = useRef<string>(undefined);
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string>();
 
@@ -77,7 +76,7 @@ export function QuickCreatePopover({ draft, anchor, calendars, todoLists, todosO
     if (!floating || !anchor) { setPos(undefined); return; }
     const height = popoverRef.current?.offsetHeight || 480;
     setPos(anchoredPopoverPosition(anchor, 448, height, { width: window.innerWidth, height: window.innerHeight }));
-  }, [floating, anchor, mode, allDay, meetingCode, problem]);
+  }, [floating, anchor, mode, allDay, addMeeting, problem]);
 
   useEffect(() => {
     if (!floating) return;
@@ -92,21 +91,6 @@ export function QuickCreatePopover({ draft, anchor, calendars, todoLists, todosO
     window.addEventListener("keydown", onKey);
     return () => { window.clearTimeout(timer); document.removeEventListener("pointerdown", onPointerDown); window.removeEventListener("keydown", onKey); };
   }, [floating, onClose]);
-
-  const addMeet = async () => {
-    if (addingMeet || meetingId) return;
-    setAddingMeet(true);
-    setProblem(undefined);
-    try {
-      const created = await callCapability<{ meeting: { id: string; code: string } }>("meet.meeting.create", { title: title.trim() || t("calendar.noTitle") });
-      setMeetingId(created.meeting.id);
-      setMeetingCode(MEETING_CODE.test(created.meeting.code) ? created.meeting.code : undefined);
-    } catch (failure) {
-      setProblem(failure instanceof Error ? failure.message : String(failure));
-    } finally {
-      setAddingMeet(false);
-    }
-  };
 
   const buildDraftForFull = (): Draft => {
     const startMin = Number(startTime.slice(0, 2)) * 60 + Number(startTime.slice(3, 5));
@@ -124,6 +108,7 @@ export function QuickCreatePopover({ draft, anchor, calendars, todoLists, todosO
       calendar,
       recurrence: rule,
       attendees: draft.attendees,
+      addMeeting,
     };
   };
 
@@ -150,7 +135,10 @@ export function QuickCreatePopover({ draft, anchor, calendars, todoLists, todosO
       const timeInput: TimeInput = allDay
         ? { kind: "allDay", start: startDate, end: addDays(endDate < startDate ? startDate : endDate, 1) }
         : { kind: "zoned", start: `${startDate}T${startTime}:00`, end: `${endDate < startDate ? startDate : endDate}T${endTime}:00`, timeZone: zone };
+      const attendees = (draft.attendees ?? []).map(entry => entry.id).filter(id => id !== session?.principal?.user.id);
+      if (addMeeting && !createdMeeting.current) createdMeeting.current = await createEventMeeting(timeInput, zone, title, rule, attendees);
       await calendarApi.create({
+        ...(attendees.length ? { attendees } : {}),
         calendar: calendar || undefined,
         title: title.trim(),
         time: timeInput,
@@ -158,7 +146,7 @@ export function QuickCreatePopover({ draft, anchor, calendars, todoLists, todosO
         location: location.trim() || undefined,
         description: description.trim() || undefined,
         eventKind,
-        ...(meetingId ? { attachments: [{ type: appointmentMeetingType, id: meetingId }] } : {}),
+        ...(addMeeting && createdMeeting.current ? { attachments: [{ type: appointmentMeetingType, id: createdMeeting.current }] } : {}),
       });
       onSaved(t("calendar.saved"));
     } catch (failure) {
@@ -226,10 +214,10 @@ export function QuickCreatePopover({ draft, anchor, calendars, todoLists, todosO
 
     {mode === "event" && canAddMeet && <div className="cal-row cal-meet-row">
       <Video size={20} aria-hidden/>
-      {meetingId ? <div className="cal-meet-attached">
-        <div className="cal-meet-info"><span>{t("calendar.openMeeting")}</span>{meetingCode && <span className="cal-muted">{meetingCode}</span>}</div>
-        <button type="button" className="cal-round tiny" aria-label={t("calendar.meet.remove")} onClick={() => { setMeetingId(undefined); setMeetingCode(undefined); }}><X size={14}/></button>
-      </div> : <button type="button" className="cal-meet-add" disabled={addingMeet} onClick={() => void addMeet()}>{t("calendar.meet.add")}</button>}
+      {addMeeting ? <div className="cal-meet-attached">
+        <span>{t("calendar.meet.pending")}</span>
+        <button type="button" className="cal-round tiny" aria-label={t("calendar.meet.remove")} onClick={() => setAddMeeting(false)}><X size={14}/></button>
+      </div> : <MaterialButton variant="outlined" onClick={() => setAddMeeting(true)}>{t("calendar.meet.add")}</MaterialButton>}
     </div>}
 
     {mode === "event" && <div className="cal-row">

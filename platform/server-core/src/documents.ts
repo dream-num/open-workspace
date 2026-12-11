@@ -153,8 +153,10 @@ export interface FreedFilePart extends FilePart { freedAt: number }
  * space, and then Drive, which never reads content, asks the content's module at that moment. The answer covers the
  * current content, every draft of it the module keeps open (an Office worktree) and every draft Drive keeps of it for a
  * person (EN1, `drive.draft.keep`), whose content the module reads for Drive; what only older versions name is not in use.
- * It is a moment: a part written at or after `readAt` (its `createdAt`), such as a picture pasted while the content was
- * read, may be named by content the answer did not see, and is never judged unused by it.
+ * It is true of the moment it was read and of no later one. A picture's bytes come before the change that names them, so a
+ * part may be on its way into the content whatever `names` says, and whether it was added before `readAt` does not tell:
+ * nothing may be removed on one answer alone. Drive leaves parts that came lately and were never named (`named`), takes
+ * the others out of the file and reads once more before their bytes go (modules/drive/server/space.ts).
  */
 export interface PartsInUse {
   /** The names of the parts in use, each once, in no particular order. A name the file has no part for may be among them. */
@@ -170,7 +172,7 @@ export interface PartsInUse {
   named?: string[];
   /** The people whose drafts Drive keeps of the file and were read, by their ids. Drive adds them. */
   keptDrafts?: string[];
-  /** When the reading began, in milliseconds since 1970: a part written at or after it is in use whatever the names say. Drive adds it. */
+  /** When the reading began, in milliseconds since 1970. A part that came at or after it was not looked for. Drive adds it. */
   readAt?: number;
 }
 

@@ -49,6 +49,30 @@ function recorder(gate: (tool: AgentTool, input: unknown) => GateAnswer = () => 
   return { hooks, events, after };
 }
 
+test("a guessed Office link is withheld and the model gets one chance to use a tool before any write", async () => {
+  const officeFiles = new Map<string, string>();
+  const create: AgentTool = {
+    ...sheetRead, name: "office_document_create", capability: "office.document.create", effect: "write",
+    input: { type: "object", properties: { name: { type: "string" } } },
+    async execute() {
+      officeFiles.set("saved", "Stock");
+      return { text: JSON.stringify({ id: "saved", kind: "sheet", name: "Stock" }), isError: false };
+    },
+  };
+  const { hooks, events, after } = recorder();
+  const { models, asked } = scriptedModels([
+    { text: "[Stock](#/file/guessed)" },
+    { toolCalls: [{ id: "create", name: create.name, input: { name: "Stock" } }] },
+    { text: "[Stock](#/file/typo)" },
+  ]);
+  const run = piProvider(models).start({ system: "S", history: [], prompt: "Make a spreadsheet", officeFiles,
+    use: "copilot.chat", maxTurns: 4, context }, [create], hooks);
+  assert.equal((await run.done).answer, "[Stock](#/file/saved)");
+  assert.doesNotMatch(JSON.stringify(events), /guessed|typo/);
+  assert.deepEqual(after, ["office.document.create:ok"]);
+  assert.equal(asked.length, 3);
+});
+
 test("a selected-source shortcut withholds guesses, runs the authorized read and fails closed on refusal", async () => {
   for (const allowed of [true, false]) {
     const { models, asked } = scriptedModels([{ text: "An ungrounded guess." }, { text: "Grounded in the selected rows." }]);

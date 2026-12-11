@@ -55,6 +55,8 @@ export interface AgentTask {
   /** The conversation so far, as text. */
   history: { prompt: string; answer: string }[];
   prompt: string;
+  /** Populated by authorized Office writes, keyed by the actual Drive IDs. */
+  officeFiles?: ReadonlyMap<string, string>;
   /** Optional inline raster images attached to this turn for vision-capable chat models. */
   images?: { type: "image"; data: string; mimeType: string }[];
   /** The use of a model the run asks for. */

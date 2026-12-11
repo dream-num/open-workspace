@@ -427,7 +427,6 @@ export const copilot: ServerModule = {
     // Each person's Workspace Agent and its rules (WA1). The authorization service holds the agent's calls to them.
     const policy = createPolicy(configuration, (capability) => registry.definitions().find((entry) => entry.id === capability)?.effect);
     const memberships = services.find(MEMBERSHIPS);
-    registry.registerAgentPolicy(policy);
     // The organization's rules for agents appointed to a place (AX1, AX6): whether a person's agent may be appointed
     // in a role, the most each act may do at four narrowing levels, and meeting hearing / space mode rules.
     services.provide(DELEGATION_POLICY, {
@@ -437,6 +436,13 @@ export const copilot: ServerModule = {
       space: (workspace, person) => policy.space(workspace, person),
     });
     const agents = createAgents({ repository, configuration, policy, accounts: services.find(AGENT_ACCOUNTS), memberships, events });
+    registry.registerAgentPolicy({
+      async decide(context, capability) {
+        // A worker has a fresh request. Read the agent's current limits before Drive rechecks them in its transaction.
+        if (context.taskId && context.actor.agent) await agents.prepare(context);
+        return policy.decide(context, capability);
+      },
+    });
     authorization?.registerAgentLimits?.({ limit: (context, module) => agents.limit(context, module) });
     // Place-scoped memory per meeting series and per space (AX3; AGH-015, AGH-016), strictly apart from personal memory.
     const placeMemory = createPlaceMemory({

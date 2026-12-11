@@ -651,6 +651,32 @@ test("a meeting request keeps the tools to create, fill and verify every request
   }
 });
 
+test("Office requests keep native creation and readback, with a separate path for a requested copy", async () => {
+  const entries = [
+    catalogTool("office.document.create", "office", "command"), catalogTool("office.document.export", "office", "command"),
+    catalogTool("office.doc.read", "office"), catalogTool("office.sheet.read", "office"), catalogTool("office.slide.read", "office"),
+    catalogTool("workspace.task.get", "workspace"), catalogTool("drive.file.search", "drive"),
+  ];
+  const native = [
+    ["写一份文档", "doc"], ["Make a Word report", "doc"], ["写一份周报，不要直接生成 .docx", "doc"],
+    ["做一份 Excel 预算表，不要导出 XLSX", "sheet"], ["Make a PowerPoint", "slide"],
+  ];
+  const copies = ["再导出一份", "Save as DOCX", "请转为 Excel 副本"];
+  for (const size of [0, 150]) {
+    const others = Array.from({ length: size }, (_, i) => catalogTool("app" + i + ".item.list", "app" + i));
+    const choices = await offeredFor([...others, ...entries], [...native.map(([prompt]) => prompt), "整理一下", ...copies]);
+    for (const [index, [, kind]] of native.entries()) {
+      assert.ok(choices[index].includes("office.document.create"));
+      assert.ok(choices[index].includes("office." + kind + ".read"));
+      assert.ok(!choices[index].includes("office.document.export"));
+    }
+    assert.ok(!choices[native.length].includes("office.document.export"));
+    for (const tools of choices.slice(-copies.length)) {
+      for (const id of ["office.document.export", "workspace.task.get", "drive.file.search"]) assert.ok(tools.includes(id), id);
+    }
+  }
+});
+
 test("a crowded catalog keeps ordinary sheet writes and offers bound-cell tools when a cell is requested", async () => {
   const cells = [catalogTool("office.sheet.cell.get", "office"), catalogTool("office.sheet.cell.set", "office", "command")];
   const entries = [catalogTool("office.sheet.write", "office", "command"), ...cells,

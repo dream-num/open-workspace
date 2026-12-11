@@ -46,7 +46,7 @@ The launcher draws a 24 px glyph on a 40 px tile. Dense placements draw the same
 | Chat | `#1AAB73` | Two speech bubbles | Meet | `#097F96` | Camera and play cutout |
 | Calendar | `#3267DA` | Bound calendar | Contacts | `#4F89FA` | Indexed address book |
 | Groups | `#7746C0` | Two people | Company | `#5069CA` | Roof and doorway |
-| Images | `#E878AB` | Framed landscape | Flows | `#B37AF6` | Fork and three nodes |
+| Images | `#E878AB` | Framed landscape | Flows | `#B37AF6` | Two staggered forward folds |
 | Approvals | `#148B5B` | Rubber stamp | Decisions | `#3267DA` | Solid D with a check cut into the bowl |
 | Admin | `#465979` | Shield and bars | Notifications | `#BC7510` | Ringing bell |
 | Settings | `#69799c` | Two sliders | My agents | Agent spectrum | Four-point entry star |

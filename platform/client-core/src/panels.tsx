@@ -3,21 +3,16 @@ import { administers } from "@open-workspace/core/organization";
 import { useSession } from "./account";
 import { appName, apps, panelLabel, StaticIdentity, turnedOff, type AppManifest } from "./apps";
 import { useLocale, useT } from "./i18n";
-import { ProductIcon } from "./shell";
 import { composing } from "./text";
 import { X } from "./ui/icons";
-import { loadSkinPart } from "./interface";
+import { currentPack, loadSkinPart } from "./interface";
 import { registerPanelOpener } from "./surface";
 
 void loadSkinPart("panels");
 
-/*
- * The side panels apps offer in every header (FLW-001): a button for each, beside the apps launcher, as Workspace
- * Studio's and Gemini's buttons sit at the top right of every Google app. A panel opens on the right of whatever page
- * is open and stays until it is closed or another one is opened. An app the organization turned off has no button.
- */
-
-const panelled = (session: ReturnType<typeof useSession>) => apps().filter((app) => app.panel && app.state !== "planned" && !turnedOff(app, session?.servicesOff)
+/** Quick panels available to this person in the current app's header. */
+const panelled = (session: ReturnType<typeof useSession>, current: string) => apps().filter((app) => app.panel
+  && (!app.panelHosts || app.panelHosts.includes(current)) && app.state !== "planned" && !turnedOff(app, session?.servicesOff)
   && (!app.scope || session?.principal?.scopes.includes(app.scope) || (app.scope === "admin" && administers(session?.principal?.workspace?.role))));
 
 /**
@@ -69,7 +64,10 @@ export function AppPanels({ current }: { current: string }) {
   useEffect(() => {
     if (opened && opened.beside !== current) openPanel(undefined);
     listeners.add(setOpen);
-    return () => { listeners.delete(setOpen); };
+    return () => {
+      listeners.delete(setOpen);
+      if (opened?.beside === current) openPanel(undefined);
+    };
   }, [current]);
   useEffect(() => {
     if (!open) return;
@@ -78,19 +76,19 @@ export function AppPanels({ current }: { current: string }) {
     window.addEventListener("keydown", close);
     return () => window.removeEventListener("keydown", close);
   }, [open]);
-  const offered = panelled(session);
+  const offered = panelled(session, current);
+  const products = currentPack()?.icons?.products;
   const shown: AppManifest | undefined = offered.find((app) => app.id === open);
   if (!offered.length) return null;
   return <>
-    {offered.map((app) => {
-      const Icon = app.Mark ?? app.icon;
-      return <button key={app.id} type="button" className={`ow-panel-button ${open === app.id ? "open" : ""}`} aria-label={appName(app)} title={appName(app)}
+    {offered.map((app) => <button key={app.id} type="button" className={`ow-panel-button ${open === app.id ? "open" : ""}`} aria-label={appName(app)} title={appName(app)}
         aria-pressed={open === app.id} aria-controls={open === app.id ? `ow-panel-${app.id}` : undefined}
-        onClick={() => openPanel(open === app.id ? undefined : app.id, current)}><Icon size={24}/></button>;
-    })}
+        onClick={() => openPanel(open === app.id ? undefined : app.id, current)}>{products?.panelSymbols?.[app.id]
+          ? <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden><use href={`${products.sprite}#${products.panelSymbols[app.id]}`}/></svg>
+          : <app.icon size={24}/>}</button>)}
     {shown?.panel && <aside id={`ow-panel-${shown.id}`} className="ow-panel" aria-label={appName(shown)}>
       <header className="ow-panel-head">
-        <ProductIcon kind={shown.id} size={24}/><h2>{appName(shown)}</h2>
+        <h2>{appName(shown)}</h2>
         <button type="button" className="ow-panel-close" aria-label={t("workspace.close")} title={t("workspace.close")} onClick={() => openPanel(undefined)}><X size={20}/></button>
       </header>
       <div className="ow-panel-body">

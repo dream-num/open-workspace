@@ -64,6 +64,9 @@ export function checkedDetails(input: ContactChanges) {
   const company = cleanOptionalText(input.company, 256, "Company");
   const title = cleanOptionalText(input.title, 256, "Job title");
   const notes = cleanOptionalText(input.notes, 4000, "Notes");
+  if (input.photo && (input.photo.length > 360000 || !/^data:image\/(?:png|webp);base64,[A-Za-z0-9+/]+=*$/.test(input.photo))) invalid("Choose a small PNG or WebP picture.");
+  if (input.extraFields?.some(field => !field.label.trim() || field.label.length > 256 || field.value.length > 256)) invalid("Custom fields need a label and at most 256 characters per value.");
+  if ((input.extraFields?.length ?? 0) > 32) invalid("A contact can keep up to 32 custom fields.");
   const labelIds = input.labelIds ? unique(input.labelIds.map(id => id.trim()).filter(Boolean), id => id) : undefined;
   if (labelIds && labelIds.length > 32) invalid("A contact can have up to 32 labels.");
   return {
@@ -72,6 +75,9 @@ export function checkedDetails(input: ContactChanges) {
     ...(company && { company }),
     ...(title && { title }),
     ...(notes && { notes }),
+    ...(input.photo && { photo: input.photo }),
+    ...(input.extraFields?.length && { extraFields: input.extraFields }),
+    ...(input.starred && { starred: true }),
     ...(labelIds && labelIds.length > 0 && { labelIds }),
   };
 }

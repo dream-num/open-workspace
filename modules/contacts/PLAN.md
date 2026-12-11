@@ -20,4 +20,6 @@
 | RFC 6352 CardDAV (`/.well-known/carddav`, `OPTIONS`, `PROPFIND`, `REPORT` multiget/query, `GET`/`HEAD`, `PUT`, `DELETE`, ETag `If-Match`/`If-None-Match` 412/304, auth & cross-user/cross-org isolation, `contacts.carddav.enabled`). | [SQLite and PostgreSQL](../../apps/api/src/contacts-bp50.test.ts) |
 | Contacts tabs (My contacts, Other contacts, Directory, Shared external, Merge & fix), Admin shared external contacts UI, labels, CSV/vCard import/export, shared `PeoplePicker` + hover cards, desktop (1440×900) & mobile (390×844) zero horizontal overflow, and `zh-CN` localization. | [Chromium](../../tests/contacts-bp50.spec.ts) |
 
+Selection, compact navigation, recoverable deletion and conflict-safe merge undo are covered by the [management scenario](../../tests/contacts-management.spec.ts) and [personal address-book tests](../../apps/api/src/personal-contacts.test.ts).
+
 The cross-product GAT-27 and the remaining provider work are tracked in [#23](https://github.com/dream-num/open-workspace/issues/23).

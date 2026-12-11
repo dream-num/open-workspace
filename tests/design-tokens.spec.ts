@@ -79,6 +79,41 @@ test("Decisions, Forms and Sites show their own product marks on their home page
   }
 });
 
+test("Chat opens a monochrome Flows panel and the launcher opens the colored product", async ({ page }) => {
+  const button = page.getByRole("button", { name: "Flows", exact: true });
+  for (const route of ["/files", "/mail", "/flows"]) {
+    await page.goto(`/#${route}`);
+    await expect(page.getByRole("button", { name: "Apps", exact: true })).toBeVisible();
+    await expect(button).toHaveCount(0);
+  }
+  await page.goto("/#/chat");
+  const panel = page.getByRole("complementary", { name: "Flows", exact: true });
+  await button.hover();
+  await expect(page.getByRole("tooltip")).toHaveText("Flows");
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.mouse.move(0, 0);
+    await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+    await expect(button.locator("use")).toHaveAttribute("href", /#panel-flows$/);
+    await expect(button).toHaveCSS("width", "40px");
+    await expect(button).toHaveCSS("height", "40px");
+    await expect(button.locator("svg")).toHaveAttribute("width", "24");
+    const toolbarColor = colorScheme === "light" ? "rgb(68, 71, 70)" : "rgb(196, 199, 197)";
+    await expect(page.getByRole("button", { name: "Apps", exact: true })).toHaveCSS("color", toolbarColor);
+    await expect(button).toHaveCSS("color", toolbarColor);
+    await button.click();
+    await expect(panel.getByRole("heading", { name: "Flows" })).toBeVisible();
+    await expect(page).toHaveURL(/#\/chat$/);
+    await page.keyboard.press("Escape");
+    await expect(panel).toHaveCount(0);
+  }
+  await page.getByRole("button", { name: "Apps", exact: true }).click();
+  const app = page.locator(".apps-card").getByRole("link", { name: "Flows", exact: true });
+  await expect(app.locator("use")).toHaveAttribute("href", /#app-flows$/);
+  await app.click();
+  await expect(page.locator(".ph-logo use")).toHaveAttribute("href", /#app-flows$/);
+  await expect(button).toHaveCount(0);
+});
+
 test("My agents and the header's assistant button use the same star artwork", async ({ page }) => {
   await page.goto("/#/agents");
   const header = page.locator('button[data-panel="copilot"] img');

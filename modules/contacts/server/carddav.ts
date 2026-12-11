@@ -461,9 +461,17 @@ export function registerCardDavRoutes(options: {
             return { status: 412 as const };
           }
           const ts = now();
+          if (!before) {
+            const cutoff = ts - 30 * 24 * 60 * 60 * 1000;
+            await store.expire(caller.workspace, caller.userId, cutoff);
+            const trash = await store.archived(caller.workspace, caller.userId, cutoff);
+            if (trash.some(row => row.contact.id === id)) return { status: 409 as const };
+          }
           const saved: Contact = before
             ? {
                 ...parsed.details,
+                starred: parsed.details.starred ?? before.starred, photo: parsed.details.photo ?? before.photo,
+                extraFields: parsed.details.extraFields ?? before.extraFields,
                 id: before.id,
                 version: before.version + 1,
                 sources: before.sources.some(s => s.provider === "carddav")
@@ -486,6 +494,7 @@ export function registerCardDavRoutes(options: {
           reply.code(412).send("Precondition failed: contact ETag mismatch.");
           return;
         }
+        if (result.status === 409) { reply.code(409).send("Recover this contact from Trash before replacing it."); return; }
         reply.code(result.status).header("ETag", result.etag).send();
       },
     });
@@ -507,6 +516,7 @@ export function registerCardDavRoutes(options: {
             return { status: 412 as const };
           }
           const ts = now();
+          await store.archive(caller.workspace, caller.userId, { contact: before, deletedAt: ts, reason: "deleted" });
           await store.remove(caller.workspace, caller.userId, before.id);
           await store.bumpSyncCtag(caller.workspace, caller.userId, `${ts}-${randomUUID().slice(0, 8)}`, ts);
           await events.publish(caller.context, "contacts.contact.deleted", { id: before.id, version: before.version + 1 }, { subject: caller.userId });

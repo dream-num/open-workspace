@@ -30,6 +30,7 @@ test("Google and Outlook CSV export neutralizes leading-whitespace formulas and 
     emails: ["ada@example.com"],
     phones: [{ value: "+1 415 555 0100", kind: "mobile" as const }],
     addresses: [],
+    extraFields: [{ label: "Office", value: "North" }],
     company: "  +Acme",
     title: "\n=Lead",
     notes: "\t@SUM(A1)",
@@ -46,6 +47,7 @@ test("Google and Outlook CSV export neutralizes leading-whitespace formulas and 
 
   const parsed = readCsvContacts(google, "google_csv");
   assert.equal(parsed.entries.length, 1);
+  assert.deepEqual(parsed.entries[0].details.extraFields, sample[0].extraFields);
   assert.equal(parsed.entries[0].details.company, "+Acme");
   assert.equal(parsed.entries[0].details.notes, "@SUM(A1)");
 });

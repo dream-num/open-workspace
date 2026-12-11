@@ -37,9 +37,12 @@ export const fileSavedEvent = {
  */
 export type Kind = string;
 
+/** SDK version shared by portable snapshots and Office conversion records. */
+export const UNIVER_RELEASE = "1.7.0-alpha.1";
+
 /** The portable Univer snapshot downloaded by the editor or shared as an explicitly authorized file copy. */
 export function portableSnapshot(kind: string, name: string, data: unknown) {
-  return JSON.stringify({ sdk: "1.6.0", kind, name, data }, null, 2);
+  return JSON.stringify({ sdk: UNIVER_RELEASE, kind, name, data }, null, 2);
 }
 
 /** Folders and shared drives hold other files. No app opens them: a file list shows what is inside. */

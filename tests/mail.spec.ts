@@ -1094,8 +1094,15 @@ test("MAT-03, MAT-15: preview attachments and act on the same inbox row with a m
     const more = row.getByRole("button", { name: "Show 2 more files" });
     await expect(more).toBeVisible();
     await expect(row).toHaveClass(/unread/);
+    let reads = 0;
+    owner.on("request", request => { if (request.url().endsWith("/capabilities/mail.attachment.get")) reads++; });
     await image.focus();
     await expect(owner.locator(".ml-file-cover img")).toBeVisible();
+    await image.press("Enter");
+    await expect(owner.getByRole("dialog").getByRole("img", { name: "Receipt-April.png" })).toBeVisible();
+    expect(reads).toBe(1);
+    await owner.keyboard.press("Escape");
+    await expect(image).toBeFocused();
     await owner.keyboard.press("Escape");
     await expect(owner.locator(".ml-file-cover")).toHaveCount(0);
     await notes.press("Enter");

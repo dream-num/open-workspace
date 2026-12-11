@@ -11,7 +11,7 @@ import { MessagePreview } from "./Reading";
 
 const TEXT_PREVIEW_BYTES = 2 * 1024 * 1024;
 
-export type AttachmentTarget = { mailbox: string; message: string; file: MailAttachment };
+export type AttachmentTarget = { mailbox: string; message: string; file: MailAttachment; read?: () => Promise<Blob> };
 
 function OfficeAttachment({ file, blob, kind }: { file: WorkspaceFile; blob: Blob; kind: Kind }) {
   const t = useT();
@@ -21,25 +21,29 @@ function OfficeAttachment({ file, blob, kind }: { file: WorkspaceFile; blob: Blo
     {state === "error" && <p role="alert">{errorDetail || t("mail.files.noPreview")}</p>}</>;
 }
 
+export async function attachmentBlob({ mailbox, message, file }: AttachmentTarget): Promise<Blob> {
+  const answer = await mailApi.attachment(mailbox, message, file);
+  const blob = blobOf(answer.content, answer.type);
+  if (file.name.toLowerCase().endsWith(".pdf") && blob.type.split(";")[0] !== "application/pdf"
+    && (await blob.slice(0, 5).text()) === "%PDF-") return blob.slice(0, blob.size, "application/pdf");
+  return blob;
+}
+
 /** A user-initiated read of this specific message and file. Revoke its object URL as soon as the consumer closes. */
 export function useAttachment(target: AttachmentTarget) {
   const [loaded, setLoaded] = useState<{ blob: Blob; url: string; type: string }>();
   const [error, setError] = useState("");
-  const { mailbox, message, file } = target;
+  const { mailbox, message, file, read } = target;
   useEffect(() => {
     let active = true, url: string | undefined;
     setLoaded(undefined); setError("");
-    void mailApi.attachment(mailbox, message, file).then(async answer => {
-      if (!active) return;
-      let blob = blobOf(answer.content, answer.type);
-      if (file.name.toLowerCase().endsWith(".pdf") && blob.type.split(";")[0] !== "application/pdf"
-        && (await blob.slice(0, 5).text()) === "%PDF-") blob = blob.slice(0, blob.size, "application/pdf");
+    void (read ? read() : attachmentBlob(target)).then(blob => {
       if (!active) return;
       url = URL.createObjectURL(blob);
       setLoaded({ blob, url, type: blob.type });
     }).catch(failure => { if (active) setError(errorText(failure)); });
     return () => { active = false; if (url) URL.revokeObjectURL(url); };
-  }, [mailbox, message, file.blobId, file.name]);
+  }, [mailbox, message, file.blobId, file.name, read]);
   return { loaded, error };
 }
 

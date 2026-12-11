@@ -7,11 +7,11 @@ import type { WorkspaceFile } from "@open-workspace/client-core/model";
 import { fileAsNow } from "@open-workspace/client-core/storage";
 import { uploadIcon, uploadTone, viewerFor } from "@open-workspace/client-core/uploads";
 import type { MailAttachment, MailCard, MailSummary } from "@open-workspace/mail-contracts";
-import { useAttachment, type AttachmentTarget } from "./AttachmentPreview";
+import { attachmentBlob, useAttachment, type AttachmentTarget } from "./AttachmentPreview";
 import { kindIcon } from "./cards";
 
 type RowFile = { kind: "attachment"; file: MailAttachment } | { kind: "card"; card: MailCard };
-type Hover = { item: RowFile; anchor: HTMLElement };
+type Hover = { item: RowFile; anchor: HTMLElement; read?: () => Promise<Blob> };
 const keyOf = (item: RowFile) => item.kind === "attachment" ? "a:" + item.file.blobId : "c:" + item.card.file;
 
 function AttachmentCover({ target }: { target: AttachmentTarget }) {
@@ -62,7 +62,13 @@ export function ListFiles({ message, mailbox, onPreview }: { message: MailSummar
     }
     const anchor = event.currentTarget;
     clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => setHover({ item, anchor }), 350);
+    timer.current = window.setTimeout(() => {
+      if (item.kind === "card") { setHover({ item, anchor }); return; }
+      // The cover and the click that follows can share this read, scoped to this hover only.
+      const target = { mailbox, message: message.id, file: item.file };
+      let pending: Promise<Blob> | undefined;
+      setHover({ item, anchor, read: () => pending ??= attachmentBlob(target) });
+    }, 350);
   }
   const rect = hover?.anchor.getBoundingClientRect();
   const above = rect && rect.bottom + 148 > window.innerHeight;
@@ -78,14 +84,14 @@ export function ListFiles({ message, mailbox, onPreview }: { message: MailSummar
       return item.kind === "card"
         ? <a key={keyOf(item)} {...attrs} href={item.card.link} target="_blank" rel="noopener noreferrer" onClick={stop}>{icon}<span>{name}</span></a>
         : <button key={keyOf(item)} {...attrs} type="button" data-tone={uploadTone(upload)}
-            onClick={() => { stop(); onPreview({ mailbox, message: message.id, file: item.file }); }}>{icon}<span>{name}</span></button>;
+            onClick={() => { stop(); onPreview({ mailbox, message: message.id, file: item.file, read: hover && keyOf(hover.item) === keyOf(item) ? hover.read : undefined }); }}>{icon}<span>{name}</span></button>;
     })}
     {items.length > 2 && <button className="ml-file-more" type="button" aria-expanded={expanded} aria-label={t(expanded ? "mail.files.fewer" : "mail.files.more", { count: items.length - 2 })}
       onClick={() => { stop(); setExpanded(value => !value); }}>{expanded ? t("mail.files.less") : "+" + (items.length - 2)}</button>}
     {hover && rect && items.some(item => keyOf(item) === keyOf(hover.item)) && createPortal(<div aria-hidden="true" className="ml-file-cover"
       style={{ left: Math.max(8, Math.min(rect.left, window.innerWidth - 204)), ...(above ? { bottom: window.innerHeight - rect.top + 5 } : { top: rect.bottom + 5 }) }}>
       {hover.item.kind === "card" ? <DriveCover key={keyOf(hover.item)} id={hover.item.card.file}/>
-        : <AttachmentCover key={keyOf(hover.item)} target={{ mailbox, message: message.id, file: hover.item.file }}/>}
+        : <AttachmentCover key={keyOf(hover.item)} target={{ mailbox, message: message.id, file: hover.item.file, read: hover.read }}/>}
     </div>, document.body)}
   </div>;
 }

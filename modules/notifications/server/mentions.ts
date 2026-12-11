@@ -190,13 +190,14 @@ export function createMentionHolds(options: MentionHoldOptions): MentionHolds {
 
   /**
    * Whether an alert tells its person anything now, by their own choices in its place, which only its module knows and
-   * no event carries. Without a module to ask it tells, as asked; one that cannot be asked now is waited for.
+   * no event carries. One that cannot be asked now is waited for. Without a module to ask, as where Chat was left out
+   * of a copy while its alerts were held, it tells nothing: nobody is told on a guess, and nothing raises its marks.
    */
   async function alertTells(workspace: string, user: string, resource?: { type: string; id: string }, anchor?: MentionAnchor): Promise<boolean> {
     const alerts = options.alerts?.();
     if (!alerts || !resource) {
-      log(new Error(`An alert for ${user} was told without asking its module whether it tells anything: nothing answers it.`));
-      return true;
+      log(new Error(`An alert for ${user} told nothing: no module answers whether it tells anything.`));
+      return false;
     }
     try {
       return await alerts.tells(workspace, user, { resource, ...(anchor ? { anchor } : {}) });

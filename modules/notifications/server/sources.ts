@@ -48,6 +48,7 @@ interface Mention {
   author?: { id?: string; for?: string };
   readable?: boolean;
   reason?: string;
+  order?: number;
 }
 interface ChatNotice { conversation?: string; thread?: string | null; message?: string; reason?: string; person?: string; quiet?: boolean }
 interface Invitation { call?: string; invitee?: string; expiresAt?: number; state?: string }
@@ -134,8 +135,12 @@ export function mentionOf(event: EventEnvelope, order: number): MentionToHold | 
  * Hands a listened event to the service. Delivery is at least once: the key makes a second one tell nobody. A mention
  * goes to `holds`, which tells it at once or after the organization's delay.
  */
-export async function handleEvent(event: EventEnvelope, service: NotificationsService, holds?: MentionHolds, order = Date.parse(event.time)): Promise<void> {
+export async function handleEvent(event: EventEnvelope, service: NotificationsService, holds?: MentionHolds, outboxOrder = Date.parse(event.time)): Promise<void> {
   const context = contextOf(event);
+  // A module that knows the order of a mention's events better than the outbox, such as a document's revision when
+  // two commits are delivered at once (MN2), says so in the event; every event of that mention then carries it.
+  const given = (event.data as Mention | undefined)?.order;
+  const order = (MENTION.test(event.type) || MENTION_REMOVED.test(event.type)) && typeof given === "number" && Number.isFinite(given) ? given : outboxOrder;
   if (MENTION_REMOVED.test(event.type)) {
     const { mention, reason } = event.data as Mention;
     if (!mention?.id || mention.kind !== "person" || !mention.resource?.type || !mention.resource.id) return;

@@ -367,6 +367,22 @@ test("Chat: a quiet alert tells nothing when its delay ends, is undone like any 
   assert.deepEqual((await published("notifications.mention.dropped")).map((event) => [(event.data as { anchor: { id: string } }).anchor.id, (event.data as { reason: string }).reason]), [["m3", "undone"]]);
 });
 
+test("a module's own order of a mention's events wins over the order they reach the outbox in (MN2)", async () => {
+  const { holds, handle, clock, work, titles } = await setUp();
+  // Office delivers two commits at once: the revision that took the mention out reaches the outbox first.
+  const made = envelope("exchange", "exchange.mention.created", { mention: place("bob", "r1"), author: { id: "ada", kind: "person" }, readable: true, order: 7 });
+  const taken = envelope("exchange", "exchange.mention.removed", { mention: place("bob", "r1"), order: 8 });
+  await handle(taken);
+  await handle(made);
+  assert.deepEqual((await holds.pending(as("ada"))).mentions, []);
+  clock.now += 60_000;
+  await work();
+  assert.deepEqual(await titles("bob"), []);
+  // Written again in a later revision, it is a newer mention and is held.
+  await handle(envelope("exchange", "exchange.mention.created", { mention: place("bob", "r1"), author: { id: "ada", kind: "person" }, readable: true, order: 9 }));
+  assert.equal((await holds.pending(as("ada"))).mentions.length, 1);
+});
+
 test("a removal handled before its mention still wins, and an event handed on again reopens nothing (events come in no order, at least once)", async () => {
   const { holds, handle, clock, work, published, titles, service } = await setUp();
   // Ada names Bob and takes the name out again at once; the worker hands the removal on first.

@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 import { useFeatureSuite } from "@open-workspace/client-core/account";
+import { attentionCardHost } from "@open-workspace/client-core/attention";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { Check, RotateCw, X } from "@open-workspace/client-core/ui/icons";
+import { MaterialButton } from "@open-workspace/client-core/ui/MaterialButton";
 import type { DecisionRecord } from "@open-workspace/core/decisions";
 import { FEATURE_SUITES } from "@open-workspace/core/feature-suites";
 import { decisionsApi, type ResolvedDecisionRightsView } from "./api";
@@ -178,6 +180,8 @@ export function WhoDecidesBadge({
         </div>
       )}
 
+      {(hasPendingReview || isWithoutReviewDecided) && <div className="dc-agent-attention" ref={attentionCardHost} />}
+
       {hasPendingReview && pendingAgent && (
         <section className="dc-agent-card dc-agent-pending" data-testid="agent-pending-review-card">
           <div className="dc-card-top">
@@ -193,26 +197,24 @@ export function WhoDecidesBadge({
           </p>
           {pendingAgent.rationale && <p>{pendingAgent.rationale}</p>}
           <div className="dc-card-actions">
-            <button
-              type="button"
-              className="dc-primary dc-btn-inline"
+            <MaterialButton
+              variant="filled"
+              icon={Check}
               disabled={busy}
               data-testid="agent-review-confirm-btn"
               onClick={() => void handleReview("confirm")}
             >
-              <Check size={16} aria-hidden />
-              <span>{t("decisions.agent.confirm")}</span>
-            </button>
-            <button
-              type="button"
-              className="dc-secondary dc-btn-inline"
+              {t("decisions.agent.confirm")}
+            </MaterialButton>
+            <MaterialButton
+              variant="outlined"
+              icon={X}
               disabled={busy}
               data-testid="agent-review-decline-btn"
               onClick={() => void handleReview("decline")}
             >
-              <X size={16} aria-hidden />
-              <span>{t("decisions.agent.decline")}</span>
-            </button>
+              {t("decisions.agent.decline")}
+            </MaterialButton>
           </div>
         </section>
       )}
@@ -223,16 +225,15 @@ export function WhoDecidesBadge({
             <span className="dc-pill dc-agent-pill-warn" data-testid="agent-without-review-pill">
               {t("decisions.agent.withoutReviewBadge")}
             </span>
-            <button
-              type="button"
-              className="dc-secondary dc-btn-inline"
+            <MaterialButton
+              variant="outlined"
+              icon={RotateCw}
               disabled={busy}
               data-testid="agent-reopen-btn"
               onClick={() => void handleReopen()}
             >
-              <RotateCw size={16} aria-hidden />
-              <span>{t("decisions.agent.reopen")}</span>
-            </button>
+              {t("decisions.agent.reopen")}
+            </MaterialButton>
           </div>
           <p className="dc-muted">
             {t("decisions.agent.withoutReviewMeta", {

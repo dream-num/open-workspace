@@ -25,7 +25,7 @@ export interface PictureLimits {
   maxPixels: number;
   /** How long one picture may take. Default 120 s, the time of ImageMagick's published secure policy. */
   timeoutMs: number;
-  /** The most memory one picture's process may hold. Default 2 GiB, the map of the same policy. */
+  /** The most memory one picture's process may hold. Default 2 GiB: the largest picture is 0.5 GB of pixels, and up to three are held at once. */
   maxMemoryBytes: number;
   /** How many pictures are drawn at once, and how many more may wait before the service says it is busy. */
   concurrency: number;

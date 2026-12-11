@@ -67,6 +67,7 @@ const controls = [
 const commands = {
   print: "docs.operation.print",
   pageSetup: "docs.operation.open-page-setting",
+  protection: "doc.operation.open-permission-panel",
   paintFormat: "ui.operation.activate-format-painter",
   clearFormatting: "ui.command.clear-formatting",
   image: "doc.command.insert-float-image",
@@ -280,6 +281,8 @@ function allMenus(session: DocSession): MenuGroup<Context>[] {
       { id: "tools.word-count", label: "Word count", shortcut: "Mod+Shift+C", run: wordCount },
       "separator",
       translateEntry("doc", "Translate document"),
+      // A paragraph is protected from its own menu, an object from its toolbar (PP1).
+      command("tools.protect.doc", "Protect sections", commands.protection),
       ...(hasDecisionEvidencePicker() ? [{
         id: "tools.use-as-evidence.paragraph",
         label: "Use paragraph as evidence…",

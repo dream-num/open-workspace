@@ -177,14 +177,13 @@ export async function collaborationPlugins(
       authzUrl: view || (presentation?.role === "follower" && !(fileCapabilities?.canEdit || fileCapabilities?.canComment))
         ? `${base()}/authz/view`
         : `${base()}/authz`,
-      // Shown from the SDK's own configuration, such as the merge preview's snapshot in memory: no session, no saves.
-      // Protected parts beyond a workbook's ranges and sheets (PP1, decision 0095): sections and paragraphs of a
-      // document, slides and their elements, a smart table's tables, fields, records and views, a whiteboard's
-      // elements. The workspace answers each as a part under the file and checks every change against it.
+      // Protected parts beyond a workbook's ranges and sheets (PP1, decision 0095), which every editor of the SDK but
+      // the PDF's offers. The workspace answers each as a part under the file and checks every change against it.
       objectPermissionTypes: [
-        UnitObject.DocumentSection, UnitObject.DocumentParagraph, UnitObject.DocumentEntity, UnitObject.SlidePage, UnitObject.SlideElement,
-        UnitObject.BaseTable, UnitObject.BaseField, UnitObject.BaseRecord, UnitObject.BaseView, UnitObject.BoardElement,
+        UnitObject.DocumentSection, UnitObject.DocumentParagraph, UnitObject.DocumentEntity, UnitObject.SlidePage, UnitObject.SlideMaster, UnitObject.SlideElement,
+        UnitObject.BaseTable, UnitObject.BaseField, UnitObject.BaseRecord, UnitObject.BaseView, UnitObject.BaseDashboard, UnitObject.BoardElement,
       ],
+      // Shown from the SDK's own configuration, such as the merge preview's snapshot in memory: no session, no saves.
       ...(view ? { enableCollaboration: false, ...(view.override ? { override: view.override } : {}) } : {}),
       snapshotServerUrl: view?.snapshotServerUrl ?? branch?.snapshotServerUrl ?? `${base()}/snapshot`,
       collabSubmitChangesetUrl: branch?.collabSubmitChangesetUrl ?? `${base()}/comb`,
@@ -281,6 +280,8 @@ export async function prepare(univer: Univer, kind: OfficeKind, options: OfficeM
     if (container) univer.onDispose(workingAs(container, file.id, options.locale));
   }
   for (const pack of await texts(kind, options.locale)) injector.get(LocaleService).load({ [univerLocale(options.locale)]: pack as never });
+  // Whom a protection names is chosen with the workspace's picker of people, in the editor's own panels (PP1).
+  if (file && kind !== "pdf" && !options.view && !options.presentation) await (await import("./parts-ui")).sharedPartPeople(univer, kind, file.id);
   injector.get(UserManagerService).setCurrentUser({ userID: user.id, name: user.name, avatar: user.avatar ?? "" });
 }
 

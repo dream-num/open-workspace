@@ -45,6 +45,7 @@ const edges: { edge: PageEdge; label: string }[] = [
 // Commands of the feature plugins, by ID. Those marked "slide" take the active slide as their target.
 const commands = {
   print: "slide.operation.print-open",
+  protection: "slide.operation.open-permission-panel",
   ruler: "slide.operation.contextmenu.toggle-ruler",
   speakerNotes: "slide.operation.contextmenu.open-speaker-notes-dialog",
   objects: "slide.operation.contextmenu.open-object-list-panel",
@@ -234,6 +235,8 @@ export function menus(session: SlideSession): MenuGroup<Context>[] {
       unavailable("tools.spelling", "Spelling", "unsupported"),
       unavailable("tools.notifications", "Notification settings", "server"),
       translateEntry("slide", "Translate presentation"),
+      // A slide and an object are protected from their own menus (PP1).
+      command("tools.protect.slide", "Protect masters and layouts", commands.protection),
       unavailable("tools.accessibility", "Accessibility", "unsupported"),
     ] },
     helpMenu(session),

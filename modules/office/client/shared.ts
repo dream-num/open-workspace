@@ -125,6 +125,9 @@ export function fileMenu<S extends EditorSession>({ downloads = [], extras = [],
       // On a phone it is among the editor's More actions, so that a reviewer merges from there too.
       { id: "file.review", label: "Agent changes", phone: true, blocked: ({ server, session }) => session.agent ? "agent" : server ? reviewBlocked(session.review) : "offline",
         run: async ({ app }) => app.openDialog((await import("./AgentReviewDialog")).AgentReviewDialog) },
+      // Every protected part of the document, whom it names and how to ask for access to it (PP1), whatever the editor.
+      { id: "file.parts", label: "Protected parts", phone: true, blocked: ({ server, session, kind }) => session.agent ? "agent" : kind === "pdf" ? "unsupported" : server ? false : "offline",
+        run: async ({ app }) => app.openDialog((await import("./ProtectedParts")).ProtectedPartsDialog) },
       { id: "file.language", label: "Language", children: locales.map((locale) => ({
         id: `file.language.${locale}`, label: localeNames[locale], literal: true,
         checked: (context) => context.locale === locale, run: ({ app }) => app.setLocale(locale),

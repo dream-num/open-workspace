@@ -151,6 +151,14 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.equal(transcriptHit.anchor.quote.suffix, nextSentence.slice(0, QUOTE_CONTEXT_MAX_CHARS));
     }
 
+    // Narrow date filters select the speech segment, even when the transcript starts before the requested window.
+    const recording = await ok<{ timeline: { startedAt: number } }>("recording.recording.get", { recording: recordingId });
+    const spokenAt = recording.timeline.startedAt + 1040;
+    const spoken = await find("Solstice", { module: "transcription", from: spokenAt, to: spokenAt + 1 });
+    assert.deepEqual(spoken.map(hit => hit.anchor), [transcriptHit.anchor]);
+    assert.equal(spoken[0].updatedAt, spokenAt);
+    assert.deepEqual(await find("Solstice", { type: "transcription.transcript", to: spokenAt }), []);
+
     // Verify W3C Web Annotation target mapping (W3C Media Fragments t=start,end + TextQuoteSelector).
     const transcriptWebTarget = toWebAnnotationTarget(
       `urn:open-workspace:transcription.transcript:${transcriptId}`,

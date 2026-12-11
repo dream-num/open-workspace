@@ -126,6 +126,9 @@ export function transcriptKnowledge(registry: CapabilityRegistry, repository: Tr
   }
   const original: NativeKnowledgeSource = {
     module: "transcription", placeTypes: ["rtc.call", "recording.recording"],
+    // The index dates a whole transcript. A time range within one transcription search needs each segment's start.
+    route: input => (input.module === "transcription" || input.type === type) &&
+      (input.from !== undefined || input.to !== undefined) ? "native" : "index",
     async search(context, input) {
       if (input.place && (input.place.workspace !== context.workspace || !["rtc.call", "recording.recording"].includes(input.place.type))) return { hits: [] };
       const ids = new Set(await repository.ownedIds(context.workspace, context.actor.id));

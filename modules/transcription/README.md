@@ -22,7 +22,7 @@ A passage can include `evidence.model`, a list of reported `marks`, and the Whis
 
 ## Workspace search
 
-Ready transcripts contribute individual speech passages to the workspace index (SRC-002a). Corrections replace the indexed revision. Search checks current transcript and recording access before returning a citation to the original segment.
+Ready transcripts contribute individual speech passages to the workspace index (SRC-002a). Corrections replace the indexed revision. Search checks current transcript and recording access before returning a citation to the original segment. Date filters scoped to transcription use the original segment times.
 
 ## Verify the private speech queue
 

@@ -12,6 +12,11 @@ packages:
   - apps/*
   - packages/*
 
+minimumReleaseAgeExclude:
+  - "@univer-cli/*"
+  - "@univerjs/*"
+  - "@univerjs-pro/*"
+
 allowBuilds:
   # The PostgreSQL the tests start for themselves: its install script links the libraries the binaries load.
   "@embedded-postgres/darwin-arm64": true

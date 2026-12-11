@@ -105,7 +105,7 @@ export interface Subscriptions {
   reach(context: ExecutionContext, id: string, address?: string): Promise<ConfirmedAct>;
   deliveries(context: ExecutionContext, input: { subscription: string; before?: string; limit?: number }): Promise<DeliveryView[]>;
   /** The organization's events from a cursor, as the caller may read them (AGF-004). */
-  read(context: ExecutionContext, input: { after?: string; subscription?: string; types?: string[]; limit?: number }): Promise<EventPage>;
+  read(context: ExecutionContext, input: { after?: string; subscription?: string; types?: string[]; limit?: number; newestFirst?: boolean }): Promise<EventPage>;
   /**
    * Makes a callback for a task about to be asked for (AGF-005): the callback first, then the task under the id it
    * waits for, so that the task cannot end before its callback exists. `enqueue` asks for the task with that id.
@@ -115,7 +115,7 @@ export interface Subscriptions {
 
 export interface SubscriptionOptions {
   repository: SubscriptionRepository;
-  outbox: Pick<OutboxRepository, "get" | "following">;
+  outbox: Pick<OutboxRepository, "get" | "following" | "list">;
   events: Events;
   tasks: Tasks;
   /** Seals the secrets with the server's key. */
@@ -577,16 +577,22 @@ export function createSubscriptions(options: SubscriptionOptions): Subscriptions
       let cursor = input.after;
       let more = false;
       let scanned = 0;
+      const [onlyType] = narrowing.types;
+      const exactType = narrowing.types.length === 1 && !onlyType.includes("*") ? onlyType : undefined;
+      let batchSize = input.newestFirst ? limit : 200;
       reading: for (;;) {
-        const batch = await outbox.following({ workspace: context.workspace, ...(cursor ? { after: cursor } : {}), since, limit: 200 });
+        const batch = input.newestFirst
+          ? await outbox.list({ workspace: context.workspace, type: exactType, before: cursor, since, limit: batchSize, reader: context.actor })
+          : await outbox.following({ workspace: context.workspace, after: cursor, since, limit: 200 });
         for (const [index, event] of batch.entries()) {
           cursor = event.id;
           scanned++;
           const wanted = allowed && takes(narrowing, event) && (!besides || besides.some((pattern) => takesType(pattern, event.type)));
           if (wanted && !turnedOff.has(event.module) && eventForActor(event, context.actor.id, context.actor.kind) && await reads(context, aboutOf(event))) found.push(event);
-          if (found.length >= limit) { more = index < batch.length - 1 || batch.length === 200; break reading; }
+          if (found.length >= limit) { more = index < batch.length - 1 || batch.length === batchSize; break reading; }
         }
-        if (batch.length < 200) break;
+        if (batch.length < batchSize) break;
+        if (input.newestFirst) batchSize = Math.min(200, batchSize * 2);
         // A reader is answered in good time: what is left is read with the cursor.
         if (scanned >= 2000) { more = true; break; }
       }

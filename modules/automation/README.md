@@ -26,6 +26,8 @@ The weekly space announcement template runs as an organization's service account
 
 A second Discover template receives a goal when an employee selects the organization's agent in its configured Chat space. It binds the signed message to one enabled flow revision and writes from those words. The named employee must approve the proposed response. [Setup and use](../chat/skills/admin-chat/SKILL.md#approve-an-organizations-announcements). [SQLite and PostgreSQL coverage](../../apps/api/src/organization-goals.test.ts).
 
+Discover and the editor follow the [Studio authoring measurements](../../docs/ui/flows.md#authoring-review-on-2026-12-11). A person can prepare an inactive draft from a template, a description or a secretary conversation, edit it with undo and redo, then test and activate it.
+
 ## Owns
 
 - The flow definition and its schema; flows as a resource type

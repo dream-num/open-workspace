@@ -8,6 +8,7 @@
   "exports": {
     "./AccountMenu": "./src/AccountMenu.tsx",
     "./AgentAvatar": "./src/AgentAvatar.tsx",
+    "./AgentEntryMark": "./src/AgentEntryMark.tsx",
     "./AiFeedbackControls": "./src/AiFeedbackControls.tsx",
     "./AiFeedbackRequestBar": "./src/AiFeedbackRequestBar.tsx",
     "./AiReportProblemItem": "./src/AiReportProblemItem.tsx",

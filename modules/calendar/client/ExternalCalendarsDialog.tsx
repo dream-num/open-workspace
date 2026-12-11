@@ -109,6 +109,29 @@ export function ExternalCalendarsDialog({ onClose, onChanged }: {
     }
   };
 
+  const reconnectGoogle = async (e: FormEvent<HTMLFormElement>, account: CalendarExternalAccountView) => {
+    e.preventDefault();
+    const token = String(new FormData(e.currentTarget).get("accessToken") ?? "").trim();
+    if (!token) return;
+    setSyncingId(account.id);
+    setProblem(undefined);
+    setNotice(undefined);
+    try {
+      await calendarApi.updateExternalAccount({ id: account.id, accessToken: token, status: "connected" });
+      await calendarApi.syncExternalAccount({ accountId: account.id });
+      if (account.meetingSyncEnabled) await calendarApi.syncMeetings(account.id);
+      await load();
+      const message = t("calendar.coex.connectedToast");
+      setNotice(message);
+      onChanged(message);
+    } catch (failure) {
+      await load();
+      setProblem(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      setSyncingId(undefined);
+    }
+  };
+
   const syncAccount = async (account: CalendarExternalAccountView) => {
     setSyncingId(account.id);
     setProblem(undefined);
@@ -122,6 +145,7 @@ export function ExternalCalendarsDialog({ onClose, onChanged }: {
       await load();
       onChanged(msg);
     } catch (failure) {
+      await load();
       setProblem(failure instanceof Error ? failure.message : String(failure));
     } finally {
       setSyncingId(undefined);
@@ -175,6 +199,17 @@ export function ExternalCalendarsDialog({ onClose, onChanged }: {
                   <span className="cal-muted">
                     {account.lastSyncedAt ? t("calendar.coex.busySpanSummary", { count: account.cachedBusyCount ?? 0 }) : t("calendar.coex.awaitingSync")}
                   </span>
+                  {account.providerKind === "google" && account.status === "reconnect_required" && (
+                    <form className="cal-coex-form" onSubmit={e => void reconnectGoogle(e, account)}>
+                      <label>
+                        <span>{t("calendar.coex.newAccessToken")}</span>
+                        <input name="accessToken" type="password" autoComplete="new-password" required/>
+                      </label>
+                      <MaterialButton type="submit" variant="filled-tonal" disabled={Boolean(syncingId)}>
+                        {t("calendar.coex.reconnectButton")}
+                      </MaterialButton>
+                    </form>
+                  )}
                   {account.providerKind === "google" && account.canWrite && <label className="cal-field">
                     <span>{t("calendar.coex.googleCalendar")}</span>
                     <select disabled={Boolean(account.meetingCalendarId)} value={account.meetingCalendarId ?? selected[account.id] ?? ""}

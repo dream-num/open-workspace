@@ -570,6 +570,8 @@ export default {
   "calendar.coex.userWriteToggle": "允许将工作区日程写回此外部日历",
   "calendar.coex.toggleUserWriteFor": "切换 {label} 的外部日历写回权限",
   "calendar.coex.orgWriteOffHint": "组织写回开关当前已关闭；在管理员开启前，日程仅保留在工作区内。",
+  "calendar.coex.newAccessToken": "新的 Google 访问令牌",
+  "calendar.coex.reconnectButton": "重新连接日历",
   "calendar.coex.connectButton": "连接日历",
   "calendar.coex.syncNow": "同步忙闲时段",
   "calendar.coex.syncNamed": "同步 {label} 的忙闲时段",

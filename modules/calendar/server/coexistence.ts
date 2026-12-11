@@ -653,6 +653,18 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
     };
   }
 
+  async function markRejectedCredential(account: CalendarExternalAccountRecord, error: unknown) {
+    if (!(error instanceof WorkspaceError) || error.code !== "precondition_failed") return;
+    const detail = error.toBody().detail;
+    if (!detail || typeof detail !== "object" || detail.reconnect !== true) return;
+    await repository.atomically(async store => {
+      const current = await store.externalAccount(account.workspace, account.id);
+      if (current?.status === "connected" && current.updatedAt === account.updatedAt && current.credentialSealed === account.credentialSealed) {
+        await store.putExternalAccount({ ...current, status: "reconnect_required", updatedAt: now() });
+      }
+    });
+  }
+
   async function syncOneAccount(
     workspace: string,
     account: CalendarExternalAccountRecord,
@@ -719,10 +731,7 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
       return { spanCount: spans.length, syncedAt, expiresAt };
     } catch (error) {
       failedBackoffUntil.set(key, now() + failureBackoffMs);
-      const detail = error instanceof WorkspaceError ? error.toBody().detail : undefined;
-      if (error instanceof WorkspaceError && error.code === "precondition_failed" && typeof detail === "object" && detail && detail.reconnect === true) {
-        await repository.putExternalAccount({ ...account, status: "reconnect_required", updatedAt: syncedAt });
-      }
+      await markRejectedCredential(account, error);
       throw error;
     }
   }
@@ -953,7 +962,8 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
       return { changed: 0 };
     }
     const target = await resolveWriteTarget(context, accountId);
-    if (!target.ok || target.connection.kind !== "google" || !target.connection.abilities.readEvents) throw new WorkspaceError("precondition_failed", "Connect Google and enable both organization and personal write access first.");
+    if (!target.ok) throw new WorkspaceError("precondition_failed", target.message, { detail: { reason: target.reason } });
+    if (target.connection.kind !== "google" || !target.connection.abilities.readEvents) throw new WorkspaceError("precondition_failed", "Select a Google connection with event access.");
     const provider = { workspace, userId: actor.id, accountLabel: mirror?.googleSync?.label ?? selectedCalendar ?? account.externalAccountLabel,
       endpointUrl: target.connection.endpointUrl, credential: await readCredential(account.credentialSealed), addressRules: await resolveAddressRules(), fetch: deps.fetch };
     if (selectedCalendar && mirror?.googleSync && selectedCalendar !== mirror.googleSync.label) throw new WorkspaceError("conflict", "Connect a new account to change the selected Google calendar.");
@@ -981,8 +991,14 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
       if (!fresh.ok || fresh.connection.kind !== "google" || !fresh.connection.abilities.readEvents || fresh.account.externalAccountLabel !== account.externalAccountLabel || !current?.googleSync?.enabled || current.googleSync.label !== provider.accountLabel || current.owner !== actor.id)
         throw new WorkspaceError("forbidden", "The Google meeting synchronization permission changed.");
     };
-    const changed = await syncGoogleMeetings({ calendar: mirror, caller: context, calendars: calendarRepository, links: repository, time, provider,
-      transport: providers.google.googleMeetings!, meetAttendeeSync: deps.meetAttendeeSync?.(), meetingLink: deps.meetingLink, people: ids => deps.people?.(workspace, ids) ?? Promise.resolve([]), permitted });
+    let changed: number;
+    try {
+      changed = await syncGoogleMeetings({ calendar: mirror, caller: context, calendars: calendarRepository, links: repository, time, provider,
+        transport: providers.google.googleMeetings!, meetAttendeeSync: deps.meetAttendeeSync?.(), meetingLink: deps.meetingLink, people: ids => deps.people?.(workspace, ids) ?? Promise.resolve([]), permitted });
+    } catch (error) {
+      await markRejectedCredential(account, error);
+      throw error;
+    }
     if (changed) await events.publish(context, coexistenceEvents.meetingsSynced.type, { enabled: true, changed }, { subject: id });
     return { changed };
   }

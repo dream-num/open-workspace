@@ -264,6 +264,8 @@ export function orgTemplateCapabilities(options: {
             throw new WorkspaceError("forbidden", "Protected files cannot be published as organization templates.");
           }
           if (!await documents.allowed(caller, source.id, "duplicate")) {
+            // Protected parts the caller does not pass are told by name, with how to ask for them (PP1).
+            await documents.protect?.(caller, source.id, "export");
             throw new WorkspaceError("forbidden", "You do not have permission to copy this file as a template.");
           }
           if (!isOrgTemplateKind(source.kind)) {

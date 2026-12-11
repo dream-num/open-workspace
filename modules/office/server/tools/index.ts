@@ -716,7 +716,6 @@ export const office: ServerModule = {
     const getAiFeedback = () => services.find(AI_FEEDBACK_PORT);
     // Protected parts (PP1): the authorization service keeps them; requests for access reach the part's author and the file's owner.
     const partOptions = { authorization: () => services.find(AUTHORIZATION), collaboration: () => main, documents, requests: () => services.find(REQUESTS) };
-    services.find(AUTHORIZATION)?.registerParts?.({ type: "office.part", parent: "drive.file" });
     services.find(REQUESTS)?.registerAccess(partRequests(partOptions));
     const tools = [...capabilities, ...rangeTools(kit), ...slideTools(kit, embedded, getAiDisclosure), ...baseTools(kit, getBaseRecordLocks), ...boardTools(kit), ...exportTools({
       documents, collaboration, convert: services.find(DOCUMENT_EXPORT)?.convert, fileOf, events, repository, locales, tasks: services.find(TASKS),

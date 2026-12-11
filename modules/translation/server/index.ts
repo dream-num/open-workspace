@@ -133,7 +133,11 @@ export const translation: ServerModule = {
         const parentId = input.folder === undefined ? source.parentId : input.folder;
         const authorize = async () => {
           await active();
-          if (!await documents.allowed(caller, source.id, "duplicate")) throw new WorkspaceError("forbidden", "You cannot copy this document.");
+          if (!await documents.allowed(caller, source.id, "duplicate")) {
+            // Protected parts the caller does not pass are told by name, with how to ask for them (PP1).
+            await documents.protect?.(caller, source.id, "export");
+            throw new WorkspaceError("forbidden", "You cannot copy this document.");
+          }
           if (parentId !== null && !await documents.allowed(caller, parentId, "create_child")) throw new WorkspaceError("forbidden", "You cannot add a file to this destination.");
         };
         await authorize();

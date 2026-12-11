@@ -20,7 +20,7 @@ import {
 import { getBoardsEmptySnapshot } from "@univerjs-pro/boards";
 import { getPdfsEmptySnapshot, type IPdfUnitData } from "@univerjs-pro/pdfs";
 import { getSlidesEmptySnapshot, PageElementTypeEnum, PlaceholderTypeEnum, type ISlideData } from "@univerjs-pro/slides";
-import { ErrorCode, UnitAction, UniverType } from "@univerjs/protocol";
+import { ErrorCode, UnitAction, UniverType, type IChangeset } from "@univerjs/protocol";
 import type { Action, FileCapabilities } from "@open-workspace/core/access";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { fileLockRefusalMessage } from "@open-workspace/core/drive-approvals";
@@ -34,7 +34,7 @@ import type { CallPresentations, PresentationCollab, PresentationPageContent } f
 import { mergeBaseRecordLocks, type BaseRecordLocks } from "@open-workspace/server-core/office-tables";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import { peopleOf } from "./people.ts";
-import { officeParts, touchesParts, type OfficeParts } from "./parts.ts";
+import { officeParts, paramsOf, REVERT, type OfficeParts } from "./parts.ts";
 import type { Authorization } from "@open-workspace/server-core/authorization";
 import type { ServiceAccounts } from "@open-workspace/server-core/service-accounts";
 import { token } from "@open-workspace/server-core/module";
@@ -156,6 +156,8 @@ export interface CollaborationOptions {
   brandedBlank?: (workspace: string, kind: string, id: string, name: string) => Promise<unknown | undefined>;
   /** BP65 (W.1/W.2): clears inline AI text marks on human edits and logs AI-authored document comments. */
   aiDisclosure?: () => AiDisclosurePort | undefined;
+  /** Records a protection changed inside a document in the audit, as the capability it stands for (PP1). */
+  recordPart?(context: ExecutionContext, capability: string, part: string, outcome: "done" | WorkspaceError["code"]): Promise<void>;
   /**
    * The authorization service, for the documents' protected parts (PP1, decision 0095): the SDK's permission routes are
    * answered from it and every change is checked against the parts it touches. Without it nothing can be protected.
@@ -564,17 +566,37 @@ export function setUpCollaboration(options: CollaborationOptions) {
     // AGH-131: temporary view-only access during an active call presentation (never edit, comment, export or history).
     return action === "read" && await mayViewPresented(context, unitID);
   }
+  /** A document's content, the newest or at a revision, with changes put on it that are not committed yet. */
+  async function contentAt(unitID: string, revision = 0, beyond: readonly IChangeset[] = []) {
+    const found = await unitOf(unitID);
+    if (!found) return undefined;
+    const loaded = await service.getUnitLoadDataWithBlocks({ unitID, type: found.unit.type, revision }, { userID: "workspace", customData: { trusted: true } });
+    const changesets = [...loaded.changesets, ...beyond.map((changeset) => ({ ...changeset, metadata: {} }))];
+    return { data: await dataOf(found.unit.type, { ...loaded, changesets, targetRevision: loaded.targetRevision + beyond.length }), revision: loaded.targetRevision };
+  }
   /** The documents' protected parts, decided by the authorization service (parts.ts). */
   const parts = options.authorization?.createPart ? officeParts({
     authorization: options.authorization, memberships,
     people: (workspace, ids, context) => people(workspace, ids, context?.localization),
-    content: async (unitID, revision) => {
+    content: (unitID) => contentAt(unitID),
+    revision: async (unitID) => (await unitOf(unitID))?.unit.headRevision,
+    async unopened(workspace, unitID) {
+      const entry = await documents?.entry(workspace, unitID);
+      if (!documents || !entry || entry.importName || !Object.hasOwn(unitTypes, entry.kind)) return undefined;
+      const by: Caller = { workspace, user: entry.owner ?? "workspace" };
+      const data = (await documents.read(by, unitID).catch(() => undefined))?.snapshot;
+      return data === undefined ? undefined : { data, open: () => collaboration.open(by, unitID) };
+    },
+    ownerOf: async (workspace, unitID) => { const entry = await documents?.entry(workspace, unitID); return entry?.sharedDriveId ? undefined : entry?.owner; },
+    async submit(unitID, mutations, revision) {
       const found = await unitOf(unitID);
-      if (!found) return undefined;
-      const loaded = await service.getUnitLoadDataWithBlocks({ unitID, type: found.unit.type, revision: revision ?? 0 }, { userID: "workspace", customData: { trusted: true } });
-      return dataOf(found.unit.type, loaded);
+      if (!found) return;
+      const memberID = `workspace:${randomUUID()}`;
+      await service.submitChangeset({ changeset: parseChangesetToProtocol({ unitID, type: found.unit.type as never, baseRev: revision, revision: revision + 1, userID: "workspace", memberID, sid: memberID, reqId: 1, mutations }) },
+        { userID: "workspace", memberID, customData: { trusted: true } });
     },
     mayFile: (context, unitID, action) => may(context, unitID, action),
+    log, ...(options.recordPart ? { record: options.recordPart } : {}),
     // Everyone with the document open asks again about the parts that changed, each as themselves.
     changed: async (unitID, ids) => {
       for (const objectId of ids) {
@@ -618,10 +640,6 @@ export function setUpCollaboration(options: CollaborationOptions) {
     // whatever way it came, a collaboration session opened with a delegation included. A comment is not content.
     if (action === "edit") {
       const unitInfo = await unitOf(changeset.unitID);
-      // Binding, rebinding and unbinding protected parts, which the SDK's analysis does not fully name (parts.ts).
-      if (parts && context && !ctx.customData.trusted && unitInfo?.file) {
-        await parts.checkSubmitted(context, changeset.unitID, changeset.mutations ?? [], changeset.baseRev);
-      }
       if (unitInfo?.file && documents?.lockState) {
         const lock = await documents.lockState(unitInfo.file.workspace, changeset.unitID);
         if (lock?.locked) throw new CollabError("OT_CONFLICT", fileLockRefusalMessage(lock), { retryable: false });
@@ -686,12 +704,21 @@ export function setUpCollaboration(options: CollaborationOptions) {
     }
   });
   service.use("commitChangeset", reviewedRevision);
-  // Every change, from an editor, an agent or a program, as the collaboration service's analysis finds it touches
-  // protected parts: each is decided for its author by the authorization service (PP1, decision 0095).
+  // Every change made as somebody, from an editor, an agent, a program or a merged worktree, is checked against the
+  // document's protected parts as it will be applied, for that somebody (PP1, decision 0095; parts-guard.ts).
   service.use("commitChangeset", async (ctx, next) => {
     const context = contextIn(ctx.customData);
-    if (parts && context && !ctx.customData.trusted && isFileUnit(ctx.unit.metadata)) await parts.checkRequired(context, ctx.unit.unitID, ctx.requiredUnitPermissions);
-    await next();
+    const { changeset, unit, expectedHeadRevision } = ctx;
+    if (!parts || !context || !isFileUnit(unit.metadata) || ctx.customData.docCommentOnly === true || isCommentOnlyChangeset(changeset)) return next();
+    const mutations = changeset.mutations ?? [];
+    const restored = mutations.find(({ id }) => id === REVERT);
+    const at = async (revision: number, beyond: readonly IChangeset[] = []) => (await contentAt(unit.unitID, revision, beyond))?.data;
+    await parts.change({
+      context, workspace: unit.metadata.workspace, unitID: unit.unitID, type: unit.type, mutations, required: ctx.requiredUnitPermissions, recorded: !ctx.customData.admitted,
+      // Both are read the same way, with a change on top, so that only the change tells them apart.
+      before: () => at(expectedHeadRevision, [{ ...changeset, mutations: [] }]),
+      after: () => restored ? at(Number((paramsOf(restored) as { revision?: number } | undefined)?.revision)) : at(expectedHeadRevision, [changeset]),
+    }, next);
   });
   service.use("createUnit", async (ctx, next) => {
     // Only this module makes the unit of a file. What the SDK makes for itself, a conversion's, is its maker's alone.
@@ -1045,11 +1072,6 @@ export function setUpCollaboration(options: CollaborationOptions) {
   service.on("changesetCommitted", ({ changeset, customData, userID }) => {
     const context = contextIn(customData);
     const unitID = changeset.unitID;
-    // Which parts the content holds now, after a change that may have bound or unbound some: a restored version or an
-    // undo puts a part back in effect, with the grants it has now.
-    if (parts && touchesParts(changeset.mutations ?? [])) {
-      void unitOf(unitID).then((found) => found?.file ? parts.settle(found.file.workspace, unitID) : undefined).catch(log);
-    }
     const commentOnly = customData?.docCommentOnly === true || isCommentOnlyChangeset(changeset);
     const before = waiting.get(unitID);
     if (before) clearTimeout(before.timer);

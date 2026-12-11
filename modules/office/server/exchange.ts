@@ -65,6 +65,7 @@ import { brandedBlankSnapshot, readBrandingDefaults } from "./branding.ts";
 import { COLLABORATION, createMeetingHistoryWrapper, isFileUnit, setUpCollaboration, unitTypes } from "./collaboration.ts";
 import { EMBEDDED_FILES } from "./embedded-files.ts";
 import { EXPORT_READS, exportReadsGuarded, partsFileStore, UNIT_HINT } from "./embedded-parts.ts";
+import { partRecorder } from "./parts.ts";
 import { inlinePicturesToParts, partNamesIn } from "./pictures.ts";
 import { forgetPicturesMoved, movePictures } from "./pictures-move.ts";
 import { CALL_PRESENTATIONS, PRESENTATION_COLLAB } from "@open-workspace/server-core/call-presentations";
@@ -311,6 +312,7 @@ export const exchange: ServerModule = {
       admits: async (context: ExecutionContext, capability: string, input: Record<string, unknown>) => !(await registry.check(capability, input, context)).refusal,
     };
     const holds = reviews && reviewHolds(reviews, tasks, worktreesOffered(configuration), configuration, documents);
+    const recordPart = partRecorder(services.find(AUDIT_LOG));
     const collaborating = setUpCollaboration({
       service, endpoint, history: historyService, comments: commentService, documents, memberships, serviceAccounts,
       toolChanges: events && tasks ? toolChanges(storage.database, events, tasks) : undefined,
@@ -320,7 +322,7 @@ export const exchange: ServerModule = {
       baseRecordLocks: () => services.find(BASE_RECORD_LOCKS),
       approvalRecordLocks: () => services.find(APPROVAL_BASE_RECORD_LOCKS),
       aiDisclosure: () => services.find(AI_DISCLOSURE_PORT),
-      authorization: services.find(AUTHORIZATION),
+      authorization: services.find(AUTHORIZATION), recordPart,
       brandedBlank: async (workspace, kind, id, name) => {
         const defaults = await readBrandingDefaults(configuration, workspace);
         return brandedBlankSnapshot(kind, id, name, defaults.effective);
@@ -520,7 +522,9 @@ export const exchange: ServerModule = {
       const caller = context.customData.context as ExecutionContext | undefined;
       const named = Boolean(unitID && documents && caller && await documents.entry(caller.workspace, unitID));
       if (named && !await documents!.allowed({ workspace: caller!.workspace, user: caller!.actor.id, context: caller }, unitID!, "export")) {
-        throw new CollabError("PERMISSION_DENIED", "Exporting this document is not allowed to you by its settings.");
+        // Protected parts the caller does not pass are told by name, with how to ask for them (PP1).
+        const reason = await documents!.protect?.(callerOf(caller!), unitID!, "export").then(() => undefined, (error: unknown) => isWorkspaceError(error) ? error.message : undefined);
+        throw new CollabError("PERMISSION_DENIED", reason ?? "Exporting this document is not allowed to you by its settings.");
       }
       // The pictures it reads are its caller's to export: those of the document checked here, others each by its own
       // document (embedded-parts.ts, `exportReadsGuarded`).
@@ -686,14 +690,10 @@ export const exchange: ServerModule = {
      * Each change is recorded in the audit as the capability it stands for, as a program's call of it is.
      */
     const protectedParts = collaborating.collaboration.parts;
-    const audit = services.find(AUDIT_LOG);
     const partRoute = <T>(capability: string, work: (context: ExecutionContext, request: { body?: unknown; params?: unknown; query?: unknown }) => Promise<T>) =>
       async (request: Parameters<typeof asked>[0] & { body?: unknown; params?: unknown; query?: unknown }, reply: { code(status: number): { send(body: unknown): unknown } }) => {
         const context = asked(request);
-        const record = (outcome: "done" | WorkspaceError["code"], target?: string) => capability.endsWith(".list") ? undefined : audit?.add({
-          id: randomUUID(), workspace: context.workspace, at: Date.now(), actor: context.actor, channel: context.channel, capability, outcome, requestId: context.requestId,
-          operation: { service: "office", resource: { workspace: context.workspace, type: "office.part", id: target ?? "" } },
-        }).catch(() => undefined);
+        const record = (outcome: "done" | WorkspaceError["code"], target?: string) => capability.endsWith(".list") ? undefined : recordPart(context, capability, target ?? "", outcome);
         if (!protectedParts) return reply.code(501).send({ error: { code: 501, message: "Protected parts need the authorization service." } });
         try {
           const answer = await work(context, request);

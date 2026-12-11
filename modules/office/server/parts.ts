@@ -1,11 +1,17 @@
-import { CollabError, type RequiredUnitPermission } from "@univerjs-pro/collaboration-service";
+import { randomUUID } from "node:crypto";
+import { RevertRevisionMutation } from "@univerjs-pro/collaboration";
+import { CollabError } from "@univerjs-pro/collaboration-service";
+import type { IMutationInfo } from "@univerjs/core";
 import { ErrorCode, ObjectScope, UnitAction, UnitObject, UnitRole } from "@univerjs/protocol";
 import { ORGANIZATION_ROLE_SUBJECT, type Subject } from "@open-workspace/core/access";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
-import type { Part, PartDecision, PartLine, PartRole } from "@open-workspace/core/parts";
+import type { Part, PartDecision, PartLine } from "@open-workspace/core/parts";
+import { auditActorAttribution } from "@open-workspace/server-core/agents";
+import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { Authorization } from "@open-workspace/server-core/authorization";
 import type { Memberships } from "@open-workspace/server-core/memberships";
+import { guardParts, type GuardedChange } from "./parts-guard.ts";
 
 /*
  * Protected parts of the editors' documents (PP1, decision 0095). The SDK keeps which part is protected, inside the
@@ -15,11 +21,11 @@ import type { Memberships } from "@open-workspace/server-core/memberships";
  *
  * - the SDK's authorization client asks eleven routes (`/universer-api/authz/...`); each is answered here from the
  *   service, so that the editors' panels make, change, list and check protections in the workspace;
- * - every change to a document, from an editor, an agent or a program, is checked against the parts it touches: the
- *   collaboration service's permission analysis names them, and the changes that bind, rebind or unbind a part, which it
- *   does not fully name, are checked by hand from the content as it was;
- * - content new to a file, a copy's or an import's, brings rules whose ids are no parts of this file: they become parts
- *   of it before its document is made, named on nobody but whoever opened it.
+ * - every change to a document, from an editor, an agent or a program, is checked against the parts it touches before
+ *   it is applied (parts-guard.ts), and which parts the document holds is settled after it;
+ * - content that came with protections of its own, a copy's, an import's or a document's from before its parts were kept
+ *   here, brings rules whose ids are no parts of this file: they become parts of it that name nobody, so that only the
+ *   file's owner changes what they cover until its managers name people.
  */
 
 /** The authorization service's kind of part for the editors' protected parts, under a Drive file. */
@@ -75,18 +81,23 @@ export function subjectOf(id: string): Subject {
   return { kind: "user", id };
 }
 const collaboratorId = (subject: Subject) => subject.kind === "user" ? subject.id : subject.kind === "members" ? "members:" : `${subject.kind}:${subject.id}`;
-const roleOfCollaborator = (role: UnitRole | undefined): PartRole | undefined => role === UnitRole.Owner ? "manager" : role === UnitRole.Editor ? "editor" : undefined;
 
 /* ---- what a document's content says of its parts ---- */
 
 /** A permission object a document's content binds, and where. */
-export interface Binding { permissionId: string; kind: string; resource: string; subUnitId?: string; objectId?: string; objectType?: number; ranges?: unknown }
+export interface Binding {
+  permissionId: string; kind: string; resource: string; subUnitId?: string; objectId?: string; objectType?: number; ranges?: unknown;
+  /** The rule's own id, where a sheet has several. */
+  ruleId?: string;
+  /** What else the rule says, such as its description. */
+  rule: Record<string, unknown>;
+}
 
 /** The SDK's resources that bind protected parts; the mock's own store of browser-only objects is not one. */
 const bindingResource = (name: string) => /PROTECTION|OBJECT_PERMISSION/.test(name) && !name.includes("AuthzIoMock");
 const MOCK_RESOURCE = /AuthzIoMock/;
 
-function walk(value: unknown, visit: (object: Record<string, unknown>) => void) {
+export function walk(value: unknown, visit: (object: Record<string, unknown>) => void) {
   if (Array.isArray(value)) { for (const item of value) walk(item, visit); return; }
   if (!value || typeof value !== "object") return;
   visit(value as Record<string, unknown>);
@@ -116,6 +127,7 @@ export function bindingsOf(snapshot: unknown): Binding[] {
         ...(typeof object.subUnitId === "string" ? { subUnitId: object.subUnitId } : {}),
         ...(typeof object.objectId === "string" ? { objectId: object.objectId } : {}),
         ...(objectType !== undefined ? { objectType } : {}), ...(object.ranges ? { ranges: object.ranges } : {}),
+        ...(typeof object.id === "string" ? { ruleId: object.id } : {}), rule: object,
       });
     });
   }
@@ -153,50 +165,32 @@ export function rebound<T>(snapshot: T, ids: Map<string, string>, unitId: string
 
 /* ---- changes that bind, rebind or unbind a part ---- */
 
-/** The mutations that bind a permission id into the content, by id. */
-const binding = new Set([
-  "sheet.mutation.add-range-protection", "sheet.mutation.set-range-protection", "sheet.mutation.add-worksheet-protection",
-  "sheet.mutation.set-worksheet-protection", "sheet.mutation.set-worksheet-permission-points",
-  "doc.mutation.set-permission-rule", "doc.mutation.set-permission-rules", "slide.mutation.set-permission-rule", "slide.mutation.set-permission-rules",
-  "base.mutation.set-permission-rule", "base.mutation.set-permission-rules", "board.mutation.set-permission-rule", "board.mutation.set-permission-rules",
-]);
-const adding = new Set(["sheet.mutation.add-range-protection", "sheet.mutation.add-worksheet-protection"]);
-/** Changes that take bindings out of the content without naming the permission ids: found in the content as it was. */
-const unbinding = new Set(["sheet.mutation.delete-worksheet-protection", "sheet.mutation.remove-sheet"]);
-export const REVERT = "collaboration.mutation.revert-revision";
-/** Whether a change may touch protected parts at all, so that only those changes cost more than the SDK's analysis. */
-export const touchesParts = (mutations: readonly { id: string }[]) =>
-  mutations.some(({ id }) => binding.has(id) || unbinding.has(id) || id === REVERT || id.endsWith(".delete-range-protection"));
+/** Changes that write the document's own protection rules. */
+export const isBinding = (id: string) => /\.mutation\.(?:(?:add|set|delete)-(?:range|worksheet)-protection|set-worksheet-permission-points|set-permission-rules?)$/.test(id);
+/** A version put back: the SDK makes the document what it was then, its protections included. */
+export const REVERT = RevertRevisionMutation.id;
 
 /** A mutation as a changeset carries it: its params, or their serialized form. */
 export type CarriedMutation = { id: string; data?: string; params?: unknown };
-const paramsOf = (mutation: CarriedMutation) => mutation.params ?? parsed(mutation.data);
+export const paramsOf = (mutation: CarriedMutation) => mutation.params ?? parsed(mutation.data);
 
-/** What a change does to bindings: the ids it binds, whether it makes new ones, and the ids it unbinds. */
-function bindingChanges(mutations: readonly CarriedMutation[], before: Binding[]) {
-  const bound = new Set<string>();
-  const unbound = new Set<string>();
-  let adds = false;
-  for (const mutation of mutations) {
-    const { id } = mutation;
-    const params = paramsOf(mutation);
-    if (binding.has(id)) {
-      if (adding.has(id)) adds = true;
-      walk(params, (object) => { if (typeof object.permissionId === "string") bound.add(object.permissionId); });
-      // Setting an object's rule to none unbinds whatever it bound.
-      walk(params, (object) => {
-        if ("rule" in object && object.rule === null && typeof object.objectId === "string") {
-          for (const entry of before) if (entry.objectId === object.objectId) unbound.add(entry.permissionId);
-        }
-      });
-    }
-    if (unbinding.has(id)) {
-      const subUnitId = (params as { subUnitId?: string } | undefined)?.subUnitId;
-      // Deleting a sheet takes its protections with it: whoever may not remove them may not delete it.
-      for (const entry of before) if (entry.subUnitId === subUnitId && (id === "sheet.mutation.remove-sheet" || entry.resource !== "SHEET_RANGE_PROTECTION_PLUGIN")) unbound.add(entry.permissionId);
-    }
+/** What each kind of document calls the changes of its objects' protections. */
+export const permissionPrefix: Record<string, string> = { doc: "doc", smartdoc: "doc", slide: "slide", base: "base", board: "board" };
+
+/** The changes that bind a place of the document to another part, or to none. */
+export function rebinding(unitId: string, { resource, subUnitId, objectId, objectType, kind, ruleId, rule }: Binding, permissionId: string | null): IMutationInfo[] {
+  const next = { ...rule, permissionId };
+  if (resource === "SHEET_RANGE_PROTECTION_PLUGIN") {
+    return [permissionId ? { id: "sheet.mutation.set-range-protection", params: { unitId, subUnitId, ruleId, rule: next } }
+      : { id: "sheet.mutation.delete-range-protection", params: { unitId, subUnitId, ruleIds: [ruleId] } }];
   }
-  return { bound, unbound, adds };
+  if (resource === "SHEET_WORKSHEET_PROTECTION_PLUGIN") {
+    return [permissionId ? { id: "sheet.mutation.set-worksheet-protection", params: { unitId, subUnitId, rule: next } } : { id: "sheet.mutation.delete-worksheet-protection", params: { unitId, subUnitId } }];
+  }
+  if (resource === "SHEET_WORKSHEET_PROTECTION_POINT_PLUGIN" && permissionId) return [{ id: "sheet.mutation.set-worksheet-permission-points", params: { unitId, subUnitId, rule: next } }];
+  const prefix = permissionPrefix[kind.split(".")[0]];
+  if (objectId && prefix) return [{ id: `${prefix}.mutation.set-permission-rule`, params: { unitId, objectId, objectType, rule: permissionId ? next : null } }];
+  throw new WorkspaceError("unsupported", "This protection is changed in the editor.");
 }
 
 /* ---- the service behind the routes, the checks and the capabilities ---- */
@@ -205,13 +199,35 @@ export interface OfficePartsOptions {
   authorization: Authorization;
   memberships?: Memberships;
   people(workspace: string, ids: string[], context?: ExecutionContext): Promise<{ id: string; name: string; picture?: string }[]>;
-  /** The content of a file's document at a revision, the newest when none is given; `undefined` when it has none. */
-  content(unitID: string, revision?: number): Promise<unknown>;
+  /** The content of a file's document and the revision it is at; `undefined` when the file has none yet. */
+  content(unitID: string): Promise<{ data: unknown; revision: number } | undefined>;
+  /** The newest revision of a file's document. */
+  revision(unitID: string): Promise<number | undefined>;
+  /** The content Drive keeps for a file whose document nobody opened yet, and how to make the document from it, as its owner. */
+  unopened(workspace: string, unitID: string): Promise<{ data: unknown; open(): Promise<unknown> } | undefined>;
+  /** Who owns the file; nobody owns one in a shared drive. */
+  ownerOf(workspace: string, unitID: string): Promise<string | undefined>;
+  /** The workspace's own change of the document, decided already. */
+  submit(unitID: string, mutations: IMutationInfo[], revision: number): Promise<unknown>;
   /** What the caller may do to the file itself, as the editors are answered. */
-  mayFile(context: ExecutionContext, unitID: string, action: "protect" | "edit" | "manage_access"): Promise<boolean>;
+  mayFile(context: ExecutionContext, unitID: string, action: "protect"): Promise<boolean>;
   /** Told after a part's line or who it names changed, for the people who have the document open. */
   changed?(unitID: string, parts: string[]): Promise<void>;
+  log(error: unknown): void;
+  /** Records in the audit a protection changed inside the document, as the capability it stands for. */
+  record?(context: ExecutionContext, capability: string, part: string, outcome: "done" | WorkspaceError["code"]): Promise<void>;
 }
+
+/** Records a change of a protection that no capability ran, the page's or one inside a document, as the capability it stands for. */
+export const partRecorder = (log: Pick<AuditRepository, "add"> | undefined) => async (context: ExecutionContext, capability: string, part: string, outcome: "done" | WorkspaceError["code"]) => {
+  const { actedBy, agentKind, onBehalfOfUserId } = auditActorAttribution(context);
+  await log?.add({
+    id: randomUUID(), workspace: context.workspace, at: Date.now(), actor: context.actor, channel: context.channel, capability, outcome, requestId: context.requestId,
+    ...(context.correlationId ? { correlationId: context.correlationId } : {}), ...(context.delegation ? { delegation: context.delegation } : {}),
+    ...(actedBy ? { actedBy } : {}), ...(agentKind ? { agentKind } : {}), ...(onBehalfOfUserId ? { onBehalfOfUserId } : {}),
+    operation: { service: "office", resource: { workspace: context.workspace, type: PART_TYPE, id: part } },
+  }).catch(() => undefined);
+};
 
 /** A refusal at the collaboration service, as its clients understand it. */
 const denied = (message: string) => new CollabError("PERMISSION_DENIED", message, { retryable: false });
@@ -222,9 +238,10 @@ const asDenied = (error: unknown) => {
 
 export function officeParts(options: OfficePartsOptions) {
   const { authorization } = options;
+  authorization.registerParts?.({ type: PART_TYPE, parent: "drive.file" }, (workspace, unitID) => ready(workspace, unitID));
   const supported = () => {
     if (!authorization.createPart || !authorization.decideParts) throw new WorkspaceError("not_configured", "Protected parts need the authorization service.");
-    return authorization as Required<Pick<Authorization, "createPart" | "changePart" | "partsOf" | "decideParts" | "checkPart" | "explainPart" | "partGrants" | "grantPart" | "revokePart" | "unpassedParts" | "boundParts" | "adoptParts">> & Authorization;
+    return authorization as Required<Pick<Authorization, "createPart" | "changePart" | "partsOf" | "decideParts" | "checkPart" | "explainPart" | "partGrants" | "grantPart" | "admitToPart" | "revokePart" | "unpassedParts" | "boundParts" | "adoptParts">> & Authorization;
   };
   const ref = (context: ExecutionContext, id: string) => ({ workspace: context.workspace, type: PART_TYPE, id });
 
@@ -236,7 +253,7 @@ export function officeParts(options: OfficePartsOptions) {
   }
 
   /** Names the subjects a part's collaborators name, and back. */
-  async function collaboratorsOf(context: ExecutionContext, grants: { subject: Subject; role: PartRole }[]) {
+  async function collaboratorsOf(context: ExecutionContext, grants: { subject: Subject; role?: UnitRole }[]) {
     const users = grants.filter(({ subject }) => subject.kind === "user").map(({ subject }) => (subject as { id: string }).id);
     const people = new Map((await options.people(context.workspace, users, context)).map((person) => [person.id, person]));
     const groups = grants.filter(({ subject }) => subject.kind === "group").map(({ subject }) => (subject as { id: string }).id);
@@ -245,33 +262,25 @@ export function officeParts(options: OfficePartsOptions) {
       const id = collaboratorId(subject);
       const person = subject.kind === "user" ? people.get(subject.id) : undefined;
       const name = person?.name ?? (subject.kind === "group" ? groupNames.get(subject.id) : undefined) ?? (subject.kind === ORGANIZATION_ROLE_SUBJECT ? `Role ${subject.id}` : id);
-      return { id, role: role === "manager" ? UnitRole.Owner : UnitRole.Editor, subject: { userID: id, name, avatar: person?.picture ?? "" } };
+      return { id, role: role ?? UnitRole.Editor, subject: { userID: id, name, avatar: person?.picture ?? "" } };
     });
   }
 
-  /** Names exactly these collaborators on a part as editors or managers; managers named before stay. */
-  async function name(context: ExecutionContext, part: Part, collaborators: { id: string; role?: UnitRole }[], mode: "put" | "add") {
+  /** Whom a panel's collaborators name. Its owner is the file's, who passes every part without being named. */
+  const namedBy = (collaborators: { id: string; role?: UnitRole }[] = []) =>
+    collaborators.filter((collaborator) => collaborator?.id && collaborator.role !== UnitRole.Reader).map((collaborator) => subjectOf(collaborator.id));
+
+  /** Names exactly these people and sets of people on a part, or these beside the others. */
+  async function name(context: ExecutionContext, part: Part, subjects: Subject[], mode: "put" | "add") {
     const service = supported();
-    const wanted = new Map<string, { subject: Subject; role: PartRole }>();
-    for (const collaborator of collaborators) {
-      if (!collaborator?.id) continue;
-      const subject = subjectOf(collaborator.id);
-      wanted.set(collaboratorId(subject), { subject, role: roleOfCollaborator(collaborator.role) ?? "editor" });
-    }
-    const current = await service.partGrants(context, ref(context, part.id));
-    if (mode === "put") {
-      for (const grant of current) {
-        if (grant.role === "manager" || wanted.has(collaboratorId(grant.subject))) continue;
-        await service.revokePart(context, ref(context, part.id), grant.subject);
-      }
-    }
-    for (const { subject, role } of wanted.values()) {
-      const there = current.find((grant) => collaboratorId(grant.subject) === collaboratorId(subject));
-      if (there && (there.role === role || there.role === "manager")) continue;
+    const wanted = new Map(subjects.map((subject) => [collaboratorId(subject), subject]));
+    const current = new Map((await service.partGrants(context, ref(context, part.id))).map(({ subject }) => [collaboratorId(subject), subject]));
+    if (mode === "put") for (const [id, subject] of current) if (!wanted.has(id)) await service.revokePart(context, ref(context, part.id), subject);
+    for (const [id, subject] of wanted) {
+      if (current.has(id)) continue;
       // Naming the file's owner says nothing: they pass every line already.
-      await service.grantPart(context, ref(context, part.id), subject, role).catch((error: unknown) => {
-        if (isWorkspaceError(error) && error.code === "conflict") return;
-        throw error;
+      await service.grantPart(context, ref(context, part.id), subject).catch((error: unknown) => {
+        if (!isWorkspaceError(error) || error.code !== "conflict") throw error;
       });
     }
   }
@@ -296,8 +305,55 @@ export function officeParts(options: OfficePartsOptions) {
     }));
   }
 
+  const adoptable = (found: Binding[]) => found.map(({ permissionId, kind, objectType, rule }) => ({
+    id: permissionId, kind, ...(typeof rule.description === "string" ? { name: rule.description } : {}), ...(objectType !== undefined ? { detail: { objectType } } : {}),
+  }));
+
+  /**
+   * Makes the parts say what the document holds: those it binds are in effect, the others not. A rule whose id is no
+   * part of this file, as a document has that was protected before its parts were kept here, becomes one. Read again
+   * until nobody changed the document meanwhile, so that an older look never undoes a newer one.
+   */
+  async function settle(workspace: string, unitID: string, by?: ExecutionContext) {
+    const service = supported();
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const content = await options.content(unitID);
+      if (!content) return;
+      const found = bindingsOf(content.data);
+      const ids = found.length ? await service.adoptParts(workspace, PART_TYPE, unitID, adoptable(found), { by: await options.ownerOf(workspace, unitID) ?? "system", keep: true }) : new Map<string, string>();
+      // An id another file's part has, as a copy from before has: the document names the new part instead.
+      const moved = found.filter((entry) => (ids.get(entry.permissionId) ?? entry.permissionId) !== entry.permissionId);
+      if (moved.length) await options.submit(unitID, moved.flatMap((entry) => rebinding(unitID, entry, ids.get(entry.permissionId)!)), content.revision);
+      await service.boundParts(workspace, PART_TYPE, unitID, [...new Set(ids.values())], by ? { by } : {});
+      if (await options.revision(unitID) === content.revision) return;
+    }
+  }
+
+  /** Looks once at a document nobody looked at since this server started, before its parts are counted or a change of it is checked. */
+  const looked = new Map<string, Promise<void>>();
+  function ready(workspace: string, unitID: string): Promise<void> {
+    const before = looked.get(unitID);
+    if (before) return before;
+    const look = (async () => {
+      if (await options.revision(unitID) !== undefined) return settle(workspace, unitID);
+      // A copy nobody opened yet holds its protections in what Drive keeps of it: its document is made from that.
+      const kept = await options.unopened(workspace, unitID);
+      if (kept && bindingsOf(kept.data).length) await kept.open();
+      // Content may still come to a file that has none.
+      else looked.delete(unitID);
+    })();
+    looked.set(unitID, look);
+    look.catch(() => { if (looked.get(unitID) === look) looked.delete(unitID); });
+    return look;
+  }
+
   const service = {
     answers,
+    /** Whom a part names, each with the name the directory gives it. */
+    async named<T extends { subject: Subject }>(context: ExecutionContext, grants: T[]): Promise<(T & { name: string })[]> {
+      const called = await collaboratorsOf(context, grants);
+      return grants.map((grant, index) => ({ ...grant, name: called[index].subject.name }));
+    },
     /** Tells whoever has the document open that these parts changed. */
     changed: (unitID: string, ids: string[]) => options.changed?.(unitID, ids) ?? Promise.resolve(),
 
@@ -310,9 +366,9 @@ export function officeParts(options: OfficePartsOptions) {
       const part = await supported().createPart(context, {
         type: PART_TYPE, parent: payload.unitID, kind: kindOf(type), name: payload.name ?? "", line: lineOf(payload.scope, payload.strategies),
         detail: { objectType: type, ...(payload.strategies?.length ? { strategies: payload.strategies } : {}) },
+        // Whom it names is said as it is made: an editor who protects a part does not manage it afterwards.
+        named: payload.scope?.edit === ObjectScope.SomeCollaborator || !payload.scope ? namedBy(payload.collaborators) : [],
       });
-      if (payload.collaborators?.length) await name(context, part, payload.collaborators, "add");
-      await options.changed?.(part.parent, [part.id]);
       return { error: OK, objectID: part.id };
     },
     async update(context: ExecutionContext, objectID: string, body: Record<string, unknown>) {
@@ -320,15 +376,17 @@ export function officeParts(options: OfficePartsOptions) {
       const part = await partIn(context, unitID, objectID);
       const strategies = body.strategies as { role: UnitRole; action: UnitAction }[] | undefined;
       const scope = body.scope as { edit?: ObjectScope } | undefined;
-      if (scope || strategies?.length || typeof body.name === "string") {
+      // The SDK's panels send an empty name with every change; it is no new name.
+      const renamed = typeof body.name === "string" && body.name ? body.name : undefined;
+      if (scope || strategies?.length || renamed) {
         await supported().changePart(context, ref(context, part.id), {
-          ...(typeof body.name === "string" ? { name: body.name } : {}),
+          ...(renamed ? { name: renamed } : {}),
           ...(scope || strategies?.length ? { line: lineOf(scope ?? scopeOf(part.line), strategies ?? (part.detail?.strategies as never)) } : {}),
           ...(strategies?.length ? { detail: { ...part.detail, strategies } } : {}),
         });
       }
       const collaborators = (body.collaborators as { collaborators?: { id: string; role?: UnitRole }[] } | undefined)?.collaborators;
-      if (collaborators) await name(context, part, collaborators, "put");
+      if (collaborators) await name(context, part, scope?.edit === ObjectScope.OneSelf ? [{ kind: "user", id: context.actor.id }] : namedBy(collaborators), "put");
       await options.changed?.(part.parent, [part.id]);
       return { error: OK };
     },
@@ -336,18 +394,22 @@ export function officeParts(options: OfficePartsOptions) {
       const unitID = String(body.unitID ?? "");
       const ids = (body.objectIDs ?? []).filter((id) => id !== unitID);
       const found = ids.length ? await supported().partsOf(context, PART_TYPE, unitID, { ids, removed: true }) : [];
-      const actions = body.actions?.length ? body.actions : [UnitAction.View, UnitAction.Edit, UnitAction.ManageCollaborator, UnitAction.Delete];
+      const actions = body.actions?.length ? [...new Set([...body.actions, UnitAction.ManageCollaborator])] : [UnitAction.View, UnitAction.Edit, UnitAction.ManageCollaborator, UnitAction.Delete];
       const decided = await answers(context, unitID, found.map((part) => ({ objectID: part.id, actions })), false);
       const creators = new Map((await options.people(context.workspace, [...new Set(found.map((part) => part.createdBy))], context)).map((person) => [person.id, person]));
       return {
         error: OK,
         objects: found.map((part) => {
           const creator = creators.get(part.createdBy);
+          const answered = decided.find((entry) => entry.objectID === part.id)?.actions ?? [];
+          // The SDK's panels let a protection's creator change it, where here its file's owner and managers do: an
+          // author who does not manage the file is shown by name, not as who may change it.
+          const mine = part.createdBy === context.actor.id && !answered.some((entry) => entry.action === UnitAction.ManageCollaborator && entry.allowed);
           return {
             objectID: part.id, unitID, objectType: Number(part.detail?.objectType ?? objectTypeOf(part.kind)), name: part.name, shareOn: false,
-            shareRole: UnitRole.Editor, shareScope: 0, creator: { userID: part.createdBy, name: creator?.name ?? part.createdBy, avatar: creator?.picture ?? "" },
+            shareRole: UnitRole.Editor, shareScope: 0, creator: { userID: mine ? "" : part.createdBy, name: creator?.name ?? part.createdBy, avatar: creator?.picture ?? "" },
             strategies: (part.detail?.strategies as unknown[]) ?? [], scope: scopeOf(part.line),
-            actions: decided.find((entry) => entry.objectID === part.id)?.actions ?? [],
+            actions: answered,
           };
         }),
       };
@@ -355,7 +417,7 @@ export function officeParts(options: OfficePartsOptions) {
     roles() {
       return {
         error: OK,
-        roles: [{ role: UnitRole.Reader, name: "Viewer" }, { role: UnitRole.Editor, name: "Editor" }, { role: UnitRole.Owner, name: "Manager" }],
+        roles: [{ role: UnitRole.Reader, name: "Viewer" }, { role: UnitRole.Editor, name: "Editor" }, { role: UnitRole.Owner, name: "Owner" }],
         actions: [UnitAction.View, UnitAction.Edit, UnitAction.ManageCollaborator, UnitAction.Delete],
         defaultStrategies: [],
       };
@@ -373,15 +435,15 @@ export function officeParts(options: OfficePartsOptions) {
       }
       const file = { workspace: context.workspace, type: "drive.file", id: unitID };
       const list = await authorization.access(context, file).catch(() => undefined);
-      const candidates: { subject: Subject; role: PartRole }[] = [];
+      const candidates: { subject: Subject; role: UnitRole }[] = [];
       if (list) {
-        if (list.owner) candidates.push({ subject: { kind: "user", id: list.owner }, role: "manager" });
+        if (list.owner) candidates.push({ subject: { kind: "user", id: list.owner }, role: UnitRole.Owner });
         for (const grant of list.grants) {
           if (grant.role !== "editor" && grant.role !== "manager") continue;
           if (candidates.some((entry) => collaboratorId(entry.subject) === collaboratorId(grant.subject))) continue;
-          candidates.push({ subject: grant.subject, role: grant.role === "manager" ? "manager" : "editor" });
+          candidates.push({ subject: grant.subject, role: UnitRole.Editor });
         }
-      } else candidates.push({ subject: { kind: "user", id: context.actor.id }, role: "editor" });
+      } else candidates.push({ subject: { kind: "user", id: context.actor.id }, role: UnitRole.Editor });
       return { error: OK, collaborators: await collaboratorsOf(context, candidates), cfgEnableObjInherit: true };
     },
     async changeCollaborators(context: ExecutionContext, how: "create" | "put" | "update" | "delete", body: Record<string, unknown>) {
@@ -389,7 +451,7 @@ export function officeParts(options: OfficePartsOptions) {
       if (how === "delete") await supported().revokePart(context, ref(context, part.id), subjectOf(String(body.collaboratorID ?? "")));
       else {
         const given = how === "update" ? [body.collaborator] : (body.collaborators as unknown[] | undefined) ?? [];
-        await name(context, part, given.filter(Boolean) as { id: string; role?: UnitRole }[], how === "put" ? "put" : "add");
+        await name(context, part, namedBy(given.filter(Boolean) as { id: string; role?: UnitRole }[]), how === "put" ? "put" : "add");
       }
       await options.changed?.(part.parent, [part.id]);
       return { error: OK };
@@ -397,66 +459,33 @@ export function officeParts(options: OfficePartsOptions) {
 
     /* ---- every change, from every way in ---- */
     /**
-     * The checks the SDK's analysis does not fully make, before a change is applied: binding a part needs it to be one
-     * of this file's that the caller manages; unbinding one, by deleting a sheet, a sheet's protection or an object's
-     * rule, or by restoring a version, needs managing each part it takes away or puts back.
+     * Checks a change against the document's parts before it is applied, and applies it (parts-guard.ts). What it binds
+     * is in effect first; after it, the parts are settled with what the document holds then.
      */
-    async checkSubmitted(context: ExecutionContext, unitID: string, mutations: readonly CarriedMutation[], baseRevision: number) {
-      if (!touchesParts(mutations)) return;
+    async change(change: GuardedChange & { workspace: string; recorded: boolean }, next: () => Promise<void>) {
+      const { context, unitID, workspace } = change;
+      await ready(workspace, unitID);
+      const service = supported();
+      let checked: Awaited<ReturnType<typeof guardParts>>;
       try {
-        const before = bindingsOf(await options.content(unitID, baseRevision));
-        const { bound, unbound, adds } = bindingChanges(mutations, before);
-        if (adds && !await options.mayFile(context, unitID, "protect")) throw denied("Protecting a part of this document needs an editor's access.");
-        for (const mutation of mutations) {
-          if (mutation.id !== REVERT) continue;
-          // A restored version must not lift a protection, or put back one, that the caller may not manage.
-          const target = Number((paramsOf(mutation) as { revision?: number } | undefined)?.revision);
-          const then = new Set(bindingsOf(await options.content(unitID, target)).map((entry) => entry.permissionId));
-          const now = new Set(before.map((entry) => entry.permissionId));
-          for (const id of now) if (!then.has(id)) unbound.add(id);
-          for (const id of then) if (!now.has(id)) bound.add(id);
-        }
-        const touched = [...new Set([...bound, ...unbound])];
-        if (!touched.length) return;
-        const decided = await supported().decideParts(context, PART_TYPE, unitID, touched, ["manage"]);
-        for (const id of touched) {
-          const decision = decided.get(id)!;
-          // An id the content does not bind yet must be a part made for this file: never another file's, never invented.
-          if (bound.has(id) && !decision.known && !before.some((entry) => entry.permissionId === id)) throw denied("That protection was not made for this document.");
-          if (!decision.answers.manage.allowed) {
-            const [part] = decision.known ? await supported().partsOf(context, PART_TYPE, unitID, { ids: [id], removed: true }) : [];
-            throw denied(`Changing the protection${part?.name ? ` "${part.name}"` : ""} is for the file's owner and managers and whom the protection names as its managers.`);
-          }
-        }
+        checked = await guardParts(change, {
+          unpassed: (who, id) => service.unpassedParts(who, { workspace: who.workspace, type: "drive.file", id }),
+          parts: (who, id, ids) => service.partsOf(who, PART_TYPE, id, { ids, removed: true }),
+          decide: (who, id, ids, actions) => service.decideParts(who, PART_TYPE, id, ids, actions),
+          mayProtect: (who, id) => options.mayFile(who, id, "protect"),
+        });
       } catch (error) { throw asDenied(error); }
-    },
-    /** The parts the SDK's analysis found a change needs, each as the caller may do it. */
-    async checkRequired(context: ExecutionContext, unitID: string, required: readonly RequiredUnitPermission[]) {
-      const onParts = required.filter((entry) => entry.unitID === unitID && entry.objectID && entry.objectID !== unitID);
-      try {
-        if (required.some((entry) => entry.objectID === unitID && entry.action === UnitAction.CreatePermissionObject) && !await options.mayFile(context, unitID, "protect")) {
-          throw denied("Protecting a part of this document needs an editor's access.");
+      if (checked.bound.length) await service.boundParts(workspace, PART_TYPE, unitID, checked.bound, { adding: true, by: context });
+      try { await next(); } finally {
+        if (checked.settles) {
+          await settle(workspace, unitID, context).catch(options.log);
+          const told = [...new Set([...checked.bound, ...checked.managed])];
+          if (told.length) await options.changed?.(unitID, told).catch(options.log);
         }
-        if (!onParts.length) return;
-        const ids = [...new Set(onParts.map((entry) => entry.objectID))];
-        const decided = await supported().decideParts(context, PART_TYPE, unitID, ids, [...new Set(onParts.map((entry) => partActionOf(entry.action)))]);
-        for (const entry of onParts) {
-          const action = partActionOf(entry.action);
-          const decision = decided.get(entry.objectID)!;
-          if (decision.answers[action]?.allowed) continue;
-          const [part] = decision.known ? await supported().partsOf(context, PART_TYPE, unitID, { ids: [entry.objectID], removed: true }) : [];
-          const named = part?.name ? `"${part.name}"` : "This part of the document";
-          throw denied(action === "manage" ? `Changing the protection of ${part?.name ? named : "this part"} is for the file's owner and managers and whom the protection names as its managers.`
-            : `${named} is protected: only the people its protection names, and the file's owner, change it. Ask its author or a manager of the file for access to it.`);
-        }
-      } catch (error) { throw asDenied(error); }
+      }
+      if (change.recorded) for (const id of checked.managed) await options.record?.(context, checked.removed.includes(id) ? "office.part.unprotect" : "office.part.update", id, "done").catch(options.log);
     },
-    /** After a change that may have bound or unbound parts: which parts the content holds now. */
-    async settle(workspace: string, unitID: string) {
-      const content = await options.content(unitID);
-      if (content === undefined) return;
-      await supported().boundParts(workspace, PART_TYPE, unitID, bindingsOf(content).map((entry) => entry.permissionId));
-    },
+    settle, ready,
     /**
      * Content about to become a file's document, a copy's, an import's or a browser-only document's: each rule whose id
      * is no part of this file becomes one, and the content names the new id.
@@ -465,9 +494,7 @@ export function officeParts(options: OfficePartsOptions) {
       const found = bindingsOf(content);
       const hasMock = resourcesOf(content).some((resource) => MOCK_RESOURCE.test(resource.name));
       if (!found.length && !hasMock) return content;
-      const ids = await supported().adoptParts(workspace, PART_TYPE, unitID,
-        found.map((entry) => ({ id: entry.permissionId, kind: entry.kind, detail: entry.objectType !== undefined ? { objectType: entry.objectType } : undefined })), by);
-      return rebound(content, ids, unitID);
+      return rebound(content, await supported().adoptParts(workspace, PART_TYPE, unitID, adoptable(found), { by: await options.ownerOf(workspace, unitID) ?? by }), unitID);
     },
   };
   return service;

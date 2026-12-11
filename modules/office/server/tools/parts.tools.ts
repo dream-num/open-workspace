@@ -1,16 +1,22 @@
 import { randomUUID } from "node:crypto";
 import { UnitObject } from "@univerjs/protocol";
-import type { IMutationInfo } from "@univerjs/core";
+import type { IDocumentData, IMutationInfo } from "@univerjs/core";
 import type { Subject } from "@open-workspace/core/access";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import { partRoles, type Part, type PartLine } from "@open-workspace/core/parts";
+import type { Part, PartLine } from "@open-workspace/core/parts";
+import { REQUEST_RESOURCE } from "@open-workspace/core/request";
 import type { Authorization } from "@open-workspace/server-core/authorization";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import type { Requests } from "@open-workspace/server-core/requests";
 import type { Collaboration } from "../collaboration.ts";
-import { bindingsOf, objectTypeOf, PART_TYPE, type Binding } from "../parts.ts";
+import { getBaseDashboardPermissionObjectId, getBaseFieldPermissionObjectId, getBaseRecordPermissionObjectId, getBaseTablePermissionObjectId, getBaseViewPermissionObjectId } from "@univerjs-pro/bases";
+import { getBoardElementPermissionObjectId } from "@univerjs-pro/boards";
+import { getSlideElementPermissionObjectId, getSlidePagePermissionObjectId, PageTypeEnum, SLIDE_MASTER_VIEW_PERMISSION_OBJECT_ID } from "@univerjs-pro/slides";
+import { getTopLevelSectionBreaks, getDocumentEntityPermissionObjectId, getDocumentParagraphPermissionObjectId, getDocumentSectionPermissionObjectId } from "@univerjs/docs";
+import { heldIn } from "../parts-content.ts";
+import { bindingsOf, objectTypeOf, PART_TYPE, permissionPrefix, rebinding, type Binding } from "../parts.ts";
 import { parsedReference } from "./ranges.ts";
 import { capability, command, query } from "./define.ts";
 
@@ -19,7 +25,7 @@ import { capability, command, query } from "./define.ts";
  * channel (the owner's decision 3 of 2026-12-11), each authorized by the authorization service and audited by the
  * pipeline. A program protects a range or a sheet of a workbook, or an object of another document by its id, names
  * people on a part, takes them off, removes a protection, and asks for access to a part it may not change, which the
- * part's author or the file's owner or managers receive and grant.
+ * part's author and the file's owner and managers receive and grant.
  */
 
 const file = { type: "string", description: "The document's file id, as drive.file.list gives it." };
@@ -60,8 +66,44 @@ function whereOf(binding: Binding | undefined, snapshot: unknown) {
   return { ...(sheet ? { sheet } : {}), ...(ranges?.length ? { ranges } : {}), ...(binding.objectId ? { object: binding.objectId } : {}) };
 }
 
-/** The mutation prefix of each kind of document's object permissions. */
-const prefixOf: Record<string, string> = { doc: "doc", smartdoc: "doc", slide: "slide", base: "base", board: "board" };
+/** An object a program names: its kind, its own id, and what it is in, where its id alone does not find it. */
+interface Named { kind: string; id?: string; in?: string; entity?: string; on?: "slide" | "master" | "layout" }
+type Content = Record<string, Record<string, Record<string, Record<string, unknown> | undefined> | undefined> | undefined>;
+/** What each editor calls the objects of it that can be protected, and for one inside a page or a table, where those are kept. */
+const objects: Record<string, { in: string; id(named: Named & { id: string; in: string }): string; kept?: (named: Named) => [pages: string, own: string] }> = {
+  "doc.section": { in: "doc", id: ({ id, in: segment }) => getDocumentSectionPermissionObjectId(segment, id) },
+  "doc.paragraph": { in: "doc", id: ({ id, in: segment }) => getDocumentParagraphPermissionObjectId(segment, id) },
+  "doc.entity": { in: "doc", id: ({ id, in: segment, entity = "drawing" }) => getDocumentEntityPermissionObjectId(segment, entity, id) },
+  "slide.page": { in: "slide", id: ({ id }) => getSlidePagePermissionObjectId(id) },
+  "slide.element": { in: "slide", kept: ({ on }) => [on === "master" ? "masterPages" : on === "layout" ? "layoutPages" : "slides", "elements"],
+    id: ({ id, in: page, on }) => getSlideElementPermissionObjectId(on === "master" ? PageTypeEnum.Master : on === "layout" ? PageTypeEnum.Layout : PageTypeEnum.Slide, page, id) },
+  "slide.master": { in: "slide", id: () => SLIDE_MASTER_VIEW_PERMISSION_OBJECT_ID },
+  "base.table": { in: "base", id: ({ id }) => getBaseTablePermissionObjectId(id) },
+  "base.field": { in: "base", kept: () => ["tables", "fields"], id: ({ id, in: table }) => getBaseFieldPermissionObjectId(table, id) },
+  "base.record": { in: "base", kept: () => ["tables", "records"], id: ({ id, in: table }) => getBaseRecordPermissionObjectId(table, id) },
+  "base.view": { in: "base", kept: () => ["tables", "views"], id: ({ id, in: table }) => getBaseViewPermissionObjectId(table, id) },
+  "base.dashboard": { in: "base", id: ({ id }) => getBaseDashboardPermissionObjectId(id) },
+  "board.element": { in: "board", kept: () => ["pages", "elements"], id: ({ id, in: page }) => getBoardElementPermissionObjectId(page, id) },
+};
+function objectOf(documentKind: string, named: Named, snapshot: unknown): Pick<Binding, "kind" | "resource" | "objectId" | "objectType"> {
+  const found = objects[named.kind];
+  if (!found || found.in !== permissionPrefix[documentKind]) throw new WorkspaceError("invalid_input", `A ${documentKind} has no ${named.kind} to protect.`);
+  let id = named.id ?? "";
+  if (!id && named.kind !== "slide.master") throw new WorkspaceError("invalid_input", `Name the ${named.kind} by its id.`);
+  let holder = named.in ?? "";
+  if (found.kept && !holder) {
+    const [pages, own] = found.kept(named);
+    holder = Object.entries((snapshot as Content | undefined)?.[pages] ?? {}).find(([, page]) => page?.[own]?.[id] !== undefined)?.[0] ?? "";
+  }
+  // Nothing lists the paragraphs and sections of a document by their ids: a program counts them, as it reads them.
+  if ((named.kind === "doc.paragraph" || named.kind === "doc.section") && !holder && /^\d{1,6}$/.test(id)) {
+    const body = (snapshot as IDocumentData | undefined)?.body;
+    id = (named.kind === "doc.paragraph" ? body?.paragraphs?.[Number(id) - 1]?.paragraphId : body && getTopLevelSectionBreaks(body)[Number(id) - 1]?.sectionId) ?? id;
+  }
+  const object = { kind: named.kind, resource: "", objectId: found.id({ ...named, id, in: holder }), objectType: objectTypeOf(named.kind) };
+  if (!heldIn(snapshot, { ...object, permissionId: "", rule: {} })) throw new WorkspaceError("not_found", `There is no such ${named.kind} in this document.`);
+  return object;
+}
 
 export interface PartToolsOptions {
   authorization: () => Authorization | undefined;
@@ -81,7 +123,7 @@ export function partTools(options: PartToolsOptions): Capability[] {
   async function documentOf(context: ExecutionContext, id: string) {
     const found = await options.documents.find(callerOf(context), id);
     if (!found) throw new WorkspaceError("not_found", "There is no such file, or it has not been shared with you.");
-    if (!(found.kind in prefixOf) && found.kind !== "sheet") throw new WorkspaceError("invalid_input", `${found.name} is not a document of the editors that protects parts.`);
+    if (!(found.kind in permissionPrefix) && found.kind !== "sheet") throw new WorkspaceError("invalid_input", `${found.name} is not a document of the editors that protects parts.`);
     return found;
   }
   /** The part, when it is one of this file's. */
@@ -91,9 +133,9 @@ export function partTools(options: PartToolsOptions): Capability[] {
     return found;
   }
   async function view(context: ExecutionContext, part: Part, binding: Binding | undefined, snapshot: unknown) {
-    const { authorization } = service();
+    const { authorization, parts } = service();
     const decided = (await authorization.decideParts(context, PART_TYPE, part.parent, [part.id], ["view", "edit", "manage"])).get(part.id)!;
-    const people = await authorization.partGrants(context, ref(context, part.id)).catch(() => undefined);
+    const people = await authorization.partGrants(context, ref(context, part.id)).then((grants) => parts.named(context, grants), () => undefined);
     const where = whereOf(binding, snapshot);
     return {
       id: part.id, kind: part.kind, name: part.name, line: part.line, ...(where ? { where } : {}), createdBy: part.createdBy, createdAt: part.createdAt, version: part.version,
@@ -118,7 +160,7 @@ export function partTools(options: PartToolsOptions): Capability[] {
       return { parts: await Promise.all(found.map((part) => view(context, part, bindings.find((entry) => entry.permissionId === part.id), snapshot))) };
     }),
 
-    capability<{ file: string; sheet?: string; range?: string; object?: { kind: string; id: string }; name?: string; edit?: PartLine["edit"]; people?: { subject: { kind: string; id?: string }; role: "editor" | "manager" }[] }>({
+    capability<{ file: string; sheet?: string; range?: string; object?: Named; name?: string; edit?: PartLine["edit"]; people?: { kind: string; id?: string }[] }>({
       ...command, id: "office.part.protect", idempotent: false,
       acts: [{ act: "edit", resource: "drive.file", target: "file" }],
       description: "Protects a part of a document so that only the people it names, and the file's owner, change it: a range of a spreadsheet (`sheet` and `range`, as A1:C10), a whole sheet (`sheet` alone), or an object of a document, presentation, smart table or whiteboard by its kind and id (`object`). It narrows what editors of the file may do there and gives nobody more than the file does: a viewer named on it still only views. `edit: all` keeps it a marked part every editor still changes. Needs an editor's access to the file; the caller manages what they protect. Answers the part.",
@@ -126,22 +168,24 @@ export function partTools(options: PartToolsOptions): Capability[] {
         type: "object", required: ["file"], additionalProperties: false,
         properties: {
           file, sheet: { type: "string", description: "A worksheet's name." }, range: { type: "string", description: "Cells on that sheet, such as A1:C10. Left out with a sheet, the whole sheet is protected." },
-          object: { type: "object", required: ["kind", "id"], additionalProperties: false, description: "An object of a document other than a spreadsheet.", properties: {
-            kind: { enum: ["doc.section", "doc.paragraph", "doc.entity", "slide.page", "slide.element", "base.table", "base.field", "base.record", "base.view", "board.element"] }, id: { type: "string" } } },
+          object: { type: "object", required: ["kind"], additionalProperties: false, description: "An object of a document other than a spreadsheet.", properties: {
+            kind: { enum: Object.keys(objects) }, id: { type: "string", description: "The object's own id, as office.slide.read, office.base.read and office.board.read give it, or the number of a paragraph or section of a document, counted from 1. slide.master is every master and layout and takes none." },
+            in: { type: "string", description: "What holds it, when it is not plain: the page of an element, the table of a field, record or view, or the header, footer or note of an object of a document that is not in its body." },
+            entity: { type: "string", description: "For a doc.entity, what it is, such as table, drawing, custom-range, block-range or column-group." },
+            on: { enum: ["slide", "master", "layout"], description: "For a slide.element, the kind of page it is on. Left out, a slide." } } },
           name: { type: "string", description: "What it is called in the list of protected parts." }, edit: reach,
-          people: { type: "array", items: { type: "object", required: ["subject", "role"], additionalProperties: false, properties: { subject, role: { enum: [...partRoles] } } } },
+          people: { type: "array", items: subject, description: "Whom it names beside the caller, who changes what they protected." },
         },
       },
       output: partView,
     }, async (input, context) => {
-      const { authorization, main, parts } = service();
+      const { authorization, main } = service();
       const document = await documentOf(context, input.file);
       const { snapshot, revision } = await main.read(callerOf(context), input.file);
       let mutation: IMutationInfo;
-      let kind: string;
       const made = async (partKind: string, objectType: number) => authorization.createPart(context, {
         type: PART_TYPE, parent: document.id, kind: partKind, name: input.name ?? "", line: { edit: input.edit ?? "named" }, detail: { objectType },
-        grants: (input.people ?? []).map(({ subject: who, role }) => ({ subject: subjectOf(who), role })),
+        named: (input.people ?? []).map(subjectOf),
       });
       let part: Part;
       if (document.kind === "sheet") {
@@ -150,8 +194,7 @@ export function partTools(options: PartToolsOptions): Capability[] {
         if (input.range) {
           const block = parsedReference(`'${sheet.name.replaceAll("'", "''")}'!${input.range}`)?.block;
           if (!block) throw new WorkspaceError("invalid_input", `${input.range} is not a range of cells such as A1:C10.`);
-          kind = "sheet.range";
-          part = await made(kind, UnitObject.SelectRange);
+          part = await made("sheet.range", UnitObject.SelectRange);
           mutation = { id: "sheet.mutation.add-range-protection", params: { unitId: document.id, subUnitId: sheet.id, rules: [{
             ranges: [{ startRow: block.top, endRow: block.bottom, startColumn: block.left, endColumn: block.right, rangeType: 0 }], permissionId: part.id, id: randomUUID().slice(0, 8),
             unitType: UnitObject.SelectRange, unitId: document.id, subUnitId: sheet.id, viewState: "othersCanView", editState: "designedUserCanEdit", ...(input.name ? { description: input.name } : {}),
@@ -160,28 +203,22 @@ export function partTools(options: PartToolsOptions): Capability[] {
           if (bindingsOf(snapshot).some((entry) => entry.kind === "sheet" && entry.subUnitId === sheet.id && entry.resource === "SHEET_WORKSHEET_PROTECTION_PLUGIN")) {
             throw new WorkspaceError("conflict", `The sheet ${sheet.name} is protected already.`);
           }
-          kind = "sheet";
-          part = await made(kind, UnitObject.Worksheet);
+          part = await made("sheet", UnitObject.Worksheet);
           mutation = { id: "sheet.mutation.add-worksheet-protection", params: { unitId: document.id, subUnitId: sheet.id, rule: {
             permissionId: part.id, unitType: UnitObject.Worksheet, unitId: document.id, subUnitId: sheet.id, viewState: "othersCanView", editState: "designedUserCanEdit", ...(input.name ? { description: input.name } : {}),
           } } };
         }
       } else {
         if (!input.object) throw new WorkspaceError("invalid_input", "Name the object to protect: its kind and id.");
-        const objectType = objectTypeOf(input.object.kind);
-        kind = input.object.kind;
-        part = await made(kind, objectType);
-        mutation = { id: `${prefixOf[document.kind]}.mutation.set-permission-rule`, params: {
-          unitId: document.id, objectId: input.object.id, objectType, rule: { objectId: input.object.id, objectType, permissionId: part.id },
+        const { kind, objectId, objectType } = objectOf(document.kind, input.object, snapshot);
+        if (bindingsOf(snapshot).some((entry) => entry.objectId === objectId)) throw new WorkspaceError("conflict", "That object is protected already.");
+        part = await made(kind, objectType!);
+        mutation = { id: `${permissionPrefix[document.kind]}.mutation.set-permission-rule`, params: {
+          unitId: document.id, objectId, objectType, rule: { objectId, objectType, permissionId: part.id },
         } };
       }
-      try {
-        await main.submit(callerOf(context), document.id, [mutation], revision, { submissionId: `part:${part.id}` });
-      } finally {
-        // A part its document did not take is kept out of effect, not left as a protection nobody sees.
-        await parts.settle(context.workspace, document.id).catch(() => undefined);
-      }
-      await parts.changed(document.id, [part.id]);
+      // The part is in effect from the change that binds it: one its document did not take keeps nobody out.
+      await main.submit(callerOf(context), document.id, [mutation], revision, { submissionId: `part:${part.id}` });
       const after = await main.read(callerOf(context), document.id);
       return view(context, (await authorization.partsOf(context, PART_TYPE, document.id, { ids: [part.id], removed: true }))[0] ?? part,
         bindingsOf(after.snapshot).find((entry) => entry.permissionId === part.id), after.snapshot);
@@ -190,7 +227,7 @@ export function partTools(options: PartToolsOptions): Capability[] {
     capability<{ file: string; part: string; name?: string; edit?: PartLine["edit"]; expectedVersion?: number }>({
       ...command, id: "office.part.update", idempotent: false,
       acts: [{ act: "edit", resource: "drive.file", target: "file" }],
-      description: "Changes a protected part's name or line: `edit: named` lets only the people it names, and the file's owner, change it; `edit: all` lets every editor of the file. For the file's owner and managers and whom the part names as its managers. `expectedVersion` refuses the change when someone changed the part since it was read.",
+      description: "Changes a protected part's name or line: `edit: named` lets only the people it names, and the file's owner, change it; `edit: all` lets every editor of the file. For the file's owner and managers. `expectedVersion` refuses the change when someone changed the part since it was read.",
       input: { type: "object", required: ["file", "part"], additionalProperties: false, properties: { file, part: partId, name: { type: "string" }, edit: reach, expectedVersion: { type: "integer", minimum: 1 } } },
       output: partView,
     }, async (input, context) => {
@@ -208,51 +245,39 @@ export function partTools(options: PartToolsOptions): Capability[] {
     capability<{ file: string; part: string }>({
       ...command, id: "office.part.unprotect", effect: "destructive", idempotent: true,
       acts: [{ act: "edit", resource: "drive.file", target: "file" }],
-      description: "Removes a protection from a document: the part is then changed by every editor of the file again. For the file's owner and managers and whom the part names as its managers. Undoing it in the editor, or restoring a version that had it, puts it back with whom it names then. Answers whether it was in the document.",
+      description: "Removes a protection from a document: the part is then changed by every editor of the file again. For the file's owner and managers. Undoing it in the editor, or restoring a version that had it, puts it back with whom it names then. Answers whether it was in the document.",
       input: { type: "object", required: ["file", "part"], additionalProperties: false, properties: { file, part: partId } },
       output: { type: "object", required: ["removed"], properties: { removed: { type: "boolean" } } },
     }, async (input, context) => {
-      const { authorization, main, parts } = service();
+      const { authorization, main } = service();
       const part = await partOf(context, input.file, input.part);
       await authorization.checkPart(context, ref(context, part.id), "manage");
       const { snapshot, revision } = await main.read(callerOf(context), input.file);
-      const binding = bindingsOf(snapshot).find((entry) => entry.permissionId === part.id);
-      if (!binding) return { removed: false };
-      const document = await documentOf(context, input.file);
-      let mutation: IMutationInfo;
-      if (binding.resource === "SHEET_RANGE_PROTECTION_PLUGIN") {
-        const rule = (JSON.parse((snapshot as { resources: { name: string; data: string }[] }).resources.find((entry) => entry.name === binding.resource)!.data) as Record<string, { id: string; permissionId: string }[]>)[binding.subUnitId!]
-          ?.find((entry) => entry.permissionId === part.id);
-        mutation = { id: "sheet.mutation.delete-range-protection", params: { unitId: input.file, subUnitId: binding.subUnitId, ruleIds: rule ? [rule.id] : [] } };
-      } else if (binding.resource === "SHEET_WORKSHEET_PROTECTION_PLUGIN") {
-        mutation = { id: "sheet.mutation.delete-worksheet-protection", params: { unitId: input.file, subUnitId: binding.subUnitId } };
-      } else if (binding.objectId && prefixOf[document.kind]) {
-        mutation = { id: `${prefixOf[document.kind]}.mutation.set-permission-rule`, params: { unitId: input.file, objectId: binding.objectId, objectType: binding.objectType, rule: null } };
-      } else throw new WorkspaceError("unsupported", "This protection is removed in the editor.");
-      await main.submit(callerOf(context), input.file, [mutation], revision, { submissionId: `unprotect:${part.id}:${revision}` });
-      await parts.settle(context.workspace, input.file);
-      await parts.changed(input.file, [part.id]);
+      const bound = bindingsOf(snapshot).filter((entry) => entry.permissionId === part.id);
+      if (!bound.length) return { removed: false };
+      await documentOf(context, input.file);
+      await main.submit(callerOf(context), input.file, bound.flatMap((entry) => rebinding(input.file, entry, null)), revision, { submissionId: `unprotect:${part.id}:${revision}` });
       return { removed: true };
     }),
 
-    capability<{ file: string; part: string; subject: { kind: string; id?: string }; role: "editor" | "manager" }>({
+    capability<{ file: string; part: string; subject: { kind: string; id?: string } }>({
       ...command, id: "office.part.grant", idempotent: true,
       acts: [{ act: "share", resource: "drive.file", target: "file", reaches: ["people"], undo: "office.part.revoke" }],
-      description: "Names a person, a group, everyone in the organization or a set of people such as an organization role on a protected part: as editor they change it, as manager they also change its protection and whom it names. It gives nothing beyond the file: someone who may not edit the file still may not change the part. For the file's owner and managers and the part's managers. Answers whom it names.",
-      input: { type: "object", required: ["file", "part", "subject", "role"], additionalProperties: false, properties: { file, part: partId, subject, role: { enum: [...partRoles] } } },
+      description: "Names a person, a group, everyone in the organization or a set of people such as an organization role on a protected part, so that they change it. It gives nothing beyond the file: someone who may not edit the file still may not change the part. For the file's owner and managers. Answers whom it names.",
+      input: { type: "object", required: ["file", "part", "subject"], additionalProperties: false, properties: { file, part: partId, subject } },
       output: { type: "object", required: ["people"], properties: { people: { type: "array", items: { type: "object" } } } },
     }, async (input, context) => {
       const { authorization, parts } = service();
       const part = await partOf(context, input.file, input.part);
-      const people = await authorization.grantPart(context, ref(context, part.id), subjectOf(input.subject), input.role);
+      const people = await authorization.grantPart(context, ref(context, part.id), subjectOf(input.subject));
       await parts.changed(input.file, [part.id]);
-      return { people };
+      return { people: await parts.named(context, people) };
     }),
 
     capability<{ file: string; part: string; subject: { kind: string; id?: string } }>({
       ...command, id: "office.part.revoke", idempotent: true,
       acts: [{ act: "revoke", resource: "drive.file", target: "file", reaches: ["people"] }],
-      description: "Takes a person or a set of people off a protected part: they no longer change it, unless the file's owner. For the file's owner and managers and the part's managers; anyone may take themselves off. Answers whom it names.",
+      description: "Takes a person or a set of people off a protected part: they no longer change it, unless the file's owner. For the file's owner and managers; anyone may take themselves off. Answers whom it names.",
       input: { type: "object", required: ["file", "part", "subject"], additionalProperties: false, properties: { file, part: partId, subject } },
       output: { type: "object", required: ["people"], properties: { people: { type: "array", items: { type: "object" } } } },
     }, async (input, context) => {
@@ -260,7 +285,7 @@ export function partTools(options: PartToolsOptions): Capability[] {
       const part = await partOf(context, input.file, input.part);
       const people = await authorization.revokePart(context, ref(context, part.id), subjectOf(input.subject));
       await parts.changed(input.file, [part.id]);
-      return { people };
+      return { people: await parts.named(context, people) };
     }),
 
     capability<{ file: string; part: string }>({
@@ -277,8 +302,9 @@ export function partTools(options: PartToolsOptions): Capability[] {
 
     capability<{ file: string; part: string; message?: string }>({
       ...command, id: "office.part.request", idempotent: true,
-      acts: [{ act: "read", resource: "drive.file", target: "file", reaches: ["people"] }],
-      description: "Asks for access to a protected part the caller may not change, as the refusal of a change or of a copy of the file suggests: the part's author and the file's owner, or a shared drive's managers, receive the request and may grant it with workspace.request.decide, which names the caller on the part as editor. Answers the request, or nothing to ask when the caller passes the part already.",
+      // The asking reaches people; reading the file does not, or every grant to read a file would need an audience.
+      acts: [{ act: "read", resource: "drive.file", target: "file" }, { act: "create", resource: REQUEST_RESOURCE, reaches: ["people"] }],
+      description: "Asks for access to a protected part the caller may not change, as the refusal of a change or of a copy of the file suggests: the part's author and the file's owner and managers, or a shared drive's, receive the request and may grant it with workspace.request.decide, which names the caller on the part. Answers the request, or nothing to ask when the caller passes the part already.",
       input: { type: "object", required: ["file", "part"], additionalProperties: false, properties: { file, part: partId, message: { type: "string", maxLength: 1000 } } },
       output: { type: "object", properties: { request: { type: ["object", "null"] } } },
     }, async (input, context) => {
@@ -292,9 +318,9 @@ export function partTools(options: PartToolsOptions): Capability[] {
 }
 
 /**
- * Routes a request for access to a protected part (the owner's decision 4): to its author and the file's owner, or a
- * shared drive's managers, and grants it by naming the asker on the part as editor, as the decider, whose own right to
- * manage the part the authorization service checks then.
+ * Routes a request for access to a protected part (the owner's decision 4): to its author and the file's owner and
+ * managers, or a shared drive's managers, and grants it by naming the asker on the part, as the decider, whose own
+ * right to do so the authorization service checks then.
  */
 export function partRequests(options: Pick<PartToolsOptions, "authorization" | "documents">): Parameters<Requests["registerAccess"]>[0] {
   return {
@@ -306,18 +332,22 @@ export function partRequests(options: Pick<PartToolsOptions, "authorization" | "
       if (explained.passes) return undefined;
       const entry = await options.documents.entry(context.workspace, explained.part.parent);
       if (!entry) return undefined;
-      const people = [...new Set([explained.part.createdBy, ...(entry.owner && !entry.sharedDriveId ? [entry.owner] : [])])].filter((id) => id !== context.actor.id);
+      const owner = entry.sharedDriveId ? undefined : entry.owner;
+      // The file's managers, as its owner sees them: whoever asks may not see who has access, and is not told here.
+      const list = owner ? await authorization.access({ ...context, actor: { id: owner, name: owner, kind: "person" }, delegation: undefined }, { workspace: context.workspace, type: "drive.file", id: entry.id }).catch(() => undefined) : undefined;
+      const managers = (list?.grants ?? []).flatMap((grant) => grant.role === "manager" && grant.subject.kind === "user" ? [grant.subject.id] : []);
+      const people = [...new Set([explained.part.createdBy, ...(owner ? [owner] : []), ...managers])].filter((id) => id !== context.actor.id);
       const stage = [...people.map((id) => ({ kind: "person" as const, id })), ...(entry.sharedDriveId ? [{ kind: "managers" as const, type: "drive.drive", id: entry.sharedDriveId }] : [])];
       if (!stage.length) return undefined;
       return { route: [stage], name: explained.part.name || `A protected part of ${entry.name}`, payload: { file: explained.part.parent } };
     },
     // The grant is the authorization service's own transaction, so it is given before the request ends, outside the
-    // requests' transaction: a decider who may not manage the part is refused and the request keeps waiting.
+    // requests' transaction: a decider who may not admit anybody to it is refused and the request keeps waiting.
     async withDecision(request, decider, decision, change) {
       if (decision === "approve") {
         const authorization = options.authorization();
-        if (!authorization?.grantPart || !request.resource) throw new WorkspaceError("not_configured", "Protected parts need the authorization service.");
-        await authorization.grantPart(decider, { workspace: decider.workspace, type: PART_TYPE, id: request.resource.id }, { kind: "user", id: request.asker.id }, "editor");
+        if (!authorization?.admitToPart || !request.resource) throw new WorkspaceError("not_configured", "Protected parts need the authorization service.");
+        await authorization.admitToPart(decider, { workspace: decider.workspace, type: PART_TYPE, id: request.resource.id }, request.asker.id);
       }
       return change();
     },

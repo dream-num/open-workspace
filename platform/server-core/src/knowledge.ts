@@ -10,6 +10,10 @@ export type LinkedSourceAllowed = (module: string, place?: ResourceRef) => Promi
 
 /** The module providing the content owns the snapshot and the reader's current access. */
 export interface IndexedSource extends PassageSource {
+  /** Personal products never contribute to an answer in a shared place. */
+  private?: boolean;
+  /** Reopen existing source links and handle any part of the product that stays federated. */
+  original?: NativeKnowledgeSource;
   /** Changes when an installation must rebuild completed projections of pre-existing resources. */
   projectionVersion?: string;
   /** Check the indexing revision and location without reading or projecting file content again. */
@@ -45,6 +49,8 @@ export interface IndexedSource extends PassageSource {
   indexingPlace?: { type: string; ancestors(place: ResourceRef): Promise<ResourceRef[] | undefined> };
   /** A container change can affect descendants, and a bulk deletion can affect several resources. */
   affected(event: EventEnvelope): Promise<ResourceRef[]>;
+  /** A parent can disappear along with children whose IDs the product can no longer enumerate. */
+  affectedPlaces?(event: EventEnvelope): ResourceRef[];
   /** Enumerates pre-existing resources when indexing starts or a place is enabled again. */
   existing(workspace: string, after: string | undefined, limit: number): Promise<{ resources: ResourceRef[]; nextCursor?: string }>;
 }
@@ -59,6 +65,8 @@ export interface NativeKnowledgeHit extends SourcePassage {
 }
 export interface NativeKnowledgeSource {
   module: string;
+  /** An indexed product may still need a live provider for outside or occurrence-specific content. */
+  route?(input: KnowledgeSearchInput): "index" | "native" | "both";
   /** Only providers that support the requested container receive a scoped query. */
   placeTypes?: readonly string[];
   search(context: ExecutionContext, input: KnowledgeSearchInput): Promise<{ hits: NativeKnowledgeHit[]; nextCursor?: string }>;

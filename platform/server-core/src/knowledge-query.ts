@@ -1,12 +1,13 @@
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
-import type { KnowledgeSearchInput, PassageAnchor } from "@open-workspace/core/knowledge";
+import type { KnowledgeSearchInput, PassageAnchor, PassageSnapshot } from "@open-workspace/core/knowledge";
+import type { ResourceRef } from "@open-workspace/core/resource";
 import { decodeCursor, encodeCursor, sortContext } from "@open-workspace/intl/paging";
 import { contentLanguage, searchQuery, searchRules, type SearchQuery } from "@open-workspace/intl/search";
 import { agentCall } from "./agents.ts";
 import type { CapabilityRegistry } from "./capabilities.ts";
 import type { AccountAddresses, Memberships } from "./memberships.ts";
-import type { NativeKnowledgeHit } from "./knowledge.ts";
+import type { IndexedSource, NativeKnowledgeHit } from "./knowledge.ts";
 
 const sharedReaders = new WeakSet<ExecutionContext>();
 
@@ -143,7 +144,7 @@ export type ProductPassageField =
 
 /** Reconstruct exactly the same source fragment when a citation is opened, without storing private product text. */
 export function productPassages(options: {
-  context: ExecutionContext; type: string; id: string; revision: string; at?: number; href?: string;
+  context: Pick<ExecutionContext, "workspace" | "localization">; type: string; id: string; revision: string; at?: number; href?: string;
   anchor?: ProductPassageAnchor;
   places: { type: string; id: string }[]; people: string[]; fields: readonly ProductPassageField[]; prefix?: string; language?: string;
 }): NativeKnowledgeHit[] {
@@ -166,4 +167,37 @@ export function productPassages(options: {
     }
   }
   return hits;
+}
+
+/** Keep the same keys and anchors as existing product citations. Only the snapshot owns resource metadata. */
+export function productSnapshot(resource: ResourceRef, hits: NativeKnowledgeHit[]): PassageSnapshot | undefined {
+  const first = hits[0];
+  if (!first) return;
+  return { resource, revision: first.revision, updatedAt: first.updatedAt, places: [...first.places ?? []],
+    passages: hits.map(({ resource: _resource, revision: _revision, updatedAt: _at, places: _places, ...passage }) => passage) };
+}
+
+export function productResources(type: string, list: (workspace: string, after: string, limit: number) => Promise<string[]>): IndexedSource["existing"] {
+  return async (workspace, after, limit) => {
+    const ids = await list(workspace, after ?? "", limit + 1);
+    return { resources: ids.slice(0, limit).map(id => ({ workspace, type, id })), ...(ids.length > limit && { nextCursor: ids[limit - 1] }) };
+  };
+}
+
+/** The caller owns the product grant. Looking ahead to the next page must not spend a single-use grant. */
+export function productRevisions(type: string, enabled: (workspace: string) => Promise<boolean>,
+  current: (context: ExecutionContext, resource: ResourceRef, mode?: "candidate") => Promise<string | undefined>): IndexedSource["readableRevisions"] {
+  return async (context, resources, mode) => {
+    if (!await enabled(context.workspace)) return resources.map(() => undefined);
+    const revisions: (string | undefined)[] = [];
+    for (const resource of resources) {
+      if (resource.type !== type || resource.workspace !== context.workspace) { revisions.push(undefined); continue; }
+      try { revisions.push(await current(context, resource, mode)); }
+      catch (error) {
+        if (!isWorkspaceError(error) || !["not_found", "forbidden", "unauthenticated", "not_enabled", "not_configured"].includes(error.code)) throw error;
+        revisions.push(undefined);
+      }
+    }
+    return revisions;
+  };
 }

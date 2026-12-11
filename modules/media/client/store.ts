@@ -1,4 +1,5 @@
 import { identity, imageDocument, isInline, resetDocument, turned, upgraded, type ImageContent, type ImageTransform } from "@open-workspace/media-contracts/image";
+import type { ImageArea } from "@open-workspace/media-contracts/draw";
 import type { EditorEvents } from "@open-workspace/client-core/editor/session";
 import { translate } from "@open-workspace/client-core/i18n";
 import { readFilePart } from "@open-workspace/client-core/storage";
@@ -30,6 +31,8 @@ export class ImageStore {
   /** What a model can be asked for here: nothing until the workspace says so, and then the interface offers nothing. */
   offers: ReadonlySet<Change> = new Set();
   working: Working | undefined;
+  /** The part of the result a model is to change, in the result's pixels: none is the whole. It belongs to this visit. */
+  area: ImageArea | undefined;
   /** Why the last change did not happen, in the person's words. */
   problem = "";
   /** The file the store has open, and whether it still does. */
@@ -102,6 +105,7 @@ export class ImageStore {
       }
     }
     this.document = next;
+    this.area = undefined;
     this.changed();
     return true;
   }
@@ -167,6 +171,8 @@ export class ImageStore {
   show(transform: ImageTransform) {
     if (!this.document || this.locked) return;
     this.document = { ...this.document, transform };
+    // A place in the result is another one once the frame has moved.
+    this.area = undefined;
     this.changed();
   }
   /** Keeps what `show` left, as one step after `before`. */
@@ -216,6 +222,11 @@ export class ImageStore {
     this.offers = new Set(changes);
     this.changed();
     this.events?.grew();
+  }
+  setArea(area: ImageArea | undefined) {
+    if (this.locked) return;
+    this.area = area;
+    this.changed();
   }
   /** A model starts to change the file: it is shown as it is and edited by nobody until `rest`. */
   work(working: Working) {

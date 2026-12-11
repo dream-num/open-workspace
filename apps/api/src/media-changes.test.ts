@@ -5,6 +5,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { after, before, beforeEach, test, type TestContext } from "node:test";
 import { routes } from "@open-workspace/core/api";
+import { decodePngRgba } from "@open-workspace/server-core/ai-disclosure";
 import { png, renderer, workspace } from "./media-testing.ts";
 import { turnOnWithDefaults, type Headers } from "./testing.ts";
 
@@ -15,7 +16,7 @@ import { turnOnWithDefaults, type Headers } from "./testing.ts";
  * (services/covers/pictures.test.ts), and the two together in a browser (tests/image-changes.spec.ts).
  */
 
-const BACKGROUND = "media.image.background.remove";
+const BACKGROUND = "media.image.background.remove", EDIT = "media.image.edit";
 let stub: { port: number; url: string; stop(): void };
 before(async () => {
   const child = spawn(process.execPath, [fileURLToPath(new URL("../../../tests/support/model-stub.mjs", import.meta.url))], { stdio: ["ignore", "pipe", "inherit"] });
@@ -189,6 +190,45 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal((await asked()).length, 3);
   });
 
+  test(`${engine}: a part is changed as described and every pixel outside it is left to the picture it was taken from; without a part the whole is (P1.4-5)`, async (context) => {
+    const { app, service, run, ended, ada, turnOn, offered, picture, told } = await studio(context, engine);
+    await turnOn("media.imageEditing");
+    assert.deepEqual([await offered(EDIT), await offered(BACKGROUND)], ["ready", "not_enabled"], "each feature is turned on alone");
+    const before = await picture(), { id } = before, area = { x: 100, y: 100, width: 200, height: 100 };
+
+    const part = await run(EDIT, { id, prompt: "a blue\nband", area, base: before.revision }, ada);
+    assert.equal(part.state, "done", JSON.stringify(part));
+    const [sent] = await asked(), mask = decodePngRgba(Buffer.from(sent.mask!, "base64"))!;
+    assert.match(sent.prompt, /only the part .* the mask leaves open.*: a blue band$/);
+    // The part goes out with room around it, 450 by 300 of the result, which fills the canvas at 1024 for 300.
+    const scale = 1024 / 300, clear = (x: number, y: number) => mask.rgba[(y * mask.width + x) * 4 + 3] === 0;
+    assert.deepEqual([mask.width, mask.height, sent.size], [1536, 1024, "1536x1024"]);
+    assert.deepEqual([[101, 101], [299, 199], [98, 150], [302, 150], [200, 98], [200, 202]].map(([x, y]) => clear(Math.round(x * scale), Math.round(y * scale))), [true, true, false, false, false, false]);
+    const [drawn, laid] = service.orders.filter(({ order }) => order.type === "image/png");
+    assert.deepEqual(drawn.order.transform, { turns: 0, angle: 0, frame: { cx: 325, cy: 250, width: 450, height: 300 } });
+    const [patch] = laid.order.over;
+    assert.deepEqual([laid.order.source, laid.order.transform, patch.to, patch.replaces], [{ width: 800, height: 600 }, before.transform, area, true]);
+    assert.ok(patch.soft > 0 && Math.abs(patch.from.x - 100 * 24 / 450) < 0.01 && Math.abs(patch.from.width - 200 * 24 / 450) < 0.01, JSON.stringify(patch));
+    assert.deepEqual([part.output.output, part.output.original], [{ width: 600, height: 400 }, before.source], "the picture keeps its size");
+
+    // The whole, over MCP: no mask, and the picture comes at the size the model draws.
+    const program = await app.app("Picture tools", ada);
+    const { result } = (await app.mcp("tools/call", { name: "media_image_edit", arguments: { id, prompt: "evening light" } }, program.headers)).body;
+    assert.ok(!result.isError, JSON.stringify(result));
+    const all = await ended((result.structuredContent ?? JSON.parse(result.content[0].text)).id, ada);
+    assert.equal(all.state, "done", JSON.stringify(all));
+    assert.deepEqual([(await asked())[1].mask, all.output.output, all.output.original], [undefined, { width: 24, height: 16 }, before.source]);
+    // An event's id is made from its task, so the two come in no order of time.
+    assert.deepEqual((await told("media.image.edited")).sort((one, other) => Number(other.part) - Number(one.part)), [{ id, change: "prompt", part: true }, { id, change: "prompt", part: false }]);
+
+    // A part beyond the picture, one too small to hold anything and a change of no words are refused before anything is sent.
+    for (const input of [{ prompt: "x", area: { ...area, x: 590 } }, { prompt: "x", area: { ...area, width: 4 } }, { prompt: " \n " }]) {
+      const refused = await app.capability(EDIT, { id, ...input }, ada);
+      assert.equal(refused.status === 200 ? (await ended(refused.body.id, ada)).error.code : refused.body.code, "invalid_input", JSON.stringify(input));
+    }
+    assert.equal((await asked()).length, 2);
+  });
+
   test(`${engine}: without a model or without the renderer there is no such capability for anyone (P1.4-4)`, async (context) => {
     const MODULES = "admin,organization,authorization,files,drive,models,media";
     const service = await renderer(context);
@@ -204,6 +244,6 @@ for (const engine of ["sqlite", "postgres"] as const) {
       if (!(cursor = page.nextCursor)) break;
     }
     assert.ok(names.includes("media_image_export"), names.filter((name) => name.startsWith("media")).join());
-    assert.ok(!names.includes("media_image_background_remove"));
+    assert.ok(!names.includes("media_image_background_remove") && !names.includes("media_image_edit"));
   });
 }

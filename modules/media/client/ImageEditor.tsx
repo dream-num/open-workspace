@@ -9,6 +9,7 @@ import {
   type ImageFrame, type ImageSize, type ImageTransform,
 } from "@open-workspace/media-contracts/image";
 import { drawPicture, drawResult } from "@open-workspace/media-contracts/draw";
+import { AreaFrame, drawArea } from "./AreaFrame";
 import { ChangeBar } from "./ChangeBar";
 import type { ImageStore } from "./store";
 import "./media.css";
@@ -218,8 +219,12 @@ export function ImageEditor({ store, name }: { store: ImageStore; name: string }
       </div>}
     </header>}
     <div className="mi-stage" ref={stage}>
-      <canvas ref={canvas} role="img" aria-label={t("images.picture", { name })} data-testid="image-canvas"
-        data-width={outputSize(transform).width} data-height={outputSize(transform).height}/>
+      <div className="mi-sheet" data-area={store.area ? "" : undefined}>
+        <canvas ref={canvas} role="img" aria-label={t("images.picture", { name })} data-testid="image-canvas"
+          data-width={outputSize(transform).width} data-height={outputSize(transform).height}
+          onPointerDown={mode === "view" ? (event) => drawArea(store, transform.frame, event) : undefined}/>
+        {mode === "view" && <AreaFrame store={store} result={transform.frame}/>}
+      </div>
       {placed && <>
         <div className="mi-frame" style={{ left: placed.left, top: placed.top, width: placed.width, height: placed.height }} tabIndex={0} role="group"
           aria-label={t("images.transform.frame")} data-testid="image-frame" onPointerDown={drag("move")} onKeyDown={nudge("move")}/>

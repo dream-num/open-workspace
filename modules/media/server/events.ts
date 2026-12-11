@@ -19,6 +19,6 @@ export const mediaEvents = {
     "The result of an image file was written out as a picture kept in Drive. `file` is the new file's id, `format` its format.",
     { id: string, format: string, file: string }),
   edited: imageEvent("media.image.edited",
-    "A model changed an image file, as someone asked it to. `change` is what was asked for: `background` when the background was removed. `part` says whether only a part of the picture was changed.",
+    "A model changed an image file, as someone asked it to. `change` is what was asked for: `background` when the background was removed, `prompt` when someone described the change. `part` says whether only a part of the picture was changed.",
     { id: string, change: string, part: { type: "boolean" } }),
 };

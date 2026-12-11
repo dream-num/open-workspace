@@ -124,6 +124,8 @@ const imageEditor: EditorModule<ImageSession> = {
     // The shell shows the shortcuts in its menus; the editor is the one that answers them.
     const keys = (event: KeyboardEvent) => {
       if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
+      // In a field, undo is the field's own.
+      if ((event.target as Element).closest("textarea, input:not([type=range])")) return;
       const key = event.key.toLowerCase();
       if (key !== "z" && key !== "y") return;
       event.preventDefault();

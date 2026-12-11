@@ -10,6 +10,8 @@ import { saved, startEmpty, SERVER } from "./support/workspace";
  * that draws what is sent and puts the answer in its place:
  *  1. "Remove background" sends the picture as it is shown, shows the new one with its mark, and Undo, Redo and "Reset
  *     to the original picture" go between the two.
+ *  2. An area is drawn with the mouse, or put in the middle and moved by the keyboard, and changed as described; every
+ *     pixel outside it stays. Without one the whole picture is changed. On a phone too.
  * The model is the stand-in of tests/support, which answers a small picture of one colour. The drawing needs the
  * optional covers service, as tests/image-server.spec.ts does. Without a model nothing of this is in the editor.
  */
@@ -115,6 +117,99 @@ test.describe("with a model and the picture service", () => {
       await menuItem(page, "Reset to the original picture");
       await expect.poll(() => size(canvas)).toBe("600 400");
       await expect.poll(async () => (await call("media.image.get", { id })).original).toBe(undefined);
+    } finally {
+      await stop();
+    }
+  });
+});
+
+test.describe("a change that is described", () => {
+  test.skip(process.env.WORKSPACE_TEST_EXPECT_COVERS !== "ready", "The optional covers service is not running.");
+  const MADE = [11, 87, 208, 255];
+
+  test("an area is selected and changed, and the rest of the picture stays", async ({ page }) => {
+    test.setTimeout(180_000);
+    const { asked, script, open, stop } = await studio(page, ["media.imageEditing"]);
+    try {
+      await open(picture(600, 400));
+      const canvas = page.getByTestId("image-canvas"), bar = page.getByTestId("image-change"), area = page.getByTestId("image-area");
+      await expect(bar.getByRole("button", { name: "Remove background" })).toHaveCount(0);
+
+      // Drawn with the mouse, let go of by a click, and put in the middle by the button.
+      const box = (await canvas.boundingBox())!;
+      await page.mouse.move(box.x + box.width * 0.1, box.y + box.height * 0.1);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width * 0.4, box.y + box.height * 0.6, { steps: 4 });
+      await page.mouse.up();
+      const drawn = (await area.boundingBox())!;
+      expect(Math.abs(drawn.width - box.width * 0.3)).toBeLessThan(2);
+      expect(Math.abs(drawn.y - (box.y + box.height * 0.1))).toBeLessThan(2);
+      await canvas.click({ position: { x: box.width * 0.9, y: box.height * 0.9 } });
+      await expect(area).toHaveCount(0);
+      await bar.getByRole("button", { name: "Select an area" }).click();
+      await expect(area).toBeVisible();
+      const start = (await area.boundingBox())!;
+      await area.focus();
+      await page.keyboard.press("ArrowRight");
+      expect((await area.boundingBox())!.x).toBeGreaterThan(start.x);
+      await page.keyboard.press("ArrowLeft");
+
+      const prompt = bar.getByRole("textbox", { name: "Describe a change to the selected area" });
+      await prompt.fill("a dark band");
+      await prompt.press("Enter");
+      await expect(bar.getByRole("status")).toHaveText("Changing the picture…");
+      await expect(bar.getByRole("textbox", { name: "Describe a change to this picture" })).toHaveValue("", { timeout: 30_000 });
+      expect(await size(canvas)).toBe("600 400");
+      const [middle, ...rest] = await colours(canvas, [0.4, 0.5], [0.1, 0.5], [0.4, 0.1], [0.4, 0.9], [0.9, 0.4]);
+      expect(middle).toEqual(MADE);
+      expect(rest).toEqual([RED, RED, RED, BLUE]);
+      expect((await asked()).at(-1)!.mask).toBeTruthy();
+
+      // Undo in the field is the field's; in the editor it takes the change back.
+      const whole = bar.getByRole("textbox", { name: "Describe a change to this picture" });
+      await whole.pressSequentially("night");
+      await whole.press("ControlOrMeta+z");
+      expect((await colours(canvas, [0.4, 0.5]))[0]).toEqual(MADE);
+      await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
+      await page.getByRole("menuitem", { name: "Undo" }).click();
+      await expect.poll(() => colours(canvas, [0.4, 0.5])).toEqual([RED]);
+
+      // The whole, at the size the model draws; what cannot be used is said and changes nothing.
+      await script({ size: [512, 512] }, { size: [768, 512] });
+      await whole.fill("night");
+      await bar.getByRole("button", { name: "Change the picture" }).click();
+      await expect(bar.getByRole("alert")).toContainText("could not be used, so nothing was changed", { timeout: 30_000 });
+      await expect(whole).toHaveValue("night");
+      await bar.getByRole("button", { name: "Change the picture" }).click();
+      await expect.poll(() => size(canvas), { timeout: 30_000 }).toBe("768 512");
+      await expect(bar.getByRole("alert")).toHaveCount(0);
+      expect((await asked()).at(-1)!.mask).toBeFalsy();
+      await saved(page);
+    } finally {
+      await stop();
+    }
+  });
+
+  test("on a phone the area is sized by its corner and the bar fits", async ({ page }) => {
+    test.setTimeout(180_000);
+    const { open, stop } = await studio(page, ["media.imageEditing", "media.backgroundRemoval"]);
+    try {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await open(picture(600, 400));
+      const bar = page.getByTestId("image-change"), area = page.getByTestId("image-area"), canvas = page.getByTestId("image-canvas");
+      await bar.getByRole("button", { name: "Select an area" }).click();
+      const before = (await area.boundingBox())!, corner = (await page.getByTestId("image-area-se").boundingBox())!;
+      await page.mouse.move(corner.x + corner.width / 2, corner.y + corner.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(corner.x + corner.width / 2 + 40, corner.y + corner.height / 2 + 20, { steps: 4 });
+      await page.mouse.up();
+      expect(Math.abs((await area.boundingBox())!.width - before.width - 40)).toBeLessThan(2);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+      const prompt = bar.getByRole("textbox");
+      await prompt.fill("a dark band");
+      await bar.getByRole("button", { name: "Change the picture" }).click();
+      await expect.poll(() => colours(canvas, [0.4, 0.5]), { timeout: 30_000 }).toEqual([MADE]);
+      expect(await size(canvas)).toBe("600 400");
     } finally {
       await stop();
     }

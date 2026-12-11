@@ -52,5 +52,14 @@ export const stateSchema = {
   },
 } as const;
 
+export const areaSchema = {
+  type: "object", required: ["x", "y", "width", "height"], additionalProperties: false,
+  description: "The part of the result to change, in the result's own pixels (output of media.image.get), from its top left. Every pixel outside it stays as it was. Left out: the whole picture, which then comes at the size the model draws.",
+  properties: {
+    x: { type: "number", minimum: 0, description: "Its left edge." }, y: { type: "number", minimum: 0, description: "Its top edge." },
+    width: { type: "number", exclusiveMinimum: 0, description: "Its width, at least 16." }, height: { type: "number", exclusiveMinimum: 0, description: "Its height, at least 16." },
+  },
+} as const;
+
 export const shared = { version: 1, module: "media", openWorld: false, channels: ["http", "mcp", "cli", "automation"] } as const;
 export const idInput = { type: "string", minLength: 1, description: "The image file's id, from drive.file.list or drive.file.search, where its kind is image." } as const;

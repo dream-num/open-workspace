@@ -4,7 +4,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import type { TimeZoneId } from "@open-workspace/core/localization";
 import { overrideOccurrence, type EventSeries, type EventTime } from "@open-workspace/intl/recurrence";
 import { epochMilliseconds, instant, icalendarDstPolicy, type ITimeService } from "@open-workspace/intl/time";
-import { googleDates, googleMetadata, googleRecurrence, googleRecurrenceLines, googleTime, originalId } from "./google-event-format.ts";
+import { googleDates, googleGuests, googleMetadata, googleRecurrence, googleRecurrenceLines, googleTime, originalId } from "./google-event-format.ts";
 import type { GoogleChange, GoogleDate, GoogleMeeting, GoogleMutation, GoogleMeetingTransport } from "./providers/google-meetings.ts";
 import type { CalendarProviderContext } from "./providers/types.ts";
 import type { CalendarCoexistenceRepository, GoogleEventLink } from "./coexistence-repository.ts";
@@ -165,11 +165,11 @@ export async function syncGoogleMeetings(options: SyncOptions) {
       if (cancelled ? !wantsCancellation : (wantsCancellation || (!sameTime && !sameReply) || (dates && !sameTime) || (reply && !sameReply))) throw conflict();
     }
     const series = overrideOccurrence(parent.series, cancelled ? { recurrenceId: rid, cancelled: true } : { recurrenceId: rid, time: googleTime(time, remote.start, remote.end, zone) });
-    const guests = remote.attendees?.map(g => ({ email: g.email, response: g.responseStatus ?? "needsAction", self: g.self }));
+    const guests = cancelled ? [] : googleGuests(remote, cached?.guests);
     const instance = { id: remote.id, etag: remote.etag, cancelled, guests };
     const responses = (parent.responses ?? []).filter(r => r.recurrenceId !== rid);
     const guestId = await identities(parent);
-    for (const guest of guests ?? []) if (isReply(guest.response)) responses.push({ person: guestId(guest), recurrenceId: rid, response: guest.response, at: now });
+    for (const guest of guests) if (isReply(guest.response)) responses.push({ person: guestId(guest), recurrenceId: rid, response: guest.response, at: now });
     const updated = { ...parent, series, ...seriesBounds(series), responses, googleMeeting: { ...parent.googleMeeting, instances: { ...parent.googleMeeting.instances, [rid]: instance } }, version: parent.version + 1, updatedAt: now };
     await save(updated, parent, { id: link.googleId, etag: link.etag }, dirty ? link.version : updated.version);
   }

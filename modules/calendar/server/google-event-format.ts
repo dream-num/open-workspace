@@ -53,18 +53,22 @@ export function originalId(time: ITimeService, start: GoogleDate, series: EventT
   return series.kind === "zoned" ? time.toLocal(at, series.timeZone) : at;
 }
 
-export function googleMetadata(event: GoogleChange, prior?: EventRecord["googleMeeting"]): NonNullable<EventRecord["googleMeeting"]> {
-  const url = event.conferenceData?.entryPoints?.find(entry => entry.entryPointType === "video")?.uri ?? event.hangoutLink;
+export function googleGuests(event: GoogleChange, prior?: NonNullable<EventRecord["googleMeeting"]>["guests"]) {
   const returned = (event.attendees ?? []).map(guest => ({
     email: guest.email, name: guest.displayName, response: guest.responseStatus ?? "needsAction", self: guest.self,
   }));
   const emails = new Set(returned.map(g => g.email.toLowerCase()));
-  const previous = event.attendeesOmitted ? (prior?.guests ?? []).filter(g => !emails.has(g.email.toLowerCase())) : [];
+  const previous = event.attendeesOmitted ? (prior ?? []).filter(g => !emails.has(g.email.toLowerCase())) : [];
+  return [...previous, ...returned];
+}
+
+export function googleMetadata(event: GoogleChange, prior?: EventRecord["googleMeeting"]): NonNullable<EventRecord["googleMeeting"]> {
+  const url = event.conferenceData?.entryPoints?.find(entry => entry.entryPointType === "video")?.uri ?? event.hangoutLink;
   return {
     organizer: Boolean(event.organizer?.self),
     ...(event.attendeesOmitted && { guestsIncomplete: true }),
     ...(url && /^https:\/\//i.test(url) ? { joinUrl: url } : {}),
-    guests: [...previous, ...returned],
+    guests: googleGuests(event, prior?.guests),
     ...(prior?.instances ? { instances: prior.instances } : {}),
   };
 }

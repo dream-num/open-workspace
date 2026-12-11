@@ -8,7 +8,7 @@ metadata:
 
 # The cluster
 
-Open Workspace {{version}}. Use this when one machine is no longer enough, when a machine is added or taken away, and when the cluster is upgraded. Every installation is already a cluster of one. A cluster of several needs three stores every machine shares: PostgreSQL, an S3-compatible object store, and a bus (Valkey 7.2 or later; Redis 7.0 or later speaks the same protocol). A machine runs the roles it was given: `api`, `collab`, `worker`, or `gateway` alone.
+Open Workspace {{version}}. Use this when one machine is no longer enough, when a machine is added or taken away, and when the cluster is upgraded. Every installation is already a cluster of one. A cluster of several needs three stores every machine shares: PostgreSQL, an S3-compatible object store, and a Redis bus (tested with Redis 7.2, also compatible with Valkey 7.2 or later). A machine runs the roles it was given: `api`, `collab`, `worker`, or `gateway` alone.
 
 This is for the **deployment's administrators**. Almost every step is a command on a machine, which you cannot run; you read the roster, explain the step and what should be seen after it, and check afterwards.
 
@@ -25,6 +25,7 @@ This is for the **deployment's administrators**. Almost every step is a command 
 - `capability:workspace.cluster.get`: the cluster's id, the version and features every machine must have, the fingerprint of its certificate authority, whether its stores can be shared, and every machine of the roster with its roles, address, version, state, load and last heartbeat.
 - `capability:workspace.cluster.token.list`: the join tokens, newest first, each with its roles, maker, expiry and uses left. Never the tokens themselves.
 - `capability:admin.setting.list` with scope `deployment`: `setting:workspace.database`, `setting:workspace.storage`, `setting:workspace.roles`, `setting:workspace.drainSeconds`, and whether `setting:workspace.bus` is set.
+- On API machines, check `setting:workspace.liveRouter` for the optional subscription index. An empty value uses the built-in scan. A single process needs neither the artifact nor a separate bus.
 - Before enabling or upgrading: a backup, verified (`admin-backup-restore`).
 
 ## Steps
@@ -68,9 +69,13 @@ Do not call `capability:workspace.cluster.enable` with `database`, `objects` or 
 1. **The three stores**, made by the company's own means:
    - PostgreSQL: an empty database and a role that owns it; for a company, a primary with a standby.
    - An S3-compatible object store: a bucket for this deployment and a key pair limited to it.
-   - Valkey 7.2 or later, standalone or in cluster mode, reachable by every machine; `rediss://` for TLS. It holds nothing authoritative and needs no backup.
+   - Use an operator-provided Redis endpoint or a compatible Valkey deployment. All machines must reach it. Use `rediss://` for TLS and separate Redis Cluster seed addresses with commas. The bus holds no authoritative data and needs no backup.
 2. **The network**: every machine reaches the three stores and the other machines' control listeners (port 3011 unless said); people reach only the gateway or the company's load balancer, over TLS.
 3. **On each machine**: the installed command, the service, and the token pasted into `ows join` by the administrator.
+
+## Optional live routing
+
+For many connections with sparse subscriptions, an operator can put the matching release's trusted `ows_live.wasm` on each API host, set `WORKSPACE_LIVE_ROUTER` to its absolute path and restart those hosts one at a time. Check startup and live delivery after each restart. If startup rejects the file or the workload regresses, unset the variable and restart. Keep the shared bus configuration unchanged.
 
 ## Verify
 

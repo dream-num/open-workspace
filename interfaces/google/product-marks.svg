@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg">
+  <symbol id="app-company" viewBox="0 0 24 24">
+    <path d="M2 10.4 12 3l10 7.4v10.1h-7v-7H9v7H2z"/>
+    <path opacity=".65" d="m12 1 10 7.3v1.9L12 3 2 10.2V8.3z"/>
+  </symbol>
+  <symbol id="app-mail" viewBox="0 0 24 24">
+    <path d="M2 6.1 11 13a1.7 1.7 0 0 0 2 0l9-6.9v12.4a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z"/>
+    <path opacity=".78" d="M3 4.2h18l-9 7z"/>
+  </symbol>
+  <symbol id="app-meet" viewBox="0 0 24 24">
+    <path fill-rule="evenodd" d="M4 5h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zm5 3v8l5-4z"/>
+    <path opacity=".78" d="m17.5 9 5-3v12l-5-3z"/>
+  </symbol>
+  <symbol id="app-chat" viewBox="0 0 24 24">
+    <path d="M2 5a2 2 0 0 1 2-2h11a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H8l-5 4v-4H2z"/>
+    <path opacity=".76" d="M19 7h1a2 2 0 0 1 2 2v13l-5-4H9v-2h6a4 4 0 0 0 4-4z"/>
+  </symbol>
+  <symbol id="app-contacts" viewBox="0 0 24 24">
+    <path fill-rule="evenodd" d="M4 2.5h13.5a2 2 0 0 1 2 2v15a2 2 0 0 1-2 2H4zm7.5 4a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM7 17h9a4.5 4.5 0 0 0-9 0z"/>
+    <path opacity=".72" d="M21 5h2v5h-2zm0 7h2v5h-2z"/>
+  </symbol>
+  <symbol id="app-groups" viewBox="0 0 24 24">
+    <circle cx="8.5" cy="7" r="4"/><circle opacity=".76" cx="17.5" cy="8" r="3.2"/>
+    <path d="M1.5 20v-2a7 7 0 0 1 14 0v2z"/><path opacity=".76" d="M17.2 20v-2a9 9 0 0 0-1.6-5.3A5.8 5.8 0 0 1 23 18v2z"/>
+  </symbol>
+  <symbol id="app-drive" viewBox="0 0 24 24">
+    <path opacity=".75" d="M3 4h7l2.5 3H21v2H6l-3 8z"/>
+    <path d="M6.8 10.5H23l-3.2 9a2 2 0 0 1-1.9 1.3H3z"/>
+  </symbol>
+  <symbol id="app-calendar" viewBox="0 0 24 24">
+    <path d="M5 4h1V2h3v2h6V2h3v2h1a2 2 0 0 1 2 2v3H3V6a2 2 0 0 1 2-2z"/>
+    <path fill-rule="evenodd" d="M3 10.5h18v7L17 22H5a2 2 0 0 1-2-2zm4 3v2.7h3v-2.7zm5 0v2.7h3v-2.7z"/>
+  </symbol>
+  <symbol id="app-flows" viewBox="0 0 24 24">
+    <path d="M2 8h7v7H2zm13-6h7v6h-7zm0 14h7v6h-7z"/>
+    <path d="M8 10h2c1 0 1.5-.6 1.5-1.8V7A3.5 3.5 0 0 1 15 3.5h2V6h-2c-.7 0-1 .4-1 1.2v1.1c0 1.6-.5 2.5-1.3 3.3.8.8 1.3 1.8 1.3 3.3v1.9c0 .8.3 1.2 1 1.2h2v2.5h-2a3.5 3.5 0 0 1-3.5-3.5v-2.1c0-1.6-.6-2.4-1.5-2.4H8z"/>
+  </symbol>
+  <symbol id="app-media" viewBox="0 0 24 24">
+    <path fill-rule="evenodd" d="M4 3h16a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm3 3a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm-2 12h14v-2l-4.5-6-5 6-2-2z"/>
+  </symbol>
+  <symbol id="app-approvals" viewBox="0 0 24 24">
+    <path fill-rule="evenodd" d="M12 2a4.5 4.5 0 0 1 4.2 6.1l-1.1 3.5 4.4 2.1a2 2 0 0 1 1.1 1.8V17H3.4v-1.5a2 2 0 0 1 1.1-1.8l4.4-2.1-1.1-3.5A4.5 4.5 0 0 1 12 2zm0 3a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z"/>
+    <path opacity=".78" d="M3 19h18v3H3z"/>
+  </symbol>
+  <symbol id="app-admin" viewBox="0 0 24 24">
+    <path fill-rule="evenodd" d="M12 2 21 5v6c0 5.2-4 9.3-9 11-5-1.7-9-5.8-9-11V5zm-4 8v6h2v-6zm5-3v9h2V7z"/>
+  </symbol>
+  <symbol id="app-notifications" viewBox="0 0 24 24">
+    <path d="M4 17c2-2 2-3.8 2-6a6 6 0 0 1 5-6V3h2v2a6 6 0 0 1 5 6c0 2.2 0 4 2 6v1H4zM9 20h6a3 3 0 0 1-6 0z"/>
+    <path opacity=".75" d="M2 9a10 10 0 0 1 3-6l1.5 1.4A8 8 0 0 0 4 9.5z"/>
+  </symbol>
+  <symbol id="app-settings" viewBox="0 0 24 24">
+    <path d="M3 5h4V3h4v7H7V8H3zm10 0h8v3h-8zM3 15h10v3H3zm12-3h4v3h2v3h-2v3h-4z"/>
+  </symbol>
+  <symbol id="app-security" viewBox="0 0 24 24">
+    <path fill-rule="evenodd" d="M6 9V7a6 6 0 0 1 12 0v2h2v12H4V9zm3 0h6V7a3 3 0 0 0-6 0zm2 4v4h2v-4z"/>
+  </symbol>
+  <symbol id="app-connections" viewBox="0 0 24 24">
+    <path d="m13 5 2-2a5 5 0 0 1 7 7l-5 5a5 5 0 0 1-7 0l2-2a2.2 2.2 0 0 0 3 0l5-5a2.2 2.2 0 0 0-3-3l-2 2zM11 19l-2 2a5 5 0 0 1-7-7l5-5a5 5 0 0 1 7 0l-2 2a2.2 2.2 0 0 0-3 0l-5 5a2.2 2.2 0 0 0 3 3l2-2z"/>
+  </symbol>
+  <symbol id="app-connect" viewBox="0 0 24 24">
+    <path d="M5 3h3v5h3V3h3v5h2v4a6 6 0 0 1-5 6v4H8v-4a6 6 0 0 1-5-6V8h2zM19 1l1.2 3.2L23 5.5l-2.8 1.2L19 10l-1.2-3.3L15 5.5l2.8-1.3z"/>
+  </symbol>
+  <symbol id="app-my-learning" viewBox="0 0 24 24">
+    <path d="M2 4h3c2.5 0 4.2.6 6 2.2V21c-1.8-1.6-3.5-2.2-6-2.2H2z"/>
+    <path opacity=".78" d="M22 4h-3c-2.5 0-4.2.6-6 2.2V21c1.8-1.6 3.5-2.2 6-2.2h3z"/>
+  </symbol>
+  <symbol id="app-platform-link" viewBox="0 0 24 24">
+    <path fill-rule="evenodd" d="M2 3h20v14H9l-6 5v-5H2zm9 4-4 4 2 2 4-4zm4 2-4 4 2 2 4-4z"/>
+  </symbol>
+  <symbol id="app-platform-task" viewBox="0 0 24 24">
+    <path fill-rule="evenodd" d="M9 2h6v2h4a1 1 0 0 1 1 1v17H4V5a1 1 0 0 1 1-1h4zm-2 11 4 4 7-7-2-2-5 5-2-2z"/>
+  </symbol>
+  <symbol id="app-requests" viewBox="0 0 24 24">
+    <path fill-rule="evenodd" d="M3 4h18v16H3zm3 9v4h12v-4h-3l-1.5 2h-3L9 13zm5-7v3H8l4 4 4-4h-3V6z"/>
+  </symbol>
+</svg>

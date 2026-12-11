@@ -30,7 +30,8 @@ import { CatchUpOffer } from "./CatchUp";
 import { Composer } from "./Composer";
 import { ConversationSummaryPanel } from "./ConversationSummary";
 import { dayBreaks, dayIn } from "./days";
-import { AddPeopleDialog, ConfirmDialog, Dialog, EphemeralTimerDialog, formatEphemeralDuration, MakeSpaceDialog, MembersDialog, SpaceSettingsDialog } from "./Dialogs";
+import { AddPeopleDialog, ConfirmDialog, ConversationCoverDialog, Dialog, EphemeralTimerDialog, formatEphemeralDuration, MakeSpaceDialog, MembersDialog, SpaceSettingsDialog } from "./Dialogs";
+import { ConversationAvatar } from "./GroupAvatar";
 import { ConversationRules } from "./ForwardRules";
 import { ForwardDialog } from "./ForwardDialog";
 import { SpaceQuestion } from "./SpaceQuestion";
@@ -274,7 +275,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
     ),
   );
   const appPicker = useRef<(() => void) | null>(null);
-  const [dialog, setDialog] = useState<"apps" | "members" | "add" | "settings" | "forwardRules" | "leave" | "delete" | "clear" | "space" | "agent" | "arrangeMeeting" | "createPoll" | "createSurvey" | "standup" | "ephemeralTimers" | "endEphemeral">();
+  const [dialog, setDialog] = useState<"apps" | "members" | "add" | "settings" | "cover" | "forwardRules" | "leave" | "delete" | "clear" | "space" | "agent" | "arrangeMeeting" | "createPoll" | "createSurvey" | "standup" | "ephemeralTimers" | "endEphemeral">();
   const [side, setSide] = useState<"threads" | "files" | "tasks" | "pins" | "summary">();
   const [summaryAvail, setSummaryAvail] = useState<Availability | null>();
   const [offline, setOffline] = useState(() => typeof navigator !== "undefined" && !navigator.onLine);
@@ -1044,7 +1045,13 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
   return <section className={`ch-panel ch-conversation ${openThread ? "with-thread" : ""}`} aria-label={name}>
     <header className="ch-conversation-head" data-kind={view.kind}>
       <a className="ch-icon-button ch-back" href="#/chat" aria-label={t("chat.backHome")} title={t("chat.backHome")}><ArrowLeft size={20}/></a>
-      <span className="ch-conversation-avatar">{view.kind === "space" ? <span className="ch-avatar space" aria-hidden>{name[0]?.toUpperCase()}</span> : <Avatar person={view.people.find((person) => person.id !== me) ?? view.people[0]} size={32}/>}</span>
+      <span className="ch-conversation-avatar">
+        {view.kind === "space" || view.kind === "group"
+          ? (view.may.changeAvatar?.allowed
+            ? <button type="button" className="ch-avatar-trigger" aria-label={t("chat.cover.change")} title={t("chat.cover.change")} onClick={() => setDialog("cover")}><ConversationAvatar conversation={view} size={32}/></button>
+            : <ConversationAvatar conversation={view} size={32}/>)
+          : <Avatar person={view.people.find((person) => person.id !== me) ?? view.people[0]} size={32}/>}
+      </span>
       <div className="ch-conversation-title">
         <h1>{name}</h1>
         <span>{view.kind === "space" ? t("chat.memberCount", { count: view.memberCount }) : view.kind === "group" ? t("chat.groupOf", { count: view.memberCount })
@@ -1104,6 +1111,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
             {view.pinned ? <PinOff size={18}/> : <Pin size={18}/>}{t(view.pinned ? "chat.unpinConversation" : "chat.pinConversation")}
           </button>}
           <button type="button" onClick={() => setDialog("members")}><Users size={18}/>{t("chat.viewMembers")}</button>
+          {(view.kind === "group" || view.kind === "space") && <button type="button" disabled={!view.may.changeAvatar?.allowed} title={view.may.changeAvatar ? refused(view.may.changeAvatar) : undefined} onClick={() => setDialog("cover")}>{t("chat.cover.change")}</button>}
           {view.kind === "space" && <button type="button" onClick={() => setDialog("settings")}>{t("chat.spaceSettings")}</button>}
           {view.kind !== "self" && view.kind !== "ephemeral" && <button type="button" disabled={!view.may.toggleHistory.allowed} title={refused(view.may.toggleHistory)}
             onClick={() => void chatApi.setHistory(id, !view.historyEnabled).then((fresh) => { setView(fresh); onChanged(); mainArrivals.current?.changed(); }, (failure) => setError(errorText(failure)))}>
@@ -1266,7 +1274,8 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
       mainArrivals.current?.changed();
     }}/>}
     {dialog === "add" && <AddPeopleDialog conversation={view} me={me} onClose={() => setDialog(undefined)} onDone={() => { setDialog(undefined); void refreshView(); mainArrivals.current?.changed(); }}/>}
-    {dialog === "settings" && <SpaceSettingsDialog conversation={view} onAgent={() => setDialog("agent")} onForwardRules={() => setDialog("forwardRules")} onClose={() => setDialog(undefined)} onChanged={() => { void refreshView(); onChanged(); }}/>}
+    {dialog === "settings" && <SpaceSettingsDialog conversation={view} onAgent={() => setDialog("agent")} onForwardRules={() => setDialog("forwardRules")} onClose={() => setDialog(undefined)} onUpdated={(next) => setView(next)} onChanged={() => { void refreshView(); onChanged(); }}/>}
+    {dialog === "cover" && <ConversationCoverDialog conversation={view} onClose={() => setDialog(undefined)} onUpdated={(next) => { setView(next); mainArrivals.current?.changed(); onChanged(); }}/>}
     {dialog === "space" && <MakeSpaceDialog conversation={view} onClose={() => setDialog(undefined)} onDone={() => { void refreshView(); onChanged(); }}/>}
     {dialog === "clear" && <ConfirmDialog title={t("chat.clearHistory.title", { name })} text={t("chat.clearHistory.text")} action={t("chat.clearHistory.confirm")} onClose={() => setDialog(undefined)}
       onConfirm={async () => {

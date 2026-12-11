@@ -183,6 +183,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     // Built-in Chat works out of the box on SQLite and PostgreSQL without Matrix/Tuwunel, exposing its full MCP toolset.
     "chat_agent_appoint", "chat_agent_ask", "chat_agent_feedback", "chat_agent_get", "chat_agent_home",
     "chat_agent_mode_set", "chat_agent_sources", "chat_agent_stop", "chat_agent_update", "chat_call_start",
+    "chat_conversation_avatar_clear", "chat_conversation_avatar_set",
     "chat_conversation_browse", "chat_conversation_clear", "chat_conversation_create", "chat_conversation_delete", "chat_conversation_get",
     "chat_conversation_history_set", "chat_conversation_join", "chat_conversation_leave", "chat_conversation_list",
     "chat_conversation_self", "chat_conversation_update", "chat_digest_get", "chat_digest_subscribe", "chat_direct_find",

@@ -229,7 +229,9 @@ const source = {
     unreadableBy: { type: "integer", minimum: 0, description: "How many current members cannot open it, told to managers alone; above zero it is not used in public." },
   },
 } as const;
-const sources = { type: "array", maxItems: 50, items: source, description: "What it may use besides the space's own messages and files." } as const;
+/** How many files, folders and other sources a space's agent may be given. */
+export const SPACE_AGENT_SOURCES_MAX = 50;
+const sources = { type: "array", maxItems: SPACE_AGENT_SOURCES_MAX, items: source, description: "What it may use besides the space's own messages and files." } as const;
 const tone = { type: "string", maxLength: 500, description: "The tone it writes in, in the managers' words." } as const;
 const skillInput = { type: "string", maxLength: 100, description: "Chosen organization managing skill id, or empty string to inherit the organization default or shipped Manage a space skill." } as const;
 const instructionsInput = { type: "string", maxLength: ROLE_INSTRUCTIONS_LIMIT, description: "Extra instructions added by the space's managers (instructions only; never widens what the agent may do)." } as const;

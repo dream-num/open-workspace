@@ -5,7 +5,7 @@ import { errorText } from "@open-workspace/client-core/shell";
 import { Lock, X } from "@open-workspace/client-core/ui/icons";
 import type { AgentOwnerBadge } from "@open-workspace/core/agent-face";
 import { PLACE_MEMORY_TEXT_MAX, type PlaceMemoryCategory, type PlaceMemoryEntry } from "@open-workspace/core/place-memory";
-import { spaceAgentDuties, spaceSourceTypes, type SpaceAgentActRule, type SpaceAgentActView, type SpaceAgentContact, type SpaceAgentDuty, type SpaceAgentView } from "@open-workspace/core/space-agent";
+import { SPACE_AGENT_SOURCES_MAX, spaceAgentDuties, spaceSourceTypes, type SpaceAgentActRule, type SpaceAgentActView, type SpaceAgentContact, type SpaceAgentDuty, type SpaceAgentView } from "@open-workspace/core/space-agent";
 import { ROLE_INSTRUCTIONS_LIMIT } from "@open-workspace/core/skills";
 import { useEffect, useState } from "react";
 import { chatApi, type SpaceAgentRead } from "./api";
@@ -377,7 +377,7 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
         onClick={() => void act(() => chatApi.appointAgent(conversation.id, { ...settings, ...(choice ? { agent: choice } : {}) }), true)}>{t("chat.spaceAgent.appoint")}</button>}
     </div>
     {/* The workspace's one picker (OD3): files and whole folders, as sources the agent may read. */}
-    {picking && <FilePicker title={t("chat.addFromDrive")} action={t("chat.insert")} multiple folders already={sources.map((source) => source.id)}
+    {picking && <FilePicker title={t("chat.addFromDrive")} action={t("chat.insert")} multiple folders limit={SPACE_AGENT_SOURCES_MAX} already={sources.map((source) => source.id)}
       onClose={() => setPicking(false)} onPick={({ files }) => {
       setSources([...sources, ...files.filter((file) => !sources.some((source) => source.id === file.id)).map((file) => ({ type: sourceType(file), id: file.id, name: file.name }))]);
       setPicking(false);

@@ -20,7 +20,14 @@ export async function world(context: TestContext, engine: Engine) {
     // After the server closes: a database stopped under a server's open pool keeps it waiting at close.
     if (pg) context.after(() => pg.stop());
   }
-  const { call, capability, person, mcp, app } = server;
+  const { call, capability, mcp, app } = server;
+  /** Who each session is, for the editors below. */
+  const users = new Map<Headers, string>();
+  const person: typeof server.person = async (id, ...rest) => {
+    const headers = await server.person(id, ...rest);
+    users.set(headers, id);
+    return headers;
+  };
   const ada = await person("ada", "member");
   const bob = await person("bob", "member");
   const cleo = await person("cleo", "member");
@@ -52,7 +59,7 @@ export async function world(context: TestContext, engine: Engine) {
   /** Someone's editor with a document open: its collaboration session, and what the service said to it. */
   const editors = new Map<string, Promise<{ member: string; received: any[]; sent: number }>>();
   const editor = (who: Headers, id: string) => {
-    const user = who === ada ? "ada" : who === bob ? "bob" : who === cleo ? "cleo" : "dan";
+    const user = users.get(who)!;
     const open = editors.get(`${user} ${id}`) ?? (async () => {
       const answer = (await sdk("GET", `/universer-api/user/session-ticket?unitID=${id}`, who)).body;
       const ticket = answer.ticket ?? answer.sessionTicket ?? answer.data?.ticket;
@@ -94,5 +101,5 @@ export async function world(context: TestContext, engine: Engine) {
     return told()![1];
   };
   const write = (who: Headers, cell = "A1") => capability("office.sheet.write", { id: made.id, cell, rows: [[7]] }, who);
-  return { ...server, sdk, submit, call, capability, tool, app, ada, bob, cleo, dan, sheet: made, allowed, write };
+  return { ...server, person, sdk, submit, call, capability, tool, app, ada, bob, cleo, dan, sheet: made, allowed, write };
 }

@@ -159,18 +159,19 @@ Needs: OD1 (Drive's parts), W8. [Decision 0093](../../docs/decisions/0093-one-dr
 
 ## PP1: Protected parts in the one authorization service (built, in review)
 
-Needs: W5, W8, the authorization service's parts (modules/authorization, PP1). [Decision 0095](../../docs/decisions/0095-protected-parts-in-the-authorization-service.md) and the owner's decisions of 2026-12-11 on issue #1294.
+Needs: W5, W8, the authorization service's parts (modules/authorization, PP1). [Decision 0095](../../docs/decisions/0095-protected-parts-in-the-authorization-service.md) and the owner's decisions of 2026-12-11 on issue #1294 and of 2026-12-12, recorded there.
 
 - [x] Answer every route of the SDK's authorization client from the service (`server/parts.ts`, `server/exchange.ts`): create, update, list, roles, collaborators and their changes, `allowed` and `batch_allowed` per object; under `/authz/view` only reading.
 - [x] Check every change against the parts it touches, from every way in, in one commit middleware (`server/parts-guard.ts`, `parts-content.ts`, `parts-structure.ts`); after it, settle which parts the content holds.
 - [x] Content new to a file, a copy's, an import's or a browser-only document's, brings parts of its own before its unit is made.
 - [x] Programs: `office.part.list`, `.protect`, `.update`, `.unprotect`, `.grant`, `.revoke`, `.explain`, `.request`, on HTTP, MCP, the command line and flows; requests for access to a part reach its maker and the file's owner or a shared drive's managers.
+- [x] The owner's decisions of 2026-12-12: a part is its maker's while they may edit the file; a move to another owner or shared drive takes the parts along and is no copy; requests tell the maker and the file's owner; a copy's parts are whoever's made it.
 - [x] Copies: Drive's copy paths ask the service which parts a caller does not pass.
 - [x] Every editor's object permissions turned on in the page (`objectPermissionTypes`).
 - [x] The people picker for whom a part names in every editor's panel, and File › Protected parts.
 - [x] Two real accounts in the page: in Sheets and in Docs one edits and the other is refused until named; in Slides, Bases and Boards each gets their own answer about a protected part. Refused edits in those three are tested on the server, not by hand in the page.
 
-Proves: `apps/api/src/protected-parts.test.ts`, `protected-parts-changes.test.ts` and `protected-parts-ways.test.ts` on SQLite and PostgreSQL; `server/parts-structure.test.ts`; `tests/protected-parts.spec.ts` in Chrome.
+Proves: `apps/api/src/protected-parts.test.ts`, `protected-parts-changes.test.ts`, `protected-parts-ways.test.ts` and `protected-parts-makers.test.ts` on SQLite and PostgreSQL; `server/parts-structure.test.ts`; `tests/protected-parts.spec.ts` in Chrome.
 
 ## Every step
 

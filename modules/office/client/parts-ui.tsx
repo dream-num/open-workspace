@@ -69,7 +69,8 @@ function permissionDialog(injector: Injector) {
         if (!live) return;
         const made = permissions.hasPolicy(target);
         // A new protection starts as one that keeps others out: one open to everyone would protect nothing.
-        setPolicy(made || remove ? read : { ...read, edit: "owner" });
+        // One that names nobody beside its maker and the file's owner is said so, not as a choice of people still to make.
+        setPolicy((made || remove) && !(read.edit === "members" && !read.collaborators.length) ? read : { ...read, edit: "owner" });
         setCan({ manage, remove, made });
       }, () => { if (live) setError("office.parts.failed"); });
       return () => { live = false; };
@@ -102,7 +103,7 @@ function permissionDialog(injector: Injector) {
         <fieldset disabled={locked}>
           <legend>{t("office.parts.whoEdits")}</legend>
           {reaches.filter((reach) => !whole || reach !== "members").map((reach) => <label key={reach}>
-            <input type="radio" name={`reach-${target.objectId}`} checked={policy.edit === reach} onChange={() => setPolicy({ ...policy, edit: reach })}/> {t(`office.parts.reach.${reach}`)}
+            <input type="radio" name={`reach-${target.objectId}`} checked={policy.edit === reach} onChange={() => setPolicy({ ...policy, edit: reach })}/> {t(reach === "owner" && can.made ? "office.parts.reach.maker" : `office.parts.reach.${reach}`)}
           </label>)}
         </fieldset>
         {!whole && policy.edit === "members" && <Chosen value={policy.collaborators} among={among} disabled={locked} onChange={(collaborators) => setPolicy({ ...policy, collaborators })}/>}
@@ -198,7 +199,7 @@ async function sheetPeople(injector: Injector, unitId: string) {
     return <div className="part-dialog">
       <fieldset>
         <legend>{t("office.parts.whoEdits")}</legend>
-        <label><input type="radio" name="part-reach" checked={!named} onChange={() => onEditStateChange("onlyMe" as never)}/> {t("office.parts.reach.owner")}</label>
+        <label><input type="radio" name="part-reach" checked={!named} onChange={() => onEditStateChange("onlyMe" as never)}/> {t(permissionId ? "office.parts.reach.maker" : "office.parts.reach.owner")}</label>
         <label><input type="radio" name="part-reach" checked={named} onChange={() => onEditStateChange("designedUserCanEdit" as never)}/> {t("office.parts.reach.members")}</label>
       </fieldset>
       {named && <Chosen value={people} among={among} onChange={(next) => chosen.setSelectUserList(next)}/>}

@@ -18,7 +18,7 @@ import { bindingsOf, isBinding, paramsOf, partActionOf, REVERT, walk, type Bindi
  *   put in, taken out or moved around a part are compared too, because the editors then write the formulas inside it
  *   again, which is no change of it (parts-structure.ts);
  * - it takes a protection out of the document, moves it to another place or puts one in another's place, which is for
- *   the file's owner and managers; or it binds an id that is no part made for this document. A protection that goes
+ *   whoever made the part and the file's owner and managers; or it binds an id that is no part made for this document. A protection that goes
  *   with the content it covered, or grows with rows put into it, is a change of that content and nothing more.
  */
 
@@ -74,9 +74,9 @@ const keyOf = (entry: Binding) => JSON.stringify([entry.permissionId, entry.reso
 /** What a rule says beside where it is. */
 const sayingOf = ({ rule }: Binding) => { const { ranges: _ranges, ...rest } = rule; return JSON.stringify(canonical(rest)); };
 const manages = (part: Pick<Part, "name"> | undefined) => new WorkspaceError("forbidden",
-  `Changing the protection of ${part?.name ? `"${part.name}"` : "this part"} is for the file's owner and managers.`);
+  `Changing the protection of ${part?.name ? `"${part.name}"` : "this part"} is for whoever protected it and for the file's owner and managers.`);
 const protectedPart = (part: Pick<Part, "name"> | undefined) => new WorkspaceError("forbidden",
-  `${part?.name ? `"${part.name}"` : "This part of the document"} is protected: only the people its protection names, and the file's owner, change it. Ask its author or a manager of the file for access to it.`);
+  `${part?.name ? `"${part.name}"` : "This part of the document"} is protected: only whoever protected it, the people its protection names and the file's owner change it. Ask for access to it.`);
 
 /** A change let through: the parts it binds, those whose protection it changes or takes away, and whether the parts are to be settled after it. */
 export interface Guarded { bound: string[]; managed: string[]; removed: string[]; settles: boolean }

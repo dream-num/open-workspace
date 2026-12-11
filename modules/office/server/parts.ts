@@ -207,6 +207,8 @@ export interface OfficePartsOptions {
   unopened(workspace: string, unitID: string): Promise<{ data: unknown; open(): Promise<unknown> } | undefined>;
   /** Who owns the file; nobody owns one in a shared drive. */
   ownerOf(workspace: string, unitID: string): Promise<string | undefined>;
+  /** Who put the file where it is, a copy's maker, in a shared drive too. */
+  makerOf(workspace: string, unitID: string): Promise<string | undefined>;
   /** The workspace's own change of the document, decided already. */
   submit(unitID: string, mutations: IMutationInfo[], revision: number): Promise<unknown>;
   /** What the caller may do to the file itself, as the editors are answered. */
@@ -241,7 +243,7 @@ export function officeParts(options: OfficePartsOptions) {
   authorization.registerParts?.({ type: PART_TYPE, parent: "drive.file" }, (workspace, unitID) => ready(workspace, unitID));
   const supported = () => {
     if (!authorization.createPart || !authorization.decideParts) throw new WorkspaceError("not_configured", "Protected parts need the authorization service.");
-    return authorization as Required<Pick<Authorization, "createPart" | "changePart" | "partsOf" | "decideParts" | "checkPart" | "explainPart" | "partGrants" | "grantPart" | "admitToPart" | "revokePart" | "unpassedParts" | "boundParts" | "adoptParts">> & Authorization;
+    return authorization as Required<Pick<Authorization, "createPart" | "changePart" | "partsOf" | "decideParts" | "checkPart" | "explainPart" | "partGrants" | "grantPart" | "revokePart" | "unpassedParts" | "boundParts" | "adoptParts">> & Authorization;
   };
   const ref = (context: ExecutionContext, id: string) => ({ workspace: context.workspace, type: PART_TYPE, id });
 
@@ -275,7 +277,8 @@ export function officeParts(options: OfficePartsOptions) {
     const service = supported();
     const wanted = new Map(subjects.map((subject) => [collaboratorId(subject), subject]));
     const current = new Map((await service.partGrants(context, ref(context, part.id))).map(({ subject }) => [collaboratorId(subject), subject]));
-    if (mode === "put") for (const [id, subject] of current) if (!wanted.has(id)) await service.revokePart(context, ref(context, part.id), subject);
+    // The panels show whom a part names beside its maker, so a list from one without them does not take them off.
+    if (mode === "put") for (const [id, subject] of current) if (!wanted.has(id) && id !== part.createdBy) await service.revokePart(context, ref(context, part.id), subject);
     for (const [id, subject] of wanted) {
       if (current.has(id)) continue;
       // Naming the file's owner says nothing: they pass every line already.
@@ -367,7 +370,6 @@ export function officeParts(options: OfficePartsOptions) {
       const part = await supported().createPart(context, {
         type: PART_TYPE, parent: payload.unitID, kind: kindOf(type), name: kindOf(type).startsWith("sheet") ? payload.name ?? "" : "", line: lineOf(payload.scope, payload.strategies),
         detail: { objectType: type, ...(payload.strategies?.length ? { strategies: payload.strategies } : {}) },
-        // Whom it names is said as it is made: an editor who protects a part does not manage it afterwards.
         named: payload.scope?.edit === ObjectScope.SomeCollaborator || !payload.scope ? namedBy(payload.collaborators) : [],
       });
       return { error: OK, objectID: part.id };
@@ -387,7 +389,7 @@ export function officeParts(options: OfficePartsOptions) {
         });
       }
       const collaborators = (body.collaborators as { collaborators?: { id: string; role?: UnitRole }[] } | undefined)?.collaborators;
-      if (collaborators) await name(context, part, scope?.edit === ObjectScope.OneSelf ? [{ kind: "user", id: context.actor.id }] : namedBy(collaborators), "put");
+      if (collaborators) await name(context, part, scope?.edit === ObjectScope.OneSelf ? [] : namedBy(collaborators), "put");
       await options.changed?.(part.parent, [part.id]);
       return { error: OK };
     },
@@ -403,8 +405,8 @@ export function officeParts(options: OfficePartsOptions) {
         objects: found.map((part) => {
           const creator = creators.get(part.createdBy);
           const answered = decided.find((entry) => entry.objectID === part.id)?.actions ?? [];
-          // The SDK's panels let a protection's creator change it, where here its file's owner and managers do: an
-          // author who does not manage the file is shown by name, not as who may change it.
+          // The SDK's panels let a protection's creator change it whatever they may do in the file: one who may not edit
+          // the file any more is shown by name, not as who may change it.
           const mine = part.createdBy === context.actor.id && !answered.some((entry) => entry.action === UnitAction.ManageCollaborator && entry.allowed);
           return {
             objectID: part.id, unitID, objectType: Number(part.detail?.objectType ?? objectTypeOf(part.kind)), name: part.name, shareOn: false,
@@ -431,7 +433,8 @@ export function officeParts(options: OfficePartsOptions) {
     async collaborators(context: ExecutionContext, objectID: string, unitID: string) {
       if (objectID && objectID !== unitID) {
         const part = await partIn(context, unitID, objectID);
-        const grants = await supported().partGrants(context, ref(context, part.id)).catch(() => []);
+        // Its maker passes it without being chosen, as the file's owner does: the panels choose among the others.
+        const grants = (await supported().partGrants(context, ref(context, part.id)).catch(() => [])).filter(({ subject }) => !(subject.kind === "user" && subject.id === part.createdBy));
         return { error: OK, collaborators: await collaboratorsOf(context, grants), cfgEnableObjInherit: true };
       }
       const file = { workspace: context.workspace, type: "drive.file", id: unitID };
@@ -489,13 +492,16 @@ export function officeParts(options: OfficePartsOptions) {
     settle, ready,
     /**
      * Content about to become a file's document, a copy's, an import's or a browser-only document's: each rule whose id
-     * is no part of this file becomes one, and the content names the new id.
+     * is no part of this file becomes one, and the content names the new id. They are whoever's made the file: who makes
+     * a copy owns its parts (the owner, 2026-12-12).
      */
     async adopt<T>(workspace: string, unitID: string, content: T, by: string): Promise<T> {
       const found = bindingsOf(content);
       // As it was given where it protects nothing: Drive's copy is then left alone, and the file does not count as changed.
       if (!found.length) return content;
-      return rebound(content, await supported().adoptParts(workspace, PART_TYPE, unitID, adoptable(found), { by: await options.ownerOf(workspace, unitID) ?? by }), unitID);
+      const maker = await options.makerOf(workspace, unitID) ?? by;
+      const owner = await options.ownerOf(workspace, unitID);
+      return rebound(content, await supported().adoptParts(workspace, PART_TYPE, unitID, adoptable(found), { by: maker, ...(maker !== owner ? { names: maker } : {}) }), unitID);
     },
   };
   return service;

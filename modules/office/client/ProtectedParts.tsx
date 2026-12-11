@@ -14,8 +14,8 @@ import "./settings.css";
 
 /*
  * File › Protected parts (PP1; decision 0095): every protected part of the document, whatever the editor, through the
- * capabilities programs use (office.part.*). Who manages the file chooses whom a part names and removes a protection;
- * who does not pass a part sees whose it is and asks for access to it. Making a protection is the editor's own, where
+ * capabilities programs use (office.part.*). Whoever protected a part, and who manages the file, chooses whom it names
+ * and removes the protection; who does not pass a part sees whose it is and asks for access to it. Making a protection is the editor's own, where
  * the range, paragraph, slide or object is selected.
  */
 
@@ -61,7 +61,7 @@ export function ProtectedPartsDialog({ file, flush, onClose }: EditorDialogProps
   const people = (part: PartView) => {
     if (!part.people) return null;
     if (part.line.edit === "all") return <p className="parts-hint">{t("office.parts.reach.all")}</p>;
-    return <PartPeople named={part.people} disabled={busy}
+    return <PartPeople named={part.people} maker={part.createdBy} disabled={busy}
       onAdd={part.you.manage ? ({ subject }) => void change(() => callCapability("office.part.grant", { file: file.id, part: part.id, subject })) : undefined}
       onRemove={part.you.manage ? ({ subject }: { subject: Subject }) => void change(() => callCapability("office.part.revoke", { file: file.id, part: part.id, subject })) : undefined}/>;
   };

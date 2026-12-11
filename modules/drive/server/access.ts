@@ -416,8 +416,8 @@ export function filesAccess(repository: FilesRepository, authorization: Authoriz
 
   /**
    * Refuses a whole copy of a file with protected parts the caller does not pass (PP1, the owner's decision 4 of
-   * 2026-12-11): strict wins over the file's own `duplicate`. The refusal names the parts, and the caller may ask each
-   * part's author or a manager of the file for access to it (office.part.request). The owner, and whoever passes every
+   * 2026-12-11): strict wins over the file's own `duplicate`. The refusal names the parts, and the caller may ask for
+   * access to each of them (office.part.request). The owner, and whoever passes every
    * part, copies as before. New content for the whole file (`replace`) changes its protected parts too, and is refused
    * the same way: a document is changed in its editor, where each part is kept.
    */
@@ -427,7 +427,7 @@ export function filesAccess(repository: FilesRepository, authorization: Authoriz
     if (!unpassed.length) return;
     const names = unpassed.map((part) => part.name ? `"${part.name}"` : "a protected part").join(", ");
     const detail: PartsRefusal = { parts: unpassed.map((part) => ({ type: part.type, id: part.id, parent: part.parent, name: part.name, kind: part.kind })) };
-    throw new WorkspaceError("forbidden", `${what === "copy" ? "A copy would take protected parts you may not change out of their protection" : "The file has protected parts you may not change, and its content is replaced as a whole here"}: ${names}. Ask the part's author or a manager of the file for access to it.`, {
+    throw new WorkspaceError("forbidden", `${what === "copy" ? "A copy would take protected parts you may not change out of their protection" : "The file has protected parts you may not change, and its content is replaced as a whole here"}: ${names}. Ask for access to it.`, {
       detail: detail as unknown as Record<string, never>, hint: "Ask for access to each part with office.part.request, then try again.", hintCapabilities: ["office.part.request"],
     });
   }

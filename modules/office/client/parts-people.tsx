@@ -14,10 +14,12 @@ export interface NamedSubject { subject: Subject; name: string; picture?: string
 const keyOf = (subject: Subject) => "id" in subject ? `${subject.kind}:${subject.id}` : subject.kind;
 const pickedSubject = (entry: PickerEntry): Subject => ({ kind: entry.kind === "group" ? "group" : "user", id: entry.id });
 
-export function PartPeople({ named, among, disabled, onAdd, onRemove }: {
+export function PartPeople({ named, among, maker, disabled, onAdd, onRemove }: {
   named: NamedSubject[];
   /** Who has the file already, whom the picker offers first. */
   among?: string[];
+  /** Who protected the part: it stays theirs, so they are not taken off. */
+  maker?: string;
   disabled?: boolean;
   onAdd?: (picked: NamedSubject) => void;
   onRemove?: (named: NamedSubject) => void;
@@ -30,7 +32,7 @@ export function PartPeople({ named, among, disabled, onAdd, onRemove }: {
       ? <ul aria-label={t("office.parts.named")}>{named.map((entry) => <li key={keyOf(entry.subject)}>
         {entry.subject.kind === "user" ? <Avatar entry={{ id: entry.subject.id, name: entry.name, picture: entry.picture, kind: "person" }} size={24}/> : <span className="part-people-set" aria-hidden="true"><Users size={16}/></span>}
         <span className="part-people-name">{entry.subject.kind === "members" ? t("office.parts.everyone") : entry.name}</span>
-        {onRemove && <button type="button" className="icon-button" disabled={disabled} aria-label={t("office.parts.removePerson", { name: entry.name })} onClick={() => onRemove(entry)}><X size={16}/></button>}
+        {onRemove && !(entry.subject.kind === "user" && entry.subject.id === maker) && <button type="button" className="icon-button" disabled={disabled} aria-label={t("office.parts.removePerson", { name: entry.name })} onClick={() => onRemove(entry)}><X size={16}/></button>}
       </li>)}</ul>
       : <p className="parts-hint">{t("office.parts.namesNobody")}</p>}
     {onAdd && <p className="parts-hint">{t("office.parts.peopleHint")}</p>}

@@ -1198,7 +1198,7 @@ export default {
   "workspace.resourceCard.summarizeFile": "Summarize this file",
   "workspace.resourceCard.restricted": "You don't have access",
   "workspace.parts.refusedTitle": "This file has protected parts",
-  "workspace.parts.refused": "A copy, a download or a move to another owner would take parts you can't change out of their protection. Ask for access to them, or ask someone who has it.",
+  "workspace.parts.refused": "A copy or a download would take parts you can't change out of their protection. Ask for access to them, or ask someone who has it.",
   "workspace.parts.list": "Protected parts you can't change",
   "workspace.parts.unnamed": "Unnamed protected part",
   "workspace.parts.ask": "Ask for access",

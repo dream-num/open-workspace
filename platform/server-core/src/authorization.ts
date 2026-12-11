@@ -198,7 +198,7 @@ export interface Authorization {
    * each checked as a grant on the parent would be. It is in effect once its parent's content binds it (`boundParts`).
    */
   createPart?(context: ExecutionContext, draft: PartDraft): Promise<Part>;
-  /** Changes a part's name, line or detail: managing it, which the parent's owner and managers do. */
+  /** Changes a part's name, line or detail: managing it, which its maker and the parent's owner and managers do. */
   changePart?(context: ExecutionContext, part: ResourceRef, change: PartChange): Promise<Part>;
   /** The parts of a parent, or those of these ids: `read` on the parent. Parts not in its content are left out unless asked for. */
   partsOf?(context: ExecutionContext, type: string, parent: string, options?: { ids?: string[]; removed?: boolean }): Promise<Part[]>;
@@ -211,12 +211,7 @@ export interface Authorization {
   partGrants?(context: ExecutionContext, part: ResourceRef): Promise<PartGrant[]>;
   /** Names a subject on a part: managing it, and the subject must be one a grant on the parent may name. */
   grantPart?(context: ExecutionContext, part: ResourceRef, subject: Subject): Promise<PartGrant[]>;
-  /**
-   * Names someone who asked for access to a part, as the answer to their request: for who manages it, and for its
-   * author as long as they may change it themselves (the owner's decision 4). Its author changes nothing else of it.
-   */
-  admitToPart?(context: ExecutionContext, part: ResourceRef, asker: string): Promise<PartGrant[]>;
-  /** Takes a subject off a part: managing it, or one's own. */
+  /** Takes a subject off a part: managing it, or one's own. Its maker stays for as long as they may change the parent. */
   revokePart?(context: ExecutionContext, part: ResourceRef, subject: Subject): Promise<PartGrant[]>;
   /**
    * The parts in effect under a parent that the caller does not pass, of every kind registered under its type: what

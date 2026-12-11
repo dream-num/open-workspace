@@ -53,6 +53,8 @@ export interface AuthorizationOptions {
   groupsOf(workspace: string, userId: string): Promise<string[]>;
   /** Whether someone is a member of the organization at all, for a grant that names them. */
   isMember(workspace: string, userId: string): Promise<boolean>;
+  /** A member's role in the organization, for a decision made for somebody who is not asking. Absent: an ordinary member. */
+  roleOf?(workspace: string, userId: string): Promise<ExecutionContext["role"]>;
   /**
    * Whether an id is a service account of the organization (decision 0056), which a grant may name as it names a
    * member: a service account is nobody's member and has only what it is given by name. Absent: there are none.
@@ -481,6 +483,16 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
     return found;
   }
 
+  /** Whether someone else has a role that changes the parent, decided as they would be themselves. */
+  async function changesParent(context: ExecutionContext, kind: PartKind, parent: string, user: string) {
+    const member = await options.isMember(context.workspace, user);
+    if (!member && !await options.isServiceAccount?.(context.workspace, user)) return false;
+    const { delegation: _delegation, role: _role, ...rest } = context;
+    const role = !member ? undefined : options.roleOf ? await options.roleOf(context.workspace, user) : "member";
+    const found = await one({ ...rest, ...(role ? { role } : {}), actor: { id: user, name: user, kind: "person" } }, { workspace: context.workspace, type: kind.parent, id: parent }).catch(() => undefined);
+    return atLeast(found?.decision.role, "editor");
+  }
+
   /** Whom a part names among the subjects the parent was decided for: how it names the caller. */
   function namedIn(grants: GrantRow[], data: Loaded) {
     const sources: PartExplanation["sources"] = [];
@@ -497,13 +509,15 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
 
   /**
    * One part's answers: the parent's answer first, never widened, then the part's own line. Viewing is the parent's
-   * reading. Managing needs changing the parent and managing its access, which its owner and managers do. Every other
-   * action needs changing the parent, and then being its owner, someone named on the part, or a line open to all.
+   * reading. Managing needs changing the parent, and then having made the part or managing the parent's access, which
+   * its owner and managers do. Every other action needs changing the parent, and then being its owner, the part's maker,
+   * someone named on the part, or a line open to all. A maker whose role changes the parent no longer is nobody here.
    */
-  function decidePart(id: string, part: Part | undefined, grants: GrantRow[], parent: ReturnType<typeof decide>, data: Loaded, asked: readonly string[]): PartDecision & { sources: PartExplanation["sources"] } {
+  function decidePart(context: ExecutionContext, id: string, part: Part | undefined, grants: GrantRow[], parent: ReturnType<typeof decide>, data: Loaded, asked: readonly string[]): PartDecision & { sources: PartExplanation["sources"] } {
     const { owner } = parent;
     const sources = part ? namedIn(grants, data) : [];
     const named = sources.length > 0;
+    const maker = part?.createdBy === context.actor.id && atLeast(parent.role, "editor");
     const lineOf = (action: string) => part?.line.actions?.[action] ?? part?.line.edit ?? "named";
     const answers: Record<string, PartAnswer> = {};
     for (const action of asked) {
@@ -511,11 +525,11 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
       if (action === "view") { answers[action] = read.allowed ? { allowed: true } : { allowed: false, ...(read.limitedBy ? { limitedBy: read.limitedBy } : {}) }; continue; }
       const edit = parent.answers.edit;
       if (!edit.allowed) { answers[action] = { allowed: false, ...(edit.limitedBy ? { limitedBy: edit.limitedBy } : {}) }; continue; }
-      const allowed = action === "manage" ? owner || parent.answers.manage_access.allowed : owner || named || lineOf(action) === "all";
+      const allowed = action === "manage" ? owner || maker || parent.answers.manage_access.allowed : owner || maker || named || lineOf(action) === "all";
       answers[action] = allowed ? { allowed: true } : { allowed: false, limitedBy: { kind: "part", where: id, needs: action === "manage" ? "manager" : "editor" } };
     }
-    const passes = owner || named || (Boolean(part) && part!.line.edit === "all" && Object.values(part!.line.actions ?? {}).every((reach) => reach === "all"));
-    return { id, known: Boolean(part), named, owner, passes, answers, sources };
+    const passes = owner || maker || named || (Boolean(part) && part!.line.edit === "all" && Object.values(part!.line.actions ?? {}).every((reach) => reach === "all"));
+    return { id, known: Boolean(part), named, owner, maker, passes, answers, sources };
   }
 
   /** Everything needed to decide some parts of one parent for the caller: the parent's decision, the parts, their grants. */
@@ -528,7 +542,7 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
     const byPart = new Map<string, GrantRow[]>();
     for (const grant of grants) byPart.set(grant.resource, [...byPart.get(grant.resource) ?? [], grant]);
     const parts = new Map(rows.map((part) => [part.id, part]));
-    const decideOne = (id: string, asked: readonly string[]) => decidePart(id, parts.get(id), byPart.get(id) ?? [], found.decision, found.data, asked);
+    const decideOne = (id: string, asked: readonly string[]) => decidePart(context, id, parts.get(id), byPart.get(id) ?? [], found.decision, found.data, asked);
     return { kind, ...found, parts, byPart, decideOne };
   }
 
@@ -551,8 +565,8 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
     }
     const named = part.name ? `"${part.name}"` : "this part";
     return new WorkspaceError("forbidden", limited.needs === "manager"
-      ? `Changing the protection of ${named} is for the file's owner and managers.`
-      : `${named} is protected: only the people its protection names, and the file's owner, change it. Ask its author or a manager of the file for access to it.`,
+      ? `Changing the protection of ${named} is for whoever protected it and for the file's owner and managers.`
+      : `${named} is protected: only whoever protected it, the people its protection names and the file's owner change it. Ask for access to it.`,
     { detail: { part: { id: part.id, name: part.name }, needs: limited.needs ?? "editor" } as unknown as Record<string, never> });
   }
 
@@ -574,7 +588,7 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
   };
 
   const parts: PartReads & Pick<Authorization, "registerParts" | "createPart" | "changePart" | "partsOf" | "decideParts" | "checkPart" | "explainPart" | "partGrants"
-    | "grantPart" | "admitToPart" | "revokePart" | "unpassedParts" | "boundParts" | "adoptParts"> = {
+    | "grantPart" | "revokePart" | "unpassedParts" | "boundParts" | "adoptParts"> = {
     partTypes: () => [...partKinds.values()],
     registerParts(kind, ready) {
       if (partKinds.has(kind.type)) throw new Error(`Two modules keep parts of the kind ${kind.type}.`);
@@ -648,7 +662,7 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
       const asked = [...new Set(["view", "edit", "manage", ...Object.keys(part.line.actions ?? {})])];
       const decided = decideOne(part.id, asked);
       return {
-        part, named: decided.named, owner: decided.owner, passes: decided.passes, sources: decided.sources,
+        part, named: decided.named, owner: decided.owner, maker: decided.maker, passes: decided.passes, held: await changesParent(context, kind, part.parent, part.createdBy), sources: decided.sources,
         parent: { type: kind.parent, id: part.parent, role: decision.role ?? null }, actions: decided.answers,
       };
     },
@@ -667,20 +681,16 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
       await changeGrant((store) => putNamed(store, context, part, subject));
       return listedGrants(await repository.grants(context.workspace, part.type, [part.id]));
     },
-    async admitToPart(context, ref, asker) {
-      const { part, decideOne, data, placement } = await partAt(context, ref);
-      const { answers } = decideOne(part.id, ["manage", "edit"]);
-      if (!answers.manage.allowed && !(part.createdBy === context.actor.id && answers.edit.allowed)) throw partRefusal("manage", part, answers.manage, data, placement);
-      const subject: Subject = { kind: "user", id: asker };
-      await grantable(context, placement, subject);
-      await changeGrant((store) => putNamed(store, context, part, subject));
-      return listedGrants(await repository.grants(context.workspace, part.type, [part.id]));
-    },
     async revokePart(context, ref, subject) {
       const { part, decideOne, data, placement } = await partAt(context, ref);
       const leaving = subject.kind === "user" && subject.id === context.actor.id;
       const answer = decideOne(part.id, ["manage"]).answers.manage;
       if (!leaving && !answer.allowed) throw partRefusal("manage", part, answer, data, placement);
+      // The part is its maker's while they may change the parent: taking their name off would only hide that.
+      if (subject.kind === "user" && subject.id === part.createdBy && await changesParent(context, partKindOf(part.type), part.parent, subject.id)) {
+        throw new WorkspaceError("conflict", leaving ? "You protected this part, so it stays yours. Remove the protection instead."
+          : "They protected this part, so it is theirs for as long as they may change the file. Remove the protection, or change their access to the file.");
+      }
       await changeGrant(async (store) => {
         await store.removeGrant(context.workspace, part.type, part.id, subject);
         await options.changed?.(context, partRef(context.workspace, part), { subject, removed: true, parent: part.parent });

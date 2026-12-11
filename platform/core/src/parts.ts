@@ -9,9 +9,10 @@ import type { AccessLimit, Role, Subject } from "./access.ts";
  * parent does.
  *
  * Nothing here knows a document: a part's kind and its actions are the owning module's words. The service knows three
- * actions of its own: `view`, which is the parent's `read`; `manage`, changing the part's line and who is named on it,
- * which is for the parent's owner and managers and nobody else (the owner, 2026-12-11); and every other action, which
- * needs the parent's `edit` and then passes the part's line.
+ * actions of its own: `view`, which is the parent's `read`; `manage`, changing or removing the part's protection and who
+ * is named on it, which is for whoever made the part and for the parent's owner and managers (the owner, 2026-12-12);
+ * and every other action, which needs the parent's `edit` and then passes the part's line. Whoever made a part is its
+ * owner for as long as they may change the parent, and no longer.
  *
  * Not the protected places of decision 0044, which open only in approved browsers: those are about where content may
  * be read; a part is about who may change something inside it.
@@ -29,8 +30,8 @@ export type PartReach = (typeof partReaches)[number];
 export interface PartLine { edit: PartReach; actions?: Record<string, PartReach> }
 
 /**
- * The role a grant on a part gives: passing its line. There is no other: naming a viewer would give nothing, and who
- * manages a protection is who manages the parent, never someone the part names.
+ * The role a grant on a part gives: passing its line. There is no other: naming a viewer would give nothing, and
+ * someone the part names changes what it covers, not its protection.
  */
 export const PART_ROLE = "editor";
 export type PartRole = typeof PART_ROLE;
@@ -98,9 +99,11 @@ export interface PartDecision {
   named: boolean;
   /** Whether the caller is the parent's owner, who passes every part's line (the owner, 2026-12-11). */
   owner: boolean;
+  /** Whether the caller made the part and has a role that changes its parent: the part is theirs (the owner, 2026-12-12). */
+  maker: boolean;
   /**
-   * Whether the caller passes the part's own line, whatever the parent lets them do: the parent's owner, someone it
-   * names, or anyone when its line is `all`. Copies ask this (the owner's decision 4).
+   * Whether the caller passes the part's own line, whatever the parent lets them do: the parent's owner, its maker,
+   * someone it names, or anyone when its line is `all`. Copies ask this (the owner's decision 4).
    */
   passes: boolean;
   answers: Record<string, PartAnswer>;
@@ -111,7 +114,10 @@ export interface PartExplanation {
   part: Part;
   named: boolean;
   owner: boolean;
+  maker: boolean;
   passes: boolean;
+  /** Whether whoever made the part still may change the parent, and so still holds it: if not, it is the parent's managers'. */
+  held: boolean;
   /** How the part names the caller: by name, a group, a role, a set of people a module keeps. */
   sources: { via: "direct" | "group" | "role" | "members"; subject: Subject }[];
   /** The caller's role on the parent, and where it was checked. */

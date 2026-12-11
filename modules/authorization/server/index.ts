@@ -265,6 +265,7 @@ export const authorization: ServerModule = {
       repository,
       groupsOf: (workspace, userId) => memberships?.groupsOf(workspace, userId) ?? Promise.resolve([]),
       isMember: async (workspace, userId) => !memberships || (await memberships.of(userId)).some((entry) => entry.id === workspace),
+      roleOf: async (workspace, userId) => memberships ? (await memberships.of(userId)).find((entry) => entry.id === workspace)?.role : "member",
       // A disabled account may still be given a role: it is refused at the door, and the role waits for it.
       isServiceAccount: async (workspace, id) => (await serviceAccounts?.of(id))?.workspace === workspace,
       checkTrustedDomain: async (workspace, userId) => { await services.find(TRUSTED_DOMAINS)?.checkUser(workspace, userId, "share"); },

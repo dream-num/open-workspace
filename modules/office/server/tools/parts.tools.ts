@@ -25,7 +25,7 @@ import { capability, command, query } from "./define.ts";
  * channel (the owner's decision 3 of 2026-12-11), each authorized by the authorization service and audited by the
  * pipeline. A program protects a range or a sheet of a workbook, or an object of another document by its id, names
  * people on a part, takes them off, removes a protection, and asks for access to a part it may not change, which the
- * part's author and the file's owner and managers receive and grant.
+ * one who protected it and the file's owner receive and grant.
  */
 
 const file = { type: "string", description: "The document's file id, as drive.file.list gives it." };
@@ -35,7 +35,7 @@ const subject = {
   description: "Who: a person or service account as user, a group, members for everyone in the organization, or a set of people a module keeps, such as organization.role.",
   properties: { kind: { type: "string", description: "user, group, members, organization.role, organization.audience, chat.conversation." }, id: { type: "string" } },
 };
-const reach = { enum: ["all", "named"], description: "all: everyone who may edit the document; named: only the people the protection names, and the file's owner." };
+const reach = { enum: ["all", "named"], description: "all: everyone who may edit the document; named: only whoever protected it, the people the protection names and the file's owner." };
 const partView = {
   type: "object", required: ["id", "kind", "name", "line", "createdBy", "version", "you"],
   properties: {
@@ -148,7 +148,7 @@ export function partTools(options: PartToolsOptions): Capability[] {
     capability<{ file: string }>({
       ...query, id: "office.part.list",
       acts: [{ act: "read", resource: "drive.file", target: "file" }],
-      description: "Lists the protected parts of a document: protected ranges and sheets of a spreadsheet, protected sections, slides and elements of other documents. Each has its id, its kind, where the document holds it, who passes its line, what the caller may do with it, and, where the caller may see who has access, whom it names. Only the file's owner passes every part; others change a part only when it names them or is open to every editor.",
+      description: "Lists the protected parts of a document: protected ranges and sheets of a spreadsheet, protected sections, slides and elements of other documents. Each has its id, its kind, where the document holds it, who passes its line, what the caller may do with it, and, where the caller may see who has access, whom it names. The file's owner passes every part, and whoever protected one passes that; others change a part only when it names them or is open to every editor.",
       input: { type: "object", required: ["file"], additionalProperties: false, properties: { file } },
       output: { type: "object", required: ["parts"], properties: { parts: { type: "array", items: partView } } },
     }, async ({ file: id }, context) => {
@@ -163,7 +163,7 @@ export function partTools(options: PartToolsOptions): Capability[] {
     capability<{ file: string; sheet?: string; range?: string; object?: Named; name?: string; edit?: PartLine["edit"]; people?: { kind: string; id?: string }[] }>({
       ...command, id: "office.part.protect", idempotent: false,
       acts: [{ act: "edit", resource: "drive.file", target: "file" }],
-      description: "Protects a part of a document so that only the people it names, and the file's owner, change it: a range of a spreadsheet (`sheet` and `range`, as A1:C10), a whole sheet (`sheet` alone), or an object of a document, presentation, smart table or whiteboard by its kind and id (`object`). It narrows what editors of the file may do there and gives nobody more than the file does: a viewer named on it still only views. `edit: all` keeps it a marked part every editor still changes. Needs an editor's access to the file; the caller manages what they protect. Answers the part.",
+      description: "Protects a part of a document so that only the caller, the people it names and the file's owner change it: a range of a spreadsheet (`sheet` and `range`, as A1:C10), a whole sheet (`sheet` alone), or an object of a document, presentation, smart table or whiteboard by its kind and id (`object`). It narrows what editors of the file may do there and gives nobody more than the file does: a viewer named on it still only views. `edit: all` keeps it a marked part every editor still changes. Needs an editor's access to the file. The part is then the caller's for as long as they may edit the file: they change and remove its protection and name people on it. Answers the part.",
       input: {
         type: "object", required: ["file"], additionalProperties: false,
         properties: {
@@ -174,7 +174,7 @@ export function partTools(options: PartToolsOptions): Capability[] {
             entity: { type: "string", description: "For a doc.entity, what it is, such as table, drawing, custom-range, block-range or column-group." },
             on: { enum: ["slide", "master", "layout"], description: "For a slide.element, the kind of page it is on. Left out, a slide." } } },
           name: { type: "string", description: "What it is called in the list of protected parts." }, edit: reach,
-          people: { type: "array", items: subject, description: "Whom it names beside the caller, who changes what they protected." },
+          people: { type: "array", items: subject, description: "Whom it names beside the caller." },
         },
       },
       output: partView,
@@ -227,7 +227,7 @@ export function partTools(options: PartToolsOptions): Capability[] {
     capability<{ file: string; part: string; name?: string; edit?: PartLine["edit"]; expectedVersion?: number }>({
       ...command, id: "office.part.update", idempotent: false,
       acts: [{ act: "edit", resource: "drive.file", target: "file" }],
-      description: "Changes a protected part's name or line: `edit: named` lets only the people it names, and the file's owner, change it; `edit: all` lets every editor of the file. For the file's owner and managers. `expectedVersion` refuses the change when someone changed the part since it was read.",
+      description: "Changes a protected part's name or line: `edit: named` lets only whoever protected it, the people it names and the file's owner change it; `edit: all` lets every editor of the file. For whoever protected it and the file's owner and managers. `expectedVersion` refuses the change when someone changed the part since it was read.",
       input: { type: "object", required: ["file", "part"], additionalProperties: false, properties: { file, part: partId, name: { type: "string" }, edit: reach, expectedVersion: { type: "integer", minimum: 1 } } },
       output: partView,
     }, async (input, context) => {
@@ -245,7 +245,7 @@ export function partTools(options: PartToolsOptions): Capability[] {
     capability<{ file: string; part: string }>({
       ...command, id: "office.part.unprotect", effect: "destructive", idempotent: true,
       acts: [{ act: "edit", resource: "drive.file", target: "file" }],
-      description: "Removes a protection from a document: the part is then changed by every editor of the file again. For the file's owner and managers. Undoing it in the editor, or restoring a version that had it, puts it back with whom it names then. Answers whether it was in the document.",
+      description: "Removes a protection from a document: the part is then changed by every editor of the file again. For whoever protected it and the file's owner and managers. Undoing it in the editor, or restoring a version that had it, puts it back with whom it names then. Answers whether it was in the document.",
       input: { type: "object", required: ["file", "part"], additionalProperties: false, properties: { file, part: partId } },
       output: { type: "object", required: ["removed"], properties: { removed: { type: "boolean" } } },
     }, async (input, context) => {
@@ -263,7 +263,7 @@ export function partTools(options: PartToolsOptions): Capability[] {
     capability<{ file: string; part: string; subject: { kind: string; id?: string } }>({
       ...command, id: "office.part.grant", idempotent: true,
       acts: [{ act: "share", resource: "drive.file", target: "file", reaches: ["people"], undo: "office.part.revoke" }],
-      description: "Names a person, a group, everyone in the organization or a set of people such as an organization role on a protected part, so that they change it. It gives nothing beyond the file: someone who may not edit the file still may not change the part. For the file's owner and managers. Answers whom it names.",
+      description: "Names a person, a group, everyone in the organization or a set of people such as an organization role on a protected part, so that they change it. It gives nothing beyond the file: someone who may not edit the file still may not change the part. For whoever protected it and the file's owner and managers. Answers whom it names.",
       input: { type: "object", required: ["file", "part", "subject"], additionalProperties: false, properties: { file, part: partId, subject } },
       output: { type: "object", required: ["people"], properties: { people: { type: "array", items: { type: "object" } } } },
     }, async (input, context) => {
@@ -277,7 +277,7 @@ export function partTools(options: PartToolsOptions): Capability[] {
     capability<{ file: string; part: string; subject: { kind: string; id?: string } }>({
       ...command, id: "office.part.revoke", idempotent: true,
       acts: [{ act: "revoke", resource: "drive.file", target: "file", reaches: ["people"] }],
-      description: "Takes a person or a set of people off a protected part: they no longer change it, unless the file's owner. For the file's owner and managers; anyone may take themselves off. Answers whom it names.",
+      description: "Takes a person or a set of people off a protected part: they no longer change it. For whoever protected it and the file's owner and managers. Anyone may take themselves off, but whoever protected it, whose it stays while they may edit the file. Answers whom it names.",
       input: { type: "object", required: ["file", "part", "subject"], additionalProperties: false, properties: { file, part: partId, subject } },
       output: { type: "object", required: ["people"], properties: { people: { type: "array", items: { type: "object" } } } },
     }, async (input, context) => {
@@ -293,18 +293,20 @@ export function partTools(options: PartToolsOptions): Capability[] {
       acts: [{ act: "read", resource: "drive.file", target: "file" }],
       description: "Says why the caller may or may not change a protected part: their role on the file first, which the part can only narrow, then whether the part names them, its line, and for each action what drew the line.",
       input: { type: "object", required: ["file", "part"], additionalProperties: false, properties: { file, part: partId } },
-      output: { type: "object", required: ["part", "actions"], properties: { part: { type: "object" }, role: { type: ["string", "null"] }, owner: { type: "boolean" }, passes: { type: "boolean" }, sources: { type: "array" }, parent: { type: "object" }, actions: { type: "object" } } },
+      output: { type: "object", required: ["part", "actions"], properties: { part: { type: "object" }, role: { type: ["string", "null"] }, owner: { type: "boolean" }, maker: { type: "boolean" }, passes: { type: "boolean" }, sources: { type: "array" }, parent: { type: "object" }, actions: { type: "object" } } },
     }, async (input, context) => {
       const { authorization } = service();
       const part = await partOf(context, input.file, input.part);
-      return authorization.explainPart(context, ref(context, part.id));
+      // Whether its maker still may edit the file is for routing a request, and is not told to whoever reads the file.
+      const { held: _held, ...explained } = await authorization.explainPart(context, ref(context, part.id));
+      return explained;
     }),
 
     capability<{ file: string; part: string; message?: string }>({
       ...command, id: "office.part.request", idempotent: true,
       // The asking reaches people; reading the file does not, or every grant to read a file would need an audience.
       acts: [{ act: "read", resource: "drive.file", target: "file" }, { act: "create", resource: REQUEST_RESOURCE, reaches: ["people"] }],
-      description: "Asks for access to a protected part the caller may not change, as the refusal of a change or of a copy of the file suggests: the part's author and the file's owner and managers, or a shared drive's, receive the request and may grant it with workspace.request.decide, which names the caller on the part. Answers the request, or nothing to ask when the caller passes the part already.",
+      description: "Asks for access to a protected part the caller may not change, as the refusal of a change or of a copy of the file suggests: whoever protected the part and the file's owner, or a shared drive's managers, receive the request and may grant it with workspace.request.decide, which names the caller on the part. Answers the request, or nothing to ask when the caller passes the part already.",
       input: { type: "object", required: ["file", "part"], additionalProperties: false, properties: { file, part: partId, message: { type: "string", maxLength: 1000 } } },
       output: { type: "object", properties: { request: { type: ["object", "null"] } } },
     }, async (input, context) => {
@@ -318,9 +320,9 @@ export function partTools(options: PartToolsOptions): Capability[] {
 }
 
 /**
- * Routes a request for access to a protected part (the owner's decision 4): to its author and the file's owner and
- * managers, or a shared drive's managers, and grants it by naming the asker on the part, as the decider, whose own
- * right to do so the authorization service checks then.
+ * Routes a request for access to a protected part: to whoever protected it, while they may edit the file, and to the
+ * file's owner, or in a shared drive, which nobody owns, its managers (the owner, 2026-12-12). It is granted by naming
+ * the asker on the part, as the decider, whose own right to do so the authorization service checks then.
  */
 export function partRequests(options: Pick<PartToolsOptions, "authorization" | "documents">): Parameters<Requests["registerAccess"]>[0] {
   return {
@@ -333,10 +335,7 @@ export function partRequests(options: Pick<PartToolsOptions, "authorization" | "
       const entry = await options.documents.entry(context.workspace, explained.part.parent);
       if (!entry) return undefined;
       const owner = entry.sharedDriveId ? undefined : entry.owner;
-      // The file's managers, as its owner sees them: whoever asks may not see who has access, and is not told here.
-      const list = owner ? await authorization.access({ ...context, actor: { id: owner, name: owner, kind: "person" }, delegation: undefined }, { workspace: context.workspace, type: "drive.file", id: entry.id }).catch(() => undefined) : undefined;
-      const managers = (list?.grants ?? []).flatMap((grant) => grant.role === "manager" && grant.subject.kind === "user" ? [grant.subject.id] : []);
-      const people = [...new Set([explained.part.createdBy, ...(owner ? [owner] : []), ...managers])].filter((id) => id !== context.actor.id);
+      const people = [...new Set([...(explained.held ? [explained.part.createdBy] : []), ...(owner ? [owner] : [])])].filter((id) => id !== context.actor.id);
       const stage = [...people.map((id) => ({ kind: "person" as const, id })), ...(entry.sharedDriveId ? [{ kind: "managers" as const, type: "drive.drive", id: entry.sharedDriveId }] : [])];
       if (!stage.length) return undefined;
       return { route: [stage], name: explained.part.name || `A protected part of ${entry.name}`, payload: { file: explained.part.parent } };
@@ -346,8 +345,8 @@ export function partRequests(options: Pick<PartToolsOptions, "authorization" | "
     async withDecision(request, decider, decision, change) {
       if (decision === "approve") {
         const authorization = options.authorization();
-        if (!authorization?.admitToPart || !request.resource) throw new WorkspaceError("not_configured", "Protected parts need the authorization service.");
-        await authorization.admitToPart(decider, { workspace: decider.workspace, type: PART_TYPE, id: request.resource.id }, request.asker.id);
+        if (!authorization?.grantPart || !request.resource) throw new WorkspaceError("not_configured", "Protected parts need the authorization service.");
+        await authorization.grantPart(decider, { workspace: decider.workspace, type: PART_TYPE, id: request.resource.id }, { kind: "user", id: request.asker.id });
       }
       return change();
     },

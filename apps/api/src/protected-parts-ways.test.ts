@@ -40,7 +40,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.match(copied.body.message, /"Totals"/);
     const replaced = await call("PUT", routes.fileContent(id), { content: { ...protectedBook(id), resources: [] }, preview: "Plan" }, bob);
     assert.equal(replaced.status, 403, JSON.stringify(replaced.body));
-    // Its protections became parts of the file: named on nobody, so the owner alone changes what they cover.
+    // Its protections became parts of the file, its owner's: named on nobody, so the owner alone changes what they cover.
     const listed = async () => (await capability("office.part.list", { file: id }, ada)).body.parts as { id: string; kind: string; name: string; createdBy: string; where: object; people: unknown[] }[];
     const parts = await listed();
     assert.deepEqual(parts.map(({ kind, name, createdBy, where, people }) => [kind, name, createdBy, where, people]).sort(), [
@@ -69,7 +69,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.deepEqual(await database.access.partsUnder("default", "office.part", [older]), []);
   });
 
-  test(`PP1 on ${engine}: a whole copy leaves by no way for whoever does not pass every part, and the file does not change hands around them`, async (context) => {
+  test(`PP1 on ${engine}: a whole copy leaves by no way for whoever does not pass every part`, async (context) => {
     const { capability, call, person, ada, bob, cleo, sheet, allowed } = await world(context, engine);
     const made = await capability("office.part.protect", { file: sheet.id, range: "A1:B2", name: "Totals" }, ada);
     assert.equal(made.status, 200, JSON.stringify(made.body));
@@ -100,7 +100,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     // export too, so that whoever tries is told which part keeps them from it and whom to ask.
     assert.deepEqual(await allowed(bob, sheet.id, [UnitAction.View, UnitAction.Print, UnitAction.Copy, UnitAction.Duplicate, UnitAction.Export]), { View: true, Print: true, Copy: true, Duplicate: true, Export: true });
 
-    // In a shared drive nobody owns the file: its parts let through whom they name. Who moves it out would own it.
+    // In a shared drive nobody owns the file: its parts let through whom they name.
     const drive = await capability("drive.drive.create", { name: "Finance" }, ada);
     assert.equal(drive.status, 200, JSON.stringify(drive.body));
     assert.equal((await capability("drive.drive.member.add", { id: drive.body.id, userId: "bob", role: "contentManager" }, ada)).status, 200);
@@ -108,8 +108,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const inDrive = await capability("office.part.protect", { file: shared, range: "A1:B2", name: "Totals" }, ada);
     assert.equal(inDrive.status, 200, JSON.stringify(inDrive.body));
     assert.equal((await capability("office.sheet.write", { id: shared, cell: "A1", rows: [[1]] }, bob)).status, 403);
-    assert.equal((await capability("office.sheet.write", { id: shared, cell: "A1", rows: [[1]] }, ada)).status, 200, "its maker is named on it");
-    await refused("a move out of a shared drive", capability("drive.file.update", { id: shared, folder: null }, bob));
+    assert.equal((await capability("office.sheet.write", { id: shared, cell: "A1", rows: [[1]] }, ada)).status, 200, "it is its maker's");
     // "Why can or cannot" answers for the part, and the access review shows whom it names, what it is and what it is inside.
     const why = await capability("office.part.explain", { file: shared, part: inDrive.body.id }, bob);
     assert.equal(why.status, 200, JSON.stringify(why.body));
@@ -117,7 +116,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.deepEqual([why.body.actions.edit.allowed, why.body.actions.edit.limitedBy?.kind], [false, "part"], JSON.stringify(why.body));
     const reviewed = (await capability("authorization.review.byPerson", { userId: "ada", resourceType: "office.part" }, olga)).body;
     assert.deepEqual(reviewed.entries.map(({ resource }: { resource: object }) => resource), [{ type: "office.part", id: inDrive.body.id, part: { name: "Totals", parent: { type: "drive.file", id: shared } } }]);
-    // Asked for, the request reaches the part's author and the drive's managers.
+    // Asked for, the request reaches who protected the part and the drive's managers.
     const asked = await capability("office.part.request", { file: shared, part: inDrive.body.id }, bob);
     assert.equal(asked.status, 200, JSON.stringify(asked.body));
     const waiting = await capability("workspace.request.get", { id: asked.body.request.id }, ada);

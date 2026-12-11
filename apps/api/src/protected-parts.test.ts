@@ -7,7 +7,7 @@ import { world } from "./protected-parts.testing.ts";
 import type { Headers } from "./testing.ts";
 
 /*
- * Protected parts of documents (PP1, decision 0095; the owner's decisions of 2026-12-11), through the page's routes,
+ * Protected parts of documents (PP1, decision 0095; the owner's decisions of 2026-12-11 and 2026-12-12), through the page's routes,
  * HTTP and MCP, on SQLite and PostgreSQL. Ada owns a budget sheet; Bob edits it, Cleo manages it, Dan views it.
  *
  * - The SDK's authorization routes are answered: a part is made, listed, its people named; each object is answered as

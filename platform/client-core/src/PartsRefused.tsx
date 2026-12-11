@@ -9,7 +9,7 @@ import "./parts.css";
 /*
  * Protected parts of a resource (decision 0095), where a person meets one they do not pass: a copy that would take them
  * out of their protection, or a change of one. The page says which part it is and offers to ask for access to it; the
- * part's author and the file's owner and managers get the request. What a part is called and which capability asks for
+ * one who protected the part and the file's owner get the request. What a part is called and which capability asks for
  * it come from the server's refusal, so nothing here knows a document.
  */
 

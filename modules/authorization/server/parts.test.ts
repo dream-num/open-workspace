@@ -8,7 +8,7 @@ import { memoryAccess } from "./memory.ts";
 import { createAuthorization } from "./service.ts";
 
 /*
- * Parts of a resource (PP1, decision 0095; the owner's decisions of 2026-12-11): a part is decided under its parent and
+ * Parts of a resource (PP1, decision 0095; the owner's decisions of 2026-12-11 and 2026-12-12): a part is decided under its parent and
  * can only take away from the parent's answer. Ada owns "sheet". Bob is an editor of it, Cleo a manager, Dan a viewer,
  * and Erin, in the group "finance", an editor through it.
  */
@@ -50,7 +50,7 @@ const refused = async (work: Promise<unknown>) => {
 const answers = async (authorization: Awaited<ReturnType<typeof setup>>["authorization"], who: string, id: string, actions = ["view", "edit", "manage"]) =>
   Object.fromEntries(Object.entries((await authorization.decideParts!(as(who), "office.part", "sheet", [id], actions)).get(id)!.answers).map(([action, answer]) => [action, answer.allowed]));
 
-test("protecting is an editor's action on the file, and its maker passes what they protected without managing it", async () => {
+test("protecting is an editor's action on the file, and its maker passes and manages what they protected", async () => {
   const { authorization, changes, made } = await setup();
   assert.equal((await authorization.check(as("bob"), file("sheet"), "protect")).capabilities.canProtect, true);
   assert.equal((await refused(authorization.check(as("dan"), file("sheet"), "protect"))).message, "Protecting a part of it needs an editor's access.");
@@ -60,7 +60,7 @@ test("protecting is an editor's action on the file, and its maker passes what th
   assert.deepEqual(await authorization.partGrants!(as("bob"), part(made1.id)), [{ subject: { kind: "user", id: "bob" }, grantedBy: "bob", grantedAt: 1000 }]);
   assert.deepEqual(changes, [{ type: "office.part", change: { subject: { kind: "user", id: "bob" }, role: "editor", parent: "sheet" } }]);
   assert.deepEqual(made, [{ id: made1.id, what: "created" }]);
-  assert.deepEqual(await answers(authorization, "bob", made1.id), { view: true, edit: true, manage: false });
+  assert.deepEqual(await answers(authorization, "bob", made1.id), { view: true, edit: true, manage: true });
   // The owner passes every line already: nobody names them, not even themselves.
   const owners = await authorization.createPart!(as("ada"), { type: "office.part", parent: "sheet", kind: "sheet", line: { edit: "named" }, named: [{ kind: "user", id: "ada" }] });
   assert.deepEqual(await authorization.partGrants!(as("ada"), part(owners.id)), []);
@@ -75,7 +75,7 @@ test("a part narrows the file and never widens it: only the owner passes its lin
   assert.deepEqual(await answers(authorization, "cleo", totals.id), { view: true, edit: false, manage: true });
   const refusal = await refused(authorization.checkPart!(as("bob"), part(totals.id), "edit"));
   assert.equal(refusal.code, "forbidden");
-  assert.match(refusal.message, /protected: only the people its protection names/);
+  assert.match(refusal.message, /protected: only whoever protected it/);
   assert.deepEqual(refusal.detail, { part: { id: totals.id, name: "" }, needs: "editor" });
   // The owner names Bob, and a viewer, Dan: Bob passes; Dan gains nothing, because he may not change the file.
   await authorization.grantPart!(as("ada"), part(totals.id), { kind: "user", id: "bob" });
@@ -91,44 +91,66 @@ test("a part narrows the file and never widens it: only the owner passes its lin
   assert.equal((await refused(authorization.decideParts!(as("bob"), "office.part", "sheet", [totals.id], ["edit"]))).code, "not_found");
 });
 
-test("managing a part is for the file's owner and managers: an editor who made it changes neither its line nor its names", async () => {
+test("a part is its maker's: they change its line and whom it names, and so do the file's owner and managers, but nobody it names", async () => {
   const { authorization, made } = await setup();
   const bobs = await bound(authorization, "bob", { kind: "sheet", line: { edit: "named", actions: { sort: "all" } }, named: [{ kind: "group", id: "finance" }] });
-  assert.deepEqual((await authorization.partGrants!(as("ada"), part(bobs.id))).map(({ subject }) => (subject as { id: string }).id).sort(), ["bob", "finance"]);
+  const named = async () => (await authorization.partGrants!(as("ada"), part(bobs.id))).map(({ subject }) => (subject as { id: string }).id).sort();
+  assert.deepEqual(await named(), ["bob", "finance"]);
+  // Erin, whom it names through her group, changes what it covers and not its protection; the same for its line and name.
+  assert.equal((await answers(authorization, "erin", bobs.id)).edit, true);
   for (const work of [
-    () => authorization.grantPart!(as("bob"), part(bobs.id), { kind: "user", id: "dan" }), () => authorization.revokePart!(as("bob"), part(bobs.id), { kind: "group", id: "finance" }),
-    () => authorization.changePart!(as("bob"), part(bobs.id), { line: { edit: "all" } }), () => authorization.changePart!(as("erin"), part(bobs.id), { name: "Mine" }),
+    () => authorization.grantPart!(as("erin"), part(bobs.id), { kind: "user", id: "dan" }), () => authorization.revokePart!(as("erin"), part(bobs.id), { kind: "group", id: "finance" }),
+    () => authorization.changePart!(as("erin"), part(bobs.id), { line: { edit: "all" } }), () => authorization.changePart!(as("erin"), part(bobs.id), { name: "Mine" }),
   ]) {
     const refusal = await refused(work());
     assert.deepEqual([refusal.code, refusal.detail], ["forbidden", { part: { id: bobs.id, name: "" }, needs: "manager" }]);
   }
+  // Bob, who made it, names Dan, takes the group off, and renames it.
+  await authorization.grantPart!(as("bob"), part(bobs.id), { kind: "user", id: "dan" });
+  await authorization.revokePart!(as("bob"), part(bobs.id), { kind: "group", id: "finance" });
+  assert.deepEqual(await named(), ["bob", "dan"]);
+  assert.equal((await answers(authorization, "erin", bobs.id)).edit, false);
+  assert.equal((await authorization.changePart!(as("bob"), part(bobs.id), { name: "Payroll" })).name, "Payroll");
   assert.equal((await refused(authorization.grantPart!(as("cleo"), part(bobs.id), { kind: "user", id: "stranger" }))).code, "invalid_input");
   assert.equal((await refused(authorization.grantPart!(as("cleo"), part(bobs.id), { kind: "user", id: "ada" }))).code, "conflict");
+  // It stays his: nobody takes his name off it, not he himself either.
+  for (const who of ["ada", "cleo", "bob"]) assert.equal((await refused(authorization.revokePart!(as(who), part(bobs.id), { kind: "user", id: "bob" }))).code, "conflict", who);
   // A line of its own for one action: anyone who may change the file sorts.
   assert.deepEqual(await answers(authorization, "cleo", bobs.id, ["edit", "sort"]), { edit: false, sort: true });
-  const changed = await authorization.changePart!(as("cleo"), part(bobs.id), { line: { edit: "all" }, name: "Inputs", expectedVersion: 2 });
-  assert.deepEqual([changed.version, changed.name, changed.line], [3, "Inputs", { edit: "all" }]);
-  assert.equal((await refused(authorization.changePart!(as("cleo"), part(bobs.id), { name: "Late", expectedVersion: 2 }))).code, "conflict");
-  assert.deepEqual(made.map((entry) => entry.what), ["created", "bound", "changed"]);
-  // Someone named leaves by themselves; the explanation says what the file gives and what the part takes away.
-  await authorization.revokePart!(as("bob"), part(bobs.id), { kind: "user", id: "bob" });
+  // A manager of the file manages a part somebody else made, without passing it.
+  const changed = await authorization.changePart!(as("cleo"), part(bobs.id), { line: { edit: "all" }, name: "Inputs", expectedVersion: 3 });
+  assert.deepEqual([changed.version, changed.name, changed.line], [4, "Inputs", { edit: "all" }]);
+  assert.equal((await refused(authorization.changePart!(as("cleo"), part(bobs.id), { name: "Late", expectedVersion: 3 }))).code, "conflict");
+  assert.deepEqual(made.map((entry) => entry.what), ["created", "bound", "changed", "changed"]);
+  // Someone else named leaves by themselves; the explanation says what the file gives and what the part takes away.
+  await authorization.revokePart!(as("dan"), part(bobs.id), { kind: "user", id: "dan" });
+  assert.deepEqual(await named(), ["bob"]);
   const why = await authorization.explainPart!(as("cleo"), part(bobs.id));
-  assert.deepEqual([why.named, why.owner, why.passes, why.parent, why.actions.edit], [false, false, true, { type: "drive.file", id: "sheet", role: "manager" }, { allowed: true }]);
+  assert.deepEqual([why.named, why.owner, why.maker, why.held, why.passes, why.parent, why.actions.edit], [false, false, false, true, true, { type: "drive.file", id: "sheet", role: "manager" }, { allowed: true }]);
   await authorization.changePart!(as("ada"), part(bobs.id), { line: { edit: "named" } });
   assert.deepEqual((await authorization.explainPart!(as("cleo"), part(bobs.id))).actions.edit, { allowed: false, limitedBy: { kind: "part", where: bobs.id, needs: "editor" } });
   assert.deepEqual((await authorization.explainPart!(as("dan"), part(bobs.id))).actions.edit, { allowed: false, limitedBy: { kind: "role", needs: "editor" } });
+  const own = await authorization.explainPart!(as("bob"), part(bobs.id));
+  assert.deepEqual([own.maker, own.passes, own.actions.edit.allowed, own.actions.manage.allowed], [true, true, true, true]);
 });
 
-test("a request for a part is answered by who manages it or by its author, who admits the asker and nothing more", async () => {
+test("a maker who may no longer change the file holds the part no more: the file's owner and managers do", async () => {
   const { authorization } = await setup();
   const bobs = await bound(authorization, "bob", { kind: "sheet", line: { edit: "named" } });
-  assert.equal((await refused(authorization.admitToPart!(as("erin"), part(bobs.id), "erin"))).code, "forbidden");
-  assert.deepEqual((await authorization.admitToPart!(as("bob"), part(bobs.id), "dan")).map(({ subject }) => (subject as { id: string }).id).sort(), ["bob", "dan"]);
-  await authorization.admitToPart!(as("cleo"), part(bobs.id), "erin");
+  // Only a viewer now: the part is not his to manage, and his name can be taken off it.
+  await authorization.grant(as("ada"), file("sheet"), { kind: "user", id: "bob" }, "viewer");
+  assert.deepEqual(await answers(authorization, "bob", bobs.id), { view: true, edit: false, manage: false });
+  assert.equal((await refused(authorization.changePart!(as("bob"), part(bobs.id), { name: "Mine" }))).code, "forbidden");
+  assert.equal((await authorization.explainPart!(as("cleo"), part(bobs.id))).held, false);
+  assert.deepEqual(await authorization.revokePart!(as("cleo"), part(bobs.id), { kind: "user", id: "bob" }), []);
+  assert.deepEqual((await authorization.unpassedParts!(as("bob"), file("sheet"))).map((found: Part) => found.id), [bobs.id]);
+  // Gone from the file altogether: a manager names who goes on with it. Back as an editor, it is his again.
+  await authorization.revoke(as("ada"), file("sheet"), { kind: "user", id: "bob" });
+  assert.equal((await refused(authorization.grantPart!(as("bob"), part(bobs.id), { kind: "user", id: "dan" }))).code, "not_found");
+  await authorization.grantPart!(as("cleo"), part(bobs.id), { kind: "user", id: "erin" });
   assert.equal((await answers(authorization, "erin", bobs.id)).edit, true);
-  // An author who may no longer change it admits nobody.
-  await authorization.revokePart!(as("ada"), part(bobs.id), { kind: "user", id: "bob" });
-  assert.equal((await refused(authorization.admitToPart!(as("bob"), part(bobs.id), "cleo"))).code, "forbidden");
+  await authorization.grant(as("ada"), file("sheet"), { kind: "user", id: "bob" }, "editor");
+  assert.deepEqual(await answers(authorization, "bob", bobs.id), { view: true, edit: true, manage: true });
 });
 
 test("an id that names no part of the file is answered closed, and a part of another file is no part of this one", async () => {

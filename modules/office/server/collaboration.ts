@@ -587,6 +587,7 @@ export function setUpCollaboration(options: CollaborationOptions) {
       const data = (await documents.read(by, unitID).catch(() => undefined))?.snapshot;
       return data === undefined ? undefined : { data, open: () => collaboration.open(by, unitID) };
     },
+    makerOf: async (workspace, unitID) => (await documents?.entry(workspace, unitID))?.owner,
     ownerOf: async (workspace, unitID) => { const entry = await documents?.entry(workspace, unitID); return entry?.sharedDriveId ? undefined : entry?.owner; },
     async submit(unitID, mutations, revision) {
       const found = await unitOf(unitID);

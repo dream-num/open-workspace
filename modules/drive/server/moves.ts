@@ -114,13 +114,6 @@ export async function prepareMove(repository: FilesRepository, access: FilesAcce
     }
   }
   if (entry.parentId && entry.parentId !== patch.parentId) await access.check(caller, entry.parentId, "create_child");
-  // A move that gives files another owner or another shared drive gives their protected parts to others too, as a copy
-  // would: it needs what a copy needs (PP1, the owner's decision 4).
-  const owner = entry.parentId ? catalog.find((file) => file.id === entry.parentId)?.owner : user;
-  if (source !== target || (!target && owner !== previous.owner)) {
-    const moved = descendants(catalog, id);
-    for (const file of catalog) if (moved.has(file.id) && file.kind !== "folder" && file.kind !== "upload" && !file.source) await access.partsPassed(caller, file.id);
-  }
 
   // Enforce shared-drive hard item count and folder nesting depth limits (BP32).
   const driveLimits = target && readLimits ? await readLimits(workspace) : undefined;

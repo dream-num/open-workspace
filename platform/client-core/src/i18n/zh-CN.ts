@@ -1200,7 +1200,7 @@ export default {
   "workspace.resourceCard.summarizeFile": "总结此文件",
   "workspace.resourceCard.restricted": "你没有访问权限",
   "workspace.parts.refusedTitle": "此文件包含受保护的部分",
-  "workspace.parts.refused": "创建副本、下载或移交给其他所有者，会让你无权更改的部分脱离保护。你可以申请这些部分的权限，或请有权限的人代为操作。",
+  "workspace.parts.refused": "创建副本或下载，会让你无权更改的部分脱离保护。你可以申请这些部分的权限，或请有权限的人代为操作。",
   "workspace.parts.list": "你无权更改的受保护部分",
   "workspace.parts.unnamed": "未命名的受保护部分",
   "workspace.parts.ask": "申请权限",

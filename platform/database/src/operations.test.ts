@@ -98,11 +98,14 @@ for (const kind of ["sqlite", "postgres"] as const) {
     await journal.flush();
 
     const set = join(temporary("sets"), "set");
+    mkdirSync(join(config.data, "search-index", "v1"), { recursive: true });
+    writeFileSync(join(config.data, "search-index", "v1", "segment"), "derived terms");
     const passphrase = "the customer's key, kept apart";
     const manifest = await backUp({ config, to: set, passphrase, journal: { target: journalDirectory, last: journal.last } });
     assert.equal(manifest.journal?.last?.seq, 1);
     assert.deepEqual((await verifySet(set, passphrase)).problems, []);
     assert.ok(manifest.parts.some((part) => part.path === "data/blobs/budget"));
+    assert.ok(!manifest.parts.some(part => part.path.startsWith("data/search-index/")));
     assert.ok(manifest.parts.some((part) => part.role === "secret-key"));
 
     // After the backup: the share is taken back, and the journal keeps it.

@@ -256,7 +256,7 @@ export async function backUp(options: BackupOptions): Promise<BackupManifest> {
       if (!set.encrypted) throw new Error(mailKeyRequired);
       if (!mailCopied) throw new Error("The managed mail installation is incomplete or changed during backup. Finish installing it and retry.");
     }
-    if (LEFT_OUT.test(path) || MAIL_DATABASE_FILES.test(path) || path === "mail/stalwart.log") continue;
+    if (path.startsWith("search-index/") || LEFT_OUT.test(path) || MAIL_DATABASE_FILES.test(path) || path === "mail/stalwart.log") continue;
     const full = resolve(config.data, path);
     if (full === inside || full.startsWith(inside + sep)) continue;
     await set.add(`data/${path}`, "originals", createReadStream(full));

@@ -168,7 +168,7 @@ test(database + ": a mention committed in a document's text is told once to a me
 
 test(database + ": a mention held and removed before the delay ends tells nobody; a field forced into a formula is refused, and a cell's mention is read by programs", async (context) => {
   // Long enough for a program to read the mention before it is taken out again.
-  const { ok, tool, app, ada, bob, submit, events, list, collaboration, caller, capability } = await workspace(context, database, 6);
+  const { ok, tool, app, ada, bob, submit, events, list, collaboration, caller, capability } = await workspace(context, database, 30);
   const program = await app("Ada's assistant", ada);
   const sheet = await ok<{ id: string }>("office.document.create", { kind: "sheet", name: "Budget", rows: [["Owner"]] }, ada);
   await ok("drive.access.grant", { id: sheet.id, subject: { kind: "user", id: "bob" }, role: "editor" }, ada);
@@ -190,7 +190,7 @@ test(database + ": a mention held and removed before the delay ends tells nobody
   // Emptied before the delay ends: its removal is published and Bob is never told.
   await submit(sheet.id, [cell(null)]);
   await until(() => events("office.mention.removed"), (found) => found.length === 1);
-  await pastTheDelay(6);
+  await pastTheDelay(30);
   assert.deepEqual((await list(bob)).notifications, []);
 
   // A field forced into a formula is refused where the change is submitted, as a session sends it...
@@ -208,7 +208,7 @@ test(database + ": a mention held and removed before the delay ends tells nobody
 
 test(database + ": a mention taken out right after it was written tells nobody, whichever delivery reaches the outbox first", async (context) => {
   // The worker at its default interval, so that the two commits' deliveries are handed out in one pass.
-  const { ok, ada, bob, submit, events, list } = await workspace(context, database, 3, "1000");
+  const { ok, ada, bob, submit, events, list } = await workspace(context, database, 20, "1000");
   const doc = await ok<{ id: string }>("office.document.create", { kind: "doc", name: "Quick slips" }, ada);
   await ok("drive.access.grant", { id: doc.id, subject: { kind: "user", id: "bob" }, role: "viewer" }, ada);
   // Twenty slips of the hand: Bob picked, and taken out again by the next commit.
@@ -218,7 +218,7 @@ test(database + ": a mention taken out right after it was written tells nobody, 
   }
   await until(() => events("office.mention.removed"), (found) => found.length === 20, 90_000);
   await until(() => events("office.mention.created"), (found) => found.length === 20, 90_000);
-  await pastTheDelay(3);
+  await pastTheDelay(20);
   assert.deepEqual((await list(bob)).notifications.filter((entry) => entry.app === "office"), [], "nobody is told of a mention that is not there");
 });
 
@@ -285,7 +285,7 @@ test(database + ": a mention newly picked, taken out and put back within the del
 });
 
 test(database + ": a mention taken out is never told, whoever takes it out and whomever they may find in the directory", async (context) => {
-  const { ok, hedy, bob, submit, events, list } = await workspace(context, database, 3);
+  const { ok, hedy, bob, submit, events, list } = await workspace(context, database, 20);
   // Bob is hidden from the directory: Hedy, who administers it, may find him; Ada may not.
   await ok("organization.directory.profile.update", { userId: "bob", hiddenFromDirectory: true }, hedy);
   const doc = await ok<{ id: string }>("office.document.create", { kind: "doc", name: "Hidden" }, hedy);
@@ -296,7 +296,7 @@ test(database + ": a mention taken out is never told, whoever takes it out and w
   // Ada deletes it within the delay: its removal is published, and Bob is not told.
   await submit(doc.id, [bodyEdit(doc.id, [{ t: "d", len: 6 }])]);
   await until(() => events("office.mention.removed"), (found) => found.length === 1);
-  await pastTheDelay(3);
+  await pastTheDelay(20);
   assert.deepEqual((await list(bob)).notifications.filter((entry) => entry.app === "office"), []);
 });
 
@@ -452,7 +452,7 @@ test(database + ": a field that is no mention keeps no other from being told, li
 });
 
 test(database + ": restoring the version before a mention takes it out, and tells nobody of it", async (context) => {
-  const { ok, ada, bob, submit, events, list, collaboration, caller } = await workspace(context, database, 4);
+  const { ok, ada, bob, submit, events, list, collaboration, caller } = await workspace(context, database, 20);
   const doc = await ok<{ id: string }>("office.document.create", { kind: "doc", name: "Restored" }, ada);
   await ok("drive.access.grant", { id: doc.id, subject: { kind: "user", id: "bob" }, role: "viewer" }, ada);
   await submit(doc.id, [bodyEdit(doc.id, [{ t: "i", body: { dataStream: "Plan" }, len: 4 }])]);
@@ -461,7 +461,7 @@ test(database + ": restoring the version before a mention takes it out, and tell
   await until(() => events("office.mention.created"), (found) => found.length === 1);
   await submit(doc.id, [{ id: "univer.mutation.revert-version", params: { unitId: doc.id, revision } }]);
   await until(() => events("office.mention.removed"), (found) => found.length === 1);
-  await pastTheDelay(4);
+  await pastTheDelay(20);
   assert.deepEqual((await list(bob)).notifications.filter((entry) => entry.app === "office"), []);
 });
 

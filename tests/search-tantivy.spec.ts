@@ -19,7 +19,7 @@ test("local keyword search stays available during a rebuild and reports database
     await page.goto(site.origin + "/#/admin/knowledge");
     const connection = page.getByRole("region", { name: "Search index connection" });
     const rebuild = connection.getByRole("button", { name: "Rebuild local index" });
-    await expect(connection).toContainText("pending resources");
+    await expect(connection).toContainText("pending resource");
     const health = await (await page.request.get(site.origin + "/workspace-api/health/ready")).json();
     expect(health.ready).toBe(true);
     if (health.search.state === "fallback_database") {
@@ -31,6 +31,7 @@ test("local keyword search stays available during a rebuild and reports database
         await refresh.click();
         await expect(rebuild).toBeEnabled({ timeout: 1000 });
         await expect(connection).toContainText("The local Tantivy index is up to date.");
+        await expect(connection).toContainText("1 passage · 0 pending resources");
       };
       await expect(current).toPass({ timeout: 20_000 });
       const requested = page.waitForResponse(response => response.url().endsWith("/knowledge.search.rebuild"));

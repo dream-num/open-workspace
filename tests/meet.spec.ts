@@ -216,7 +216,9 @@ test("the caller and the invited person enter a direct call and another member s
     await caller.getByRole("button", { name: "Call", exact: true }).click();
     await expect(caller.getByRole("button", { name: "Leave call" })).toBeVisible();
     await visit(invitee, "#/meet");
-    await invitee.getByRole("alertdialog").getByRole("button", { name: "Accept" }).click();
+    const incoming = invitee.getByRole("alertdialog");
+    await expect(incoming.getByRole("heading", { name: "Hedy Lamarr" })).toBeVisible();
+    await incoming.getByRole("button", { name: "Accept" }).click();
     await expect(invitee.getByTestId("tile")).toHaveCount(2);
     await visit(other, new URL(caller.url()).hash);
     await expect(other.getByRole("heading", { name: "You can't join this call" })).toBeVisible();

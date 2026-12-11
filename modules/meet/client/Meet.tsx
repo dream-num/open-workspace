@@ -9,10 +9,11 @@ import { keep, KeptPlace } from "@open-workspace/client-core/kept";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { deviceTimeZone, useLocalizationPreferences } from "@open-workspace/client-core/localization";
+import { readCard } from "@open-workspace/client-core/people/directory";
 import { AppsLauncher, errorText, ProductIcon } from "@open-workspace/client-core/shell";
 import { CalendarDays, Check, ChevronLeft, ChevronRight, Copy, Keyboard, Link, Phone, Plus, Search, Users, Video, VideoCall, X } from "@open-workspace/client-core/ui/icons";
 import { meetingCodeOf } from "@open-workspace/core/meeting-code";
-import type { CallView, InvitationView } from "@open-workspace/core/call";
+import type { CallView, InvitationView, ParticipantView } from "@open-workspace/core/call";
 import type { AttendeeNotesView } from "@open-workspace/core/call-agent";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { addDays } from "@open-workspace/intl/time";
@@ -386,7 +387,7 @@ function Calls({ off }: { off: boolean }) {
 function Ringer() {
   const t = useT();
   const [ringing, setRinging] = useState<InvitationView[]>([]);
-  const [caller, setCaller] = useState<Record<string, string>>({});
+  const [caller, setCaller] = useState<ParticipantView["user"]>();
   const read = useCallback(() => {
     void callCapability<{ invitations: InvitationView[] }>("rtc.call.ringing", {}).then((answer) => setRinging(answer.invitations), () => undefined);
   }, []);
@@ -400,11 +401,15 @@ function Ringer() {
     return () => clearTimeout(timer);
   }, [ringing, read]);
   const current = ringing.find((entry) => entry.call !== partsOf(location.hash.slice(1).split("?")[0])[1]);
+  const invitedBy = current?.invitedBy;
   useEffect(() => {
-    if (!current || caller[current.call]) return;
-    void callCapability<{ participants: { user: { id: string; name: string } }[] }>("rtc.call.get", { call: current.call })
-      .then((answer) => setCaller((known) => ({ ...known, [current.call]: answer.participants.find((entry) => entry.user.id === current.invitedBy)?.user.name ?? current.invitedBy })), () => undefined);
-  }, [current, caller]);
+    if (!invitedBy) return;
+    let live = true;
+    void readCard(invitedBy).then(card => {
+      if (live) setCaller({ id: invitedBy, name: card?.name ?? invitedBy, picture: card?.picture });
+    });
+    return () => { live = false; };
+  }, [invitedBy]);
   useEffect(() => {
     if (current && "vibrate" in navigator) navigator.vibrate?.([400, 200, 400]);
   }, [current]);
@@ -414,11 +419,11 @@ function Ringer() {
     try { await callCapability("rtc.call.answer", { call: current.call, accept: false }); } catch (error) { if (!(error instanceof CapabilityRefusal)) throw error; }
     read();
   };
-  const name = caller[current.call] ?? "";
+  const shown = caller?.id === current.invitedBy ? caller : undefined;
   return <div className="mr" role="alertdialog" aria-labelledby="mr-title" aria-describedby="mr-text">
-    <Avatar id={current.invitedBy} name={name || "?"} size={64}/>
+    <Avatar id={current.invitedBy} name={shown?.name ?? "?"} picture={shown?.picture} size={64}/>
     <div>
-      <h2 id="mr-title">{name}</h2>
+      <h2 id="mr-title">{shown?.name}</h2>
       <p id="mr-text">{t("meet.ring.incoming")}</p>
     </div>
     <div className="mr-actions">

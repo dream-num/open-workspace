@@ -1184,7 +1184,12 @@ export async function compose(config: Config, available: ServerModule[] = instal
     const reachable = await database.ping().then(() => true, () => false);
     if (!reachable) return reply.code(503).send({ ready: false, reason: "The database does not answer." });
     const bytesReachable = await storage.stores.ping().then(() => true, () => false);
-    return bytesReachable ? reply.send({ ready: true }) : reply.code(503).send({ ready: false, reason: "The file storage does not answer." });
+    if (!bytesReachable) return reply.code(503).send({ ready: false, reason: "The file storage does not answer." });
+    // A derived index never gates readiness. Only deployment totals may cross this unauthenticated boundary.
+    const index = host.started.find(entry => entry.module.manifest.id === "knowledge")?.running.measures?.();
+    const search = index && { state: index.search_active ? "active" : index.search_catching_up ? "catching_up" : "fallback_database",
+      docs: index.search_documents, lag: index.search_lag, diskBytes: index.search_disk_bytes };
+    return reply.send({ ready: true, ...(search && { search }) });
   });
   app.get("/readyz", { schema: { summary: "Single-machine readiness probe with dependency and optional service summary", ...health } }, async (_request, reply) => {
     reply.header("Cache-Control", "no-store");

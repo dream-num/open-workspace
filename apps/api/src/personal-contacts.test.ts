@@ -23,7 +23,7 @@ copilotScenario("AT-35 and GAT-27: private international contacts, repeatable vC
   assert.equal((await app.capability("contacts.contact.list", {}, guest)).status, 403);
   const starters = await ok("automation.starter.list");
   assert.deepEqual(starters.filter((s: {type: string}) => s.type.startsWith("contacts.contact.")).map((s: {type: string}) => s.type).sort(),
-    ["created", "deleted", "merged", "updated"].map(s => "contacts.contact." + s));
+    ["created", "deleted", "dismissed", "merged", "purged", "updated"].map(s => "contacts.contact." + s));
   async function observe(who: typeof ada) {
     const flow = await ok("automation.flow.create", { definition: {
       document: { dsl: flowDslVersion, namespace: "default", name: "new-contact", version: "1.0.0", title: "Read my new contact" },
@@ -134,4 +134,126 @@ copilotScenario("a private contact starter that is waiting stops when its member
   assert.equal(stopped.error.code, "forbidden");
   assert.ok(!stopped.steps.some((step: { name: string }) => step.name === "finish"));
   assert.deepEqual((await ok("workspace.event.list", { types: ["contacts.contact.created"] })).events, []);
+});
+
+copilotScenario("BP50: a private, versioned selection moves to Trash, recovers or expires after 30 days", async (t, db) => {
+  const day = 24 * 60 * 60 * 1000;
+  let now = Date.now();
+  const app = await accountsServer(t, { ...db, WORKSPACE_MODULES: "organization,authorization,contacts" }, undefined, { clock: () => now });
+  const ada = await app.person("Ada", "member", "default", 32 * day);
+  const bob = await app.person("Bob", "member", "default", 32 * day);
+  async function ok(id: string, input: object = {}, who = ada) {
+    const response = await app.capability(id, input, who);
+    assert.equal(response.status, 200, id + ": " + JSON.stringify(response.body));
+    return response.body;
+  }
+  const ref = ({ id, version }: { id: string; version: number }) => ({ id, version });
+  const keepLabel = await ok("contacts.label.create", { name: "Customers" });
+  const retiredLabel = await ok("contacts.label.create", { name: "Last year" });
+  const extraFields = [{ label: "Office", value: "North" }];
+  const first = await ok("contacts.contact.create", {
+    contact: { name: { full: "Alex Lee" }, starred: true, extraFields, labelIds: [keepLabel.id, retiredLabel.id] },
+  });
+  const second = await ok("contacts.contact.create", { contact: { name: { full: "Sam Lee" } } });
+  const contacts = [ref(first), ref(second)];
+  const stale = await app.capability("contacts.contact.trash", { contacts: [ref(first), { id: second.id, version: second.version + 1 }] }, ada);
+  assert.equal(stale.status, 409);
+  assert.equal((await ok("contacts.contact.list")).contacts.length, 2);
+  assert.deepEqual(await ok("contacts.trash.list"), []);
+  assert.deepEqual((await ok("workspace.event.list", { types: ["contacts.contact.deleted"] })).events, []);
+  assert.equal((await app.capability("contacts.contact.trash", { contacts: [ref(first), ref(first)] }, ada)).status, 400);
+  await ok("contacts.contact.trash", { contacts });
+  assert.deepEqual((await ok("contacts.contact.list")).contacts, []);
+  const trash = await ok("contacts.trash.list");
+  assert.deepEqual(trash.map((row: { contact: { id: string } }) => row.contact.id).sort(), contacts.map(row => row.id).sort());
+  assert.ok(trash.every((row: { reason: string; deletedAt: number }) => row.reason === "deleted" && row.deletedAt === now));
+  assert.deepEqual(await ok("contacts.trash.list", {}, bob), []);
+  assert.equal((await app.capability("contacts.trash.change", { contacts, action: "recover" }, bob)).status, 409);
+  const program = await app.app("Contact recovery", ada, {
+    scope: "read",
+    items: [{ type: "open_workspace_grant", actions: ["read"], resource: { kind: "contacts.list", id: "Ada" } }],
+  });
+  const result = await app.mcp("tools/call", { name: "contacts_trash_list", arguments: {} }, program.headers);
+  assert.ok(!result.body.result?.isError, JSON.stringify(result.body));
+  assert.deepEqual(JSON.parse(result.body.result.content[0].text), trash);
+  const denied = await app.mcp("tools/call", { name: "contacts_trash_change", arguments: { contacts, action: "purge" } }, program.headers);
+  assert.ok(denied.body.result?.isError || denied.body.error);
+  await ok("contacts.label.delete", { id: retiredLabel.id });
+  await ok("contacts.trash.change", { contacts: [ref(first)], action: "undo" });
+  const recovered = await ok("contacts.contact.get", { id: first.id });
+  assert.ok(recovered.version > first.version);
+  assert.equal(recovered.starred, true);
+  assert.deepEqual(recovered.extraFields, extraFields);
+  assert.deepEqual(recovered.sources, first.sources);
+  assert.deepEqual(recovered.labelIds, [keepLabel.id]);
+  assert.equal((await app.capability("contacts.contact.delete", { id: first.id, expectedVersion: first.version }, ada)).status, 409);
+  await ok("contacts.trash.change", { contacts: [ref(second)], action: "purge" });
+  assert.equal((await app.capability("contacts.trash.change", { contacts: [ref(second)], action: "recover" }, ada)).status, 409);
+  const card = ["BEGIN:VCARD", "VERSION:4.0", "UID:phone", "FN:Alex Lee", "TEL:+12025550131", "END:VCARD"].join("\r\n");
+  const url = `/workspace-api/carddav/addressbooks/Ada/contacts/${first.id}.vcf`;
+  const davHeaders = { ...ada, "content-type": "text/vcard" };
+  const put = await app.call("PUT", url, card, { ...davHeaders, "if-match": `"${first.id}-v${recovered.version}"` });
+  assert.equal(put.status, 204);
+  const synced = await ok("contacts.contact.get", { id: first.id });
+  assert.equal(synced.starred, true);
+  assert.deepEqual(synced.extraFields, extraFields);
+  assert.equal((await app.call("DELETE", url, undefined, { ...ada, "if-match": String(put.headers.etag) })).status, 204);
+  assert.equal((await app.call("PUT", url, card, { ...davHeaders, "if-none-match": "*" })).status, 409);
+  now += 30 * day - 1;
+  assert.equal((await ok("contacts.trash.list")).length, 1);
+  now++;
+  assert.deepEqual(await ok("contacts.trash.list"), []);
+  assert.equal((await app.capability("contacts.trash.change", { contacts: [ref(synced)], action: "recover" }, ada)).status, 409);
+});
+
+copilotScenario("BP50: dismissed suggestions stay hidden and undoing a selected merge protects later edits", async (t, db) => {
+  const app = await accountsServer(t, { ...db, WORKSPACE_MODULES: "organization,authorization,contacts" });
+  const ada = await app.person("Ada", "member");
+  async function ok(id: string, input: object = {}) {
+    const response = await app.capability(id, input, ada);
+    assert.equal(response.status, 200, id + ": " + JSON.stringify(response.body));
+    return response.body;
+  }
+  const ref = ({ id, version }: { id: string; version: number }) => ({ id, version });
+  const create = (full: string, email: string) => ok("contacts.contact.create", { contact: { name: { full }, emails: [email] } });
+  const a = await create("Jordan Lee", "jordan@example.net");
+  const b = await create("Jordan Lee", "ops@example.net");
+  const c = await create("Records desk", "records@example.net");
+  assert.equal((await ok("contacts.contact.duplicates.all")).pairs.length, 1);
+  const editor = await app.app("Suggestion review", ada, {
+    scope: "read write",
+    items: [{ type: "open_workspace_grant", actions: ["read", "edit"], resource: { kind: "contacts.list", id: "Ada" } }],
+  });
+  const dismissed = await app.mcp("tools/call", { name: "contacts_duplicates_dismiss", arguments: { contacts: [ref(b), ref(a)] } }, editor.headers);
+  assert.ok(!dismissed.body.result?.isError, JSON.stringify(dismissed.body));
+  assert.equal(JSON.parse(dismissed.body.result.content[0].text).id, b.id);
+  assert.deepEqual((await ok("contacts.contact.duplicates.all")).pairs, []);
+  assert.deepEqual(await ok("contacts.contact.duplicates", { id: a.id }), []);
+  const groups = [[ref(a), ref(b), ref(c)]];
+  const invalidGroup = [[ref(a), ref(b), { id: c.id, version: c.version + 1 }]];
+  assert.equal((await app.capability("contacts.contact.combine", { groups: invalidGroup }, ada)).status, 409);
+  assert.deepEqual(await ok("contacts.trash.list"), []);
+  assert.deepEqual(await ok("contacts.contact.get", { id: a.id }), a);
+  const merged = (await ok("contacts.contact.combine", { groups })).contacts[0];
+  assert.deepEqual(merged.emails, [...a.emails, ...b.emails, ...c.emails]);
+  const trash = await ok("contacts.trash.list");
+  assert.equal(trash.length, 2);
+  assert.ok(trash.every((row: { reason: string }) => row.reason === "merged"));
+  await ok("contacts.trash.change", { contacts: [ref(c), ref(b)], action: "undo" });
+  const restoredA = await ok("contacts.contact.get", { id: a.id });
+  const restoredB = await ok("contacts.contact.get", { id: b.id });
+  const restoredC = await ok("contacts.contact.get", { id: c.id });
+  for (const [original, restored] of [[a, restoredA], [b, restoredB], [c, restoredC]]) {
+    assert.deepEqual(restored.emails, original.emails);
+    assert.deepEqual(restored.sources, original.sources);
+    assert.ok(restored.version > original.version);
+  }
+  const again = (await ok("contacts.contact.combine", { groups: [[ref(restoredA), ref(restoredC)]] })).contacts[0];
+  const current = await ok("contacts.contact.update", { id: a.id, expectedVersion: again.version, contact: { name: { full: "Later edit" } } });
+  assert.equal((await app.capability("contacts.trash.change", { contacts: [ref(restoredC)], action: "undo" }, ada)).status, 409);
+  assert.deepEqual(await ok("contacts.contact.get", { id: a.id }), current);
+  assert.equal((await ok("contacts.trash.list")).length, 1);
+  await ok("contacts.trash.change", { contacts: [ref(restoredC)], action: "recover" });
+  assert.deepEqual(await ok("contacts.contact.get", { id: a.id }), current);
+  assert.deepEqual((await ok("contacts.contact.get", { id: c.id })).emails, c.emails);
 });

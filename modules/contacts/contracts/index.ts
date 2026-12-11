@@ -14,6 +14,9 @@ export interface PostalAddress {
 }
 export interface ContactBirthday { month: number; day: number; year?: number }
 export interface ContactDetails {
+  starred?: boolean;
+  photo?: string;
+  extraFields?: { label: string; value: string }[];
   name: PersonName;
   emails: string[];
   phones: PhoneNumber[];
@@ -25,9 +28,13 @@ export interface ContactDetails {
   labelIds?: string[];
 }
 export const contactProviders = ["personal", "vcard", "csv", "carddav", "other"] as const;
+export interface TrashedContact { contact: Contact; deletedAt: number; reason: "deleted" | "merged" }
 export interface ContactOrigin { provider: (typeof contactProviders)[number]; id: string }
 export interface Contact extends ContactDetails { id: string; version: number; sources: ContactOrigin[] }
 export interface ContactChanges {
+  starred?: boolean;
+  photo?: string;
+  extraFields?: { label: string; value: string }[];
   name: Partial<PersonName>;
   emails?: string[];
   phones?: PhoneNumber[];
@@ -128,6 +135,9 @@ const birthday = object({
 export const listOf = (items: JsonSchema): JsonSchema => ({ type: "array", items });
 const limited = (items: JsonSchema): JsonSchema => ({ type: "array", items, maxItems: 32 });
 const detailFields = {
+  starred: { type: "boolean" },
+  photo: { type: "string", maxLength: 360000, pattern: "^($|data:image/(webp|png);base64,[A-Za-z0-9+/]+=*$)" },
+  extraFields: limited(object({ label: words, value: words })),
   name: object(fieldsOfName, []),
   emails: limited({ type: "string", minLength: 1, maxLength: 320 }),
   phones: limited(phone),

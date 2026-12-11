@@ -139,7 +139,7 @@ Needs: T1, AP5; the models module's A1, A2, A6 and V5. Requirements GEN-001 to G
 Needs: PE1, W8, MN1. Decision [0094](../../docs/decisions/0094-mentions-held-then-told-and-in-the-editors.md), points 1, 2, 4, 6 and 8 (the `notice` and `discuss` stages); requirements PEO-003 to PEO-007 in [requirements-people-and-mentions.md](../../docs/requirements-people-and-mentions.md). Issue [#1291](https://github.com/dream-num/open-workspace/issues/1291).
 
 1. The contract in `platform/core/src/office-mention.ts`: the field and its instruction, and the anchor of each mention (unit, segment, sheet or page, range id). Done
-2. The server reads the `APP_MENTION` fields of each committed revision of a main document or workbook, compares them with the revision before and publishes `office.mention.created` and `office.mention.removed` through MN1's contract, for members who may read the document; a field in a formula is refused where any change is submitted (`server/mentions.ts`, `server/commit-delivery.ts`, `server/collaboration.ts`). Done
+2. The server reads the `APP_MENTION` fields of each committed revision of a main document or workbook, compares them with the revision before and publishes `office.mention.created`, once per mention newly picked, and `office.mention.removed` through MN1's contract, with the revision as their order, for members the author may find; a field in a formula is refused where any change is submitted (`server/mentions.ts`, `server/commit-delivery.ts`, `server/collaboration.ts`). Done
 3. Programs: `office.mention.list`; `office.doc.read` with the names the directory has now; `office.sheet.read` with a rich-text cell's text and its mentions. Done
 4. The page: @ in a document's body, headers and footers and in a cell opens the client core's people list in the SDK's popup, the pick is written with `ReplaceSelectionCommand`; MN1's notice, whose Undo also takes the field out; the SDK's people source answered from the directory; a formula holding a mention is not committed (`client/mentions.tsx`, `client/mention-text.ts`, `client/mention-io.ts`, `client/sheet.ts`). Done
 5. Shapes in Slides, Docs and Sheets, and the formula bar as the place of input verified in the page. Planned ([DESIGN.md](DESIGN.md#open))
@@ -155,6 +155,10 @@ Needs: PE1, W8, MN1. Decision [0094](../../docs/decisions/0094-mentions-held-the
 | MN2-7 | Text that only looks like a mention, typed without picking, is none (PAT-06) | `tests/office-mentions.spec.ts` |
 | MN2-8 | Programs read each mention with the person's id and current name over HTTP and MCP; a renamed person reads right (PAT-05) | `apps/api/src/office-mentions.test.ts` |
 | MN2-9 | A mention survives reopening and is in a second person's editor | `tests/office-mentions.spec.ts` |
+| MN2-10 | A mention taken out right after it was written tells nobody, whichever commit's delivery reaches the outbox first (20 slips, worker at its default interval) | `apps/api/src/office-mentions.test.ts`, `modules/notifications/server/mentions.test.ts` |
+| MN2-11 | A person is told only of a mention newly picked for them: a paste within the document or from another, a removal put back, a copied document and a duplicated sheet tell nobody | `apps/api/src/office-mentions.test.ts`, `server/mentions.test.ts` |
+| MN2-12 | The panel's keys (arrows, Escape, Tab), the editor's own Undo with nobody told, and a second editor receiving the field as it is written | `tests/office-mentions.spec.ts` |
+| MN2-13 | A cell whose draft became a formula while it holds a mention is not committed, with the reason | `tests/office-mentions.spec.ts` |
 
 ## Every step
 

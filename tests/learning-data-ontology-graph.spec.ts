@@ -277,6 +277,7 @@ test("Admin uses Ontology Graph View to inspect Core, Module and org. types, fil
   await expect(graph.getByRole("status")).toContainText("org.Contract");
 
   const contractCard = editor.locator("[data-mapping-id='org.Contract']");
+  await expect(contractCard.getByLabel("Organization term")).toBeFocused();
   await contractCard.getByLabel("Meaning").fill("Contract updated from ontology graph view.");
   await editor.getByRole("button", { name: "Save mapping draft" }).click();
   await expect(editor.getByRole("button", { name: "Save mapping draft" })).toBeDisabled();

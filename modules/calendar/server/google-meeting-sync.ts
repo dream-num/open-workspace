@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { TimeZoneId } from "@open-workspace/core/localization";
-import { occurrenceTimeAt, overrideOccurrence, type EventSeries, type EventTime } from "@open-workspace/intl/recurrence";
+import { occurrenceTimeAt, overrideOccurrence, type EventSeries } from "@open-workspace/intl/recurrence";
 import { epochMilliseconds, instant, icalendarDstPolicy, type ITimeService } from "@open-workspace/intl/time";
 import { googleDates, googleGuests, googleMetadata, googleRecurrence, googleRecurrenceLines, googleTime, originalId } from "./google-event-format.ts";
 import type { GoogleChange, GoogleDate, GoogleMeeting, GoogleMutation, GoogleMeetingTransport } from "./providers/google-meetings.ts";
@@ -187,7 +187,7 @@ export async function syncGoogleMeetings(options: SyncOptions) {
     const addresses = new Map((await options.people(record.attendees.filter(id => !id.startsWith("google-guest:")))).map(p => [p.id, p.email]));
     const guests = record.attendees.map(id => {
       const email = id.startsWith("google-guest:") ? id.slice(13) : addresses.get(id) ?? (id === actor ? record.googleMeeting?.guests.find(g => g.self)?.email : undefined);
-      if (!email) throw new WorkspaceError("precondition_failed", "An invited workspace member needs an email address to receive a Google invitation.", { detail: { meetingOnly: true } });
+      if (!email) throw new WorkspaceError("precondition_failed", "An invited workspace member needs an email address to receive a Google invitation.", { detail: { googleMeetingIssue: "address" } });
       return { email, responseStatus: record.responses?.find(r => !r.recurrenceId && r.person === id)?.response ?? "needsAction" };
     });
     const owner = record.googleMeeting?.organizer !== false;
@@ -219,7 +219,7 @@ export async function syncGoogleMeetings(options: SyncOptions) {
         if (current.attendeesOmitted || record.googleMeeting?.guestsIncomplete) {
           const known = record.googleMeeting?.guests.filter(g => !g.self).map(g => g.email.toLowerCase()).sort();
           if (JSON.stringify(guests.map(g => g.email.toLowerCase()).sort()) !== JSON.stringify(known)) {
-            throw new WorkspaceError("precondition_failed", "Google shared a partial guest list. Edit guests in Google Calendar.", { detail: { meetingOnly: true } });
+            throw new WorkspaceError("precondition_failed", "Google shared a partial guest list. Edit guests in Google Calendar.", { detail: { googleMeetingIssue: "roster" } });
           }
           delete fields.attendees;
         } else if (normalizedGuests(fields.attendees) === normalizedGuests(current.attendees)) delete fields.attendees;
@@ -328,6 +328,7 @@ export async function syncGoogleMeetings(options: SyncOptions) {
   for (const [googleId, items] of groups) {
     const master = items.get(googleId);
     let occurrence: string | undefined;
+    let issue: "address" | "recurrence" | "roster" | undefined;
     try {
       if (master) await importMaster(master);
       for (const change of items.values()) if (change.recurringEventId) await importInstance(change);
@@ -338,21 +339,41 @@ export async function syncGoogleMeetings(options: SyncOptions) {
       continue;
     } catch (error) {
       const detail = error instanceof WorkspaceError && error.toBody().detail;
-      const isolated = detail && typeof detail === "object" && detail.meetingOnly === true;
-      if (!(error instanceof MeetingConflict) && !isolated && ![404, 410, 412].includes(Number(statusOf(error)))) throw error;
+      const reason = detail && typeof detail === "object" && detail.googleMeetingIssue;
+      if (reason === "address" || reason === "recurrence" || reason === "roster") issue = reason;
+      if (!(error instanceof MeetingConflict) && !issue && ![404, 410, 412].includes(Number(statusOf(error)))) throw error;
       if (error instanceof MeetingConflict) occurrence = error.occurrence;
     }
     const link = byGoogle.get(googleId);
     const record = link ? local.get(link.eventId) : generated.get(googleId);
+    // Google can also revise the master ETag when one occurrence moves. Its exception
+    // still identifies which local time the owner needs to review.
+    if (!occurrence && record?.series.overrides?.length) {
+      for (const change of items.values()) {
+        if (!change.recurringEventId || !change.originalStartTime) continue;
+        const rid = originalId(time, change.originalStartTime, record.series.time);
+        const override = record.series.overrides.find(value => value.recurrenceId === rid);
+        if (!override?.time) continue;
+        const desired = googleDates(time, override.time, zone);
+        if (!sameDate(desired.start, change.start, zone) || !sameDate(desired.end, change.end, zone)) {
+          occurrence = rid;
+          break;
+        }
+      }
+    }
     const key = previous.get(googleId)?.key ?? "calendar:google-conflict:" + digest(JSON.stringify([calendar.id, googleId, binding.cursor, link?.etag, record?.version]));
     conflicts.push({ googleId, key, pending: [...items.values()] });
     await permitted();
     const title = record?.title || master?.summary;
+    const localOccurrence = record?.series.overrides?.find(item => item.recurrenceId === occurrence);
+    const date = (localOccurrence?.time?.start ?? occurrence ?? record?.series.time.start)?.slice(0, 10);
+    const target = new URLSearchParams({ event: record?.id ?? "", calendar: calendar.id });
+    if (occurrence && !localOccurrence?.cancelled) target.set("occurrence", occurrence);
     notices.push({
       app: "calendar", category: "syncConflict", recipients: [actor], includeActor: true, key,
-      title: { id: "calendar.syncConflict.title", params: { named: title ? "yes" : "no", title: title ?? "" } },
-      body: { id: "calendar.syncConflict.body", params: { dated: occurrence ? "yes" : "no", occurrence: occurrence ?? "" } },
-      link: record ? "/#/calendar/event/" + encodeURIComponent(record.id) : "/#/calendar",
+      title: { id: issue ? "calendar.syncConflict.paused" : "calendar.syncConflict.title", params: { named: title ? "yes" : "no", title: title ?? "" } },
+      body: { id: "calendar.syncConflict." + (issue ?? "body"), params: { dated: occurrence ? "yes" : "no", occurrence: occurrence ?? "" } },
+      link: record && date ? `/#/calendar/day/${date}?${target}` : "/#/calendar",
       ...(record && { resource: { type: "calendar.event", id: record.id } }),
     });
   }

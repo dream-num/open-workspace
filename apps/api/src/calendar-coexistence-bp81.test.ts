@@ -646,6 +646,7 @@ dualDb("BP81 private Google calendar requires separate consent and propagates on
   const deleted: string[] = [];
   const event = { id: "remote", etag: '"v1"', organizer: { self: true }, summary: "Private Google review",
     start: { dateTime: "2026-12-16T14:00:00Z" }, end: { dateTime: "2026-12-16T15:00:00Z" } };
+  let items = [event];
   const google = createServer((request, reply) => {
     const url = new URL(request.url ?? "/", "http://localhost");
     if (request.headers.authorization === "Bearer expired-fixture") {
@@ -655,7 +656,7 @@ dualDb("BP81 private Google calendar requires separate consent and propagates on
     if (url.pathname === "/calendar/v3/users/me/calendarList") {
       reply.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ items: [{ id: "selected", summary: "Private test calendar" }] }));
     } else if (url.pathname === "/calendar/v3/calendars/selected/events" && request.method === "GET") {
-      reply.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ items: url.searchParams.has("syncToken") ? [] : [event], nextSyncToken: "cursor" }));
+      reply.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ items: url.searchParams.has("syncToken") ? items.filter(item => item !== event) : items, nextSyncToken: "cursor" }));
     } else if (url.pathname === "/calendar/v3/calendars/selected/events/remote" && request.method === "DELETE" && request.headers["if-match"] === event.etag) {
       deleted.push(url.pathname);
       reply.writeHead(204).end();
@@ -695,6 +696,30 @@ dualDb("BP81 private Google calendar requires separate consent and propagates on
   await ok("calendar.google.sync", { accountId: account.id }, member);
   await ok("calendar.google.sync", { accountId: account.id }, member);
   assert.deepEqual(deleted, ["/calendar/v3/calendars/selected/events/remote"]);
+  const weekly = { ...event, id: "weekly", summary: "Weekly review", recurrence: ["RRULE:FREQ=WEEKLY;COUNT=2"] };
+  items = [weekly];
+  await ok("calendar.google.sync", { accountId: account.id }, member);
+  const occurrences = async () => (await ok("calendar.event.list", range, member)).occurrences as { event: string; title: string; start: string; recurrenceId: string }[];
+  const first = (await occurrences()).find(row => row.title === weekly.summary)!;
+  const localStart = "2026-12-16T16:00:00Z";
+  await ok("calendar.event.update", { event: first.event, expectedVersion: (await ok("calendar.event.get", { event: first.event }, member)).version, scope: "this", recurrenceId: first.recurrenceId,
+    time: { kind: "zoned", start: "2026-12-16T16:00:00", end: "2026-12-16T17:00:00", timeZone: "UTC" } }, member);
+  const remoteMove = { ...weekly, id: "exception", etag: "moved", originalStartTime: event.start, recurringEventId: weekly.id,
+    start: { dateTime: "2026-12-16T18:00:00Z" }, end: { dateTime: "2026-12-16T19:00:00Z" } };
+  const other = { ...event, id: "other", summary: "Independent meeting" };
+  items = [remoteMove, other];
+  assert.equal((await mcpTool("calendar.google.sync", { accountId: account.id }, member)).refused, false);
+  items = [];
+  await ok("calendar.google.sync", { accountId: account.id }, member);
+  const kept = await occurrences();
+  assert.equal(Date.parse(kept.find(row => row.event === first.event)!.start), Date.parse(localStart));
+  assert.ok(kept.some(row => row.title === other.summary));
+  const notices = async (who: typeof member) => (await ok("notifications.notification.list", { app: "calendar" }, who)).notifications
+    .filter((note: { category: string }) => note.category === "syncConflict");
+  const mineOnly = await notices(member);
+  assert.equal(mineOnly.length, 1);
+  assert.match(mineOnly[0].title, /Weekly review/);
+  assert.equal((await notices(owner)).length, 0);
   await ok("calendar.provider.delete", { id: provider.id }, owner);
   await ok("calendar.calendar.delete", { calendar: mine.calendar }, member);
 });

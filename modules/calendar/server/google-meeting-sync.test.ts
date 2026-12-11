@@ -170,7 +170,7 @@ test("replaying the first of two moved occurrences resumes the second after a re
   assert.equal(saved.responses?.find(r => r.recurrenceId === rids[0])?.person, "member-guest");
 });
 
-for (const timing of ["delta", "lookup", "first lookup", "conditional write"] as const) {
+for (const timing of ["delta", "master and exception", "lookup", "first lookup", "conditional write"] as const) {
   test(`concurrent occurrence moves survive a conflict at ${timing} while other meetings sync both ways`, async () => {
     const f = await fixture();
     const rid = "2026-12-01T10:00:00";
@@ -198,7 +198,10 @@ for (const timing of ["delta", "lookup", "first lookup", "conditional write"] as
       return { ...other, ...patch, etag: "fresh" };
     };
     const incoming = { ...series, id: "inbound", summary: "Created in Google" };
-    await f.sync(timing === "delta" ? [moved, incoming] : [incoming]);
+    const changes: GoogleChange[] = [incoming];
+    if (timing === "delta" || timing === "master and exception") changes.unshift(moved);
+    if (timing === "master and exception") changes.unshift({ ...series, etag: "updated-master" });
+    await f.sync(changes);
     await f.sync([]);
     const saved = await f.records();
     assert.equal(saved.find(row => row.id === parent.id)?.series.overrides?.[0].time?.start, wanted.start);
@@ -209,7 +212,10 @@ for (const timing of ["delta", "lookup", "first lookup", "conditional write"] as
     assert.deepEqual(notice.recipients, [caller.actor.id]);
     assert.equal(notice.title.params?.title, series.summary);
     assert.equal(notice.body?.params?.occurrence, rid);
-    assert.equal(notice.link, "/#/calendar/event/" + parent.id);
+    const [path, query] = notice.link!.split("?");
+    assert.equal(path, "/#/calendar/day/2026-12-01");
+    assert.equal(new URLSearchParams(query).get("event"), parent.id);
+    assert.equal(new URLSearchParams(query).get("occurrence"), rid);
     const binding = (await f.calendars.calendar("test", "mirror"))!.googleSync!;
     assert.equal(binding.cursor, "next-3");
     assert.equal(binding.conflicts?.[0].googleId, series.id);

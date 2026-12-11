@@ -304,7 +304,7 @@ export interface PassageSource {
   /** Rechecks these resources for the real caller. Each position contains its current readable revision or undefined.
    * Candidate checks do not spend grants. A caller may receive stored text only after a full check of its revision.
    */
-  readableRevisions(context: ExecutionContext, resources: readonly ResourceRef[], mode?: "candidate"): Promise<readonly (string | undefined)[]>;
+  readableRevisions(context: ExecutionContext, resources: readonly ResourceRef[], mode?: "candidate", entityType?: string): Promise<readonly (string | undefined)[]>;
 }
 
 export interface KnowledgePassage extends Omit<SourcePassage, "key"> {

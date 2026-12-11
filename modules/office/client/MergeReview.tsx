@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { officeReviewCapabilities as ids, type DocumentWorktree, type WorktreePreview } from "@open-workspace/core/office-review";
 import { pendingChangeCapabilities as pcIds, type PendingChangeView } from "@open-workspace/core/pending-changes";
 import { useSession } from "@open-workspace/client-core/account";
+import { memberPicture } from "@open-workspace/core/member-portraits";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import type { DraftDifference } from "@open-workspace/client-core/editor/session";
 import { useFormFactor } from "@open-workspace/client-core/form-factor";
@@ -68,7 +69,7 @@ export function MergeReview({ file, worktree, pendingChange, who, onBack, onDone
       if (preview.status === "conflict") return setPhase({ at: "conflict", message: preview.message ?? "" });
       const { showMerge } = await import("./merge-preview");
       const result: MergeShown = await showMerge(container, file, worktree.id, {
-        locale, formFactor: form, collaboration: { user: { id: user.id, name: user.name, ...(user.picture ? { avatar: user.picture } : {}) } },
+        locale, formFactor: form, collaboration: { user: { id: user.id, name: user.name, avatar: memberPicture(user.id, user.picture, session?.defaultAvatarStyle) } },
       });
       if (result.status !== "shown") {
         if (alive) setPhase(result.status === "merged" ? { at: "merged" } : { at: "conflict", message: result.message });

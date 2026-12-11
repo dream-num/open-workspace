@@ -360,7 +360,7 @@ function Calls({ off }: { off: boolean }) {
           {shown.map((member) => <li key={member.userId}>
             <label>
               <input type="checkbox" checked={chosen.includes(member.userId)} onChange={(event) => setChosen(event.target.checked ? [...chosen, member.userId] : chosen.filter((id) => id !== member.userId))} aria-label={t("meet.calls.choose", { name: member.name })}/>
-              <Avatar name={member.name} picture={member.picture} size={40}/>
+              <Avatar id={member.userId} name={member.name} picture={member.picture} size={40}/>
               <span><strong>{member.name}</strong>{member.email && <small>{member.email}</small>}</span>
             </label>
           </li>)}
@@ -416,7 +416,7 @@ function Ringer() {
   };
   const name = caller[current.call] ?? "";
   return <div className="mr" role="alertdialog" aria-labelledby="mr-title" aria-describedby="mr-text">
-    <Avatar name={name || "?"} size={64}/>
+    <Avatar id={current.invitedBy} name={name || "?"} size={64}/>
     <div>
       <h2 id="mr-title">{name}</h2>
       <p id="mr-text">{t("meet.ring.incoming")}</p>

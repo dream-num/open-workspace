@@ -39,6 +39,12 @@ div.og-row-actions { display: flex; justify-content: flex-end; align-items: cent
 .og-choice { display: flex; align-items: flex-start; gap: 12px; min-width: 0; font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); color: var(--ow-color-on-surface); }
 .og-choice input { margin-top: 2px; flex: none; }
 .og-choice span { display: grid; gap: 2px; min-width: 0; }
+.og-avatar-options { display: flex; flex-flow: row wrap; gap: 12px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.og-avatar-option { display: grid; gap: 12px; padding: 12px 16px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); cursor: pointer; }
+.og-avatar-option:has(:checked) { border-color: var(--ow-color-primary); background: var(--ow-color-surface-tonal); }
+.og-avatar-option > span { display: flex; align-items: center; gap: 8px; }
+.og-avatar-option input { margin: 0; accent-color: var(--ow-color-primary); }
+.og-avatar-option .og-avatar-samples { gap: 4px; }
 .og-choice strong { font-weight: var(--ow-font-weight-medium); }
 .og-choice small { color: var(--ow-color-on-surface-muted); font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); }
 .og-choice:has(input:disabled) { color: var(--ow-color-on-surface-disabled); }

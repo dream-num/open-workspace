@@ -111,7 +111,7 @@ if (typeof window !== "undefined") {
 
 /** The session, kept current: `undefined` while asking, `null` without a server. */
 export function useSession() {
-  const [who, setWho] = useState<Session | null>();
+  const [who, setWho] = useState<Session | null | undefined>(sessions.current);
   useEffect(() => {
     let live = true;
     const ask = () => void session().then((answer) => { if (live) setWho(answer ?? null); });

@@ -1,4 +1,4 @@
-import { ICommandService, LocaleService, UniverInstanceType, UserManagerService, type Plugin, type PluginCtor, type Univer } from "@univerjs/core";
+import { ICommandService, LocaleService, ObjectPermissionService, UniverInstanceType, UserManagerService, type Plugin, type PluginCtor, type Univer } from "@univerjs/core";
 import type { FUniver } from "@univerjs/core/facade";
 import { UniverCollaborationPlugin } from "@univerjs-pro/collaboration";
 import { CollaborationController, CollaborationStatus, DataLoaderService, getLocalCacheKey, ILocalCacheService, MemberService, UniverCollaborationClientPlugin } from "@univerjs-pro/collaboration-client";
@@ -282,6 +282,13 @@ export async function prepare(univer: Univer, kind: OfficeKind, options: OfficeM
     if (container) univer.onDispose(workingAs(container, file.id, options.locale));
   }
   for (const pack of await texts(kind, options.locale)) injector.get(LocaleService).load({ [univerLocale(options.locale)]: pack as never });
+  if (file) {
+    // Only the document that is open has protected parts. The small documents an editor types in, a cell's, the formula
+    // bar's, a comment's, are units of the same kinds, and the server, which knows none of them, would refuse each.
+    const objects = injector.get(ObjectPermissionService);
+    const supports = objects.supports.bind(objects);
+    objects.supports = (target) => target.unitId === file.id && supports(target);
+  }
   // Whom a protection names is chosen with the workspace's picker of people, in the editor's own panels (PP1).
   if (file && kind !== "pdf" && !options.view && !options.presentation) await (await import("./parts-ui")).sharedPartPeople(univer, kind, file.id);
   injector.get(UserManagerService).setCurrentUser({ userID: user.id, name: user.name, avatar: user.avatar ?? "" });

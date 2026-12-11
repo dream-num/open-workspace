@@ -109,8 +109,8 @@ function permissionDialog(injector: Injector) {
       </>}
       {error && <p role="alert">{t(error)}</p>}
       <div className="dialog-actions">
-        {can.remove && <button type="button" disabled={busy} onClick={() => void save(true)}>{t("office.parts.remove")}</button>}
-        <button type="button" disabled={busy} onClick={onClose}>{t("workspace.cancel")}</button>
+        {can.remove && <button type="button" className="text-button" disabled={busy} onClick={() => void save(true)}>{t("office.parts.remove")}</button>}
+        <button type="button" className="text-button" disabled={busy} onClick={onClose}>{t("workspace.cancel")}</button>
         <button type="button" className="primary" disabled={!policy || locked || (policy.edit === "members" && !policy.collaborators.length)} onClick={() => void save(false)}>{t("office.parts.save")}</button>
       </div>
     </div>;
@@ -155,13 +155,13 @@ function permissionPanel(injector: Injector) {
     return <div className="part-panel">
       <input type="search" value={query} placeholder={texts.t("ui.objectPermission.search")} aria-label={texts.t("ui.objectPermission.search")}
         onChange={(event) => { setQuery(event.target.value); setLimit(PAGE); }}/>
-      <ul className="parts-list">{shown.map((item) => <li key={`${item.target.objectType}/${item.target.objectId}`}>
-        <span className="parts-name">{item.name}</span>
+      <ul>{shown.map((item) => <li key={`${item.target.objectType}/${item.target.objectId}`}>
+        <span>{item.name}</span>
         {permissions.hasPolicy(item.target) && <span className="part-mark">{t("office.parts.protected")}</span>}
         <button type="button" className="text-button" disabled={!permissions.canView(item.target)} onClick={() => openObjectPermissionDialog(injector, item)}>{t("office.parts.change")}</button>
       </li>)}</ul>
       {!shown.length && <p className="parts-hint">{texts.t("ui.objectPermission.empty")}</p>}
-      {more && <button type="button" onClick={() => setLimit(limit + PAGE)}>{texts.t("ui.objectPermission.loadMore")}</button>}
+      {more && <button type="button" className="text-button" onClick={() => setLimit(limit + PAGE)}>{texts.t("ui.objectPermission.loadMore")}</button>}
     </div>;
   };
 }

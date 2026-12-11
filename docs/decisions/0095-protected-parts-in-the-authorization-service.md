@@ -28,7 +28,7 @@ The owner answered the design questions of PP1 on [#1294](https://github.com/dre
 3. The file's owner and managers change protections, on the page, over HTTP, on the command line, over MCP and in flows, each call authorized and audited, with declared events.
 4. A copy of the file is refused to whoever does not pass every part, with the reason and a way to ask the part's author or a manager for access.
 5. There is no "no one else can view".
-6. Every editor in which the SDK offers protection is included. In the installed 1.6.0 these are Sheets, Docs, Slides, Bases and Boards; its PDF editor has none.
+6. Every editor in which the SDK offers protection is included. In the SDK 1.6.0, and unchanged in 1.7.0-alpha.1, these are Sheets, Docs, Slides, Bases and Boards; its PDF editor has none.
 
 ## Alternatives refused
 

@@ -157,7 +157,7 @@ Needs: OD1 (Drive's parts), W8. [Decision 0093](../../docs/decisions/0093-one-dr
 | OD2-AT-19 | A translated copy owns copies of its source's parts and shows the picture under its own access | The same |
 | OD2-AT-17 | In the page: a picture inserted in a Doc and a Sheet is a part of the file and renders after a reload; a copy made in Drive renders it; a viewer sees it; someone without access cannot read it by its address | `tests/office-pictures.spec.ts` in Chrome, on the server with accounts |
 
-## PP1: Protected parts in the one authorization service (in progress)
+## PP1: Protected parts in the one authorization service (built, in review)
 
 Needs: W5, W8, the authorization service's parts (modules/authorization, PP1). [Decision 0095](../../docs/decisions/0095-protected-parts-in-the-authorization-service.md) and the owner's decisions of 2026-12-11 on issue #1294.
 
@@ -168,7 +168,7 @@ Needs: W5, W8, the authorization service's parts (modules/authorization, PP1). [
 - [x] Copies: Drive's copy paths ask the service which parts a caller does not pass.
 - [x] Every editor's object permissions turned on in the page (`objectPermissionTypes`).
 - [x] The people picker for whom a part names in every editor's panel, and File › Protected parts.
-- [ ] Two real accounts in the page: passes in Docs, not yet in Sheets.
+- [x] Two real accounts in the page: in Sheets and in Docs one edits and the other is refused until named; in Slides, Bases and Boards each gets their own answer about a protected part. Refused edits in those three are tested on the server, not by hand in the page.
 
 Proves: `apps/api/src/protected-parts.test.ts`, `protected-parts-changes.test.ts` and `protected-parts-ways.test.ts` on SQLite and PostgreSQL; `server/parts-structure.test.ts`; `tests/protected-parts.spec.ts` in Chrome.
 

@@ -1,0 +1,127 @@
+import { useEffect, useRef, useState } from "react";
+import { kindById } from "../apps";
+import { formFactor as currentFormFactor } from "../formFactor";
+import { getLocale, loadLocale } from "../i18n";
+import type { Kind, WorkspaceFile } from "../model";
+import { serverStatus } from "../server";
+import { errorText } from "../shell";
+import type { EditorSession } from "./session";
+
+type PreviewState = "loading" | "ready" | "error";
+
+/** Mount an original Office attachment read-only, without creating a file in Drive. */
+export function useOfficePreview(file: WorkspaceFile, blob: Blob, editorKind: Kind, unavailable: string, onSnapshot?: (snapshot: unknown) => void) {
+  const hostRef = useRef<HTMLDivElement>(null);
+  const onSnapshotRef = useRef(onSnapshot);
+  onSnapshotRef.current = onSnapshot;
+
+  const [state, setState] = useState<PreviewState>("loading");
+  const [offline, setOffline] = useState(false);
+  const [errorDetail, setErrorDetail] = useState("");
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    let alive = true;
+    let session: EditorSession | undefined;
+    const host = hostRef.current;
+
+    setState("loading");
+    setOffline(false);
+    setErrorDetail("");
+
+    void (async () => {
+      try {
+        const status = await serverStatus(true);
+        if (!alive) return;
+        if (!status?.ok) {
+          setOffline(true);
+          setState("error");
+          return;
+        }
+
+        const mod = await kindById(editorKind)?.editor?.();
+        if (!alive) return;
+        if (!mod) throw new Error(unavailable);
+        await loadLocale();
+        if (!alive) return;
+
+        const previewFile: WorkspaceFile = { ...file, kind: editorKind, id: `preview:${file.id}` };
+        const locale = getLocale();
+        const form = currentFormFactor();
+
+        // Convert the uploaded binary in a short-lived off-screen editor instance so the original file stays untouched.
+        const converterHost = document.createElement("div");
+        converterHost.className = "univer-mount dv-office-converter";
+        converterHost.style.position = "fixed";
+        converterHost.style.inset = "-9999px";
+        converterHost.style.width = "800px";
+        converterHost.style.height = "600px";
+        converterHost.style.pointerEvents = "none";
+        converterHost.style.opacity = "0";
+        converterHost.setAttribute("aria-hidden", "true");
+        document.body.appendChild(converterHost);
+
+        let snapshot: unknown;
+        let converter: EditorSession | undefined;
+        try {
+          converter = await mod.mount(converterHost, previewFile, undefined, { locale, formFactor: form });
+          snapshot = await converter.exchange?.importFile?.(new File([blob], file.name));
+        } finally {
+          try {
+            converter?.dispose();
+          } catch {
+            // Best-effort cleanup of the temporary converter instance.
+          }
+          converterHost.remove();
+        }
+        if (!alive) return;
+        if (!snapshot) throw new Error(unavailable);
+
+        onSnapshotRef.current?.(snapshot);
+
+        if (!host) return;
+        const mountNode = document.createElement("div");
+        mountNode.className = "univer-mount";
+        host.replaceChildren(mountNode);
+
+        const viewer = await mod.mount(mountNode, previewFile, snapshot, {
+          locale,
+          formFactor: form,
+          readOnly: true,
+        });
+        if (!alive) {
+          try {
+            viewer.dispose();
+          } finally {
+            mountNode.remove();
+          }
+          return;
+        }
+
+        session = viewer;
+        void viewer.readOnly?.(true);
+        setState("ready");
+      } catch (error) {
+        if (!alive) return;
+        setErrorDetail(errorText(error));
+        setState("error");
+      }
+    })();
+
+    return () => {
+      alive = false;
+      const active = session;
+      session = undefined;
+      try {
+        active?.dispose();
+      } catch {
+        // Ignore cleanup errors on unmount.
+      }
+      host?.replaceChildren();
+    };
+    // Only a change to the original file, conversion, or reader locale needs a new viewer.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [file.id, file.name, file.savedAt, blob, editorKind, attempt, unavailable]);
+
+  return { hostRef, state, offline, errorDetail, retry: () => setAttempt(value => value + 1) };
+}

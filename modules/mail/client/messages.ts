@@ -1,5 +1,14 @@
 // Mail's messages in English, their source (ICU MessageFormat).
 export default {
+  "mail.files.textTruncated": "Showing the first 2 MiB. Download the file to read the rest.",
+  "mail.files.noPreview": "A preview is unavailable for this file.",
+  "mail.files.more": "Show {count} more files",
+  "mail.files.fewer": "Show fewer files",
+  "mail.files.less": "Show less",
+  "mail.files.actions": "Message actions",
+  "mail.files.markRead": "Mark as read",
+  "mail.files.select": "Select {subject}",
+  "mail.files.selectPage": "Select all messages on this page",
   "mail.web.settings": "Mail settings",
   "mail.import.personalTitle": "Import old mail",
   "mail.import.toPersonal": "Import into {address}",

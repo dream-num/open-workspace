@@ -76,7 +76,7 @@ export default {
   "admin.searchBackend.active": "The local Tantivy index is up to date.",
   "admin.searchBackend.catching_up": "The local Tantivy index is catching up.",
   "admin.searchBackend.fallback_database": "Local keyword searches use the workspace database.",
-  "admin.searchBackend.statistics": "{docs, number} passages · {lag, number} pending resources · {bytes, number} bytes on disk",
+  "admin.searchBackend.statistics": "{docs, plural, one {# passage} other {# passages}} · {lag, plural, one {# pending resource} other {# pending resources}} · {bytes, plural, one {# byte} other {# bytes}} on disk",
   "admin.searchBackend.rebuild": "Rebuild local index",
   "admin.searchBackend.missing": "Set the OpenSearch cluster URL.",
   "admin.searchBackend.current": "The OpenSearch index is synchronized.",

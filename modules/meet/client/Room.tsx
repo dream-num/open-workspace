@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { useSession } from "@open-workspace/client-core/account";
 import { AccountMenu } from "@open-workspace/client-core/AccountMenu";
 import { appById, turnedOff } from "@open-workspace/client-core/apps";
 import { inCall, setInCall, watchInCall } from "@open-workspace/client-core/capture/call-presence";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { canFloat, openFloating, whenAutomatic, type Floating } from "@open-workspace/client-core/floating";
 import { release, useKeptPlaced } from "@open-workspace/client-core/kept";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
-import { errorText, ProductIcon } from "@open-workspace/client-core/shell";
-import { Check, ChevronDown, ChevronUp, Copy, Hand, Lock, Mic, MicOff, PhoneOff, Presentation as PresentationIcon, ScreenShare, SwitchCamera, UserPlus, Video, VideoOff, Volume2, X } from "@open-workspace/client-core/ui/icons";
+import { errorText, Popover, ProductIcon } from "@open-workspace/client-core/shell";
+import { Check, ChevronDown, ChevronUp, Copy, EllipsisVertical, Hand, Lock, Mic, MicOff, PhoneOff, PictureInPicture, Presentation as PresentationIcon, ScreenShare, SwitchCamera, UserPlus, Video, VideoOff, Volume2, X } from "@open-workspace/client-core/ui/icons";
 import { actionOfSource, hosts, type CallAction, type CallSnapshot, type CallView, type JoinAnswer, type ListeningState } from "@open-workspace/core/call";
 import type { RaisedHand } from "@open-workspace/core/call-invitations";
 import type { EventEnvelope } from "@open-workspace/core/event";
@@ -19,6 +21,8 @@ import { createLocalMedia, type LocalChoice, type LocalMedia, type LocalMediaSta
 import { startCallMedia, type CallMedia, type CallMediaState } from "./call/session";
 import { CALL_SLOT, keptCall } from "./call/kept";
 import { MiniCall } from "./MiniCall";
+import { FloatingCall, type FloatingTile } from "./FloatingCall";
+import { FLOATING_CHOICES, floatingChoice, opensOnSharing, opensOnTabSwitch } from "./call/floating-choice";
 import { createNoisePreference, type NoisePreference, type OpenMicrophone } from "./call/noise";
 import { useMediaPreferences, videoFilterOf, type MediaPreferencesState } from "./call/enhancement";
 import { NoiseCancellation } from "./NoiseCancellation";
@@ -260,6 +264,42 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
   const own = useSyncExternalStore<LocalMediaState>(local.subscribe, local.state, local.state);
   // The devices to choose from in the call, again whenever one is plugged in or out (RTC-010).
   const devices = useDevices(!!joined && !ended);
+  // Picture-in-picture (MC2, RTC-064 to RTC-067): the call drawn into a floating window by a portal, opened from More
+  // options, and by itself on a tab switch or on sharing a window or a screen, as the person chose. Closing it never
+  // leaves the call; the call's end closes it.
+  const [floating, setFloating] = useState<Floating>();
+  const floatingNow = useRef<Floating | undefined>(undefined);
+  floatingNow.current = floating;
+  const [floatingProblem, setFloatingProblem] = useState<string>();
+  const automatic = useSyncExternalStore(floatingChoice.subscribe, floatingChoice.get, floatingChoice.get);
+  // One request at a time: a second one while the first is answered would close the first window the browser opens.
+  const floatingAsked = useRef(false);
+  const openFloat = useCallback(async () => {
+    if (floatingNow.current || floatingAsked.current) return;
+    floatingAsked.current = true;
+    const opened = await openFloating({ width: 360, height: 480 });
+    if ("problem" in opened) {
+      floatingAsked.current = false;
+      // Said for a while, as the call's other notices are, and then gone.
+      setFloatingProblem(opened.problem === "unsupported" ? "meet.float.unsupported" : "meet.float.refused");
+      window.setTimeout(() => setFloatingProblem(undefined), 8000);
+      return;
+    }
+    setFloatingProblem(undefined);
+    floatingNow.current = opened;
+    floatingAsked.current = false;
+    setFloating(opened);
+    void opened.closed.then(() => { if (floatingNow.current === opened) floatingNow.current = undefined; setFloating((current) => current === opened ? undefined : current); });
+  }, []);
+  useEffect(() => { if (!activeCall) floatingNow.current?.close(); }, [activeCall]);
+  useEffect(() => () => floatingNow.current?.close(), []);
+  useEffect(() => (activeCall && opensOnTabSwitch(automatic) ? whenAutomatic(() => void openFloat()) : undefined), [activeCall, automatic, openFloat]);
+  // Sharing a window or a screen, not a tab of this browser, opens it as Google Meet does. The browser allows it only
+  // shortly after the click that shared; later, the person opens it from More options.
+  const sharedSurface = own.screen === "on" ? (own.tracks.screen?.getSettings() as { displaySurface?: string } | undefined)?.displaySurface ?? "unknown" : undefined;
+  useEffect(() => {
+    if (activeCall && sharedSurface && sharedSurface !== "browser" && opensOnSharing(floatingChoice.get())) void openFloat();
+  }, [activeCall, sharedSurface, openFloat]);
   useEffect(() => { local.attach(media.session); }, [local, media.session]);
   useEffect(() => { if (ended) local.stop(); }, [local, ended]);
   // Leaving the page ends capture: the room's own leaving, and the tab's.
@@ -362,6 +402,15 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
     ...(own.tracks.screen ? [{ key: "own", name: self?.user.name ?? "", track: own.tracks.screen }] : []),
     ...(state?.remote ?? []).filter((entry) => entry.producer.source === "screen").map((entry) => ({ key: entry.producer.id, name: nameOf(entry.producer.participant), track: entry.track, problem: entry.problem })),
   ];
+  // What the floating window shows: what is presented first, then the people, the one speaking marked, four at most.
+  const floatingTiles = (): FloatingTile[] => [
+    ...screens.filter((screen) => screen.track).slice(0, 1).map((screen) => ({ key: `screen:${screen.key}`, name: screen.name, track: screen.track, presenting: true })),
+    ...people.map((person) => {
+      const mine = person.id === snapshot.you.participant;
+      const track = mine ? own.tracks.camera : cameraOf(person.id)?.track;
+      return { key: person.id, name: person.user.name, ...(track ? { track } : {}), ...(mine ? { mirror: true } : {}), speaking: speaks(person.id) };
+    }),
+  ].slice(0, 4);
   const agentState = (participant: string): AgentState | undefined =>
     liveAgentStates[participant]
     ?? (hosting.agent?.participant?.id === participant ? hosting.agent.state : undefined)
@@ -488,6 +537,15 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
         <CaptionTranslationControl captions={captions} open={translationOpen} onOpenChange={setTranslationOpen}/>
         <button type="button" className="mc-button" aria-label={self?.hand ? t("meet.control.lowerHand") : t("meet.control.raiseHand")} aria-pressed={!!self?.hand}
           onClick={() => { void callCapability("rtc.participant.hand", { call, raised: !self?.hand }).then(refresh, (error) => setProblem(errorText(error))); }}><Hand size={22} filled={Boolean(self?.hand)}/></button>
+        <Popover className="mc-more" label={t("meet.float.more")} icon={<EllipsisVertical size={22}/>} align="center">
+          <button type="button" disabled={!canFloat() || Boolean(floating)} title={canFloat() ? undefined : t("meet.float.unsupported")} onClick={() => void openFloat()}>
+            <PictureInPicture size={20}/>{t("meet.float.open")}
+          </button>
+          <p className="mc-more-heading" role="presentation">{t("meet.float.automatic")}</p>
+          {FLOATING_CHOICES.map((choice) => <button key={choice} type="button" role="menuitemradio" aria-checked={automatic === choice} onClick={() => floatingChoice.set(choice)}>
+            {automatic === choice ? <Check size={20}/> : <span className="mc-more-space" aria-hidden="true"/>}{t(`meet.float.choice.${choice}`)}
+          </button>)}
+        </Popover>
         <button type="button" className="mc-leave" aria-label={t("meet.control.leave")} onClick={() => void leave()}><PhoneOff size={22}/></button>
         {may("call.end") && <button type="button" className="mc-end" onClick={() => void leave(true)}>{t("meet.more.endForAll")}</button>}
       </div>
@@ -495,6 +553,27 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
     </footer>
     {presentDialog && <PresentFileDialog call={snapshot.call.id} presenting={presenting} host={host} onStarted={() => void refresh()} onClose={() => setPresentDialog(false)}/>}
   </div>
+  {floatingProblem && placed && <p className="mc-float-problem" role="status">{t(floatingProblem)}</p>}
+  {floating && createPortal(<FloatingCall
+    title={meeting?.title || meeting?.code || t("meet.call.title")}
+    tiles={floatingTiles()}
+    caption={(() => {
+      if (!captions.on) return undefined;
+      const last = captions.captions.at(-1);
+      return last ? { name: nameOf(last.participant) || t("meet.hosting.mark"), text: last.text } : undefined;
+    })()}
+    onBack={() => { floating.close(); window.focus(); }}
+    controls={{
+      microphone: { on: own.microphone === "on", why: whyNot("media.publishAudio"), busy: own.busy.includes("microphone") },
+      camera: { on: own.camera === "on", why: whyNot("media.publishVideo"), busy: own.busy.includes("camera") },
+      hand: Boolean(self?.hand),
+      captions: { on: captions.on, why: captions.on ? undefined : captions.why, busy: captions.busy },
+      onToggle: (source) => void local.toggle(source),
+      onHand: () => { void callCapability("rtc.participant.hand", { call, raised: !self?.hand }).then(refresh, (error) => setProblem(errorText(error))); },
+      onCaptions: () => void captions.toggle(),
+      onLeave: () => void leave(),
+    }}
+  />, floating.document.body)}
   {!placed && <MiniCall
     title={meeting?.title || meeting?.code || t("meet.call.title")}
     microphone={{ on: own.microphone === "on", why: whyNot("media.publishAudio"), busy: own.busy.includes("microphone") }}

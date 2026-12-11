@@ -669,9 +669,8 @@ export const files: ServerModule = {
       const createdKind = targetKind ?? original.kind;
       await checkCreation(caller, createdKind);
       // A copy of protected content takes it out of where it is protected: it needs what an export needs (EN2).
+      // Nor does it take a protected part the caller does not pass out of its protection (PP1).
       await access.guard(caller, source, "export");
-      // A copy keeps nobody's protected parts from them: who does not pass one may not take it out whole (PP1).
-      await access.partsPassed(caller, source);
       const parentId = await besides(caller, original);
       const stored = await repository.content(workspace, source);
       if (bytesOnly && stored?.kind !== "bytes") throw new CatalogError("The uploaded file is unavailable.");
@@ -798,6 +797,7 @@ export const files: ServerModule = {
         const { id } = request.params;
         const file = await allowed(caller, id, "edit");
         await approvals.assertUnlocked(workspace, id);
+        if (file.kind !== "upload") await access.partsPassed(caller, id, "replace");
         const megabytes = await configuration.value<number>("files.maxUploadMegabytes", placesOf(workspace, user)) ?? 1024;
         const limit = megabytes * 1024 * 1024;
         const announcedLength = Number(request.headers["content-length"] ?? 0);
@@ -1003,6 +1003,7 @@ export const files: ServerModule = {
         await access.check(caller, id, "edit");
         await approvals.assertUnlocked(workspace, id);
         await heldForReview(caller, id);
+        await access.partsPassed(caller, id, "replace");
         const given = request.body[FILE_PARTS_USED_FIELD];
         const declared = given === undefined ? undefined : await unused.read(caller, { names: given }, id);
         const serialized = JSON.stringify(request.body.content);
@@ -1133,6 +1134,7 @@ export const files: ServerModule = {
         const file = await allowed(caller, request.params.id, "edit");
         await approvals.assertUnlocked(caller.workspace, file.id);
         await heldForReview(caller, file.id);
+        await access.partsPassed(caller, file.id, "replace");
         const body = JSON.stringify(request.body);
         const contentHash = createHash("sha256").update(body).digest("hex");
         const nextBytes = Buffer.byteLength(body, "utf8");

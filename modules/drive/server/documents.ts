@@ -240,7 +240,7 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
     async allowed(caller, id, action) {
       if (!await access.may(caller, id, action)) return false;
       const use = contentUse(action);
-      return !use || access.reaches(caller, id, use);
+      return !use || access.reaches(caller, id, use, use === "export" && action !== "copy");
     },
     // What may be done with a protected file's content needs an approved browser: without one there is nothing to do
     // in it, and an editor open without one is put out (EN2, ENT-025). A locked file opens read-only in editors (BP55).
@@ -388,6 +388,7 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
       await access.check(caller, id, "edit");
       await uploads.approvals?.assertUnlocked(caller.workspace, id);
       await uploads.heldForReview?.(caller, id);
+      await access.partsPassed(caller, id, "replace");
       const serialized = JSON.stringify(content.snapshot);
       const hash = createHash("sha256").update(serialized).digest("hex");
       const nextBytes = Buffer.byteLength(serialized, "utf8");

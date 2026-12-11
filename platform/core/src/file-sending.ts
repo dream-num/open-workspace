@@ -16,9 +16,11 @@ import { FILE_RESOURCE_TYPE, type Kind } from "./files.ts";
 export const SENDING_APP = /^[a-z][a-z0-9-]{0,39}$/;
 /**
  * A place in an app as an upload folder and a record of sending name it: the app's own id of a conversation, a
- * mailbox, a meeting. It is one key of the app's, never shown as it is: the place's name is.
+ * mailbox, a meeting. It is one key of the app's, never shown as it is: the place's name is. A mailbox is named by its
+ * address, which may hold an apostrophe, a slash or letters of any script, so only spaces and control characters are
+ * kept out; 320 characters hold the longest address (RFC 3696).
  */
-export const SENDING_PLACE = /^[A-Za-z0-9._:@+-]{1,200}$/;
+export const SENDING_PLACE = /^[^\s\u0000-\u001f\u007f]{1,320}$/u;
 /** The longest name a place is given, which is also the longest a folder's name is cut to. */
 export const SENDING_PLACE_NAME_MAX = 200;
 
@@ -38,14 +40,12 @@ export interface UploadPlace {
   placeName: string;
 }
 
-/** The folders an upload from an app's place goes to, both in the uploader's Drive. */
+/** The folder an upload from an app's place goes to, in the uploader's own Drive. */
 export interface UploadFolder {
   app: string;
   place: string;
   /** The place's folder, where the uploads go. */
   folder: string;
-  /** The app's folder the place's is in. */
-  appFolder: string;
 }
 
 /** What an app says of where it sent files, when it sends them. */
@@ -54,6 +54,11 @@ export interface SentPlace {
   app: string;
   /** The place in the app, as `SENDING_PLACE`. */
   place: string;
+  /**
+   * The type of resource the place is to the authorization service, as `chat.conversation`, with `place` its id. Who
+   * reads the record besides its sender is whoever may read that resource (`FileSentRecord`).
+   */
+  resource: string;
   /** The place's name as the app calls it now, kept with the record: the place may be renamed or gone later. */
   name?: string;
 }
@@ -61,10 +66,15 @@ export interface SentPlace {
 /**
  * Where a file was sent (decision 0093, point 7): one app's place, by one person, with when they first and last sent it
  * there and how often. Drive appends it when an app sends the file; nothing removes it but the removal of the file.
+ *
+ * Reading the file is not enough to read the record: the place may be a private conversation or someone's mailbox. Its
+ * sender reads it, and whoever may read the place; anyone else is not told that there is one.
  */
 export interface FileSentRecord {
   app: string;
   place: string;
+  /** The type of resource the place is, as `chat.conversation`. */
+  resource: string;
   /** The place's name as the app called it the last time the file was sent there. */
   name?: string;
   /** Who sent it. */
@@ -81,10 +91,11 @@ export const fileSentRecordSchema = {
   type: "object",
   description: "One app's place a file was sent in, by one person.",
   additionalProperties: false,
-  required: ["app", "place", "by", "firstAt", "lastAt", "times"],
+  required: ["app", "place", "resource", "by", "firstAt", "lastAt", "times"],
   properties: {
     app: { type: "string", pattern: SENDING_APP.source, description: "The app the file was sent in, by its module's id.", examples: ["chat"] },
     place: { type: "string", description: "The app's own id of the place: a conversation, a mailbox, an assistant's conversation." },
+    resource: { type: "string", description: "The type of resource the place is, with the place its id.", examples: ["chat.conversation"] },
     name: { type: "string", description: "The place's name as the app called it the last time the file was sent there." },
     by: {
       type: "object", required: ["id"], additionalProperties: false, description: "Who sent it.",
@@ -98,16 +109,19 @@ export const fileSentRecordSchema = {
 
 /** The capabilities of this contract, by id. */
 export const fileSendingOperations = {
-  /** Where a file was sent, for whoever may read it. */
+  /** Where a file was sent, for whoever may read it: their own sendings, and those in places they may read too. */
   sentList: "drive.file.sent.list",
   /** Who among people and groups cannot open each of some files, and which roles the caller may give them. */
   accessCheck: "drive.file.access.check",
 } as const;
 
-/** A file was sent in an app's place: told once per sending, with the place, never with the file's content. */
+/**
+ * A file was sent in an app's place: told once per sending, with the place, never with the file's content, and only to
+ * the person who sent it, since others who may read the file need not know the place.
+ */
 export const fileSentEvent = {
-  type: "files.file.sent", version: 1, resource: FILE_RESOURCE_TYPE,
-  description: "A file was sent in a place of an app, such as a Chat conversation or a mail, and Drive recorded it on the file. It names the file, the app and the place, not the file's content.",
+  type: "files.file.sent", version: 1, resource: FILE_RESOURCE_TYPE, audience: "actor", flowSubjectRead: true,
+  description: "You sent a file in a place of an app, such as a Chat conversation or a mail, and Drive recorded it on the file. It names the file, the app and the place, not the file's content, and is told to the person who sent it alone.",
   data: {
     type: "object", required: ["id", "kind", "app", "place"],
     properties: {
@@ -132,7 +146,7 @@ export interface FileRecipient {
 
 /** A recipient who cannot open a file, and whether sharing from here can let them in. */
 export type FileRecipientWithout = FileRecipient & {
-  /** False for whom Drive cannot give a role from here: an address outside, or one the workspace does not know. */
+  /** False for whom the caller cannot give a role from here: an address outside, one the workspace does not know, or one the file's Drive or label keeps out. */
   shareable?: boolean;
 };
 

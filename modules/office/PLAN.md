@@ -140,9 +140,10 @@ Needs: PE1, W8, MN1. Decision [0094](../../docs/decisions/0094-mentions-held-the
 
 1. The contract in `platform/core/src/office-mention.ts`: the field and its instruction, and the anchor of each mention (unit, segment, sheet or page, range id). Done
 2. The server reads the `APP_MENTION` fields of each committed revision of a main document or workbook, compares them with the revision before and publishes `office.mention.created`, once per mention newly picked, and `office.mention.removed` through MN1's contract, with the revision as their order, for members the author may find; a field in a formula is refused where any change is submitted (`server/mentions.ts`, `server/commit-delivery.ts`, `server/collaboration.ts`). Done
-3. Programs: `office.mention.list`; `office.doc.read` with the names the directory has now; `office.sheet.read` with a rich-text cell's text and its mentions. Done
+3. Programs: `office.mention.list`; `office.doc.read` and `office.slide.read` with the names the directory has now; `office.sheet.read` with a rich-text cell's text and its mentions; `office.mention.create`, which writes a mention in a document, a cell or a shape and refuses a person who cannot read the document unless `withoutNotifying` is set (`server/tools/mention.tools.ts`, `server/tools/mention-place.ts`). Done
 4. The page: @ in a document's body, headers and footers and in a cell opens the client core's people list in the SDK's popup, the pick is written with `ReplaceSelectionCommand`; MN1's notice, whose Undo also takes the field out; the SDK's people source answered from the directory; a formula holding a mention is not committed (`client/mentions.tsx`, `client/mention-text.ts`, `client/mention-io.ts`, `client/sheet.ts`). Done
-5. Shapes in Slides, Docs and Sheets, and the formula bar as the place of input verified in the page. Planned ([DESIGN.md](DESIGN.md#open))
+5. The text of shapes in Slides, Docs and Sheets, read, listed, told and offered the panel (`client/mention-shapes.ts`, `server/mentions.ts`), and the formula bar as the place of input verified in the page. Done
+6. The dialog for a person who cannot open the document, and a program's `share`: with OD4 ([DESIGN.md](DESIGN.md#mentions-in-the-text-mn2)). Planned
 
 | Id | Scenario | Held by |
 | --- | --- | --- |
@@ -161,7 +162,13 @@ Needs: PE1, W8, MN1. Decision [0094](../../docs/decisions/0094-mentions-held-the
 | MN2-13 | A cell whose draft became a formula while it holds a mention is not committed, with the reason | `tests/office-mentions.spec.ts` |
 | MN2-14 | A mention taken out by someone who may not find its person in the directory tells nobody | `apps/api/src/office-mentions.test.ts` |
 | MN2-15 | A mention newly picked, taken out and put back within the delay (cut and paste, Undo and Redo) is held again and told once; put back after telling, it tells nobody | `apps/api/src/office-mentions.test.ts`, `tests/office-mentions.spec.ts` |
-| MN2-16 | A field a program writes without `pickedIn` is told like a person's | `apps/api/src/office-mentions.test.ts` |
+| MN2-16 | A field without `pickedIn` is told like a person's when a program's change commits it, and tells nobody from an editor's session | `apps/api/src/office-mentions.test.ts` |
+| MN2-17 | A removal is published whoever takes the mention out: one of a person hidden from the directory, deleted by a member who may not find them, tells nobody | `apps/api/src/office-mentions.test.ts` |
+| MN2-18 | A mention taken out by one member and put back by another within the delay stays its author's, is held again and told once | `apps/api/src/office-mentions.test.ts`, `modules/notifications/server/mentions.test.ts` |
+| MN2-19 | Restoring the version before a held mention takes it out and tells nobody | `apps/api/src/office-mentions.test.ts` |
+| MN2-20 | @ in a placeholder and a table's cell on a slide and in a shape in Docs and Sheets mentions someone; programs read it with its shape; Undo takes it out of the shape, also while its text is open | `tests/office-mentions.spec.ts`, `server/mentions.test.ts` |
+| MN2-21 | @ in the formula bar mentions someone in the cell; in a formula the panel stays closed | `tests/office-mentions.spec.ts` |
+| MN2-22 | A program mentions a person in a document, a cell and a slide over HTTP and MCP; a person who cannot read the document is refused with `person_cannot_read` and nothing is written, unless `withoutNotifying` is set, and then nobody is told | `apps/api/src/office-mentions.test.ts` |
 
 ## OD2, step 3: Pictures as parts of the file (in progress)
 

@@ -2,41 +2,54 @@ import type { IDatabaseAdapter } from "@univerjs-pro/collaboration-service";
 import { FILE_PART_NAME } from "@open-workspace/core/file-parts";
 
 /*
- * The pictures and attachments a document's content names (OD2): every kind of the editors keeps one as an object
- * with its bytes' place in `source` and how to read it beside it, `imageSourceType` for a picture (a drawing in a doc,
- * a floating or cell picture in a sheet, an image on a slide or a board) and `sourceType` for an attachment (a Base's
- * attachment field). `UUID` names a file of the SDK's file service, which is a part of the document's Drive file;
- * `BASE64` carries the bytes as a data URL; `URL` points elsewhere. A slide's image may leave its type out, and is then
- * read by the shape of `source`.
+ * The pictures and attachments a document's content names (OD2): every kind of the editors keeps one as the place of
+ * its bytes and, beside it, how to read it: `source` with `imageSourceType` for a picture (a drawing in a doc, a
+ * floating or cell picture in a sheet, an image or a background on a slide or a board) or with `sourceType` for an
+ * attachment (a Base's attachment field) and a text's picture fill, and `fillImageSource` with `fillImageSourceType`
+ * for the picture that fills a shape, a SmartArt's shapes included. `UUID` names a file of the SDK's file service, which
+ * is a part of the document's Drive file; `BASE64` carries the bytes as a data URL; `URL` points elsewhere. The type may
+ * be left out, and some places have none, as a list's picture bullet and a media element with its `poster`: those are
+ * read by the shape of the address.
  *
  * The SDK keeps the drawings of a sheet and the data of other plugins as JSON text in `resources[].data`: that text
  * is read and, when a picture in it changes, written again.
  *
- * Reading is generous on purpose: a name the content may use is in use, since what is in use is never removed.
+ * These places are what is carried into a template and what an import turns into parts. Which parts are in use is not
+ * judged by them: a place missed here would lose a picture for good, so for that the content is searched as text
+ * (`partNamesInText` in the core).
  */
 
-type SourceKey = "imageSourceType" | "sourceType";
-interface Reference { holder: Record<string, unknown>; typeKey: SourceKey; type: "UUID" | "BASE64" | "URL"; /** Whether a picture of its own replaces bytes given inline: not a media element's, which says no type. */ convertible: boolean }
+/** Where a content keeps the address of one picture or attachment, and where it says how to read it. */
+interface Reference {
+  holder: Record<string, unknown>;
+  sourceKey: "source" | "fillImageSource" | "poster";
+  /** Where the type is said, or is said once the address changes. Without one, the place has none. */
+  typeKey?: "imageSourceType" | "sourceType" | "fillImageSourceType";
+  type: "UUID" | "BASE64" | "URL";
+}
 
 const TYPES = new Set(["UUID", "BASE64", "URL"]);
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
 
-/** What a `source` without a stated type is, by its shape. */
+/** What an address without a stated type is, by its shape. */
 function shapeOf(source: string): Reference["type"] {
   if (source.startsWith("data:")) return "BASE64";
   if (/^(?:[a-z][a-z0-9+.-]*:|\/)/i.test(source)) return "URL";
   return "UUID";
 }
 
-function referenceOf(value: Record<string, unknown>): Reference | undefined {
-  if (typeof value.source !== "string" || !value.source) return undefined;
-  for (const typeKey of ["imageSourceType", "sourceType"] as const) {
-    const type = value[typeKey];
-    if (typeof type === "string" && TYPES.has(type)) return { holder: value, typeKey, type: type as Reference["type"], convertible: true };
+const PLACES = [["source", ["imageSourceType", "sourceType"]], ["fillImageSource", ["fillImageSourceType"]], ["poster", []]] as const;
+
+function* referencesOf(value: Record<string, unknown>): Generator<Reference> {
+  for (const [sourceKey, typeKeys] of PLACES) {
+    const source = value[sourceKey];
+    if (typeof source !== "string" || !source) continue;
+    const stated = typeKeys.find((key) => typeof value[key] === "string" && TYPES.has(value[key]));
+    if (stated) { yield { holder: value, sourceKey, typeKey: stated, type: value[stated] as Reference["type"] }; continue; }
+    // A slide's or a board's image, its background and a placeholder's image have a type they may leave out.
+    const optional = sourceKey === "fillImageSource" ? "fillImageSourceType" : value.type === "image" || value.kind === "image" ? "imageSourceType" : undefined;
+    yield { holder: value, sourceKey, ...(optional ? { typeKey: optional } : {}), type: shapeOf(source) };
   }
-  // A slide's or a board's image, a board's background picture and a slide's or a board's media may say no type.
-  if (value.type === "image" || value.type === "media") return { holder: value, typeKey: "imageSourceType", type: shapeOf(value.source), convertible: value.type === "image" };
-  return undefined;
 }
 
 /** A plugin's resource as JSON text, read, or `undefined` when it is not JSON. */
@@ -54,8 +67,7 @@ async function walk(value: unknown, visit: (reference: Reference) => boolean | P
   if (!isObject(value) || seen.has(value)) return false;
   seen.add(value);
   let changed = false;
-  const reference = referenceOf(value);
-  if (reference && await visit(reference)) changed = true;
+  for (const reference of referencesOf(value)) if (await visit(reference)) changed = true;
   for (const [key, child] of Object.entries(value)) {
     if (key === "data" && typeof child === "string" && typeof value.name === "string") {
       const inner = parsed(child);
@@ -66,17 +78,6 @@ async function walk(value: unknown, visit: (reference: Reference) => boolean | P
     } else if (isObject(child) && await walk(child, visit, seen)) changed = true;
   }
   return changed;
-}
-
-/** The names of the files a document's content names: its pictures' and attachments' parts, each once. */
-export async function partNamesIn(snapshot: unknown): Promise<string[]> {
-  const names = new Set<string>();
-  await walk(snapshot, ({ holder, type }) => {
-    const source = holder.source as string;
-    if (type === "UUID" && FILE_PART_NAME.test(source)) names.add(source);
-    return false;
-  });
-  return [...names];
 }
 
 /** The most revisions looked through for a name, the newest first: some days of steady editing. */
@@ -113,15 +114,15 @@ const DATA_URL = /^data:([^;,]*)(?:;[^,]*)?;base64,([\s\S]*)$/i;
 /**
  * Puts the pictures a content carries as data URLs, as an import makes them, as parts of its file, and names each by
  * its part instead (OD2): the content handed in is changed in place. `put` answers the part's name, or `undefined`
- * when the bytes stay where they are, as a picture refused for its size does. The same bytes are put once. Answers
- * how many pictures now name a part.
+ * when the bytes stay where they are, as a picture refused for its size does, and as those do in a place that cannot say
+ * that its address is a name. The same bytes are put once. Answers how many pictures now name a part.
  */
 export async function inlinePicturesToParts(snapshot: unknown, put: (bytes: Uint8Array, mediaType: string) => Promise<string | undefined>): Promise<number> {
   const named = new Map<string, string | undefined>();
   let moved = 0;
-  await walk(snapshot, async ({ holder, typeKey, type, convertible }) => {
-    if (type !== "BASE64" || !convertible) return false;
-    const source = holder.source as string;
+  await walk(snapshot, async ({ holder, sourceKey, typeKey, type }) => {
+    if (type !== "BASE64" || !typeKey) return false;
+    const source = holder[sourceKey] as string;
     const found = DATA_URL.exec(source);
     if (!found) return false;
     if (!named.has(source)) {
@@ -130,7 +131,7 @@ export async function inlinePicturesToParts(snapshot: unknown, put: (bytes: Uint
     }
     const name = named.get(source);
     if (!name) return false;
-    holder.source = name;
+    holder[sourceKey] = name;
     holder[typeKey] = "UUID";
     moved += 1;
     return true;
@@ -146,10 +147,10 @@ export async function inlinePicturesToParts(snapshot: unknown, put: (bytes: Uint
 export async function inlineBytes(snapshot: unknown, sizeOf: (name: string) => Promise<number | undefined>): Promise<number> {
   const sizes = new Map<string, number>();
   let total = 0;
-  await walk(snapshot, async ({ holder, type, convertible }) => {
-    const source = holder.source as string;
+  await walk(snapshot, async ({ holder, sourceKey, type }) => {
+    const source = holder[sourceKey] as string;
     if (type === "BASE64") total += Math.floor((source.length - source.indexOf(",") - 1) * 3 / 4);
-    else if (type === "UUID" && convertible && FILE_PART_NAME.test(source)) {
+    else if (type === "UUID" && FILE_PART_NAME.test(source)) {
       if (!sizes.has(source)) sizes.set(source, await sizeOf(source) ?? 0);
       total += sizes.get(source)!;
     }
@@ -168,9 +169,9 @@ export async function inlineBytes(snapshot: unknown, sizeOf: (name: string) => P
 export async function partsToInline(snapshot: unknown, read: (name: string) => Promise<{ bytes: Uint8Array; mediaType: string } | undefined>): Promise<number> {
   const carried = new Map<string, string | undefined>();
   let count = 0;
-  await walk(snapshot, async ({ holder, typeKey, type, convertible }) => {
-    if (type !== "UUID" || !convertible) return false;
-    const name = holder.source as string;
+  await walk(snapshot, async ({ holder, sourceKey, typeKey, type }) => {
+    if (type !== "UUID") return false;
+    const name = holder[sourceKey] as string;
     if (!FILE_PART_NAME.test(name)) return false;
     if (!carried.has(name)) {
       const part = await read(name);
@@ -178,8 +179,8 @@ export async function partsToInline(snapshot: unknown, read: (name: string) => P
     }
     const inline = carried.get(name);
     if (!inline) return false;
-    holder.source = inline;
-    holder[typeKey] = "BASE64";
+    holder[sourceKey] = inline;
+    if (typeKey) holder[typeKey] = "BASE64";
     count += 1;
     return true;
   });

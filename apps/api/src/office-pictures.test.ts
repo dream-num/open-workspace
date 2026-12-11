@@ -19,6 +19,7 @@ import { importBuffer, importBufferToSnapshot } from "@univerjs-pro/exchange-nod
 import { routes } from "@open-workspace/core/api";
 import { filePartOperations, type FilePart } from "@open-workspace/core/file-parts";
 import type { FileView } from "@open-workspace/core/files";
+import type { PersonalStorageSummary } from "@open-workspace/core/storage-quota";
 import type { DocumentWorktree } from "@open-workspace/core/office-review";
 import { removeTestDirectory } from "@open-workspace/database/testing/directory";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
@@ -468,6 +469,46 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const later = await ok("office.template.org.use", { id: template.id, name: "After the source went" }, ada) as FileView;
     assert.equal((await server.call("POST", routes.fileUnit(later.id), {}, ada)).status, 200);
     assert.deepEqual((await picture(name, ada, later.id)).bytes, RED);
+  });
+
+  test(`OD2-AT-27 on ${where}: a template carries the picture that fills a shape, and a document made from it owns it`, async (context) => {
+    const server = await on(context, engine, await stores(context, engine));
+    const { ok, upload, picture, parts, person, content } = server;
+    await server.database.accounts.addAdministrator("ada@example.com", Date.now());
+    const ada = await person("ada", "admin");
+    await server.database.accounts.claimAdministrator("ada@example.com", "ada");
+    type Deck = { slideOrder: string[]; slides: Record<string, { elementOrder: string[]; elements: Record<string, { shapeData?: { fill: Record<string, unknown> } }> }> };
+    const seed = await ok("office.document.create", { kind: "slide", name: "Seed", slides: [{ layout: "title_and_body", title: "Quarter", body: "Numbers" }] }, ada) as FileView;
+    const plain = await content<Deck>(seed.id, ada, (snapshot) => Boolean(snapshot?.slideOrder));
+    const source = (await server.call("POST", routes.files, { kind: "slide", name: "Filled", parentId: null }, ada)).body as FileView;
+    const name = (await upload(source.id, RED, ada)).body.FileId;
+    const filled = JSON.parse(JSON.stringify(plain).replaceAll(seed.id, source.id)) as Deck;
+    const slide = filled.slides[filled.slideOrder[0]];
+    slide.elementOrder.push("filled");
+    slide.elements.filled = {
+      id: "filled", type: "shape", name: "Filled", transform: { left: 300, top: 200, width: 200, height: 150, rotation: 0 },
+      shapeData: { shapeType: "rect", fill: { fillType: 5, fillImageSource: name, fillImageSourceType: "UUID", imageFillMode: 1 } },
+    } as object;
+    assert.equal((await server.call("PUT", routes.fileContent(source.id), { content: filled, preview: "" }, ada)).status, 200);
+    await server.revision(source.id, ada);
+    const template = await ok("office.template.org.publish", { title: "Filled", sourceFileId: source.id }, ada) as { id: string };
+    // The source goes: nothing made from the template leans on it.
+    await ok("drive.file.trash", { id: source.id }, ada);
+    const made = await ok("office.template.org.use", { id: template.id, name: "From the template" }, ada) as FileView;
+    await server.revision(made.id, ada);
+    const [part, ...others] = await parts(made.id, ada);
+    assert.deepEqual([part?.sha256, others], [sha256(RED), []]);
+    assert.deepEqual((await picture(part.name, ada, made.id)).bytes, RED);
+    const shows = await content<Deck>(made.id, ada, (snapshot) => JSON.stringify(snapshot).includes(part.name));
+    const { fillImageSource, fillImageSourceType } = shows.slides[shows.slideOrder[0]].elements.filled.shapeData!.fill;
+    assert.deepEqual({ fillImageSource, fillImageSourceType }, { fillImageSource: part.name, fillImageSourceType: "UUID" });
+    // With the storage full, the shape panel's upload is refused as too large, in Drive's words, and leaves nothing.
+    const { byApp } = await ok("drive.storage.summary", {}, ada) as PersonalStorageSummary;
+    await ok("admin.storage.limits.set", { userLimit: { userId: "ada", limitBytes: Object.values(byApp).reduce((sum, bytes) => sum + bytes, 0) + 10 } }, ada);
+    const full = await upload(made.id, BLUE, ada);
+    assert.equal(full.status, 413, JSON.stringify(full.body));
+    assert.match(JSON.stringify(full.body), /Your storage quota .* is full/);
+    assert.equal((await parts(made.id, ada)).length, 1);
   });
 
   test(`OD2 on ${where}: an export without a document reads only pictures the caller may read`, async (context) => {

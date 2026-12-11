@@ -11,7 +11,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Caller, NewFilePart, StoredFilePart } from "@open-workspace/server-core/documents";
 import { EXPORT_READS, exportReadsGuarded, partsFileStore, UNIT_HINT } from "./embedded-parts.ts";
 import { pictureParts } from "./embedded-files.ts";
-import { inlineBytes, inlinePicturesToParts, namedInHistory, partNamesIn, partsToInline } from "./pictures.ts";
+import { inlineBytes, inlinePicturesToParts, namedInHistory, partsToInline } from "./pictures.ts";
 import { REMOVED_PICTURE } from "./removed-picture.ts";
 import { forgetPicturesMoved, movePictures, MOVE_DONE } from "./pictures-move.ts";
 
@@ -285,16 +285,43 @@ test("OD2: the pictures a content carries inline, as an import makes them, becom
   assert.equal(refused.drawings.a.source, dataUrl);
 });
 
-test("OD2: the parts a content names are found in every kind's place for pictures and attachments", async () => {
-  const sheetDrawings = { sheet1: { data: { d1: { imageSourceType: "UUID", source: "sheet-float" } }, order: ["d1"] } };
-  const snapshot = {
-    drawings: { a: { imageSourceType: "UUID", source: "doc-picture" }, b: { imageSourceType: "URL", source: "https://example.com/x.png" }, c: { imageSourceType: "BASE64", source: "data:image/png;base64,AA==" } },
-    resources: [{ name: "SHEET_DRAWING_PLUGIN", data: JSON.stringify(sheetDrawings) }],
-    slides: { s: { elements: { i: { type: "image", source: "slide-picture" }, m: { type: "media", source: "slide-video" }, t: { type: "text", source: "no-picture" } } } },
-    background: { type: "image", source: "board-background" },
-    attachments: [{ id: "x", sourceType: "UUID", source: "base-attachment" }, { sourceType: "UUID", source: "../not-a-name" }],
-  };
-  assert.deepEqual((await partNamesIn(snapshot)).sort(), ["base-attachment", "board-background", "doc-picture", "sheet-float", "slide-picture", "slide-video"]);
+test("OD2: the picture that fills a shape, a background and a placeholder's image move both ways, and a place without a type only into a template", async () => {
+  const red = Buffer.from("red-bytes"), name = sha256(red), dataUrl = `data:image/png;base64,${red.toString("base64")}`;
+  const fill = (source: string, type?: string) => ({ shapeData: { shapeType: "rect", fill: { fillType: 5, fillImageSource: source, ...(type ? { fillImageSourceType: type } : {}) } } });
+  /** Every place an editor keeps a picture in, with the picture named or inline. */
+  const content = (source: string, type: string) => ({
+    slides: { s: {
+      background: { type: "image", source },
+      elements: {
+        shape: { type: "shape", ...fill(source, type) }, untyped: { type: "shape", ...fill(source) },
+        holder: { type: "placeholder", content: { kind: "image", source } },
+        framed: { type: "image", source, imageSourceType: type, ...fill(source, type) },
+      },
+    } },
+    text: { textStyle: { textFill: { type: "picture", picture: { source, sourceType: type } } } },
+    resources: [{ name: "SMART_ART", data: JSON.stringify({ art: { presentation: { shapes: { p1: fill(source, type) } } } }) }],
+    // Places that have no type of their own.
+    video: { type: "media", source: "https://example.com/film.mp4", poster: source },
+    bullet: { listId: "l", image: { source } },
+  });
+  const places = 8, untyped = 2;
+  assert.equal(await inlineBytes(content(name, "UUID"), async (part) => part === name ? red.length : undefined), red.length * (places + untyped));
+  const template = content(name, "UUID");
+  assert.equal(await partsToInline(template, async (part) => part === name ? { bytes: red, mediaType: "image/png" } : undefined), places + untyped);
+  assert.ok(!JSON.stringify(template).includes(name), "nothing in the template names the source's part");
+  assert.deepEqual(template.slides.s.elements.shape, { type: "shape", ...fill(dataUrl, "BASE64") });
+  assert.deepEqual(template.video, { type: "media", source: "https://example.com/film.mp4", poster: dataUrl });
+  // The document made from it has the picture as its own part; a place that cannot say its address is a name keeps it inline.
+  const made = structuredClone(template);
+  assert.equal(await inlinePicturesToParts(made, async (bytes) => sha256(bytes)), places);
+  assert.deepEqual(made.slides.s.elements.shape, { type: "shape", ...fill(name, "UUID") });
+  assert.deepEqual(made.slides.s.elements.untyped, { type: "shape", ...fill(name, "UUID") }, "the type is said once the address is a name");
+  assert.deepEqual([made.video.poster, made.bullet.image.source], [dataUrl, dataUrl]);
+  assert.ok(made.resources[0].data.includes(name));
+  // Text that is under the same key and is no part of the file stays as it is.
+  const link = { links: [{ source: "Coal", target: "Power" }] };
+  assert.equal(await partsToInline(link, async () => undefined), 0);
+  assert.deepEqual(link, { links: [{ source: "Coal", target: "Power" }] });
 });
 
 test("OD2: a template carries its source's part pictures inline, which become parts of each document made from it", async () => {

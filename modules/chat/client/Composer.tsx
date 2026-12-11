@@ -475,7 +475,8 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, micropho
   // Video messages (CHAT-166): the sender's camera from the button beside the microphone, where the organization offers them.
   const [video, setVideo] = useState(false);
   const [videoChecking, setVideoChecking] = useState<Draft>();
-  const videoMessages = canAttachFiles && postPermission.allowed && Boolean(allowed?.videoMessage) && canRecord() && Boolean(navigator.mediaDevices?.getUserMedia);
+  // Not on a phone, where the microphone stands in Send's place and the row has no room, as for the captures.
+  const videoMessages = form !== "mobile" && canAttachFiles && postPermission.allowed && Boolean(allowed?.videoMessage) && canRecord() && Boolean(navigator.mediaDevices?.getUserMedia);
   /** Uploads the recording to the sender's Drive as any upload is, then sends it as a video message from the composer. */
   async function sendVideoMessage(recording: Recording) {
     const name = captureFileName(t("chat.video.fileName"), new Date(), recording.extension);

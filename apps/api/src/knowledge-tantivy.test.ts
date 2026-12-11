@@ -107,16 +107,18 @@ for (const database of ["sqlite", "postgres"] as const) {
       assert.deepEqual((await search("Jasperite", member)).passages, []);
       const grant = { id: ids[0], subject: { kind: "user", id: "bob" } };
       await ok("drive.access.grant", { ...grant, role: "viewer" });
+      const shared = (await search("Jasperite", member)).passages;
+      assert.deepEqual(shared.map(hit => hit.resource.id), [grant.id], "The first search after a grant must include the newly shared file.");
+      // Once the ACL update reaches Tantivy, the same result must come from the native ranking path.
       await t.waitFor(async () => {
         const before = sql.mock.callCount();
         const hits = (await search("Jasperite", member)).passages;
         assert.deepEqual(hits.map(hit => hit.resource.id), [grant.id]);
         assert.equal(sql.mock.callCount(), before);
       }, { timeout: 20_000 });
-      const [visible] = (await search("Jasperite", member)).passages;
       await ok("drive.access.revoke", grant);
       assert.deepEqual((await search("Jasperite", member)).passages, []);
-      assert.equal((await api.capability("knowledge.passage.get", { id: visible.id }, member)).status, 404);
+      assert.equal((await api.capability("knowledge.passage.get", { id: shared[0].id }, member)).status, 404);
 
       assert.equal((await api.capability(rebuild, {}, member)).status, 403);
       const tool = (who: typeof owner) => api.mcp("tools/call", { name: "knowledge_search_rebuild", arguments: {} }, who);

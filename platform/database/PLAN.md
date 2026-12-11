@@ -95,6 +95,8 @@ Proves: the files repository's contract on both databases; a moved installation 
 
 ## OD2, step 1: What a file's content declares of its parts
 
+Dropped by the owner on 2026-12-11 ([on #1287](https://github.com/dream-num/open-workspace/issues/1287#issuecomment-7602535788)): parts are removed only with their file. Migration 831 reached main afterwards and stays, since stored data is never lost; no content declares its parts, so no row of it is ever written and nothing is removed. Whether the code above it stays is the owner's to settle.
+
 Needs: migration 826; the repository's interface is Drive's.
 
 1. Migration 831, the same statement on SQLite and PostgreSQL but for the integer type: `file_part_declarations` (one row per file that ever declared), `file_part_uses` (the names kept versions use), `file_parts.unused_since` with an index over the marked rows. Forward only; no existing row changes, no part is marked and no file has a declaration, so nothing stored is removed until its file's content declares. Both tables go with their file and their organization by foreign key. Done

@@ -1,12 +1,14 @@
+import { routes } from "@open-workspace/core/api";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import { filePartOperations } from "@open-workspace/core/file-parts";
 import { CatalogError } from "@open-workspace/core/files";
 import {
-  ANGLE_LIMIT, checkedTransform, identity, IMAGE_KIND, imageDocument, largest, outputSize, shrunk, turned, turnedSize,
-  type ImageDocument, type ImageFrame, type ImageTransform,
+  ANGLE_LIMIT, checkedTransform, identity, IMAGE_KIND, imageDocument, isInline, largest, outputSize, shrunk, turned, turnedSize, upgraded,
+  type ImageContent, type ImageFrame, type ImageTransform,
 } from "@open-workspace/media-contracts/image";
 import type { Capability } from "@open-workspace/server-core/capabilities";
-import { callerOf, DOCUMENTS, type Documents } from "@open-workspace/server-core/documents";
+import { callerOf, DOCUMENTS, type Caller, type Documents } from "@open-workspace/server-core/documents";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 
 /*
@@ -15,6 +17,10 @@ import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/mod
  * rules the page checks a drag by (../contracts/image.ts). Nothing here reads or writes pixels: an image file keeps
  * its source as it arrived and a frame over it, so setting the frame is a save of the file, which Drive tells as
  * `files.file.saved`. Drawing the result on the server waits for the step that chooses a decoder (../PLAN.md, P1.3).
+ *
+ * The source's bytes are a part of the file in content version 2 and inside the content in version 1 (OD2, decision
+ * 0093). Both are read here, by the size the content states: the bytes are never decoded. A change to a version 1 file
+ * puts its source as a part first and saves version 2, as a person's first save in the page does.
  */
 
 const frameSchema = {
@@ -38,10 +44,13 @@ const stateSchema = {
     name: { type: "string", description: "The file's name." },
     revision: { type: "integer", description: "The revision of the file's content this state was read at. Give it back as `base` to change only what you read." },
     source: {
-      type: "object", required: ["type", "width", "height"], description: "The picture as it arrived, upright. Its bytes are not sent.",
+      type: "object", required: ["type", "width", "height"],
+      description: `The picture as it arrived, upright. Its bytes are not sent: they are a part of the file, named by part and read at url or with ${filePartOperations.get}. A file whose picture is still kept inside its content has neither until its next change.`,
       properties: {
         type: { type: "string", description: "Its media type, such as image/png." },
         width: { type: "integer", description: "Pixels across." }, height: { type: "integer", description: "Pixels down." },
+        part: { type: "string", description: `The name of the part of the file that holds the picture's bytes, the SHA-256 of the bytes: give it as name to ${filePartOperations.get} with the file's id.` },
+        url: { type: "string", description: "The address of the picture's bytes on the workspace server: GET it whole or with Range. Whoever may read the file reads it, except in a shared drive, where reading a file's parts also needs the right to take a copy (download), as drive.file.read does; without it the address answers 403 though this state names it." },
       },
     },
     transform: {
@@ -58,14 +67,18 @@ const stateSchema = {
 
 interface State {
   id: string; name: string; revision: number;
-  source: { type: string; width: number; height: number };
+  source: { type: string; width: number; height: number; part?: string; url?: string };
   transform: ImageTransform; output: { width: number; height: number };
 }
-const stateOf = (id: string, name: string, document: ImageDocument, revision: number): State => ({
-  id, name, revision,
-  source: { type: document.source.type, width: document.source.width, height: document.source.height },
-  transform: document.transform, output: outputSize(document.transform),
-});
+/** What a program is told of an image file: where its picture is, never the picture itself. */
+const stateOf = (id: string, name: string, document: ImageContent, revision: number): State => {
+  const { type, width, height } = document.source;
+  return {
+    id, name, revision,
+    source: isInline(document) ? { type, width, height } : { type, width, height, part: document.source.part, url: routes.filePart(id, document.source.part) },
+    transform: document.transform, output: outputSize(document.transform),
+  };
+};
 
 /** The image file an input names, for someone who may read it, or change it when `change` is set. */
 async function opened(documents: Documents, context: ExecutionContext, id: string, change: boolean) {
@@ -81,10 +94,33 @@ async function opened(documents: Documents, context: ExecutionContext, id: strin
   return { caller, entry, document, revision };
 }
 
+/** Where the module says why an image file stayed at version 1: the server's log. */
+interface Log { info(details: object, message: string): void; warn(details: object, message: string): void }
+
+/**
+ * A version 1 content as version 2, its source put as a part of the file first, for a change that saves the file
+ * anyway. Whatever refuses the part (the largest part a file takes, the quota, a lock, the file's protection) leaves
+ * the content at version 1, which every reader still reads; a refusal that holds for the save too is told by the save.
+ * The log says why, for whoever looks into a file that stays version 1: a refusal as information, anything else, such
+ * as the storage failing, as a warning.
+ */
+async function onParts(documents: Documents, caller: Caller, id: string, document: ImageContent, log: Log): Promise<ImageContent> {
+  if (!isInline(document) || !documents.putPart) return document;
+  try {
+    const bytes = Buffer.from(document.source.data, "base64");
+    const part = await documents.putPart(caller, id, { bytes: new Uint8Array(bytes), mediaType: document.source.type, size: bytes.length });
+    return upgraded(document, part.name);
+  } catch (error) {
+    if (error instanceof WorkspaceError || error instanceof CatalogError) log.info({ file: id, reason: error.message }, "The image file keeps its picture inside its content: the part was refused.");
+    else log.warn({ err: error, file: id }, "The image file keeps its picture inside its content: the part could not be put.");
+    return document;
+  }
+}
+
 /** Keeps a transform as the file's content, over the revision it was made from. */
-async function kept(documents: Documents, file: Awaited<ReturnType<typeof opened>>, transform: ImageTransform, base: number | undefined) {
+async function kept(documents: Documents, log: Log, file: Awaited<ReturnType<typeof opened>>, transform: ImageTransform, base: number | undefined) {
   const { caller, entry, document, revision } = file;
-  const next: ImageDocument = { ...document, transform };
+  const next: ImageContent = { ...await onParts(documents, caller, entry.id, document, log), transform };
   try {
     // The small picture a file list shows is drawn by a browser, so it stays as it was until the file is next opened.
     await documents.save(caller, entry.id, { snapshot: next, preview: entry.preview ?? "" }, base ?? revision);
@@ -99,12 +135,12 @@ const shared = { version: 1, module: "media", openWorld: false, channels: ["http
 const idInput = { type: "string", minLength: 1, description: "The image file's id, from drive.file.list or drive.file.search, where its kind is image." } as const;
 const baseInput = { type: "integer", minimum: 0, description: "The revision you read with media.image.get. When the file was saved since, nothing changes and the call fails with conflict. Without it the change is made over the file as it is." } as const;
 
-function capabilities(documents: Documents): Capability<any, State>[] {
+function capabilities(documents: Documents, log: Log): Capability<any, State>[] {
   const get: Capability<{ id: string }, State> = {
     definition: {
       ...shared, id: "media.image.get", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
       acts: [{ act: "read", resource: "drive.file", target: "id" }],
-      description: "Reads an image file's state: the source picture's type and upright size, how the result is drawn from it (quarter turns, angle and frame) and the result's size in pixels. Answers with the revision to give media.image.transform as base. Needs read access to the file; it does not send the picture's bytes, which drive.file.download does for an uploaded picture.",
+      description: `Reads an image file's state: the source picture's type and upright size, how the result is drawn from it (quarter turns, angle and frame) and the result's size in pixels. Answers with the revision to give media.image.transform as base. Needs read access to the file. It does not send the picture's bytes: they are a part of the file, whose name (source.part) ${filePartOperations.get} reads and whose address (source.url) answers over HTTP.`,
       input: { type: "object", required: ["id"], additionalProperties: false, properties: { id: idInput } },
       output: stateSchema,
     },
@@ -117,7 +153,7 @@ function capabilities(documents: Documents): Capability<any, State>[] {
     definition: {
       ...shared, id: "media.image.transform", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
       acts: [{ act: "edit", resource: "drive.file", target: "id" }],
-      description: "Sets how an image file's result is drawn from its source, without changing the source: quarter turns counterclockwise, an angle clockwise, and the frame that is shown. Give at least one of turns, angle, frame and ratio; what is left out stays, turned with the picture and made smaller around its centre where it would leave the picture. A ratio in place of a frame takes the largest frame of that proportion around the picture's centre. Answers with the new state; refuses a frame that reaches beyond the picture. Needs edit access; read the state with media.image.get first.",
+      description: "Sets how an image file's result is drawn from its source, without changing the source: quarter turns counterclockwise, an angle clockwise, and the frame that is shown. Give at least one of turns, angle, frame and ratio; what is left out stays, turned with the picture and made smaller around its centre where it would leave the picture. A ratio in place of a frame takes the largest frame of that proportion around the picture's centre. Answers with the new state; refuses a frame that reaches beyond the picture. A file whose picture is still kept inside its content has it put into a part of the file by the change. Needs edit access; read the state with media.image.get first.",
       input: {
         type: "object", required: ["id"], additionalProperties: false,
         properties: {
@@ -144,20 +180,20 @@ function capabilities(documents: Documents): Capability<any, State>[] {
       const frame = input.frame ?? (input.ratio !== undefined ? largest(picture, angle, input.ratio) : shrunk(picture, turnedTo.frame, angle));
       const checked = checkedTransform(source, { turns: turnedTo.turns, angle, frame });
       if ("reason" in checked) throw new WorkspaceError("invalid_input", checked.reason);
-      return kept(documents, file, checked.transform, input.base);
+      return kept(documents, log, file, checked.transform, input.base);
     },
   };
   const reset: Capability<{ id: string; base?: number }, State> = {
     definition: {
       ...shared, id: "media.image.reset", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
       acts: [{ act: "edit", resource: "drive.file", target: "id" }],
-      description: "Returns an image file to its source as it arrived: no turns, no angle, and the whole picture in the frame. The source was never changed, so nothing is lost by editing and nothing by resetting; the file's earlier versions stay in Drive. Answers with the new state. Needs edit access to the file.",
+      description: "Returns an image file to its source as it arrived: no turns, no angle, and the whole picture in the frame. The source was never changed, so nothing is lost by editing and nothing by resetting; the file's earlier versions stay in Drive. Answers with the new state. A file whose picture is still kept inside its content has it put into a part of the file by the change. Needs edit access to the file.",
       input: { type: "object", required: ["id"], additionalProperties: false, properties: { id: idInput, base: baseInput } },
       output: stateSchema,
     },
     run: async ({ id, base }, context) => {
       const file = await opened(documents, context, id, true);
-      return kept(documents, file, identity(file.document.source), base);
+      return kept(documents, log, file, identity(file.document.source), base);
     },
   };
   return [get, transform, reset];
@@ -165,7 +201,7 @@ function capabilities(documents: Documents): Capability<any, State>[] {
 
 export const media: ServerModule = {
   manifest: { id: "media", version: "0.1.0", platform: PLATFORM_API, requires: [DOCUMENTS] },
-  start(_context, services) {
-    return { capabilities: capabilities(services.get(DOCUMENTS)) };
+  start(context, services) {
+    return { capabilities: capabilities(services.get(DOCUMENTS), context.app.log) };
   },
 };

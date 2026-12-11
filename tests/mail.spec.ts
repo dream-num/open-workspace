@@ -1068,6 +1068,7 @@ test("MAT-16 and MAT-17: a member schedules a vacation reply and sends an editab
 });
 
 test("MAT-03, MAT-15: preview attachments and act on the same inbox row with a mouse, keyboard or phone", async ({ browser }, testInfo) => {
+  test.setTimeout(120_000);
   const accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
   const [admin, owner, sender] = accounts;
   let sheet: string | undefined;
@@ -1142,8 +1143,12 @@ test("MAT-03, MAT-15: preview attachments and act on the same inbox row with a m
     await row.getByRole("checkbox").check();
     await owner.locator(".ml-bulk-actions").getByRole("button", { name: "Mark as unread" }).click();
     await expect(row).toHaveClass(/unread/);
+    const menu = owner.getByRole("button", { name: "Main menu" });
+    const folders = owner.getByRole("navigation", { name: "Mail folders" });
     for (const width of [390, 320]) {
       await owner.setViewportSize({ width, height: 844 });
+      await expect(menu).toHaveAttribute("aria-expanded", "false");
+      await expect(folders).toBeHidden();
       await expect(image).toBeInViewport();
       expect(await row.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
       await expect(row.getByRole("button", { name: "Message actions" })).toBeVisible();
@@ -1158,11 +1163,15 @@ test("MAT-03, MAT-15: preview attachments and act on the same inbox row with a m
     await row.getByRole("button", { name: "Message actions" }).click();
     await quick.getByRole("button", { name: "Delete" }).click();
     await expect(row).toHaveCount(0);
-    await visit(owner, "#/mail/" + encodeURIComponent(ALICE) + "/trash");
+    await menu.click();
+    await folders.getByRole("link", { name: "Trash" }).click();
+    await expect(folders).toBeHidden();
     await row.getByRole("button", { name: "Message actions" }).click();
     await quick.getByRole("button", { name: "Move to Inbox" }).click();
     await expect(row).toHaveCount(0);
-    await visit(owner, "#/mail/" + encodeURIComponent(ALICE) + "/inbox");
+    await menu.click();
+    await folders.getByRole("link", { name: /^Inbox/ }).click();
+    await expect(folders).toBeHidden();
     await expect(image).toBeVisible();
     await row.getByRole("button", { name: "Message actions" }).click();
     await quick.getByRole("button", { name: "Archive" }).click();

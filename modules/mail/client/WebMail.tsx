@@ -82,6 +82,7 @@ interface AnchorBanner {
   text: string;
 }
 const views: View[] = ["inbox", "sent", "drafts", "all", "spam", "trash", "search", "label"];
+const PHONE_DRAWER = "(max-width: 720px)";
 const NAVIGATION: MailFolder[] = ["inbox", "sent", "drafts", "all", "spam", "trash"];
 /** The changes to a mailbox the open page reads again for: any of Mail's events about it (new mail, moves, labels, marks, sends, drafts). */
 const LIVE_TYPES = ["mail.*"];
@@ -598,8 +599,16 @@ export default function WebMail({ app, route }: AppPageProps) {
   const [anchorResolution, setAnchorResolution] = useState<{ key: string; result?: AnchorResolutionResult }>();
   const [typed, setTyped] = useState(place.view === "search" ? place.query : "");
   const [options, setOptions] = useState(false);
-  // On a phone the navigation opens over the list, so it starts closed there.
-  const [drawer, setDrawer] = useState(() => typeof window === "undefined" || window.innerWidth > 720);
+  const [drawer, setDrawer] = useState(() => typeof window === "undefined" || !window.matchMedia(PHONE_DRAWER).matches);
+  useEffect(() => {
+    const phone = window.matchMedia(PHONE_DRAWER);
+    const resizeDrawer = (event: MediaQueryListEvent) => setDrawer(!event.matches);
+    phone.addEventListener("change", resizeDrawer);
+    return () => phone.removeEventListener("change", resizeDrawer);
+  }, []);
+  function closePhoneDrawer() {
+    if (window.matchMedia(PHONE_DRAWER).matches) setDrawer(false);
+  }
   const [aiPanel, setAiPanel] = useState(false);
   const [draft, setDraft] = useState<Draft>();
   const [pending, setPending] = useState<PendingSend[]>([]);
@@ -1163,7 +1172,7 @@ export default function WebMail({ app, route }: AppPageProps) {
           // As Gmail: the inbox shows its unread mail, the drafts how many there are, spam its count when non-empty.
           const numbers = count(folder);
           const shown = folder === "inbox" ? numbers?.unread : folder === "drafts" ? numbers?.total : folder === "spam" ? numbers?.total : undefined;
-          return <a key={folder} href={routeOf({ mailbox: address, view: folder, query: "" })} className={`${chosen ? "chosen" : ""} ${folder === "inbox" && shown ? "has-unread" : ""}`} aria-current={chosen ? "page" : undefined}>
+          return <a key={folder} onClick={closePhoneDrawer} href={routeOf({ mailbox: address, view: folder, query: "" })} className={`${chosen ? "chosen" : ""} ${folder === "inbox" && shown ? "has-unread" : ""}`} aria-current={chosen ? "page" : undefined}>
             <Icon size={20} filled={chosen} aria-hidden="true"/><span>{t(`mail.folder.${folder}`)}</span>
             {shown ? <span className="ml-count" aria-label={t(folder === "inbox" ? "mail.web.unreadCount" : folder === "spam" ? "mail.web.spamCount" : "mail.web.draftCount", { count: shown })}>{shown}</span> : null}
           </a>;
@@ -1177,7 +1186,7 @@ export default function WebMail({ app, route }: AppPageProps) {
             {counted?.labels.map((label) => {
               const chosen = place.view === "label" && place.label === label.id;
               return <div key={label.id} className={`ml-nav-label ${chosen ? "chosen" : ""}`}>
-                <a href={routeOf({ mailbox: address, view: "label", query: "", label: label.id })} aria-current={chosen ? "page" : undefined} className={label.unread ? "has-unread" : ""}>
+                <a onClick={closePhoneDrawer} href={routeOf({ mailbox: address, view: "label", query: "", label: label.id })} aria-current={chosen ? "page" : undefined} className={label.unread ? "has-unread" : ""}>
                   <Tag size={18} filled={chosen} aria-hidden="true"/><span>{label.name}</span>
                   {label.unread ? <span className="ml-count" aria-label={t("mail.web.unreadCount", { count: label.unread })}>{label.unread}</span> : null}
                 </a>

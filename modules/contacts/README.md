@@ -8,11 +8,12 @@ A personal address book. Organization membership and access to shared work stay 
 | Requirements | COM-06, COM-08, GLB-039, GLB-049, CNT-001 to CNT-012 |
 | Read first | [Architecture, section 14](../../docs/architecture.md#14-providers-and-connectors), [Google Contacts measurements](../../docs/ui/contacts.md) |
 | Depends on | Platform services, Organization directory port and Authorization |
-| Today | Members can manage personal contacts, labels, auto-captured Other contacts, browsable read-only org Directory (under BP51 `directoryVisibility` and BP25 group visibility), administrator-managed shared external contacts, Merge & Fix duplicate review, Google/Outlook CSV and vCard 3.0/4.0 import/export, unified `PeoplePicker` + hover cards across apps, and RFC 6352 CardDAV sync. |
+| Today | Members can select, label, export and merge personal contacts, recover them from 30-day Trash and review frequently contacted people, labels, auto-captured Other contacts, browsable read-only org Directory (under BP51 `directoryVisibility` and BP25 group visibility), administrator-managed shared external contacts, Merge & Fix duplicate review, Google/Outlook CSV and vCard 3.0/4.0 import/export, unified `PeoplePicker` + hover cards across apps, and RFC 6352 CardDAV sync. |
 
 ## Offers to others
 
 - `contacts.contact.list`, `get`, `create`, `update`, `delete`, `duplicates`, `duplicates.all` and `merge` work in the current person's address book. A contact id never grants access.
+- `contacts.batch.create`, `contacts.contact.trash`, `contacts.contact.combine`, `contacts.trash.list`, `contacts.trash.change`, `contacts.duplicates.dismiss` and `contacts.frequent.list` serve personal address-book management over HTTP, MCP, CLI and automation.
 - `contacts.label.list`, `create`, `update`, `delete`, `assign` and `resolve` manage personal contact labels and expand them to emails and workspace user IDs.
 - `contacts.other.list`, `record`, `promote` and `dismiss` manage auto-captured Other contacts (governed by `contacts.otherContacts.autoCapture`).
 - `contacts.external.list`, `get`, `create`, `update` and `delete` manage administrator-owned shared external contacts with optional department visibility scoping.

@@ -1,6 +1,6 @@
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import type { WorkspaceFile } from "@open-workspace/core/files";
+import { UNIVER_RELEASE, type WorkspaceFile } from "@open-workspace/core/files";
 import { productDefaults, type LocalizationContext } from "@open-workspace/core/localization";
 import {
   UNDETERMINED_LANGUAGE, type DateSystem, type DocumentLocaleSettings, type DocumentLocaleUpdate, type EngineLimit, type SettingsOrigin,
@@ -20,8 +20,7 @@ import type { DocumentLocaleRecord, OfficeRepository } from "./repository.ts";
  * it is reported, not stored twice, and not changed: changing it would move every date in the file (GLB-041).
  */
 
-/** What the installed Univer release, 1.6.0, does not apply yet (decision 0009, design/globalization.md section 11). */
-export const UNIVER_RELEASE = "1.6.0";
+/** What the installed Univer release does not apply yet (decision 0009, design/globalization.md section 11). */
 const awaited = "The Univer release that adds it, which the owner of the project confirmed will come (decision 0009).";
 export const engineLimits: Record<EngineLimit["field"], EngineLimit> = {
   calculationTimeZone: {

@@ -158,14 +158,28 @@ const outcomeIcon = (outcome: RunStep["outcome"]) => outcome === "done" ? <Circl
     : outcome === "waiting" ? <Clock3 size={18}/>
       : outcome === "conflict" ? <TriangleAlert size={18}/> : <CircleAlert size={18}/>;
 
+function stepTitle(capability: string, scoped: boolean, t: ReturnType<typeof useT>) {
+  if (capability === "office.document.create") return t("copilot.step.createOffice");
+  if (capability === "office.document.export") return t("copilot.step.exportOffice");
+  if (capability === "office.doc.read") return t("copilot.step.readDoc");
+  if (capability === "office.doc.write") return t("copilot.step.writeDoc");
+  if (capability === "office.sheet.read") return t("copilot.step.readSheet");
+  if (capability === "office.sheet.write") return t("copilot.step.writeSheet");
+  if (capability === "office.slide.read") return t("copilot.step.readSlides");
+  if (capability === "office.slide.change") return t("copilot.step.changeSlides");
+  if (capability === "office.slide.add") return t("copilot.step.addSlides");
+  if (capability === "workspace.task.get") return t("copilot.step.checkTask");
+  if (capability === "sites.part.read") return t("copilot.sitePart.read");
+  if (capability === "decisions.decision.get") return t("copilot.step.readDecision");
+  if (capability === "decisions.policy.listPins") return t("copilot.step.readPinnedPolicies");
+  if (capability === "sites.part.replace") return t("copilot.sitePart.replace");
+  if (scoped && capability === "automation.connection.read") return t("copilot.source.read");
+  if (scoped && capability === knowledgeCapabilities.search.id) return t("copilot.source.search");
+}
+
 function Step({ step, scoped = false }: { step: RunStep; scoped?: boolean }) {
   const t = useT();
-  const title = step.capability === "sites.part.read" ? t("copilot.sitePart.read")
-    : step.capability === "decisions.decision.get" ? t("copilot.step.readDecision")
-    : step.capability === "decisions.policy.listPins" ? t("copilot.step.readPinnedPolicies")
-    : step.capability === "sites.part.replace" ? t("copilot.sitePart.replace")
-    : scoped && (step.capability === "automation.connection.read" ? t("copilot.source.read")
-    : step.capability === knowledgeCapabilities.search.id ? t("copilot.source.search") : undefined);
+  const title = stepTitle(step.capability, scoped, t);
   return <li className={`cp-step cp-step-${step.outcome}`} data-capability={step.capability}>
     <Build size={18} className="cp-step-tool"/>
     <div className="cp-step-title"><span>{title || step.title}</span>{title

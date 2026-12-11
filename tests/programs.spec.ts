@@ -342,6 +342,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "copilot_pendingchange_list", "copilot_pendingchange_get", "copilot_pendingchange_markopened", "copilot_pendingchange_confirm",
     "copilot_pendingchange_requestchanges", "copilot_pendingchange_discard", "copilot_pendingchange_undo",
     ...["contact_create", "contact_get", "contact_list", "contact_update", "contact_delete", "contact_duplicates", "contact_duplicates_all", "contact_merge",
+      "batch_create", "contact_combine", "contact_trash", "duplicates_dismiss", "frequent_list", "trash_list", "trash_change",
       "source_import", "csv_import", "source_export", "source_list",
       "label_list", "label_create", "label_update", "label_delete", "label_assign", "label_resolve",
       "other_list", "other_record", "other_promote", "other_dismiss",

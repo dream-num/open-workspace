@@ -21,7 +21,7 @@ Read from Google Drive on 2026-11-19 in a window 2152px wide. After rebuilding, 
 | Filter row | Chips 32px high, radius 8px, border `#747775`, 14px/500, 8px apart | Type and Modified. People and Source do not appear |
 | Selection toolbar | Replaces the filter row; 40px high, `#f0f4f9`, radius 28px, 32px icon buttons | The same: clear selection, count, share (one file, on a workspace server), download, move, move to Trash, more. A button the person may not use is disabled and says why. No Copy link button |
 | Grid | Content has 20px on the left and 12px on the right, with 4px top grid padding. A folder is a 48px bar (56px on Home's Suggested folders), a file or shared drive a 1:1 square card, both `#f0f4f9` with radius 12px, 16px CSS grid gap and 0.5px item margins (17px visual gap, 236px track pitch, 219px minimum card width, 7 columns at 2152px, 33px vertical gap between folders and files). `body { min-width: 1000px }` keeps desktop at ≥ 2 columns (336.5px global maximum card width at 1044px). Card head 48px: 16px icon at +16, name at +48, a 32px more button. The thumbnail has 8px around it and radius 4px | The same. Desktop `.dr-grid` uses `repeat(auto-fill, minmax(min(220px, calc((100% - 16px) / 2)), 1fr))` with `gap: 16px`, `padding-top: 4px`, and `0.5px` item margins, matching Google's exact column breakpoints (`1045`, `1281`, `1517`, `1753`, `1989`, `2225` px) and preventing single-column blow-up between `721px` and `808px` |
-| Home cards | One more 48px row under the thumbnail: a 24px picture and "You opened • time" in 12px type | The same, with a generic picture |
+| Home cards | One more 48px row under the thumbnail with a 24px picture and "You opened • time" in 12px type | The signed-in person's workspace avatar sits beside the activity. Desktop Home shows two rows of suggestions before View more |
 | List | Rows 48px high with a `#c4c7c5` line below; 16px icon at +21; name 14px/500 at +57 | The same. Columns: name, owner ("me", or the owner's name), modified, size. Share, rename and star appear on hover |
 | Menus | 320px wide, `#f0f4f9`, radius 4px; entries 32px high, 20px icon at +12, text at +48, shortcut in 11px/500 | The same |
 | Dialogs | 405px wide, radius 28px, 24px padding, 24px title, a 56px outlined field, text buttons | The same. Every dialog in the application has this style |
@@ -62,7 +62,9 @@ The enrolled guide and checklist carry the translated “Sample” label beside 
 
 ## How uploads are shown
 
-An upload is kept as it arrived. Original Office, delimited and PDF uploads (`DOCX`, `DOC`, `XLSX`, `XLS`, `PPTX`, `PPT`, `CSV`, `TSV`, `PDF`) carry a compact uppercase format badge beside their name in Drive's list and grid views so people immediately tell original uploads apart from native collaborative Univer documents. The viewer is chosen by extension first and by the media type second, because many files (Markdown, for one) arrive with an empty media type.
+Drive keeps the uploaded bytes and filename unchanged (DRV-06). Cards, rows, search suggestions and preview titles share one display name. When the mark or badge identifies an upload, the title omits the recognized suffix, including a compound suffix such as `.tar.gz`. Unidentified attachments, folders and native files keep their complete names. The full name remains available on hover and to assistive technology, search, rename and download. Searching for `.pdf` still finds `Appendix.pdf`, displayed as “Appendix” with a PDF mark.
+
+Office and delimited uploads also have a [format badge](google-icon-palette.md#uploaded-files) after the name. Legacy XLS, DOC and PPT use filled badges, XLSX, DOCX and PPTX use tinted badges, and CSV and TSV use outlined badges. Drive chooses the viewer by extension first and by media type second, because many files arrive with an empty media type.
 
 | Type | Recognized by | Shown as |
 | --- | --- | --- |
@@ -75,7 +77,7 @@ An upload is kept as it arrived. Original Office, delimited and PDF uploads (`DO
 | Text | txt, log, csv, json, yaml, common source extensions, or `text/*` | The first 2 MB in a monospaced font; beyond that, an offer to download. CSV and TSV also offer **Edit** to create a collaborative spreadsheet copy |
 | Other | none of the above | "No preview", the size and a download button |
 
-The viewer has a dark background and a top bar with back, the file's icon and name, an `{format} · Original · Read-only` badge (with a tooltip explaining that editing creates a separate copy) for Office/PDF/CSV uploads, a top-right **Edit** primary button (with a split chevron menu when more than one app can edit the format), Download and more actions (rename, star, move to Trash).
+The viewer has a dark background and a top bar with back, the file's icon and name, an `{format} · Original · Read-only` badge (with a tooltip explaining that editing creates a separate copy) for Office, PDF and delimited uploads, a top-right **Edit** primary button (with a split chevron menu when more than one app can edit the format), Download and more actions (rename, star, move to Trash). The title omits the suffix shown in the badge and keeps the full name for hover and assistive technology.
 
 ## Office files: kept as they are, or converted
 
@@ -83,7 +85,7 @@ Both ways exist, as in Google Drive, and keeping the original is the default ([d
 
 | Way | Entry | Result |
 | --- | --- | --- |
-| Keep & preview | Upload (default), then double-click | The `.xlsx`, `.docx` or `.pptx` file is stored unchanged with a format badge (`XLSX`, `DOCX`, `PPTX`), and uploading a single convertible file shows a non-blocking toast (`Uploaded "<name>" (original kept)`) with **Preview** and **Edit copy** quick actions. Double-clicking opens the read-only Office preview without creating any copy |
+| Keep & preview | Upload (default), then double-click | The original gets a [first-page cover](covers.md) in the background when the service is configured. Uploading a single convertible file shows a non-blocking toast (`Uploaded "<name>" (original kept)`) with **Preview** and **Edit copy** quick actions. Double-clicking opens the read-only Office preview without creating any copy |
 | Create editable copy | Top-right **Edit** (or split menu) in the viewer, **Edit copy** in the upload toast, or **Open with ▸ Edit in … (create copy)** in Drive's file menu | Opens the **Create editable copy?** confirmation dialog prefilled with the filename minus its extension (and an app selector when multiple editors apply). Cancelling leaves Drive untouched; confirming creates a collaborative copy in the same folder and opens it in the full editor while the original stays unchanged |
 | Convert on upload | "Convert uploads" in Settings | Word, Excel and PowerPoint files become native collaborative editor files at upload and the original is not kept. PDF and CSV are still kept as they are |
 | Native Univer file | Double-click a native Docs, Sheets, Slides or other editor file | Opens directly in the full collaborative editor with no confirmation dialog |
@@ -304,7 +306,7 @@ Measured on drive.google.com, signed in, on 2026-12-09 at 1280×800 (DS1, [decis
 
 Words are found in names by the rules of their own language (G5) and inside Drive's files by `knowledge.search`, within what the person may read; a server without content search finds names only. Programs send the same line to `drive.file.search` as `q`.
 
-A card without a picture of its file, an uploaded Office original or PDF among them, names the file's type under its 64px mark ("XLSX file"), so it is told from an empty file of an editor by more than the colour of its mark.
+When an upload has no picture, a 64px file mark occupies the preview area. Its tooltip names the file type.
 
 ### Searching inside files across the workspace
 
@@ -316,4 +318,11 @@ The sheet mark has a header and six cells. Smart Tables has two independently ou
 
 Original sheet, document and presentation uploads use three layered file marks. XLSX, XLS, ODS, CSV and TSV share green. DOCX, DOC, ODT and RTF share blue. PPTX, PPT, ODP and KEY share amber. Markdown, PDF, text, raster images, vector graphics, video, audio, source code, structured data, archives, mail, calendars and contacts have their own silhouettes. An unidentified upload has a neutral file mark.
 
-Cards keep the original format next to the name, including when a known media type identifies an extensionless upload. Native cards show the app name. When a cover is available it occupies the preview area. Visually identifying a format does not enable a new viewer or converter.
+The Google Drive Home screenshots supplied on 2026-12-11 show six columns and two rows at 1911×834. A 247px square card has a 48px header, a 231×151px preview and a 48px footer. The 16px mark starts 16px into the header and the single-line filename starts 48px in. The list screenshot at 1896×757 shows ten 48px rows before View more, with the mark and filename starting 21px and 57px into each row. The owner has a 24px avatar and the location has a folder or drive mark. These measurements come from the supplied images. The workspace uses its own marks and resolves extensionless uploads by media type.
+
+In Chrome at 1911×834, the workspace showed six columns and two rows with 245.3px square cards, 229.3×149.3px previews and 48px headers and footers. The six Office originals and the CSV and TSV uploads showed a rendered preview and a single format badge. The same eight badges appeared in the list at 1896×757.
+
+| Home in Chrome with sample uploads | Before | After |
+| --- | --- | --- |
+| Suggested files | [Grid](screens/drive-uploads-before.png) | [Grid](screens/drive-uploads-after.png) |
+| Name column | [List](screens/drive-names-before.png) | [List](screens/drive-names-after.png) |

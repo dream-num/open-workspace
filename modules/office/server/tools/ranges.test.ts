@@ -17,6 +17,15 @@ const inWorkbook = <T>(work: (api: FUniver, workbook: Workbook) => Promise<T>) =
   withUniver(license, { id: "book", type: UniverInstanceType.UNIVER_SHEET }, (api) => work(api, openWorkbook(api, "book", "Equipment Catalog", undefined)));
 const catalog = [["Device Name", "Availability", "Serial"], ["Laptop", "Free", "L-1"], ["Camera", "Out", "C-7"]];
 
+test("rows keep identifiers and dates as text alongside numbers, booleans and live formulas", async () => {
+  await inWorkbook(async (api, workbook) => {
+    const rows = [["0012", "2026-01-02", 6, 350, "=C1*D1", true, null]];
+    const view = await writeRows(api, workbook, undefined, "A1", rows);
+    assert.deepEqual(view.values, [["0012", "2026-01-02", 6, 350, 2100, true, null]]);
+    assert.deepEqual(view.formulas, { E1: "=C1*D1" });
+  });
+});
+
 test("a reference is read as a worksheet and a block, and nothing else is", () => {
   assert.deepEqual(parsedReference("Sheet1!$A$3:$C$5"), { sheet: "Sheet1", block: { top: 2, left: 0, bottom: 4, right: 2 } });
   assert.deepEqual(parsedReference("'Catalog''s 2'!B2"), { sheet: "Catalog's 2", block: { top: 1, left: 1, bottom: 1, right: 1 } });

@@ -55,9 +55,11 @@ test("a person creates, finds, reviews and merges their own contacts in the addr
     await expect(page.getByRole("heading", { name: "山田 太郎" })).toBeVisible();
     await page.getByRole("button", { name: "Delete contact" }).click();
     await dialog.getByRole("button", { name: "Delete contact" }).click();
-    await expect(page.getByRole("heading", { name: "No matching contacts" })).toBeVisible();
+    await expect(page).toHaveURL(server.origin + "/#/contacts");
     await expect(page.getByRole("heading", { name: "山田 太郎" })).toHaveCount(0);
     await page.reload();
-    await expect(page.getByRole("alert")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "No contacts yet" })).toBeVisible();
+    await page.getByRole("button", { name: "Trash", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Recover 山田 太郎" })).toBeVisible();
   } finally { await server.stop(); }
 });

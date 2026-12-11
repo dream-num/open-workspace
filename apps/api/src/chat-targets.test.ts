@@ -1404,7 +1404,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       await flush();
       assert.deepEqual((await tasks.get(resent.deliveries[0].task!))?.output, { sent: true });
       const portable = JSON.parse(stand.uploads[uploadCount].toString("utf8"));
-      assert.equal(portable.sdk, "1.6.0");
+      assert.equal(portable.sdk, "1.7.0-alpha.1");
       assert.equal(portable.kind, "sheet");
       assert.equal(portable.name, "Orders");
       assert.equal(portable.data.sheets[portable.data.sheetOrder[0]].cellData[0][0].v, "New item");

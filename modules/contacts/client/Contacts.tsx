@@ -1,3 +1,4 @@
+import { Avatar } from "@open-workspace/client-core/PersonAvatar";
 import { useEffect, useRef, useState } from "react";
 import { useSession } from "@open-workspace/client-core/account";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
@@ -493,7 +494,7 @@ export default function Contacts({ app, route }: AppPageProps) {
               <div className="ct-head"><b>{t("contacts.name")}</b><b>{t("contacts.email")}</b><b>{t("contacts.directory.department")}</b></div>
               {directoryData.entries.map(entry => <div key={entry.id} className="ct-dir-row">
                 <span className="ct-name">
-                  <span className="ct-avatar">{initials(entry.name)}</span>
+                  <Avatar user={entry} size={36} className="ct-avatar"/>
                   <PersonName id={entry.id} entry={{ name: entry.name }}/>
                 </span>
                 <span>{entry.email ?? ""}</span>

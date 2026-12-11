@@ -310,8 +310,8 @@ export interface AccountsRepository {
   userAvatar(userId: string): Promise<StoredUserAvatar | undefined>;
   /** Stores a user's custom avatar, sets `users.picture` to `pictureUrl`, and marks `avatar_customized`. */
   putUserAvatar(avatar: StoredUserAvatar, pictureUrl: string): Promise<boolean>;
-  /** Removes a user's stored custom avatar, clears `users.picture`, and resets `avatar_customized`. */
-  removeUserAvatar(userId: string): Promise<boolean>;
+  /** Removes uploaded bytes and either selects a built-in portrait or restores the organization default. */
+  removeUserAvatar(userId: string, portraitUrl?: string): Promise<boolean>;
 
   /** Reads one member's personal onboarding progress in an organization. */
   personalOnboarding(workspace: string, userId: string): Promise<StoredPersonalOnboarding | undefined>;

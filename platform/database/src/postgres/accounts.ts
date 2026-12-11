@@ -253,9 +253,9 @@ export function postgresAccounts(database: PostgresDatabase): AccountsRepository
       `, [avatar.userId, avatar.mediaType, Buffer.from(avatar.data), avatar.sha256, avatar.updatedAt]);
       return true;
     },
-    async removeUserAvatar(on, userId) {
+    async removeUserAvatar(on, userId, portraitUrl) {
       await on.query("DELETE FROM identity_user_avatars WHERE user_id = $1", [userId]);
-      return ((await on.query("UPDATE users SET picture = NULL, avatar_customized = FALSE WHERE id = $1", [userId])).rowCount ?? 0) > 0;
+      return ((await on.query("UPDATE users SET picture = $2, avatar_customized = $3 WHERE id = $1", [userId, portraitUrl ?? null, Boolean(portraitUrl)])).rowCount ?? 0) > 0;
     },
     async personalOnboarding(on, workspace, userId) {
       const [row] = (await on.query<PersonalOnboardingDbRow>(

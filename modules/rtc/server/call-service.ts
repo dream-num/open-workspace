@@ -75,8 +75,7 @@ export function participantView(p: ParticipantRecord, endpoints: EndpointRecord[
 }
 
 /**
- * Enriches agent participant views with live owner avatar metadata (`ownerPicture`, `ownerState`, and fallback `forName`)
- * from `MEMBERSHIPS` (AGV1). Runs outside write transactions to avoid nested locks.
+ * Resolves participant pictures and agent owner badges in one directory batch outside write transactions.
  */
 export async function enrichParticipantViews(
   workspace: string,
@@ -84,16 +83,24 @@ export async function enrichParticipantViews(
   directory?: Pick<Memberships, "people" | "memberDisplay">,
 ): Promise<ParticipantView[]> {
   if (!directory || !views.length) return views;
-  const ownerIds = [...new Set(views.flatMap((v) => v.kind === "agent" && v.agent && !v.agent.organizationAgent && v.agent.of ? [v.agent.of] : []))];
-  if (!ownerIds.length) return views;
+  const userIds = [...new Set(views.flatMap(view => {
+    if (view.kind !== "agent") return [view.user.id];
+    return view.agent?.of && !view.agent.organizationAgent ? [view.agent.of] : [];
+  }))];
+  if (!userIds.length) return views;
   const displays = directory.memberDisplay
-    ? await directory.memberDisplay(workspace, ownerIds).catch(() => new Map<string, MemberDisplayInfo>())
+    ? await directory.memberDisplay(workspace, userIds).catch(() => new Map<string, MemberDisplayInfo>())
     : new Map<string, MemberDisplayInfo>();
-  const missing = ownerIds.filter((id) => !displays.has(id));
+  const missing = userIds.filter((id) => !displays.has(id));
   const peopleList = missing.length ? await directory.people(workspace, missing).catch(() => []) : [];
   const people = new Map(peopleList.map((person) => [person.id, person]));
   return views.map((view) => {
-    if (view.kind !== "agent" || !view.agent || view.agent.organizationAgent) return view;
+    if (view.kind !== "agent") {
+      const member = displays.get(view.user.id);
+      const picture = member ? member.state === "active" && member.picture : people.get(view.user.id)?.picture;
+      return picture ? { ...view, user: { ...view.user, picture } } : view;
+    }
+    if (!view.agent || view.agent.organizationAgent) return view;
     const display = displays.get(view.agent.of);
     if (display) {
       return {
@@ -632,8 +639,11 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
       });
       if (!invitations.length) return invitations;
       const callers = [...new Set(invitations.map(i => i.invitedBy))];
-      const names = new Map((await directory.people(ctx.workspace, callers).catch(() => [])).map(p => [p.id, p.name]));
-      return invitations.map(i => ({ ...i, invitedByName: names.get(i.invitedBy) }));
+      const people = new Map((await directory.people(ctx.workspace, callers).catch(() => [])).map(p => [p.id, p]));
+      return invitations.map(invitation => {
+        const caller = people.get(invitation.invitedBy);
+        return { ...invitation, invitedByName: caller?.name, invitedByPicture: caller?.picture };
+      });
     },
     participant: async (ctx, id) => {
       const found = await repository.atomically(ctx.workspace, async store => {

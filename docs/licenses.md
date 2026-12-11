@@ -10,6 +10,10 @@ Sites uses parse5 7.3.0 (MIT) and its dependency entities 6.0.1 (BSD-2-Clause) o
 
 The build uses `openapi-typescript` 7.13.0 (MIT) to derive the public client's types from the running server's OpenAPI document. The client uses the platform fetch API at runtime.
 
+The workspace includes 24 Memoji thumbnails by Avatarly (115,724 bytes total) under Creative Commons Attribution 4.0 International. They retain the upstream numbers and original WebP bytes. The client displays a circular crop and loads portraits as needed. [Pinned source](https://github.com/MUZEEBURRAHAMAN/ui-faces-avatars/tree/247431e81a8b74363311db492a68d05899101939/collections/memoji-avatars), [license](https://creativecommons.org/licenses/by/4.0/) and [distributed attribution](../public/avatars/avatarly/NOTICE.txt).
+
+The 30 Fluent Emoji portraits (68,532 bytes) come from Microsoft's Office worker and Technologist artwork. They are cropped to 160 px, placed on tinted backgrounds, and encoded as WebP. Both portrait sets ship as static files and require no external service or runtime dependency. [Pinned source](https://github.com/microsoft/fluentui-emoji/tree/1ffb34c752ecf5d402f04cfb4b392c77f57c54bc/assets), [MIT license](../public/avatars/fluent/LICENSE.txt) and [asset credits](../public/avatars/fluent/NOTICE.txt).
+
 The Flows service bundles the [Open Workflow v1.0.0 schema](../modules/automation/server/schema/workflow.yaml) under its [Apache 2.0 license](../modules/automation/server/schema/LICENSE). It uses Ajv 8.20.0 and ajv-formats 3.0.1 (MIT) to validate documents, and yaml 2.9.1 (ISC) to parse the bundled schema.
 
 Counted on 2026-11-21 by `pnpm licenses list`, development tools included, for one platform: 712 packages, 226 of them Univer's. The lockfile's packages for other platforms are the same packages' native builds under the same licenses.

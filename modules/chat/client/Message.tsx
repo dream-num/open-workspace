@@ -7,6 +7,7 @@ import { displayDate } from "@open-workspace/client-core/model";
 import { withReturn } from "@open-workspace/core/navigation";
 import type { AgentFace, AgentOwnerBadge, FaceState } from "@open-workspace/core/agent-face";
 import type { DirectoryCard } from "@open-workspace/core/people";
+import { Avatar as PersonAvatar } from "@open-workspace/client-core/PersonAvatar";
 import { AgentAvatar } from "@open-workspace/client-core/AgentAvatar";
 import { DecisionStanceSlot, type DecisionStanceProposalTarget } from "@open-workspace/client-core/decision-stance-slot";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -52,6 +53,7 @@ export function Avatar({ person, size = 32, state }: {
   }
   const departed = person.state === "departed" || person.state === "erased";
   const erased = person.state === "erased";
+  if (!departed && !isAgentKind) return <PersonAvatar user={person} size={size} className="ch-avatar"/>;
   if (!erased && person.kind !== "app" && person.picture) {
     return <img className={`ch-avatar${departed ? " departed" : ""}`} src={person.picture} alt="" width={size} height={size} data-member-state={person.state}/>;
   }

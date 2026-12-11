@@ -1,8 +1,7 @@
-import { useEffect, useId, useRef, useState, type ChangeEvent, type CSSProperties } from "react";
+import { useEffect, useId, useState, type CSSProperties } from "react";
 import {
   accountCapabilities,
   PROFILE_BIO_MAX,
-  type AvatarView,
   type ProfileView,
   type UpdateProfileInput,
 } from "@open-workspace/core/accounts";
@@ -11,7 +10,8 @@ import { answerInvitation, refreshSession, signOut, switchWorkspace, useSession 
 import { groupAccountApps, useAccountApps } from "./account-apps";
 import { Avatar } from "./AccountMenu";
 import type { AppManifest } from "./apps";
-import { AVATAR_ACCEPT, cropAndEncodeAvatar, fetchSelfProfile, type ProfileState } from "./avatar";
+import { fetchSelfProfile, type ProfileState } from "./avatar";
+import { ProfileAvatarControls } from "./ProfileAvatarControls";
 import { callCapability } from "./capabilities";
 import { openFeedbackDialog } from "./feedback/trigger";
 import { formFactorChoice, setFormFactor, useFormFactor } from "./formFactor";
@@ -33,7 +33,6 @@ import {
   ChevronRight,
   CircleHelp,
   Compass,
-  ImagePlus,
   Lock,
   LogOut,
   MailPlus,
@@ -42,7 +41,6 @@ import {
   Pencil,
   Smartphone,
   Sparkles,
-  Trash2,
   X,
 } from "./ui/icons";
 
@@ -96,7 +94,6 @@ export default function AccountPanel() {
   const accountApps = useAccountApps();
   const nameFieldId = useId();
   const bioFieldId = useId();
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const [failure, setFailure] = useState("");
   const [editing, setEditing] = useState(false);
   const [loadingProfile, setLoadingProfile] = useState(false);
@@ -192,67 +189,6 @@ export default function AccountPanel() {
     }
   }
 
-  async function handleFileSelected(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (!file || !canEditAvatar) return;
-    setSavingAvatar(true);
-    setProfileError("");
-    setProfileSaved(false);
-    try {
-      const encoded = await cropAndEncodeAvatar(file);
-      const updated = await callCapability<AvatarView>(accountCapabilities.setAvatar.id, encoded);
-      setProfile((prev) => ({
-        id: prev?.id ?? user.id,
-        name: prev?.name ?? user.name,
-        email: prev?.email ?? user.email,
-        picture: updated.picture,
-        bio: prev?.bio,
-        nameCustomized: prev?.nameCustomized ?? false,
-        avatarCustomized: updated.avatarCustomized,
-        canEditName: prev?.canEditName ?? true,
-        canEditAvatar: prev?.canEditAvatar ?? true,
-      }));
-      forgetCards();
-      refreshSelfIdentity();
-      setProfileSaved(true);
-      await refreshSession();
-    } catch (error) {
-      setProfileError(errorText(error));
-    } finally {
-      setSavingAvatar(false);
-    }
-  }
-
-  async function handleRemoveAvatar() {
-    if (!canEditAvatar) return;
-    setSavingAvatar(true);
-    setProfileError("");
-    setProfileSaved(false);
-    try {
-      await callCapability<AvatarView>(accountCapabilities.removeAvatar.id, {});
-      setProfile((prev) => ({
-        id: prev?.id ?? user.id,
-        name: prev?.name ?? user.name,
-        email: prev?.email ?? user.email,
-        picture: undefined,
-        bio: prev?.bio,
-        nameCustomized: prev?.nameCustomized ?? false,
-        avatarCustomized: false,
-        canEditName: prev?.canEditName ?? true,
-        canEditAvatar: prev?.canEditAvatar ?? true,
-      }));
-      forgetCards();
-      refreshSelfIdentity();
-      setProfileSaved(true);
-      await refreshSession();
-    } catch (error) {
-      setProfileError(errorText(error));
-    } finally {
-      setSavingAvatar(false);
-    }
-  }
-
   // On a phone, the desktop arrangement can be asked for, as Google's pages offer "Desktop version", and given up again.
   const form = useFormFactor();
   const fixed = formFactorChoice() !== "auto";
@@ -292,6 +228,7 @@ export default function AccountPanel() {
             className="account-quick-tile"
             onClick={(event) => {
               event.stopPropagation();
+              setLoadingProfile(true);
               setEditing(true);
             }}
           >
@@ -339,42 +276,12 @@ export default function AccountPanel() {
             <p className="account-note" role="status" style={{ margin: 0 }}>{t("workspace.profile.loading")}</p>
           ) : (
             <>
-              <div style={{ display: "flex", alignItems: "center", gap: "14px" }}>
+              <div className="profile-avatar-row">
                 <Avatar user={previewUser} name={draftName || name} size={56}/>
-                <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "center" }}>
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept={AVATAR_ACCEPT}
-                    aria-label={t("workspace.profile.uploadPhoto")}
-                    style={{ display: "none" }}
-                    onChange={(event) => void handleFileSelected(event)}
-                  />
-                  {canEditAvatar ? (
-                    <>
-                      <button
-                        type="button"
-                        disabled={savingAvatar}
-                        style={compactButtonStyle}
-                        onClick={() => fileInputRef.current?.click()}
-                      >
-                        <ImagePlus size={16}/>{savingAvatar ? t("workspace.profile.saving") : t("workspace.profile.uploadPhoto")}
-                      </button>
-                      {(profile?.picture || user.picture) && (
-                        <button
-                          type="button"
-                          disabled={savingAvatar}
-                          style={{ ...compactButtonStyle, color: "var(--ow-color-error)", borderColor: "var(--ow-color-outline-variant)" }}
-                          onClick={() => void handleRemoveAvatar()}
-                        >
-                          <Trash2 size={16}/>{t("workspace.profile.removePhoto")}
-                        </button>
-                      )}
-                    </>
-                  ) : (
-                    <span style={lockBadgeStyle}><Lock size={14}/>{t("workspace.profile.managedByOrg")}</span>
-                  )}
-                </div>
+                {canEditAvatar ? (
+                  <ProfileAvatarControls picture={previewUser.picture} disabled={savingProfile} onBusyChange={setSavingAvatar}
+                    onChanged={avatar => setProfile(prev => prev && ({ ...prev, picture: avatar.picture, avatarCustomized: avatar.avatarCustomized }))}/>
+                ) : <span style={lockBadgeStyle}><Lock size={14}/>{t("workspace.profile.managedByOrg")}</span>}
               </div>
 
               <div style={{ display: "grid", gap: "6px" }}>
@@ -462,7 +369,7 @@ export default function AccountPanel() {
               <div style={{ display: "flex", justifyContent: "flex-end" }}>
                 <button
                   type="button"
-                  disabled={savingProfile || !canSaveProfile}
+                  disabled={savingProfile || savingAvatar || !canSaveProfile}
                   style={primaryCompactButtonStyle}
                   onClick={() => void saveProfile()}
                 >

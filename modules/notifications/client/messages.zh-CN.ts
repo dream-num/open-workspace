@@ -5,6 +5,7 @@ export default {
   "notifications.decisions": "决策",
   "notifications.settings": "通知设置",
   "notifications.bellUnread": "{count, plural, other {通知：# 条未读}}",
+  "notifications.admin.retry": "重试",
   "notifications.loading": "正在加载通知…",
   "notifications.none": "暂无通知。提及、消息、来电和邀请会显示在这里。",
   "notifications.noneUnread": "已全部读完。",

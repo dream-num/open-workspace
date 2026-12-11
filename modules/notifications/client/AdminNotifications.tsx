@@ -45,7 +45,7 @@ function formatDuration(ms: number | null): string {
 export default function AdminNotifications() {
   const t = useT();
   const locale = useLocale();
-  const [settings, setSettings] = useState<Map<string, SettingEntry>>(new Map());
+  const [settings, setSettings] = useState<Map<string, SettingEntry>>();
   const [kinds, setKinds] = useState<AttentionKindDeclaration[]>([]);
   const [alerts, setAlerts] = useState<AttentionP0CapAlertView[]>([]);
   const [metrics, setMetrics] = useState<AttentionMetricsResponse>();
@@ -110,7 +110,7 @@ export default function AdminNotifications() {
     setError("");
     setStatus("");
     try {
-      const version = settings.get(key)?.own?.version ?? 0;
+      const version = settings?.get(key)?.own?.version ?? 0;
       await callCapability("admin.setting.change", { key, value: val, expectedVersion: version });
       setStatus(t("notifications.admin.policySaved"));
       await load();
@@ -127,7 +127,7 @@ export default function AdminNotifications() {
     setError("");
     setStatus("");
     try {
-      await callCapability("admin.setting.change", { key: ATTENTION_CARDS_SETTING, value: on, expectedVersion: settings.get(ATTENTION_CARDS_SETTING)?.own?.version ?? 0 });
+      await callCapability("admin.setting.change", { key: ATTENTION_CARDS_SETTING, value: on, expectedVersion: settings?.get(ATTENTION_CARDS_SETTING)?.own?.version ?? 0 });
       setStatus(t("notifications.admin.policySaved"));
       await load();
     } catch (cause) {
@@ -150,7 +150,7 @@ export default function AdminNotifications() {
         if (!level && escalationMinutes === undefined) continue;
         entries.push({ kind, ...(level ? { level } : {}), ...(escalationMinutes !== undefined ? { escalationMinutes } : {}) });
       }
-      const version = settings.get(KIND_OVERRIDES_SETTING)?.own?.version ?? 0;
+      const version = settings?.get(KIND_OVERRIDES_SETTING)?.own?.version ?? 0;
       await callCapability("admin.setting.change", {
         key: KIND_OVERRIDES_SETTING,
         value: formatAttentionKindOverrides(entries),
@@ -201,6 +201,14 @@ export default function AdminNotifications() {
   }
 
   const formatTime = (at: number) => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(at);
+
+  if (!settings) return <div className="ad-stack" data-testid="admin-notifications-page">
+    <h1>{t("notifications.admin.title")}</h1>
+    {error ? <>
+      <p className="ad-error" role="alert">{error}</p>
+      <button type="button" className="ad-button" onClick={() => void load()}>{t("notifications.admin.retry")}</button>
+    </> : <p role="status">{t("notifications.loading")}</p>}
+  </div>;
 
   return <div className="ad-stack" data-testid="admin-notifications-page">
     <h1>{t("notifications.admin.title")}</h1>

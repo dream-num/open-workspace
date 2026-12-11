@@ -1,4 +1,5 @@
 import { API } from "./api.ts";
+import { memberPortraitIds, type MemberPortraitId } from "./member-portraits.ts";
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "./capability.ts";
 import type { EventDefinition } from "./event.ts";
 import type { WorkspaceRole } from "./organization.ts";
@@ -68,7 +69,11 @@ export const avatarUrl = (userId: string, version?: string): string =>
 export const accountProfileSettings = {
   memberCanEditName: "identity.memberCanEditName",
   memberCanEditAvatar: "identity.memberCanEditAvatar",
+  defaultAvatarStyle: "identity.defaultAvatarStyle",
 } as const;
+
+export const avatarStyles = ["portraits", "initials"] as const;
+export type AvatarStyle = (typeof avatarStyles)[number];
 
 /** Avatar upload constraints: PNG, JPEG, GIF or WebP up to 2 MiB. SVG is strictly rejected to avoid script injection. */
 export const AVATAR_MAX_BYTES = 2 * 1024 * 1024;
@@ -216,11 +221,11 @@ export interface ProfileView {
   avatarCustomized: boolean;
 }
 
-export interface SetAvatarInput {
+export type SetAvatarInput = { portraitId: MemberPortraitId } | {
   mediaType: AvatarMediaType;
   /** Base64-encoded image bytes (PNG, JPEG, GIF or WebP; max 2 MiB; SVG rejected). */
   dataBase64: string;
-}
+};
 
 export interface AvatarView {
   userId: string;
@@ -330,9 +335,13 @@ export const profileViewSchema: JsonSchema = {
 
 export const setAvatarInputSchema: JsonSchema & { type: "object" } = {
   type: "object",
-  required: ["mediaType", "dataBase64"],
+  oneOf: [
+    { required: ["mediaType", "dataBase64"], not: { required: ["portraitId"] } },
+    { required: ["portraitId"], not: { anyOf: [{ required: ["mediaType"] }, { required: ["dataBase64"] }] } },
+  ],
   additionalProperties: false,
   properties: {
+    portraitId: { type: "integer", enum: [...memberPortraitIds], description: "A built-in member portrait id. Send this alone to choose a portrait." },
     mediaType: { enum: [...avatarMediaTypes], description: "Allowed raster image media type (PNG, JPEG, GIF, or WebP; SVG is rejected)." },
     dataBase64: { type: "string", minLength: 1, maxLength: AVATAR_MAX_BASE64_LENGTH, description: "Base64-encoded image bytes, at most 2 MiB decoded." },
   },
@@ -561,7 +570,7 @@ export const accountCapabilities = {
     version: 1, module: "identity", execution: "inline", openWorld: false, channels: ["http", "mcp", "cli", "automation"],
     id: "identity.account.avatar.set", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
     acts: [{ act: "edit", resource: "identity.account" }],
-    description: "Uploads and stores a raster avatar image (PNG, JPEG, GIF, or WebP up to 2 MiB; SVG rejected) for the signed-in person when allowed by identity.memberCanEditAvatar, marks the avatar as customized, and returns the served avatar URL and metadata.",
+    description: "Selects a built-in portrait by id or uploads a raster profile photo up to 2 MiB for the signed-in person. Requires identity.memberCanEditAvatar and preserves the choice across organization default changes.",
     input: setAvatarInputSchema,
     output: avatarViewSchema,
   },
@@ -569,7 +578,7 @@ export const accountCapabilities = {
     version: 1, module: "identity", execution: "inline", openWorld: false, channels: ["http", "mcp", "cli", "automation"],
     id: "identity.account.avatar.remove", kind: "command", effect: "destructive", idempotent: true, requires: { scopes: ["write"] },
     acts: [{ act: "delete", resource: "identity.account" }],
-    description: "Removes the signed-in person's custom uploaded avatar image when allowed by identity.memberCanEditAvatar, clears the custom avatar flag, and returns the updated avatar state.",
+    description: "Removes the signed-in person's chosen portrait or uploaded photo when allowed by identity.memberCanEditAvatar, restores the organization default, and returns the updated avatar state.",
     input: none,
     output: avatarViewSchema,
   },

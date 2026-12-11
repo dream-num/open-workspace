@@ -11,6 +11,7 @@ import type { DecisionRecord } from "@open-workspace/core/decisions";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { DECISIONS_PORT, type DecisionsPort } from "@open-workspace/server-core/decisions";
 import { EVENTS, type Events } from "@open-workspace/server-core/events";
+import { BITEMPORAL_KNOWLEDGE_PORT, type BitemporalKnowledgePort } from "@open-workspace/server-core/knowledge";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import type {
   DecisionBriefView,
@@ -77,9 +78,9 @@ after(() => {
 
 async function setupServer(context: TestContext, engine: "sqlite" | "postgres") {
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
-  if (pg) context.after(() => pg.stop());
 
   let decisionsPort: DecisionsPort | undefined;
+  let getKnowledgePort!: () => BitemporalKnowledgePort;
   const observedEvents: Array<{ type: string; data: Record<string, unknown> }> = [];
 
   const probe: ServerModule = {
@@ -88,11 +89,12 @@ async function setupServer(context: TestContext, engine: "sqlite" | "postgres") 
       version: "0.1.0",
       platform: PLATFORM_API,
       testing: true,
-      requires: [EVENTS],
+      requires: [EVENTS, BITEMPORAL_KNOWLEDGE_PORT],
       optional: [{ ...DECISIONS_PORT, lookup: "on-use" }],
       provides: [],
     },
     start(_host, services) {
+      getKnowledgePort = () => services.get(BITEMPORAL_KNOWLEDGE_PORT);
       const events: Events = services.get(EVENTS);
       const tracked = new Set([
         "decisions.brief.generated",
@@ -121,7 +123,7 @@ async function setupServer(context: TestContext, engine: "sqlite" | "postgres") 
       ...(pg ? { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database() } : {}),
     },
     [...installed, probe],
-  );
+  ).finally(() => { if (pg) context.after(() => pg.stop()); });
 
   const callHttp = (id: string, input: object = {}, headers: Headers = {}) => harness.capability(id, input, headers);
   const okHttp = async <T,>(id: string, input: object = {}, headers: Headers = {}): Promise<T> => {
@@ -150,6 +152,7 @@ async function setupServer(context: TestContext, engine: "sqlite" | "postgres") 
   return {
     ...harness,
     observedEvents,
+    getKnowledgePort,
     getDecisionsPort: () => {
       assert.ok(decisionsPort, "DECISIONS_PORT must be registered");
       return decisionsPort;
@@ -182,6 +185,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       app,
       observedEvents,
       getDecisionsPort,
+      getKnowledgePort,
       callHttp,
       okHttp,
       callMcp,
@@ -686,7 +690,19 @@ for (const engine of ["sqlite", "postgres"] as const) {
     });
 
     // Generate brief as Ada (DEC-BP-AT-05)
+    const historicalSearch = context.mock.method(getKnowledgePort(), "searchAsKnown");
     const adaBrief = await okHttp<DecisionBriefView>("decisions.brief.generate", { decisionId: targetDec.id }, ada);
+    // SRC-014: expand from the reader's own materials and keep the original cutoff when regenerating a shared brief.
+    const briefQuery = (reader: string) => {
+      const call = historicalSearch.mock.calls.find(({ arguments: [who, input] }) =>
+        who.actor.id === reader && input.query.includes(targetDec.question));
+      assert.ok(call);
+      const [, input] = call.arguments;
+      assert.equal(input.expandEntities, true);
+      assert.equal(input.knownAt, Date.parse(adaBrief.knownAt));
+      return input.query;
+    };
+    assert.match(briefQuery(adaId), /Board Confidential Margin Model/);
     assert.equal(adaBrief.generatedByKind, "model");
     assert.equal(adaBrief.aiLabeled, true);
     assert.equal(adaBrief.aiLabel, "AI-generated");
@@ -752,6 +768,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(sharedBob.recipientUserId, bobId);
     assert.equal(sharedBob.decisionId, targetDec.id);
     assert.equal(sharedBob.regeneratedForRecipient, true);
+    assert.doesNotMatch(briefQuery(bobId), /Board Confidential Margin Model/);
     assert.equal(sharedBob.noteStored, true);
     assert.equal(typeof sharedBob.briefId, "string");
     assert.equal(typeof sharedBob.sharedAt, "string");

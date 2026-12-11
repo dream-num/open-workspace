@@ -63,9 +63,14 @@ test("Sheets: a range the owner protects is closed to another editor, who asks f
 
     await visit(grace, `#/file/${id}`);
     await saved(grace, 60_000);
-    await typeInto(grace, A1, "Mine");
+    // The first key is refused, with the reason; Enter would close the alert again.
+    await grace.locator('.univer-host canvas[id^="univer-sheet-main-canvas_"]').click({ position: A1 });
+    await grace.keyboard.press("M");
+    const alert = grace.getByRole("dialog").filter({ hasText: "The range is protected" });
+    await expect(alert).toBeVisible();
     await test.info().attach("sheets-refused.png", { contentType: "image/png", body: await grace.screenshot() });
-    await grace.keyboard.press("Escape");
+    await alert.getByRole("button", { name: "ok" }).click();
+    await expect(alert).toBeHidden();
     await typeInto(grace, A4, "Beside it");
     await expect.poll(() => cell(hedy, id, "A4")).toBe("Beside it");
     expect(await cell(hedy, id, "A1")).toBe("Total");

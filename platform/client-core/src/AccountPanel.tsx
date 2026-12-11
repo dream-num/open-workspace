@@ -25,7 +25,7 @@ import {
   useSelfIdentity,
   workspaceRoleMessage,
 } from "./self-identity";
-import { AppDisplayName, appPath, errorText } from "./shell";
+import { AppDisplayName, appPath, errorText, ProductIcon } from "./shell";
 import { filesPlace } from "./storage";
 import {
   Building,
@@ -79,8 +79,7 @@ function AccountAppIcon({ app, size = 20 }: { app: AppManifest; size?: number })
   if (app.Mark) {
     return <span className="account-app-mark" style={{ width: size, height: size }} aria-hidden><app.Mark size={size}/></span>;
   }
-  const Icon = app.icon;
-  return <Icon size={size}/>;
+  return <ProductIcon kind={app.id} size={size}/>;
 }
 
 /**

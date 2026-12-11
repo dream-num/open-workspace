@@ -14,8 +14,8 @@ Settled by [decision 0015](../docs/decisions/0015-calls-meetings-and-minutes.md)
 
 ## RT1 Portable live routing
 
-1. Install the Rust target on the build machine with `rustup target add wasm32-unknown-unknown`. From the checkout run `cargo test --locked --manifest-path engines/live/Cargo.toml`, then `cargo build --locked --release --target wasm32-unknown-unknown --manifest-path engines/live/Cargo.toml`.
-2. [CI](../.github/workflows/live-delivery.yml) uploads `engines/live/target/wasm32-unknown-unknown/release/ows_live.wasm` once. Windows, macOS and Linux download the same artifact and test subscription isolation, wildcard overlap, memory growth and removal in Node 24.
+1. Install the Rust target on the build machine with `rustup target add wasm32-unknown-unknown`. From the checkout run `cargo test --locked --manifest-path engines/live/Cargo.toml`, then `cargo build --locked --profile live --target wasm32-unknown-unknown --manifest-path engines/live/Cargo.toml`.
+2. [CI](../.github/workflows/live-delivery.yml) uploads `engines/target/wasm32-unknown-unknown/live/ows_live.wasm` once. Windows, macOS and Linux download the same artifact and test subscription isolation, wildcard overlap, memory growth and removal in Node 24.
 3. Run the hub suite with `WORKSPACE_TEST_LIVE_ROUTER` pointing to that file and without it. Follow [installation](../docs/guides/installation.md#optional-live-routing) to opt in or roll back. The default installation has no Rust build step.
 
 ## Every step

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { FileAccess, WorkspaceFile } from "@open-workspace/core/files";
-import { found, offered, remaining, rowsOf, toggle, trail, unchoosable, uploads, usable } from "./picker-logic.ts";
+import { found, moved, offered, remaining, room, rowsOf, toggle, trail, unchoosable, uploads, usable } from "./picker-logic.ts";
 
 type File = WorkspaceFile & Partial<FileAccess>;
 const me = { id: "ada", me: true };
@@ -56,8 +56,28 @@ test("the options hold: kinds, folders, protected files, one or many, and a limi
   assert.equal(unchoosable(byId("plan"), many, ["plan", "sheet"]), undefined, "a chosen one can still be taken back");
   assert.equal(remaining(many, ["plan"]), 1);
   assert.equal(remaining({}, ["plan"]), undefined);
+  // One, with a limit of one: the choice can still be changed for another.
+  const one = { limit: 1 };
+  assert.equal(unchoosable(byId("sheet"), one, ["plan"]), undefined);
+  assert.deepEqual(toggle(["plan"], "sheet", one), ["sheet"]);
+  assert.equal(unchoosable(byId("sheet"), { limit: 1, already: ["plan"] }, []), "limit");
+  // From the device come no more than there is room for.
+  assert.equal(room({}, [], 3), 1);
+  assert.equal(room({ multiple: true }, [], 3), 3);
+  assert.equal(room(many, ["plan"], 3), 1);
+  assert.equal(room(many, ["plan", "sheet"], 3), 0);
   // Upload is offered only where the app named a folder and takes uploads.
   assert.equal(uploads({}, true), true);
   assert.equal(uploads({}, false), false);
   assert.equal(uploads({ kinds: ["doc"] }, true), false);
+});
+
+test("the arrows move over the rows and stop at the ends", () => {
+  assert.equal(moved("ArrowDown", 0, 3), 1);
+  assert.equal(moved("ArrowDown", 2, 3), 2);
+  assert.equal(moved("ArrowUp", 0, 3), 0);
+  assert.equal(moved("Home", 2, 3), 0);
+  assert.equal(moved("End", 0, 3), 2);
+  assert.equal(moved("a", 0, 3), undefined);
+  assert.equal(moved("End", 0, 0), undefined);
 });

@@ -35,21 +35,40 @@ export function unchoosable(file: WorkspaceFile, options: FilePickerOptions, cho
   if (options.already?.includes(file.id)) return "already";
   if (!offered(file, options)) return "kind";
   if (file.protected && !options.protectedFiles) return "protected";
-  if (!chosen.includes(file.id) && options.limit !== undefined && chosen.length + (options.already?.length ?? 0) >= options.limit) return "limit";
+  if (!chosen.includes(file.id) && remaining(options, chosen) === 0) return "limit";
   return undefined;
 }
 
-/** How many more may be chosen, or undefined without a limit. */
+/**
+ * How many more may be chosen, or undefined without a limit. Where one file is chosen, a choice gives its place to the
+ * next, so it takes none of the room.
+ */
 export function remaining(options: FilePickerOptions, chosen: readonly string[]): number | undefined {
-  return options.limit === undefined ? undefined : Math.max(0, options.limit - (options.already?.length ?? 0) - chosen.length);
+  return options.limit === undefined ? undefined : Math.max(0, options.limit - (options.already?.length ?? 0) - (options.multiple ? chosen.length : 0));
+}
+
+/** How many of the files brought from the device are taken: one, or what the limit leaves beside those chosen. */
+export function room(options: FilePickerOptions, chosen: readonly string[], brought: number): number {
+  return Math.min(brought, options.multiple ? Infinity : 1, remaining(options, chosen) ?? Infinity);
+}
+
+/** The row the arrows go to from `current` in a list of `count`, or undefined where the key moves nowhere. */
+export function moved(key: string, current: number, count: number): number | undefined {
+  if (!count) return undefined;
+  switch (key) {
+    case "ArrowDown": return Math.min(current + 1, count - 1);
+    case "ArrowUp": return Math.max(current - 1, 0);
+    case "Home": return 0;
+    case "End": return count - 1;
+    default: return undefined;
+  }
 }
 
 /** One more chosen, or one fewer, within one or many and the limit. */
 export function toggle(chosen: readonly string[], id: string, options: FilePickerOptions): string[] {
   if (chosen.includes(id)) return chosen.filter((each) => each !== id);
-  if (!options.multiple) return [id];
-  if (options.limit !== undefined && chosen.length + (options.already?.length ?? 0) >= options.limit) return [...chosen];
-  return [...chosen, id];
+  if (remaining(options, chosen) === 0) return [...chosen];
+  return options.multiple ? [...chosen, id] : [id];
 }
 
 const newest = (file: WorkspaceFile) => file.openedAt ?? file.savedAt ?? file.modifiedAt ?? 0;

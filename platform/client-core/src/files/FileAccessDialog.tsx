@@ -1,12 +1,13 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
 import {
-  fileSendingOperations, SENDING_ROLES, type FileAccessCheck, type FileAccessEntry, type FileRecipient, type SendingRole,
+  fileSendingOperations, type FileAccessCheck, type FileAccessEntry, type FileRecipient, type SendingRole,
 } from "@open-workspace/core/file-sending";
 import { callCapability } from "../capabilities";
 import { useT } from "../i18n";
 import { errorText, Modal } from "../shell";
 import { UserText } from "../text";
 import { CircleAlert } from "../ui/icons";
+import { accessChoices, grantsOf } from "./access-logic";
 import "./file-picker.css";
 
 /*
@@ -18,8 +19,11 @@ import "./file-picker.css";
  *
  * Who is asked about is the app's: people and groups Drive knows (`driveAccessCheck`), or a set of people the app
  * keeps, such as a Chat conversation, which the app checks and shares with itself (`check` and `share`). The app says
- * what its "share" and "go on" mean through `targets` and the labels.
+ * what its "share" and "go on" mean through `targets` and the labels. For a mention: `check` is
+ * `driveAccessCheck([document], [{ kind: "user", id: person }])`, `proceedLabel` and `texts.dontShare` are "Mention
+ * without notifying", and `onDone({ shared })` says whether the person is notified.
  */
+export { needsAccessDialog } from "./access-logic";
 
 /** Whom sharing from the dialog gives the role to: an app's choices, such as "the conversation" or "its members". */
 export interface ShareTarget { id: string; label: string }
@@ -53,9 +57,6 @@ export interface FileAccessDialogProps {
   onCancel(): void;
 }
 
-/** Whether a check found anyone who cannot open a file, or people from outside, which is what the dialog is for. */
-export const needsAccessDialog = (check: FileAccessCheck) => Boolean(check.external || check.files.some((entry) => entry.cannotOpen.length));
-
 /** Drive's answer for people and groups (its access check), for an app whose recipients are those. */
 export const driveAccessCheck = (files: readonly string[], recipients: readonly Pick<FileRecipient, "kind" | "id">[]) =>
   callCapability<FileAccessCheck>(fileSendingOperations.accessCheck, {
@@ -65,13 +66,7 @@ export const driveAccessCheck = (files: readonly string[], recipients: readonly 
 
 /** Shares each file through Drive with each recipient who cannot open it and can be given a role from here. */
 export async function shareThroughDrive(check: FileAccessCheck, role: SendingRole) {
-  for (const entry of check.files) {
-    if (!entry.canShare) continue;
-    for (const recipient of entry.cannotOpen) {
-      if (recipient.shareable === false || (recipient.kind !== "user" && recipient.kind !== "group")) continue;
-      await callCapability("drive.access.grant", { id: entry.file.id, subject: { kind: recipient.kind, id: recipient.id }, role });
-    }
-  }
+  for (const { file, subject } of grantsOf(check)) await callCapability("drive.access.grant", { id: file, subject, role });
 }
 
 export function FileAccessDialog({ check: given, targets, share, title, texts = {}, shareLabel, proceedLabel, note, onDone, onCancel }: FileAccessDialogProps) {
@@ -89,11 +84,8 @@ export function FileAccessDialog({ check: given, targets, share, title, texts = 
     return () => { live = false; };
   }, [given]);
 
-  const lacking = check?.files.filter((entry) => entry.cannotOpen.length) ?? [];
-  const shareable = lacking.filter((entry) => entry.canShare && entry.cannotOpen.some((recipient) => recipient.shareable !== false));
-  // The roles every file to be shared lets the sender give: none above their own on any of them.
-  const roles = SENDING_ROLES.filter((each) => shareable.every((entry) => !entry.grantable || entry.grantable.includes(each)));
-  const canShare = shareable.length > 0 && roles.length > 0;
+  const { lacking, roles } = accessChoices(check);
+  const canShare = roles.length > 0;
   const sharing = canShare && target !== "none";
   useEffect(() => { if (roles.length && !roles.includes(role)) setRole(roles[0]); }, [roles.join()]);
 

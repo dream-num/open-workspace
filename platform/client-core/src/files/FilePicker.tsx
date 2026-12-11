@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type DragEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 import type { FilePickerOptions, FilePickerResult } from "@open-workspace/core/file-sending";
 import { useLocale, useT } from "../i18n";
 import { formatWhen, isMine, type WorkspaceFile } from "../model";
@@ -8,7 +8,7 @@ import { createFile, listFiles } from "../storage";
 import { UserText } from "../text";
 import { ChevronRight, Lock, Search, Upload as UploadIcon, X } from "../ui/icons";
 import { uploadIcon, viewerFor } from "../uploads";
-import { found, PICKER_TABS, remaining, rowsOf, toggle, trail, unchoosable, uploads, usable, type PickerTab } from "./picker-logic";
+import { found, moved, PICKER_TABS, remaining, room, rowsOf, toggle, trail, unchoosable, uploads, usable, type PickerTab } from "./picker-logic";
 import "./file-picker.css";
 
 /*
@@ -18,6 +18,10 @@ import "./file-picker.css";
  * 1051×650 and at least 566×350 where the window allows (docs/ui/drive.md, "The shared picker"). What it may choose is
  * the app's options; a file it may not choose says why instead of being left out, except for kinds the app does not
  * take. Upload puts files from the device into the folder the app names, `App/Place` in the uploader's Drive.
+ *
+ * By keyboard: the tabs and the list are each one stop of Tab, with the arrows inside. In the list Space chooses a
+ * file, Enter chooses it and ends the choice, Enter or the arrow into it opens a folder, Backspace goes up, and the
+ * focus follows into the folder and back to it. From the search, the down arrow goes to the list.
  */
 
 export interface FilePickerProps extends FilePickerOptions {
@@ -53,6 +57,14 @@ export function FilePicker(props: FilePickerProps) {
   const [chosen, setChosen] = useState<string[]>([]);
   const [sent, setSent] = useState<Uploading[]>([]);
   const [dragging, setDragging] = useState(false);
+  const [over, setOver] = useState("");
+  const [cursor, setCursor] = useState<string>();
+  const list = useRef<HTMLUListElement>(null);
+  const tabList = useRef<HTMLDivElement>(null);
+  // Set when the keyboard opens or leaves a folder: the focus goes to that row, or to the first.
+  const refocus = useRef<{ id?: string }>(undefined);
+  // Closed, the dialog starts no further upload.
+  const live = useRef(true);
   const offersUpload = uploads(options, Boolean(uploadFolder));
   const tabs = PICKER_TABS.filter((each) => each !== "upload" || offersUpload);
 
@@ -61,6 +73,7 @@ export function FilePicker(props: FilePickerProps) {
     return listFiles().then((all) => setFiles(usable(all)), (error: unknown) => setFailed(errorText(error)));
   };
   useEffect(() => { void load(); }, []);
+  useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
 
   const byId = useMemo(() => new Map((files ?? []).map((file) => [file.id, file])), [files]);
   const searching = query.trim() !== "";
@@ -70,19 +83,69 @@ export function FilePicker(props: FilePickerProps) {
     return tab === "upload" ? [] : rowsOf(tab, files, options, folder);
   }, [files, tab, folder, query, locale, options.kinds?.join(), options.folders]);
   const path = folder ? trail(files ?? [], folder) : [];
-  const left = remaining(options, chosen);
+  // Uploads under way are chosen once they are there, so they keep their places until then.
+  const held = [...chosen, ...sent.filter((entry) => entry.state === "uploading").map((entry) => entry.key)];
+  const left = options.multiple ? remaining(options, held) : undefined;
+  const reached = rows?.some((file) => file.id === cursor) ? cursor : rows?.[0]?.id;
+
+  const focusRow = (id: string | undefined) => {
+    const element = id === undefined ? undefined : [...list.current?.children ?? []].find((each) => (each as HTMLElement).dataset.file === id);
+    ((element ?? list.current) as HTMLElement | null)?.focus();
+  };
+  useEffect(() => {
+    if (!refocus.current || !rows) return;
+    const { id } = refocus.current;
+    refocus.current = undefined;
+    focusRow(rows.some((file) => file.id === id) ? id : rows[0]?.id);
+  }, [rows]);
 
   const open = (next: PickerTab) => { setTab(next); setFolder(undefined); setQuery(""); };
-  const choose = (file: WorkspaceFile) => { if (!unchoosable(file, options, chosen)) setChosen((current) => toggle(current, file.id, options)); };
+  const choose = (file: WorkspaceFile) => { if (!unchoosable(file, options, held)) setChosen((current) => toggle(current, file.id, options)); };
   const finish = (ids = chosen) => {
     const picked = ids.map((id) => byId.get(id)).filter((file): file is WorkspaceFile => Boolean(file));
     if (picked.length) onPick({ files: picked, uploaded: sent.filter((entry) => entry.id && ids.includes(entry.id)).map((entry) => entry.id!) });
   };
 
-  /** Files from the device, into the app's folder, each chosen once it is there. */
-  async function upload(list: FileList | File[] | null) {
-    if (!list?.length || !uploadFolder) return;
-    const given = options.multiple ? Array.from(list) : Array.from(list).slice(0, 1);
+  const enter = (file: WorkspaceFile) => {
+    setFolder(file.id);
+    setQuery("");
+    if (file.kind === "project") setTab("drives"); else if (tab === "recent") setTab(isMine(file) ? "mine" : "shared");
+  };
+  const opens = (file: WorkspaceFile) => file.kind === "folder" || file.kind === "project";
+  const onListKey = (event: KeyboardEvent<HTMLUListElement>) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || !rows) return;
+    const at = rows.findIndex((file) => file.id === reached);
+    const next = moved(event.key, at, rows.length);
+    const file = rows[at];
+    const into = getComputedStyle(event.currentTarget).direction === "rtl" ? "ArrowLeft" : "ArrowRight";
+    if (next !== undefined) { setCursor(rows[next].id); focusRow(rows[next].id); }
+    else if (event.key === "Backspace" && folder) { refocus.current = { id: folder }; setFolder(path.at(-2)?.id); }
+    else if (file && opens(file) && (event.key === "Enter" || event.key === into || event.key === " " && !(file.kind === "folder" && options.folders))) {
+      refocus.current = {};
+      enter(file);
+    } else if (file && event.key === " ") choose(file);
+    else if (file && event.key === "Enter" && (chosen.includes(file.id) || !unchoosable(file, options, held))) {
+      if (!sent.some((entry) => entry.state === "uploading")) finish(chosen.includes(file.id) ? chosen : toggle(chosen, file.id, options));
+    } else return;
+    event.preventDefault();
+  };
+  const onTabKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    const turned = getComputedStyle(event.currentTarget).direction === "rtl";
+    const key = event.key === (turned ? "ArrowLeft" : "ArrowRight") ? "ArrowDown" : event.key === (turned ? "ArrowRight" : "ArrowLeft") ? "ArrowUp" : event.key;
+    const next = event.key === "ArrowDown" || event.key === "ArrowUp" ? undefined : moved(key, tabs.indexOf(tab), tabs.length);
+    if (next === undefined) return;
+    event.preventDefault();
+    open(tabs[next]);
+    (tabList.current?.children[next] as HTMLElement | undefined)?.focus();
+  };
+
+  /** Files from the device, into the app's folder, each chosen once it is there; those there is no room for stay out. */
+  async function upload(brought: FileList | File[] | null) {
+    if (!brought?.length || !uploadFolder) return;
+    const given = Array.from(brought).slice(0, room(options, held, brought.length));
+    const skipped = brought.length - given.length;
+    setOver(skipped ? options.multiple || !given.length ? t("workspace.picker.notUploaded", { count: skipped, limit: options.limit ?? 0 }) : t("workspace.picker.oneOnly") : "");
+    if (!given.length) return;
     const entries = given.map((file) => ({ key: crypto.randomUUID(), name: file.name, state: "uploading" as const, file }));
     setSent((current) => [...current, ...entries.map(({ file: _file, ...entry }) => entry)]);
     let target: string;
@@ -94,6 +157,7 @@ export function FilePicker(props: FilePickerProps) {
       return;
     }
     for (const entry of entries) {
+      if (!live.current) return;
       try {
         const viewer = viewerFor({ name: entry.name, mediaType: entry.file.type });
         const preview = viewer === "image" ? await import("../thumbnails").then((thumbs) => thumbs.imageThumbnail(entry.file)).catch(() => undefined) : undefined;
@@ -115,25 +179,25 @@ export function FilePicker(props: FilePickerProps) {
 
   // A function, not a component: a row keeps its element between renders, so a double click reaches it.
   const row = (file: WorkspaceFile) => {
-    const opens = file.kind === "folder" || file.kind === "project";
-    const reason = unchoosable(file, options, chosen);
-    const selectable = !reason || reason === "limit" && chosen.includes(file.id);
+    const container = opens(file);
+    const reason = unchoosable(file, options, held);
+    const selectable = !reason;
     const checked = chosen.includes(file.id) || reason === "already";
     const Icon = file.kind === "upload" ? uploadIcon(file) : undefined;
     const label = why(reason === "kind" ? undefined : reason);
-    const enter = () => { setFolder(file.id); setQuery(""); if (file.kind === "project") setTab("drives"); else if (tab === "recent") setTab(isMine(file) ? "mine" : "shared"); };
-    return <li key={file.id} role="option" aria-selected={checked} aria-disabled={!opens && !selectable} className={`fp-row${checked ? " is-chosen" : ""}${!opens && !selectable ? " is-disabled" : ""}`}
-      title={label ?? file.name} data-file={file.id}
-      onClick={() => opens ? (file.kind === "folder" && options.folders && selectable ? choose(file) : enter()) : choose(file)}
-      onDoubleClick={() => opens ? enter() : !options.multiple && selectable && finish([file.id])}>
+    return <li key={file.id} role="option" aria-selected={checked} aria-disabled={!container && !selectable} className={`fp-row${checked ? " is-chosen" : ""}${!container && !selectable ? " is-disabled" : ""}`}
+      title={label ?? file.name} data-file={file.id} tabIndex={file.id === reached ? 0 : -1} onFocus={() => setCursor(file.id)}
+      onClick={() => container ? (file.kind === "folder" && options.folders && selectable ? choose(file) : enter(file)) : choose(file)}
+      onDoubleClick={() => container ? enter(file) : !options.multiple && selectable && finish([file.id])}>
       <span className="fp-check" aria-hidden>{checked ? "✓" : ""}</span>
       <span className="fp-icon">{Icon ? <Icon size={20}/> : <ProductIcon kind={file.kind} size={20}/>}</span>
       <span className="fp-name"><UserText>{file.name}</UserText>
+        {container && <span className="sr-only">{t(file.kind === "project" ? "workspace.picker.drive" : "workspace.picker.path")}</span>}
         {label && <small className="fp-why">{reason === "protected" && <Lock size={12} aria-hidden/>}{label}</small>}</span>
       <span className="fp-where">{searching || tab === "recent" ? where(file) : file.owner && !isMine(file) ? file.owner.name ?? "" : t("workspace.picker.me")}</span>
       <span className="fp-when">{formatWhen(file.openedAt ?? file.savedAt ?? file.modifiedAt, locale)}</span>
-      {opens && <button type="button" className="fp-open" aria-label={t("workspace.picker.openFolder", { name: file.name })} title={t("workspace.picker.openFolder", { name: file.name })}
-        onClick={(event) => { event.stopPropagation(); enter(); }}><ChevronRight size={18}/></button>}
+      {container && <button type="button" tabIndex={-1} className="fp-open" aria-label={t("workspace.picker.openFolder", { name: file.name })} title={t("workspace.picker.openFolder", { name: file.name })}
+        onClick={(event) => { event.stopPropagation(); enter(file); }}><ChevronRight size={18}/></button>}
     </li>;
   };
 
@@ -143,16 +207,18 @@ export function FilePicker(props: FilePickerProps) {
       <button type="button" className="fp-close" aria-label={t("workspace.picker.close")} title={t("workspace.picker.close")} onClick={onClose}><X size={20}/></button>
     </header>
     <label className="fp-search"><Search size={20} aria-hidden/>
-      <input ref={search} type="search" value={query} aria-label={t("workspace.picker.search")} placeholder={t("workspace.picker.search")} onChange={(event) => setQuery(event.target.value)}/>
+      <input ref={search} type="search" value={query} aria-label={t("workspace.picker.search")} placeholder={t("workspace.picker.search")} onChange={(event) => setQuery(event.target.value)}
+        onKeyDown={(event) => { if (event.key === "ArrowDown" && rows?.length) { event.preventDefault(); focusRow(reached); } }}/>
     </label>
-    <div className="fp-tabs" role="tablist" aria-label={t("workspace.picker.places")}>
-      {tabs.map((each) => <button key={each} type="button" role="tab" aria-selected={!searching && tab === each} className="fp-tab" onClick={() => open(each)}>{t(`workspace.picker.${each}`)}</button>)}
+    <div ref={tabList} className="fp-tabs" role="tablist" aria-label={t("workspace.picker.places")} onKeyDown={onTabKey}>
+      {tabs.map((each) => <button key={each} type="button" role="tab" id={`${titleId}-${each}`} aria-controls={`${titleId}-panel`} aria-selected={!searching && tab === each}
+        tabIndex={tab === each ? 0 : -1} className="fp-tab" onClick={() => open(each)}>{t(`workspace.picker.${each}`)}</button>)}
     </div>
     {!searching && path.length > 0 && <nav className="fp-path" aria-label={t("workspace.picker.path")}>
       <button type="button" onClick={() => setFolder(undefined)}>{t(`workspace.picker.${tab}`)}</button>
       {path.map((entry) => <span key={entry.id}><ChevronRight size={16} aria-hidden/><button type="button" onClick={() => setFolder(entry.id)} aria-current={entry.id === folder ? "location" : undefined}><UserText>{entry.name}</UserText></button></span>)}
     </nav>}
-    <div className="fp-body">
+    <div className="fp-body" role="tabpanel" id={`${titleId}-panel`} {...(searching ? { "aria-label": t("workspace.picker.results") } : { "aria-labelledby": `${titleId}-${tab}` })}>
       {failed && <p role="alert" className="fp-status">{failed} <button type="button" className="fp-link" onClick={() => void load()}>{t("workspace.tryAgain")}</button></p>}
       {!failed && !searching && tab === "upload" ? <div className={`fp-upload${dragging ? " is-dragging" : ""}`} onDragOver={(event) => { event.preventDefault(); setDragging(true); }}
         onDragLeave={() => setDragging(false)} onDrop={drop}>
@@ -160,16 +226,17 @@ export function FilePicker(props: FilePickerProps) {
         <p>{t("workspace.picker.dropHere")}</p>
         <button type="button" className="fp-primary" onClick={() => device.current?.click()}>{t("workspace.picker.browse")}</button>
         <input ref={device} type="file" hidden multiple={Boolean(options.multiple)} aria-label={t("workspace.picker.browse")} onChange={(event) => { void upload(event.target.files); event.target.value = ""; }}/>
+        {over && <p className="fp-over" role="status">{over}</p>}
         {sent.length > 0 && <ul className="fp-sent" aria-label={t("workspace.picker.uploads")}>
           {sent.map((entry) => <li key={entry.key} data-state={entry.state}><UserText>{entry.name}</UserText>
             <span role="status">{entry.state === "uploading" ? t("workspace.picker.uploading") : entry.state === "done" ? t("workspace.picker.uploaded") : entry.error}</span></li>)}
         </ul>}
       </div>
-        : !failed && <ul className="fp-list" role="listbox" aria-label={t(`workspace.picker.${searching ? "results" : tab}`)} aria-multiselectable={Boolean(options.multiple)}>
-          {!rows && <li className="fp-status" role="status">{t("workspace.picker.loading")}</li>}
-          {rows?.map(row)}
-          {rows && !rows.length && <li className="fp-status" role="status">{t(searching ? "workspace.picker.noMatches" : "workspace.picker.empty")}</li>}
-        </ul>}
+        : !failed && <>
+          <ul ref={list} className="fp-list" role="listbox" aria-label={t(`workspace.picker.${searching ? "results" : tab}`)} aria-multiselectable={Boolean(options.multiple)} aria-busy={!rows}
+            tabIndex={rows?.length ? -1 : 0} onKeyDown={onListKey}>{rows?.map(row)}</ul>
+          <p className="fp-status" role="status" hidden={Boolean(rows?.length)}>{!rows ? t("workspace.picker.loading") : rows.length ? "" : t(searching ? "workspace.picker.noMatches" : "workspace.picker.empty")}</p>
+        </>}
     </div>
     <footer className="fp-foot">
       <span className="fp-count" role="status">{chosen.length ? t("workspace.picker.chosen", { count: chosen.length }) : ""}{left !== undefined ? ` ${t("workspace.picker.left", { count: left })}` : ""}</span>

@@ -104,7 +104,7 @@ Needs: the contracts of `platform/core` (`file-sending.ts`); Drive's `drive.file
 3. `files/FileAccessDialog.tsx`: who cannot open which file; share with a role within what the sender may give, go on, or cancel; `driveAccessCheck`, `shareThroughDrive` and `needsAccessDialog`. Done
 4. A side-by-side comparison with Google's file picker in the Business Plus test organization, recorded in `docs/ui/drive.md`. Planned: it needs the owner's signed-in browser.
 
-Proves: `src/files/picker-logic.test.ts`; on the page, `tests/file-picker.spec.ts` (Chat), `tests/mail.spec.ts` and `tests/mail-core.spec.ts` (Mail), `tests/copilot.spec.ts` (Copilot).
+Proves: `src/files/picker-logic.test.ts`, `src/files/access-logic.test.ts`; on the page, `tests/file-picker.spec.ts` (Chat, with the keyboard, the options and a phone's width), `tests/mail.spec.ts` and `tests/mail-core.spec.ts` (Mail), `tests/copilot.spec.ts` (Copilot).
 
 Leaves for OD4: the other apps, Office's Insert › Image from Drive, and mentions in documents through the dialog.
 

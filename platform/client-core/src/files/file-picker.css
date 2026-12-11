@@ -33,6 +33,7 @@
 .fp-row { display: grid; grid-template-columns: 24px 24px minmax(0, 1fr) minmax(0, 200px) 120px 40px; align-items: center; gap: 12px; min-height: 48px;
   padding-inline: 12px; border-radius: var(--ow-radius-8, 8px); cursor: pointer; color: var(--ow-color-on-surface); user-select: none; }
 .fp-row:hover:not(.is-disabled) { background: var(--ow-color-state-hover-variant); }
+.fp-row:focus-visible, .fp-list:focus-visible { outline: 2px solid var(--ow-color-primary); outline-offset: -2px; }
 .fp-row.is-chosen { background: var(--ow-color-secondary-container, #c2e7ff); }
 .fp-row.is-disabled { cursor: default; color: var(--ow-color-on-surface-variant); }
 .fp-row.is-disabled .fp-icon { opacity: 0.6; }
@@ -48,6 +49,7 @@
 .fp-upload { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; min-height: 100%; box-sizing: border-box;
   margin: 16px 24px; padding: 32px; border: 2px dashed var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); color: var(--ow-color-on-surface-variant); }
 .fp-upload.is-dragging { border-color: var(--ow-color-primary); background: color-mix(in srgb, var(--ow-color-primary) 8%, transparent); }
+.fp-upload p.fp-over { color: var(--ow-color-on-surface); font-size: var(--ow-font-size-14); }
 .fp-upload p { margin: 0; font: var(--ow-font-size-16, 16px)/var(--ow-font-line-24) var(--ow-font-family-body); }
 .fp-sent { list-style: none; margin: 0; padding: 0; width: min(480px, 100%); }
 .fp-sent li { display: flex; justify-content: space-between; gap: 12px; padding-block: 6px; color: var(--ow-color-on-surface); font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }

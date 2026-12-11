@@ -1,0 +1,31 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { FileAccessCheck, FileAccessEntry } from "@open-workspace/core/file-sending";
+import { accessChoices, grantsOf, needsAccessDialog } from "./access-logic.ts";
+
+const entry = (id: string, more: Partial<FileAccessEntry> = {}): FileAccessEntry => ({ file: { id, name: id }, cannotOpen: [{ kind: "user", id: "grace" }], canShare: true, ...more });
+const check = (...files: FileAccessEntry[]): FileAccessCheck => ({ files });
+
+test("the dialog is for someone who cannot open a file, or for people from outside", () => {
+  assert.equal(needsAccessDialog(check(entry("plan", { cannotOpen: [] }))), false);
+  assert.equal(needsAccessDialog(check(entry("plan"))), true);
+  assert.equal(needsAccessDialog({ files: [], external: true }), true);
+});
+
+test("the roles offered are those the sender may give on every file there is to share", () => {
+  assert.deepEqual(accessChoices(undefined), { lacking: [], shareable: [], roles: [] });
+  assert.deepEqual(accessChoices(check(entry("plan", { grantable: ["viewer", "commenter", "editor"] }), entry("notes", { grantable: ["viewer"] }))).roles, ["viewer"]);
+  // A file everyone opens already, or one the sender may not share, narrows nothing.
+  assert.deepEqual(accessChoices(check(entry("plan", { grantable: ["viewer", "commenter"] }), entry("open", { cannotOpen: [], grantable: ["viewer"] }),
+    entry("held", { canShare: false, grantable: [] }))).roles, ["viewer", "commenter"]);
+  // With no role to give, nothing is offered to share.
+  const none = accessChoices(check(entry("plan", { grantable: [] })));
+  assert.deepEqual([none.lacking.length, none.shareable, none.roles], [1, [], []]);
+});
+
+test("sharing through Drive gives access only where it may be given from here", () => {
+  assert.deepEqual(grantsOf(check(
+    entry("plan", { cannotOpen: [{ kind: "user", id: "grace" }, { kind: "user", id: "outside", shareable: false }, { kind: "group", id: "team" }, { kind: "address", id: "x@example.org" }] }),
+    entry("held", { canShare: false }),
+  )), [{ file: "plan", subject: { kind: "user", id: "grace" } }, { file: "plan", subject: { kind: "group", id: "team" } }]);
+});

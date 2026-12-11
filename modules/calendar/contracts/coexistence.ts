@@ -64,6 +64,9 @@ export interface CalendarExternalAccountView {
   userWriteEnabled: boolean;
   orgWriteAllowed: boolean;
   canWrite: boolean;
+  meetingSyncEnabled?: boolean;
+  meetingCalendarId?: string;
+  meetingCalendarName?: string;
   status: ExternalAccountStatus;
   lastSyncedAt?: Instant;
   cachedBusyCount?: number;

@@ -237,6 +237,7 @@ export function EventDetails({ occurrence, anchor, highlighted, calendars, zone,
         <a href="#/mail">{t("calendar.mail.openInMail")}</a>
       </span>
     </div>}
+    {event?.conferenceUrl && <div className="cal-details-row"><Video size={20} aria-hidden/><a href={event.conferenceUrl} target="_blank" rel="noopener noreferrer">{t("calendar.coex.joinGoogle")}</a></div>}
     {event?.description && <div className="cal-details-row"><AlignLeft size={20} aria-hidden/><span className="cal-pre">{event.description}</span></div>}
     {guests.length > 0 && <div className="cal-details-row"><Users size={20} aria-hidden/>
       <div><span>{t("calendar.guestCount", { count: guests.length })}</span>

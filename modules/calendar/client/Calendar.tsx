@@ -452,6 +452,29 @@ function CalendarGrid({ app, route }: AppPageProps) {
   const loadLocationsNow = useRef(loadLocations);
   loadLocationsNow.current = loadLocations;
   const soon = useRef<number>(undefined);
+  const mirroredCalendars = calendars.filter(c => c.id.startsWith("google-") && c.owner.id === me).map(c => c.id).sort().join(",");
+  useEffect(() => {
+    if (!mirroredCalendars) return;
+    let alive = true, running = false;
+    async function refresh() {
+      if (!alive || running || document.hidden) return;
+      running = true;
+      try {
+        const accounts = await calendarApi.externalAccounts();
+        let changed = false;
+        for (const account of accounts.filter(a => a.meetingSyncEnabled && a.canWrite)) {
+          const result = await calendarApi.syncMeetings(account.id);
+          changed ||= result.changed > 0;
+        }
+        if (alive && changed) loadNow.current();
+      } catch (error) { if (alive) setProblem(error instanceof Error ? error.message : String(error)); }
+      finally { running = false; }
+    }
+    void refresh();
+    const timer = window.setInterval(refresh, 30000);
+    window.addEventListener("focus", refresh);
+    return () => { alive = false; window.clearInterval(timer); window.removeEventListener("focus", refresh); };
+  }, [mirroredCalendars]);
   useLiveEvents(["calendar.*"], () => {
     if (soon.current !== undefined) return;
     soon.current = window.setTimeout(() => { soon.current = undefined; loadNow.current(); loadCalendars(); loadLocationsNow.current(); }, 150);
@@ -781,7 +804,7 @@ function CalendarGrid({ app, route }: AppPageProps) {
     {dialog?.kind === "workLocation" && <WorkLocationDialog date={dialog.date} onClose={() => setDialog(undefined)} onSaved={saved}/>}
     {dialog?.kind === "insights" && <TimeInsightsDialog from={from} to={to} zone={zone} onClose={() => setDialog(undefined)}/>}
     {dialog?.kind === "mailEvents" && <EventsFromMailDialog zone={zone} onClose={() => setDialog(undefined)} onSynced={(msg) => { setSnack(msg); load(); }}/>}
-    {dialog?.kind === "externalCalendars" && <ExternalCalendarsDialog onClose={() => setDialog(undefined)} onChanged={(msg) => { setSnack(msg); load(); }}/>}
+    {dialog?.kind === "externalCalendars" && <ExternalCalendarsDialog onClose={() => setDialog(undefined)} onChanged={(msg) => { setSnack(msg); loadCalendars(); load(); }}/>}
     {dialog?.kind === "todo" && <TodoPanel key={dialog.todo?.id ?? "new"} todo={dialog.todo} draft={dialog.draft} lists={todoLists} zone={zone} me={me}
       onClose={() => setDialog(undefined)} onChanged={(message, keepOpen) => { if (keepOpen) { setSnack(message); loadTodos(); } else saved(message); }}/>}
     <TodoMentionNotice onChanged={() => loadTodos()}/>

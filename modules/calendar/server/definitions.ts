@@ -59,6 +59,7 @@ export interface EventView {
   declineMessage?: string;
   resources?: EventResourceView[];
   mailSource?: EventMailSource;
+  conferenceUrl?: string;
   attendees: PersonView[];
   attachments: { type: string; id: string }[];
   agenda?: CalendarEventAgenda;
@@ -184,7 +185,7 @@ export const eventSchema: JsonSchema = {
     overrides: { type: "array", items: overrideSchema, description: "Occurrences changed or cancelled apart from their series." },
     title: { type: "string" }, description: { type: "string" }, location: { type: "string" },
     eventKind: eventKindSchema, autoDecline: { type: "boolean" }, declineMessage: { type: "string" },
-    resources: { type: "array", items: eventResourceSchema }, mailSource: mailSourceSchema,
+    resources: { type: "array", items: eventResourceSchema }, mailSource: mailSourceSchema, conferenceUrl: { type: "string" },
     attendees: { type: "array", items: person }, attachments: { type: "array", items: resource }, agenda: calendarEventAgendaSchema,
     busy: { type: "boolean", description: "Whether it counts as busy in free and busy." }, visibility: { type: "string", enum: ["default", "public", "private"] },
     defaults: { type: "array", items: { type: "string" }, description: "Settings left to their defaults when it was made." },

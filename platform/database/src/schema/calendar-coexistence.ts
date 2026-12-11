@@ -74,6 +74,21 @@ const migration711 = (big: string) => `
   CREATE INDEX calendar_external_busy_expires ON calendar_external_busy_cache (workspace_id, expires_at);
 `;
 
+const googleEventLinks = `
+  CREATE TABLE calendar_google_event_links (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    account_id TEXT NOT NULL,
+    event_id TEXT NOT NULL,
+    google_id TEXT NOT NULL,
+    etag TEXT NOT NULL,
+    event_version INTEGER NOT NULL,
+    cancel_requested INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (workspace_id, account_id, google_id),
+    UNIQUE (workspace_id, account_id, event_id),
+    FOREIGN KEY (workspace_id, account_id) REFERENCES calendar_external_accounts (workspace_id, id) ON DELETE CASCADE
+  );
+`;
+
 export const calendarCoexistenceMigrations: readonly Migration[] = [
   {
     id: 710,
@@ -87,12 +102,14 @@ export const calendarCoexistenceMigrations: readonly Migration[] = [
     sqlite: migration711("INTEGER"),
     postgres: migration711("BIGINT"),
   },
+  { id: 836, name: "calendar: member-opted-in Google meeting synchronization identities", sqlite: googleEventLinks, postgres: googleEventLinks },
 ];
 
 export const calendarCoexistenceTables = [
   "calendar_provider_connections",
   "calendar_external_accounts",
   "calendar_external_busy_cache",
+  "calendar_google_event_links",
 ] as const;
 
 export interface CalendarProviderConnectionRow {

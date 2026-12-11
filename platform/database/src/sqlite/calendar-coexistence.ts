@@ -1,4 +1,4 @@
-import type { CalendarCoexistenceRepository } from "@open-workspace/calendar-server/coexistence-repository";
+import type { CalendarCoexistenceRepository, GoogleEventLink } from "@open-workspace/calendar-server/coexistence-repository";
 import {
   calendarExternalAccountFromRow,
   calendarExternalAccountValues,
@@ -67,6 +67,9 @@ export function sqliteCalendarCoexistence(database: SqliteDatabase): CalendarCoe
   const pruneBusy = sql("DELETE FROM calendar_external_busy_cache WHERE workspace_id = ? AND expires_at <= ?");
 
   return repositoryOf<CalendarCoexistenceRepository>(database, {
+    googleEventLinks: (workspace, account) => database.prepare(`SELECT workspace_id AS "workspace", account_id AS "accountId", event_id AS "eventId", google_id AS "googleId", etag, event_version AS "version", cancel_requested AS "cancelRequested" FROM calendar_google_event_links WHERE workspace_id = ? AND account_id = ?`).all(workspace, account) as unknown as GoogleEventLink[],
+    putGoogleEventLink: link => void sql(`INSERT INTO calendar_google_event_links (workspace_id, account_id, event_id, google_id, etag, event_version, cancel_requested) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (workspace_id, account_id, google_id) DO UPDATE SET etag = excluded.etag, event_version = excluded.event_version, cancel_requested = excluded.cancel_requested`).run(link.workspace, link.accountId, link.eventId, link.googleId, link.etag, link.version, link.cancelRequested ? 1 : 0),
+    removeGoogleEventLink: (workspace, account, id) => void sql("DELETE FROM calendar_google_event_links WHERE workspace_id = ? AND account_id = ? AND google_id = ?").run(workspace, account, id),
     providerConnections: (workspace) =>
       (listConnections.all(workspace) as CalendarProviderConnectionRow[]).map(calendarProviderConnectionFromRow),
     providerConnection: (workspace, id) => {
@@ -101,5 +104,5 @@ export function sqliteCalendarCoexistence(database: SqliteDatabase): CalendarCoe
     },
     clearExternalBusyForAccount: (workspace, accountId) => void clearBusy.run(workspace, accountId),
     pruneExpiredBusySpans: (workspace, now) => pruneBusy.run(workspace, now).changes,
-  });
+  }, { joinMethods: ["googleEventLinks", "putGoogleEventLink", "removeGoogleEventLink"] });
 }

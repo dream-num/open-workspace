@@ -1,3 +1,4 @@
+import type { GoogleMeetingTransport } from "./google-meetings.ts";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { isIP } from "node:net";
@@ -87,6 +88,7 @@ export interface CalendarProviderTestResult {
 }
 
 export interface CalendarProvider {
+  readonly googleMeetings?: GoogleMeetingTransport;
   readonly kind: CalendarProviderKind;
   abilities(): CalendarProviderAbilities;
   testConnection(ctx: CalendarProviderContext): Promise<CalendarProviderTestResult>;

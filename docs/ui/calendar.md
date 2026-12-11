@@ -176,3 +176,5 @@ Quick create fades and scales into place from the side of the selected time slot
 ![Google Calendar and Open Workspace search results in Chrome](screens/calendar-search-results.png)
 
 The sidebar directory uses the shared people result list. The avatar and name identify the suggestion, a single focus ring surrounds the entire input, and selecting a person overlays their permitted availability. The advanced event search uses aligned filled fields and keeps the filters inside the narrow viewport.
+
+**External calendars → Private meeting sync** lets a member choose a writable Google calendar. The new native calendar holds meeting details and supports invitation responses. In the event editor, select that calendar to invite an external Google guest by email. An imported Google Meet link opens from the event details. The connection dialog also offers a manual refresh.

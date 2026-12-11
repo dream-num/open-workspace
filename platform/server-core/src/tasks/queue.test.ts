@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { test } from "node:test";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { TaskView } from "@open-workspace/core/task";
@@ -25,6 +26,22 @@ function setup(change: Partial<QueueDefinition> = {}, contextOf?: (task: { actor
   return { tasks, repository, ended, advance: (ms: number) => { clock += ms; }, at: () => clock };
 }
 const kind = (run: TaskKind["run"], change: Partial<TaskKind> = {}): TaskKind => ({ kind: "test.thing.do", queue: "work", description: "Does a thing.", run, ...change });
+
+test("a burst fills the free slots, then yields to interactive work before taking another batch", async () => {
+  const { tasks, ended } = setup({ concurrency: 2 });
+  tasks.define(kind(async () => {}));
+  tasks.start(60_000);
+  try {
+    for (let i = 0; i < 6; i++) await tasks.enqueue("test.thing.do", {}, ada);
+    await nextTurn();
+    assert.equal(ended.length, 2);
+    await nextTurn();
+    await nextTurn();
+    assert.equal(ended.length, 6);
+  } finally {
+    await tasks.stop();
+  }
+});
 
 test("a task runs as the one who asked, in its turn, and answers with its output", async () => {
   const { tasks } = setup();

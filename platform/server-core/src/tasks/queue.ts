@@ -486,7 +486,16 @@ export function createTasks(options: TaskOptions): Tasks {
   // A wake-up asked for inside someone's transaction must not run in it: the work it starts is nobody's transaction.
   // It runs where the service was made, outside every request and transaction.
   const outside = AsyncResource.bind((work: () => void) => work());
-  function soon() { setImmediate(() => outside(() => void tick().catch(() => undefined))); }
+  // One pass fills every free slot. A callback per enqueue or completion can monopolize the event loop on SQLite.
+  let scheduled = false;
+  function soon() {
+    if (scheduled) return;
+    scheduled = true;
+    setImmediate(() => {
+      scheduled = false;
+      if (timer) outside(() => void tick().catch(() => undefined));
+    });
+  }
 
   return {
     defineQueue(queue) {

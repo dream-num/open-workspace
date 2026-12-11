@@ -467,6 +467,7 @@ export function noticeText(notice: Notice, names: (ids: string[]) => string, t: 
       return t("chat.notice.ephemeralTimer", { by: names([notice.by]), read: fmt(notice.readSeconds), unread: fmt(notice.unreadSeconds) });
     }
     case "ephemeral_ended": return t("chat.notice.ephemeralEnded", { by: names([notice.by]) });
+    case "avatar": return t(notice.action === "set" ? "chat.notice.avatarSet" : "chat.notice.avatarCleared", { by: names([notice.by]) });
     case "call": return t("chat.notice.call", { name: names([notice.by]) });
   }
 }

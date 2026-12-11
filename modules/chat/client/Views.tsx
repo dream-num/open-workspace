@@ -11,6 +11,7 @@ import { Clock3, MessageSquare, Pin, Search, StarFilled } from "@open-workspace/
 import { useEffect, useState, type FormEvent } from "react";
 import { chatApi } from "./api";
 import { nameOf } from "./Conversation";
+import { ConversationAvatar } from "./GroupAvatar";
 import { AuthorName, Avatar, External } from "./Message";
 
 /*
@@ -28,7 +29,9 @@ export function ConversationRow({ view, me, onUnread }: { view: ConversationView
   const { last } = view;
   return <li className={onUnread ? "ch-row-with-summary" : undefined} data-pinned={view.pinned ? "true" : undefined}>
     <a className={`ch-row ${unread ? "unread" : ""}`} data-kind={view.kind} href={`#${chatRoute({ conversation: view.id })}`}>
-      {view.kind === "space" ? <span className="ch-avatar space" aria-hidden>{name[0]?.toUpperCase()}</span> : <Avatar person={other ?? view.people[0]} size={40}/>}
+      {view.kind === "space" || view.kind === "group"
+        ? <ConversationAvatar conversation={view} size={40}/>
+        : <Avatar person={other ?? view.people[0]} size={40}/>}
       <span className="ch-row-text">
         <span className="ch-row-name">{name}
           {view.pinned && <span className="ch-pin-badge" title={t("chat.pinned")} aria-label={t("chat.pinned")}><Pin size={14} filled/></span>}
@@ -186,7 +189,7 @@ export function BrowseSpaces({ onJoined }: { onJoined: (id: string) => void }) {
     {error && <p className="ch-error" role="alert">{error}</p>}
     {!spaces ? <p role="status">{t("chat.loading")}</p> : !spaces.length ? <p className="ch-empty">{t("chat.noSpacesToBrowse")}</p>
       : <ul className="ch-rows">{spaces.map((space) => <li key={space.id} className="ch-row">
-        <span className="ch-avatar space" aria-hidden>{space.name[0]?.toUpperCase()}</span>
+        <ConversationAvatar conversation={{ id: space.id, kind: "space", name: space.name, avatarUrl: space.avatarUrl, avatarPeople: space.avatarPeople }} size={40}/>
         <span className="ch-row-text"><span className="ch-row-name">{space.name}</span><span className="ch-row-last">{space.description ?? t("chat.memberCount", { count: space.memberCount })}</span></span>
         {space.joined ? <a className="text-button" href={`#${chatRoute({ conversation: space.id })}`}>{t("chat.open")}</a>
           : space.joinApproval ? (requested.has(space.id) ? <span className="ch-chip" role="status">{t("chat.joinRequested")}</span>

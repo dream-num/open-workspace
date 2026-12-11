@@ -24,6 +24,7 @@ import { administers, type WorkspaceRole } from "@open-workspace/core/organizati
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { stripAdminPrivilege, type AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
+import type { Authorization } from "@open-workspace/server-core/authorization";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
 import type { IndexedSource, KnowledgeErasurePort } from "@open-workspace/server-core/knowledge";
@@ -275,6 +276,7 @@ function projectFact(stored: StoredBitemporalFact): BitemporalFact {
 }
 
 export interface BitemporalOptions {
+  authorization?: Pick<Authorization, "indexTokensFor">;
   eraseIndexedPassages?(workspace: string, ids: string[]): Promise<void>;
   store: KnowledgeRepository;
   sources: ReadonlyMap<string, IndexedSource>;
@@ -287,7 +289,32 @@ export interface BitemporalOptions {
   now: () => number;
 }
 
+/** Check current label policy before spending a product grant, even when the index predates a label change. */
+export async function readableSourceRevisions(
+  source: IndexedSource, reader: ExecutionContext, refs: readonly ResourceRef[], authorization: BitemporalOptions["authorization"],
+  mode?: "candidate", entityType?: string, caller = reader,
+) {
+  const labels = (context: ExecutionContext) => context.delegation?.rules?.blockedSensitivityLabels ?? [];
+  const blocked = caller === reader ? labels(reader) : [...labels(reader), ...labels(caller)];
+  let eligible = refs;
+  if (blocked.length) {
+    const denied = new Set(blocked.map(label => "label:" + label.trim().toLowerCase()));
+    const kept: ResourceRef[] = [];
+    for (const ref of refs) {
+      const acl = await authorization?.indexTokensFor?.(ref);
+      if (acl && !acl.labels.some(label => denied.has(label))) kept.push(ref);
+    }
+    eligible = kept;
+  }
+  const revisions = eligible.length ? await source.readableRevisions(reader, eligible, mode, entityType) : [];
+  if (revisions.length !== eligible.length) throw new Error("A knowledge source returned an incomplete access check.");
+  if (eligible.length === refs.length) return revisions;
+  const checked = new Map(eligible.map((ref, i) => [ref, revisions[i]]));
+  return refs.map(ref => checked.get(ref));
+}
+
 export function createBitemporalKnowledge({
+  authorization,
   eraseIndexedPassages,
   store,
   sources,
@@ -320,10 +347,7 @@ export function createBitemporalKnowledge({
     const readable = new Set<string>();
     for (const [type, refs] of groups) {
       const source = sources.get(type)!;
-      const revisions = await source.readableRevisions(context, refs);
-      if (revisions.length !== refs.length) {
-        throw new Error("A knowledge source returned an incomplete access check.");
-      }
+      const revisions = await readableSourceRevisions(source, context, refs, authorization);
       refs.forEach((ref, i) => {
         const rev = revisions[i];
         if (rev !== undefined && !rev.endsWith(":protected")) readable.add(resourceKeyOf(ref));
@@ -449,12 +473,12 @@ export function createBitemporalKnowledge({
    * - Open conflict: visible ONLY when caller can currently read at least 2 competing facts.
    * - Resolved conflict: visible ONLY when caller can currently read the winning fact (or >= 1 readable fact if no winning id).
    */
-  async function hydrateConflictForCaller(context: ExecutionContext, stored: StoredKnowledgeConflict): Promise<KnowledgeConflict | undefined> {
+  async function hydrateConflictForCaller(context: ExecutionContext, stored: StoredKnowledgeConflict, scope?: ReadonlySet<string>): Promise<KnowledgeConflict | undefined> {
     const idsToLoad = [...new Set([...stored.factIds, ...(stored.resolvedWinningFactId ? [stored.resolvedWinningFactId] : [])])];
     const rawFacts: StoredBitemporalFact[] = [];
     for (const factId of idsToLoad) {
       const found = await store.getFact?.(context.workspace, factId);
-      if (found) rawFacts.push(found);
+      if (found && (!scope || scope.has(resourceKeyOf(found.sourceResource)))) rawFacts.push(found);
     }
     const readableFacts = await filterReadableFacts(context, rawFacts);
     if (stored.status === "open") {
@@ -499,8 +523,8 @@ export function createBitemporalKnowledge({
     const flaggedGroupIds = [...new Set(facts.filter((f) => f.inConflict && f.conflictGroupId).map((f) => f.conflictGroupId!))];
     if (!flaggedGroupIds.length) return facts;
     const visibleIds = new Set<string>(knownVisibleConflictIds ?? []);
-    for (const cid of flaggedGroupIds) {
-      if (visibleIds.has(cid)) continue;
+    // A query may already have restricted the competing facts to a time window and the admitted source set.
+    for (const cid of knownVisibleConflictIds ? [] : flaggedGroupIds) {
       const stored = await store.getConflict?.(context.workspace, cid);
       if (stored && stored.status === "open") {
         const hydrated = await hydrateConflictForCaller(context, stored);
@@ -1260,11 +1284,13 @@ export function createBitemporalKnowledge({
     context: ExecutionContext,
     window: BitemporalWindow,
     relatedResources?: readonly ResourceRef[],
+    onlyRelated = false,
   ): Promise<{ facts: BitemporalFact[]; conflicts: KnowledgeConflict[] }> {
     if (!store.listFacts) return { facts: [], conflicts: [] };
     const foundById = new Map<string, StoredBitemporalFact>();
     // Over-fetch before ACL filtering so hidden rows do not starve caller-readable matches (Finding #11).
-    const byQuery = await store.listFacts(context.workspace, {
+    const scope = onlyRelated ? new Set(relatedResources?.map(resourceKeyOf)) : undefined;
+    const byQuery = scope ? [] : await store.listFacts(context.workspace, {
       query,
       validAt: window.validAt,
       knownAt: window.knownAt,
@@ -1284,7 +1310,7 @@ export function createBitemporalKnowledge({
           knownAt: window.knownAt,
           limit: 100,
         });
-        for (const fact of bySource) foundById.set(fact.id, fact);
+        for (const fact of bySource) if (!scope || scope.has(resourceKeyOf(fact.sourceResource))) foundById.set(fact.id, fact);
       }
     }
 
@@ -1304,6 +1330,7 @@ export function createBitemporalKnowledge({
           const sibling = await store.getFact?.(context.workspace, fid);
           if (
             sibling &&
+            (!scope || scope.has(resourceKeyOf(sibling.sourceResource))) &&
             sibling.validFrom <= window.validAt &&
             (sibling.validTo === null || window.validAt < sibling.validTo) &&
             sibling.recordedAt <= window.knownAt &&
@@ -1313,7 +1340,7 @@ export function createBitemporalKnowledge({
           }
         }
       }
-      const hydrated = await hydrateConflictForCaller(context, storedConflict);
+      const hydrated = await hydrateConflictForCaller(context, storedConflict, scope);
       if (hydrated) {
         // Keep only siblings valid & known within the query window.
         const windowFacts = hydrated.facts.filter(

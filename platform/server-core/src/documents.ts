@@ -131,6 +131,12 @@ export interface Documents {
    */
   putPart?(caller: Caller, id: string, part: NewFilePart): Promise<FilePart>;
   /**
+   * Refuses, with the reason `putPart` would give, a part of this size for a file that is yet to be made in a folder,
+   * or at the top of the caller's files for `null`: larger than a part may be, or more than the place has room for. A
+   * module whose file is nothing without its part, as an image file without its picture, asks before it makes one.
+   */
+  checkPart?(caller: Caller, parentId: string | null, size: number): Promise<void>;
+  /**
    * Says that the module no longer keeps the versions of a file's content it saved before `before`, a content
    * revision as `read` and `save` give it: the time of a save, in milliseconds (OD2, for the automatic removal of
    * unused parts the owner dropped on 2026-12-11; no module calls it). The parts only those versions named would

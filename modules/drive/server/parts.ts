@@ -60,7 +60,7 @@ export interface PartsOptions {
   release(keys: string[]): Promise<void>;
   limits(caller: Caller): Promise<PartLimits>;
   /** Enforces pooled, personal and shared-drive storage quotas (BP26). */
-  checkQuota?: (caller: Caller, target: { fileId?: string; driveId?: string }, deltaBytes: number, operation?: "upload") => Promise<void>;
+  checkQuota?: (caller: Caller, target: { fileId?: string; driveId?: string; parentId?: string | null }, deltaBytes: number, operation?: "upload") => Promise<void>;
   /** A locked file takes no part (BP55). */
   approvals?: Pick<FileApprovalService, "assertUnlocked">;
   /** Refuses an agent's part for a document whose agent changes need review (AGP-053). */
@@ -402,6 +402,11 @@ export function partsOf(options: PartsOptions) {
         return part && { ...partOf(part), key: part.blob };
       },
       putPart: async (caller: Caller, id: string, part: NewFilePart): Promise<FilePart> => partOf((await put(caller, id, part)).part),
+      async checkPart(caller: Caller, parentId: string | null, size: number): Promise<void> {
+        const { maxBytes } = await limits(caller);
+        if (size > maxBytes) throw tooLarge(maxBytes);
+        if (size > 0) await options.checkQuota?.(caller, { parentId }, size, "upload");
+      },
       /** A part whoever may see it, for a module whose own guard asks the caller afterwards (OD2). */
       async partEntry(workspace: string, id: string, name: string): Promise<PortPart | undefined> {
         const part = FILE_PART_NAME.test(name) ? await repository.part(workspace, id, name) : undefined;

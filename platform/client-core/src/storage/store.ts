@@ -1,6 +1,9 @@
 import type { FilePatch, Kind, NewFile, WorkspaceFile } from "../model";
 import type { FilePartsStore, SaveOptions } from "./parts";
 
+/** `asPart`: the editor keeps the upload's bytes as a part of the new file, so one that could not be a part is refused. */
+export interface ConvertOptions { asPart?: boolean }
+
 /**
  * Where the file catalog and the content are kept. There are two answers: the workspace server
  * (remote.ts), which is the usual one, and this browser (local.ts), for a page that runs without a server.
@@ -17,7 +20,7 @@ export interface FileStore {
   save(id: string, content: unknown, preview: string, options?: SaveOptions): Promise<void>;
   copy(id: string, name: string): Promise<WorkspaceFile>;
   /** Makes an editor file of `kind` from an uploaded one. */
-  convert(id: string, kind: Kind): Promise<WorkspaceFile>;
+  convert(id: string, kind: Kind, options?: ConvertOptions): Promise<WorkspaceFile>;
   /** Deletes a file in Trash for good, with everything inside it, and says which files went. */
   remove(id: string): Promise<string[]>;
   /**

@@ -11,7 +11,11 @@ import { animated, pictureHeader, sniffed, upright, type PictureOrder, type Pict
  */
 
 export const REFUSED = 3;
-interface Job { order: PictureOrder; maxSide: number; maxPixels: number }
+interface Job {
+  order: PictureOrder; maxSide: number; maxPixels: number;
+  /** The pixels are upright already, whatever orientation the file still states: what a HEIC reader wrote (heic.ts). */
+  turned?: boolean;
+}
 class Refused extends Error {
   readonly reason: PictureRefusal;
   constructor(reason: PictureRefusal) { super(reason); this.reason = reason; }
@@ -65,7 +69,7 @@ function withoutWebpExif(bytes: Buffer) {
   return plain;
 }
 
-async function draw(bytes: Buffer, { order, maxSide, maxPixels }: Job) {
+async function draw(bytes: Buffer, { order, maxSide, maxPixels, turned }: Job) {
   const { createCanvas, ImageData, loadImage } = await import("@napi-rs/canvas");
   const within = ({ width, height }: { width: number; height: number }) => {
     if (width > maxSide || height > maxSide || width * height > maxPixels) throw new Refused("large");
@@ -96,7 +100,7 @@ async function draw(bytes: Buffer, { order, maxSide, maxPixels }: Job) {
     const decoded = await loadImage(type === "image/webp" ? withoutWebpExif(bytes) : bytes);
     within(decoded);
     // The orientation of a JPEG and an AVIF is applied by the decoder; a PNG's is not, and a browser applies it.
-    picture = type === "image/png" && header.orientation !== 1 ? righted(header.orientation, decoded, (context) => context.drawImage(decoded, 0, 0)) : decoded;
+    picture = type === "image/png" && header.orientation !== 1 && !turned ? righted(header.orientation, decoded, (context) => context.drawImage(decoded, 0, 0)) : decoded;
   }
   const own = { width: picture.width, height: picture.height };
   // As in the editor, which draws the picture at the size its content states.

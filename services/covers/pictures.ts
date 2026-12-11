@@ -1,11 +1,12 @@
-import { execFile, spawn } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { spawn } from "node:child_process";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import {
-  MAX_PIXELS, MAX_SIDE, PICTURE_ORDER, PICTURE_SOURCE_SIZE, pictureRoutes,
+  MAX_PIXELS, MAX_SIDE, PICTURE_ORDER, PICTURE_SOURCE_SIZE, pictureRoutes, sniffed,
   type PictureOrder, type PictureRefusal, type PictureServiceRefusal, type PictureServiceStatus,
 } from "@open-workspace/media-contracts/pictures";
+import { heicAsPng, type HeicDecoder } from "./heic.ts";
+import { heldBy, limited } from "./limited.ts";
 
 /*
  * The picture renderer (decision 0100): an image file's result drawn from its source's bytes, with the canvas the
@@ -31,6 +32,8 @@ export interface PictureLimits {
   concurrency: number;
   waiting: number;
 }
+/** The limits, and the HEIC reader this service's operator installed, if any (heic.ts). */
+export interface PictureOptions extends PictureLimits { heic?: HeicDecoder }
 export const defaultPictureLimits: PictureLimits = {
   maxBytes: 100 * 1024 * 1024, maxSide: MAX_SIDE, maxPixels: MAX_PIXELS, timeoutMs: 120_000, maxMemoryBytes: 2 * 1024 * 1024 * 1024, concurrency: 2, waiting: 8,
 };
@@ -62,52 +65,34 @@ export class PictureRefused extends Error {
   constructor(reason: PictureRefusal) { super(reason); this.reason = reason; }
 }
 
-/** The memory a process holds, where the system says: Linux in /proc, macOS through ps. */
-async function residentBytes(pid: number): Promise<number | undefined> {
-  if (process.platform === "linux") {
-    const pages = Number((await readFile(`/proc/${pid}/statm`, "utf8").catch(() => "")).split(" ")[1]);
-    return pages > 0 ? pages * 4096 : undefined;
-  }
-  if (process.platform !== "darwin") return undefined;
-  return new Promise((resolve) => execFile("ps", ["-o", "rss=", "-p", String(pid)], (error, out) => resolve(error ? undefined : Number(out.trim()) * 1024 || undefined)));
-}
-
 /** Draws one picture in a process of its own. Refused with the reason, ended when a limit is passed or `signal` aborts. */
-export function drawPicture(bytes: Uint8Array, order: PictureOrder, limits: PictureLimits, signal?: AbortSignal) {
-  return new Promise<{ bytes: Buffer; width: number; height: number }>((resolve, reject) => {
-    const job = JSON.stringify({ order, maxSide: limits.maxSide, maxPixels: limits.maxPixels });
-    const child = spawn(process.execPath, [
-      "--experimental-strip-types", "--no-warnings", `--max-old-space-size=${Math.ceil(limits.maxMemoryBytes / 1048576)}`,
-      join(import.meta.dirname, "picture-draw.ts"), job,
-    ], { env: {}, stdio: ["pipe", "pipe", "ignore"] });
-    const chunks: Buffer[] = [];
-    let ended: PictureRefusal | undefined;
-    const end = (reason?: PictureRefusal) => { ended ??= reason; child.kill("SIGKILL"); };
-    const deadline = setTimeout(() => end("time"), limits.timeoutMs);
-    const watch = setInterval(() => void residentBytes(child.pid!).then((held) => { if (held !== undefined && held > limits.maxMemoryBytes) end("memory"); }), 200);
-    const abort = () => end();
-    signal?.addEventListener("abort", abort, { once: true });
-    const settle = () => {
-      clearTimeout(deadline);
-      clearInterval(watch);
-      signal?.removeEventListener("abort", abort);
-    };
-    child.once("error", (error) => { settle(); reject(error); });
-    child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
-    child.once("close", (code) => {
-      settle();
-      if (signal?.aborted) return reject(signal.reason);
-      const out = Buffer.concat(chunks);
-      if (code === 0 && !ended && out.length > 8) return resolve({ bytes: out.subarray(8), width: out.readUInt32BE(0), height: out.readUInt32BE(4) });
-      const said = REFUSALS.find((reason) => reason === out.toString("latin1"));
-      // A decoder that broke on a file breaks on it again, so the file is refused rather than tried once more.
-      reject(new PictureRefused(ended ?? said ?? "decode"));
-    });
-    // A process that ended before it read everything is told by its close, not by the pipe.
-    child.stdin.once("error", () => undefined);
-    child.stdin.end(bytes);
-    if (signal?.aborted) abort();
+export async function drawPicture(bytes: Uint8Array, order: PictureOrder, options: PictureOptions, signal?: AbortSignal) {
+  const { heic, maxSide, maxPixels, maxMemoryBytes } = options, until = Date.now() + options.timeoutMs;
+  let given = bytes;
+  if (sniffed(bytes) === "image/heic") {
+    if (!heic) throw new PictureRefused("heic");
+    const read = await heicAsPng(bytes, heic, options, until, signal);
+    if (typeof read === "string") throw new PictureRefused(read);
+    given = read;
+  }
+  const job = JSON.stringify({ order, maxSide, maxPixels, turned: given !== bytes && heic?.turns });
+  const child = spawn(process.execPath, [
+    "--experimental-strip-types", "--no-warnings", `--max-old-space-size=${Math.ceil(maxMemoryBytes / 1048576)}`,
+    join(import.meta.dirname, "picture-draw.ts"), job,
+  ], { env: {}, stdio: ["pipe", "pipe", "ignore"] });
+  const chunks: Buffer[] = [];
+  child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
+  // A process that ended before it read everything is told by its close, not by the pipe.
+  child.stdin.once("error", () => undefined);
+  child.stdin.end(given);
+  const { code, ended } = await limited(child, {
+    until, signal, end: () => child.kill("SIGKILL"),
+    passed: async () => (await heldBy(child.pid!) ?? 0) > maxMemoryBytes ? "memory" : undefined,
   });
+  const out = Buffer.concat(chunks);
+  if (code === 0 && !ended && out.length > 8) return { bytes: out.subarray(8), width: out.readUInt32BE(0), height: out.readUInt32BE(4) };
+  // A decoder that broke on a file breaks on it again, so the file is refused rather than tried once more.
+  throw new PictureRefused(ended ?? REFUSALS.find((reason) => reason === out.toString("latin1")) ?? "decode");
 }
 
 const side = { type: "number", minimum: 1 }, centre = { type: "number" };
@@ -126,14 +111,14 @@ const orderSchema = {
   },
 };
 
-/** What the renderer decodes. HEIC is not among them: no permissive library reads HEVC (decision 0100). */
+/** What the renderer decodes itself. HEIC is not among them: no permissive library reads HEVC (decision 0100). */
 export const DECODED = ["image/png", "image/jpeg", "image/webp", "image/bmp", "image/avif", "image/tiff"];
 
 /** The renderer's two addresses, on the covers service. */
-export function servePictures(app: FastifyInstance, limits: PictureLimits = defaultPictureLimits) {
+export function servePictures(app: FastifyInstance, limits: PictureOptions = defaultPictureLimits) {
   let drawing = 0;
   const line: (() => void)[] = [];
-  app.get("/" + pictureRoutes.ready, async (): Promise<PictureServiceStatus> => ({ ready: true, sources: DECODED }));
+  app.get("/" + pictureRoutes.ready, async (): Promise<PictureServiceStatus> => ({ ready: true, sources: limits.heic ? [...DECODED, "image/heic"] : DECODED }));
   app.post<{ Body: Buffer }>("/" + pictureRoutes.draw, { bodyLimit: limits.maxBytes }, async (request, reply) => {
     let order: PictureOrder;
     try { order = JSON.parse(String(request.headers[PICTURE_ORDER] ?? "")) as PictureOrder; } catch { return reply.code(400).send({ message: `${PICTURE_ORDER} is the order as JSON.` }); }

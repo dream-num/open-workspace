@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { drawnSize } from "./draw.ts";
-import { pictureHeader } from "./pictures.ts";
+import { animated, pictureHeader } from "./pictures.ts";
 
 const bytes = (...parts: (string | number[] | Uint8Array)[]) => new Uint8Array(Buffer.concat(parts.map((part) => typeof part === "string" ? Buffer.from(part, "latin1") : Buffer.from(part))));
 const be16 = (value: number) => [value >> 8, value & 255], le16 = (value: number) => [value & 255, value >> 8];
@@ -46,6 +46,13 @@ test("the size of every other kind is read from its header", () => {
     box("ipco", box("ispe", be32(0), be32(1600), be32(1000)), box("irot", [turn])), box("ipma", be32(0), be32(1), be16(1), [2, 0x81, 0x82]))));
   assert.deepEqual(size(avif(0)), wide);
   assert.deepEqual(size(avif(1)), tall);
+  // A HEIC has the same container. Its EXIF may state the same turn once more, which is not a second one.
+  const heic = (turn: number, brand = "heic") => bytes(box("ftyp", brand, be32(0), "mif1heic"), box("meta", be32(0), box("pitm", be32(0), be16(1)), box("iprp",
+    box("ipco", box("ispe", be32(0), be32(1600), be32(1000)), box("irot", [turn])), box("ipma", be32(0), be32(1), be16(1), [2, 0x81, 0x82]))));
+  assert.deepEqual(size(heic(0)), wide);
+  assert.deepEqual(size(heic(3)), tall);
+  assert.equal(animated(heic(0)), false);
+  assert.equal(animated(heic(0, "hevc")), true);
 });
 
 test("a broken or hostile header states no size, and never fails", () => {

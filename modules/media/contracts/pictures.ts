@@ -18,8 +18,8 @@ export type PictureType = "image/png" | "image/jpeg" | "image/webp" | "image/bmp
 const ascii = (bytes: Uint8Array, at: number, length: number) => String.fromCharCode(...bytes.subarray(at, at + length));
 const view = (bytes: Uint8Array) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 
-/** The brands a HEIC picture's file names itself by (ISO/IEC 23008-12): HEVC coded, which no permissive decoder reads. */
-const HEIC_BRANDS = ["heic", "heix", "hevc", "hevx", "heim", "heis", "hevm", "hevs"];
+/** The brands a HEIC picture's file names itself by (ISO/IEC 23008-12): HEVC coded, which no permissive decoder reads. The later four are sequences. */
+const HEIC_BRANDS = ["heic", "heix", "heim", "heis", "hevc", "hevx", "hevm", "hevs"], HEIC_SEQUENCES = HEIC_BRANDS.slice(4);
 
 /** What the bytes are, by how they begin: a browser's word for an upload's type is often empty or wrong. */
 export function sniffed(bytes: Uint8Array): PictureType | undefined {
@@ -45,7 +45,7 @@ export function sniffed(bytes: Uint8Array): PictureType | undefined {
   return undefined;
 }
 
-/** Whether a PNG, WebP or AVIF moves. An editor shows one frame, so editing such a picture would drop the rest. */
+/** Whether a PNG, WebP, AVIF or HEIC moves. An editor shows one frame, so editing such a picture would drop the rest. */
 export function animated(bytes: Uint8Array): boolean {
   const type = sniffed(bytes);
   if (type === "image/png") {
@@ -59,6 +59,7 @@ export function animated(bytes: Uint8Array): boolean {
   // The extended header's flags say whether a WebP has animation frames.
   if (type === "image/webp") return bytes.length > 20 && ascii(bytes, 12, 4) === "VP8X" && (bytes[20] & 0x02) !== 0;
   if (type === "image/avif") return ascii(bytes, 8, 4) === "avis";
+  if (type === "image/heic") return HEIC_SEQUENCES.includes(ascii(bytes, 8, 4));
   return false;
 }
 
@@ -161,8 +162,11 @@ function* boxes(bytes: Uint8Array, from: number, to: number) {
   }
 }
 
-/** The size of an AVIF's primary picture after the quarter turn its container states (`irot`), which decoders apply. */
-function avifHeader(bytes: Uint8Array) {
+/**
+ * The size of an AVIF's or a HEIC's primary picture after the quarter turn its container states (`irot`), which decoders
+ * apply. An EXIF orientation beside it says the same once more and is not applied again.
+ */
+function heifHeader(bytes: Uint8Array) {
   const data = view(bytes);
   const find = (from: number, to: number, name: string) => [...boxes(bytes, from, to)].find((box) => box.name === name);
   const meta = find(0, bytes.length, "meta");
@@ -213,7 +217,7 @@ function tiffHeader(bytes: Uint8Array) {
 }
 
 const headers: Partial<Record<PictureType, (bytes: Uint8Array) => ImageSize & { orientation: number } | undefined>> = {
-  "image/png": pngHeader, "image/jpeg": jpegHeader, "image/webp": webpHeader, "image/bmp": bmpHeader, "image/avif": avifHeader,
+  "image/png": pngHeader, "image/jpeg": jpegHeader, "image/webp": webpHeader, "image/bmp": bmpHeader, "image/avif": heifHeader, "image/heic": heifHeader,
   "image/gif": gifHeader, "image/tiff": tiffHeader,
 };
 
@@ -275,7 +279,7 @@ export interface PictureOrder {
   width?: number;
 }
 
-/** What `GET picture/ready` answers. `sources` are the media types it decodes. */
+/** What `GET picture/ready` answers. `sources` are the media types it decodes, HEIC among them where its operator added a reader. */
 export interface PictureServiceStatus { ready: boolean; sources: string[] }
 /** What a refused order answers with, as 422: trying again gives the same. */
 export interface PictureServiceRefusal { reason: PictureRefusal }

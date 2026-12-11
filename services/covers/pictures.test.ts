@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
 import { test, type TestContext } from "node:test";
 import { crc32, deflateSync } from "node:zlib";
 import { createCanvas, loadImage } from "@napi-rs/canvas";
 import { PICTURE_ORDER, PICTURE_SOURCE_SIZE, type PictureOrder } from "@open-workspace/media-contracts/pictures";
-import { defaultPictureLimits, drawPicture, pictureLimitsFrom, PictureRefused, type PictureLimits } from "./pictures.ts";
+import { HEIC_DECODER, heicDecoderFrom } from "./heic.ts";
+import { defaultPictureLimits, drawPicture, pictureLimitsFrom, PictureRefused, type PictureOptions } from "./pictures.ts";
 import { serveCovers } from "./server.ts";
 
 const COLORS = { red: [255, 0, 0, 255], green: [0, 255, 0, 255], blue: [0, 0, 255, 255], yellow: [255, 255, 0, 255] };
@@ -45,10 +50,10 @@ async function seen(bytes: Uint8Array) {
   return { size: [image.width, image.height], colors: [name(0.25, 0.25), name(0.75, 0.25), name(0.25, 0.75), name(0.75, 0.75)] };
 }
 const upright = ["red", "green", "blue", "yellow"];
-const limits = (change: Partial<PictureLimits> = {}) => ({ ...defaultPictureLimits, ...change });
+const limits = (change: Partial<PictureOptions> = {}) => ({ ...defaultPictureLimits, ...change });
 const refusedAs = (reason: string) => (error: unknown) => error instanceof PictureRefused && error.reason === reason;
 
-function started(context: TestContext, pictures?: PictureLimits) {
+function started(context: TestContext, pictures?: PictureOptions) {
   const service = serveCovers({ pageRoot: "/nonexistent/workspace-render-page", pictures });
   context.after(() => service.close());
   const draw = (payload: Buffer, order: PictureOrder | string) => service.inject({
@@ -165,4 +170,125 @@ test("a deployment sets the limits, and a wrong one is named", () => {
   assert.equal(pictureLimitsFrom({ WORKSPACE_PICTURES_MAX_MEGAPIXELS: "25" }).maxPixels, 25_000_000);
   assert.equal(pictureLimitsFrom({ WORKSPACE_PICTURES_TIMEOUT_SECONDS: "30" }).timeoutMs, 30_000);
   assert.throws(() => pictureLimitsFrom({ WORKSPACE_PICTURES_CONCURRENCY: "none" }), /WORKSPACE_PICTURES_CONCURRENCY/);
+});
+
+/** The container of a HEIC picture: its size as it is coded and the quarter turns it states, with nothing a decoder could read. */
+function heic(width: number, height: number, turns = 0, brand = "heic") {
+  const be32 = (value: number) => [(value >>> 24) & 255, (value >>> 16) & 255, (value >>> 8) & 255, value & 255];
+  const box = (name: string, ...body: number[]) => [...be32(body.length + 8), ...Buffer.from(name), ...body];
+  return Buffer.from([...box("ftyp", ...Buffer.from(brand), 0, 0, 0, 0, ...Buffer.from("mif1heic")), ...box("meta", 0, 0, 0, 0,
+    ...box("pitm", 0, 0, 0, 0, 0, 1),
+    ...box("iprp", ...box("ipco", ...box("ispe", 0, 0, 0, 0, ...be32(width), ...be32(height)), ...box("irot", turns)), ...box("ipma", 0, 0, 0, 0, ...be32(1), 0, 1, 2, 1, 2)))]);
+}
+/**
+ * A program that stands in for the one an operator installs: `body` runs with `args`, what it was called with. No test
+ * uses a real HEIC decoder, and nothing here contains one.
+ */
+async function reader(context: TestContext, body: string, name = "heic-reader") {
+  const directory = await mkdtemp(join(tmpdir(), "heic-reader-"));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const program = join(directory, name);
+  await writeFile(program, `#!${process.execPath}\nconst fs = require("node:fs"), args = process.argv.slice(2);\n${body}\n`);
+  await chmod(program, 0o755);
+  return { directory, heic: heicDecoderFrom({ [HEIC_DECODER]: program })! };
+}
+/** A PNG that states an orientation beside its pixels. */
+function stating(png: Buffer, orientation: number) {
+  const exif = Buffer.from([0x4d, 0x4d, 0, 42, 0, 0, 0, 8, 0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, orientation, 0, 0, 0, 0, 0, 0]);
+  const body = Buffer.concat([Buffer.from("eXIf"), exif]), length = Buffer.alloc(4), check = Buffer.alloc(4);
+  length.writeUInt32BE(exif.length);
+  check.writeUInt32BE(crc32(body));
+  return Buffer.concat([png.subarray(0, 33), length, body, check, png.subarray(33)]);
+}
+const ownDirectories = async () => (await readdir(tmpdir())).filter((name) => name.startsWith("workspace-picture-")).length;
+
+test("a HEIC is read by the program the operator named, which is called one way and told nothing", async (context) => {
+  const { directory, heic: named } = await reader(context, `
+    fs.writeFileSync(__dirname + "/called.json", JSON.stringify({ args, env: Object.keys(process.env), cwd: process.cwd(), files: fs.readdirSync("."), input: fs.readFileSync(args[0]).toString("base64") }));
+    fs.copyFileSync(__dirname + "/answer.png", args[1]);`);
+  await writeFile(join(directory, "answer.png"), await quarters(80, 40).encode("png"));
+  const { service, draw } = started(context, limits({ heic: named }));
+  assert.ok((await service.inject("/picture/ready")).json().sources.includes("image/heic"));
+  const before = await ownDirectories(), picture = heic(80, 40);
+  const drawn = await draw(picture, { type: "image/png" });
+  assert.equal(drawn.statusCode, 200, drawn.body.slice(0, 200));
+  assert.equal(drawn.headers[PICTURE_SOURCE_SIZE], "80,40");
+  assert.deepEqual(await seen(drawn.rawPayload), { size: [80, 40], colors: upright });
+  const called = JSON.parse(await readFile(join(directory, "called.json"), "utf8"));
+  assert.equal(called.args.length, 2);
+  // macOS adds a name of its own to every process's environment.
+  assert.deepEqual(called.env.filter((name: string) => !name.startsWith("__CF")), []);
+  assert.deepEqual(called.files, ["picture.heic"]);
+  assert.equal(called.input, picture.toString("base64"));
+  assert.equal(await ownDirectories(), before);
+});
+
+test("a HEIC taken on its side is turned once, whether its reader turns it or leaves that to whoever shows it", async (context) => {
+  // Stored 80 by 40 and shown 40 by 80, its top at the right of what is stored.
+  const shown = { size: [40, 80], colors: ["blue", "red", "yellow", "green"] }, picture = heic(80, 40, 3);
+  const coded = await quarters(80, 40).encode("png");
+  const turned = (await drawPicture(stating(coded, 6), { type: "image/png" }, limits())).bytes;
+  const copies = 'fs.copyFileSync(__dirname + "/answer.png", args.at(-1));';
+  const libheif = await reader(context, copies);
+  await writeFile(join(libheif.directory, "answer.png"), stating(turned, 6));
+  assert.deepEqual(await seen((await drawPicture(picture, { type: "image/png" }, limits({ heic: libheif.heic }))).bytes), shown);
+  // As sips does on macOS, with its own arguments.
+  const sips = await reader(context, `if (args.slice(0, 3).join(" ") !== "-s format png" || args[4] !== "--out") process.exit(1);\n${copies}`, "sips");
+  await writeFile(join(sips.directory, "answer.png"), stating(coded, 6));
+  assert.deepEqual(await seen((await drawPicture(picture, { type: "image/png" }, limits({ heic: sips.heic }))).bytes), shown);
+});
+
+test("a HEIC larger than the limits, broken or moving is refused before its reader is started", async (context) => {
+  const { directory, heic: named } = await reader(context, 'fs.writeFileSync(__dirname + "/called", "");');
+  const draw = (bytes: Buffer, change: Partial<PictureOptions> = {}) => drawPicture(bytes, { type: "image/png" }, limits({ heic: named, ...change }));
+  await assert.rejects(draw(heic(60_000, 60_000)), refusedAs("large"));
+  await assert.rejects(draw(heic(80, 40), { maxPixels: 3199 }), refusedAs("large"));
+  await assert.rejects(draw(heic(80, 40).subarray(0, 60)), refusedAs("decode"));
+  await assert.rejects(draw(heic(80, 40, 0, "hevc")), refusedAs("animated"));
+  assert.equal((await readdir(directory)).includes("called"), false);
+});
+
+test("a HEIC reader that fails, hangs, floods or answers no picture ends with the picture's refusal, and the next is drawn", async (context) => {
+  context.mock.method(console, "warn", () => undefined);
+  const before = await ownDirectories(), picture = heic(80, 40);
+  const refused = async (body: string, reason: string, change: Partial<PictureOptions> = {}) => {
+    const { directory, heic: named } = await reader(context, body);
+    await assert.rejects(drawPicture(picture, { type: "image/png" }, limits({ heic: named, ...change })), refusedAs(reason), body);
+    return directory;
+  };
+  await refused("process.exit(1);", "decode");
+  await refused("", "decode");
+  await refused('fs.writeFileSync(args[1], "not a picture");', "decode");
+  await refused('fs.writeFileSync(args[1], "GIF89a");', "decode");
+  // Neither a link to a file of the machine nor a directory is taken for the answer.
+  await refused('fs.copyFileSync(args[0], __dirname + "/elsewhere"); fs.symlinkSync(__dirname + "/elsewhere", args[1]);', "decode");
+  await refused("fs.mkdirSync(args[1]);", "decode");
+  // A PNG whose header promises more than its HEIC's did is held to the limits like any other.
+  const lying = Buffer.from(await quarters(80, 40).encode("png"));
+  lying.writeUInt32BE(1_000_000, 16);
+  lying.writeUInt32BE(crc32(lying.subarray(12, 29)), 29);
+  await refused(`fs.writeFileSync(args[1], Buffer.from("${lying.toString("base64")}", "base64"));`, "large");
+  // Standard output goes nowhere, and a file is watched as it grows.
+  await refused('const out = fs.openSync(args[1], "w"), much = Buffer.alloc(1 << 20); for (;;) { fs.writeSync(out, much); fs.writeSync(1, much); }', "decode");
+  await refused("const held = []; setInterval(() => held.push(Buffer.alloc(32 << 20, 1)), 10);", "memory", { maxMemoryBytes: 256 * 1024 * 1024 });
+  // What it started goes with it.
+  const beats = 'setInterval(() => fs.writeFileSync(__dirname + "/beat", String(Date.now())), 20);';
+  const directory = await refused(`require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(beats)}.replace("__dirname", JSON.stringify(__dirname)).replace("fs.", 'require("node:fs").')], { stdio: "ignore" }); setInterval(() => {}, 1000);`, "time", { timeoutMs: 3000 });
+  const last = await readFile(join(directory, "beat"), "utf8");
+  await wait(300);
+  assert.equal(await readFile(join(directory, "beat"), "utf8"), last);
+  assert.equal(await ownDirectories(), before);
+  const png = await quarters(80, 40).encode("png");
+  assert.equal((await drawPicture(png, { type: "image/png" }, limits())).width, 80);
+});
+
+test("the HEIC reader is one program's absolute path, checked as the service starts", async (context) => {
+  assert.equal(heicDecoderFrom({}), undefined);
+  assert.equal(heicDecoderFrom({ [HEIC_DECODER]: " " }), undefined);
+  const { directory, heic: named } = await reader(context, "");
+  await mkdir(join(directory, "folder"));
+  await writeFile(join(directory, "plain"), "");
+  for (const wrong of ["heif-dec", "/nonexistent/heif-dec", `${named.program} --quality 90`, join(directory, "folder"), join(directory, "plain")]) {
+    assert.throws(() => heicDecoderFrom({ [HEIC_DECODER]: wrong }), /WORKSPACE_PICTURES_HEIC_DECODER/, wrong);
+  }
 });

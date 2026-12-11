@@ -134,3 +134,62 @@ test("Sheets: @ in a cell writes the field into the cell's text and Undo takes i
   await expect(panel(ada)).toHaveCount(0);
   await ada.keyboard.press("Escape");
 });
+
+test("Docs: the panel's keys, the editor's own Undo, and a second person's editor seeing the mention as it is written", async () => {
+  test.setTimeout(180_000);
+  const [, ada, gracePage] = accounts;
+  await clear(gracePage);
+  const doc = await call<{ id: string }>(ada, "office.document.create", { kind: "doc", name: `Keys ${Date.now()}` });
+  await call(ada, "drive.access.grant", { id: doc.id, subject: { kind: "user", id: grace }, role: "viewer" });
+  // Grace has the document open while Ada writes.
+  await visit(gracePage, `#/file/${doc.id}`);
+  await saved(gracePage, 120_000);
+  await visit(ada, `#/file/${doc.id}`);
+  await saved(ada, 120_000);
+  await ada.locator(".univer-host canvas:visible").last().click({ position: { x: 600, y: 200 } });
+
+  // Escape closes the panel, and it stays closed while Ada types on after that @.
+  await ada.keyboard.type("@gra");
+  await expect(panel(ada).getByRole("option", { name: /Grace Hopper/ })).toBeVisible({ timeout: 15_000 });
+  await ada.keyboard.press("ArrowDown");
+  await ada.keyboard.press("ArrowUp");
+  await expect(panel(ada).getByRole("option", { name: /Grace Hopper/ })).toHaveAttribute("aria-selected", "true");
+  await ada.keyboard.press("Escape");
+  await expect(panel(ada)).toHaveCount(0);
+  await ada.keyboard.type("c");
+  await ada.waitForTimeout(800);
+  await expect(panel(ada)).toHaveCount(0);
+
+  // Tab picks, and Grace's editor has the field without reopening.
+  await ada.keyboard.type(" and @gra");
+  await expect(panel(ada).getByRole("option", { name: /Grace Hopper/ })).toBeVisible({ timeout: 15_000 });
+  await ada.keyboard.press("Tab");
+  await expect(panel(ada)).toHaveCount(0);
+  const fields = async (page: Page) => ((await downloadSnapshot(page)) as { data: { body: { customRanges?: { rangeType: number }[] } } }).data.body.customRanges?.filter((range) => range.rangeType === 1).length ?? 0;
+  await expect.poll(() => fields(gracePage), { timeout: 30_000 }).toBe(1);
+
+  // The editor's own Undo takes the pick back: the mention leaves the text, and Grace is not told.
+  await ada.keyboard.press("Control+z");
+  await expect.poll(() => mentioned(ada, doc.id), { timeout: 30_000 }).toEqual([]);
+  await pastTheDelay(ada);
+  expect(await officeMentions(gracePage)).toEqual([]);
+});
+
+test("Sheets: a cell whose draft became a formula while it holds a mention is not committed, with the reason", async () => {
+  test.setTimeout(150_000);
+  const [, ada] = accounts;
+  const book = await call<{ id: string }>(ada, "office.document.create", { kind: "sheet", name: `Formula ${Date.now()}` });
+  await visit(ada, `#/file/${book.id}`);
+  await saved(ada, 120_000);
+  await ada.locator('.univer-host canvas[id^="univer-sheet-main-canvas_"]').click({ position: { x: 76, y: 58 } });
+  await ada.keyboard.type("1+ @gra");
+  await expect(panel(ada).getByRole("option", { name: /Grace Hopper/ })).toBeVisible({ timeout: 15_000 });
+  await ada.keyboard.press("Enter");
+  await ada.keyboard.press("Home");
+  await ada.keyboard.type("=");
+  await ada.keyboard.press("Enter");
+  await expect(ada.getByText("A mention cannot be in a formula. Remove the mention, or write the cell as text.")).toBeVisible({ timeout: 15_000 });
+  await ada.keyboard.press("Escape");
+  await ada.waitForTimeout(1500);
+  expect((await call<{ values: unknown[][] }>(ada, "office.sheet.read", { id: book.id })).values).toEqual([]);
+});

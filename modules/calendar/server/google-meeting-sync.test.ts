@@ -99,6 +99,22 @@ test("partial Google rosters survive an unrelated edit without a guest replaceme
   assert.equal((await f.records())[0].googleMeeting?.guests.length, 1);
 });
 
+test("a partial occurrence roster preserves other replies until Google supplies a complete roster", async () => {
+  const f = await fixture();
+  const guest = { email: "guest@example.test", responseStatus: "declined" };
+  const other = { email: "other@example.test", responseStatus: "accepted" };
+  const instance = { ...series, id: "first", recurringEventId: series.id, originalStartTime: series.start, attendees: [guest, other] };
+  await f.sync([series, instance]);
+  const changed = { ...instance, etag: "partial", attendeesOmitted: true, attendees: [{ ...guest, responseStatus: "tentative" }] };
+  await f.sync([changed]);
+  const [saved] = await f.records();
+  const replies = saved.responses?.filter(r => r.recurrenceId).map(r => [r.person, r.response]).sort();
+  assert.deepEqual(replies, [["google-guest:guest@example.test", "tentative"], ["google-guest:other@example.test", "accepted"]]);
+  assert.equal(await f.sync([changed]), 0);
+  await f.sync([{ ...instance, etag: "complete", attendees: [{ ...guest, responseStatus: "needsAction" }] }]);
+  assert.equal((await f.records())[0].responses?.filter(r => r.recurrenceId).length, 0);
+});
+
 test("replaying the first of two moved occurrences resumes the second after a remote failure", async () => {
   const f = await fixture(async ids => ids.includes("member-guest") ? [{ id: "member-guest", email: "guest@example.test" }] : []);
   await f.sync([series]);

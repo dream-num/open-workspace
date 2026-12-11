@@ -175,14 +175,14 @@ Needs: PE1, W8, MN1. Decision [0094](../../docs/decisions/0094-mentions-held-the
 Needs: MN1, MN2. Decision [0094](../../docs/decisions/0094-mentions-held-then-told-and-in-the-editors.md), points 1, 5 and 6 (the `notice` and `discuss` stages); requirements PEO-003 to PEO-007 in [requirements-people-and-mentions.md](../../docs/requirements-people-and-mentions.md). Issue [#1292](https://github.com/dream-num/open-workspace/issues/1292).
 
 1. Checked, not rebuilt: someone who may only comment starts, answers, edits and deletes their own threads in Docs (`client/doc-comment.ts`, `server/doc-comment-anchor.ts`).
-2. The server reads the `MENTION` ranges of each comment as it is committed and publishes `office.mention.created` and `office.mention.removed` through MN1's contract, with an anchor per comment and person. Planned
-3. Programs: comments listed, started, answered, edited and deleted, with the people they mention; `office.mention.list` with the mentions in comments. Planned
-4. The page: the panel of MN2 on the SDK's default comment editor, the notice and its Undo. Planned
+2. The server reads the `MENTION` ranges of each comment as it is committed and publishes `office.mention.created` and `office.mention.removed` through MN1's contract, with an anchor per comment and person (`server/comment-mentions.ts`). Built
+3. Programs: comments listed, started, answered, edited and deleted, with the people they mention; `office.mention.list` with the mentions in comments (`server/comments.ts`, `server/tools/comment.tools.ts`). Built
+4. The page: the panel of MN2 on the SDK's default comment editor, the notice and its Undo (`client/comment-mention-field.ts`). Built
 
 | Id | Scenario | Held by |
 | --- | --- | --- |
 | MN3-1 | @ in the draft of a new thread, of a reply and of an edited comment opens the workspace's people panel; the pick is the comment's own `MENTION` range, the person's id as its `rangeId` | `tests/office-comment-mentions.spec.ts`, `client/comment-mentions.test.ts` |
-| MN3-2 | The panel's keys (arrows, Enter, Tab, Escape) are taken before the comment editor: nothing is sent, no line is broken and the draft stays | `tests/office-comment-mentions.spec.ts` |
+| MN3-2 | The panel's keys (arrows, Enter, Tab, Escape) are taken before the comment editor: nothing is sent, no line is broken and the draft stays; Enter while an input method composes picks nobody, and Backspace takes a mention whole | `tests/office-comment-mentions.spec.ts` |
 | MN3-3 | Nobody is told of a draft. Once the comment is sent the author sees MN1's notice, and the person is told once after the delay; Undo takes the mention out of the sent comment and nobody is told | `tests/office-comment-mentions.spec.ts`, `apps/api/src/office-comment-mentions.test.ts` |
 | MN3-4 | An edit that keeps a mention tells nobody again, one that names someone new tells only them; a mention edited out, and a comment or a whole thread deleted, within the delay tells nobody | `apps/api/src/office-comment-mentions.test.ts` |
 | MN3-5 | The server reads the comment's content: a person only in the list the SDK sends, "@Bob" typed, and a mention pasted from elsewhere tell nobody (PAT-06) | `apps/api/src/office-comment-mentions.test.ts`, `server/comment-mentions.test.ts` |

@@ -107,6 +107,7 @@ The threads, their editor and their commands are the SDK's; their look is the wo
 | Comment | The account's picture at 32px, the name in 14px/500, under it the time in 12px: "7:55 PM Today", then "Dec 10, 7:55 PM", with the year once it differs |
 | Actions | Round, 32px. Resolve and More in the first comment's row; deleting a thread is in More, and beside Re-open once it is resolved |
 | Writing | An outlined pill; with a 2px primary outline and radius 12px while writing, then Cancel as a text button and Comment or Reply filled, both 36px high |
+| Mentions | @ in the field opens the workspace's people list beside the text, as in the document's own text; the arrows move in it, Enter or Tab picks and Escape closes it, and none of them sends the comment. A mention is in the primary color. Once the comment is sent, the author sees who will be notified, with Undo. From Google's public documentation, not measured |
 | For decisions | "Use as evidence…" waits in the comment's More menu, as on a chat message; the card itself says nothing of decisions until one follows the comment, and then shows its stances at the foot |
 
 Most comments are people working together and concern no decision, so nothing asks about one on the card. Where an organization turns on Evidence Extraction, new comments are read for evidence by a model and proposed to the decision's owner in one batch, without anyone pressing anything ([decision 0089](../decisions/0089-decision-evidence-anchors-provenance-stances.md)).

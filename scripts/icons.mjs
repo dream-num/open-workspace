@@ -10,7 +10,7 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 
 const map = {
-  ArrowOutward: "arrow_outward", BlurOn: "blur_on", Pause: "pause", Rectangle: "rectangle", ScreenRecord: "screen_record",
+  ArrowOutward: "arrow_outward", BlurOn: "blur_on", Pause: "pause", PictureInPicture: "picture_in_picture_alt", Rectangle: "rectangle", ScreenRecord: "screen_record",
   Archive: "archive", MoveToInbox: "move_to_inbox", Accessibility: "accessibility_new", Assistant: "smart_toy", Build: "build", ProgressActivity: "progress_activity", Send: "send", StopCircle: "stop_circle", TriangleAlert: "warning", AlignCenter: "format_align_center", AlignHorizontalJustifyCenter: "align_horizontal_center",
   AlignHorizontalSpaceAround: "horizontal_distribute", AlignJustify: "format_align_justify", AlignLeft: "format_align_left",
   AlignRight: "format_align_right", AlignVerticalJustifyCenter: "vertical_align_center", AlignVerticalJustifyEnd: "vertical_align_bottom",

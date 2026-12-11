@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { useModelsConfigured } from "@open-workspace/client-core/account";
+import { useSession } from "@open-workspace/client-core/account";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { ProductBar } from "@open-workspace/client-core/home/bar";
 import { useT } from "@open-workspace/client-core/i18n";
@@ -28,8 +28,9 @@ const Notebooks = lazy(() => import("./Notebooks"));
 type Tab = "history" | "search" | "notebooks" | "profile" | "agent" | "skills";
 type MainMode = "chat" | "gems" | "research" | "briefing" | "images" | "decks" | "connectors";
 
-function routeTab(route: string): { tab: Tab; notebookId?: string } {
+function routeTab(route: string): { tab: Tab; notebookId?: string; newSkill?: boolean } {
   const [, , section, sub] = route.split("/");
+  if (section === "skills") return { tab: "skills", newSkill: sub === "new" };
   if (section === "search") return { tab: "search" };
   if (section === "notebooks") return { tab: "notebooks", notebookId: sub ? decodeURIComponent(sub) : undefined };
   return { tab: "history" };
@@ -43,7 +44,8 @@ function routeTab(route: string): { tab: Tab; notebookId?: string } {
  */
 export default function Page({ app, route }: AppPageProps) {
   const t = useT();
-  const modelsConfigured = useModelsConfigured();
+  const session = useSession();
+  const modelsConfigured = Boolean(session?.modelsConfigured);
   const { agent } = useAgent();
   const title = agent ? t("copilot.askNamed", { name: agent.name }) : t("copilot.pageTitle");
   const initial = routeTab(route);
@@ -63,7 +65,7 @@ export default function Page({ app, route }: AppPageProps) {
 
   function selectTab(next: Tab) {
     setTab(next);
-    const targetHash = next === "search" ? "#/copilot/search" : next === "notebooks" ? "#/copilot/notebooks" : "#/copilot";
+    const targetHash = next === "search" || next === "notebooks" || next === "skills" ? `#/copilot/${next}` : "#/copilot";
     if (window.location.hash !== targetHash) {
       pendingTab.current = next;
       window.location.hash = targetHash;
@@ -71,11 +73,11 @@ export default function Page({ app, route }: AppPageProps) {
   }
 
   useEffect(() => {
-    if (!modelsConfigured) {
+    if (session !== undefined && !modelsConfigured) {
       if (mode === "briefing") setMode("chat");
       if (tab === "skills") setTab("history");
     }
-  }, [modelsConfigured, mode, tab]);
+  }, [session, modelsConfigured, mode, tab]);
 
   const wideTool = tab === "search" || tab === "notebooks";
   const modes: { id: MainMode; label: string }[] = [
@@ -102,7 +104,7 @@ export default function Page({ app, route }: AppPageProps) {
         </div>
         {!wideTool && (
           <div className="cp-sources-body" role="tabpanel">
-            {tab === "history" ? <History/> : tab === "profile" ? <Profile/> : tab === "skills" ? <Skills/> : <AgentSettings/>}
+            {tab === "history" ? <History/> : tab === "profile" ? <Profile/> : tab === "skills" ? <Skills key={route} create={initial.newSkill}/> : <AgentSettings/>}
           </div>
         )}
       </aside>

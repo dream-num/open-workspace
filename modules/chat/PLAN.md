@@ -175,11 +175,12 @@ Proves: HAT-92 to HAT-95 in `modules/chat/server/meetings.test.ts`, over HTTP an
 
 ## MN1: mentions told after a delay
 
-The notifications module's package ([its plan](../notifications/PLAN.md#mn1-in-progress)); what is Chat's own:
+The notifications module's package ([its plan](../notifications/PLAN.md#mn1-done)); what is Chat's own:
 
 - [x] `chat.mention.removed` declared beside `chat.mention.created`, published for each person an edit of a message no longer names
 - [x] The platform's `MentionNotice` in a conversation, with `mentionMade()` after a send with a mention and after an edit
 - [x] The owner's rule of 2026-12-10: the message delivered at once, only the mention's own alert held, for a name and for everyone (`chat.alert.requested`, `chat_mention_holds`, `raiseMentionAlert`); an edit that takes everyone out publishes the removal for every member
+- [x] After review: a member's mute, None or pause reaches nobody else: `chat.alert.requested` (version 2) carries no `quiet`, and Chat answers `MENTION_ALERTS` when the delay ends (`apps/api/src/mention-delay.test.ts`, both databases: another member's live channel and program)
 - [ ] Whether a mention is also delivered into a conversation as a message: not settled ([notifications design, "Open"](../notifications/DESIGN.md#open))
 
 ## Every step

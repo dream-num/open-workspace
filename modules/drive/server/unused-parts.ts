@@ -19,6 +19,11 @@ import type { FilesRepository, OwnedFile, StoredContent, StoredFilePart } from "
  * Which parts a file's content uses, and the removal of the ones nothing uses (OD2; the owner's decision of
  * 2026-12-10 on issue #1287; the contract is platform/core/src/file-parts.ts and the documents port).
  *
+ * Dropped by the owner on 2026-12-11: parts are removed only with their file, and a file's space is freed by a
+ * person's choice in OD2's fourth step, with nothing declared on every save. This code reached main afterwards. No
+ * editor declares its parts, so it judges no file and removes nothing; whether it stays, as the base of the fourth
+ * step or not at all, is the owner's to settle.
+ *
  * - Drive never reads content. Whoever saves it says which parts that version uses: the page in the body of its
  *   save, a server module with `SavedContent.parts`. A save that says nothing changes nothing here.
  * - A part is in use while the current content or a kept version names it. Drive keeps only a file's current
@@ -334,7 +339,7 @@ export function unusedPartCapabilities(unused: UnusedParts, repository: FilesRep
     id: filePartOperations.clean, version: 1, module: "drive", channels: ["http", "mcp", "cli", "automation"], execution: "inline", openWorld: false,
     kind: "command", effect: "destructive", idempotent: true, requires: { scopes: ["write"] },
     acts: [{ act: "delete", resource: "drive.file", target: "id" }],
-    description: `Removes at once the parts of a file that nothing uses any more: bytes the file owns beside its content, such as a picture that was taken out of a document, which neither the current content nor a version kept for restoring names. They are removed for good and leave the file's storage. Without this they go by themselves after the organization's period of grace, 30 days unless an administrator changed it; ${filePartOperations.list} shows them with unusedSince. A part in use is never removed, nor a part added since the content was last saved; a file whose content never said which parts it uses loses none, and a file someone keeps a draft of after a conflict loses none until that draft goes. For the file's owner and its managers; a file in Trash, a locked file and a file under a legal hold are refused. Answers the parts removed and how many bytes they held.`,
+    description: `Belongs to the automatic removal of unused parts, which the owner dropped: parts are removed only with their file. It acts only on a file whose content declared which parts it uses, and no editor declares, so it removes nothing today. Removes at once the parts of a file that nothing uses any more: bytes the file owns beside its content, such as a picture that was taken out of a document, which neither the current content nor a version kept for restoring names. They are removed for good and leave the file's storage. Without this they go by themselves after the organization's period of grace, 30 days unless an administrator changed it; ${filePartOperations.list} shows them with unusedSince. A part in use is never removed, nor a part added since the content was last saved; a file whose content never said which parts it uses loses none, and a file someone keeps a draft of after a conflict loses none until that draft goes. For the file's owner and its managers; a file in Trash, a locked file and a file under a legal hold are refused. Answers the parts removed and how many bytes they held.`,
     input: {
       type: "object", additionalProperties: false, required: ["id"],
       properties: { id: { type: "string", description: "The id of the file, as drive.file.list gives it." } },

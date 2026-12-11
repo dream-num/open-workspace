@@ -118,7 +118,7 @@ test("Copilot offers the person's own agent; they rename it Mochi, change its fa
   await expect(privateChat.getByRole("heading", { name: "Mochi", exact: true })).toBeVisible();
   await expect(privateChat.locator(".cp-agent-heading .cp-face")).toHaveAttribute("data-shape", "ghost");
   await chat.emulateMedia({ reducedMotion: "reduce" });
-  await expect(privateChat.locator(".cp-face-still svg")).toBeVisible();
+  await expect(privateChat.locator(".cp-agent-heading .cp-face-still svg")).toBeVisible();
   await expect(privateChat.locator(".cp-agent-heading canvas")).toHaveCount(0);
   await test.info().attach("personal-agent-private-chat", { body: await privateChat.locator("header").first().screenshot(), contentType: "image/png" });
   await chat.close();

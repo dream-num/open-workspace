@@ -13,6 +13,7 @@ import { assertSharedDrivePlacementLimits, type SharedDriveLimits } from "./limi
 import type { PutNewFile } from "./projects.ts";
 import type { FilesRepository } from "./repository.ts";
 import type { UnusedParts } from "./unused-parts.ts";
+import { stageParts } from "./parts.ts";
 
 /** Publishes what a change did, in its transaction (index.ts). */
 export type Announce = (caller: Caller, type: string, data: Record<string, unknown>, subject: string, folder?: string | null) => Promise<void>;
@@ -35,7 +36,7 @@ export interface UploadBytes {
   /** BP65 (W.4): inspects newly stored upload/export bytes for C2PA / GB 45438 AI provenance metadata. */
   onFileBytesStored?: (workspace: string, fileId: string, bytes: Uint8Array, mediaType: string | undefined, filename: string) => Promise<void>;
   /** The parts files own, by the rules of parts.ts (OD1). Absent for the documents handed out inside a transaction. */
-  parts?: Pick<Documents, "parts" | "part" | "putPart" | "releasePartVersions">;
+  parts?: Pick<Documents, "parts" | "part" | "putPart" | "releasePartVersions" | "partEntry" | "adoptPart">;
   /** What a save says of the parts its content uses, read before its transaction and kept inside it (OD2, unused-parts.ts). */
   unused?: Pick<UnusedParts, "read" | "declare">;
 }
@@ -97,11 +98,19 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
     create: async (caller, file, content, initialize, derived) => {
       await uploads.checkCreation?.(caller, file.kind);
       if (file.parentId) await access.check(caller, file.parentId, "create_child");
-      const snapshotBytes = content ? Buffer.byteLength(JSON.stringify(content.snapshot), "utf8") : 0;
+      // A file made from another file's content (`derived`, as a translated copy is) names that file's parts: it takes
+      // copies of them, as a copy does (OD2), or its pictures would be missing. Drive never reads content, so it takes them all.
+      const sourceParts = derived && content && uploads.parts ? await repository.parts(caller.workspace, derived.source) : [];
+      const snapshotBytes = (content ? Buffer.byteLength(JSON.stringify(content.snapshot), "utf8") : 0) + sourceParts.reduce((sum, part) => sum + part.size, 0);
       if (snapshotBytes > 0) await uploads.checkQuota?.(caller, { parentId: file.parentId }, snapshotBytes, "write");
       const driveLimits = file.parentId && uploads.readSharedDriveLimits ? await uploads.readSharedDriveLimits(caller.workspace) : undefined;
       const declared = content ? await uploads.unused?.read(caller, content.parts) : undefined;
-      return repository.atomically(async (store) => {
+      const staged = sourceParts.length
+        ? await stageParts({ blobs: uploads.blobs, workspace: caller.workspace, source: sourceParts, sourceId: derived!.source, target: file.id, by: caller.user })
+        : undefined;
+      let took = false;
+      let named = false;
+      try { const made = await repository.atomically(async (store) => {
         const { workspace } = caller;
         const now = Date.now();
         if (derived) {
@@ -124,11 +133,21 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
         const entry = content ? { ...made, preview: content.preview, savedAt: now } : made;
         await putNewFile(store, caller, entry);
         if (content) await store.putContent(workspace, entry.id, { kind: "snapshot", body: JSON.stringify(content.snapshot) });
+        if (staged) {
+          await staged.commit(store);
+          took = true;
+        }
         if (declared) await uploads.unused!.declare(store, workspace, { fileId: entry.id, revision: contentRevision(entry), by: caller.user }, declared, now);
         await initialize?.(entry);
         await announce(caller, "files.file.created", { id: entry.id, kind: entry.kind, name: entry.name, parentId: entry.parentId }, entry.id);
         return entry;
       });
+      // Named once the transaction that writes their rows has committed.
+      named = took;
+      return made; } finally {
+        // The copies' bytes go unless the new file's rows name them: a change that failed, or a copy made before.
+        if (staged && !named) await uploads.release(staged.keys);
+      }
     },
     // An upload a module makes, as an export, is an upload like a person's: added, then holding its bytes.
     upload: async (caller, source, file, bytes, publication) => {

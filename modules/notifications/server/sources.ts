@@ -9,7 +9,7 @@ import type { NotificationsService } from "./service.ts";
  * what each becomes (K3). A module that only publishes what happened is told about here; one with more to say, such
  * as the calendar with an event's time, uses the port instead (platform/server-core/src/notifications.ts).
  *
- * - `<module>.mention.created`, from any module (PEO-006): the person mentioned is told once per place, and one who
+ * - `<module>.mention.created`, from any module (PEO-006): the person mentioned is told once per mention, and one who
  *   could not open the place only that they were mentioned (PEO-005). The data is `MentionCreated` of the core. They
  *   are told after the organization's delay, and not at all when the mention is taken back first (MN1, mentions.ts).
  * - `<module>.mention.removed`, from any module: a mention still held for that person at that place tells nobody.
@@ -17,8 +17,10 @@ import type { NotificationsService } from "./service.ts";
  * - `chat.alert.requested`: where the organization holds mentions, Chat delivers the message at once and asks for the
  *   mention's own alert apart (the owner, 2026-12-10). It is held like any mention, under the key of the message, and
  *   when it is told it takes the place of what the person was told of the message before. Chat raises its own marks
- *   when `notifications.mention.told` says so. A quiet one, for a member whom the conversation's rules give no alert,
- *   tells nothing when its delay ends: it only lets Chat raise its marks, and it can be undone like any other.
+ *   when `notifications.mention.told` says so. The event says nothing of what the person chose, since every member
+ *   of the conversation may read it: whether it tells anything is asked of Chat when its delay ends (`MENTION_ALERTS`).
+ *   For a member who muted the conversation, chose None there or paused notifications it tells nothing and only lets
+ *   Chat raise its marks; it can be undone like any other.
  * - `rtc.invitation.offered`, `.answered`, `.closed`: a call rings on the invitee's phones and stops ringing; one
  *   nobody answered leaves a missed call (RTC-056).
  *
@@ -49,7 +51,7 @@ interface Mention {
   readable?: boolean;
   reason?: string;
 }
-interface ChatNotice { conversation?: string; thread?: string | null; message?: string; reason?: string; person?: string; quiet?: boolean }
+interface ChatNotice { conversation?: string; thread?: string | null; message?: string; reason?: string; person?: string }
 interface Invitation { call?: string; invitee?: string; expiresAt?: number; state?: string }
 
 /** The event types to subscribe to, of those the loaded modules declare. */
@@ -123,9 +125,10 @@ export function mentionOf(event: EventEnvelope, order: number): MentionToHold | 
       ...(request.resource?.type === "chat.conversation" ? { replaces: true } : {}), order };
   }
   if (event.type === "chat.alert.requested") {
-    const { message, quiet } = event.data as ChatNotice;
+    const { message } = event.data as ChatNotice;
+    // Whatever else the event says is not read: whether the alert tells anything is Chat's to answer when it is due.
     return { person: request.recipients[0], ...(request.actor ? { author: request.actor } : {}), ...(request.resource ? { resource: request.resource } : {}), ...(message ? { anchor: { kind: "message", id: message } } : {}), readable: true, request, replaces: true,
-      ...(quiet === true ? { quiet: true } : {}), order };
+      alert: true, order };
   }
   return undefined;
 }

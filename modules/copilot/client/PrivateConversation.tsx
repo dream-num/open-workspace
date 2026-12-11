@@ -105,11 +105,20 @@ export default function PrivateConversation() {
   const failure = error || (!thread.ready && thread.error);
   const name = agent?.name ?? t("copilot.agent.title");
   return <section className="cp-agent-thread" aria-label={name}>
-    <header className="cp-agent-heading"><AgentMark store={thread.store} size={32}/><h1>{name}</h1>
-      {conversation && <>{conversation.highlightPreferences && <HighlightSettings key={conversation.highlightPreferences.version} preferences={conversation.highlightPreferences}/>}<AgentCallSettings/>{(thread.hasTurns || conversation.notices.length > 0) && <DeleteHistory onRemove={async () => {
-        await thread.store.remove(conversation.session);
-        await load();
-      }}/>}</>}
+    <header className="cp-agent-heading">
+      <AgentMark store={thread.store} size={32}/>
+      <div className="cp-agent-heading-title">
+        <h1>{name}</h1>
+        {agent?.label && agent.label !== name && <span className="cp-agent-heading-subtitle">{agent.label}</span>}
+      </div>
+      {conversation && <div className="cp-agent-heading-actions">
+        {conversation.highlightPreferences && <HighlightSettings key={conversation.highlightPreferences.version} preferences={conversation.highlightPreferences}/>}
+        <AgentCallSettings/>
+        {(thread.hasTurns || conversation.notices.length > 0) && <DeleteHistory onRemove={async () => {
+          await thread.store.remove(conversation.session);
+          await load();
+        }}/>}
+      </div>}
     </header>
     {conversation && thread.ready ? <Conversation key={JSON.stringify([thread.scope, conversation.session, conversation.generation ?? 0])} wide privateThread={{
       session: conversation.session, generation: conversation.generation, store: thread.store, notices: conversation.notices, refresh: load,

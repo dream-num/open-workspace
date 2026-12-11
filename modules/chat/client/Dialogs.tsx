@@ -305,7 +305,7 @@ export function ConversationCoverDialog({
   const t = useT();
   return <Dialog title={t("chat.cover.dialogTitle")} onClose={onClose}>
     <ConversationCoverEditor conversation={conversation} onUpdated={onUpdated}/>
-    <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>{t("chat.done")}</button></div>
+    <div className="dialog-actions"><button type="button" className="ch-cover-done" onClick={onClose}>{t("chat.done")}</button></div>
   </Dialog>;
 }
 

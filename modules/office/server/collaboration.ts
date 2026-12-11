@@ -63,7 +63,7 @@ export const unitTypes: Record<string, UniverType> = {
 
 /** What a unit made for a Drive file records about it. */
 interface FileUnit { file: true; workspace: string; kind: string }
-const isFileUnit = (metadata: Record<string, unknown> | undefined): metadata is Record<string, unknown> & FileUnit =>
+export const isFileUnit = (metadata: Record<string, unknown> | undefined): metadata is Record<string, unknown> & FileUnit =>
   metadata?.file === true && typeof metadata.workspace === "string";
 
 /** What other modules do with the documents through collaboration. */
@@ -161,6 +161,11 @@ export interface CollaborationOptions {
    * answered from it and every change is checked against the parts it touches. Without it nothing can be protected.
    */
   authorization?: Authorization;
+  /**
+   * Keeps the pictures a document's first content carries inline, as an import makes them, as parts of its file
+   * (OD2), changing the content in place before its unit is made; answers how many it moved. For a caller who may edit.
+   */
+  inlinePictures?: (caller: Caller, id: string, snapshot: unknown) => Promise<number>;
   log(error: unknown): void;
 }
 
@@ -907,8 +912,12 @@ export function setUpCollaboration(options: CollaborationOptions) {
           : undefined;
         const given = stored.snapshot ?? (mayEdit ? effectiveInitial : undefined) ?? branded;
         if (file.importName && given === undefined) throw new WorkspaceError("precondition_failed", `${file.name} has not been converted yet. Someone who may edit it opens it once.`);
-        // Content new to this file, a copy's, an import's or a browser-only document's, brings protected parts that are
-        // not this file's: each becomes one of its own before the document is made (parts.ts).
+        // An imported document carries its pictures inline: they become the file's parts before its unit is made, so
+        // that the document names them as the editors' own pictures are named (OD2). A refused picture stays inline.
+        const moved = given !== undefined && mayEdit && options.inlinePictures
+          ? await options.inlinePictures(caller, id, given).catch((error: unknown) => { log(error); return 0; }) : 0;
+        // A copy's, an import's or a browser-only document's content brings protected parts that are not this file's:
+        // each becomes one of its own before the document is made (PP1, parts.ts).
         const adopted = given !== undefined && parts ? await parts.adopt(caller.workspace, id, given, caller.user) : given;
         const made = adopted === undefined ? blank(file.kind, id, file.name)
           : { type: unitTypes[file.kind], data: { ...(adopted as object), id, rev: 1 } } as CreateUnitFromDataInput;
@@ -916,10 +925,13 @@ export function setUpCollaboration(options: CollaborationOptions) {
           { userID: caller.user, customData: { trusted: true, context: caller.context } });
         // The first content of a file that had none is Drive's too. Lazily persisting a branded blank
         // template on first open must not bump versions or reset an existing pending approval.
-        if ((stored.snapshot === undefined || adopted !== given) && adopted !== undefined) {
+        if (stored.snapshot === undefined && adopted !== undefined) {
           await documents!.mirror(caller, id, { snapshot: adopted, preview: previewOf(made.type, adopted) }, result.headRevision, {
             skipVersionTracking: effectiveInitial === undefined,
           });
+        } else if (moved || adopted !== given) {
+          // Drive's copy names the parts too, as the unit does, without counting as a change of the document.
+          await documents!.mirror(caller, id, { snapshot: adopted, preview: previewOf(made.type, adopted) }, result.headRevision, { skipVersionTracking: true });
         }
         return { type: made.type, revision: result.headRevision };
       })().finally(() => opening.delete(key));

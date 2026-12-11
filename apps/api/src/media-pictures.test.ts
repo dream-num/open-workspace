@@ -138,6 +138,14 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.deepEqual(edited.body.detail, { reason: "too_large", limit: 1024 * 1024 });
     assert.deepEqual((await listed(ada)).filter((file) => file.kind === "image"), []);
     assert.equal((await edit(small)).status, 201);
+
+    // A shared drive says how much it takes to whoever may add to it. Anyone else hears what they hear of no folder at all.
+    const hedy = await app.person("hedy", "owner"), linus = await app.person("linus", "member");
+    const drive = (await app.capability("drive.drive.create", { name: "Plans" }, ada)).body.id;
+    assert.equal((await app.capability("admin.storage.limits.set", { driveLimit: { driveId: drive, limitBytes: 5000 } }, hedy)).status, 200);
+    const into = async (folder: string, bytes: number, who: typeof ada) => (await run("media.image.create", { data: png(9, 9, "x".repeat(bytes)).toString("base64"), folder }, who)).error;
+    assert.match((await into(drive, 6000, ada)).message, /4.9 KB quota/);
+    for (const bytes of [10, 6000, 1024 * 1024 + 1]) assert.deepEqual([(await into(drive, bytes, linus)).code, (await into("nothing-here", bytes, linus)).code], ["not_found", "not_found"], String(bytes));
     // An editor that keeps the bytes as its file's content, as Office does, is held to no part's limit.
     assert.equal((await edit(large, { kind: "doc" })).status, 201);
   });

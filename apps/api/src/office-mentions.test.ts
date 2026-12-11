@@ -460,10 +460,16 @@ test(database + ": a field that is no mention keeps no other from being told, li
   const doc = await ok<{ id: string }>("office.document.create", { kind: "doc", name: "Mixed fields" }, hedy);
   for (const [id, role] of [["ada", "editor"], ["carol", "editor"], ["bob", "viewer"]]) await ok("drive.access.grant", { id: doc.id, subject: { kind: "user", id }, role }, hedy);
   const office = async (who: Headers) => (await list(who)).notifications.filter((entry) => entry.app === "office");
-  const put = (person: string, id: string, length = person.length + 3) => [bodyEdit(doc.id, [{ t: "i", body: field(person, person, id, doc.id), len: length }])];
+  const put = (person: string, rangeId: string, mentionId = rangeId) => {
+    const body = field(person, person, rangeId, doc.id, mentionId);
+    return [bodyEdit(doc.id, [{ t: "i", body, len: body.dataStream.length }])];
+  };
   await submit(doc.id, put("bob", "m-kept"), "ada");
   await until(() => events("office.mention.created"), (found) => found.length === 1);
-  for (const id of ["m\ud800", "x".repeat(4000), "a\u0007b"]) await submit(doc.id, put("bob", id), "carol");
+  // Imported or pasted fields have a fresh editor range ID and keep their original mention metadata.
+  for (const [index, id] of ["m\ud800", "x".repeat(4000), "a\u0007b"].entries()) {
+    await submit(doc.id, put("bob", `legacy-field-${index}`, id), "carol");
+  }
   // Written after them, a mention is told; the one held before them can still be taken out.
   await submit(doc.id, put("carol", "m-carol"), "ada");
   await submit(doc.id, [bodyEdit(doc.id, [{ t: "r", len: 8 + 18 }, { t: "d", len: 6 }])], "ada");

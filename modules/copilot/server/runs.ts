@@ -836,6 +836,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       if (!crowded && entry.module === "drive") return 2;
       // The fixed-cell accessors serve bound inputs. General prompts need the ordinary sheet read and write first.
       if (crowded && entry.id.startsWith("office.sheet.cell.")) return 4;
+      // File delivery, image parts and protected-part tools follow daily work unless the person asks for them.
+      if (crowded && /^(?:drive\.file\.(?:access\.check|part\.fromimage|sent\.list)$|(?:mail|meet)\.upload\.prepare$|meet\.file\.list$|office\.part\.)/.test(entry.id)) return 4;
       // Reading the inbox is ordinary work in every language. Device setup and test alerts can wait unless named.
       if (crowded && live.background && /^notifications\.(?:device\.|preference\.|status\.|notification\.test$)/.test(entry.id)) return 4;
       // Bulk archive migration, personal Takeout utilities, Drive file approval/lock workflows, Forms, Approvals, Decisions, decision-rights delegations & guidance, cross-system stage/outcome/trace/external-ref/driver telemetry, forward-only evidence extraction, external calendar coexistence setup, mail anchor resolution, personal learning & AI disclosure settings, bitemporal knowledge management, attention-kind catalog, the list of a document's mentions, and correcting or deleting a comment wait behind daily app tools unless the prompt names them (keeps MAX_TOOLS=128 headroom for office.sheet.write etc.).

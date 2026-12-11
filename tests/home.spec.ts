@@ -54,9 +54,11 @@ test("starts, finds and manages files from a product home page", async ({ page }
 
   // The file picker walks the folders; the drawer leads to the other products and to Drive.
   await page.getByRole("button", { name: "Open file picker" }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Studio projects" }).click();
-  await expect(page.getByRole("dialog").getByRole("link", { name: /Roadmap 2027/ })).toBeVisible();
-  await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+  const picker = page.getByRole("dialog", { name: "Open a file" });
+  await picker.getByRole("tab", { name: "My files" }).click();
+  await picker.getByRole("button", { name: "Open Studio projects" }).click();
+  await expect(picker.getByRole("option", { name: /Roadmap 2027/ })).toBeVisible();
+  await picker.getByRole("button", { name: "Cancel" }).click();
   await page.getByRole("button", { name: "Main menu" }).click();
   await navigation(page, "Slides").click();
   await expect(page.getByRole("heading", { name: "Recent presentations" })).toBeVisible();

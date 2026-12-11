@@ -45,7 +45,7 @@ const runtime = (license: string) => loading ??= import("@univer-cli/headless-un
 let queue: Promise<unknown> = Promise.resolve();
 
 /** Runs `work` with a Facade of its own, after the work asked for before it. */
-export function withUniver<T>(license: string, unit: { id: string; type: UniverInstanceType }, work: (api: FUniver) => T | Promise<T>): Promise<T> {
+export function withUniver<T>(license: string, unit: { id: string; type: UniverInstanceType; keepNativePermissions?: boolean }, work: (api: FUniver) => T | Promise<T>): Promise<T> {
   const run = async () => {
     const { create, facade } = await runtime(license);
     const univer = await create({ unitId: unit.id, unitType: unit.type });
@@ -53,8 +53,9 @@ export function withUniver<T>(license: string, unit: { id: string; type: UniverI
     // caller may not change refuses the change when it is submitted, with the reason. Here every permission point stays
     // open, so that the change is recorded and refused there, never silently dropped.
     const permissions = univer.__getInjector().get(IPermissionService);
-    const open = permissions.permissionPointUpdate$.subscribe((point) => { if (point.value === false) permissions.updatePermissionPoint(point.id, true); });
-    try { return await work(facade(univer)); } finally { open.unsubscribe(); univer.dispose(); }
+    // Approval reporting sets and verifies the native record lock inside this session.
+    const open = unit.keepNativePermissions ? undefined : permissions.permissionPointUpdate$.subscribe((point) => { if (point.value === false) permissions.updatePermissionPoint(point.id, true); });
+    try { return await work(facade(univer)); } finally { open?.unsubscribe(); univer.dispose(); }
   };
   const result = queue.then(run, run);
   queue = result.catch(() => undefined);

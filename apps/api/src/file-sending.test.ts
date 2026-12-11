@@ -222,11 +222,14 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await port.sent!(as("ada"), [secret.id], chat(shared));
     const records = await ok<FileSentRecord[]>(fileSendingOperations.sentList, { id: plan.id }, ada);
     const seen = (entries: FileSentRecord[]) => entries.map((entry) => [entry.app, entry.place, entry.name, entry.by.id, entry.times]);
-    assert.deepEqual(seen(records), [
-      ["chat", shared.id, "Launch day", "ada", 2], ["copilot", "session-1", undefined, "ada", 1],
-      ["mail", "ada@example.com", "ada@example.com", "ada", 1], ["chat", other.id, "Who leaves", "ada", 1],
-    ]);
-    assert.ok(records[0].firstAt <= records[0].lastAt);
+    assert.deepEqual(Object.fromEntries(records.map((entry) => [entry.place, [entry.app, entry.name, entry.by.id, entry.times]])), {
+      [shared.id]: ["chat", "Launch day", "ada", 2],
+      "session-1": ["copilot", undefined, "ada", 1],
+      "ada@example.com": ["mail", "ada@example.com", "ada", 1],
+      [other.id]: ["chat", "Who leaves", "ada", 1],
+    });
+    assert.equal(records.length, 4);
+    assert.ok(records.every((entry, index) => entry.firstAt <= entry.lastAt && (!index || records[index - 1].lastAt >= entry.lastAt)));
     const overMcp = await tool(fileSendingOperations.sentList, { id: plan.id }, ada);
     assert.equal(overMcp.refused, false, JSON.stringify(overMcp.body));
     assert.deepEqual(overMcp.body, records);

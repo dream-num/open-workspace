@@ -393,7 +393,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       rows: [["Customer", "Floor"], ["Acme", "82%"]],
     }, ada);
     // Attach secret file to `reqDec` (Bob can read `reqDec`, NOT `secretFile`)
-    await okHttp("decisions.material.attach", {
+    const material = await okHttp<DecisionRecord["materials"][number]>("decisions.material.attach", {
       decisionId: reqDec.id,
       kind: "sheet",
       title: "Board Confidential Margin Model",
@@ -401,6 +401,14 @@ for (const engine of ["sqlite", "postgres"] as const) {
       sourceResourceId: secretFile.id,
       knownAt: new Date().toISOString(),
     }, ada);
+    assert.equal(material.sourceResourceType, "drive.file");
+    assert.equal(material.sourceResourceId, secretFile.id);
+    const decisionForBob = await okHttp<DecisionRecord>("decisions.decision.get", { id: reqDec.id }, bob);
+    const restricted = decisionForBob.materials.find((item) => item.id === material.id);
+    assert.ok(restricted);
+    assert.equal(restricted.title, "Restricted material");
+    assert.equal(restricted.sourceResourceType, undefined);
+    assert.equal(restricted.sourceResourceId, undefined);
 
     // Add explicit structured condition via MCP with policyId -> auto-detected watchable!
     const addedCondMcp = await callMcp(

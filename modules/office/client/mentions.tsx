@@ -141,11 +141,10 @@ export function watchMentions(container: HTMLElement, host: MentionHost, file: {
         && current.query.start === now.query.start && current.query.caret === now.query.caret && current.query.search === now.query.search;
     });
     if (choice === "cancel") return;
-    close();
     const unit = instances.getUnit<DocumentDataModel>(now.editorId);
     const model = now.segmentId ? unit?.getSelfOrHeaderFooterModel(now.segmentId) : unit;
     const current = mentionQuery(model?.getBody(), now.query.caret, now.sheetCell);
-    if (!current || current.start !== now.query.start || current.search !== now.query.search) return;
+    if (!current || current.start !== now.query.start || current.search !== now.query.search) { close(); return; }
     rememberPick(entry);
     writing = true;
     try {
@@ -161,6 +160,7 @@ export function watchMentions(container: HTMLElement, host: MentionHost, file: {
       // The notice asks the server what it holds for the author: the mention is held once the change is committed.
       if (done) { showNotice(); window.setTimeout(mentionMade, 100); }
     } finally {
+      close();
       writing = false;
     }
   }
@@ -198,7 +198,8 @@ export function watchMentions(container: HTMLElement, host: MentionHost, file: {
     const results = found.results.filter((entry) => entry.kind === "person");
     useEffect(() => { set({ results, active: Math.min(state.active, Math.max(0, results.length - 1)) }); }, [found.results]); // eslint-disable-line react-hooks/exhaustive-deps
     if (!shown.asking) return null;
-    return <div className="pp-popup office-mention-panel" data-testid="office-mention-panel">
+    // The SDK's outside-click handler otherwise returns focus from the draft to its host editor after a mouse pick.
+    return <div className="pp-popup office-mention-panel" data-testid="office-mention-panel" onClick={(event) => event.stopPropagation()}>
       <PeopleList id={`${id}-people`} label={t("workspace.people.mention")} results={results} active={shown.active} loading={found.loading} failed={found.failed}
         more={found.more} onPick={(entry) => void pick(entry)} onActive={(index) => set({ active: index })}/>
     </div>;

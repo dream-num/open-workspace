@@ -721,12 +721,18 @@ export function setUpCollaboration(options: CollaborationOptions) {
   service.use("commitChangeset", async (ctx, next) => {
     const context = contextIn(ctx.customData);
     const { changeset, unit, expectedHeadRevision } = ctx;
+    const reporting = ctx.customData.trustedReportingSync === true;
+    if (reporting && (ctx.customData.admitted !== true || !context || !isFileUnit(unit.metadata) ||
+        context.workspace !== unit.metadata.workspace || unit.type !== UniverType.UNIVER_BASE)) {
+      throw denied("Approval reporting requires an admitted caller in the Base file's workspace.");
+    }
     if (!parts || !context || !isFileUnit(unit.metadata) || ctx.customData.docCommentOnly === true || isCommentOnlyChangeset(changeset)) return next();
     const mutations = changeset.mutations ?? [];
     const restored = mutations.find(({ id }) => id === REVERT);
     const at = async (revision: number, beyond: readonly IChangeset[] = []) => (await contentAt(unit.unitID, revision, beyond))?.data;
     await parts.change({
       context, workspace: unit.metadata.workspace, unitID: unit.unitID, type: unit.type, mutations, required: ctx.requiredUnitPermissions, recorded: !ctx.customData.admitted,
+      trustedReportingSync: reporting,
       // Both are read the same way, with a change on top, so that only the change tells them apart.
       before: () => at(expectedHeadRevision, [{ ...changeset, mutations: [] }]),
       after: () => restored ? at(Number((paramsOf(restored) as { revision?: number } | undefined)?.revision)) : at(expectedHeadRevision, [changeset]),

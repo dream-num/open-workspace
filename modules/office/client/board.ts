@@ -8,7 +8,9 @@ import { UniverBoardsTablePlugin } from "@univerjs-pro/boards-table";
 import { UniverBoardsPrintPlugin } from "@univerjs-pro/boards-print";
 import { UniverBoardsTableUIPlugin } from "@univerjs-pro/boards-table-ui";
 import { UniverBoardsThreadCommentUIPlugin } from "@univerjs-pro/boards-thread-comment-ui";
-import { IBoardElementStateService, UniverBoardsUIPlugin } from "@univerjs-pro/boards-ui";
+import { BoardInteractionMode, IBoardElementStateService, SetBoardInteractionModeOperation, UniverBoardsUIPlugin } from "@univerjs-pro/boards-ui";
+import { ObjectPermissionService } from "@univerjs/core";
+import { filter, take } from "rxjs";
 import { UniverDocsLatexPlugin } from "@univerjs-pro/docs-latex";
 import { UniverDocsLatexUIPlugin } from "@univerjs-pro/docs-latex-ui";
 import { UniverInkPlugin } from "@univerjs-pro/ink";
@@ -192,7 +194,17 @@ export const mount: MountEditor<BoardSession> = async (container, file, data, op
     stopTheme = syncEditorTheme(api);
     dressComments(univer, container, locale);
     type Data = NonNullable<Parameters<typeof api.createBoard>[0]>;
-    if (together) await together.prepare(univer, "board", options, file, container);
+    if (together) {
+      await together.prepare(univer, "board", options, file, container);
+      if (!options.readOnly && !options.view && !options.presentation) {
+        // The board starts in Viewing while its permissions load. The SDK checks edit permission again when entering Editing.
+        const permissions = univer.__getInjector().get(ObjectPermissionService);
+        const initial = permissions.unitChanges$.pipe(filter((unitId) => unitId === file.id), take(1)).subscribe(() => {
+          void api.executeCommand(SetBoardInteractionModeOperation.id, { unitId: file.id, mode: BoardInteractionMode.Editing });
+        });
+        univer.onDispose(() => initial.unsubscribe());
+      }
+    }
     const loaded = together && await together.loadUnit(univer, "board", file.id, !options.view) ? api.getBoard(file.id) : null;
     if (together && !loaded) throw new Error("The workspace server could not give this whiteboard.");
     const board = loaded || api.createBoard({ ...(data as Data | undefined ?? getBoardsEmptySnapshot(file.id, file.name)), id: file.id, name: file.name });

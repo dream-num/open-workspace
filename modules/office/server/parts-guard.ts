@@ -1,9 +1,12 @@
+import type { ISetObjectPermissionRulesMutationParams } from "@univerjs/core";
 import type { RequiredUnitPermission } from "@univerjs-pro/collaboration-service";
+import { SetBasePermissionRulesMutation } from "@univerjs-pro/bases";
 import { UniverType } from "@univerjs/protocol";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Part, PartDecision } from "@open-workspace/core/parts";
 import { canonical, gone, unchanged } from "./parts-content.ts";
+import { BASE_PERMISSION_RESOURCE, REPORTING_LOCK_PREFIX, reportingRecordRule } from "./reporting-lock.ts";
 import { follows, operationsOf } from "./parts-structure.ts";
 import { bindingsOf, isBinding, paramsOf, partActionOf, REVERT, type Binding, type CarriedMutation } from "./parts.ts";
 
@@ -89,6 +92,7 @@ function worksheetChange(mutations: readonly CarriedMutation[], unitID: string) 
 
 export interface GuardedChange {
   context: ExecutionContext;
+  trustedReportingSync?: boolean;
   type: UniverType;
   mutations: readonly CarriedMutation[];
   /** The SDK's analysis of the change. */
@@ -112,6 +116,33 @@ export interface GuardPorts {
 const keyOf = (entry: Binding) => JSON.stringify([entry.permissionId, entry.resource, entry.subUnitId, entry.ruleId ?? entry.objectId]);
 /** What a rule says beside where it is. */
 const sayingOf = ({ rule }: Binding) => { const { ranges: _ranges, ...rest } = rule; return JSON.stringify(canonical(rest)); };
+/** Reporting rules are created by the server synchronizer before PP1 has a part to bind. */
+function requestedReportingRules(change: GuardedChange): Map<string, string> {
+  const requested = new Map<string, string>();
+  if (!change.trustedReportingSync || change.type !== UniverType.UNIVER_BASE) return requested;
+  for (const mutation of change.mutations) {
+    if (mutation.id !== SetBasePermissionRulesMutation.id) continue;
+    const params = paramsOf(mutation) as ISetObjectPermissionRulesMutationParams | undefined;
+    if (params?.unitId !== change.unitID || !Array.isArray(params.rules)) continue;
+    for (const update of params.rules) {
+      if (update?.rule && update.rule.objectId === update.objectId && update.rule.objectType === update.objectType) requested.set(update.objectId, update.rule.permissionId);
+    }
+  }
+  return requested;
+}
+
+function nativeReportingRecord(entry: Binding, snapshot: unknown): boolean {
+  if (entry.resource !== BASE_PERMISSION_RESOURCE || entry.kind !== "base.record" || !entry.permissionId.startsWith(REPORTING_LOCK_PREFIX)) return false;
+  const table = entry.objectId?.split("/")[1];
+  const recordId = entry.permissionId.slice(REPORTING_LOCK_PREFIX.length);
+  if (!table || !recordId) return false;
+  try {
+    const rule = reportingRecordRule(decodeURIComponent(table), recordId);
+    return Object.keys(entry.rule).length === 3 && entry.rule.objectType === rule.objectType && entry.rule.objectId === rule.objectId && !gone(snapshot, entry);
+  } catch {
+    return false;
+  }
+}
 const manages = (part: Pick<Part, "name"> | undefined) => new WorkspaceError("forbidden",
   `Changing the protection of ${part?.name ? `"${part.name}"` : "this part"} is for whoever protected it and for the file's owner and managers.`);
 const protectedPart = (part: Pick<Part, "name"> | undefined) => new WorkspaceError("forbidden",
@@ -178,8 +209,13 @@ export async function guardParts(change: GuardedChange, ports: GuardPorts): Prom
   }
   const held = new Set([...now.values()].map((entry) => entry.permissionId));
   const fresh = new Set<string>();
+  const requested = requestedReportingRules(change);
+  const needsPart = new Set<string>();
   for (const [key, entry] of then) {
-    if (!held.has(entry.permissionId)) fresh.add(entry.permissionId);
+    if (!held.has(entry.permissionId)) {
+      fresh.add(entry.permissionId);
+      if (!entry.objectId || requested.get(entry.objectId) !== entry.permissionId || !nativeReportingRecord(entry, after)) needsPart.add(entry.permissionId);
+    }
     // A part bound in a second place is moved, as far as whom it keeps out is concerned.
     else if (!now.has(key)) managed.add(entry.permissionId);
   }
@@ -194,7 +230,12 @@ export async function guardParts(change: GuardedChange, ports: GuardPorts): Prom
     // An id the document does not hold yet is a part made for this document: never another's, never invented. Whoever
     // may protect puts in what they made, and puts back what was taken out if they may change what it covers.
     if (fresh.has(id)) {
-      if (!part) throw new WorkspaceError("forbidden", "That protection was not made for this document.");
+      if (!part) {
+        if (needsPart.has(id)) throw new WorkspaceError("forbidden", "That protection was not made for this document.");
+        // Settle adopts this native lock only once the reporting changeset has actually committed.
+        fresh.delete(id);
+        continue;
+      }
       if (part.createdBy === context.actor.id || answers?.edit?.allowed) continue;
     }
     if (!answers?.manage?.allowed) throw manages(part);

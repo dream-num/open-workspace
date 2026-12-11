@@ -255,6 +255,10 @@ async function seeded() {
   const access = sqliteAccess(database);
   await access.putGrant("default", { type: "drive.file", resource: "folder", subject: { kind: "user", id: "u-grace" }, role: "commenter", grantedBy: "u-ada", grantedAt: now });
   await access.putSetting("default", { type: "drive.file", resource: "folder", key: "collaborators.view", value: "editor", changedBy: "u-ada", changedAt: now }, 0);
+  await access.putPart("default", {
+    type: "office.part", id: "protected-total", parent: "sheet", kind: "sheet.range", name: "Totals", line: { edit: "named" },
+    createdBy: "u-ada", createdAt: now, changedBy: "u-ada", changedAt: now, version: 1,
+  }, 0);
   // BP74: Decision rights rules, atomic daily cap + usage, and AX1 agent decision delegation in unified authorization.
   const decisionRights = sqliteDecisionRights(database);
   await decisionRights.putRule({
@@ -1644,7 +1648,7 @@ function expectedTables() {
     { table: "automation_flows", rows: 0 }, { table: "automation_runs", rows: 0 },
     { table: "automation_documents", rows: 0 }, { table: "automation_revisions", rows: 0 }, { table: "automation_document_runs", rows: 0 }, { table: "automation_steps", rows: 0 },
     { table: "automation_connections", rows: 0 }, { table: "automation_approvals", rows: 0 }, { table: "automation_callbacks", rows: 0 }, { table: "automation_waits", rows: 0 }, { table: "automation_table_watches", rows: 0 }, { table: "automation_agent_watches", rows: 0 }, { table: "automation_connectors", rows: 1 }, { table: "automation_connector_links", rows: 0 }, { table: "automation_connection_usage", rows: 1 },
-    { table: "grants", rows: 1 }, { table: "resource_settings", rows: 1 }, { table: "file_marks", rows: 1 }, { table: "protected_places", rows: 0 }, { table: "browser_approvals", rows: 0 }, { table: "browser_once", rows: 0 },
+    { table: "grants", rows: 1 }, { table: "resource_settings", rows: 1 }, { table: "file_marks", rows: 1 }, { table: "protected_places", rows: 0 }, { table: "resource_parts", rows: 1 }, { table: "browser_approvals", rows: 0 }, { table: "browser_once", rows: 0 },
     { table: "authorization_decision_rights_rules", rows: 1 }, { table: "authorization_agent_decision_caps", rows: 1 }, { table: "authorization_agent_decision_usage", rows: 1 }, { table: "authorization_agent_decision_delegations", rows: 1 },
     // A mention's task, and the decision on its consent, move with their organization (AP6).
     { table: "automation_mention_tasks", rows: 1 }, { table: "oauth_clients", rows: 3 }, { table: "oauth_client_policies", rows: 1 }, { table: "oauth_grants", rows: 3 }, { table: "oauth_grant_items", rows: 2 }, { table: "oauth_codes", rows: 1 },
@@ -2104,6 +2108,7 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   const [feedbackBefore, feedbackMoved] = [sqliteProductFeedback(source), postgresProductFeedback(target)];
   assert.deepEqual(await feedbackMoved.list("default"), await feedbackBefore.list("default"));
   const [accessBefore, accessMoved] = [sqliteAccess(source), postgresAccess(target)];
+  assert.deepEqual(await accessMoved.partsUnder("default", "office.part", ["sheet"]), await accessBefore.partsUnder("default", "office.part", ["sheet"]));
   assert.deepEqual(await accessMoved.grants("default", "drive.file", ["folder"]), await accessBefore.grants("default", "drive.file", ["folder"]));
   assert.deepEqual(await accessMoved.settings("default", "drive.file", ["folder"]), await accessBefore.settings("default", "drive.file", ["folder"]));
   const [drBefore, drMoved] = [sqliteDecisionRights(source), postgresDecisionRights(target)];

@@ -1029,6 +1029,8 @@ export const decisionMaterialSchema: JsonSchema = closedObject(
     decisionId: nonempty,
     kind: { type: "string", enum: [...DECISION_MATERIAL_KINDS] },
     title: nonempty,
+    sourceResourceType: nonempty,
+    sourceResourceId: nonempty,
     pinned: pinnedAnchorSchema,
     knownAt: isoTimestamp,
     externalRecord: externalRecordSchema,

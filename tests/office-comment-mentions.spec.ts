@@ -170,6 +170,7 @@ test("Sheets: a person picked with the mouse in a new thread is taken back by Un
   await adaPage.keyboard.type("@gra");
   await expect(person(adaPage, /Grace Hopper/)).toBeVisible({ timeout: 15_000 });
   await adaPage.keyboard.press("Tab");
+  await expect(panel(adaPage)).toHaveCount(0);
   await adaPage.keyboard.type("please");
   await card(adaPage, "Check with soon").getByRole("button", { name: "Reply", exact: true }).last().click();
   await expect.poll(() => kept(adaPage, book.id), { timeout: 20_000 }).toEqual([[{ text: "Check with soon", mentions: [] }, { text: "@Grace Hopper please", mentions: [grace] }]]);
@@ -232,6 +233,7 @@ test("Slides, boards and smart tables: @ works in their comments too, and Escape
   const table = await call<{ id: string }>(adaPage, "office.document.create", { kind: "base", name: `Tasks ${Date.now()}` });
   const { records: [record] } = await call<{ records: { id: string }[] }>(adaPage, "office.base.write", { id: table.id, records: [{ values: { Name: "Call" } }] });
   for (const [id, place] of [[deck.id, { pageId: slide.id, elementId: slide.elements[0].id }], [board.id, { elementId: sticky }], [table.id, { recordId: record.id }]] as const) {
+    await call(adaPage, "drive.access.grant", { id, subject: { kind: "user", id: grace }, role: "viewer" });
     await call(adaPage, "office.comment.add", { id, ...place, text: "Is this right?" });
     await visit(adaPage, `#/file/${id}`);
     await saved(adaPage, 120_000);
@@ -246,6 +248,7 @@ test("Slides, boards and smart tables: @ works in their comments too, and Escape
     await adaPage.keyboard.type("@grace");
     await expect(person(adaPage, /Grace Hopper/)).toBeVisible({ timeout: 15_000 });
     await adaPage.keyboard.press("Enter");
+    await expect(panel(adaPage)).toHaveCount(0);
     await adaPage.keyboard.type("knows");
     await thread.getByRole("button", { name: "Reply", exact: true }).last().click();
     await expect.poll(() => kept(adaPage, id), { timeout: 20_000 }).toEqual([[{ text: "Is this right?", mentions: [] }, { text: "@Grace Hopper knows", mentions: [grace] }]]);

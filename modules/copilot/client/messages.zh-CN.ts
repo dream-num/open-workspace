@@ -1,5 +1,6 @@
 // Copilot's messages in Simplified Chinese.
 export default {
+  "copilot.pending.relatedChanges": "上方请求的更多操作（{count}）",
   "copilot.work.checkInterval": "定期检查：每{interval}",
   "copilot.work.nextCheck": "下次检查：{time}（{zone}）",
   "copilot.daily.title": "通过 Chat 发送日报",
@@ -204,6 +205,9 @@ export default {
   "copilot.workingOn": "仍在处理 {name}",
   "copilot.sight.driveDocument": "可按你的要求读取《{name}》",
   "copilot.sight.chat": "你提问时可以读取当前聊天对话",
+  "copilot.sight.decision": "你提问时可以读取当前决策",
+  "copilot.step.readDecision": "读取决策详情",
+  "copilot.step.readPinnedPolicies": "核对固定的制度版本",
   "copilot.sight.driveDocuments": "可按你的要求读取所选的 {count} 个文档",
   "copilot.sight.chooseDocuments": "如需就多个文件提问，请选择 2 到 20 个可读取的文档或智能文档。",
   "copilot.suggest.referenceDocuments": "比较所选文档",

@@ -318,6 +318,7 @@ export function sqliteDecisionBriefs(database: SqliteDatabase): DecisionBriefsRe
     `SELECT COALESCE(MAX(version), 0) AS max_ver FROM decision_briefs
       WHERE workspace_id = ? AND decision_id = ? AND generated_for_user_id = ?`,
   );
+  const briefedDecisions = sql("SELECT DISTINCT decision_id FROM decision_briefs WHERE workspace_id = ?");
   const listBriefsForUser = sql(
     `SELECT * FROM decision_briefs
       WHERE workspace_id = ? AND decision_id = ? AND generated_for_user_id = ?
@@ -367,6 +368,7 @@ export function sqliteDecisionBriefs(database: SqliteDatabase): DecisionBriefsRe
       const row = maxBriefVersion.get(workspaceId, decisionId, generatedForUserId) as { max_ver: number } | undefined;
       return Number(row?.max_ver ?? 0) + 1;
     },
+    listBriefedDecisionIds: (workspaceId) => (briefedDecisions.all(workspaceId) as { decision_id: string }[]).map((row) => row.decision_id),
     listBriefsForUser: (workspaceId, decisionId, generatedForUserId, limit = 50) => {
       const clamped = Math.min(Math.max(limit, 1), 200);
       return (listBriefsForUser.all(workspaceId, decisionId, generatedForUserId, clamped) as BriefRow[]).map(briefFromRow);
@@ -486,6 +488,10 @@ export function postgresDecisionBriefs(database: PostgresDatabase): DecisionBrie
         [workspaceId, decisionId, generatedForUserId],
       );
       return Number(rows[0]?.max_ver ?? 0) + 1;
+    },
+    listBriefedDecisionIds: async (on, workspaceId) => {
+      const { rows } = await on.query<{ decision_id: string }>("SELECT DISTINCT decision_id FROM decision_briefs WHERE workspace_id = $1", [workspaceId]);
+      return rows.map((row) => row.decision_id);
     },
     listBriefsForUser: async (on, workspaceId, decisionId, generatedForUserId, limit = 50) => {
       const clamped = Math.min(Math.max(limit, 1), 200);

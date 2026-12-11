@@ -86,6 +86,7 @@
     "./product-feedback": "./src/product-feedback.ts",
     "./process-ops": "./src/process-ops.ts",
     "./process-standards": "./src/process-standards.ts",
+    "./parts": "./src/parts.ts",
     "./protection": "./src/protection.ts",
     "./recipient": "./src/recipient.ts",
     "./request": "./src/request.ts",

@@ -16,6 +16,9 @@ export const higher = (left: Role | undefined, right: Role | undefined): Role | 
 export const actions = [
   "read", "comment", "edit", "create_child", "move", "trash", "restore", "delete", "list_access", "share", "manage_access",
   "copy", "duplicate", "print", "download", "export", "read_history", "restore_version",
+  // Make a protected part inside a document: a range, a sheet, a section, a slide (decision 0095). Who may then change
+  // a part is that part's own line, kept by the parts of a resource (parts.ts).
+  "protect",
 ] as const;
 export type Action = (typeof actions)[number];
 
@@ -37,6 +40,7 @@ export const accessSettingKeys = Object.keys(accessSettings) as AccessSetting[];
 export const fixedRole: Partial<Record<Action, Role>> = {
   read: "viewer", edit: "editor", create_child: "editor", read_history: "editor", restore_version: "editor",
   manage_access: "manager", move: "manager", trash: "manager", restore: "manager", delete: "manager",
+  protect: "editor",
 };
 /** The setting that draws an action's line. */
 export const settingOf = (action: Action): AccessSetting | undefined =>
@@ -69,11 +73,16 @@ export interface FileCapabilities {
   canSeeAccess: boolean; canShare: boolean; canManageAccess: boolean;
   canCopy: boolean; canDuplicate: boolean; canPrint: boolean; canDownload: boolean; canExport: boolean;
   canReadHistory: boolean;
+  /**
+   * Whether the caller may make a protected part inside the document (decision 0095). Optional so that capabilities
+   * written before it still type; the authorization service always answers it.
+   */
+  canProtect?: boolean;
 }
 export const capabilityOf: Record<keyof FileCapabilities, Action> = {
   canRead: "read", canComment: "comment", canEdit: "edit", canCreateChild: "create_child", canMove: "move", canTrash: "trash", canDelete: "delete",
   canSeeAccess: "list_access", canShare: "share", canManageAccess: "manage_access", canCopy: "copy", canDuplicate: "duplicate",
-  canPrint: "print", canDownload: "download", canExport: "export", canReadHistory: "read_history",
+  canPrint: "print", canDownload: "download", canExport: "export", canReadHistory: "read_history", canProtect: "protect",
 };
 
 /** Where an answer about access comes from (AUTH-04). */
@@ -81,16 +90,20 @@ export interface AccessExplanation {
   role: Role | null;
   owner: boolean;
   sources: { via: "owner" | "direct" | "group" | "role" | "members" | "folder" | "drive"; on: string; role: Role; subject?: Subject }[];
-  actions: Record<Action, { allowed: boolean; limitedBy?: {
-    kind: "role" | "setting" | "policy" | "drive" | "agent"; setting?: AccessSetting; where?: string; needs?: Role;
-    /** For `agent`: the rule of the person's agent that drew the line, and the level that set it (decision 0042). */
-    rule?: string; level?: string;
-  } }>;
+  actions: Record<Action, { allowed: boolean; limitedBy?: AccessLimit }>;
   /**
    * The protected places above the resource, nearest first, and whether its content reaches this caller from where they
    * ask (EN2, decision 0044): protection adds where from to what the role allows. Absent when nothing protects it.
    */
   protection?: { places: { type: string; id: string }[]; allowed: boolean; reason?: string };
+}
+
+/** What drew the line of one answer, for an explanation and a refusal. */
+export interface AccessLimit {
+  /** `part`: a protected part's own line, inside a resource the caller may otherwise change (decision 0095). */
+  kind: "role" | "setting" | "policy" | "drive" | "agent" | "part"; setting?: AccessSetting; where?: string; needs?: Role;
+  /** For `agent`: the rule of the person's agent that drew the line, and the level that set it (decision 0042). */
+  rule?: string; level?: string;
 }
 
 /** A setting as it is in effect on one file: its own value, and what limits it. */

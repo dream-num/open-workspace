@@ -209,7 +209,7 @@ export interface AccessReason {
    * `agent`, `protection` and `browser` (protected files and approved browsers), `revocation` (access taken away, from
    * the audit).
    */
-  kind: "membership" | "role" | "setting" | "policy" | "drive" | "agent" | "protection" | "browser" | "revocation";
+  kind: "membership" | "role" | "setting" | "policy" | "drive" | "agent" | "protection" | "browser" | "revocation" | "part";
   /** Whether this reason allows or refuses; absent when it only informs. */
   allows?: boolean;
   /** In English, for a program and for a person reading the command line. The page words it from the fields. */

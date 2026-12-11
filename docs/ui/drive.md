@@ -305,3 +305,8 @@ Original sheet, document and presentation uploads use three layered file marks. 
 The Google Drive Home screenshots supplied on 2026-12-11 show six columns and two rows at 1911×834. A 247px square card has a 48px header, a 231×151px preview and a 48px footer. The 16px mark starts 16px into the header and the single-line filename starts 48px in. The list screenshot at 1896×757 shows ten 48px rows before View more, with the mark and filename starting 21px and 57px into each row. The owner has a 24px avatar and the location has a folder or drive mark. These measurements come from the supplied images. The workspace uses its own marks and resolves extensionless uploads by media type.
 
 In Chrome at 1911×834, the workspace showed six columns and two rows with 245.3px square cards, 229.3×149.3px previews and 48px headers and footers. The six Office originals and the CSV and TSV uploads showed a rendered preview and a single format badge. The same eight badges appeared in the list at 1896×757.
+
+| Home in Chrome with sample uploads | Before | After |
+| --- | --- | --- |
+| Suggested files | [Grid](screens/drive-uploads-before.png) | [Grid](screens/drive-uploads-after.png) |
+| Name column | [List](screens/drive-names-before.png) | [List](screens/drive-names-after.png) |

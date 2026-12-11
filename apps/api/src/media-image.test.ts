@@ -158,6 +158,16 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(granted.status, 200, JSON.stringify(granted.body));
     assert.deepEqual((await app.capability("media.image.get", { id }, grace)).body.source, read.body.source);
     assert.equal((await app.capability("media.image.transform", { id, angle: 5 }, grace)).status, 403);
+    // The viewer reads the picture at its address and by its name, as the page draws it.
+    const viewed = await app.call("GET", url, undefined, grace);
+    assert.equal(viewed.status, 200);
+    assert.equal((await app.capability("drive.file.part.get", { id, name: part.name }, grace)).body.data, data);
+    // Once the file is no longer shared with them, they are told of no such file, and neither the address nor the
+    // part's name gives them the bytes.
+    assert.equal((await app.capability("drive.access.revoke", { id, subject: { kind: "user", id: "grace" } }, ada)).status, 200);
+    assert.equal((await app.capability("media.image.get", { id }, grace)).status, 404);
+    assert.equal((await app.call("GET", url, undefined, grace)).status, 404);
+    assert.equal((await app.capability("drive.file.part.get", { id, name: part.name }, grace)).status, 404);
 
     // A file of version 1 still works. Its first change moves the source into a part, as a person's first save in the page does.
     const small = { type: "image/png", data, width: 1600, height: 1000 };

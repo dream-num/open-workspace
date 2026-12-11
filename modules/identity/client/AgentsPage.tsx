@@ -203,8 +203,9 @@ function AgentCard({ agent, detail, here, onChange, attempt }: { agent: AgentVie
           <ul className="ma-items">
             {detail.recentActs.slice(0, 5).map((act, index) => <li key={`${act.at}:${act.capability}:${index}`} className="ma-item">
               <div>
-                <details><summary>{capabilityLabel(t, act.capability)} · {act.outcome} · {date(act.at)}</summary>
-                  <code>{act.capability}</code>
+                <details><summary>{capabilityLabel(t, act.capability)} · {t(act.outcome === "done" ? "identity.agents.state.done"
+                  : act.outcome === "forbidden" ? "identity.agents.state.refused" : "identity.agents.state.failed")} · {date(act.at)}</summary>
+                  <code>{act.capability} · {act.outcome}</code>
                 </details>
               </div>
             </li>)}

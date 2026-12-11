@@ -30,6 +30,8 @@ export interface StoredConversation {
   department?: string;
   name: string;
   description?: string;
+  /** Content-addressed raster key (`<sha256>.(png|jpg|webp)`) of a custom uploaded cover avatar in `BLOB_STORAGE`. */
+  avatarKey?: string;
   /** The provider's room, once it was made there. */
   room?: string;
   encrypted?: boolean;

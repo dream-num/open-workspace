@@ -164,8 +164,12 @@ export const chatApi = {
   summaryAvailability: () => chatApi.availabilityOf(capability("chat.summary.create")),
   update: (input: { conversation: string; name?: string; description?: string; settings?: Partial<SpaceSettings>; discoverable?: boolean; allowsGuests?: boolean; space?: boolean }) =>
     callCapability<ConversationView>("chat.conversation.update", input),
+  setAvatar: (conversation: string, content: string) =>
+    callCapability<ConversationView>("chat.conversation.avatar.set", { conversation, content }),
+  clearAvatar: (conversation: string) =>
+    callCapability<ConversationView>("chat.conversation.avatar.clear", { conversation }),
   remove: (conversation: string) => callCapability("chat.conversation.delete", { conversation }),
-  browse: () => callCapability<{ id: string; name: string; description?: string; joined: boolean; joinApproval?: boolean; memberCount: number }[]>("chat.conversation.browse"),
+  browse: () => callCapability<{ id: string; name: string; description?: string; avatarUrl?: string; avatarPeople?: ChatPerson[]; joined: boolean; joinApproval?: boolean; memberCount: number }[]>("chat.conversation.browse"),
   join: (conversation: string) => callCapability<ConversationView>("chat.conversation.join", { conversation }),
   requestJoin: (conversation: string, message?: string) => callCapability<{ admitted: boolean; request?: WorkspaceRequest }>("chat.join.request", { conversation, ...(message ? { message } : {}) }),
   pins: (conversation: string) => callCapability<{ pins: PinView[] }>("chat.pin.list", { conversation }),

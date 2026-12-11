@@ -1008,6 +1008,7 @@ export default {
   "admin.audit.filterActor": "按操作者筛选",
   "admin.audit.filterResource": "按资源筛选",
   "admin.audit.kind.office": "文档、表格与幻灯片",
+  "admin.audit.kind.images": "图片",
   "admin.audit.kind.chat": "聊天",
   "admin.audit.kind.meet": "会议",
   "admin.audit.kind.calendar": "日历与待办",

@@ -974,6 +974,7 @@ export default {
   "admin.audit.filterActor": "Filter by actor",
   "admin.audit.filterResource": "Filter by resource",
   "admin.audit.kind.office": "Docs, Sheets & Slides",
+  "admin.audit.kind.images": "Images",
   "admin.audit.kind.chat": "Chat",
   "admin.audit.kind.meet": "Meet",
   "admin.audit.kind.calendar": "Calendar & Tasks",

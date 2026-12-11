@@ -10,9 +10,9 @@ export async function picture(file: WorkspaceFile): Promise<Blob | undefined> {
   if (content instanceof Blob) return pictureBlob(await importImage(content));
   const document = imageDocument(content);
   if (!document) return undefined;
-  const source = await decoded(isInline(document) ? sourceBlob(document.source) : await readFilePart(file.id, document.source.part));
+  const bytes = isInline(document) ? sourceBlob(document.source) : await readFilePart(file.id, document.source.part), source = await decoded(bytes);
   try {
-    return await exported(document, source, "image/png");
+    return await exported(document, source, "image/png", bytes);
   } finally {
     source.close();
   }

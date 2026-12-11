@@ -3,6 +3,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { fileEntrySchema, type WorkspaceFile } from "@open-workspace/core/files";
 import { IMAGE_KIND, identity, partDocument, type ImageSize, type SourceType } from "@open-workspace/media-contracts/image";
 import { sniffed } from "@open-workspace/media-contracts/pictures";
+import { originKept } from "@open-workspace/media-contracts/provenance";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { AiDisclosurePort } from "@open-workspace/server-core/ai-disclosure";
 import type { Capability } from "@open-workspace/server-core/capabilities";
@@ -178,13 +179,14 @@ export function pictureCapabilities({ files, documents, renderer, tasks, events,
       const eventId = context.taskId && createHash("sha256").update(JSON.stringify([
         mediaEvents.exported.type, caller.workspace, caller.user, context.taskId, context.idempotencyKey,
       ])).digest("hex");
-      const { bytes } = await renderer.draw(await files.sourceBytes(file),
+      const source = await files.sourceBytes(file);
+      const { bytes } = await renderer.draw(source,
         { type: FORMATS[format], source: { width: file.source.width, height: file.source.height }, transform: file.transform }, signal);
       const title = named(name) ?? entry.name, endings = format === "jpg" ? [".jpg", ".jpeg"] : [".png"];
       const made = await documents.upload(caller, id, {
         name: endings.some((ending) => title.toLowerCase().endsWith(ending)) ? title : `${title}.${format}`,
         parentId: folder !== undefined ? folder : await beside(context, entry), mediaType: FORMATS[format],
-      }, bytes, {
+      }, originKept(source, bytes, FORMATS[format]), {
         previous: async () => ((eventId ? await events?.get(eventId) : undefined)?.data as { file?: string } | undefined)?.file,
         created: async (kept) => { await events?.publish(context, mediaEvents.exported.type, { id, format, file: kept.id }, { subject: id, ...(eventId ? { id: eventId } : {}) }); },
       });

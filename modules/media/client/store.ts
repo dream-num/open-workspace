@@ -78,8 +78,8 @@ export class ImageStore {
     this.document = document;
     this.changed();
   }
-  private read = async (document: ImageContent) =>
-    decoded(isInline(document) ? sourceBlob(document.source) : await readFilePart(this.file, document.source.part));
+  private bytes = async (document: ImageContent) => isInline(document) ? sourceBlob(document.source) : readFilePart(this.file, document.source.part);
+  private read = async (document: ImageContent) => decoded(await this.bytes(document));
   /** Shows another content, with its picture when it has another one. Answers whether it is shown. */
   private async put(next: ImageContent) {
     const before = this.document;
@@ -256,8 +256,9 @@ export class ImageStore {
     this.changed();
   }
 
-  export(type: "image/png" | "image/jpeg") {
-    return this.document && this.picture ? exported(this.document, this.picture, type) : Promise.resolve(undefined);
+  async export(type: "image/png" | "image/jpeg") {
+    const { document, picture } = this;
+    return document && picture && exported(document, picture, type, await this.bytes(document));
   }
   thumbnail() { return this.document && this.picture ? thumbnail(this.document, this.picture) : ""; }
 }

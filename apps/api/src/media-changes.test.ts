@@ -62,7 +62,7 @@ async function studio(context: TestContext, engine: "sqlite" | "postgres") {
 
 for (const engine of ["sqlite", "postgres"] as const) {
   test(`${engine}: a background is removed where an administrator turned that on: the picture as shown goes out, the new one comes in marked, and the old one stays (P1.4-1)`, async (context) => {
-    const { app, service, run, ended, ada, turnOn, offered, picture, part, told, admin } = await studio(context, engine);
+    const { app, service, run, ended, ada, turnOn, offered, picture, part, told, admin, bytes: download } = await studio(context, engine);
     const program = await app.app("Picture tools", ada);
     const tool = async (id: string, input: object) => {
       const { result } = (await app.mcp("tools/call", { name: id.replaceAll(".", "_"), arguments: input }, program.headers)).body;
@@ -98,6 +98,12 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const listed = (await app.call("GET", routes.files, undefined, ada)).body.find((file: { id: string }) => file.id === id);
     assert.equal(listed.aiDisclosure?.containsAiGenerated, true, JSON.stringify(listed));
     assert.deepEqual(await told("media.image.edited"), [{ id, change: "background", part: false }]);
+
+    // So does what is exported of it, whose bytes the renderer draws anew.
+    const exported = await run("media.image.export", { id }, ada);
+    assert.equal(exported.state, "done", JSON.stringify(exported));
+    const out = await download(exported.output.id, ada);
+    assert.ok(out.includes("caBX") && out.includes("AIGC"), "an export passes the provenance on");
 
     // Over MCP the same, of the picture as it is now; the one that arrived is still named, and resetting returns to it.
     const again = await tool(BACKGROUND, { id });

@@ -117,10 +117,15 @@ function drawn(document: ImageContent, picture: CanvasImageSource, opaque: boole
   return canvas;
 }
 
-/** The result at its own size, as PNG, which keeps transparency, or as JPEG on white, which has none. */
-export async function exported(document: ImageContent, picture: CanvasImageSource, type: "image/png" | "image/jpeg") {
-  const canvas = drawn(document, picture, type === "image/jpeg");
-  return canvas && blobOf(canvas, type, JPEG_QUALITY);
+/**
+ * The result at its own size, as PNG, which keeps transparency, or as JPEG on white, which has none. It says of a
+ * model's part in it what `source`, the bytes of the picture it is drawn from, says (BP65).
+ */
+export async function exported(document: ImageContent, picture: CanvasImageSource, type: "image/png" | "image/jpeg", source: Blob) {
+  const canvas = drawn(document, picture, type === "image/jpeg"), made = canvas && await blobOf(canvas, type, JPEG_QUALITY);
+  if (!made) return made;
+  const { originKept } = await import("@open-workspace/media-contracts/provenance");
+  return new Blob([originKept(new Uint8Array(await source.arrayBuffer()), new Uint8Array(await made.arrayBuffer()), type) as BlobPart], { type });
 }
 
 /** A small picture of the result for file lists, as Drive makes one of an uploaded picture. */

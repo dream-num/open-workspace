@@ -9,6 +9,7 @@
     "./image": "./image.ts",
     "./draw": "./draw.ts",
     "./asks": "./asks.ts",
+    "./provenance": "./provenance.ts",
     "./pictures": "./pictures.ts"
   },
   "dependencies": {

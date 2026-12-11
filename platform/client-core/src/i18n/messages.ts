@@ -1352,7 +1352,7 @@ export default {
   "workspace.fileAccess.externalTitle": "People outside your organization are here",
   "workspace.fileAccess.external": "Some people here are from outside your organization. Check what you share.",
   "workspace.fileAccess.whoCannot": "Who can't open the files",
-  "workspace.fileAccess.cannotOpen": "{count, plural, one {{people} can't open {name}.} other {{people} can't open {name}.}}",
+  "workspace.fileAccess.cannotOpen": "{people} can't open {name}.",
   "workspace.fileAccess.cannotShare": "You can't share this file.",
   "workspace.fileAccess.notFromHere": "{people} can't be given access from here.",
   "workspace.fileAccess.giveAccess": "Give access",

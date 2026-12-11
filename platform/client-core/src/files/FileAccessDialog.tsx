@@ -113,7 +113,7 @@ export function FileAccessDialog({ check: given, targets, share, title, texts = 
     {check?.external && <p className="fp-warning" role="alert"><CircleAlert size={18} aria-hidden/>{texts.external ?? t("workspace.fileAccess.external")}</p>}
     {lacking.length > 0 && <ul className="fp-lacking" aria-label={t("workspace.fileAccess.whoCannot")}>
       {lacking.map((entry) => <li key={entry.file.id} data-file={entry.file.id}>
-        <UserText>{texts.describe?.(entry) ?? t("workspace.fileAccess.cannotOpen", { count: entry.cannotOpen.length, name: entry.file.name ?? entry.file.id, people: entry.cannotOpen.map(name).join(", ") })}</UserText>
+        <UserText>{texts.describe?.(entry) ?? t("workspace.fileAccess.cannotOpen", { name: entry.file.name ?? entry.file.id, people: entry.cannotOpen.map(name).join(", ") })}</UserText>
         {!entry.canShare && <small>{t("workspace.fileAccess.cannotShare")}</small>}
         {entry.canShare && entry.cannotOpen.some((recipient) => recipient.shareable === false) && <small>{t("workspace.fileAccess.notFromHere", { people: entry.cannotOpen.filter((recipient) => recipient.shareable === false).map(name).join(", ") })}</small>}
       </li>)}

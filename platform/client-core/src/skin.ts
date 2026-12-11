@@ -33,7 +33,12 @@ export const skinClasses: readonly string[] = [
   "editor-mobile", "editor-name", "editor-people", "editor-return", "editor-round", "editor-share", "editor-shell", "editor-titleblock",
   "editor-titlerow", "editor-toast", "editor-tool", "editor-view-only", "emb-back", "emb-canvas", "emb-editor", "emb-file",
   "emb-files", "emb-message", "emb-picker", "emb-primary", "emb-search", "emb-tabs", "error", "expanded", "file-cover",
-  "file-cover-icon", "gc-count", "gc-description", "gc-hidden", "gc-member", "gc-members", "gc-name", "group", "icon-button", "label", "labeled", "list", "me", "mention-notice", "mention-notice-text", "mention-notice-undo", "menus-hidden", "message", "move-list",
+  "file-cover-icon",
+  "fp-access", "fp-actions", "fp-body", "fp-check", "fp-choices", "fp-close", "fp-count", "fp-dialog", "fp-error", "fp-foot",
+  "fp-head", "fp-icon", "fp-lacking", "fp-link", "fp-list", "fp-name", "fp-note", "fp-open", "fp-over", "fp-path",
+  "fp-primary", "fp-radio", "fp-role", "fp-row", "fp-search", "fp-sent", "fp-status", "fp-tab", "fp-tabs", "fp-text",
+  "fp-upload", "fp-warning", "fp-when", "fp-where", "fp-why",
+  "gc-count", "gc-description", "gc-hidden", "gc-member", "gc-members", "gc-name", "group", "icon-button", "is-chosen", "is-disabled", "is-dragging", "label", "labeled", "list", "me", "mention-notice", "mention-notice-text", "mention-notice-undo", "menus-hidden", "message", "move-list",
   "move-place", "nested", "ob-avatar-actions", "ob-avatar-panel", "ob-avatar-preview", "ob-badge", "ob-button",
   "ob-button-danger", "ob-email", "ob-field", "ob-guest-banner", "ob-header-meta", "ob-lock-badge", "ob-no-model",
   "ob-profile-grid", "ob-skills-card", "ob-skills-list", "ob-status", "ob-step-stack", "ob-welcome-line",
@@ -101,7 +106,7 @@ export const skinClasses: readonly string[] = [
  * The data attributes a skin may select on: the form factor and the print restriction the frames set, and the states
  * the behavior kit (Base UI) sets on its parts.
  */
-export const skinAttributes: readonly string[] = ["data-disabled", "data-form-factor", "data-highlighted", "data-initial", "data-panel", "data-panel-expanded", "data-phone-review", "data-popup-open", "data-print-restricted", "data-theme", "data-tool", "data-tools-only"];
+export const skinAttributes: readonly string[] = ["data-disabled", "data-form-factor", "data-highlighted", "data-initial", "data-panel", "data-panel-expanded", "data-phone-review", "data-popup-open", "data-print-restricted", "data-state", "data-theme", "data-tool", "data-tools-only"];
 
 /** The rule preludes of a stylesheet: what stands before each block, without comments and quoted text. */
 function preludes(css: string): string[] {

@@ -95,17 +95,25 @@
 .nt-muted-list { padding: 0 0 12px; }
 .nt-muted-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 24px; }
 
-.nt-at-card { position: fixed; z-index: 35; bottom: 20px; inset-inline-end: 20px; width: min(380px, calc(100vw - 32px)); box-sizing: border-box; padding: 14px 16px; border-radius: var(--ow-radius-16);
-  border: 1px solid var(--ow-color-outline-variant); background: var(--ow-color-surface); color: var(--ow-color-on-surface); box-shadow: var(--ow-elevation-popup);
-  display: flex; flex-direction: column; gap: 8px; font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
-body.panel-open .nt-at-card { inset-inline-end: calc(var(--side-panel-width, 360px) + 20px); }
+.nt-at-card {
+  position: fixed; z-index: 35; bottom: 16px; inset-inline-end: 16px; width: min(384px, calc(100vw - 32px));
+  max-block-size: calc(100dvh - 32px); overflow: auto; overflow-wrap: anywhere; box-sizing: border-box;
+  padding: 12px 16px 16px; border-radius: var(--ow-radius-20); border: 1px solid var(--ow-color-divider-soft);
+  background: var(--ow-color-surface); color: var(--ow-color-on-surface); box-shadow: var(--ow-elevation-menu);
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px;
+  font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body);
+}
+body.panel-open .nt-at-card { inset-inline-end: clamp(16px, calc(var(--side-panel-width, 360px) + 16px), 100vw - 400px); }
+.nt-at-card[data-inline] { position: static; width: 100%; margin-block-end: 12px; background: var(--ow-color-surface-container-low); box-shadow: none; }
 .nt-at-card-p0 { border-color: var(--ow-color-error); border-width: 2px; }
-.nt-at-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.nt-at-card-badges { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
-.nt-at-card-close { display: inline-grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer; }
-.nt-at-card-close:hover { background: var(--ow-color-state-hover); }
-.nt-at-card-title { font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
-.nt-at-card-body { font: var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); color: var(--ow-color-on-surface-variant); }
+.nt-at-card-head { display: flex; align-items: center; gap: 12px; }
+.nt-at-card-symbol { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: var(--ow-radius-circle); background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
+.nt-at-card-badges { flex: 1; min-width: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+.nt-at-card-badges strong { font-weight: var(--ow-font-weight-medium); }
+.nt-at-card-kind { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-13); }
+.nt-at-card-close { margin-inline-end: -8px; }
+.nt-at-card-title { font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.nt-at-card-body { color: var(--ow-color-on-surface-variant); }
 .nt-at-card-facts { padding: 6px 8px; border-radius: var(--ow-radius-8); background: var(--ow-color-surface-tonal); font: var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); color: var(--ow-color-on-surface); }
 
 /* Admin › Apps › Notifications policy grid & override select polish. */
@@ -118,13 +126,10 @@ body.panel-open .nt-at-card { inset-inline-end: calc(var(--side-panel-width, 360
 .nt-admin-override-select { min-width: 152px; white-space: nowrap; }
 .nt-admin-override-num { width: 88px; }
 .nt-at-card-warn { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-radius: var(--ow-radius-8); background: var(--ow-color-error-container); color: var(--ow-color-on-error-container); font: var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); }
-.nt-at-card-actions, .nt-at-card-snooze { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.nt-at-btn { display: inline-flex; align-items: center; gap: 4px; height: var(--ow-control-height-32); padding: 0 12px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-pill); background: transparent; color: var(--ow-color-on-surface); cursor: pointer;
-  font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-display); }
-.nt-at-btn:hover:not(:disabled) { background: var(--ow-color-state-hover); }
-.nt-at-btn:disabled { opacity: 0.5; cursor: default; }
-.nt-at-btn-primary { border-color: transparent; background: var(--ow-color-primary); color: var(--ow-color-on-primary); }
-.nt-at-btn-subtle { border-color: transparent; color: var(--ow-color-on-surface-variant); padding: 0 8px; }
+.nt-at-card-actions, .nt-at-card-snooze { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 8px; padding-top: 4px; }
+.nt-at-card-mute { margin-inline: -6px auto; }
+.nt-at-card-snooze { border-block-start: 1px solid var(--ow-color-divider-soft); padding-top: 12px; }
+.nt-at-card-snooze .ow-material-button { flex: 1 1 auto; --md-outlined-button-leading-space: 12px; --md-outlined-button-trailing-space: 12px; }
 @media (prefers-reduced-motion: reduce) {
   .nt-at-card { transition: none; animation: none; }
 }

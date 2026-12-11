@@ -105,6 +105,8 @@ export default {
   "notifications.attention.cannotUndo": "确认后不可撤销。",
   "notifications.attention.reviewRequired": "确认前请先打开详情核对。",
   "notifications.attention.viewDetails": "查看详情",
+  "notifications.attention.urgent": "紧急",
+  "notifications.attention.important": "重要",
   "notifications.attention.later": "稍后",
   "notifications.attention.snooze15m": "15 分钟后",
   "notifications.attention.snooze1h": "1 小时后",

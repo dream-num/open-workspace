@@ -230,7 +230,7 @@ test("Admin: the delay and the switch for cards are the organization's, and a ca
       requested.resolve();
       await release.promise;
       await route.continue();
-    });
+    }, { times: 1 });
     try {
       await visit(hedy, "#/admin/p/notifications.settings");
       await requested.promise;
@@ -238,7 +238,6 @@ test("Admin: the delay and the switch for cards are the organization's, and a ca
       await expect(cards).toHaveCount(0);
     } finally {
       release.resolve();
-      await hedy.unroute(settingsRoute);
     }
     await expect(cards).not.toBeChecked();
     // Cards on again: the same mention may show as one.

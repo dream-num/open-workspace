@@ -175,7 +175,7 @@ test("To-dos: adding someone with @ shows the same notice, and Undo takes them o
     const people = ada.getByRole("combobox", { name: "Add people", exact: true });
     await expect(people).toBeVisible({ timeout: 20_000 });
     await people.fill("Gra");
-    await ada.getByRole("option", { name: /Grace Hopper/ }).click();
+    await ada.getByRole("option", { name: /\bgrace@example\.com$/ }).click();
     await ada.getByRole("button", { name: "Save", exact: true }).click();
     await expect(notice(ada)).toContainText(/^Grace Hopper will be notified in \d seconds?/, { timeout: 10_000 });
   };
@@ -222,10 +222,25 @@ test("Admin: the delay and the switch for cards are the organization's, and a ca
     await expect(ada.getByRole("button", { name: "Notifications: 1 unread", exact: true })).toBeVisible({ timeout: 15_000 });
     expect(await call<{ cardsOff?: boolean; item?: unknown }>(ada, "notifications.attention.nextcard")).toMatchObject({ cardsOff: true });
     await expect(ada.getByTestId("attention-card")).toHaveCount(0);
+    // Reopening a slow settings page must never offer a default switch before the saved policy arrives.
+    const requested = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const settingsRoute = "**/capabilities/admin.setting.list";
+    await hedy.route(settingsRoute, async route => {
+      requested.resolve();
+      await release.promise;
+      await route.continue();
+    }, { times: 1 });
+    try {
+      await visit(hedy, "#/admin/p/notifications.settings");
+      await requested.promise;
+      await expect(hedy.getByTestId("admin-notifications-page").getByRole("status")).toBeVisible();
+      await expect(cards).toHaveCount(0);
+    } finally {
+      release.resolve();
+    }
+    await expect(cards).not.toBeChecked();
     // Cards on again: the same mention may show as one.
-    await visit(hedy, "#/admin/p/notifications.settings");
-    // Shown off as kept, and only then switched: the page reads the organization's settings first.
-    await expect(hedy.getByTestId("admin-attention-cards")).not.toBeChecked();
     await hedy.getByTestId("admin-attention-cards").check();
     await expect.poll(async () => (await own("notifications.attention.cardsEnabled"))?.value).toBe(true);
     expect((await call<{ cardsOff?: boolean }>(ada, "notifications.attention.nextcard")).cardsOff).toBeUndefined();

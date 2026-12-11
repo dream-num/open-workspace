@@ -261,6 +261,71 @@ test("the background work is shown above the conversation while Ada talks to the
   await expect(agentPage(page).getByRole("button", { name: "Stop" })).toBeVisible();
 });
 
+test("a notification stays visible without covering the agent's composer or inline approval", async ({ page, request }) => {
+  const api = ok(request);
+  const prefs = await api("notifications.attention.preferences.get", {});
+  const rule = (await api("copilot.policy.get", {})).find((entry: { key: string }) => entry.key === "copilot.agentWriteActions");
+  let notificationIds: string[] = [];
+  try {
+    await ownRule(request, rule.key, "ask");
+    await api("notifications.attention.preferences.update", { allowP0OutsideHours: true });
+    const notice = await api("notifications.attention.create", { kind: "admin.incident.open", title: "Delivery incident", level: "P0", levelReason: "Delivery is blocked", decision: false });
+    notificationIds = notice.ids;
+    await script([{ toolCalls: [{ name: "drive_folder_create", arguments: { name: "Delivery notes" } }] }, { text: "The folder is ready." }]);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/#/chat/agent");
+    const field = page.locator(".cp-agent-thread textarea");
+    const card = page.getByTestId("attention-card");
+    await expect(card).toContainText("Delivery incident");
+    await expect(card).toContainText("Urgent");
+    await expect(card.getByRole("button", { name: "Stop suggesting this kind" })).toBeVisible();
+    const later = card.getByRole("button", { name: "Later", exact: true });
+    await later.click();
+    await expect(card.getByRole("button", { name: "Tomorrow" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(card.getByRole("button", { name: "Tomorrow" })).toBeHidden();
+    expect(await card.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+    const dock = page.locator(".cp-agent-thread .cp-dock");
+    await expect(dock).toContainText("Delivery incident");
+    const send = page.locator(".cp-agent-thread .cp-send");
+    await field.fill("Create a folder for delivery notes.");
+    await send.click();
+    const ask = page.getByRole("alertdialog");
+    await expect(ask).toBeVisible();
+    await expect(ask.locator(".cp-ask-what")).toHaveText("Create a folder · Delivery notes");
+    const command = ask.getByText("drive.folder.create", { exact: true });
+    await expect(command).toBeHidden();
+    const technical = ask.getByText("Technical details", { exact: true });
+    await technical.click();
+    await expect(command).toBeVisible();
+    await technical.click();
+    await expect(page.locator(".cp-turn").filter({ has: ask })).toContainText("Delivery incident");
+    await expect(card).toHaveAttribute("data-inline", "");
+    const allow = ask.getByRole("button", { name: "Allow", exact: true });
+    await expect(allow).toHaveCSS("color", "rgb(255, 255, 255)");
+    await allow.click({ trial: true });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await allow.click();
+    await expect(page.getByText("The folder is ready.", { exact: true })).toBeVisible();
+    const step = page.locator('.cp-step[data-capability="drive.folder.create"]');
+    await expect(step.locator("summary")).toHaveText("Create a folder");
+    await expect(step.locator("code")).toBeHidden();
+    await expect(dock).toContainText("Delivery incident");
+    // A shared drive uses the same capability as a regular folder, but grants different access.
+    await script([{ toolCalls: [{ name: "drive_folder_create", arguments: { name: "Delivery team", project: true } }] }, { text: "Cancelled." }]);
+    await field.fill("Create a shared drive called Delivery team.");
+    await send.click();
+    await expect(ask.locator(".cp-ask-what")).toHaveText("Create a shared drive · Delivery team");
+    await expect(step.last().locator("summary")).toHaveText("Create a shared drive");
+    await ask.getByRole("button", { name: "Don't allow", exact: true }).click();
+    await expect(ask).toBeHidden();
+  } finally {
+    if (notificationIds.length) await api("notifications.notification.remove", { ids: notificationIds });
+    await ownRule(request, rule.key, rule.own ?? null);
+    await api("notifications.attention.preferences.update", { allowP0OutsideHours: prefs.allowP0OutsideHours });
+  }
+});
+
 test("a person receives private agent messages and continues the same Chat conversation without a message server", async ({ page, request }) => {
   const api = ok(request);
   const setChatProvider = async (value: "auto" | "none") => {

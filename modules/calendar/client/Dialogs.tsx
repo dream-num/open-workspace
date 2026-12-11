@@ -107,10 +107,21 @@ export function EventDetails({ occurrence, anchor, highlighted, calendars, zone,
   const isGuest = session?.principal?.workspace?.role === "guest";
   const floating = Boolean(anchor && typeof window !== "undefined" && window.innerWidth >= 768);
   useLayoutEffect(() => {
-    if (!floating || !anchor) { setPos(undefined); return; }
-    const height = popoverRef.current?.offsetHeight || 340;
-    setPos(anchoredPopoverPosition(anchor, 496, height, { width: window.innerWidth, height: window.innerHeight }));
-  }, [floating, anchor, event?.id, response, asking, answering]);
+    const popover = popoverRef.current;
+    if (!floating || !anchor || !popover) { setPos(undefined); return; }
+    // Meeting links and private briefs can push the RSVP controls down after the event loads.
+    const place = () => setPos(anchoredPopoverPosition(anchor, popover.offsetWidth, popover.offsetHeight, {
+      width: window.innerWidth, height: window.innerHeight,
+    }));
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(popover);
+    window.addEventListener("resize", place);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", place);
+    };
+  }, [floating, anchor]);
   useEffect(() => {
     if (!floating) return;
     const onPointerDown = (ev: PointerEvent) => {
@@ -237,6 +248,7 @@ export function EventDetails({ occurrence, anchor, highlighted, calendars, zone,
         <a href="#/mail">{t("calendar.mail.openInMail")}</a>
       </span>
     </div>}
+    {event?.conferenceUrl && <div className="cal-details-row"><Video size={20} aria-hidden/><a href={event.conferenceUrl} target="_blank" rel="noopener noreferrer">{t("calendar.coex.joinGoogle")}</a></div>}
     {event?.description && <div className="cal-details-row"><AlignLeft size={20} aria-hidden/><span className="cal-pre">{event.description}</span></div>}
     {guests.length > 0 && <div className="cal-details-row"><Users size={20} aria-hidden/>
       <div><span>{t("calendar.guestCount", { count: guests.length })}</span>
@@ -289,7 +301,7 @@ export function EventDetails({ occurrence, anchor, highlighted, calendars, zone,
         <p className="cal-agent-hint">{t("calendar.agent.updateHint")}</p>
         <div className="cal-agent-update-actions">
           {savedNotice && <span className="cal-agent-saved" role="status">{t("calendar.agent.saved")}</span>}
-          <button type="submit" className="cal-filled" disabled={savingUpdate}>{t("calendar.agent.saveUpdate")}</button>
+          <MaterialButton type="submit" variant="filled" disabled={savingUpdate}>{t("calendar.agent.saveUpdate")}</MaterialButton>
         </div>
       </form>}
     </div>}

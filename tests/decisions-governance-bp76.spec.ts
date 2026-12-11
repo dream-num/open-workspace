@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { api, call, closeAccounts, prepareAccounts, visit, workIn } from "./support/accounts";
+import { api, call, closeAccounts, prepareAccounts, visit, workTogetherInNewOrganization } from "./support/accounts";
 
 /*
  * BP76 Chrome E2E — Admin › Apps › Decisions, Admin › Reporting › Decisions,
@@ -24,8 +24,8 @@ test("BP76 E2E: Admin Decisions starters & edit, Reporting S.1 suppression, Deci
   const stamp = Date.now();
   await admin.setViewportSize({ width: 1440, height: 900 });
   await owner.setViewportSize({ width: 1440, height: 900 });
-  await workIn(admin, "default");
-  await workIn(owner, "default");
+  // A department in the shared directory would require a primary department for all later invitations.
+  await workTogetherInNewOrganization(admin, owner, `Decision governance ${stamp}`);
   // BP93: Enable `decisions.governance` (default OFF) before testing BP76 Admin Decisions, Reporting & Context Completeness.
   await call(admin, "admin.featureSuites.set", { suiteId: "decisions.governance", enabled: true });
   await admin.reload({ waitUntil: "networkidle" });

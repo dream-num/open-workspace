@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -7,11 +7,12 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test, type TestContext } from "node:test";
-import { openWorkspaceDatabase } from "@open-workspace/database/open";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { removeTestDirectory } from "@open-workspace/database/testing/directory";
 import { startTestPostgres, type TestPostgres } from "@open-workspace/database/testing/postgres";
 import { exitCodes, main, type Terminal } from "./cli.ts";
-import { readUpgradeState, runSafeUpgrade, UPGRADE_STATE_FILE } from "./upgrade.ts";
+import { readUpgradeState, UPGRADE_STATE_FILE, type SafeUpgradeResult } from "./upgrade.ts";
 
 /*
  * Safe single-machine upgrade with verified pre-upgrade checkpoints, state manifests,
@@ -19,6 +20,19 @@ import { readUpgradeState, runSafeUpgrade, UPGRADE_STATE_FILE } from "./upgrade.
  */
 
 const sha256 = (data: Buffer | string) => createHash("sha256").update(data).digest("hex");
+const exec = promisify(execFile);
+const fixture = fileURLToPath(new URL("./upgrade-fixture.testing.ts", import.meta.url));
+const cli = fileURLToPath(new URL("./main.ts", import.meta.url));
+
+// The rollback must only see the deployment created by this test.
+function fixtureEnv(env: Record<string, string>) {
+  const { PATH, HOME, SystemRoot, TEMP, TMP, DOCKER_HOST, NODE_COMPILE_CACHE } = process.env;
+  return { PATH, HOME, SystemRoot, TEMP, TMP, DOCKER_HOST, NODE_COMPILE_CACHE, ...env };
+}
+
+function runFixture(operation: "seed" | "check", env: Record<string, string>) {
+  return exec(process.execPath, [fixture, operation], { env: fixtureEnv(env), windowsHide: true });
+}
 
 function temporary(context: TestContext, name: string) {
   const directory = mkdtempSync(join(tmpdir(), `workspace-cli-upgrade-${name}-`));
@@ -101,11 +115,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     };
 
     // Seed initial database, Drive blob, and external mail archive attachment.
-    const db = await openWorkspaceDatabase(engine, { directory: dataDir, ...(dbUrl ? { url: dbUrl } : {}) });
-    const now = Date.now();
-    await db.accounts.putUser({ id: "ada", name: "Ada", email: "ada@example.com" }, now, true);
-    await db.organization.putMember("default", "ada", "owner", "active", "test", now);
-    await db.close();
+    await runFixture("seed", env);
 
     const originalBlob = Buffer.from("quarterly-plan-v1-bytes");
     const originalAttachment = Buffer.from([0xde, 0xad, 0xbe, 0xef, 0x01, 0x02, 0x03]);
@@ -148,38 +158,27 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
     // 3. Simulated post-upgrade mutation + failed health check -> automatic rollback restores intact state!
     const unhealthyUrl = await healthServer(context, 503);
-    const failedResult = await runSafeUpgrade({
-      dataDir,
-      env,
-      backupRoot,
-      keyFile,
-      fromVersion: "1.1.0",
-      toVersion: "1.2.0",
-      healthUrl: unhealthyUrl,
-      applyStep: async () => {
-        // Mutate database, blob, and mail archive before health check fails.
-        const mut = await openWorkspaceDatabase(engine, { directory: dataDir, ...(dbUrl ? { url: dbUrl } : {}) });
-        await mut.accounts.putUser({ id: "corrupt-user", name: "Corrupt", email: "corrupt@example.com" }, Date.now(), true);
-        await mut.close();
-        writeFileSync(join(dataDir, "blobs", "plan-1"), "CORRUPTED-BY-FAILED-UPGRADE");
-        writeFileSync(join(mailDir, "attachments", "receipt.bin"), "CORRUPTED-MAIL");
+    const failedResult = await exec(process.execPath, [
+      cli, "upgrade", "--data", dataDir, "--backup-dir", backupRoot, "--key-file", keyFile,
+      "--from-version", "1.1.0", "--to-version", "1.2.0", "--health-url", unhealthyUrl,
+      "--apply-command", `"${process.execPath}" "${fixture}" mutate`, "--json",
+    ], { env: fixtureEnv(env), windowsHide: true }).then(
+      () => assert.fail("The failed health check should fail the upgrade."),
+      (error) => {
+        assert.equal(error.code, exitCodes.failed, error.stderr);
+        return JSON.parse(error.stdout) as SafeUpgradeResult;
       },
-    });
+    );
     assert.equal(failedResult.ok, false);
     assert.equal(failedResult.status, "rolled_back", failedResult.error);
+    assert.equal(failedResult.error, "Post-upgrade health check failed: Health endpoint returned HTTP 503.");
     assert.equal(failedResult.rollback?.ok, true);
     assert.ok((failedResult.rollback?.verifiedRestoredFiles ?? 0) >= 2);
     assert.equal(sha256(readFileSync(join(dataDir, "blobs", "plan-1"))), sha256(originalBlob));
     assert.equal(sha256(readFileSync(join(mailDir, "attachments", "receipt.bin"))), sha256(originalAttachment));
-    const afterAuto = await openWorkspaceDatabase(engine, { directory: dataDir, ...(dbUrl ? { url: dbUrl } : {}) });
-    try {
-      assert.equal(await afterAuto.accounts.hasUser("ada"), true);
-      assert.equal(await afterAuto.accounts.hasUser("corrupt-user"), false);
-    } finally {
-      await afterAuto.close();
-    }
+    await runFixture("check", env);
 
-    // 4. Manual `openworkspace upgrade --rollback` restores the last verified checkpoint on demand.
+    // 4. Manual `ows upgrade --rollback` restores the last verified checkpoint on demand.
     writeFileSync(join(dataDir, "blobs", "plan-1"), "DRIFTED-AFTER-UPGRADE");
     writeFileSync(join(mailDir, "attachments", "receipt.bin"), "DRIFTED-MAIL");
     const manualRollback = terminal(work);
@@ -206,12 +205,10 @@ test("BKP-AT-02: rollback refuses a tampered checkpoint without destroying curre
   const dataDir = join(work, "data");
   const backupRoot = join(work, "upgrades");
   mkdirSync(join(dataDir, "blobs"), { recursive: true });
-  const db = await openWorkspaceDatabase("sqlite", { directory: dataDir });
-  await db.accounts.putUser({ id: "ada", name: "Ada", email: "ada@example.com" }, Date.now(), true);
-  await db.close();
   writeFileSync(join(dataDir, "blobs", "keep"), "live-bytes");
 
   const env = { WORKSPACE_DATA: dataDir, WORKSPACE_DATABASE: "sqlite", WORKSPACE_SECRET_KEY: randomBytes(32).toString("base64") };
+  await runFixture("seed", env);
 
   // --backup-dir inside dataDir must be rejected.
   const nested = terminal(work);
@@ -238,11 +235,9 @@ test("BKP-AT-02: flag conflicts, health-url validation, >64KB stdout apply comma
   const dataDir = join(work, "data");
   const backupRoot = join(work, "upgrades");
   mkdirSync(join(dataDir, "blobs"), { recursive: true });
-  const db = await openWorkspaceDatabase("sqlite", { directory: dataDir });
-  await db.accounts.putUser({ id: "ada", name: "Ada", email: "ada@example.com" }, Date.now(), true);
-  await db.close();
   writeFileSync(join(dataDir, "blobs", "doc-1"), "original-bytes");
   const env = { WORKSPACE_DATA: dataDir, WORKSPACE_DATABASE: "sqlite", WORKSPACE_SECRET_KEY: randomBytes(32).toString("base64") };
+  await runFixture("seed", env);
 
   // `upgrade --help` works cleanly.
   const help = terminal(work);

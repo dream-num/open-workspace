@@ -85,7 +85,7 @@ async function invoke(name, body) {
   return response.json();
 }
 async function runningVersion(release) {
-  const manifest = JSON.parse(await readFile(join(release, "node_modules/@open-workspace/server/package.json"), "utf8"));
+  const manifest = JSON.parse(await readFile(join(release, "node_modules/@universpace/ows/package.json"), "utf8"));
   const skills = await invoke("workspace.skills.list", {});
   assert.equal(skills.find(skill => skill.name === "core")?.version, manifest.version);
   return manifest.version;
@@ -102,7 +102,7 @@ async function lanSession() {
 }
 
 try {
-  const spec = process.argv[2] ? resolve(process.argv[2]) : "@open-workspace/server@latest";
+  const spec = process.argv[2] ? resolve(process.argv[2]) : "@universpace/ows@latest";
   const previous = process.env.WORKSPACE_FIXTURE_SERVICE_PREVIOUS;
   await writeFile(settings, "WORKSPACE_SERVICE_LAN_HTTPS=false\n", { mode: 0o600 });
   await manageService("install", { package: previous ?? spec, port, data, envFile: settings }, host);
@@ -161,7 +161,7 @@ try {
   await checkData();
   let originalLeaf;
   if (lanIp) {
-    const cli = join(first, "node_modules/@open-workspace/server/bin/open-workspace.mjs");
+    const cli = join(first, "node_modules/@universpace/ows/bin/open-workspace.mjs");
     await execute(process.execPath, [cli, "https", "init", "--ip", lanIp, "--data", data]);
     authority = await readFile(join(data, "lan-https/root.pem"));
     await assert.rejects(lanSession(), { code: "ECONNREFUSED" });
@@ -199,7 +199,7 @@ try {
   }
   const broken = join(root, "bad-release");
   await mkdir(join(broken, "bin"), { recursive: true });
-  await writeFile(join(broken, "package.json"), JSON.stringify({ name: "@open-workspace/server", version: "0.1.1", type: "module", bin: { openworkspace: "bin/open-workspace.mjs" } }));
+  await writeFile(join(broken, "package.json"), JSON.stringify({ name: "@universpace/ows", version: "0.1.1", type: "module", bin: { ows: "bin/open-workspace.mjs", openworkspace: "bin/open-workspace.mjs" } }));
   await writeFile(join(broken, "bin/open-workspace.mjs"), "#!/usr/bin/env node\nsetTimeout(() => process.exit(1), 50);\n", { mode: 0o755 });
   host.check = (runner, data, release) => checkService({ ...runner, startTimeout: release === working ? 60000 : 1500 }, data, release);
   await assert.rejects(manageService("upgrade", { package: broken }, host), /did not report ready/u);

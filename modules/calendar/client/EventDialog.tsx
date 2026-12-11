@@ -213,7 +213,7 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
 
   const [applied, setApplied] = useState<{ exact: Extract<SchedulingAnswer, { state: "suggested" }>; start: string; end: string; zone: string }>();
   const duration = minuteOf(endTime) - minuteOf(startTime);
-  const suggest = !event && !allDay && !rule && startDate === endDate && duration > 0 && guests.length === 1 && guests[0].id !== me
+  const suggest = !event && !allDay && !rule && startDate === endDate && duration > 0 && guests.length === 1 && guests[0].id !== me && !guests[0].id.startsWith("google-guest:")
     && writable.some(entry => entry.id === calendar && entry.primary && entry.owner.id === me);
   function applyTime(exact: Extract<SchedulingAnswer, { state: "suggested" }>) {
     const start = wallClock.toLocal(exact.start, timeZone).slice(0, 16), end = wallClock.toLocal(exact.end, timeZone).slice(0, 16);
@@ -272,7 +272,7 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
       if (ti.kind === "zoned" && !ti.dst && ti.timeZone && wallClock.resolve(ti.start, ti.timeZone).kind !== "exact") return undefined;
       let meetingId = createdMeeting.current;
       if (!meetingId) {
-        const invitees = guests.map((entry) => entry.id).filter((id) => id !== me);
+        const invitees = guests.map((entry) => entry.id).filter((id) => id !== me && !id.startsWith("google-guest:"));
         meetingId = await createEventMeeting(ti, allDay ? zone : timeZone, title, rule, invitees);
         createdMeeting.current = meetingId;
       }
@@ -348,6 +348,10 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
     const text = guest.trim().toLowerCase();
     const found = directory.find((member) => member.userId.toLowerCase() === text || member.name.toLowerCase() === text || member.email?.toLowerCase() === text);
     if (found && !guests.some((entry) => entry.id === found.userId)) setGuests([...guests, { id: found.userId, name: found.name }]);
+    if (!found && calendar.startsWith("google-") && /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(text)) {
+      const id = "google-guest:" + text;
+      if (!guests.some(entry => entry.id === id)) setGuests([...guests, { id, name: text }]);
+    }
     setGuest("");
     setGuestOpen(false);
   };

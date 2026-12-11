@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { closeAccounts, call as accountsCall, prepareAccounts, visit } from "./support/accounts";
+import { closeAccounts, call as accountsCall, prepareAccounts, visit, workTogetherInNewOrganization } from "./support/accounts";
 import { SERVER, startEmpty } from "./support/workspace";
 
 /*
@@ -163,11 +163,13 @@ test("Admin manages Learning Loop dashboard, AI Releases sandbox replay, trained
 
 test("Admin inspects Process Map bottlenecks, AI task participation, 6 measures, and S.1 department suppression", async ({ browser }) => {
   const pages = await prepareAccounts(browser, "Grace Hopper");
-  const [hedy] = pages;
+  const [hedy, grace] = pages;
   const importedUserIds: string[] = [];
   let smallDeptId: string | undefined;
   let stubConnId: string | undefined;
   try {
+    // The report counts everyone in the organization, including accounts created by earlier tests.
+    await workTogetherInNewOrganization(hedy, grace, `Process reporting ${Date.now()}`);
     await accountsCall(hedy, "admin.featureSuites.set", { suiteId: "ai.operations", enabled: true });
     const stubConn = await accountsCall<{ id: string }>(hedy, "models.connection.create", {
       preset: "self-hosted",

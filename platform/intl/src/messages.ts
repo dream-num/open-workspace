@@ -59,10 +59,13 @@ export function nounParams(noun: string) {
 /** Arguments that are forms of one value, of which a translation may use any: those of `nounParams`. */
 const interchangeable = [["noun", "lowerNoun"]];
 const form = (name: string) => interchangeable.find((names) => names.includes(name))?.[0] ?? name;
+let parser: typeof import("@formatjs/icu-messageformat-parser") | undefined;
 
 /** The names of the arguments a message uses, or a syntax error. */
 export async function argumentsOf(source: string): Promise<Set<string>> {
-  const { parse, TYPE } = await import("@formatjs/icu-messageformat-parser");
+  // A catalog check should resolve the parser once, even with a custom module loader.
+  parser ??= await import("@formatjs/icu-messageformat-parser");
+  const { parse, TYPE } = parser;
   const names = new Set<string>();
   type Element = ReturnType<typeof parse>[number];
   const walk = (elements: Element[]) => {

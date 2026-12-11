@@ -2,6 +2,7 @@ import { createServer } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import { readConfig } from "../platform/server-core/src/config.ts";
 import { readNodeFile } from "../platform/server-core/src/cluster/node-file.ts";
+import { removeTestDirectory } from "../platform/database/src/testing/directory.ts";
 import { enrollLocalService, localServiceMembership, runCluster } from "../apps/api/src/cluster-cli.ts";
 import { installLocalService, startLocalService } from "../apps/server/bin/local-service.mjs";
 import assert from "node:assert/strict";
@@ -27,7 +28,7 @@ function runNpm(cwd, args) {
 
 async function installedService(t, kind, environment, verify, standalone = false) {
   const prefix = await mkdtemp(join(tmpdir(), "workspace-" + kind + "-install-"));
-  t.after(() => rm(prefix, { recursive: true, force: true }));
+  t.after(() => removeTestDirectory(prefix));
   const dist = join(prefix, "dist");
   await buildService(kind, dist, standalone);
   const registry = kind === "recorder" || standalone ? ["--cache", join(prefix, "npm-cache"), "--offline"] : ["--prefer-offline"];

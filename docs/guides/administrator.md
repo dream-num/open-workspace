@@ -41,12 +41,12 @@ export WORKSPACE_METRICS_TOKEN="$(openssl rand -hex 32)"
 POSTGRES_PASSWORD="change-me" docker compose up -d
 ```
 
-For a bare-metal Linux, macOS, or Windows host using the `openworkspace` CLI:
+For a bare-metal Linux, macOS, or Windows host using the `ows` CLI:
 
 ```sh
 # Set up HTTPS on a local-network IPv4 address (for an internal LAN trial without a public domain)
-openworkspace https init --ip 192.168.1.20 --data /var/lib/open-workspace
-openworkspace start --lan-https --data /var/lib/open-workspace --port 3443
+ows https init --ip 192.168.1.20 --data /var/lib/open-workspace
+ows start --lan-https --data /var/lib/open-workspace --port 3443
 ```
 
 See [HTTPS on a private IPv4 address](installation.md#https-on-a-private-ipv4-address) and the [Local-network trial guide](trial.md) for OS trust profiles (`.cer`, `.crt`, `.mobileconfig`), one-click trust scripts, QR code enrollment, and host firewall integration.
@@ -57,7 +57,7 @@ See [HTTPS on a private IPv4 address](installation.md#https-on-a-private-ipv4-ad
 2. When no administrator exists yet under `WORKSPACE_AUTH=accounts`, the server prints a one-time setup URL (`Set up the workspace: …/#/setup/<token>`) to stdout / `journalctl -u open-workspace`. Open it within 24 hours to create the first administrator and organization, or run:
 
    ```sh
-   openworkspace admin first admin@example.com
+   ows admin first admin@example.com
    ```
 
 3. Verify the installation is live and ready:
@@ -100,13 +100,13 @@ Terminate TLS in nginx, Caddy, HAProxy, or a cloud load balancer in front of `12
 When running on a private network without a public domain, initialize the built-in restricted CA as described in [HTTPS on a private IPv4 address](installation.md#https-on-a-private-ipv4-address):
 
 ```sh
-openworkspace https init --ip 192.168.1.20 --data /var/lib/open-workspace
-openworkspace https export --data /var/lib/open-workspace --out workspace.cer
-openworkspace https enroll --data /var/lib/open-workspace --out enrollment.svg
+ows https init --ip 192.168.1.20 --data /var/lib/open-workspace
+ows https export --data /var/lib/open-workspace --out workspace.cer
+ows https enroll --data /var/lib/open-workspace --out enrollment.svg
 ```
 
 - Always compare the SHA-256 root fingerprint before trusting the root certificate on a device.
-- The 90-day leaf certificate rotates automatically at two-thirds of its lifetime (`openworkspace https renew` rotates it immediately), and its expiry is exported as `workspace_tls_certificate_expiry_seconds{source="lan"}`.
+- The 90-day leaf certificate rotates automatically at two-thirds of its lifetime (`ows https renew` rotates it immediately), and its expiry is exported as `workspace_tls_certificate_expiry_seconds{source="lan"}`.
 
 ### Domain verification and Mail DNS records
 
@@ -124,7 +124,7 @@ To send invitations, calendar notices, and organization mail ([workspace-mail.md
    | `DKIM` (TXT) | `<selector>._domainkey.<domain>` | Publishes the active DKIM public key from Stalwart or your relay |
    | `DMARC` (TXT) | `_dmarc.<domain>` | Starts at `v=DMARC1; p=none; rua=mailto:dmarc-reports@<domain>`, then moves to `quarantine` and `reject` |
 
-4. Send a test message from **Admin › Apps › Workspace mail** (or `openworkspace outbound message test`) to verify delivery.
+4. Send a test message from **Admin › Apps › Workspace mail** (or `ows outbound message test`) to verify delivery.
 
 ---
 
@@ -152,7 +152,7 @@ Open Workspace separates deployment administration, organization IT administrati
 | **Groups** | Organization-wide | Sharing audiences, mail distribution, and policy exceptions |
 | **Departments** | Organization hierarchy | Structured department tree, primary/secondary membership, scoped department administrators, and department policy inheritance ([decision 0074](../decisions/0074-departments.md), delivered in BP51) |
 
-Manage users in **Admin › Directory › Users** (invite, issue recovery links, reset 2FA, suspend, transfer a leaver's files, or remove). To investigate why a specific user can or cannot open a file, use **Admin › Security › Why can or cannot** or run `openworkspace admin access explain --user <id> --file <id>`.
+Manage users in **Admin › Directory › Users** (invite, issue recovery links, reset 2FA, suspend, transfer a leaver's files, or remove). To investigate why a specific user can or cannot open a file, use **Admin › Security › Why can or cannot** or run `ows admin access explain --user <id> --file <id>`.
 
 ---
 
@@ -171,7 +171,7 @@ WORKSPACE_JOURNAL=/mnt/journal
 # or: WORKSPACE_JOURNAL=s3://audit-bucket/workspace
 ```
 
-Check journal integrity at any time with `openworkspace workspace journal check` or in **Admin › Reporting › Backup and restore**.
+Check journal integrity at any time with `ows workspace journal check` or in **Admin › Reporting › Backup and restore**.
 
 ### Online encrypted backups and verification
 
@@ -183,12 +183,12 @@ openssl rand -base64 32 > /etc/workspace/backup.key
 chmod 600 /etc/workspace/backup.key
 
 # Online consistent backup (SQLite VACUUM INTO or PostgreSQL pg_dump + data/objects + sealed secret key)
-openworkspace backup \
+ows backup \
   --to "/mnt/backups/workspace-$(date +%Y%m%d-%H%M)" \
   --key-file /etc/workspace/backup.key
 
 # Verify every part's SHA-256 and decryption immediately after
-openworkspace backup verify \
+ows backup verify \
   "/mnt/backups/workspace-$(date +%Y%m%d-%H%M)" \
   --key-file /etc/workspace/backup.key
 ```
@@ -201,10 +201,10 @@ Always restore into an **empty** `WORKSPACE_DATA` directory and (for PostgreSQL)
 
 ```sh
 # Production restore (starts held until a deployment admin reviews re-applied revocations and releases)
-openworkspace restore /mnt/backups/workspace-20261205-0200 --key-file /etc/workspace/backup.key
+ows restore /mnt/backups/workspace-20261205-0200 --key-file /etc/workspace/backup.key
 
 # Non-destructive drill in an isolated environment (never writes to the production journal, pauses outside webhooks)
-openworkspace restore /mnt/backups/workspace-20261205-0200 \
+ows restore /mnt/backups/workspace-20261205-0200 \
   --key-file /etc/workspace/backup.key \
   --journal /mnt/journal \
   --apart \
@@ -214,7 +214,7 @@ openworkspace restore /mnt/backups/workspace-20261205-0200 \
 After starting a restored server:
 1. Sign in as a deployment administrator and open **Admin › Reporting › Backup and restore**.
 2. Inspect the re-applied revocations and any warnings.
-3. Release the hold in Admin or with `openworkspace workspace restore release --id <restore-id>`.
+3. Release the hold in Admin or with `ows workspace restore release --id <restore-id>`.
 
 ### Safe single-machine upgrades
 
@@ -225,12 +225,12 @@ Stored data survives every upgrade from the first trial version onward, guarded 
 3. Run the upgrade with the deployment's environment loaded:
 
    ```sh
-   sudo sh -c 'set -a; . /etc/workspace/production.env; set +a; openworkspace upgrade'
+   sudo sh -c 'set -a; . /etc/workspace/production.env; set +a; ows upgrade'
    ```
 
    For container deployments, pull the new image tag and run `docker compose up -d`.
 4. Watch graceful shutdown and startup: on `SIGTERM`, Open Workspace flips `/readyz` and `/workspace-api/health/ready` to `503`, drains active requests and tasks up to `WORKSPACE_DRAIN_SECONDS` (default 30s), runs any additive schema migrations once on startup, and returns `200` when ready.
-5. Verify with `curl -fsS http://127.0.0.1:3010/readyz` and `openworkspace admin monitoring health get`. If a new release fails to become ready, roll back to the previous image/binary (or restore the pre-upgrade backup if data was mutated).
+5. Verify with `curl -fsS http://127.0.0.1:3010/readyz` and `ows admin monitoring health get`. If a new release fails to become ready, roll back to the previous image/binary (or restore the pre-upgrade backup if data was mutated).
 
 ### Protecting source databases for Flows data sync
 
@@ -264,7 +264,7 @@ Deployment administrators can retrieve a structured JSON snapshot of readiness, 
 
 ```sh
 # Using the CLI (signed in as a deployment administrator)
-openworkspace admin monitoring health get
+ows admin monitoring health get
 
 # Or directly over HTTP
 curl -fsS -X POST https://workspace.example.com/workspace-api/capabilities/admin.monitoring.health.get \
@@ -347,7 +347,7 @@ All metrics use Prometheus text exposition format 0.0.4 and never include secret
 | --- | --- | --- |
 | Process exits immediately at startup | `journalctl -u open-workspace -n 100 --no-pager` (or `docker compose logs --tail=100 workspace`) | Fix the invalid `WORKSPACE_*` variable or JSON key named in the `SettingError` message. Check for typos in unknown-variable warnings. |
 | Browser loads JSON/404 instead of the web UI | `curl -i http://127.0.0.1:3010/` | Set `WORKSPACE_WEB_ROOT` to the built `dist/` folder, or verify your reverse proxy serves the static bundle. |
-| Server starts but users cannot sign in after a restore | `curl -fsS http://127.0.0.1:3010/readyz` and check startup log for "held" | Sign in as a deployment administrator and release the restore hold in **Admin › Reporting › Backup and restore** or via `openworkspace workspace restore release --id <id>`. |
+| Server starts but users cannot sign in after a restore | `curl -fsS http://127.0.0.1:3010/readyz` and check startup log for "held" | Sign in as a deployment administrator and release the restore hold in **Admin › Reporting › Backup and restore** or via `ows workspace restore release --id <id>`. |
 
 ### Database issues
 
@@ -362,7 +362,7 @@ All metrics use Prometheus text exposition format 0.0.4 and never include secret
 | Symptom | Diagnosis command | Fix |
 | --- | --- | --- |
 | Browser shows certificate warning or blocks camera/microphone/passkeys | `openssl s_client -connect <host>:<port> -servername <host> </dev/null 2>/dev/null \| openssl x509 -noout -dates -subject -ext subjectAltName` | Confirm the certificate matches the exact domain or private IPv4 address in `WORKSPACE_URL`, is not expired, and (for LAN CA) that the public `root.pem` / `.mobileconfig` is trusted on the device. |
-| `OpenWorkspaceTlsCertificateExpiringSoon` alert firing | `openworkspace workspace https get` (public ACME) or `openworkspace admin monitoring health get` | Check DNS provider credentials in **Admin › Account › HTTPS and device trust** (for ACME), or run `openworkspace https renew --data "$WORKSPACE_DATA"` (for LAN CA). |
+| `OpenWorkspaceTlsCertificateExpiringSoon` alert firing | `ows workspace https get` (public ACME) or `ows admin monitoring health get` | Check DNS provider credentials in **Admin › Account › HTTPS and device trust** (for ACME), or run `ows https renew --data "$WORKSPACE_DATA"` (for LAN CA). |
 | Organizations requiring HTTPS refuse requests behind a reverse proxy | Inspect `WORKSPACE_TRUSTED_PROXIES` and proxy `X-Forwarded-Proto` header | Add the proxy's IP/CIDR to `WORKSPACE_TRUSTED_PROXIES` and restart. |
 
 ### Meet media and recording issues
@@ -376,22 +376,22 @@ All metrics use Prometheus text exposition format 0.0.4 and never include secret
 
 | Symptom | Diagnosis command | Fix |
 | --- | --- | --- |
-| Outbound invitations or notices fail with `not_configured` | `openworkspace outbound sender get` | Verify an organization domain in **Admin › Account › Domains** and set `outbound.route` to `server` or `smtp` in **Admin › Apps › Workspace mail**. |
-| Messages rejected as spam or bounced by external providers | `dig +short TXT example.com`, `dig +short TXT <selector>._domainkey.example.com`, `dig +short TXT _dmarc.example.com` | Publish matching SPF, DKIM, and DMARC records ([workspace-mail.md](workspace-mail.md#3-publish-spf-dkim-and-dmarc)) and re-test with `openworkspace outbound message test`. |
+| Outbound invitations or notices fail with `not_configured` | `ows outbound sender get` | Verify an organization domain in **Admin › Account › Domains** and set `outbound.route` to `server` or `smtp` in **Admin › Apps › Workspace mail**. |
+| Messages rejected as spam or bounced by external providers | `dig +short TXT example.com`, `dig +short TXT <selector>._domainkey.example.com`, `dig +short TXT _dmarc.example.com` | Publish matching SPF, DKIM, and DMARC records ([workspace-mail.md](workspace-mail.md#3-publish-spf-dkim-and-dmarc)) and re-test with `ows outbound message test`. |
 
 ### Queue and outbox issues
 
 | Symptom | Diagnosis command | Fix |
 | --- | --- | --- |
-| `OpenWorkspaceTaskQueueBacklog` or `OpenWorkspaceOutboxLagHigh` alert firing | `openworkspace admin monitoring health get` and `openworkspace admin queue list` | Confirm `worker.state` is `running` (not `disabled` via `WORKSPACE_WORKER=off` or `held` after a restore). Check server logs for failing downstream services (models, SMTP, covers). |
-| `OpenWorkspaceTaskDeadLetters` alert firing | `openworkspace admin task list --states failed` | Inspect each failed task's error code and message; fix the underlying external dependency, then retry with `openworkspace admin task retry --id <task-id>`. |
+| `OpenWorkspaceTaskQueueBacklog` or `OpenWorkspaceOutboxLagHigh` alert firing | `ows admin monitoring health get` and `ows admin queue list` | Confirm `worker.state` is `running` (not `disabled` via `WORKSPACE_WORKER=off` or `held` after a restore). Check server logs for failing downstream services (models, SMTP, covers). |
+| `OpenWorkspaceTaskDeadLetters` alert firing | `ows admin task list --states failed` | Inspect each failed task's error code and message; fix the underlying external dependency, then retry with `ows admin task retry --id <task-id>`. |
 
 ### Browser and session issues
 
 | Symptom | Diagnosis command | Fix |
 | --- | --- | --- |
 | Users stuck in a sign-in loop or receiving `401` after login | Check `WORKSPACE_URL` vs the browser address bar and inspect `Set-Cookie` headers | `WORKSPACE_URL` must match the exact scheme, host, and port users open. Requests with a mismatched `Origin` are treated as unauthenticated. |
-| Protected files refuse to open in a browser | `openworkspace admin access explain --user <id> --file <id>` | Verify the user's browser is approved for the protected folder/Shared drive and has completed WebAuthn re-verification if required. |
+| Protected files refuse to open in a browser | `ows admin access explain --user <id> --file <id>` | Verify the user's browser is approved for the protected folder/Shared drive and has completed WebAuthn re-verification if required. |
 | Live updates or collaborative editing disconnect immediately | Inspect reverse proxy WebSocket config and `workspace_websocket_connections` metric | Ensure the reverse proxy passes `Upgrade` and `Connection: upgrade` with adequate idle read timeouts for `/workspace-api/live` and `/universer-api/*`. |
 
 ---

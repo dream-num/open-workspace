@@ -53,7 +53,7 @@ test("each protocol presents named capabilities in its own language and preserve
   const error = new WorkspaceError("invalid_input", "Unknown sheet.", { hint, hintCapabilities: ["office.sheet.read"], detail: { field: "sheet" } });
   assert.deepEqual(errorForChannel(error, "http"), { ...error.toBody(), retryable: false });
   assert.equal(errorForChannel(error, "mcp").hint, "Look up the sheets with `office_sheet_read`.");
-  assert.equal(errorForChannel(error, "cli").hint, "Look up the sheets with `openworkspace office sheet read`.");
+  assert.equal(errorForChannel(error, "cli").hint, "Look up the sheets with `ows office sheet read`.");
   assert.equal(errorForChannel(new WorkspaceError("unavailable", "Temporary failure."), "cli").retryable, true);
   assert.equal(errorForChannel(new WorkspaceError("unavailable", "Permanent failure.", { retryable: false }), "cli").retryable, false);
 });
@@ -61,7 +61,7 @@ test("each protocol presents named capabilities in its own language and preserve
 test("domains and file names stay intact when a hint also references a capability", () => {
   const hint = "At `accounts.google.com`, open `budget.final.xlsx`, then call `office.sheet.read`.";
   assert.equal(hintFor(hint, "mcp", ["office.sheet.read"]), hint.replace("office.sheet.read", "office_sheet_read"));
-  assert.equal(hintFor(hint, "cli", ["office.sheet.read"]), hint.replace("office.sheet.read", "openworkspace office sheet read"));
+  assert.equal(hintFor(hint, "cli", ["office.sheet.read"]), hint.replace("office.sheet.read", "ows office sheet read"));
   assert.equal(hintFor(hint, "cli"), hint);
 });
 

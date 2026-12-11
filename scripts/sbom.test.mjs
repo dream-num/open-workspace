@@ -385,7 +385,7 @@ test("scripts/sbom.mjs produces identical SBOM and MIT licenses on Linux when ma
 test(".github/workflows/release.yml validates version, isolates dry_run, prevents races, and signs releases (RD.2, AC 18)", () => {
   const path = join(root, ".github/workflows/release.yml");
   assert.ok(existsSync(path), ".github/workflows/release.yml must exist");
-  const yaml = readFileSync(path, "utf8");
+  const yaml = readFileSync(path, "utf8").replace(/\r\n/g, "\n");
 
   // Triggers, tag-scoped concurrency, and dry-run/version inputs.
   assert.match(yaml, /tags:\s*\n\s*-\s*["']?v\*["']?/);

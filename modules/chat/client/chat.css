@@ -6,7 +6,7 @@
  */
 .ch { height: 100dvh; display: flex; flex-direction: column; background: var(--ow-color-page); color: var(--ow-color-on-surface); font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
 .ch *, .ch *::before, .ch *::after { box-sizing: border-box; }
-.ch button { font: inherit; color: inherit; cursor: pointer; }
+:where(.ch) button { font: inherit; color: inherit; cursor: pointer; }
 .ch button:disabled { cursor: default; opacity: .5; }
 .ch a { color: inherit; text-decoration: none; }
 .ch h1, .ch h2, .ch p { margin: 0; }

@@ -13,7 +13,7 @@
 // acts as the account (a master login).
 //
 // Started without --config it keeps its state in memory and listens on 127.0.0.1:$PORT; JMAP_SEED=1 makes the
-// demonstration domain with Alice and Bob and turns relaying off, as `openworkspace add mail --test` does.
+// demonstration domain with Alice and Bob and turns relaying off, as `ows add mail --test` does.
 // The first line it prints is `JMAP stand-in at <address>`.
 //
 // For Web Mail (E2) it also keeps group accounts, which cannot sign in and which their members see as shared accounts

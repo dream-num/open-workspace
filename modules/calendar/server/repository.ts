@@ -137,6 +137,8 @@ export interface CalendarRecord {
   primary: boolean;
   /** Personal calendar vs shared team calendar (BP34). */
   kind?: CalendarKind;
+  /** Private mirror. Its selected outside calendar cannot change while the mirror is connected. */
+  googleSync?: { accountId: string; label: string; enabled: boolean; cursor?: string };
   organization: OrganizationAccess;
   version: number;
   createdAt: number;
@@ -162,6 +164,12 @@ export interface EventRecord {
   resources?: EventResourceBooking[];
   /** Provenance when the event was automatically extracted from Mail (BP34). */
   mailSource?: EventMailSource;
+  /** Display-only outside identities never grant access to a workspace calendar. */
+  googleMeeting?: {
+    organizer: boolean; joinUrl?: string; guestsIncomplete?: boolean;
+    guests: { email: string; name?: string; response: string; self?: boolean }[];
+    instances?: Record<string, { id: string; etag?: string; cancelled?: boolean; guests?: { email: string; response: string; self?: boolean }[] }>;
+  };
   /** The people invited, by id. Being invited lets a person see the event, and nothing it links (COM-07). */
   attendees: string[];
   /**

@@ -109,7 +109,7 @@ export default function PrivateConversation() {
       <AgentMark store={thread.store} size={32}/>
       <div className="cp-agent-heading-title">
         <h1>{name}</h1>
-        {agent?.label && agent.label !== name && <span className="cp-agent-heading-subtitle">{agent.label}</span>}
+        {agent?.name && <span className="cp-agent-heading-subtitle">{t("copilot.agent.title")}</span>}
       </div>
       {conversation && <div className="cp-agent-heading-actions">
         {conversation.highlightPreferences && <HighlightSettings key={conversation.highlightPreferences.version} preferences={conversation.highlightPreferences}/>}

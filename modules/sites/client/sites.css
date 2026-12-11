@@ -28,15 +28,6 @@
 @supports (appearance: base-select) {
   .ss-page-pick select { padding-inline: 10px; }
 }
-/* Material Web draws each button, its state layer and focus ring. Map its theme to the active interface pack. */
-.ss-editor {
-  --md-sys-color-primary: var(--ow-color-primary);
-  --md-sys-color-secondary-container: var(--ow-color-secondary-container);
-  --md-sys-color-on-secondary-container: var(--ow-color-on-secondary-container);
-  --md-sys-color-outline: var(--ow-color-outline);
-  --md-sys-color-on-surface: var(--ow-color-on-surface);
-  --md-sys-typescale-label-large-font: var(--ow-font-family-display);
-}
 .ss-canvas-bar md-text-button[data-active] { background: var(--ow-color-secondary-container); border-radius: var(--ow-radius-full); }
 .ss-canvas-frame, .ss-source, .ss-frame-message { flex: 1; width: 100%; border: 0; border-radius: var(--ow-radius-8); background: var(--ow-color-surface); box-shadow: var(--ow-elevation-control); }
 .ss-frame-message { display: grid; place-items: center; color: var(--ow-color-on-surface-muted); padding: 24px; text-align: center; }

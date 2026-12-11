@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { api, call, closeAccounts, PAGE, prepareAccounts, visit, workIn } from "./support/accounts";
+import { api, call, closeAccounts, PAGE, prepareAccounts, visit, workIn, workTogetherInNewOrganization } from "./support/accounts";
 
 /*
  * Work without a model (AP7; AGP-072, AGP-073, AGP-AT-01), as a person sees it. In an organization of her own, where
@@ -107,8 +107,8 @@ test("BP70 Part P.3 without a model: AI pages/tabs hidden, approval due today P0
   let worktreeVersion = 0;
 
   await hedy.setViewportSize({ width: 1440, height: 900 });
-  await workIn(hedy, "default");
-  await workIn(grace, "default");
+  // An open mail incident in the shared workspace would absorb the TLS signal during correlation.
+  const workspace = await workTogetherInNewOrganization(hedy, grace, `Without a model P.3 ${stamp}`);
 
   // Confirm clean no-model state on the accounts server before asserting UI hiding.
   const connections = await call<{ id: string }[]>(hedy, "models.connection.list");
@@ -256,7 +256,7 @@ test("BP70 Part P.3 without a model: AI pages/tabs hidden, approval due today P0
     await call(hedy, "office.review.update", { id: sheet.id, expectedVersion: 0, enabled: true });
 
     const outsideAgent = (await browser.newContext({
-      extraHTTPHeaders: { Authorization: `Bearer ${await connect(hedy, agentName, "default")}` },
+      extraHTTPHeaders: { Authorization: `Bearer ${await connect(hedy, agentName, workspace)}` },
     })).request;
     const writeRes = await outsideAgent.post(api("capabilities/office.sheet.write"), {
       data: { id: sheet.id, cell: "A3", rows: [["Desks", 25]] },

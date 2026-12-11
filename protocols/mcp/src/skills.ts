@@ -14,7 +14,7 @@ import { mayAdminister, skillText, type ServerSkill, type ServerSkills, type Ski
  *   - over MCP as the server's instructions, and as skills by the skills extension (SEP-2640): `skills/list`,
  *     `skills/get`, and each SKILL.md a resource at skill://open-workspace/<name>/SKILL.md;
  *   - as the capabilities `workspace.skills.list` and `workspace.skills.get`, for clients that read no skills (the tool
- *     answers with the same bytes as the resource) and for the command line (`openworkspace skills get core`).
+ *     answers with the same bytes as the resource) and for the command line (`ows skills get core`).
  *
  * Every way asks the registry with the caller: a skill for administrators is listed and read only by a caller who may
  * administer, and for anyone else it is a name nobody has (X9).

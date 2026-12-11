@@ -204,7 +204,7 @@ export function publicHttps(config: Config, keys: Sealer, issuer = issueDnsCerti
       try {
         let ip: string;
         try { ip = await readLanAddress(config.data); }
-        catch { invalid("Enroll the installation's private IPv4 address with openworkspace https init first."); }
+        catch { invalid("Enroll the installation's private IPv4 address with ows https init first."); }
         const next = await openLanEnrollment(config.data, ip!, format);
         lan = { ip: ip!, fingerprint: next.fingerprint };
         if (closed) { next.server.close(); conflict("The installation is shutting down."); }
@@ -219,7 +219,7 @@ export function publicHttps(config: Config, keys: Sealer, issuer = issueDnsCerti
       if (!supported) invalid("Device trust downloads require the account-based single-machine installation.");
       let ip: string;
       try { ip = await readLanAddress(config.data); }
-      catch { invalid("Enroll the installation's private IPv4 address with openworkspace https init first."); }
+      catch { invalid("Enroll the installation's private IPv4 address with ows https init first."); }
       const artifact = await lanTrustArtifact(config.data, ip!, format);
       lan = { ip: artifact.ip, fingerprint: artifact.fingerprint };
       return artifact;

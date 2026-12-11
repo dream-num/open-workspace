@@ -264,6 +264,10 @@ The settings use the existing Agent page controls, with 10 px between fields and
 
 The Agent page shows the organization's check interval and next check in the employee's working time zone inside its existing settings section. Admin uses its existing 40px inputs for an interval count and unit with an 8px gap. These controls use the same frequency and interval model as Calendar.
 
+In a private agent conversation the notification card sits above the composer, with a scrollable area up to 32% of the viewport height. While a conversation waits for approval the card moves into the conversation's scroll area above the confirmation. Send and Allow remain operable at 390 × 844 and 1440 × 900. Allow uses a 40px Material Web filled button and Deny an outlined button, with an 8px gap. The Google pack pairs white text with its primary blue (#0b57d0) on the filled button. [Notification behavior](notifications.md)
+
+The approval names the action in the reader's language, with the proposed folder name where available. Open **Technical details** or expand a step to inspect the exact capability ID. The same workspace messages supply the labels in request previews, pending changes and notifications. An extension can use its public description while its translation is pending.
+
 ## Redesigned side panel, Personal settings modal, and 2-tier composer
 
 The Copilot side panel uses the calm Option A layout across apps and desktop editors, replacing the inline mode quickbar and per-composer audio settings gear with a single-row header, a unified Personal settings modal, and a 2-tier composer card.

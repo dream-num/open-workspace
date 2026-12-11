@@ -61,3 +61,5 @@ For [#663](https://github.com/dream-num/open-workspace/issues/663), a person can
 Personal meeting actions can use a deterministic, conflict-checked slot on the employee’s own calendar. The meeting review integration covers a busy morning, a completely booked day, two competing reservations, a review overtaken by another event and an explicitly selected employee zone. The delayed-worker test advances the clock after approval and before the reserved interval can commit.
 
 For CA6 (`wp/ca6-arrange-meetings`), Calendar declares `calendar.defaultReminderMinutes` (default 10 minutes) in `modules/calendar/server/index.ts` and documents it in `modules/calendar/skills/admin-calendar/SKILL.md` so Chat's space agent thread reminders read the organization's default event notification lead.
+
+Private Google meeting sync (#1328) adds separate consent, a native private calendar, incremental reconciliation and invitation responses. Integration acceptance tracks Google- and workspace-originated single and recurring meetings, including changes to one occurrence and cancellation. Independent edits to both copies are detected. User-facing conflict resolution remains open.

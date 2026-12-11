@@ -443,3 +443,48 @@ test("BP34: Calendar AI scheduling assistant disables cleanly without a model an
     await server.stop();
   }
 });
+
+test("a member can find a coworker and subscribe to an organization-readable calendar", async ({ browser }) => {
+  const pages = await prepareAccounts(browser, "Grace Hopper");
+  const [owner, member] = pages;
+  const name = "Organization calendar " + Date.now().toString(36);
+  try {
+    await visit(owner, "#/calendar/week/2036-06-18");
+    await side(owner).getByRole("button", { name: "Create new calendar" }).click();
+    const create = dialog(owner, "Create new calendar");
+    await create.getByLabel("Name", { exact: true }).fill(name);
+    await create.getByLabel("Calendar type").selectOption("team");
+    await create.getByRole("button", { name: "Create calendar", exact: true }).click();
+    await expect(side(owner).getByRole("region", { name: "My calendars" })).toContainText(name);
+
+    await visit(member, "#/calendar/week/2036-06-18");
+    const people = side(member).getByRole("combobox", { name: "Search for people" });
+    await people.fill("Hedy");
+    await expect(people).toBeFocused();
+    await expect(people).toHaveCSS("outline-style", "none");
+    await expect(people).toHaveCSS("box-shadow", "none");
+    await member.getByRole("option", { name: /Hedy Lamarr/ }).click();
+    await expect(side(member).getByRole("list", { name: "People shown" })).toContainText("Hedy Lamarr");
+
+    const open = side(member).getByRole("button", { name: "Browse shared calendars" });
+    await open.click();
+    const browse = dialog(member, "Browse shared calendars");
+    const search = browse.getByLabel("Search team and organization calendars");
+    await search.fill(name);
+    const row = browse.locator("li", { hasText: name });
+    await row.getByRole("button", { name: "Subscribe", exact: true }).click();
+    await expect(row.getByRole("button", { name: "Unsubscribe", exact: true })).toBeVisible();
+    await browse.getByRole("button", { name: "Done" }).click();
+    await member.reload();
+    const others = side(member).getByRole("region", { name: "Other calendars" });
+    await expect(others).toContainText(name);
+    await open.click();
+    await search.fill(name);
+    await row.getByRole("button", { name: "Unsubscribe", exact: true }).click();
+    await expect(row.getByRole("button", { name: "Subscribe", exact: true })).toBeVisible();
+    await browse.getByRole("button", { name: "Done" }).click();
+    await expect(others).not.toContainText(name);
+  } finally {
+    await closeAccounts(pages);
+  }
+});

@@ -638,10 +638,10 @@ export function createWork(options: WorkOptions) {
     context.localization ??= await options.localize?.(subjectOf(context));
     const person = context.actor.id;
     const hours = await effectiveWorkingHours(registry, context, from);
+    const rule = await wakeSchedule(context);
     return repository.atomically(async store => {
       const work = await store.work(context.workspace, person) ?? { workspace: context.workspace, person, day: dayOf(from, hours.timeZone), calls: 0, version: 0 };
       if (work.stoppedAt !== undefined) return undefined;
-      const rule = await wakeSchedule(context);
       const anchor = work.wakeSchedule?.rule === rule ? work.wakeSchedule.anchor : from;
       const slot = nextScheduledWake(rule, anchor, from, `${context.workspace}\n${person}`, hours, time, afterWake);
       if (!await store.putWork({ ...work, nextWake: slot, wakeSchedule: { rule, anchor }, version: work.version + 1 }, work.version))

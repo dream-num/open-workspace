@@ -188,11 +188,14 @@ test("postgres: CL-12, CL-09 and CL-01: behind the gateway, a machine that joins
   const startedAt = Date.now();
   while (gateway.gateway.current().api.length < 2 && Date.now() - startedAt < 1_500) await wait(20);
   assert.deepEqual(gateway.gateway.current().api.map((entry) => entry.name).sort(), ["second", "third"]);
-  const stopping = second.server.close();
-  await wait(100);
-  const routes = (await second.database.cluster.endpoints()).filter((entry) => entry.node === secondMachine.node);
-  assert.ok(routes.every((entry) => entry.state === "draining") || !routes.length, JSON.stringify(routes));
-  await stopping;
+  // Observe the roster through a live peer while the departing server drains and closes its own pool.
+  await Promise.all([
+    second.server.close(),
+    t.waitFor(async () => {
+      const routes = (await third.database.cluster.endpoints()).filter((entry) => entry.node === secondMachine.node);
+      assert.ok(routes.every((entry) => entry.state === "draining"), JSON.stringify(routes));
+    }, { timeout: Number(common.WORKSPACE_DRAIN_SECONDS) * 1_000 }),
+  ]);
   await gateway.gateway.reload();
   assert.deepEqual(gateway.gateway.current().api.map((entry) => entry.name), ["third"]);
   await wait(500);

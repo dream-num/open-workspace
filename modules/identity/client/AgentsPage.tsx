@@ -10,7 +10,7 @@ import type { AgentOwnerBadge } from "@open-workspace/core/agent-face";
 import { sessionScope, useSession } from "@open-workspace/client-core/account";
 import { AgentAvatar } from "@open-workspace/client-core/AgentAvatar";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
-import { callCapability } from "@open-workspace/client-core/capabilities";
+import { callCapability, capabilityLabel } from "@open-workspace/client-core/capabilities";
 import { ProductBar } from "@open-workspace/client-core/home/bar";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
@@ -203,7 +203,10 @@ function AgentCard({ agent, detail, here, onChange, attempt }: { agent: AgentVie
           <ul className="ma-items">
             {detail.recentActs.slice(0, 5).map((act, index) => <li key={`${act.at}:${act.capability}:${index}`} className="ma-item">
               <div>
-                <span><code>{act.capability}</code> · {act.outcome} · {date(act.at)}</span>
+                <details><summary>{capabilityLabel(t, act.capability)} · {t(act.outcome === "done" ? "identity.agents.state.done"
+                  : act.outcome === "forbidden" ? "identity.agents.state.refused" : "identity.agents.state.failed")} · {date(act.at)}</summary>
+                  <code>{act.capability} · {act.outcome}</code>
+                </details>
               </div>
             </li>)}
           </ul>

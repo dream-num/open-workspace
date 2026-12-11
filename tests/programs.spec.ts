@@ -164,6 +164,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     // BP81 Part CL: external calendar coexistence providers, member account links, busy sync, and optional write-back.
     "calendar_provider_list", "calendar_externalAccount_list", "calendar_externalAccount_connect", "calendar_externalAccount_update",
     "calendar_externalAccount_disconnect", "calendar_externalAccount_sync", "calendar_external_write",
+    "calendar_google_list", "calendar_google_sync",
     // Answering an invitation, for the whole event or one occurrence, or by a mail program's iTIP reply (G7).
     "calendar_event_respond", "calendar_reminder_set",
     "calendar_freebusy_query", "calendar_access_list", "calendar_access_share", "calendar_access_remove",

@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { openWorkspaceDatabase } from "@open-workspace/database/open";
+import { removeTestDirectory } from "@open-workspace/database/testing/directory";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { readConfig } from "@open-workspace/server-core/config";
 import { readNodeFile } from "@open-workspace/server-core/cluster/node-file";
@@ -13,7 +14,7 @@ import { chatInstance, localChatOrganizations } from "./local-chat.ts";
 for (const engine of ["sqlite", "postgres"] as const) {
   test(`N0: each installed Chat homeserver belongs to one organization and revocation stops only that service (${engine})`, async t => {
     const directory = await mkdtemp(join(tmpdir(), "workspace-local-chat-"));
-    t.after(() => rm(directory, { recursive: true, force: true }));
+    t.after(() => removeTestDirectory(directory));
     const pg = engine === "postgres" ? await startTestPostgres() : undefined;
     if (pg) t.after(() => pg.stop());
     const env = { WORKSPACE_DATA: directory, WORKSPACE_DATABASE: engine, ...(pg && { WORKSPACE_DATABASE_URL: await pg.database() }) };

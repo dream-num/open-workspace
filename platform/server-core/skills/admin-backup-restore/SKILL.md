@@ -40,8 +40,8 @@ Without a journal a deployment can still be restored, and is told that revocatio
 ### Backing up while the server runs
 
 1. The administrator makes a key for the backups and keeps it apart from them, in their own store of secrets (Outside the workspace, 1). You never see it.
-2. On the machine: `openworkspace backup --to <a new directory> --key-file <the key's file> [--mail-dir <mail archive directory>]`. It prints the set's id, its time, its parts, whether it is encrypted, whether an external mail archive (`setting:workspace.mailBackupDir` / `--mail-dir`) was included and the journal's last entry. The set is one directory: the database, the files' originals (or the bucket's, with an object store), any configured external mail archive (`mail-archive/`), the configuration without anything that holds a secret, the sealed secret key in an encrypted set, and `manifest.json`, written last. A directory without a manifest is a backup that did not finish.
-3. `openworkspace backup verify <the set> --key-file <the key's file>` answers `"ok": true` and `"opened": true`, with every part's hash. A part changed or missing is named and the command exits with 1.
+2. On the machine: `ows backup --to <a new directory> --key-file <the key's file> [--mail-dir <mail archive directory>]`. It prints the set's id, its time, its parts, whether it is encrypted, whether an external mail archive (`setting:workspace.mailBackupDir` / `--mail-dir`) was included and the journal's last entry. The set is one directory: the database, the files' originals (or the bucket's, with an object store), any configured external mail archive (`mail-archive/`), the configuration without anything that holds a secret, the sealed secret key in an encrypted set, and `manifest.json`, written last. A directory without a manifest is a backup that did not finish.
+3. `ows backup verify <the set> --key-file <the key's file>` answers `"ok": true` and `"opened": true`, with every part's hash. A part changed or missing is named and the command exits with 1.
 4. Schedule both nightly, and copy the sets to another site. For PostgreSQL the machine needs its client tools (`pg_dump`, `pg_restore`) of the server's version or newer.
 
 A cluster is backed up the same way from any machine that holds the stores: PostgreSQL and the object store together, in one set.
@@ -52,7 +52,7 @@ Ask first, every time: a restore replaces what people see with the state of the 
 
 1. Stop the old server if it runs. Keep its journal where it is.
 2. Make the place: an empty directory for `WORKSPACE_DATA` and, for PostgreSQL, a new empty database. The rest of the deployment's settings as they were.
-3. `openworkspace restore <the set> --key-file <the key's file>`. A journal in syslog is exported from the collector to a file and given with `--journal <file>`. An unencrypted set needs the secret key as well. It prints its report and refuses a place that is not empty, a key that does not open the set, and a set of the other database.
+3. `ows restore <the set> --key-file <the key's file>`. A journal in syslog is exported from the collector to a file and given with `--journal <file>`. An unencrypted set needs the secret key as well. It prints its report and refuses a place that is not empty, a key that does not open the set, and a set of the other database.
 4. Start the server. It starts **held**: everyone's session is gone and only the deployment's administrators can sign in; no browser is approved for protected files any more; every command but the release is refused with "held"; outside deliveries, mail and flows wait in their queues.
 5. Read `capability:workspace.restore.get` with the administrator: what was applied again, and what was passed over and why. A step passed over because this version does not know how to apply it is for a person to check by hand. Do not suggest releasing before they read it.
 6. When they say so: `capability:workspace.restore.release` with the restore's `id`. People may sign in again and what waited is delivered.
@@ -62,7 +62,7 @@ Ask first, every time: a restore replaces what people see with the state of the 
 At least every quarter, into a separate environment under another address:
 
 1. Set `WORKSPACE_URL` to the drill's address. Give the restore command and the drill server their own data directory and empty database. For S3, use an empty bucket or an unused `WORKSPACE_S3_PREFIX` within the shared bucket.
-2. `openworkspace restore <the set> --key-file <file> --journal <the journal> --apart --address <the drill's address>`.
+2. `ows restore <the set> --key-file <file> --journal <the journal> --apart --address <the drill's address>`.
 3. Start it. Besides being held, a copy restored apart pauses every outside subscription and never writes the production journal.
 4. Check people and their files, shares and shared drives; open a few files; time it. Releasing the hold lets the drill's people sign in; outside subscriptions stay paused.
 

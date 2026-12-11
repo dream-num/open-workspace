@@ -1,3 +1,4 @@
+import { PeopleList, type PickerEntry } from "@open-workspace/client-core/people/PeoplePicker";
 import { Checkbox } from "@open-workspace/client-core/ui/Checkbox";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
@@ -160,6 +161,8 @@ function CalendarGrid({ app, route }: AppPageProps) {
   const [others, setOthers] = useState<Other[]>([]);
   const [directory, setDirectory] = useState<Member[]>([]);
   const [search, setSearch] = useState("");
+  const [peopleOpen, setPeopleOpen] = useState(false);
+  const [activePerson, setActivePerson] = useState(0);
   const [dialog, setDialog] = useState<Dialog>();
   useEffect(() => {
     if (!finding || dialog) return;
@@ -449,6 +452,29 @@ function CalendarGrid({ app, route }: AppPageProps) {
   const loadLocationsNow = useRef(loadLocations);
   loadLocationsNow.current = loadLocations;
   const soon = useRef<number>(undefined);
+  const mirroredCalendars = calendars.filter(c => c.id.startsWith("google-") && c.owner.id === me).map(c => c.id).sort().join(",");
+  useEffect(() => {
+    if (!mirroredCalendars) return;
+    let alive = true, running = false;
+    async function refresh() {
+      if (!alive || running || document.hidden) return;
+      running = true;
+      try {
+        const accounts = await calendarApi.externalAccounts();
+        let changed = false;
+        for (const account of accounts.filter(a => a.meetingSyncEnabled && a.canWrite)) {
+          const result = await calendarApi.syncMeetings(account.id);
+          changed ||= result.changed > 0;
+        }
+        if (alive && changed) loadNow.current();
+      } catch (error) { if (alive) setProblem(error instanceof Error ? error.message : String(error)); }
+      finally { running = false; }
+    }
+    void refresh();
+    const timer = window.setInterval(refresh, 30000);
+    window.addEventListener("focus", refresh);
+    return () => { alive = false; window.clearInterval(timer); window.removeEventListener("focus", refresh); };
+  }, [mirroredCalendars]);
   useLiveEvents(["calendar.*"], () => {
     if (soon.current !== undefined) return;
     soon.current = window.setTimeout(() => { soon.current = undefined; loadNow.current(); loadCalendars(); loadLocationsNow.current(); }, 150);
@@ -580,12 +606,19 @@ function CalendarGrid({ app, route }: AppPageProps) {
   const miniMonth = parsePlainDate(mini).month;
   const weekDays = daysOf({ view: "week", date: today }, firstDay);
   const activeDaySet = useMemo(() => new Set(place.view === "year" || place.view === "schedule" ? [place.date] : days), [place.view, place.date, days]);
-  const addOther = () => {
-    const text = search.trim().toLowerCase();
-    const found = otherMembers.find((member) => member.name.toLowerCase() === text || member.email?.toLowerCase() === text || member.userId.toLowerCase() === text);
-    if (found && !others.some((other) => other.id === found.userId)) setOthers([...others, { id: found.userId, name: found.name }]);
+  const peopleQuery = search.trim().toLowerCase();
+  const matches = peopleQuery ? otherMembers.filter(member =>
+    !others.some(other => other.id === member.userId) &&
+    [member.name, member.email, member.userId].some(value => value?.toLowerCase().includes(peopleQuery))) : [];
+  const candidates: PickerEntry[] = matches.slice(0, 20).map(member => ({
+    id: member.userId, name: member.name, email: member.email, kind: "person",
+  }));
+  const showingPeople = peopleOpen && Boolean(peopleQuery);
+  function showPerson(entry: PickerEntry) {
+    setOthers(current => current.some(person => person.id === entry.id) ? current : [...current, { id: entry.id, name: entry.name }]);
     setSearch("");
-  };
+    setPeopleOpen(false);
+  }
 
   if (tasks) {
     return <div className="cal-page">
@@ -643,10 +676,25 @@ function CalendarGrid({ app, route }: AppPageProps) {
           <div className="cal-people-heading">{t("calendar.meetWith")}</div>
           <div className="cal-people-box">
             <Users size={18} aria-hidden/>
-            <input list="cal-people" type="search" aria-label={t("calendar.searchPeople")} placeholder={t("calendar.searchPeople")} value={search}
-              onChange={(change) => setSearch(change.target.value)} onKeyDown={(key) => { if (key.key === "Enter" && !composing(key)) { key.preventDefault(); addOther(); } }}/>
+            <input type="search" role="combobox" autoComplete="off" aria-autocomplete="list" aria-expanded={showingPeople}
+              aria-controls={showingPeople ? "cal-people-results" : undefined}
+              aria-activedescendant={showingPeople && candidates[activePerson] ? `cal-people-results-${activePerson}` : undefined}
+              aria-label={t("calendar.searchPeople")} placeholder={t("calendar.searchPeople")} value={search}
+              onFocus={() => setPeopleOpen(true)} onBlur={() => setPeopleOpen(false)}
+              onChange={e => { setSearch(e.target.value); setActivePerson(0); setPeopleOpen(true); }}
+              onKeyDown={e => {
+                if (composing(e)) return;
+                if (e.key === "Escape") { setPeopleOpen(false); return; }
+                if (e.key === "Enter" && showingPeople && candidates[activePerson]) { e.preventDefault(); showPerson(candidates[activePerson]); }
+                if ((e.key === "ArrowDown" || e.key === "ArrowUp") && candidates.length) {
+                  e.preventDefault();
+                  setPeopleOpen(true);
+                  setActivePerson((activePerson + (e.key === "ArrowDown" ? 1 : -1) + candidates.length) % candidates.length);
+                }
+              }}/>
+            {showingPeople && <div className="pp-popup"><PeopleList id="cal-people-results" label={t("workspace.people.people")}
+              results={candidates} more={matches.length > candidates.length} active={activePerson} onActive={setActivePerson} onPick={showPerson}/></div>}
           </div>
-          <datalist id="cal-people">{otherMembers.map((member) => <option key={member.userId} value={member.name}>{member.email}</option>)}</datalist>
           {others.length > 0 && <ul aria-label={t("calendar.peopleShown")}>{others.map((other) => {
             const loc = other.answer?.workingLocations?.find((entry) => entry.date === place.date) ?? other.answer?.workingLocations?.[0];
             const locLabel = loc ? (loc.buildingName ?? loc.label ?? t(`calendar.workloc.kind.${loc.kind}`)) : undefined;
@@ -756,7 +804,7 @@ function CalendarGrid({ app, route }: AppPageProps) {
     {dialog?.kind === "workLocation" && <WorkLocationDialog date={dialog.date} onClose={() => setDialog(undefined)} onSaved={saved}/>}
     {dialog?.kind === "insights" && <TimeInsightsDialog from={from} to={to} zone={zone} onClose={() => setDialog(undefined)}/>}
     {dialog?.kind === "mailEvents" && <EventsFromMailDialog zone={zone} onClose={() => setDialog(undefined)} onSynced={(msg) => { setSnack(msg); load(); }}/>}
-    {dialog?.kind === "externalCalendars" && <ExternalCalendarsDialog onClose={() => setDialog(undefined)} onChanged={(msg) => { setSnack(msg); load(); }}/>}
+    {dialog?.kind === "externalCalendars" && <ExternalCalendarsDialog onClose={() => setDialog(undefined)} onChanged={(msg) => { setSnack(msg); loadCalendars(); load(); }}/>}
     {dialog?.kind === "todo" && <TodoPanel key={dialog.todo?.id ?? "new"} todo={dialog.todo} draft={dialog.draft} lists={todoLists} zone={zone} me={me}
       onClose={() => setDialog(undefined)} onChanged={(message, keepOpen) => { if (keepOpen) { setSnack(message); loadTodos(); } else saved(message); }}/>}
     <TodoMentionNotice onChanged={() => loadTodos()}/>

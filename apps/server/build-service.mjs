@@ -67,7 +67,7 @@ export async function buildService(kind, output, standalone = false) {
     const version = dependencies["sherpa-onnx-node"];
     const lock = await readFile(join(service, "pnpm-lock.yaml"), "utf8");
     const integrity = {};
-    for (const [, name, release, digest] of lock.matchAll(/^  (sherpa-onnx-[\w-]+)@([\d.]+):\n    resolution: \{integrity: sha512-([A-Za-z0-9+/=]+)\}/gm)) {
+    for (const [, name, release, digest] of lock.matchAll(/^  (sherpa-onnx-[\w-]+)@([\d.]+):\r?\n    resolution: \{integrity: sha512-([A-Za-z0-9+/=]+)\}/gm)) {
       if (release === version) integrity[name] = digest;
     }
     if (!integrity["sherpa-onnx-node"]) throw new Error("No integrity found for the pinned speech runtime.");

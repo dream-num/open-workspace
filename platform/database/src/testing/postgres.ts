@@ -15,6 +15,8 @@ import pg from "pg";
 export interface TestPostgres {
   /** The address of a new, empty database. */
   database(): Promise<string>;
+  /** Drop the databases made by this fixture while keeping its server available. */
+  clear(): Promise<void>;
   stop(): Promise<void>;
 }
 
@@ -46,6 +48,8 @@ export async function startTestPostgres(given = process.env.WORKSPACE_TEST_DATAB
     const server = new EmbeddedPostgres({
       // The fixture removes the whole directory after stop, including files Windows still has open.
       databaseDir: join(directory, "data"), port, user: "workspace", password: "workspace", persistent: true,
+      // On Windows an orphaned I/O worker can keep the test process's output pipes open after stop().
+      postgresFlags: process.platform === "win32" ? ["-c", "io_method=sync"] : [],
       createPostgresUser: process.getuid?.() === 0, onLog: () => {}, onError: () => {},
     });
     await server.initialise();
@@ -56,19 +60,26 @@ export async function startTestPostgres(given = process.env.WORKSPACE_TEST_DATAB
       removeTestDirectory(directory);
     };
   }
-  const made: string[] = [];
+  const made = new Set<string>();
+  async function clear() {
+    for (const name of made) {
+      await run(admin, `DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+      made.delete(name);
+    }
+  }
   return {
     async database() {
       const name = `workspace_test_${randomBytes(6).toString("hex")}`;
       await run(admin, `CREATE DATABASE ${name}`);
-      made.push(name);
+      made.add(name);
       const url = new URL(admin);
       url.pathname = `/${name}`;
       return url.toString();
     },
+    clear,
     async stop() {
       // A service outlives the tests, so what they made in it is dropped; an embedded one goes as a whole.
-      if (given) for (const name of made) await run(admin, `DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+      if (given) await clear();
       await end();
     },
   };

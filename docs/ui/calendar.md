@@ -135,7 +135,7 @@ The occurrence details use an ordinary document link alongside the agenda and at
 
 ## Suggested times for two people
 
-Adding one guest to an unsaved timed event on the organizer’s primary calendar exposes **Suggest a time** under the guest list. In production Chrome at 1440 × 900, the event dialog is 448 px wide. The proposed start and end each include their time zone. **Use this time** fills the draft; **Save** sends the invitation. A change to the guest, duration, date or zone discards a pending answer. The [two-account browser scenario](../../tests/calendar-scheduling.spec.ts) attaches the current desktop capture and the measured control bounds.
+Adding one guest to an unsaved timed event on the organizer’s primary calendar exposes **Suggest a time** under the guest list. In production Chrome at 1440 × 900, the expanded event dialog is 1040 px wide. The proposed start and end each include their time zone. **Use this time** fills the draft; **Save** sends the invitation. A change to the guest, duration, date or zone discards a pending answer. The [two-account browser scenario](../../tests/calendar-scheduling.spec.ts) attaches the current desktop capture and the measured control bounds.
 
 Google shows suggested times after guests are added to an event and lets the organizer select one before saving. It also documents editing existing events and asking for more suggestions. The two-person Workspace scenario covers one suggested start on the selected date. A live measurement of Google’s suggested-times panel remains open. [Google Calendar guide](https://support.google.com/calendar/answer/16690875)
 
@@ -146,3 +146,31 @@ An organizer opens the event from Meet to reschedule or cancel it. An invitee op
 The guest list uses a 32 px avatar and a 16 px response badge with a 2 px surface border. Accepted and declined invitations use a check and a cross. A pending invitation keeps the avatar clear. Text accompanies each state, including tentative responses and delegated attendance. The meeting action is shown near the time and guests, following the Google Calendar event surface.
 
 ![Chat controls and invitation responses before and after, and meeting actions in Google Calendar and Open Calendar](screens/meeting-controls.png)
+
+## External calendar connection
+
+At 1360 × 960 the previous Done footer started at y=607 and overlapped the write-consent checkbox at y=634. The form now scrolls independently between the header and the footer. The account and token inputs, write consent and Done were exercised at 1360 × 960, 1024 × 620 and 390 × 690.
+
+![External calendar connection before and after the footer fix](screens/calendar-external-dialog.png)
+
+A Google-originated meeting contributes availability. Google displays the event and attendee responses in its details. When a person opts to create a Google copy of an Open Calendar meeting, Google displays the Open Meet URL in the event description.
+
+### Calendar controls and expanded editing
+
+In the Google skin, the external-calendar account, token and provider fields measured 56 px high. The shared checkbox measured 18 × 18 px in the form and the sidebar. The previous external-calendar checkbox measured 22 × 16 px because a text-input padding rule also applied to checkboxes. The whole label toggles the checkbox and Space toggles it with keyboard focus.
+
+The grid composer shows a date and time summary followed by time zone and recurrence. Activating the summary opens the editable fields. The guest picker carries people into the full editor, including the organization's default conferencing choice. On viewports at least 900 px wide the full editor has separate columns for event details and guests, up to a total width of 1040 px. Narrower screens use one column.
+
+The comparison below shows the title, event-type choices and schedule summary at the same scale in Chrome. The available event types depend on the enabled applications and account.
+
+![Google Calendar and Open Workspace quick event controls](screens/calendar-quick-controls.png)
+
+### Toolbar, Tasks and search
+
+The drawer precedes the calendar mark. On desktop the date navigation starts beside the 256 px sidebar. Search, Calendar settings, the current view and the Calendar/Tasks switch sit at the other end of the flexible title. Returning from Tasks restores the previous calendar view and date. A deployment without the to-do service shows the unavailable choice disabled.
+
+Opening Search focuses the 720 px search field and keeps the current grid visible. Submitting replaces the grid with chronological occurrence rows. The date, color, time and title lead each row. A result opens the existing event detail view. Back returns to the original date and view. Search options cover calendar, participant or organizer, location, excluded words and inclusive dates. By default the selected calendar year and five years on either side are searched. Read access and occurrence-specific invitations apply to results.
+
+Quick create fades and scales into place from the side of the selected time slot over 180 ms. Closing the anchored card with its close button or Escape takes 100 ms. Reduced-motion preferences bypass both effects.
+
+![Google Calendar and Open Workspace search results in Chrome](screens/calendar-search-results.png)

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { appointmentMeetingType } from "@open-workspace/calendar-contracts/booking";
 import {
   calendarProviderKinds,
   externalAccountStatuses,
@@ -502,6 +503,7 @@ export interface CalendarCoexistenceDeps {
   adminPrivileges?: () => AdminPrivilegeService | undefined;
   addressRules?: () => AddressRules | Promise<AddressRules>;
   fetch?: typeof fetch;
+  meetingLink?: (context: ExecutionContext, meetingId: string) => Promise<string>;
   cacheTtlMs?: number;
   failureBackoffMs?: number;
 }
@@ -855,8 +857,15 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
       ...(record.description ? { description: record.description } : {}),
       ...(record.location ? { location: record.location } : {}),
       uid: record.series.uid,
+      ...(record.series.recurrence ? { recurrence: record.series.recurrence } : {}),
+      ...(record.series.time.kind === "allDay" ? { allDay: { start: record.series.time.start, end: record.series.time.end } } : {}),
     };
     try {
+      const meeting = record.attachments.find((item) => item.type === appointmentMeetingType);
+      if (connection.kind === "google" && meeting && deps.meetingLink) {
+        const link = await deps.meetingLink(context, meeting.id);
+        writeInput.description = [record.description, link].filter(Boolean).join("\n\n");
+      }
       const rules = await resolveAddressRules();
       const result = await provider.writeEvent(
         {

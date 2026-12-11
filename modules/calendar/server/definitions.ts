@@ -320,8 +320,12 @@ export const eventOperations = {
     input: {
       type: "object", additionalProperties: false, required: ["from", "to"],
       properties: {
+        search: { type: "object", additionalProperties: false, description: "Search readable event details in a range of up to eleven years. Private busy placeholders are excluded.", properties: {
+          words: { type: "string", maxLength: 500 }, without: { type: "string", maxLength: 500 },
+          location: { type: "string", maxLength: 500 }, person: { type: "string", maxLength: 500 },
+        } },
         calendars: { type: "array", maxItems: 50, items: calendarId, description: "The calendars to read. Left out: every calendar the caller reads, and their invitations." },
-        ...range, timeZone: { ...timeZoneSchema, description: "Whose wall clock all-day and floating events are placed on. Left out: the caller's own." },
+        ...range, to: { ...instantSchema, description: "Exclusive end. The maximum range is 400 days, or eleven years with search." }, timeZone: { ...timeZoneSchema, description: "Whose wall clock all-day and floating events are placed on. Left out: the caller's own." },
       },
     },
     output: {

@@ -83,7 +83,7 @@ export const remote: FileStore = {
     if (saved.savedAt) known.set(id, saved.savedAt);
   },
   copy: async (id, name) => (await call(routes.fileCopy(id), json("POST", { name }))).json(),
-  convert: async (id, kind) => (await call(routes.fileConversion(id), json("POST", { kind }))).json(),
+  convert: async (id, kind, options) => (await call(routes.fileConversion(id), json("POST", { kind, ...options }))).json(),
   remove: async (id) => (await (await call(routes.file(id), { method: "DELETE" })).json()).removed,
   parts: filePartsThrough(call),
 };

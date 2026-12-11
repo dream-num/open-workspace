@@ -23,16 +23,23 @@ function quarters(width: number, height: number) {
 }
 const le16 = (value: number) => [value & 255, (value >> 8) & 255], le32 = (value: number) => [...le16(value), ...le16(value >>> 16)];
 
-interface Tiff { width: number; height: number; data: Uint8Array; orientation?: number; compression?: number; pages?: number; strips?: number }
-/** A TIFF of 8-bit RGB rows in one strip, written by hand so that its header can lie. */
-function tiff({ width, height, data, orientation = 1, compression = 1, pages = 1, strips = 1 }: Tiff) {
+interface Tiff {
+  width: number; height: number; data: Uint8Array; orientation?: number; compression?: number; pages?: number; strips?: number;
+  /** How the samples are to be read, and the differences between them: RGB, and none. */
+  photometric?: number; predictor?: number;
+  /** The rows lie in one tile of this size in place of a strip. */
+  tile?: { width: number; height: number };
+}
+/** A TIFF of 8-bit RGB rows in one strip or one tile, written by hand so that its header can lie. */
+function tiff({ width, height, data, orientation = 1, compression = 1, pages = 1, strips = 1, photometric = 2, predictor = 1, tile }: Tiff) {
   const parts: Uint8Array[] = [Buffer.from("II*\0"), Buffer.from(le32(8))];
-  const tags = 10, directory = 2 + tags * 12 + 4, bits = 8 + directory * pages, strip = bits + 6;
+  const tags = tile ? 12 : 11, directory = 2 + tags * 12 + 4, bits = 8 + directory * pages, strip = bits + 6;
   const entry = (tag: number, type: number, count: number, value: number) => [...le16(tag), ...le16(type), ...le32(count), ...le32(value)];
   for (let page = 0; page < pages; page++) {
     parts.push(Buffer.from([...le16(tags), ...entry(256, 4, 1, width), ...entry(257, 4, 1, height), ...entry(258, 3, 3, bits), ...entry(259, 3, 1, compression),
-      ...entry(262, 3, 1, 2), ...entry(273, 4, strips, strip), ...entry(274, 3, 1, orientation), ...entry(277, 3, 1, 3), ...entry(278, 4, 1, height),
-      ...entry(279, 4, 1, data.length), ...le32(page + 1 < pages ? 8 + directory * (page + 1) : 0)]));
+      ...entry(262, 3, 1, photometric), ...(tile ? [] : entry(273, 4, strips, strip)), ...entry(274, 3, 1, orientation), ...entry(277, 3, 1, 3),
+      ...(tile ? entry(317, 3, 1, predictor) : [...entry(278, 4, 1, height), ...entry(279, 4, 1, data.length), ...entry(317, 3, 1, predictor)]),
+      ...(tile ? [...entry(322, 4, 1, tile.width), ...entry(323, 4, 1, tile.height), ...entry(324, 4, 1, strip), ...entry(325, 4, 1, data.length)] : []), ...le32(page + 1 < pages ? 8 + directory * (page + 1) : 0)]));
   }
   parts.push(Buffer.from([...le16(8), ...le16(8), ...le16(8)]), data);
   return Buffer.concat(parts);
@@ -306,6 +313,40 @@ test("a HEIC larger than the limits, broken or moving is refused before its read
   assert.equal((await readdir(directory)).includes("called"), false);
 });
 
+/** Rows as PackBits: each byte on its own, then the last two as one run, so that both forms are there. */
+const packed = (data: Buffer) => Buffer.concat([...Array.from({ length: Math.ceil((data.length - 2) / 100) }, (_, at) => {
+  const piece = data.subarray(at * 100, Math.min(data.length - 2, at * 100 + 100));
+  return Buffer.concat([Buffer.from([piece.length - 1]), piece]);
+}), Buffer.from([255, data[data.length - 1]])]);
+
+test("a TIFF in tiles is drawn as one in strips is, plain, deflated and in PackBits", async () => {
+  const size = { width: 40, height: 20 }, tile = { width: 48, height: 32 }, rows = rgb(48, 32), whole = rgb(40, 20);
+  // The picture's rows in the top left of the tile, which reaches beyond it.
+  for (let y = 0; y < 20; y++) rows.set(whole.subarray(y * 120, y * 120 + 120), y * 144);
+  for (const [compression, data] of [[1, rows], [8, deflateSync(rows)], [32773, packed(rows)]] as const) {
+    const drawn = await drawPicture(tiff({ ...size, tile, compression, data }), { type: "image/png" }, limits());
+    assert.deepEqual([drawn.width, drawn.height, await seen(drawn.bytes)], [40, 20, { size: [40, 20], colors: upright }], String(compression));
+  }
+  assert.deepEqual((await seen((await drawPicture(tiff({ ...size, compression: 32773, data: packed(whole) }), { type: "image/png" }, limits())).bytes)).colors, upright);
+});
+
+test("a TIFF in a form the library does not read, or with rows missing, is refused and never drawn empty", async () => {
+  const data = rgb(40, 20), size = { width: 40, height: 20 };
+  const refused = (change: Partial<Tiff>) => assert.rejects(drawPicture(tiff({ ...size, data, ...change }), { type: "image/png" }, limits()), refusedAs("decode"), JSON.stringify({ ...change, data: change.data?.length }));
+  // Zstandard, JPEG 2000 and no compression anyone named; CIELab, the colors of a mask, and more colors than samples.
+  for (const compression of [50000, 34712, 12345]) await refused({ compression });
+  for (const photometric of [8, 4, 5]) await refused({ photometric });
+  // Differences of floating numbers.
+  await refused({ compression: 8, data: deflateSync(data), predictor: 3 });
+  for (const tile of [undefined, { width: 48, height: 32 }]) {
+    await refused({ tile, data: data.subarray(0, 300) });
+    await refused({ tile, compression: 8, data: deflateSync(data.subarray(0, 300)) });
+    await refused({ tile, compression: 32773, data: packed(data.subarray(0, 300)) });
+  }
+  // A strip that is said to lie beyond the end of the file.
+  await refused({ data: Buffer.alloc(0) });
+});
+
 test("a HEIC reader that fails, hangs, floods or answers no picture ends with the picture's refusal, and the next is drawn", async (context) => {
   context.mock.method(console, "warn", () => undefined);
   const before = await ownDirectories(), picture = heic(80, 40);
@@ -328,6 +369,7 @@ test("a HEIC reader that fails, hangs, floods or answers no picture ends with th
   await refused(`fs.writeFileSync(args[1], Buffer.from("${lying.toString("base64")}", "base64"));`, "large");
   // Standard output goes nowhere, and a file is watched as it grows.
   await refused('const out = fs.openSync(args[1], "w"), much = Buffer.alloc(1 << 20); for (;;) { fs.writeSync(out, much); fs.writeSync(1, much); }', "decode");
+  await refused('fs.writeFileSync(args[1], Buffer.alloc(4096, 1));', "decode", { maxBytes: 2048 });
   await refused("const held = []; setInterval(() => held.push(Buffer.alloc(32 << 20, 1)), 10);", "memory", { maxMemoryBytes: 256 * 1024 * 1024 });
   // What it started goes with it.
   const beats = 'setInterval(() => fs.writeFileSync(__dirname + "/beat", String(Date.now())), 20);';

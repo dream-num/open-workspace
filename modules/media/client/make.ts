@@ -1,9 +1,10 @@
 import { finished, type TaskView } from "@open-workspace/core/task";
+import { IMAGE_KIND } from "@open-workspace/media-contracts/image";
 import { sniffed } from "@open-workspace/media-contracts/pictures";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { translate } from "@open-workspace/client-core/i18n";
 import type { WorkspaceFile } from "@open-workspace/client-core/model";
-import { filesChanged, readFile, readUpload } from "@open-workspace/client-core/storage";
+import { createFromUpload, filesChanged, partsHere, readFile, readUpload } from "@open-workspace/client-core/storage";
 import { importImage, ImportRefused, type Refusal } from "./render";
 
 /*
@@ -44,7 +45,11 @@ async function madeOnServer(upload: WorkspaceFile, name: string) {
   return readFile((task.output as { id: string }).id);
 }
 
-/** Refuses the upload with the reason, makes its image file where only the server can, or leaves making it to Drive. */
+/**
+ * Refuses the upload with the reason, makes its image file where only the server can, or has Drive make it, which says
+ * first whether the picture may be a part of a file and has room as one. What is drawn from a vector is a part of a
+ * size nobody knows yet.
+ */
 export async function fromUpload(upload: WorkspaceFile, name: string): Promise<WorkspaceFile | undefined> {
   const bytes = await readUpload(upload.id);
   if (!bytes) throw new Error(translate(refusals.decode));
@@ -55,5 +60,5 @@ export async function fromUpload(upload: WorkspaceFile, name: string): Promise<W
   } catch (error) {
     throw new Error(refusalText(error));
   }
-  return undefined;
+  return partsHere() && type !== "image/svg+xml" ? createFromUpload(upload.id, IMAGE_KIND, name, { asPart: true }) : undefined;
 }

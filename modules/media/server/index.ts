@@ -100,9 +100,9 @@ export const media: ServerModule = {
   start(context, services) {
     const documents = services.get(DOCUMENTS), renderer = pictureRenderer(context.config.coversUrl);
     const files = imageFiles({ documents, blobs: services.find(BLOB_STORAGE)?.area("blobs"), tasks: services.find(TASKS), renderer, log: context.app.log });
-    const working = { files, documents, renderer, events: services.find(EVENTS), disclosure: () => services.find(AI_DISCLOSURE_PORT) };
+    const working = { files, documents, renderer, tasks: services.find(TASKS), events: services.find(EVENTS), disclosure: () => services.find(AI_DISCLOSURE_PORT) };
     return { capabilities: [
-      ...capabilities(files), ...pictureCapabilities(working), ...changeCapabilities(imageAsks({ ...working, tasks: services.find(TASKS), models: services.find(MODELS) })),
+      ...capabilities(files), ...pictureCapabilities(working), ...changeCapabilities(imageAsks({ ...working, models: services.find(MODELS) })),
     ] };
   },
 };

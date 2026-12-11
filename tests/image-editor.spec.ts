@@ -332,6 +332,18 @@ test("a picture the editor refuses is refused with the reason, and leaves no ima
   expect(await imageFiles(request)).toEqual([]);
 });
 
+test("a picture that may not be a part of a file is refused with Drive's reason before there is an image file", async ({ page, request }) => {
+  let asked: unknown;
+  await page.route("**/workspace-api/files/*/conversion", (route) => {
+    asked = route.request().postDataJSON();
+    return route.fulfill({ status: 400, json: { code: "invalid_input", message: "The part is larger than 1 MB, the largest part a file here takes." } });
+  });
+  await edit(page, "large.png", "image/png", picture(64, 48));
+  await expect(page.getByTestId("drive-edit-copy-dialog").getByRole("alert")).toHaveText("The part is larger than 1 MB, the largest part a file here takes.");
+  expect(asked).toEqual({ kind: "image", asPart: true });
+  expect(await imageFiles(request)).toEqual([]);
+});
+
 test("a picture the browser cannot decode shows no preview rather than a broken one, and is not edited", async ({ page, request }) => {
   // Named a PNG and begun as a HEIC, as some phones' pictures arrive after they were renamed.
   await edit(page, "phone.png", "image/png", Buffer.from("\0\0\0\x18ftypheic\0\0\0\0mif1heic", "latin1"));

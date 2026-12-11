@@ -53,8 +53,20 @@ async function vector(blob: Blob, width: number) {
   }
 }
 
+const PROLOGUE = [["<?xml", ">"], ["<!--", "-->"], ["<!doctype svg", ">"]] as const;
+/** Whether a text begins as an SVG: its root after nothing but a declaration and comments. Each character is read once. */
+export function beginsAsSvg(start: string) {
+  let rest = start.trimStart().toLowerCase();
+  for (let next; (next = PROLOGUE.find(([opens]) => rest.startsWith(opens)));) {
+    const [opens, closes] = next, end = rest.indexOf(closes, opens.length);
+    if (end < 0) return false;
+    rest = rest.slice(end + closes.length).trimStart();
+  }
+  return /^<svg[\s>]/.test(rest);
+}
+
 /** Whether the bytes are an SVG, by how they begin: an upload's type is often empty. */
-const isVector = async (blob: Blob) => blob.type === "image/svg+xml" || /^\s*(?:<\?xml[^>]*>\s*|<!--[\s\S]*?-->\s*|<!doctype svg[^>]*>\s*)*<svg[\s>]/i.test(await blob.slice(0, 1024).text());
+const isVector = async (blob: Blob) => blob.type === "image/svg+xml" || beginsAsSvg(await blob.slice(0, 1024).text());
 
 async function decoded(blob: Blob, width: number) {
   if (await isVector(blob)) return vector(blob, width);

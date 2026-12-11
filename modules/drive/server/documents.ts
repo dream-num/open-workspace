@@ -36,7 +36,7 @@ export interface UploadBytes {
   /** BP65 (W.4): inspects newly stored upload/export bytes for C2PA / GB 45438 AI provenance metadata. */
   onFileBytesStored?: (workspace: string, fileId: string, bytes: Uint8Array, mediaType: string | undefined, filename: string) => Promise<void>;
   /** The parts files own, by the rules of parts.ts (OD1). Absent for the documents handed out inside a transaction. */
-  parts?: Pick<Documents, "parts" | "part" | "putPart" | "releasePartVersions" | "partEntry" | "adoptPart">;
+  parts?: Pick<Documents, "parts" | "part" | "putPart" | "checkPart" | "releasePartVersions" | "partEntry" | "adoptPart">;
   /** What a save says of the parts its content uses, read before its transaction and kept inside it (OD2, unused-parts.ts). */
   unused?: Pick<UnusedParts, "read" | "declare">;
 }

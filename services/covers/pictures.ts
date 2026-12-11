@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { join } from "node:path";
+import type { Readable } from "node:stream";
 import type { FastifyInstance } from "fastify";
 import {
   MAX_LAYERS, MAX_PIXELS, MAX_SIDE, PICTURE_ORDER, PICTURE_SOURCE_SIZE, pictureRoutes, sniffed,
@@ -81,18 +82,25 @@ export async function drawPicture(bytes: Uint8Array, order: PictureOrder, option
   const child = spawn(process.execPath, [
     "--experimental-strip-types", "--no-warnings", `--max-old-space-size=${Math.ceil(maxMemoryBytes / 1048576)}`,
     join(import.meta.dirname, "picture-draw.ts"), job,
-  ], { env: {}, stdio: ["pipe", "pipe", "ignore"] });
-  const chunks: Buffer[] = [];
-  child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
+  ], { env: {}, stdio: ["pipe", "ignore", "ignore", "pipe"] });
+  // The result comes on a pipe of its own, since a library may write to standard output. It is no longer than a
+  // picture of these limits can be without any compression: what goes on beyond that is no picture.
+  const chunks: Buffer[] = [], most = maxPixels * 4 + maxSide + 1024 * 1024;
+  let length = 0;
+  (child.stdio[3] as Readable).on("data", (chunk: Buffer) => {
+    length += chunk.length;
+    if (length <= most) chunks.push(chunk);
+    else child.kill("SIGKILL");
+  });
   // A process that ended before it read everything is told by its close, not by the pipe.
-  child.stdin.once("error", () => undefined);
-  child.stdin.end(given);
+  child.stdin!.once("error", () => undefined);
+  child.stdin!.end(given);
   const { code, ended } = await limited(child, {
     until, signal, end: () => child.kill("SIGKILL"),
     passed: async () => (await heldBy(child.pid!) ?? 0) > maxMemoryBytes ? "memory" : undefined,
   });
   const out = Buffer.concat(chunks);
-  if (code === 0 && !ended && out.length > 8) return { bytes: out.subarray(8), width: out.readUInt32BE(0), height: out.readUInt32BE(4) };
+  if (code === 0 && !ended && length <= most && sniffed(out.subarray(8)) === order.type) return { bytes: out.subarray(8), width: out.readUInt32BE(0), height: out.readUInt32BE(4) };
   // A decoder that broke on a file breaks on it again, so the file is refused rather than tried once more.
   throw new PictureRefused(ended ?? REFUSALS.find((reason) => reason === out.toString("latin1")) ?? "decode");
 }

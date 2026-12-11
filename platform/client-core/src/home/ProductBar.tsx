@@ -1,4 +1,4 @@
-import { createContext, useContext, useRef, type ReactNode } from "react";
+import { createContext, useContext, useId, useRef, type ReactNode } from "react";
 import { AccountMenu } from "../AccountMenu";
 import type { AppManifest } from "../apps";
 import { useBrand } from "../brand";
@@ -34,6 +34,7 @@ export function ProductBar({ app, search, brand, navigation, drawer }: {
   /** The page's own navigation, drawn in the middle of the bar where a product has its search, and under it on a phone. */
   navigation?: ReactNode;
 }) {
+  const markLabel = useId();
   const insideAccountShell = useContext(InsideAccountShell);
   const t = useT();
   const locale = useLocale();
@@ -45,9 +46,9 @@ export function ProductBar({ app, search, brand, navigation, drawer }: {
   const logo = brand ? brand.logo ?? organization?.logo?.url : undefined;
   const Bar = shellBarFrame();
   return <Bar drawer={drawer} variant={brand ? "branded" : undefined}
-    mark={<a className="ph-logo" href={appPath(app)}>
+    mark={<a className="ph-logo" href={appPath(app)} aria-labelledby={markLabel}>
       {logo ? <img className="ph-brand-logo" src={logo} alt=""/> : <ProductIcon kind={app.id} size={40}/>}
-      <span>{brand?.name ?? <AppDisplayName app={app}/>}</span>
+      <span id={markLabel}>{brand?.name ?? <AppDisplayName app={app}/>}</span>
     </a>}
     navigation={navigation}
     search={search && <form className="ph-search" role="search" onSubmit={(event) => event.preventDefault()}>

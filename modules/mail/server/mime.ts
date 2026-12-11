@@ -100,22 +100,39 @@ function decodeCharset(bytes: Uint8Array, charset = "utf-8") {
 
 /** A structured header's value and its parameters, such as Content-Type's charset and Content-Disposition's file name. */
 function parameters(value: string): { value: string; params: Map<string, string> } {
-  const params = new Map<string, string>();
-  const [head, ...rest] = value.split(";");
-  const continued = new Map<string, string[]>();
+  const [head = "", ...rest] = value.match(/(?:[^;"]|"(?:\\.|[^"\\])*")+/g) ?? [];
+  const entries: [string, string][] = [];
   for (const piece of rest) {
     const at = piece.indexOf("=");
     if (at < 0) continue;
-    const key = piece.slice(0, at).trim().toLowerCase();
+    const key = piece.slice(0, at).trim();
     let raw = piece.slice(at + 1).trim();
-    if (raw.startsWith("\"")) raw = raw.slice(1, raw.endsWith("\"") ? -1 : undefined).replace(/\\(.)/g, "$1");
-    // RFC 2231: name*=charset''value, and name*0*=…, name*1*=… for one split over several.
-    const split = /^(.+?)\*(\d+)\*?$/.exec(key);
-    if (split) { const list = continued.get(split[1]) ?? []; list[Number(split[2])] = raw; continued.set(split[1], list); continue; }
-    params.set(key.replace(/\*$/, ""), key.endsWith("*") ? extended(raw) : decodeWords(raw));
+    if (raw.startsWith('"')) raw = raw.slice(1, raw.endsWith('"') ? -1 : undefined).replace(/\\(.)/g, "$1");
+    entries.push([key, raw]);
   }
-  for (const [key, list] of continued) params.set(key, extended(list.join("")));
-  return { value: head.trim().toLowerCase(), params };
+  return { value: head.trim().toLowerCase(), params: decodeMimeParameters(entries) };
+}
+
+/** RFC 2231 parameters are identical in a MIME header and an IMAP BODYSTRUCTURE pair list. */
+export function decodeMimeParameters(entries: [string, string][]): Map<string, string> {
+  const plain = new Map<string, string>();
+  const encoded = new Map<string, string>();
+  const continued = new Map<string, { index: number; value: string }[]>();
+  for (const [name, raw] of entries) {
+    const key = name.toLowerCase();
+    const split = /^(.+?)\*(\d+)\*?$/.exec(key);
+    if (split) {
+      const segments = continued.get(split[1]) ?? [];
+      segments.push({ index: Number(split[2]), value: raw });
+      continued.set(split[1], segments);
+    } else if (key.endsWith("*")) encoded.set(key.slice(0, -1), extended(raw));
+    else plain.set(key, decodeWords(raw));
+  }
+  for (const [key, segments] of continued) {
+    segments.sort((left, right) => left.index - right.index);
+    if (segments.every((segment, index) => segment.index === index)) encoded.set(key, extended(segments.map(segment => segment.value).join("")));
+  }
+  return new Map([...plain, ...encoded]);
 }
 function extended(raw: string) {
   const match = /^([^']*)'[^']*'(.*)$/.exec(raw);
@@ -153,7 +170,14 @@ function decodeBody(body: Buffer, encoding: string | undefined): Buffer {
   }
 }
 
-const MAX_MIME_DEPTH = 32;
+export const MAX_MIME_DEPTH = 32;
+
+/** Use the same leaf classification for a provider's list and the message-scoped download. */
+export function mimeFileName(type: string, disposition: string | undefined, name: string | undefined): string | undefined {
+  if (name) return name;
+  if (disposition === "attachment" || (type && !type.startsWith("text/"))) return type === "message/rfc822" ? "message.eml" : "attachment";
+  return undefined;
+}
 
 /**
  * Reads a message. A message cut short, as a list reads only its start, is read as far as it goes: a part without its
@@ -181,14 +205,13 @@ export function parseMessage(raw: Uint8Array): ParsedMessage {
       });
       return;
     }
-    const name = disposition.params.get("filename") ?? type.params.get("name");
+    const name = mimeFileName(type.value, disposition.value, disposition.params.get("filename") ?? type.params.get("name"));
     const decoded = decodeBody(partBody, partHeaders.get("content-transfer-encoding")?.[0]);
     const cid = partHeaders.get("content-id")?.[0]?.trim().replace(/^<|>$/g, "");
-    // A part that is not text is a file: a picture the HTML shows by its Content-ID, or one attached (E4).
-    if (disposition.value === "attachment" || (name && !type.value.startsWith("text/")) || (type.value && !type.value.startsWith("text/"))) {
+    if (name) {
       const inline = disposition.value !== "attachment" && Boolean(cid);
       attachments.push({
-        part: path || "1", blobId: path || "1", name: name ?? (type.value === "message/rfc822" ? "message.eml" : "attachment"), type: type.value || "application/octet-stream",
+        part: path || "1", blobId: path || "1", name, type: type.value || "application/octet-stream",
         size: decoded.byteLength, bytes: new Uint8Array(decoded), ...(cid ? { cid } : {}), ...(inline ? { inline: true } : {}),
       });
       return;

@@ -76,6 +76,7 @@ const listLevelOf = (role: Role | undefined): ListAccess | undefined =>
 
 export interface TodoService {
   capabilities: Capability[];
+  readableTodo(context: ExecutionContext, id: string): Promise<TodoRecord>;
   meetingTodos: ReturnType<typeof meetingTodos>;
   /** A Chat space's shared task board and commitment proposals (CA4, AGH-230 to AGH-234). */
   spaceTodos: SpaceTodos;

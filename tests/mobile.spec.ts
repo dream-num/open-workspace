@@ -265,13 +265,14 @@ test("Docs and Slides switch between review and editing controls as a phone user
   test.setTimeout(150_000);
   const accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
   const [, owner, reader] = accounts;
+  const paragraph = "Review the budget";
   const files: string[] = [];
   try {
     await reader.setViewportSize({ width: 390, height: 844 });
     const { principal } = await (await reader.request.get(api("session"))).json();
     for (const kind of ["doc", "slide"]) {
       const { id } = await call<{ id: string }>(owner, "office.document.create", {
-        kind, name: `Phone review ${kind}`, ...(kind === "doc" ? { text: "Review the budget" } : {}),
+        kind, name: `Phone review ${kind}`, ...(kind === "doc" ? { text: paragraph } : {}),
       });
       files.push(id);
       const grant = (role: string) => call(owner, "drive.access.grant", { id, subject: { kind: "user", id: principal.user.id }, role });
@@ -288,7 +289,10 @@ test("Docs and Slides switch between review and editing controls as a phone user
       if (kind === "doc") {
         await reader.bringToFront();
         await host.locator("canvas:visible").last().click({ position: { x: 170, y: 85 } });
-        await reader.keyboard.press("ControlOrMeta+a");
+        // Anchor the comment to a word in Docs, as in the desktop collaboration test. Select All can target the page.
+        await expect(host.locator("[contenteditable]:focus")).toHaveCount(1);
+        for (const _ of paragraph) await reader.keyboard.press("ArrowLeft");
+        for (const _ of "Review") await reader.keyboard.press("Shift+ArrowRight");
         await comment.click();
         const submit = reader.getByRole("button", { name: "Add comment", exact: true });
         await expect(submit).toBeVisible();

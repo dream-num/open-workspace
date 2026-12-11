@@ -56,6 +56,14 @@ for (const engine of ["sqlite", "postgres"] as const) {
     };
     const find = async (query: string, filters: Omit<KnowledgeSearchInput, "query"> = {}, who: Headers = ada) =>
       (await ok<KnowledgeSearchPage>("knowledge.search", { query, ranking: "keyword", ...filters }, who)).passages;
+    const indexed = async (query: string, filters: Omit<KnowledgeSearchInput, "query">, who: Headers = ada) => {
+      let hits: KnowledgePassage[] = [];
+      await t.waitFor(async () => {
+        hits = await find(query, filters, who);
+        assert.ok(hits.length && hits.every(hit => !hit.id.startsWith("source.")), "Expected a current centrally indexed passage.");
+      }, { timeout: 20_000 });
+      return hits;
+    };
     const deniedPassage = async (passageId: string, who: Headers) => {
       const out = await api.capability("knowledge.passage.get", { id: passageId }, who);
       assert.equal(out.status, 404, `expected 404 for unauthorized passage read, got ${out.status}: ${JSON.stringify(out.body)}`);
@@ -122,7 +130,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.equal(transcriptView.state, "ready");
     }, { timeout: 20_000 });
 
-    const [transcriptHit] = await find("eighty-five percent Solstice discount", { module: "transcription" }, ada);
+    const [transcriptHit] = await indexed("eighty-five percent Solstice discount", { module: "transcription" }, ada);
     assert.ok(transcriptHit, "expected transcriptSegment search hit");
     assert.equal(transcriptHit.resource.type, "transcription.transcript");
     assert.equal(transcriptHit.resource.id, transcriptId);
@@ -209,7 +217,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       segmentId: "mic-1:0",
       text: editedPrev,
     }, ada);
-    const [updatedHit] = await find("eighty-five percent Solstice discount", { module: "transcription" }, ada);
+    const [updatedHit] = await indexed("eighty-five percent Solstice discount", { module: "transcription" }, ada);
     assert.equal(updatedHit?.anchor.kind, "transcriptSegment");
     if (updatedHit.anchor.kind === "transcriptSegment") {
       assert.equal(updatedHit.anchor.transcriptRevision, String(editRes.revision));
@@ -296,7 +304,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       time: when,
       visibility: "private",
     }, ada);
-    const [adaPrivateHit] = await find("Obsidian Acquisition", { module: "calendar" }, ada);
+    const [adaPrivateHit] = await indexed("Obsidian Acquisition", { module: "calendar" }, ada);
     assert.equal(adaPrivateHit?.resource.id, privateEvent.id);
     assert.equal(adaPrivateHit?.anchor.kind, "calendarEvent");
 
@@ -309,7 +317,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
     // read share exposes normal events, but STILL strictly hides private events.
     await ok("calendar.access.share", { calendar: adaCalendarId, subject: { kind: "user", id: "carol" }, level: "read" }, ada);
-    const [carolNormalHit] = await find("Zephyr Quarterly", { module: "calendar" }, carol);
+    const [carolNormalHit] = await indexed("Zephyr Quarterly", { module: "calendar" }, carol);
     assert.equal(carolNormalHit?.anchor.kind, "calendarEvent");
     assert.deepEqual(await find("Obsidian Acquisition", { module: "calendar" }, carol), []);
     await deniedPassage(adaPrivateHit.id, carol);
@@ -336,7 +344,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       notes: "Confirm settled funds before provisioning.",
     }, ada);
 
-    const [taskHit] = await find("annual prepayment wire", { module: "todos", person: "ada" }, ada);
+    const [taskHit] = await indexed("annual prepayment wire", { module: "todos", person: "ada" }, ada);
     assert.ok(taskHit, "expected task search hit");
     assert.equal(taskHit.resource.type, "todos.item");
     assert.equal(taskHit.resource.id, createdTask.id);
@@ -380,7 +388,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
     // Share list with bob -> bob sees task anchor; unshare -> immediately denied.
     await ok("todos.list.share", { list: financeList.id, subject: { kind: "user", id: "bob" }, level: "read" }, ada);
-    const [bobTaskHit] = await find("annual prepayment wire", { module: "todos" }, bob);
+    const [bobTaskHit] = await indexed("annual prepayment wire", { module: "todos" }, bob);
     assert.equal(bobTaskHit?.anchor.kind, "task");
     if (bobTaskHit.anchor.kind === "task") {
       assert.equal(bobTaskHit.anchor.listId, financeList.id);
@@ -399,7 +407,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
       proposed: true,
     }, ada);
     assert.equal(proposedTask.state, "pending");
-    const [pendingTaskHit] = await find("Dismissed Solstice follow-up check", { module: "todos" }, ada);
+    // BM25 can also match the other task on "Solstice". Use the one term unique to this proposal.
+    const [pendingTaskHit] = await indexed("Dismissed", { module: "todos" }, ada);
     assert.ok(pendingTaskHit, "expected pending task anchor before dismissal");
     assert.equal(pendingTaskHit.anchor.kind, "task");
     if (pendingTaskHit.anchor.kind === "task") {
@@ -408,7 +417,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     }
     const dismissedTask = await ok<{ id: string; state: string }>("todos.item.dismiss", { item: proposedTask.id }, ada);
     assert.equal(dismissedTask.state, "dismissed");
-    assert.deepEqual(await find("Dismissed Solstice follow-up check", { module: "todos" }, ada), []);
+    assert.deepEqual(await find("Dismissed", { module: "todos" }, ada), []);
     await deniedPassage(pendingTaskHit.id, ada);
   });
 }

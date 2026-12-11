@@ -197,7 +197,7 @@ const settings: ServerConfigDefinition[] = [{
   // The default is how long Google Drive keeps a file in Trash: "Files you move to the Trash are deleted forever after
   // 30 days" (https://support.google.com/drive/answer/2375102, read 2026-12-10).
   key: "files.unusedPartDays", version: 1, type: "integer", label: "Days an unused part of a file is kept",
-  description: "How many days a picture or other part of a file is kept after the file's content stopped using it, before it is removed for good and leaves the storage. 30 by default, as long as Google Drive keeps a file in Trash. A part used again within that time stays.",
+  description: "How many days a picture or other part of a file is kept after the file's content stopped using it, before it is removed for good and leaves the storage, in a file whose content declared which parts it uses. 30 by default, as long as Google Drive keeps a file in Trash. A part used again within that time stays. No editor declares its parts, so nothing is removed today: parts are removed only with their file.",
   default: DEFAULT_UNUSED_PART_DAYS, minimum: 1, maximum: 3650, scopes: ["organization"], effect: "live",
 }, {
   key: "files.allowFileCreation", version: 1, type: "boolean", label: "Allow creating and uploading files",
@@ -494,7 +494,8 @@ export const files: ServerModule = {
     const firstSweep = setTimeout(sweep, 60 * 1000);
     sweeping.unref?.();
     firstSweep.unref?.();
-    // Once an hour the worker removes the parts no content has used for the organization's period of grace (OD2):
+    // Once an hour the worker removes the parts no content has used for the organization's period of grace (OD2, a
+    // removal the owner dropped on 2026-12-11; it judges only files whose content declared its parts, which none does):
     // only where the worker runs, as the other periodic work of modules, and on every machine that runs it.
     // A pass that takes longer than the hour, as the first after many periods end at once may, is not overlapped by
     // the next one in this process.
@@ -981,7 +982,7 @@ export const files: ServerModule = {
         } }), bodyLimit: WHOLE_FILE,
         schema: {
           summary: "Save an editor's content", tags, params: idParams,
-          description: `With ${FILE_PARTS_USED_FIELD}, a list of part names, the save says which parts of the file this content uses (OD2): a part no saved content names any more is removed after the organization's period of grace. Left out, the save says nothing of parts.`,
+          description: `With ${FILE_PARTS_USED_FIELD}, a list of part names, the save says which parts of the file this content uses (OD2), for the automatic removal of unused parts, which the owner dropped: parts are removed only with their file, and no editor gives it. Given, a part no saved content names any more is removed after the organization's period of grace. Left out, the save says nothing of parts.`,
           body: { type: "object", required: ["content", "preview"], properties: {
             content: {}, preview: { type: "string" }, base: { type: "number" },
             [FILE_PARTS_USED_FIELD]: { type: "array", items: { type: "string", pattern: FILE_PART_NAME_PATTERN }, description: "The names of the parts of the file this content uses." },

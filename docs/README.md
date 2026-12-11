@@ -146,6 +146,8 @@ Decisions so far:
 | [0097](decisions/0097-the-call-stays-in-the-tab.md) | A call stays while the person moves in the workspace: the shell holds the room above the routes and docks it, and a tab and a browser are in one call at a time |
 | [0098](decisions/0098-picture-in-picture-in-the-browser.md) | Picture-in-picture is the browser's floating window, through client-core, opened from More options and by itself as Google Meet opens it; the person's choice is kept in the browser |
 
+| [0100](decisions/0100-embedded-search.md) | Embedded Tantivy ranking, live access checks and the shared Rust engine build |
+
 ## Rules
 
 1. **English.** Every document is in English, the requirements included ([decision 0014](decisions/0014-requirements-in-english.md)). Their wording is still the owner's: a translation changes no meaning, and a change of content is a new version from the owner. No document is kept in a second language beside its English one, and examples in a document are English too; the rule for code and translations is in [AGENTS.md](../AGENTS.md#rules).

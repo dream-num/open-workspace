@@ -1,6 +1,6 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
 import {
-  fileSendingOperations, SENDING_ROLES, type FileAccessCheck, type FileRecipient, type SendingRole,
+  fileSendingOperations, SENDING_ROLES, type FileAccessCheck, type FileAccessEntry, type FileRecipient, type SendingRole,
 } from "@open-workspace/core/file-sending";
 import { callCapability } from "../capabilities";
 import { useT } from "../i18n";
@@ -34,8 +34,14 @@ export interface FileAccessDialogProps {
   targets?: ShareTarget[];
   /** Shares as the app does it. Left out, each file is shared through Drive with each recipient who cannot open it. */
   share?(input: { target: string; role: SendingRole; check: FileAccessCheck }): Promise<void>;
-  /** The title. "Share with them?" by default. */
-  title?: string;
+  /** The title, or how to make it from the check. "Share with them?" by default. */
+  title?: string | ((check: FileAccessCheck | undefined) => string);
+  /**
+   * The app's own words, where it has its own, for what the dialog says by default: the warning when people from outside
+   * are among the recipients, the line for each file, the choice not to share, the role's label, and what is said when
+   * the sender may share none of the files.
+   */
+  texts?: { external?: string; describe?(entry: FileAccessEntry): string; dontShare?: string; role?: string; cannotShareAny?: string; roles?: Partial<Record<SendingRole, string>> };
   /** The button that shares and goes on: "Share and send". */
   shareLabel?: string;
   /** The button that goes on without sharing: "Send anyway", "Mention without notifying". */
@@ -68,7 +74,7 @@ export async function shareThroughDrive(check: FileAccessCheck, role: SendingRol
   }
 }
 
-export function FileAccessDialog({ check: given, targets, share, title, shareLabel, proceedLabel, note, onDone, onCancel }: FileAccessDialogProps) {
+export function FileAccessDialog({ check: given, targets, share, title, texts = {}, shareLabel, proceedLabel, note, onDone, onCancel }: FileAccessDialogProps) {
   const t = useT();
   const titleId = useId();
   const [check, setCheck] = useState<FileAccessCheck | undefined>(typeof given === "function" ? undefined : given);
@@ -106,12 +112,12 @@ export function FileAccessDialog({ check: given, targets, share, title, shareLab
 
   const name = (recipient: FileRecipient) => recipient.name ?? recipient.id;
   return <Modal labelledBy={titleId} className="fp-access" onClose={onCancel}>
-    <h2 id={titleId}>{title ?? (check?.external ? t("workspace.fileAccess.externalTitle") : t("workspace.fileAccess.title"))}</h2>
+    <h2 id={titleId}>{typeof title === "function" ? title(check) : title ?? (check?.external ? t("workspace.fileAccess.externalTitle") : t("workspace.fileAccess.title"))}</h2>
     {!check && !error && <p role="status">{t("workspace.picker.loading")}</p>}
-    {check?.external && <p className="fp-warning" role="alert"><CircleAlert size={18} aria-hidden/>{t("workspace.fileAccess.external")}</p>}
+    {check?.external && <p className="fp-warning" role="alert"><CircleAlert size={18} aria-hidden/>{texts.external ?? t("workspace.fileAccess.external")}</p>}
     {lacking.length > 0 && <ul className="fp-lacking" aria-label={t("workspace.fileAccess.whoCannot")}>
       {lacking.map((entry) => <li key={entry.file.id} data-file={entry.file.id}>
-        <UserText>{t("workspace.fileAccess.cannotOpen", { count: entry.cannotOpen.length, name: entry.file.name ?? entry.file.id, people: entry.cannotOpen.map(name).join(", ") })}</UserText>
+        <UserText>{texts.describe?.(entry) ?? t("workspace.fileAccess.cannotOpen", { count: entry.cannotOpen.length, name: entry.file.name ?? entry.file.id, people: entry.cannotOpen.map(name).join(", ") })}</UserText>
         {!entry.canShare && <small>{t("workspace.fileAccess.cannotShare")}</small>}
         {entry.canShare && entry.cannotOpen.some((recipient) => recipient.shareable === false) && <small>{t("workspace.fileAccess.notFromHere", { people: entry.cannotOpen.filter((recipient) => recipient.shareable === false).map(name).join(", ") })}</small>}
       </li>)}
@@ -120,12 +126,12 @@ export function FileAccessDialog({ check: given, targets, share, title, shareLab
       <legend>{t("workspace.fileAccess.giveAccess")}</legend>
       {(targets ?? [{ id: "people", label: t("workspace.fileAccess.shareWithThem") }]).map((each) =>
         <label key={each.id} className="fp-radio"><input type="radio" name={`${titleId}-to`} checked={target === each.id} onChange={() => setTarget(each.id)}/><span>{each.label}</span></label>)}
-      <label className="fp-radio"><input type="radio" name={`${titleId}-to`} checked={target === "none"} onChange={() => setTarget("none")}/><span>{t("workspace.fileAccess.dontShare")}</span></label>
-      {sharing && <label className="fp-role">{t("workspace.fileAccess.role")}<select value={role} onChange={(event) => setRole(event.target.value as SendingRole)}>
-        {roles.map((each) => <option key={each} value={each}>{t(`workspace.fileAccess.role.${each}`)}</option>)}
+      <label className="fp-radio"><input type="radio" name={`${titleId}-to`} checked={target === "none"} onChange={() => setTarget("none")}/><span>{texts.dontShare ?? t("workspace.fileAccess.dontShare")}</span></label>
+      {sharing && <label className="fp-role">{texts.role ?? t("workspace.fileAccess.role")}<select value={role} onChange={(event) => setRole(event.target.value as SendingRole)}>
+        {roles.map((each) => <option key={each} value={each}>{texts.roles?.[each] ?? t(`workspace.fileAccess.role.${each}`)}</option>)}
       </select></label>}
       {note}
-    </fieldset> : <p className="fp-note">{t("workspace.fileAccess.cannotShareAny")}</p>)}
+    </fieldset> : <p className="fp-note">{texts.cannotShareAny ?? t("workspace.fileAccess.cannotShareAny")}</p>)}
     {error && <p className="fp-error" role="alert">{error}</p>}
     <div className="fp-actions">
       <button type="button" className="fp-text" onClick={onCancel}>{t("workspace.cancel")}</button>

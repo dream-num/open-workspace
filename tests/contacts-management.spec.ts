@@ -49,7 +49,6 @@ test("BP50: personal contact selection, recovery, editing and compact navigation
     await dialog.getByRole("button", { name: "Export", exact: true }).click();
     expect((await download).suggestedFilename()).toContain("selected");
     await expect(page.locator(".ct-notice")).toContainText("1");
-    await button("Clear selection").click();
 
     await alex.getByRole("button", { name: /Alex Morgan/ }).click();
     await expect(page.getByRole("link", { name: "alex@example.net" })).toHaveAttribute("href", /^mailto:alex(?:@|%40)example\.net$/u);

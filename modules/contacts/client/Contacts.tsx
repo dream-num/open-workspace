@@ -561,7 +561,7 @@ export default function Contacts({ app, route }: AppPageProps) {
             {shownTrash.map(({contact, deletedAt, reason}) => <div key={contact.id} className="ct-trash-row">
               <label className="ct-check-target"><input type="checkbox" aria-label={t("contacts.selectPerson", { name: contact.name.full })} checked={chosen.some(row => row.id === contact.id)}
                 onChange={e => setChosen(e.target.checked ? [...chosen, contact] : chosen.filter(row => row.id !== contact.id))}/></label>
-              <ContactAvatar contact={contact}/><strong>{contact.name.full}</strong><span>{t("contacts.reason." + reason)}</span>
+              <ContactAvatar contact={contact}/><strong>{contact.name.full}</strong><span>{t(reason === "merged" ? "contacts.reason.merged" : "contacts.reason.deleted")}</span>
               <time>{new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(deletedAt)}</time>
               <button disabled={busy} aria-label={t("contacts.recoverPerson", {name: contact.name.full})} onClick={() => void change(() => changeTrash([contact], "recover"))}><RotateCcw size={20}/></button>
             </div>)}

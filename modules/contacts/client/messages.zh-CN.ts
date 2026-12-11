@@ -123,7 +123,6 @@ export default {
   "contacts.match": "匹配字段：{fields}",
   "contacts.review": "核对重复项",
   "contacts.merge": "合并联系人",
-  "contacts.deleteConfirm": "从你的通讯录中删除{name}？",
   "contacts.mergeConfirm": "保留{name}并将{duplicate}合并到此条目？系统会保留双方的联系方式和来源。",
   "contacts.empty": "还没有联系人",
   "contacts.noSearch": "没有符合条件的联系人",

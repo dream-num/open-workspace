@@ -51,7 +51,7 @@ export function ProductBar({ app, search, brand, navigation, drawer }: {
       <span id={markLabel}>{brand?.name ?? <AppDisplayName app={app}/>}</span>
     </a>}
     navigation={navigation}
-    search={search && <form className="ph-search" role="search" onSubmit={(event) => event.preventDefault()}>
+    search={search && <form className="ph-search" role="search" onSubmit={event => { event.preventDefault(); field.current?.focus(); }}>
       <button type="submit" aria-label={t("workspace.search")} title={t("workspace.search")}><Search size={22}/></button>
       <input ref={field} type="search" placeholder={search.label} aria-label={search.label} value={search.value}
         onChange={(event) => search.onChange(event.target.value)}/>

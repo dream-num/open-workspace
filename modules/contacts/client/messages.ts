@@ -120,7 +120,6 @@ export default {
   "contacts.match": "Matching fields: {fields}",
   "contacts.review": "Review match",
   "contacts.merge": "Merge contacts",
-  "contacts.deleteConfirm": "Delete {name} from your address book?",
   "contacts.mergeConfirm": "Keep {name} and merge {duplicate} into this entry? Both sets of contact details and their sources will be kept.",
   "contacts.empty": "No contacts yet",
   "contacts.noSearch": "No matching contacts",

@@ -162,7 +162,7 @@ export function ContactEditor({ contact, labels = [], busy, error, onClose, onSa
         </div>}
         <label>{t("contacts.notes")}<textarea rows={2} maxLength={4000} value={notes} onChange={e => setNotes(e.target.value)}/></label>
         {extraFields.map((field, index) => <div className="ct-columns" key={index}>
-          {(["label", "value"] as const).map(key => <label key={key}>{t("contacts.field." + key)}
+          {(["label", "value"] as const).map(key => <label key={key}>{t(key === "label" ? "contacts.field.label" : "contacts.field.value")}
             <input maxLength={256} required value={field[key]} onChange={e => setExtraFields(rows => rows.map((row, i) => i === index ? { ...row, [key]: e.target.value } : row))}/></label>)}
           <button type="button" onClick={() => setExtraFields(rows => rows.filter((_, i) => i !== index))}>{t("contacts.removeField")}</button></div>)}
         <button type="button" className="ct-text" disabled={extraFields.length >= 32} onClick={() => setExtraFields([...extraFields, { label: "", value: "" }])}>{t("contacts.addField")}</button>

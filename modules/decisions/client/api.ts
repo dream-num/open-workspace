@@ -11,6 +11,7 @@ import {
   type DecisionOption,
   type DecisionRecommendation,
   type DecisionRecord,
+  type DecisionProjectCounts,
   type DecisionReversibility,
   type DecisionRightsSubject,
   type DecisionScope,
@@ -264,7 +265,10 @@ export interface CreateDecisionInput {
 }
 
 export const decisionsApi = {
+  types: () => callCapability<{ types: { id: string; slug: string; name: string }[] }>(DECISION_CAPABILITIES.typeList, {}),
+  overview: () => callCapability<{ projects: DecisionProjectCounts[] }>(DECISION_CAPABILITIES.decisionList, { overviewOnly: true }),
   list: (input: {
+    cursor?: string;
     state?: DecisionState;
     states?: DecisionState[];
     typeId?: string;

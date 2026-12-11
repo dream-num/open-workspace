@@ -391,8 +391,8 @@ export function DecisionEvidencePanel({
             )}
             {item.outcomeStepKey && (
               <span className="dc-pill">
-                {item.outcomeStepKey}
-                {item.gradedOutcome ? ` · ${item.gradedOutcome}` : ""}
+                {["approved", "quote_sent", "accepted_by_customer", "contract_signed", "paid"].includes(item.outcomeStepKey) ? t(`decisions.outcome.step.${item.outcomeStepKey}`) : item.outcomeStepKey}
+                {item.gradedOutcome ? ` · ${t(`decisions.outcome.graded.${item.gradedOutcome}`)}` : ""}
               </span>
             )}
           </div>

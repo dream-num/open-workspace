@@ -4,11 +4,15 @@ import type { TaskRun } from "@open-workspace/server-core/tasks";
 
 export const firstDayNoteTexts = {
   "en-US": {
+    star: (name: string) => `Star “${name}”`,
+    starReason: "You just uploaded this file. A star keeps it in your Starred list.",
     name: "My first day with my Workspace Agent", title: "Save “My first day with my Workspace Agent” in My Drive",
     why: "You turned on proactive help. Keep a private note of where to review your agent’s work.",
     text: "You turned on proactive help in this workspace. Open Agent to see proposals and approve or decline them. Open My agents to review the activity and undo a supported action.",
   },
   "zh-CN": {
+    star: (name: string) => `将《${name}》加入星标`,
+    starReason: "你刚上传了这份文件。加星标后，可以在「已加星标」中快速找到它。",
     name: "我和工作区智能体的第一天", title: "将《我和工作区智能体的第一天》保存到我的云端硬盘",
     why: "你已开启主动协助。可以用一份私人笔记记下在哪里查看智能体的工作。",
     text: "你已在此工作区开启主动协助。打开智能体即可查看建议，并决定批准或拒绝。打开我的智能体可查看活动记录，或撤销支持撤销的操作。",

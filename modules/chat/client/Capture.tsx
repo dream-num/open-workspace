@@ -43,7 +43,7 @@ export function CaptureButton({ offer, running, onScreenshot, onRecording, onSto
   return <span className="ch-capture" data-testid="chat-capture">
     <button type="button" className="ch-capture-main" aria-label={mainLabel} title={blocked ? offer.recordingReason : mainRecords ? mainLabel : t("chat.capture.screenshotHelp")}
       disabled={blocked} data-testid="chat-capture-main" onClick={mainRecords ? onRecording : onScreenshot}>
-      {mainRecords ? <ScreenRecord size={20}/> : <Scissors size={20}/>}
+      {mainRecords ? <ScreenRecord size={24}/> : <Scissors size={24}/>}
     </button>
     {offer.screenshot && offer.recording && <Popover className="ch-capture-more" label={t("chat.capture.more")} icon={<ChevronDown size={16}/>} align="start">
       <button type="button" onClick={onScreenshot}><Scissors size={20}/>{t("chat.capture.screenshot")}</button>

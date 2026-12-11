@@ -186,7 +186,7 @@ export const kindOf = (connection: string) => `models.${connection}.call`;
 
 interface Candidate { connection: ModelConnection; model: ModelEntry }
 type Answered = GenerateResult | Embeddings | TranscriptResult | SpokenAudio | DrawnImage | string[];
-type Attempted = { ok: true; result: Answered } | { ok: false; outcome: UsageOutcome; detail: string; retryAfterMs?: number; temporary?: boolean; invalidOutput?: boolean; denied?: WorkspaceError };
+type Attempted = { ok: true; result: Answered } | { ok: false; outcome: UsageOutcome; detail: string; retryAfterMs?: number; temporary?: boolean; invalidOutput?: boolean; providerStatus?: number; denied?: WorkspaceError };
 /** A recording on its way to an engine: PCM at the engines' rate, or a file as it was recorded. */
 interface Recording { pcm?: Uint8Array; file?: Uint8Array; recordedSeconds?: number; authorize?: () => Promise<void>; language?: string; hints?: string[] }
 interface Call {
@@ -761,7 +761,7 @@ export function createCalls(options: CallsOptions): Calls {
         return { ok: false, outcome: stopped ? "cancelled" : "timeout", detail, temporary: !stopped };
       }
       await finish("failed", failure.message, failure.usage, failure.kind === "refused");
-      return { ok: false, outcome: "failed", detail: failure.message, temporary: failure.temporary, invalidOutput: failure.kind === "invalid_output" };
+      return { ok: false, outcome: "failed", detail: failure.message, providerStatus: failure.status, temporary: failure.temporary, invalidOutput: failure.kind === "invalid_output" };
     }
   }
 
@@ -903,6 +903,7 @@ export function createCalls(options: CallsOptions): Calls {
     let budgetRefusal: WorkspaceError | undefined;
     let temporary = false;
     let onlyInvalidOutput = true;
+    let lastProviderStatus: number | undefined;
     for (const [position, candidate] of list.entries()) {
       const index = position;
       // A model that asked to be left alone for less than the use waits is asked again once it may be; twice at most.
@@ -942,6 +943,7 @@ export function createCalls(options: CallsOptions): Calls {
         if (outcome.denied) throw outcome.denied;
         onlyInvalidOutput &&= outcome.invalidOutput === true;
         last = outcome.detail;
+        lastProviderStatus = outcome.providerStatus;
         if (current.delivered) throw new WorkspaceError("unavailable", `${nameOf(use)}: the model stopped in the middle of its answer. ${outcome.detail}`);
         if (outcome.outcome === "cancelled") throw new WorkspaceError("unavailable", `${nameOf(use)}: ${outcome.detail}`);
         // Recordings already have a durable worker. Try its other models now, then return the earliest safe retry to that worker.
@@ -964,7 +966,7 @@ export function createCalls(options: CallsOptions): Calls {
     // M.8: When primary and all fallbacks fail, record degradation and notify the person once.
     await options.onProviderUnavailable?.(context, useId, message).catch(() => undefined);
     if (retryAt !== undefined) throw new WorkspaceError("rate_limited", message, { retryable: true, retryAfter: Math.max(0, Math.ceil((retryAt - now()) / 1000)) });
-    throw new WorkspaceError("unavailable", message, temporary ? { retryable: true } : {});
+    throw new WorkspaceError("unavailable", message, { ...(temporary ? { retryable: true } : {}), ...(lastProviderStatus === 403 ? { detail: { providerStatus: 403 } } : {}) });
   }
 
   /** A recording as an engine takes it: PCM at the engines' rate where it is PCM or WAV, the file itself otherwise. */

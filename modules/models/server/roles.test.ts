@@ -54,7 +54,7 @@ const featureDecl = (id: string, name: string, uses: string[]): ModelFeatureDecl
 const manifests = [
   { id: "copilot", models: [useDecl("copilot.chat", "chat"), useDecl("copilot.imageRead", "vision")], aiFeatures: [featureDecl("copilot.assistant", "Copilot", ["copilot.chat"]), featureDecl("copilot.vision", "Copilot images", ["copilot.imageRead"])] },
   { id: "mail", models: [useDecl("mail.writing", "chat")], aiFeatures: [featureDecl("mail.writing", "Mail writing", ["mail.writing"])] },
-  { id: "minutes", models: [useDecl("minutes.summary", "chat")], aiFeatures: [featureDecl("minutes.meetings", "Meeting minutes", ["minutes.summary"])] },
+  { id: "minutes", models: [{ ...useDecl("minutes.summary", "chat"), roleFallback: true }], aiFeatures: [featureDecl("minutes.meetings", "Meeting minutes", ["minutes.summary"])] },
   { id: "office", models: [useDecl("office.draft", "chat")], aiFeatures: [featureDecl("office.writing", "Office writing", ["office.draft"])] },
   {
     id: "translation",
@@ -415,6 +415,13 @@ test("resolveBindingForCall respects role fallback, explicit overrides, and rele
   assert.equal(afterRollback.source, "role");
   assert.equal(afterRollback.primary?.model, "model-vision");
   unregister();
+
+  await repository.putUse({ workspace: "org-1", use: "minutes.summary", enabled: true, followsRole: false,
+    model: { connection: "c1", model: "model-specialist" }, fallbacks: [], version: 2, changedAt: NOW, changedBy: "ada" });
+  const minutes = await roles.resolveBindingForCall("org-1", "minutes.summary");
+  assert.equal(minutes.primary?.model, "model-specialist");
+  assert.deepEqual(minutes.fallbacks.map(ref => ref.model), ["model-vision", "model-text"]);
+  assert.deepEqual(baseOffice.fallbacks, []);
 });
 
 test("introduce() reconciles upgraded organizations with zero model changes: matching defaults follow role, custom binds stay overrides", async () => {

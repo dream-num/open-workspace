@@ -249,10 +249,10 @@ export function VoiceInput({ use, editor, onText, language, hints, encrypted, sh
       // A finger held on the microphone speaks; it does not ask for the browser's menu, which would end the hold.
       onContextMenu={event => { if (gesture.current) event.preventDefault(); }}
       onClick={() => { if (suppressClick.current) { suppressClick.current = false; return; } begin(); }}>
-      <Mic aria-hidden="true" size={22} />
+      <Mic aria-hidden="true" size={24} />
     </button>
     {showSettings && !phase && (settings || children) && <details className="ow-voice-settings">
-      <summary aria-label={t("workspace.voice.settings")} title={t("workspace.voice.settings")}><Settings aria-hidden="true" size={18} /></summary>
+      <summary aria-label={t("workspace.voice.settings")} title={t("workspace.voice.settings")}><Settings aria-hidden="true" size={24} /></summary>
       <div>
         {settings && <><label>{t("workspace.voice.language")}<input key={settings.language} defaultValue={settings.language ?? ""} maxLength={35}
           onBlur={event => { if (event.target.value !== (settings.language ?? "")) void change({ language: event.target.value || null }); }} /></label>

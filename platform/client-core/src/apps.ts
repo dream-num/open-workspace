@@ -221,6 +221,8 @@ export interface AppManifest {
    * shown with the first page, so the app wraps it in `lazy` and it draws nothing until it knows it has something.
    */
   header?: ComponentType;
+  /** An authenticated contribution that stays mounted when the member switches apps or files. */
+  sessionOverlay?: ComponentType;
   /** The parts for phones (formFactor.ts). */
   mobile?: MobileApp;
   /**

@@ -1,5 +1,7 @@
 // Calendar's messages in English, their source (ICU MessageFormat).
 export default {
+  "calendar.prep.enabled": "Your secretary prepares private briefs 30 minutes before your meetings.",
+  "calendar.prep.enable": "Enable private briefs before my meetings",
   "calendar.privateMeetingBrief": "Open my meeting brief",
   "calendar.suggestTime": "Suggest a time",
   "calendar.checkingTime": "Checking both calendars…",
@@ -70,6 +72,7 @@ export default {
   "calendar.free": "Free",
   "calendar.guestCount": "{count, plural, one {# guest} other {# guests}}",
   "calendar.going": "Going?",
+  "calendar.rsvpPending": "Awaiting reply",
   "calendar.response.accepted": "Yes",
   "calendar.response.declined": "No",
   "calendar.response.tentative": "Maybe",
@@ -110,6 +113,7 @@ export default {
   "calendar.meetingLoading": "Loading meeting…",
   "calendar.meetingUnavailable": "Meeting unavailable",
   "calendar.anchor.unavailable": "This cited calendar event is unavailable.",
+  "calendar.card.open": "View event",
   "calendar.openMeeting": "Open meeting",
   "calendar.openAttachment": "Open file",
   "calendar.organization.freeBusy": "Your organization sees only free/busy (hide details)",

@@ -116,6 +116,8 @@ test("a page that lost its connection resumes after the last event it received, 
     "notifications.attention.updated",
     "notifications.notification.created",
     "notifications.notification.read",
+    "rtc.call.ended",
+    "rtc.invitation.*",
   ];
   await expect.poll(() => fromPage[0].flatMap(message => message.types).sort()).toEqual(topics);
   await mark(page);

@@ -10,7 +10,7 @@ import { menu, saved } from "./support/workspace";
  */
 
 let accounts: Page[];
-test.beforeAll(async ({ browser }) => { accounts = await prepareAccounts(browser, "Grace Hopper"); });
+test.beforeAll(async ({ browser }) => { accounts = await prepareAccounts(browser, "Grace Hopper", "Alan Turing"); });
 test.afterAll(async () => { await closeAccounts(accounts ?? []); });
 
 interface Listed { parts: { id: string; name: string; kind: string; people?: { name: string }[] }[] }
@@ -89,6 +89,48 @@ test("Sheets: a range the owner protects is closed to another editor, who asks f
       await typeInto(grace, A1, "Ours");
       expect(await cell(hedy, id, "A1")).toBe("Ours");
     }).toPass({ timeout: 60_000, intervals: [2000] });
+  } finally { await remove(hedy, id); }
+});
+
+test("Sheets: an editor who protects a range names people on it and removes the protection, and whom they name does neither (PP1-AT-03)", async () => {
+  test.setTimeout(180_000);
+  const [hedy, grace, alan] = accounts;
+  const id = await make(hedy, "sheet", `Forecast ${Date.now()}`);
+  try {
+    for (const page of [grace, alan]) await call(hedy, "drive.access.grant", { id, subject: { kind: "user", id: await sessionUserId(page) }, role: "editor" });
+    await visit(grace, `#/file/${id}`);
+    await saved(grace, 60_000);
+    await grace.locator('.univer-host canvas[id^="univer-sheet-main-canvas_"]').click({ position: A1 });
+    await menu(grace, "Data", "Protect sheets and ranges");
+    await grace.getByRole("button", { name: "Add new permission" }).click();
+    await grace.getByPlaceholder("Enter permission description").fill("Outlook");
+    await grace.getByRole("button", { name: "Confirm", exact: true }).click();
+    await expect.poll(async () => (await parts(grace, id)).map((part) => part.name)).toEqual(["Outlook"]);
+
+    // Hers: her own name stays on it, and Alan's is added and can be taken off again.
+    const dialog = await nameOn(grace, "Outlook", "Alan Turing");
+    const row = dialog.getByRole("listitem", { name: "Outlook" });
+    await expect(row.getByRole("button", { name: "Take Alan Turing off" })).toBeVisible();
+    await expect(row.getByRole("button", { name: "Take Grace Hopper off" })).toHaveCount(0);
+    await test.info().attach("maker-parts.png", { contentType: "image/png", body: await grace.screenshot() });
+
+    // Alan changes what it covers; its people and its protection are not his to change.
+    await visit(alan, `#/file/${id}`);
+    await saved(alan, 60_000);
+    await expect(async () => {
+      await typeInto(alan, A1, "Alan's");
+      expect(await cell(hedy, id, "A1")).toBe("Alan's");
+    }).toPass({ timeout: 60_000, intervals: [2000] });
+    await menu(alan, "File", "Protected parts");
+    const his = alan.getByRole("dialog", { name: "Protected parts" }).getByRole("listitem", { name: "Outlook" });
+    await expect(his).toContainText("You can change it");
+    await expect(his.getByRole("button", { name: /Remove|Take/ })).toHaveCount(0);
+    await expect(his.getByRole("combobox", { name: "Add people or groups" })).toHaveCount(0);
+    await test.info().attach("named-parts.png", { contentType: "image/png", body: await alan.screenshot() });
+
+    await row.getByRole("button", { name: "Remove the protection of Outlook" }).click();
+    await expect(dialog.getByText("Outlook")).toHaveCount(0);
+    expect(await parts(hedy, id)).toEqual([]);
   } finally { await remove(hedy, id); }
 });
 

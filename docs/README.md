@@ -144,6 +144,7 @@ Decisions so far:
 | [0095](decisions/0095-protected-parts-in-the-authorization-service.md) | Protected parts of a document: the SDK keeps which part is protected, the grants live in the one authorization service as a narrowing under the file, asked per object, with people from the directory. Amends design/permissions.md, section 7 |
 | [0096](decisions/0096-chat-captures-beyond-google-chat.md) | Chat's composer captures screenshots and screen recordings as extensions beyond Google Chat, through one capture source in client-core that Meet's sharing uses too and a desktop shell later replaces; nothing is converted on a server, and every capture ends in the composer and on the clipboard |
 | [0097](decisions/0097-the-call-stays-in-the-tab.md) | A call stays while the person moves in the workspace: the shell holds the room above the routes and docks it, and a tab and a browser are in one call at a time |
+| [0098](decisions/0098-office-pictures-move-at-start.md) | Office's pictures stored by the Univer SDK before parts move onto parts of their documents' files at each start, where the worker runs, without rewriting content; the SDK's records stay read-only until copies made before parts have their own. Applies 0093, point 4 |
 
 ## Rules
 

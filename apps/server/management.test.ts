@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, readlink, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readlink, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { crc32, deflateRawSync } from "node:zlib";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +8,13 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { loadLicense, saveLicense } from "./bin/license.mjs";
 import { installWindowsMsi, manageService, serviceDefinition } from "./bin/service.mjs";
+
+// A simulated Unix host on Windows cannot rename a symlink over another directory link.
+const point = process.platform === "win32" ? async (directory: string, release: string) => {
+  const current = join(directory, "current");
+  await rm(current, { force: true });
+  await symlink(release, current, "junction");
+} : undefined;
 
 test("license set writes an owner-only complete pair, retains the original on bad input and respects deployment environment", async context => {
   const root = await mkdtemp(join(tmpdir(), "workspace-license-"));
@@ -52,7 +59,7 @@ for (const platform of ["linux", "darwin"]) test(platform + " service stages a p
   context.after(() => rm(dir, { recursive: true, force: true }));
   const calls: Array<[string, string[]]> = [];
   let failRestart = false;
-  const host = { platform, check: async () => {}, directory: join(dir, "program"), definition: join(dir, "os", "unit"), user: "workspace", async run(command: string, args: string[]) {
+  const host = { platform, point, check: async () => {}, directory: join(dir, "program"), definition: join(dir, "os", "unit"), user: "workspace", async run(command: string, args: string[]) {
     calls.push([command, args]);
     if (failRestart && (args.includes("restart") || args.includes("kickstart"))) {
       failRestart = false;
@@ -65,7 +72,7 @@ for (const platform of ["linux", "darwin"]) test(platform + " service stages a p
   await writeFile(join(data, "keep"), "retained");
   await manageService("install", { package: "/temporary/npm/cache/package", data, envFile: "/etc/workspace/production.env", port: "3012" }, host);
   const def = await readFile(host.definition, "utf8");
-  assert.ok(def.includes("current/node_modules/@universpace/ows/bin/open-workspace.mjs"));
+  assert.ok(def.replace(/\\+/gu, "/").includes("current/node_modules/@universpace/ows/bin/open-workspace.mjs"));
   assert.ok(!def.includes("/temporary/npm/cache"));
   assert.ok(def.includes("--env-file=/etc/workspace/production.env"));
   assert.match(def, platform === "linux" ? /WantedBy=multi-user.target/u : /<key>RunAtLoad<\/key><true\/>/u);
@@ -90,7 +97,7 @@ test("launchd restores the loaded definition, data and port after a failed reins
   const definition = join(directory, "daemon.plist");
   let loaded: string | undefined, failure: string | undefined;
   const checks: string[] = [];
-  const host = { platform: "darwin", directory, definition, user: "workspace",
+  const host = { platform: "darwin", point, directory, definition, user: "workspace",
     async run(command: string, args: string[]) {
       if (command !== "launchctl") return { stdout: "" };
       const [operation] = args;
@@ -145,7 +152,7 @@ test("a system service keeps argument boundaries and rejects control characters"
 test("an interrupted installer releases its lock for the next service operation", async context => {
   const directory = await mkdtemp(join(tmpdir(), "workspace-installer-lock-"));
   context.after(() => rm(directory, { recursive: true, force: true }));
-  const host = { platform: "linux", directory, definition: join(directory, "unit"), user: "workspace",
+  const host = { platform: "linux", point, directory, definition: join(directory, "unit"), user: "workspace",
     run: async () => ({ stdout: "" }), check: async () => {} };
   const module = new URL("./bin/service.mjs", import.meta.url).href;
   const child = spawn(process.execPath, ["--input-type=module", "-e", `

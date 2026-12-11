@@ -398,7 +398,7 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
       if (ranked) {
         try { batch = vector ? await hybrid(store, ranked, rankedQuery) : await ranked.rank(rankedQuery); }
         catch {
-          if (input.cursor) throw new WorkspaceError("unavailable", "The search index changed or is unavailable. Start the search again.");
+          if (input.cursor) throw new WorkspaceError("invalid_input", "The search index changed or is unavailable. Start the search again.", { detail: { reason: "cursor_expired" } });
           return search(input, context, shared, [...failed, ranked.id]);
         }
       } else batch = await store.search(rankedQuery);
@@ -487,5 +487,5 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
       if (elapsed < 1000) timings.search_within_one_second++;
     }
   }
-  return { index, search: measuredSearch, clues, get, visible, visibleHistorical, readableResources, measures: () => ({ ...timings }) };
+  return { index, search: measuredSearch, entityFilter, clues, get, visible, visibleHistorical, readableResources, measures: () => ({ ...timings }) };
 }

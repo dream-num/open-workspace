@@ -31,6 +31,10 @@ Open Workspace {{version}}. Use this when an administrator wants the workspace's
 2. **Where index text may go.** `setting:knowledge.privateEmbeddings` (on by default) sends index text and search queries only to model connections marked private, running on the company's own machines. Turned off, they may go to any connection the organization allows: say so, and ask first.
 3. **Search by meaning and answers.** Each is an AI feature of the models module: turn it on with its model as the skill `admin-models` says, with `capability:models.feature.enable` and `knowledge.index` or `knowledge.answers`. Without them, search still finds words; with private embeddings on and no private connection, search by meaning has no model.
 
+## Local keyword search
+
+The deployment setting `setting:workspace.searchEngine` (`WORKSPACE_SEARCH_ENGINE`) defaults to `tantivy`. Use `database` to disable the local index and restart the server. Check `capability:knowledge.searchbackend.status` for the local state and pending resources. If a rebuild is needed, run `capability:knowledge.search.rebuild` and check the status again. Search remains available while the index catches up.
+
 ## Optional OpenSearch ranking
 
 1. The deployment administrator sets `setting:knowledge.openSearchUrl`, `setting:knowledge.openSearchRegion` and any required `setting:knowledge.openSearchUser` and `setting:knowledge.openSearchCredential`. Use HTTPS outside loopback when sending credentials. Clear the previous credential before changing the endpoint. The username selects Basic authentication. A credential without a username uses Bearer authentication.

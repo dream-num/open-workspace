@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { toolName } from "@open-workspace/core/capability";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
@@ -8,8 +9,8 @@ import { accountsServer, type Headers } from "./testing.ts";
 /*
  * Video messages (VM1; CHAT-166), through the server's ways in and on both databases: a conversation says the composer
  * records them, up to Google Chat's three minutes; a message sent with a clip and its one recording keeps the clip,
- * which readers and programs see; the organization's settings take them away and shorten them, and the server holds
- * the sender to both. Recording is the client's act (tests/chat-video-message.spec.ts).
+ * which readers and programs see; the recording is an uploaded video, not any file; the organization's settings take
+ * them away and shorten them, and the server holds the sender to both. Recording is the client's act (tests/chat-video-message.spec.ts).
  */
 
 interface Clip { kind: "video"; seconds: number; width: number; height: number }
@@ -22,7 +23,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     timeout: 120_000,
   }, async (t) => {
     const pg = engine === "postgres" ? await startTestPostgres() : undefined;
-    const { call, capability, mcp, database, person } = await accountsServer(t, {
+    const { server, call, capability, mcp, database, person } = await accountsServer(t, {
       WORKSPACE_MODULES: "organization,authorization,admin,files,drive,chat",
       WORKSPACE_TESTING: "1",
       ...(pg ? { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() } : {}),
@@ -56,12 +57,16 @@ for (const engine of ["sqlite", "postgres"] as const) {
       const current = listed.find((entry) => entry.key === key)?.own?.version ?? 0;
       return capability("admin.setting.change", { key, value, expectedVersion: current }, ada);
     };
-    // The recording: an ordinary file in the sender's Drive, as the composer's upload makes it.
-    const recording = async (name: string, actor: Headers = ada) => {
-      const created = await call("POST", "/workspace-api/files", { kind: "doc", name, parentId: null }, actor);
-      assert.equal(created.status, 201, JSON.stringify(created.body));
-      return created.body.id as string;
+    // The recording: an uploaded file in the sender's Drive, as the composer's upload makes it.
+    const upload = async (name: string, mediaType: string, actor: Headers = ada) => {
+      const bytes = Buffer.from(`recording ${name}`);
+      const started = await call("POST", "/workspace-api/uploads", { name, mediaType, size: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") }, actor);
+      assert.equal(started.status, 201, JSON.stringify(started.body));
+      const written = await server.app.inject({ method: "PATCH", url: started.body.url, payload: bytes, headers: { ...actor, host: "workspace.example.test", "content-type": "application/offset+octet-stream", "upload-offset": "0" } });
+      assert.equal(written.statusCode, 200, written.body);
+      return started.body.fileId as string;
     };
+    const recording = (name: string, actor: Headers = ada) => upload(name, "video/webm;codecs=vp9,opus", actor);
 
     const space = await ok<Conversation>("chat.conversation.create", { kind: "space", name: "Standup", people: ["bob"] });
     assert.equal(space.capture.videoMessage, true, "video messages are offered by default, as in Google Chat");
@@ -83,6 +88,15 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await refused("chat.message.send", { conversation: space.id, files: [await recording("Too long.webm")], share: "viewer", clip: { kind: "video", seconds: 182, width: 640, height: 480 } }, "invalid_input");
     await refused("chat.message.send", { conversation: space.id, text: "No file", clip: { kind: "video", seconds: 5, width: 640, height: 480 } }, "invalid_input");
     await refused("chat.message.send", { conversation: space.id, files: [await recording("A.webm"), await recording("B.webm")], share: "viewer", clip: { kind: "video", seconds: 5, width: 640, height: 480 } }, "invalid_input");
+    // A file that is not an uploaded video is not a video message, over HTTP or MCP; it may still be sent as a file.
+    const notes = await upload("Notes.txt", "text/plain");
+    await refused("chat.message.send", { conversation: space.id, files: [notes], share: "viewer", clip: { kind: "video", seconds: 5, width: 640, height: 480 } }, "invalid_input");
+    const mcpRefused = await mcp("tools/call", { name: toolName("chat.message.send"), arguments: { conversation: space.id, files: [notes], share: "viewer", clip: { kind: "video", seconds: 5, width: 640, height: 480 } } }, ada);
+    assert.ok(mcpRefused.body.result?.isError || mcpRefused.body.error, `MCP should refuse a clip on a text file: ${JSON.stringify(mcpRefused.body)}`);
+    const doc = await call("POST", "/workspace-api/files", { kind: "doc", name: "Script", parentId: null }, ada);
+    assert.equal(doc.status, 201, JSON.stringify(doc.body));
+    await refused("chat.message.send", { conversation: space.id, files: [doc.body.id as string], share: "viewer", clip: { kind: "video", seconds: 5, width: 640, height: 480 } }, "invalid_input");
+    assert.equal((await ok<Message>("chat.message.send", { conversation: space.id, files: [notes], share: "viewer" })).clip, undefined);
 
     // The organization shortens them, within 10 to 180 seconds, and the server holds the sender to it.
     assert.notEqual((await change("chat.videoMessage.maxSeconds", 9)).status, 200, "below 10 seconds is refused");

@@ -60,7 +60,7 @@ import type { UnitAction, UniverType } from "@univerjs/protocol";
 import { checklistCommitDatabase, checklistSubmission } from "./checklist-commit.ts";
 import { brandedBlankSnapshot, readBrandingDefaults } from "./branding.ts";
 import { COLLABORATION, createMeetingHistoryWrapper, isFileUnit, setUpCollaboration, unitTypes } from "./collaboration.ts";
-import { EMBEDDED_FILES } from "./embedded-files.ts";
+import { EMBEDDED_FILES, pictureParts } from "./embedded-files.ts";
 import { EXPORT_READS, exportReadsGuarded, partsFileStore, UNIT_HINT } from "./embedded-parts.ts";
 import { inlinePicturesToParts, namedInHistory, partNamesIn } from "./pictures.ts";
 import { forgetPicturesMoved, movePictures } from "./pictures-move.ts";
@@ -186,15 +186,7 @@ export const exchange: ServerModule = {
     const stored = parts ? partsFileStore({ legacy: sdkFiles, ...parts }) : sdkFiles;
     const fileService = new UniverFileService({ ...stored, database: exportReadsGuarded(stored.database, mayExport) });
     services.provide(EMBEDDED_FILES, parts ? {
-      // Named by the SHA-256 of the bytes: the same picture placed again is the same part, and nothing is to take back.
-      // An agent's change to a document held for review goes to its worktree, which is where it is reviewed, picture and
-      // all: the part is then for that content (`forDraft`), so the hold does not refuse it. Asked of the same hold the
-      // document tools route by, so it is said only of a picture whose change is a worktree's.
-      async save({ unitId, context, name, contentType, bytes }) {
-        const forDraft = agentCall(context) && Boolean(await holds?.(context, unitId).catch(() => false));
-        const part = await parts.documents.putPart!(callerOf(context), unitId, { bytes, mediaType: contentType, fileName: name, ...(forDraft ? { forDraft } : {}) });
-        return { fileId: part.name };
-      },
+      save: pictureParts(parts.documents, async (context, unit) => holds?.(context, unit)),
     } : {
       async save({ unitId, context, name, contentType, bytes }) {
         const record = await fileService.createFile({

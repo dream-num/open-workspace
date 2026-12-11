@@ -10,7 +10,8 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Caller, NewFilePart, StoredFilePart } from "@open-workspace/server-core/documents";
 import { EXPORT_READS, exportReadsGuarded, partsFileStore, UNIT_HINT } from "./embedded-parts.ts";
-import { inlinePicturesToParts, namedInHistory, partNamesIn, partsToInline } from "./pictures.ts";
+import { pictureParts } from "./embedded-files.ts";
+import { inlineBytes, inlinePicturesToParts, namedInHistory, partNamesIn, partsToInline } from "./pictures.ts";
 import { REMOVED_PICTURE } from "./removed-picture.ts";
 import { forgetPicturesMoved, movePictures, MOVE_DONE } from "./pictures-move.ts";
 
@@ -315,6 +316,36 @@ test("OD2: an export without a document reads only pictures the caller may read"
     return (customData.context as ExecutionContext).workspace === "default" && unit === "doc";
   });
   const get = async (fileID: string, customData: Record<string, unknown>) => (await database.get(fileID, { userID: "ada", customData, request: { fileID } }))?.fileID ?? null;
+test("OD2: a tool's picture is for a draft only when an agent's change to the document is held for review", async () => {
+  const { fake } = await service();
+  const agent: ReturnType<typeof context> = { ...context(), actor: { ...context().actor, kind: "agent" } };
+  const held = async () => ({ reason: "review" });
+  const picture = { unitId: "doc", name: "red.png", contentType: "image/png", bytes: new Uint8Array(randomBytes(20)) };
+  const asked = async (who: ReturnType<typeof context>, holds?: Parameters<typeof pictureParts>[1]) => {
+    fake.put.length = 0;
+    await pictureParts(fake.documents, holds)({ ...picture, context: who });
+    return fake.put[0].part.forDraft;
+  };
+  assert.equal(await asked(agent, held), true);
+  assert.equal(await asked(agent, async () => undefined), undefined, "its change goes into the document, so the hold is asked");
+  assert.equal(await asked(agent, async () => { throw new Error("no answer"); }), undefined, "nor when the hold cannot be read");
+  assert.equal(await asked(agent), undefined);
+  assert.equal(await asked(context(), held), undefined, "a person's change is no worktree's");
+});
+
+test("OD2: how much a content's pictures take inline is known from their sizes, each counted as often as the content holds it", async () => {
+  const name = sha256(Buffer.from("red"));
+  const content = {
+    drawings: { a: { imageSourceType: "UUID", source: name }, b: { imageSourceType: "BASE64", source: `data:image/png;base64,${Buffer.alloc(30).toString("base64")}` }, c: { imageSourceType: "UUID", source: "no-such-part" } },
+    resources: [{ name: "DOC_DRAWING_PLUGIN", data: JSON.stringify({ data: { a: { imageSourceType: "UUID", source: name } } }) }],
+  };
+  const before = structuredClone(content);
+  const asked: string[] = [];
+  assert.equal(await inlineBytes(content, async (part) => { asked.push(part); return part === name ? 100 : undefined; }), 230);
+  assert.deepEqual(asked.sort(), ["no-such-part", name].sort(), "each is asked once");
+  assert.deepEqual(content, before);
+});
+
   const ada = context();
   // Not an export: as before, under the file service's middleware.
   assert.equal(await get("theirs", { context: ada }), "theirs");

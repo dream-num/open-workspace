@@ -1,4 +1,6 @@
 import type { ExecutionContext } from "@open-workspace/core/context";
+import { agentCall } from "@open-workspace/server-core/agents";
+import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import { token } from "@open-workspace/server-core/module";
 
 /*
@@ -20,3 +22,18 @@ export interface EmbeddedImageStore {
 }
 
 export const EMBEDDED_FILES = token<EmbeddedImageStore>("office.embeddedFiles", "binary assets embedded inside Office collaboration units");
+
+/**
+ * Keeps a tool's picture as a part of the document's file, named by the SHA-256 of its bytes: the same picture placed
+ * again is the same part, and nothing is to take back. An agent's change to a document held for review goes to its
+ * worktree, which is where it is reviewed, picture and all: the part is then for that content (`forDraft`), so the hold
+ * does not refuse it. `holds` is the hold the document tools route by, so it is said only of a picture whose change is
+ * a worktree's.
+ */
+export function pictureParts(documents: Pick<Documents, "putPart">, holds?: (context: ExecutionContext, unit: string) => Promise<unknown>): EmbeddedImageStore["save"] {
+  return async ({ unitId, context, name, contentType, bytes }) => {
+    const forDraft = agentCall(context) && Boolean(await holds?.(context, unitId).catch(() => false));
+    const part = await documents.putPart!(callerOf(context), unitId, { bytes, mediaType: contentType, fileName: name, ...(forDraft ? { forDraft } : {}) });
+    return { fileId: part.name };
+  };
+}

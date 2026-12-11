@@ -73,6 +73,8 @@ Migrations `705`–`707` and `715`–`717` (strictly additive, paired SQLite & P
 
 ### Knowledge Graph Projection & `decision` Anchors (`Z.1`, `E.9`)
 
+Decision briefs request one-hop entity expansion when checking for conflicting facts (SRC-014). The query uses the decision question and the reader's accessible material titles. Regenerating a brief for a recipient applies that person's current access at the original brief's `knownAt` cutoff.
+
 `modules/decisions/server` declares `knowledge.facts` on `decisions.decision.decided` and registers `"decisions.decision"` in `PASSAGE_SOURCES` (`server/knowledge-decision-anchor.ts`) so every decided decision projects a bitemporal `Decision` entity (`validFrom` = `decidedAt` / `effectiveFrom`, `recordedAt` = event time) with `authorOf`, `decidedIn` (meeting, conversation, or document), and `partOf` (project) relations under live caller access checks. The passage source emits canonical `kind: "decision"` `PassageAnchor` values (`{ kind: "decision", decisionId, optionId?, version? }`) for the decision and every immutable `OptionVersion`, paired with deep-link navigation (`client/knowledge-navigation.ts`) that opens the decision, expands version history, and focuses the exact option version or evidence item.
 
 ### Bitemporal Evidence, Provenance & Redaction (`BP89`, `Z.17 E.1`–`E.4`, `E.11`, `E.14`, `E.16`)

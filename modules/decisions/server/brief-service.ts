@@ -487,6 +487,7 @@ export function createDecisionBriefService(options: DecisionBriefServiceOptions)
         const knowRes = await knowledgePort.searchAsKnown(readerCtx, {
           query: searchTerms,
           knownAt: knownAtMs,
+          expandEntities: true,
           limit: 10,
         });
         for (const conflict of knowRes.conflicts) {

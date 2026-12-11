@@ -292,7 +292,13 @@ export const knowledge: ServerModule = {
           knownAt: window.knownAt,
           limit: input.limit ?? 10,
         }, context);
-        const factData = await bitemporal.factsForQuery(input.query, context, window, page.passages.map(p => p.resource));
+        const related = page.passages.map(p => p.resource);
+        if (input.expandEntities && page.passages.length) {
+          const targets = await graph.clueTargets(page.passages, context, window);
+          const refs = targets.flatMap(target => [...target.resources.values()]).filter(ref => !types.get(ref.type)?.private);
+          related.push(...await index.readableResources(context, refs.slice(0, 10)));
+        }
+        const factData = await bitemporal.factsForQuery(input.query, context, window, related);
         return {
           passages: page.passages,
           facts: factData.facts,
@@ -457,6 +463,10 @@ export const knowledge: ServerModule = {
     services.provide(AUDIENCE_ANSWERS, audienceAnswers({ async search(input, context) {
       const page = await index.search(input, context);
       return { passages: page.passages.filter(publicSource) };
+    }, async expand(input, context, seeds, common) {
+      const targets = await graph.clueTargets(seeds, context, undefined, common);
+      const clues = await index.clues(input, context, seeds, targets);
+      return clues.map(clue => clue.passage).filter(publicSource);
     }, get: searchSources.get, visible: index.visible }, audiences, services.find(MODELS), async reader => {
       if (!await host.isOn(reader.workspace, { fresh: true })) throw new WorkspaceError("not_enabled", "Knowledge is unavailable.");
     }));

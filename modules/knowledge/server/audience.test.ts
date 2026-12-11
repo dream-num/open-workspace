@@ -45,6 +45,43 @@ test("audienceAnswers rejects cross-workspace and external-source places on sear
   assert.equal(touched(), 0);
 });
 
+test("shared expansion checks the seed, graph witnesses and final passages against the same audience", async () => {
+  const hidden = { ...passage, id: "private" };
+  const sibling = { ...passage, id: "sibling" };
+  const witness = { ...passage.resource, id: "project" };
+  let allowed = false;
+  let changed = false;
+  const index = {
+    async search() { return { passages: [hidden, passage] }; },
+    async get() { return passage; },
+    async expand(_input: unknown, _ctx: ExecutionContext, seeds: KnowledgePassage[], common: (refs: ResourceRef[]) => Promise<Set<string>>) {
+      assert.deepEqual(seeds, [passage]);
+      const admitted = await common([witness]);
+      return admitted.size ? [hidden, sibling] : [];
+    },
+  };
+  const audiences: Audiences = {
+    register() {}, registerReader() {},
+    async of(place) { return { workspace: place.workspace, place: { type: "rtc.call", id: place.id },
+      revision: changed ? "new" : "old", principals: [{ id: "ada", role: "member" }] }; },
+    async readable(_audience, refs) {
+      return refs.map(resource => ({ resource, readable: resource.id !== hidden.id && (resource.id !== witness.id || allowed) }));
+    },
+  };
+  const answers = audienceAnswers(index, audiences, undefined, async () => {});
+  const place = { workspace: "default", type: "rtc.call", id: "standup" };
+  const search = () => answers.search({ query: "revenue", expandEntities: true }, ada, place);
+  assert.deepEqual((await search()).passages, [passage]);
+  allowed = true;
+  assert.deepEqual((await search()).passages, [passage, sibling]);
+  const read = audiences.readable;
+  audiences.readable = async (...args) => {
+    if (args[1].some(ref => ref.id === witness.id)) changed = true;
+    return read(...args);
+  };
+  assert.deepEqual((await search()).passages, []);
+});
+
 test("searchBetween and answerBetween intersect reader and partner access and re-verify before returning (AGH-154, HAT-50)", async () => {
   const bob: ExecutionContext = { workspace: "default", role: "member", actor: { id: "bob", name: "Bob", kind: "person" }, scopes: ["read", "write"], channel: "http", requestId: "r2" };
   const secret: KnowledgePassage = { id: "p-secret", revision: "rev-1", resource: { workspace: "default", type: "drive.file", id: "doc-secret" }, anchor: { kind: "paragraph", start: 0 }, text: "Secret bonus is 99.", language: "en", updatedAt: 1 };

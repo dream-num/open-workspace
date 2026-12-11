@@ -16,8 +16,8 @@ import { instructions, named, output, PASSAGES } from "./answer.ts";
  * its source, with the question every search result is checked with (`readableRevisions`), so a message is readable
  * only to who reads it in Chat at that moment and a file only to who may open it in Drive.
  *
- * A passage of a person's own product, their mail, their calendar, their to-dos and contacts, is found by that
- * product for that person alone and is never in the index: such a passage is readable to no audience (AGH-012).
+ * Personal products, including centrally indexed tasks, calendar entries and contacts, are never
+ * readable to an audience (AGH-012).
  */
 
 /** A passage as a source an audience is asked about: `knowledge.passage`, the kind `knowledge.passage.get` reads. */
@@ -55,6 +55,8 @@ const shared = "Your answer is given where several people hear or read it. Answe
 interface Index {
   search(input: KnowledgeSearchInput, context: ExecutionContext): Promise<KnowledgeSearchPage>;
   get(id: string, context: ExecutionContext): Promise<KnowledgePassage>;
+  expand?(input: KnowledgeSearchInput, context: ExecutionContext, seeds: KnowledgePassage[],
+    common: (resources: ResourceRef[]) => Promise<Set<string>>): Promise<KnowledgePassage[]>;
   visible?(context: ExecutionContext, candidates: KnowledgePassage[], additional?: undefined, mode?: "candidate"): Promise<Set<string>>;
 }
 
@@ -85,7 +87,26 @@ export function audienceAnswers(index: Index, audiences: Audiences, models: Mode
     const { cursor: _cursor, limit = 20, ...query } = input;
     // The index alone: a person's own products answer that person and nobody else (AGH-012).
     const page = await index.search({ ...query, limit: AUDIENCE_DEFAULTS.candidates }, reader);
-    return cut(page.passages, place, Math.min(limit, AUDIENCE_DEFAULTS.candidates));
+    const most = Math.min(limit, AUDIENCE_DEFAULTS.candidates);
+    const seeds = await cut(page.passages, place, most);
+    if (!index.expand || !query.expandEntities || query.asOf !== undefined || query.knownAt !== undefined ||
+      !seeds.passages.length || seeds.passages.length >= most || !seeds.revision) return seeds;
+    const audience = await audiences.of(place);
+    if (!audience || audience.revision !== seeds.revision) return nothing(true);
+    const clues = await index.expand(query, reader, seeds.passages, async refs => {
+      const permitted = new Set<string>();
+      for (let at = 0; at < refs.length; at += AUDIENCE_DEFAULTS.candidates) {
+        const batch = refs.slice(at, at + AUDIENCE_DEFAULTS.candidates);
+        const verdicts = await audiences.readable(audience, batch);
+        for (const [i, ref] of batch.entries()) {
+          if (verdicts[i]?.readable) permitted.add(JSON.stringify([ref.type, ref.id, ref.source?.connection, ref.source?.id]));
+        }
+      }
+      return permitted;
+    });
+    const result = await cut([...seeds.passages, ...clues], place, most);
+    if (result.revision !== seeds.revision) return nothing(true);
+    return { ...result, withheld: result.withheld || seeds.withheld };
   }
 
   /** Whether the sources are as they were chosen: each still at its revision for the reader, and readable by everyone present now. */

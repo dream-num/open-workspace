@@ -17,7 +17,7 @@ function lexicalPages() {
   return async (query: IndexQuery, store: IndexSql) => {
     if (query.resources || query.limit > 100 || query.limit <= 0 || !query.words.length) return lexicalRank(query, store);
     const key = createHash("sha256").update(JSON.stringify([query.workspace, query.words, query.module, query.type,
-      query.place && resourceKey(query.place), query.entities ? [query.entities.type ?? null] : null, query.about, query.field, query.person, query.from, query.to, query.after?.score, query.after?.id, query.limit])).digest("hex");
+      query.place && resourceKey(query.place), query.entities ? [query.entities.type ?? null] : null, query.about, query.entityType, query.field, query.person, query.from, query.to, query.after?.score, query.after?.id, query.limit])).digest("hex");
     const previous = pages.get(key);
     // Check the epoch and fetch the current contents in one statement snapshot. An absent or changed
     // epoch returns a state row even if the previous ranking had no hits. Its row version also

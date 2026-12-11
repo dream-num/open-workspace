@@ -141,7 +141,8 @@ export async function forgetExtractions(tx: IndexSql, workspace: string, module:
   }
   await tx.write(`DELETE FROM knowledge_relations WHERE workspace_id=$1 AND ${UNSTATED}`, [workspace]);
   await tx.write(`DELETE FROM knowledge_entities WHERE workspace_id=$1 AND ${UNNAMED}`, [workspace]);
-  await tx.write("UPDATE knowledge_resources SET extraction_revision=NULL, extracted_revision=NULL, generation=$3 WHERE workspace_id=$1 AND module=$2", [workspace, module, generation]);
+  await tx.write(`UPDATE knowledge_resources SET extraction_revision=NULL,extracted_revision=NULL,generation=$3,search_version=$3,projection_version=$3
+    WHERE workspace_id=$1 AND module=$2`, [workspace, module, generation]);
 }
 
 /** Removes the facts taken from a module's resources, or from those in one of its places, when its indexing is switched off. */
@@ -167,17 +168,26 @@ export async function dropFactsIn(tx: IndexSql, workspace: string, module: strin
 }
 
 /** Limits ranked passages to an entity's own or to those of resources that are entities (knowledge.ts, `rankedPassages`). */
-export function entityFilters(query: { entities?: { type?: string }; about?: string }, bind: (value: Argument) => string) {
+export function entityFilters(query: { entities?: { type?: string }; about?: string; entityType?: string }, bind: (value: Argument) => string, alias: "p" | "v" = "p") {
   const filters: string[] = [];
+  const own = `SELECT 1 FROM knowledge_entities e WHERE e.workspace_id=${alias}.workspace_id AND e.resource_key=${alias}.resource_key`;
+  const sources = `FROM knowledge_provenance s JOIN knowledge_relations r ON r.workspace_id=s.workspace_id AND r.id=s.relation_id`;
+  const stated = `s.workspace_id=${alias}.workspace_id AND s.resource_key=${alias}.resource_key`;
   if (query.entities) {
     const type = query.entities.type ? ` AND e.type=${bind(query.entities.type)}` : "";
-    filters.push(`EXISTS (SELECT 1 FROM knowledge_entities e WHERE e.workspace_id=p.workspace_id AND e.resource_key=p.resource_key${type})`);
+    filters.push(`EXISTS (${own}${type})`);
   }
   if (query.about) {
     const entity = bind(query.about);
-    filters.push(`(EXISTS (SELECT 1 FROM knowledge_entities e WHERE e.workspace_id=p.workspace_id AND e.id=${entity} AND e.resource_key=p.resource_key)
-      OR EXISTS (SELECT 1 FROM knowledge_provenance s JOIN knowledge_relations r ON r.workspace_id=s.workspace_id AND r.id=s.relation_id
-        WHERE s.workspace_id=p.workspace_id AND s.resource_key=p.resource_key AND (r.from_id=${entity} OR r.to_id=${entity})))`);
+    filters.push(`(EXISTS (${own} AND e.id=${entity})
+      OR EXISTS (SELECT 1 ${sources} WHERE ${stated} AND (r.from_id=${entity} OR r.to_id=${entity})))`);
+  }
+  if (query.entityType) {
+    const type = bind(query.entityType);
+    const direct = query.entityType === "Policy" ? "decisions.policy" : query.entityType === "Decision" ? "decisions.decision" : undefined;
+    filters.push(`(${direct ? `${alias}.resource_type=${bind(direct)} OR ` : ""}EXISTS (${own} AND e.type=${type})
+      OR EXISTS (SELECT 1 ${sources} JOIN knowledge_entities e ON e.workspace_id=r.workspace_id AND e.id IN (r.from_id,r.to_id)
+        WHERE ${stated} AND e.type=${type}))`);
   }
   return filters;
 }

@@ -72,6 +72,50 @@ const thing = (type: string, resource: ResourceRef): GraphEntity => ({ id: type.
 const fact = (type: string, from: GraphEntity, to: GraphEntity, module = "drive"): GraphFact => ({ id: [type, from.id, to.id].join(":"), type, from, to, module, origin: "module" });
 
 for (const kind of ["sqlite", "postgres"] as const) {
+  test(kind + ": keyword targets advance independently and an ACL publication skips only content already exported", async context => {
+    const repository = await store(context, kind);
+    const start = { version: 0, key: "" };
+    const local = "local:tantivy:v1", remote = "cluster";
+    const entry = index(file, "ledger", "april ledger");
+    entry.passages[0].passage.people = ["ada", "Ada@Example.com"];
+    entry.facts = [fact("authorOf", person("ada"), thing("Document", file))];
+    await publish(repository, entry);
+    const [first] = await repository.searchChanges("default", start, 1);
+    await repository.saveSearchCheckpoint("default", local, start, first);
+    assert.deepEqual(await repository.searchCheckpoint("default", remote), start);
+    assert.deepEqual(await repository.resourcesInPlace("default", folder), [file]);
+    assert.deepEqual(await repository.resourcesInPlace("other", folder), []);
+    await repository.refreshSearchAcl(folder);
+    const [acl] = await repository.searchChanges("default", first, 1);
+    assert.ok(acl.aclOnly);
+    assert.deepEqual(acl.resource, file);
+    assert.equal(acl.key, first.key);
+    assert.ok(acl.version > first.version);
+    const [backfill] = await repository.searchChanges("default", start, 1);
+    assert.deepEqual(backfill, { key: first.key, version: acl.version });
+    await repository.saveSearchCheckpoint("default", remote, start, backfill);
+    assert.deepEqual(await repository.searchCheckpoint("default", local), first);
+    assert.equal(await repository.searchLag("default", first), 1);
+    assert.equal(await repository.searchLag("default", backfill), 0);
+    assert.equal(await repository.searchLag("other", start), 0);
+    const [published] = await repository.searchExport("default", first.key, "", 5);
+    assert.deepEqual(published, {
+      id: "ledger", resource: file, places: [folder], words: "april ledger", revision: "ledger", field: "body", updatedAt: 1,
+      module: "drive", type: file.type, persons: ["ada", "ada@example.com"], entityIds: ["document-" + file.id, "person-ada"], entityTypes: ["Document", "Person"],
+    });
+    assert.deepEqual(await repository.searchExport("other", first.key, "", 5), []);
+    assert.deepEqual((await repository.search({ workspace: "default", words: [], vector: vector([1, 0]), limit: 1 })).map(hit => hit.passage.id), ["ledger"]);
+    await repository.resetSearchCheckpoint("default", local);
+    await repository.saveSearchCheckpoint("default", local, first, acl);
+    assert.deepEqual(await repository.searchCheckpoint("default", local), start);
+    assert.deepEqual(await repository.searchCheckpoint("default", remote), backfill);
+    const erased = await repository.erasePersonFacts!("default", "ada", "person-ada", ["ada@example.com"]);
+    assert.deepEqual(erased.erasedPassageIds, ["ledger"]);
+    assert.equal(await repository.searchLag("default", backfill), 1);
+    const [remaining] = await repository.searchExport("default", first.key, "", 5);
+    assert.deepEqual(remaining.persons, []);
+    assert.deepEqual(remaining.entityIds, []);
+  });
   test(kind + ": the graph keeps a relation while a source states it and an entity while a relation names it", async context => {
     const repository = await store(context, kind);
     const report = { ...file, id: "report" }, memo = { ...file, id: "memo" };
@@ -111,6 +155,12 @@ for (const kind of ["sqlite", "postgres"] as const) {
     assert.deepEqual(await ids({ about: reportEntity.id }), ["memo-name", "report-name"]);
     assert.deepEqual(await ids({ about: project.id }), ["memo-name", "report-name"]);
     assert.deepEqual(await ids({ about: ada.id }), ["report-name"]);
+    assert.deepEqual(await ids({ entityType: "Person" }), ["report-name"]);
+    assert.deepEqual(await ids({ entityType: "Project" }), ["memo-name", "report-name"]);
+    assert.deepEqual(await ids({ entityType: "org.unknown" }), []);
+    assert.deepEqual(await ids({ about: project.id, words: [] }), ["memo-name", "report-name"]);
+    assert.deepEqual(await ids({ about: project.id, words: [], after: { score: 1, id: "memo-name" } }), ["report-name"]);
+    assert.deepEqual(await ids({ about: project.id, words: [], entityType: "Person" }), ["report-name"]);
     assert.deepEqual(await ids({ about: "nobody" }), []);
 
     // Indexed again, a resource keeps its facts; a stale reservation adds none.

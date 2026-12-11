@@ -14,6 +14,8 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 The database move can use a transfer-capable Univer SDK to preserve the stopped native Office store alongside the workspace catalog. The released SDK baseline refuses a populated native store. [Operator procedure](../../docs/guides/installation.md#moving-from-sqlite-to-postgresql).
 
+Migration 837 (SRC-006, SRC-007) copies existing keyword checkpoints to `knowledge_search_targets` on both databases. Each target advances independently. A resource's `acl_version` shares the publication clock, so an up-to-date reader can apply a grant change without reloading the text or vectors. A reader that also missed a content change gets the full export.
+
 ## Owns
 
 - Opening SQLite or PostgreSQL as the deployment chose

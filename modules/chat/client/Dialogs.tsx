@@ -10,6 +10,7 @@ import { X } from "@open-workspace/client-core/ui/icons";
 import { uploadIcon } from "@open-workspace/client-core/uploads";
 import { useEffect, useId, useMemo, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { chatApi, type FileCheck, type Member } from "./api";
+import { ConversationCoverEditor } from "./GroupAvatar";
 import { Avatar, External } from "./Message";
 import { SpaceAgentMember } from "./SpaceAgent";
 import { chatExternalPolicy, findPeople, type ChatPickerEntry } from "./people";
@@ -292,8 +293,24 @@ export function MembersDialog({ conversation, me, onClose, onChanged, onAgent }:
   </Dialog>;
 }
 
+export function ConversationCoverDialog({
+  conversation,
+  onClose,
+  onUpdated,
+}: {
+  conversation: ConversationView;
+  onClose: () => void;
+  onUpdated: (next: ConversationView) => void;
+}) {
+  const t = useT();
+  return <Dialog title={t("chat.cover.dialogTitle")} onClose={onClose}>
+    <ConversationCoverEditor conversation={conversation} onUpdated={onUpdated}/>
+    <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>{t("chat.done")}</button></div>
+  </Dialog>;
+}
+
 /** A space's name, description and settings, for its managers; what a person may not change says why (CAT-31). */
-export function SpaceSettingsDialog({ conversation, onClose, onChanged, onForwardRules, onAgent }: { conversation: ConversationView; onClose: () => void; onChanged: () => void; onForwardRules(): void; onAgent?(): void }) {
+export function SpaceSettingsDialog({ conversation, onClose, onChanged, onUpdated, onForwardRules, onAgent }: { conversation: ConversationView; onClose: () => void; onChanged: () => void; onUpdated?: (next: ConversationView) => void; onForwardRules(): void; onAgent?(): void }) {
   const t = useT();
   const [name, setName] = useState(conversation.name);
   const [description, setDescription] = useState(conversation.description ?? "");
@@ -327,6 +344,7 @@ export function SpaceSettingsDialog({ conversation, onClose, onChanged, onForwar
     }
   }
   return <Dialog title={t("chat.spaceSettings")} onClose={onClose}>
+    <ConversationCoverEditor conversation={conversation} onUpdated={(next) => { onUpdated?.(next); onChanged(); }}/>
     <button type="button" className="text-button" onClick={onForwardRules}>{t("chat.rules.title")}</button>
     {/* "Agent for this space" (AGH-200): a manager appoints there; anyone else reads about it, or why there is none. */}
     {onAgent && <button type="button" className="text-button" disabled={!conversation.agent && !conversation.may.appointAgent.allowed} onClick={onAgent}>

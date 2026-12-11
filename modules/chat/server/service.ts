@@ -1,6 +1,6 @@
 import { createHmac, randomUUID } from "node:crypto";
 import {
-  CHAT_SECTION_MAX_COUNT, CHAT_SECTION_MAX_NAME, CHAT_VOICE_MESSAGE_USE, chatRoute, chosenHistory, conversationKinds, CONVERSATION, CONVERSATION_SUBJECT, DEFAULT_QUICK_REACTIONS, defaultSpaceSettings, describeHistory, extractFirstOutsideUrl, INBOX, MESSAGE,
+  CHAT_COLLAGE_MAX_MEMBERS, CHAT_SECTION_MAX_COUNT, CHAT_SECTION_MAX_NAME, CHAT_VOICE_MESSAGE_USE, chatConversationAvatarUrl, chatRoute, chosenHistory, conversationKinds, CONVERSATION, CONVERSATION_SUBJECT, DEFAULT_QUICK_REACTIONS, defaultSpaceSettings, describeHistory, extractFirstOutsideUrl, INBOX, MESSAGE,
   quoteOf, validateEphemeralTimers, type MessageQuote, type AnswerKept, type AgentAnswerState, type BridgeRecallWarning, type ChatApprovalCard, type ChatAuthor, type ChatConnector, type ChatInvitationView, type ChatSectionView, type ConversationAgent, type ChatMessage, type ChatNotification, type ChatPerson, type ConversationKind, type ConversationRole, type ConversationView,
   type EphemeralConversationView, type FileCard, type HistoryGrant, type MeetingCard, type Mention, type MessageEditDeletePolicy, type MessageTakeBackMode, type Notice, type NotifyLevel, type OutsideLinkPreview, type Permission, type RecalledText, type RemovalKind, type RemoveMessageResult, type RetentionSweepResult, type SharedRole, type SpaceSettings, type StarredMessageView, type TakeBackPolicy, type ThreadState, type TodoReminderCard,
 } from "@open-workspace/chat-contracts";
@@ -35,6 +35,7 @@ import type { ModelService } from "@open-workspace/server-core/models";
 import type { AiDisclosurePort } from "@open-workspace/server-core/ai-disclosure";
 import type { ResourceLinkResolveItem, ResourceLinks } from "@open-workspace/server-core/resource-links";
 import type { StorageQuotaPort } from "@open-workspace/server-core/storage-quota";
+import { createConversationAvatarStore, type ConversationAvatarStore } from "./avatar.ts";
 import type { LinkPreviewService } from "./link-preview.ts";
 import { cardKindFromFileKind, formatCardPreview, normalizeMessageLinks, resolveResourceCards } from "./resource-cards.ts";
 import { mentionedPeople, type ChatProvider, type ProviderEvent, type ProviderMember, type ProviderMessage, type ProviderVoice } from "./provider.ts";
@@ -44,7 +45,7 @@ import { project, rolesBefore, systemContext, type ProjectionDeps, type Removal 
 import { originalForwardReceipts } from "./forward-origins.ts";
 import { canReadMessage, isDueForRemoval, isMessageExpired, readableFloor } from "./lifecycle.ts";
 import type { AnswerFeedback, ChatRepository, StoredChatInvitation, StoredConversation, StoredMember, StoredMessage } from "./repository.ts";
-import { admitsGuests, directKey, permissionsOf, policyFor, selfKey, type GuestRules, type PolicyRules } from "./rules.ts";
+import { admitsGuests, directKey, groupManagerOf, permissionsOf, policyFor, selfKey, type GuestRules, type PolicyRules } from "./rules.ts";
 import type { ChatSettings } from "./settings.ts";
 import { readRecording, recordingName, type Recording, type RecordingInput } from "./voice.ts";
 
@@ -110,6 +111,8 @@ export interface ChatDeps {
   onRecallBridged?(workspace: string, conversation: string, message: string): Promise<BridgeRecallWarning[]>;
   /** Outside https link preview service (LK4; CHAT-131 to CHAT-133). */
   linkPreviews?: () => LinkPreviewService | undefined;
+  /** Custom conversation cover avatar blob store for group conversations and spaces. */
+  avatars?: () => ConversationAvatarStore | undefined;
   /** Configuration service for reading/updating personal Chat preferences (`chat.linkPreviews.personal`, `chat.quickReactions`). */
   configuration?: ConfigurationService;
   /** Deployment public URL, used to distinguish workspace links from outside URLs on edit. */
@@ -501,13 +504,23 @@ export function createChat(deps: ChatDeps) {
       throw new WorkspaceError("forbidden", "Your organization does not allow direct or group messages with external people.");
     }
   }
+  const fallbackAvatarStore = createConversationAvatarStore();
+  const avatarStore = () => deps.avatars?.() ?? fallbackAvatarStore;
+
+  async function isGroupManagerFor(workspace: string, conversation: StoredConversation, userId: string): Promise<boolean> {
+    if (conversation.kind !== "group") return false;
+    const ordered = await repository.activeMemberIds(workspace, conversation.id, true);
+    const roles = await rolesOf(workspace, ordered);
+    return groupManagerOf(conversation, ordered, roles) === userId;
+  }
+
   async function permissions(context: ExecutionContext, conversation: StoredConversation, member: StoredMember, knownExternal?: boolean) {
     const policies = await settings.permissionPolicies(context.workspace);
     const needsExternalCheck = knownExternal === undefined && (
       ((conversation.kind === "direct" || conversation.kind === "group" || conversation.kind === "ephemeral") && policies.externalMessaging === "off")
       || (!conversation.allowsGuests && (policies.fileSharing === "internal_only" || !policies.externalFileSharing))
     );
-    const [guests, calls, voice, agentsAvailable, hasExternal, peerState] = await Promise.all([
+    const [guests, calls, voice, agentsAvailable, hasExternal, peerState, isGroupManager] = await Promise.all([
       guestRules(context.workspace),
       callsFor(context),
       settings.voice(context.workspace),
@@ -516,6 +529,7 @@ export function createChat(deps: ChatDeps) {
         : needsExternalCheck ? hasExternalMember(context.workspace, conversation.id)
         : Promise.resolve(false),
       conversation.kind === "direct" ? directPeerState(context.workspace, conversation, context.actor.id) : Promise.resolve(undefined),
+      conversation.kind === "group" ? isGroupManagerFor(context.workspace, conversation, member.user) : Promise.resolve(false),
     ]);
     const policy: PolicyRules = {
       externalMessaging: policies.externalMessaging,
@@ -529,6 +543,7 @@ export function createChat(deps: ChatDeps) {
       hasExternal,
       ephemeralEnabled: policies.ephemeralEnabled,
       peerDeparted: peerState === "departed" || peerState === "erased",
+      isGroupManager,
     };
     return permissionsOf(conversation, member, context.role, guests, calls, voice.messages, agentsAvailable, policy);
   }
@@ -622,12 +637,17 @@ export function createChat(deps: ChatDeps) {
       const peerDeparted = peerState === "departed" || peerState === "erased";
       const members = memberLists[index]!.filter(user => roles.has(user) || user === context.actor.id || (peerDeparted && user === peerId));
       const shown = [member.user, ...members.filter(user => user !== member.user)].slice(0, MAX_PEOPLE);
+      // Stable earliest-joined active members (excluding erased) so every participant sees the same group/space collage.
+      const avatarIds = (conversation.kind === "group" || conversation.kind === "space")
+        ? members.filter((user) => memberDisplays.get(user)?.state !== "erased").slice(0, CHAT_COLLAGE_MAX_MEMBERS)
+        : [];
       for (const user of shown) profileIds.add(user);
+      for (const user of avatarIds) profileIds.add(user);
       const last = conversation.lastPosition ? (await repository.timeline(workspace, conversation.id, { thread: "", from: readableFloor(member), limit: 3, order: "desc", now: at }))
         .find((entry) => !entry.notice) : undefined;
       if (last && !last.app) profileIds.add(last.sender);
       if (last?.app?.personalFace && last.app.requester) profileIds.add(last.app.requester);
-      previews.push({ conversation, member, members, shown, last, peerState, peerDeparted });
+      previews.push({ conversation, member, members, shown, avatarIds, last, peerState, peerDeparted });
     }
     const extraRequesters = previews.flatMap(entry => entry.last?.app?.personalFace && !memberDisplays.has(entry.last.app.requester) ? [entry.last.app.requester] : []);
     const [people, extraDisplays, organizations] = await Promise.all([
@@ -673,7 +693,7 @@ export function createChat(deps: ChatDeps) {
       }
     }
     const views: ConversationView[] = [];
-    for (const { conversation, member, members, shown, last, peerState, peerDeparted } of previews) {
+    for (const { conversation, member, members, shown, avatarIds, last, peerState, peerDeparted } of previews) {
       const counts = unread.find((entry) => entry.conversation === conversation.id);
       const isEphemeral = conversation.kind === "ephemeral";
       const ephemeralEnded = isEphemeral && conversation.ephemeralEndedAt !== undefined;
@@ -710,6 +730,7 @@ export function createChat(deps: ChatDeps) {
         hasExternal: external,
         ephemeralEnabled: Boolean(policies.ephemeral?.enabled),
         peerDeparted,
+        isGroupManager: conversation.kind === "group" && groupManagerOf(conversation, members, roles) === member.user,
       };
       const ephemeralView: EphemeralConversationView | undefined = isEphemeral && conversation.ephemeralConfig ? {
         initiator: conversation.ephemeralConfig.initiator,
@@ -722,6 +743,8 @@ export function createChat(deps: ChatDeps) {
       const mainRead = reads.find((entry) => entry.thread === "");
       views.push({
         id: conversation.id, kind: conversation.kind, name: conversation.name, ...(conversation.description ? { description: conversation.description } : {}),
+        ...(conversation.avatarKey ? { avatarUrl: chatConversationAvatarUrl(conversation.id, conversation.avatarKey) } : {}),
+        ...(avatarIds.length ? { avatarPeople: avatarIds.map((user) => personOf(people, user)) } : {}),
         people: shown.map((user) => personOf(people, user)), mentionableConnectors: [], memberCount: members.length, role: member.role,
         ...(conversation.encrypted ? { encrypted: true } : {}),
         external, allowsGuests: conversation.allowsGuests, discoverable: conversation.discoverable,
@@ -2103,6 +2126,54 @@ export function createChat(deps: ChatDeps) {
       return service.conversation(context, conversation.id);
     },
 
+    async setAvatar(context: ExecutionContext, input: { conversation: string; content: string }) {
+      const { conversation, member } = await within(context, input.conversation);
+      const perms = await permissions(context, conversation, member);
+      must(perms.changeAvatar ?? { allowed: false, why: "managers", reason: "Only managers may change this cover." });
+      const { avatarKey } = await avatarStore().put(context.workspace, conversation.id, input.content);
+      const previousKey = conversation.avatarKey;
+      const next: StoredConversation = { ...conversation, avatarKey, changedAt: now(), version: conversation.version + 1 };
+      await repository.atomically(context.workspace, async (store) => {
+        await store.putConversation(next);
+        await publish(context, "chat.conversation.changed", { conversation: conversation.id, fields: ["avatar"] }, conversation.id);
+        await notice(store, context, next, { kind: "avatar", by: context.actor.id, action: "set" });
+      });
+      if (previousKey && previousKey !== avatarKey) {
+        await avatarStore().remove(context.workspace, conversation.id, previousKey);
+      }
+      return service.conversation(context, conversation.id);
+    },
+
+    async clearAvatar(context: ExecutionContext, id: string) {
+      const { conversation, member } = await within(context, id);
+      const perms = await permissions(context, conversation, member);
+      must(perms.changeAvatar ?? { allowed: false, why: "managers", reason: "Only managers may change this cover." });
+      if (!conversation.avatarKey) return service.conversation(context, conversation.id);
+      const previousKey = conversation.avatarKey;
+      const { avatarKey: _removed, ...rest } = conversation;
+      const next: StoredConversation = { ...rest, changedAt: now(), version: conversation.version + 1 };
+      await repository.atomically(context.workspace, async (store) => {
+        await store.putConversation(next);
+        await publish(context, "chat.conversation.changed", { conversation: conversation.id, fields: ["avatar"] }, conversation.id);
+        await notice(store, context, next, { kind: "avatar", by: context.actor.id, action: "clear" });
+      });
+      await avatarStore().remove(context.workspace, conversation.id, previousKey);
+      return service.conversation(context, conversation.id);
+    },
+
+    async canReadAvatar(workspace: string, userId: string, conversationId: string, avatarKey: string): Promise<boolean> {
+      const conversation = await repository.conversation(workspace, conversationId);
+      if (!conversation || conversation.deletedAt || conversation.avatarKey !== avatarKey) return false;
+      const member = await repository.member(workspace, conversationId, userId);
+      if (member?.state === "active") return true;
+      if (conversation.kind === "space" && conversation.discoverable && !conversation.allowsGuests) {
+        const roles = await rolesOf(workspace, [userId]);
+        const userRole = roles.get(userId);
+        return Boolean(userRole && userRole !== "guest");
+      }
+      return false;
+    },
+
     async remove(context: ExecutionContext, id: string, asAdministrator = false) {
       const conversation = await repository.conversation(context.workspace, id);
       if (!conversation || conversation.deletedAt) throw notFound();
@@ -2149,6 +2220,9 @@ export function createChat(deps: ChatDeps) {
           await previewSvc.cleanupUnreferenced(context.workspace, preview).catch(() => undefined);
         }
       }
+      if (conversation.avatarKey) {
+        await avatarStore().remove(context.workspace, id, conversation.avatarKey);
+      }
       return { conversation: id, deleted: true };
     },
 
@@ -2157,11 +2231,27 @@ export function createChat(deps: ChatDeps) {
       if (role === "guest") throw new WorkspaceError("forbidden", "Guests can't browse spaces (CHAT-064).");
       const spaces = await repository.discoverable(context.workspace);
       const mine = new Set((await repository.memberships(context.workspace, context.actor.id)).filter((member) => member.state === "active").map((member) => member.conversation));
-      return Promise.all(spaces.map(async (space) => ({
-        id: space.id, name: space.name, ...(space.description ? { description: space.description } : {}), joined: mine.has(space.id),
-        joinApproval: Boolean(space.settings.joinApproval),
-        memberCount: (await repository.members(context.workspace, space.id)).filter((member) => member.state === "active").length,
-      })));
+      const memberLists = await Promise.all(spaces.map((space) => repository.activeMemberIds(context.workspace, space.id, true)));
+      const allIds = [...new Set(memberLists.flat())];
+      const [roles, displays] = await Promise.all([rolesOf(context.workspace, allIds), ownerDisplaysOf(context.workspace, allIds)]);
+      const avatarIdLists = memberLists.map((ids) =>
+        ids.filter((user) => roles.has(user) && displays.get(user)?.state !== "erased").slice(0, CHAT_COLLAGE_MAX_MEMBERS),
+      );
+      const people = await peopleOf(context.workspace, [...new Set(avatarIdLists.flat())]);
+      return spaces.map((space, index) => {
+        const activeCount = memberLists[index]!.filter((user) => roles.has(user)).length;
+        const avatarPeople = avatarIdLists[index]!.map((user) => personOf(people, user));
+        return {
+          id: space.id,
+          name: space.name,
+          ...(space.description ? { description: space.description } : {}),
+          ...(space.avatarKey ? { avatarUrl: chatConversationAvatarUrl(space.id, space.avatarKey) } : {}),
+          ...(avatarPeople.length ? { avatarPeople } : {}),
+          joined: mine.has(space.id),
+          joinApproval: Boolean(space.settings.joinApproval),
+          memberCount: activeCount,
+        };
+      });
     },
 
     async join(context: ExecutionContext, id: string) {

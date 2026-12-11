@@ -109,10 +109,10 @@ Proves: the files repository's contract on both databases; a moved installation 
 
 Needs: OD1.
 
-1. Migration 835: `file_upload_folders` by organization, person, app and place, with Chat's folders copied in as the app `chat`; `file_sent_places` by file, app, place and sender, going with its file. Done
+1. Migration 840: `file_upload_folders` by organization, person, app and place, with Chat's folders copied in as the app `chat`; `file_sent_places` by file, app, place and sender, going with its file. Done
 2. The files repository's `uploadFolder`, `claimUploadFolder`, `recordSent` and `sentPlaces` on both databases; Chat's repository drops its own two. Done
 
-Proves: the contract in `modules/drive/server/testing.ts` on both databases, `src/file-sending.test.ts` (Chat's folders found after the migration), `src/tools/move.test.ts`. The id is the next free one on main when it was written; it may be renumbered when the plan lands. `chat_upload_folders` may be removed by a later release with a data-preserving step.
+Proves: the contract in `modules/drive/server/testing.ts` on both databases, `src/file-sending.test.ts` (Chat's folders found after the migration), `src/tools/move.test.ts`.. `chat_upload_folders` may be removed by a later release with a data-preserving step.
 
 ## Every step
 

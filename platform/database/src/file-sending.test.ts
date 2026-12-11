@@ -12,10 +12,10 @@ import { sqliteFiles } from "./sqlite/files.ts";
 import { startTestPostgres } from "./testing/postgres.ts";
 
 /*
- * Migration 835 (OD3, decision 0093): Chat's upload folders made before become Drive's, as the app `chat`, so they and
+ * Migration 840 (OD3, decision 0093): Chat's upload folders made before become Drive's, as the app `chat`, so they and
  * their files stay where they are and Drive's port finds them. Chat's own table is left as it was.
  */
-const MIGRATION = 835;
+const MIGRATION = 840;
 
 for (const engine of databaseKinds) {
   test(`${engine}: Chat's upload folders made before migration ${MIGRATION} are found by Drive as the app chat`, async (t) => {

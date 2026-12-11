@@ -285,7 +285,7 @@ export const filesMigrations: Migration[] = [{
 { id: 219, name: "drafts kept on a conflict", sqlite: draftsTable("INTEGER"), postgres: draftsTable("BIGINT") },
 { id: 826, name: "parts a file owns", sqlite: partsTable("INTEGER"), postgres: partsTable("BIGINT") },
 { id: 831, name: "the parts a file's content uses", sqlite: partUsesTables("INTEGER"), postgres: partUsesTables("BIGINT") },
-{ id: 835, name: "upload folders by app and place, and where files were sent", sqlite: sendingTables("INTEGER"), postgres: sendingTables("BIGINT") }];
+{ id: 840, name: "upload folders by app and place, and where files were sent", sqlite: sendingTables("INTEGER"), postgres: sendingTables("BIGINT") }];
 
 /** A row of `file_sent_places`, as both databases hand it back. */
 export interface SentPlaceRow {

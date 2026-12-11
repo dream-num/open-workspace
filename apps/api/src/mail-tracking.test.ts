@@ -146,6 +146,18 @@ for (const engine of ["sqlite", "postgres"] as const) {
       attachments: [{ name: "Figures.msg", type: "application/vnd.ms-outlook", content: outlook }],
     }, ada);
     assert.deepEqual(sent.recipients.map((recipient) => recipient.status), ["delivered", "retrying", "bounced"]);
+    // OD3: the sheet records that it was sent from Ada's mailbox, read by whoever may read it, over HTTP and MCP.
+    const sentIn = await ok<{ app: string; place: string; by: { id: string }; times: number }[]>("drive.file.sent.list", { id: sheet }, ada);
+    assert.deepEqual(sentIn.map((entry) => [entry.app, entry.place, entry.by.id, entry.times]), [["mail", ALICE, "ada", 1]]);
+    assert.deepEqual(await tool<typeof sentIn>("drive_file_sent_list", { id: sheet }, ada), sentIn);
+    // OD3: an upload from the composer goes to Mail/<mailbox> in Ada's Drive, the same folder each time, over HTTP and MCP.
+    const folder = await ok<{ mailbox: string; folder: string }>("mail.upload.prepare", { mailbox: ALICE }, ada);
+    assert.equal(folder.mailbox, ALICE);
+    assert.deepEqual(await tool<typeof folder>("mail_upload_prepare", { mailbox: ALICE }, ada), folder);
+    const adasFiles = (await call("GET", routes.files, undefined, ada)).body as { id: string; name: string; parentId: string | null }[];
+    const place = adasFiles.find((file) => file.id === folder.folder)!;
+    assert.deepEqual([place.name, adasFiles.find((file) => file.id === place.parentId)?.name], [ALICE, "Mail"]);
+    assert.ok([403, 404].includes((await capability("mail.upload.prepare", { mailbox: ALICE }, grace)).status), "only who may send from the mailbox");
 
     // Grace reads it: a restricted card, the attached message opened in place with its file.
     const [received] = (await tool<{ messages: { id: string }[] }>("mail_message_search", { mailbox: BOB, subject: "budget" }, grace)).messages;

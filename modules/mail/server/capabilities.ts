@@ -686,6 +686,18 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
     },
     {
       definition: {
+        ...base, kind: "command", effect: "write", idempotent: true, openWorld: false, requires: { scopes: ["write"] }, id: "mail.upload.prepare",
+        acts: [{ act: "create", resource: "drive.folder" }],
+        description: "Gives the folder of the caller's Drive where a file uploaded while writing from a mailbox is kept, Mail/<mailbox>, making the folders when needed (decision 0093). Upload into it through Drive, then put the file in the message as a card. The caller must be able to send from the mailbox.",
+        input: { type: "object", additionalProperties: false, required: ["mailbox"], properties: { mailbox: mailboxField } },
+        output: { type: "object", required: ["mailbox", "folder"], properties: { mailbox: { type: "string", description: "The mailbox's address." }, folder: { type: "string", description: "The id of the folder in the caller's Drive." } } },
+      },
+      resources: (input: Input, context: ExecutionContext) => agentCall(context) && typeof input.mailbox === "string"
+        ? { targets: [{ workspace: context.workspace, type: "mail.mailbox", id: input.mailbox }], uses: [] } : [],
+      run: (input: Input, context: ExecutionContext) => mail.uploadFolder(context, input as never),
+    },
+    {
+      definition: {
         ...base, kind: "command", effect: "external", idempotent: true, openWorld: true, requires: { scopes: ["write"] }, id: "mail.message.send",
         // Whole messages attached go to the recipients as a forward does, so they need the forward act as well.
         acts: [{ act: "send_as", resource: "mail.mailbox", target: "mailbox", reaches: ["people", "outside"] }, { act: "forward", resource: "mail.message", when: "messages", reaches: ["people", "outside"] }],

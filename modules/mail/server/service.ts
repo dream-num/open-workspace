@@ -975,6 +975,11 @@ export function createMail(deps: {
       if (sentAddresses.length) {
         await deps.addressBook?.()?.recordInteraction(context, { people: sentAddresses, source: "mail" }).catch(() => undefined);
       }
+      // OD3 (decision 0093, point 7): the Drive files the message carried as cards record that they were sent from this
+      // mailbox. The message went already; a record Drive cannot write does not say it did not.
+      const origin = deps.origin?.();
+      const files = origin ? [...new Set(cardLinksOf(effectiveMessage.text ?? "", origin).map((card) => card.file))] : [];
+      if (files.length) await deps.documents?.sent?.(callerOf(context), files, { app: "mail", place: from, name: from }).catch(() => undefined);
     }
     return outcome;
   }
@@ -1718,6 +1723,17 @@ export function createMail(deps: {
         } else answer.push({ address, access: domains.has(domainOf(address)) ? "unknown" : "outside" });
       }
       return { mailbox: mailbox.address, file: file.id, name: file.name, share: await documents.allowed(caller, file.id, "share"), recipients: answer };
+    },
+
+    /**
+     * OD3: the folder of the caller's Drive a file uploaded from the composer goes to before it is put in a message as a
+     * card, `Mail/<mailbox>`, made by Drive when first needed (decision 0093, point 6). For someone who may send from it.
+     */
+    async uploadFolder(context: ExecutionContext, input: { mailbox: string }): Promise<{ mailbox: string; folder: string }> {
+      const { mailbox } = await use(context, input.mailbox, "sendAs");
+      if (!deps.documents?.uploadFolder) throw new WorkspaceError("not_configured", "This server has no Drive to keep uploads in.");
+      const made = await deps.documents.uploadFolder(callerOf(context), { app: "mail", place: mailbox.address, appName: "Mail", placeName: mailbox.address });
+      return { mailbox: mailbox.address, folder: made.folder };
     },
 
     undoPreference,

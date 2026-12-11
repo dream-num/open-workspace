@@ -154,6 +154,8 @@ Discover uses the active theme's surface, primary and tertiary colors for its ba
 
 In the Studio library each row has a 48×48 surface containing up to four 16 px marks in flow order. Two marks sit side by side and the last of three is centered on a second line. Repeated applications keep their positions. In Discover the marks form a strip, and the featured card shows a count for further steps. Workspace derives both presentations from the saved definition, starting with the trigger and traversing the same branches as the editor. The tile opens its flow, and Office actions use the corresponding editor mark when the resource or creation input identifies it.
 
+On narrow My flows pages (600 px and below), each record groups its 48 px composite and title on the first line with the on/off switch. The starter and any last run have labelled lines below. At 390 px each of the four marks remains 16 px. Agent starters, AI steps and Ask my agent use the same four-point artwork as the header. Registered product marks supply the other application slots, including the Decisions monogram and Sheets grid. An open library rereads the saved definition after a flow update on the live channel.
+
 ## Differences
 
 - Studio's editor is a vertical list of cards; Flows draws the same cards as a flowchart, with paths side by side and joining (decision 0034).
@@ -162,7 +164,7 @@ In the Studio library each row has a 48×48 surface containing up to four 16 px 
 - At 390×844 on a touch device, the Workspace canvas and panel stacked at 358px wide, the card measured 318×64 and the field measured 326×48. At 320px the title wrapped and the card grew to 80px high. Touch landscape at 844×390 kept both panes side by side. These Workspace measurements leave the corresponding Google phone states open.
 - Studio's starters and actions are the ones Google's apps offer; Flows' are every capability the registry offers to flows, so its picker groups them by module rather than by Google app.
 - Studio's "On a schedule" is a form of quick choices, a date and time, Repeat, Ends and a time zone. Flows keeps a schedule as a cron expression (or `every`/`after` interval) with its IANA time zone, its policy for hours daylight saving time skips or repeats, its business calendar and its missed-run policy (G4, BP36). The Flows editor's starter panel (`StepPanel.tsx`) provides recurrence presets (every day, weekdays, weekly, monthly, custom 5-field cron, every interval, after last run), time/day pickers, an IANA time zone selector, DST skipped/repeated and missed-run selectors, and a live next-runs preview (`automation.schedule.preview`). The editor bar also offers Export (`automation.flow.export` in YAML or JSON) and My flows / Discover offer Import flow (`automation.flow.import`).
-- Test runs, versions and the checks before turning on are Flows' own: Studio disables Test run and Turn on with a tooltip and marks the incomplete card, and Flows does the same on its cards, then adds the checks' findings.
+- Test runs, versions and the checks before turning on are Flows' own: Studio disables Test run and Turn on with a tooltip and marks the incomplete card, and Flows does the same on its cards, then adds the checks' findings. For an event starter, the test panel offers sample input and up to 20 recent events visible to the caller, newest first.
 
 ## Words and AI
 

@@ -2,17 +2,22 @@ import type { FlowDocument } from "@open-workspace/automation-contracts";
 import { AI_STEP_PREFIX, isAiStep } from "@open-workspace/automation-contracts/ai";
 import { decisionSteps, waitUntilStep } from "@open-workspace/automation-contracts/durable";
 import { startsOnIncomingWebhook } from "@open-workspace/automation-contracts/incoming-webhooks";
-import { agentStarterOf } from "@open-workspace/automation-contracts/judgment";
+import { AGENT_STEP, agentStarterOf } from "@open-workspace/automation-contracts/judgment";
 import { listFilterOf, readFlow, walk, type FlowNode } from "@open-workspace/automation-contracts/tree";
+import type { ComponentType } from "react";
+import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
 import { appById, appName, apps, type AppManifest } from "@open-workspace/client-core/apps";
 import { useT } from "@open-workspace/client-core/i18n";
 import { ProductIcon } from "@open-workspace/client-core/shell";
-import { Bell, Bolt, CircleAlert, Clock3, GitBranch, Globe, Hand, Play, Repeat, ShieldCheck, Sparkles } from "@open-workspace/client-core/ui/icons";
+import { Bell, Bolt, CircleAlert, Clock3, GitBranch, Globe, Hand, Play, Repeat, ShieldCheck } from "@open-workspace/client-core/ui/icons";
 
-type Mark = { app: AppManifest } | { icon: typeof Bolt; label: string };
+type Mark = { app: AppManifest } | { icon: ComponentType<{ size: number }>; label: string };
 type Translate = ReturnType<typeof useT>;
 
-export const appOfModule = (module: string) => apps().find((app) => (app.service ?? app.id) === module);
+export function appOfModule(module: string) {
+  if (module === "files") return appById("drive");
+  return appById(module) ?? apps().find((app) => app.service === module);
+}
 
 /** Office exposes several products from one service. A creation step can also choose its product in its input. */
 function product(id: string, documentKind?: unknown) {
@@ -28,7 +33,8 @@ function product(id: string, documentKind?: unknown) {
 
 export function callMark(name: string, input: Record<string, unknown>, t: Translate): Mark {
   const id = name.split(":")[0];
-  if (isAiStep(id)) return { icon: Sparkles, label: t(`flows.ai.${id.slice(AI_STEP_PREFIX.length)}`) };
+  if (isAiStep(id)) return { icon: AgentEntryMark, label: t(`flows.ai.${id.slice(AI_STEP_PREFIX.length)}`) };
+  if (id === AGENT_STEP) return { icon: AgentEntryMark, label: t("flows.step.askMyAgent") };
   if (id === decisionSteps.ask.id) return { icon: Hand, label: t("flows.step.ask") };
   if (id === waitUntilStep.id) return { icon: Clock3, label: t("flows.step.waitUntil") };
   const app = product(id, input.kind);
@@ -36,7 +42,7 @@ export function callMark(name: string, input: Record<string, unknown>, t: Transl
 }
 
 export function starterMark(definition: FlowDocument, t: Translate): Mark {
-  if (agentStarterOf(definition)) return { icon: Sparkles, label: t("flows.starter.agent") };
+  if (agentStarterOf(definition)) return { icon: AgentEntryMark, label: t("flows.starter.agent") };
   if (startsOnIncomingWebhook(definition)) return { icon: Globe, label: t("flows.starter.incomingWebhook") };
   const schedule = definition.schedule;
   if (!schedule) return { icon: Play, label: t("flows.starter.manual") };

@@ -3,10 +3,12 @@ import { approvalStarterTemplates } from "@open-workspace/core/approvals";
 import { useId, useMemo, useRef, useState } from "react";
 import { type FlowDocument, type FlowRunSummary, type FlowView } from "@open-workspace/automation-contracts";
 import type { FlowTemplate } from "@open-workspace/automation-contracts/ai";
+import { agentStarterOf } from "@open-workspace/automation-contracts/judgment";
 import { startsOnIncomingWebhook } from "@open-workspace/automation-contracts/incoming-webhooks";
 import { requiresOrganizationReview } from "@open-workspace/automation-contracts/tree";
 import { flowDslVersion } from "@open-workspace/automation-contracts";
 import { translateText, useLocale, useT } from "@open-workspace/client-core/i18n";
+import { useLiveEvents } from "@open-workspace/client-core/live";
 import { formatWhen } from "@open-workspace/client-core/model";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { Check, CircleAlert, CirclePause, ChevronLeft, ChevronRight, Play, Plus, Sparkles, Upload, Users, X } from "@open-workspace/client-core/ui/icons";
@@ -187,6 +189,7 @@ export function Discover({ compact }: { compact?: boolean }) {
 /** What a flow's starter is, in a few words. */
 export function starterLine(flow: FlowView, t: (id: string, params?: Record<string, string>) => string) {
   const schedule = flow.definition.schedule as { cron?: string; on?: { one?: { with?: { type?: string } } } } | undefined;
+  if (agentStarterOf(flow.definition)) return t("flows.starter.agent");
   if (startsOnIncomingWebhook(flow.definition)) return t("flows.starter.incomingWebhook");
   if (isTimed(flow.definition)) return `${t("flows.starter.schedule")} · ${scheduleLine(flow.definition, t)}`;
   return schedule?.on?.one?.with?.type ?? t("flows.starter.manual");
@@ -196,6 +199,9 @@ export function MyFlows({ compact, me }: { compact?: boolean; me?: string }) {
   const t = useT();
   const locale = useLocale();
   const flows = useLoaded(() => api.flows(), []);
+  useLiveEvents(["files.file.saved"], (event) => {
+    if (flows.value?.some(flow => flow.id === event.subject)) void flows.reload();
+  }, flows.reload);
   const principal = useSession()?.principal;
   const { canManageFlows } = useAutomationAdminPrivileges();
   const administrator = principal?.kind === "person" && !principal.via && canManageFlows;
@@ -240,9 +246,9 @@ export function MyFlows({ compact, me }: { compact?: boolean; me?: string }) {
             <td><a className="fl-flow-identity" href={`#/flows/f/${flow.id}`} aria-label={flow.name}>
               <FlowMarks definition={flow.definition}/><span>{flow.name}</span>
             </a>{flow.shared && <span className="fl-shared" title={t("flows.mine.sharedBy", { name: flow.owner.name })}><Users size={14}/>{t("flows.mine.shared")}</span>}</td>
-            {!compact && <td><span>{starterLine(flow, t)}</span>
+            {!compact && <td className="fl-flow-starter"><span className="fl-mobile-label">{t("flows.mine.starter")}</span><span>{starterLine(flow, t)}</span>
               {flow.enabled && flow.schedule?.next && <span className="fl-field-hint">{t("flows.schedule.nextRow", { when: formatWhen(Date.parse(flow.schedule.next.at), locale) })}</span>}</td>}
-            {!compact && <td>{flow.lastRun ? <a href={`#/flows/r/${flow.lastRun.id}`} className={`fl-badge ${flow.lastRun.state}`}>{t(`flows.state.${flow.lastRun.state}`)} · {formatWhen(flow.lastRun.at, locale)}</a> : "—"}</td>}
+            {!compact && <td className={flow.lastRun ? "fl-flow-run" : "fl-flow-no-run"}><span className="fl-mobile-label">{t("flows.mine.lastRun")}</span>{flow.lastRun ? <a href={`#/flows/r/${flow.lastRun.id}`} className={`fl-badge ${flow.lastRun.state}`}>{t(`flows.state.${flow.lastRun.state}`)} · {formatWhen(flow.lastRun.at, locale)}</a> : "—"}</td>}
             <td className="fl-row-actions">
               {flow.reportDelivery && flow.service && <button type="button" className="fl-text-button" onClick={() => setSharing(flow)}>{t("flows.report.share", { name: flow.service.name })}</button>}
               {manual && flow.enabled && !flow.reportDelivery && (flow.service ? administrator : flow.enabledBy?.id === me) && <button type="button" className="fl-icon-button" aria-label={t("flows.mine.run", { name: flow.name })} title={t("flows.mine.run", { name: flow.name })} onClick={() => setRunning(flow)}><Play size={18}/></button>}

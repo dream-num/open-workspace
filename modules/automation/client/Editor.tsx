@@ -8,14 +8,15 @@ import { AI_STEP_PREFIX, isAiStep } from "@open-workspace/automation-contracts/a
 import { needsPersonalActivation } from "@open-workspace/automation-contracts/chat";
 import { decisionSteps, waitUntilStep } from "@open-workspace/automation-contracts/durable";
 import { INCOMING_WEBHOOK_STARTER_KEY } from "@open-workspace/automation-contracts/incoming-webhooks";
-import { startsOnAgent } from "@open-workspace/automation-contracts/judgment";
+import { AGENT_STEP, startsOnAgent } from "@open-workspace/automation-contracts/judgment";
 import { useSession } from "@open-workspace/client-core/account";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { formatWhen } from "@open-workspace/client-core/model";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
-import { ArrowLeft, Bell, CircleAlert, CircleCheck, Clock3, Download, FlaskConical, GitBranch, Hand, History, Repeat, Search, ShieldCheck, Sparkles, Trash2, X, Undo2, Redo2, ZoomIn, ZoomOut, Fit } from "@open-workspace/client-core/ui/icons";
+import { ArrowLeft, Bell, CircleAlert, CircleCheck, Clock3, Download, FlaskConical, GitBranch, Hand, History, Repeat, Search, ShieldCheck, Trash2, X, Undo2, Redo2, ZoomIn, ZoomOut, Fit } from "@open-workspace/client-core/ui/icons";
 import { api, finished, useAutomationAdminPrivileges, useLoaded, usePolling } from "./api";
+import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
 import { appOfModule } from "./FlowMarks";
 import { Chart, STARTER, stepName } from "./Chart";
 import { RunSummary, StepDetail, stepsByPointer } from "./Run";
@@ -493,7 +494,7 @@ function AddStep({ functions, onClose, onChoose }: {
     <div className="fl-add-list">
       {ai.length > 0 && <section aria-label={t("flows.ai.group")}>
         <h3>{t("flows.ai.group")}</h3>
-        {ai.map((fn) => option(fn, stepName(fn.name, t), t(`flows.ai.${fn.id.slice(AI_STEP_PREFIX.length)}Line`), <Sparkles size={18}/>))}
+        {ai.map((fn) => option(fn, stepName(fn.name, t), t(`flows.ai.${fn.id.slice(AI_STEP_PREFIX.length)}Line`), <AgentEntryMark size={18}/>))}
       </section>}
       {(logic.length > 0 || special.length > 0) && <section aria-label={t("flows.add.logic")}>
         <h3>{t("flows.add.logic")}</h3>
@@ -508,7 +509,8 @@ function AddStep({ functions, onClose, onChoose }: {
         const app = appOfModule(module);
         return <section key={module} aria-label={module}>
           <h3>{app ? app.name : module}</h3>
-          {others.filter((fn) => fn.id.startsWith(`${module}.`)).map((fn) => option(fn, stepName(fn.name, t)))}
+          {others.filter((fn) => fn.id.startsWith(`${module}.`)).map((fn) =>
+            option(fn, stepName(fn.name, t), undefined, fn.id === AGENT_STEP ? <AgentEntryMark size={18}/> : undefined))}
         </section>;
       })}
     </div>
@@ -522,7 +524,7 @@ function TestRun({ flow, definition, revision, starters, run, reload, onRun, sel
 }) {
   const t = useT();
   const type = (definition.schedule as { on?: { one?: { with?: { type?: string } } } } | undefined)?.on?.one?.with?.type;
-  const events = useLoaded(() => type ? api.events(type).then((page) => page.events.slice(-20).reverse()) : Promise.resolve([]), [type]);
+  const events = useLoaded(signal => type ? api.recentEvents(type, signal) : Promise.resolve([]), [type]);
   const [picked, setPicked] = useState<string>("");
   const [values, setValues] = useState<Record<string, string>>({});
   const [problem, setProblem] = useState("");

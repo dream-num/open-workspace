@@ -144,6 +144,42 @@ test.describe("Flows in a workspace of one's own", () => {
     await expect(tile.locator(".fl-mark-item")).toHaveCount(2);
   });
 
+  test("a phone library follows a saved edit and keeps the agent and product artwork", async ({ page, context, request }) => {
+    const title = "Review the decision register";
+    const flow = await capability<Flow>(request, "automation.flow.create", { definition: {
+      document: { ...head("review-register", title), metadata: { agentStarter: { condition: "Review a changed decision." } } },
+      schedule: { on: { any: [{ with: { type: "files.file.changed" } }] } },
+      do: [
+        { review: { call: "decisions.decision.list:1@default", with: {} } },
+        { zones: { call: "calendar.timezone.list:1@default", with: {} } },
+        { register: { call: "office.document.create:1@default", with: { kind: "sheet", name: "Register" } } },
+        { sites: { call: "sites.project.list:1@default", with: {} } },
+      ],
+    } });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/#/flows/mine");
+    const row = page.getByRole("row", { name: new RegExp(title) });
+    const tile = row.getByRole("img");
+    await expect(tile).toHaveAccessibleName("When my agent decides · Decisions · Calendar · Sheets · 1 more step");
+    await expect(row.locator(".fl-flow-starter")).toContainText("When my agent decides");
+    await expect(tile.locator("img")).toHaveAttribute("src", (await page.locator('button[data-panel="copilot"] img').getAttribute("src"))!);
+    await expect(tile.locator("use").first()).toHaveAttribute("href", /#app-decisions$/);
+    await expect(row.getByRole("link", { name: title }).locator("span").last()).toBeInViewport({ ratio: 1 });
+    const starterFits = await row.evaluate(element => {
+      const starter = element.querySelector(".fl-flow-starter")!;
+      return starter.getBoundingClientRect().bottom <= element.getBoundingClientRect().bottom;
+    });
+    expect(starterFits).toBe(true);
+    const editor = await context.newPage();
+    await editor.goto(`/#/flows/f/${flow.id}`);
+    const calendar = editor.locator('[data-pointer="/do/1/zones"]');
+    await calendar.click();
+    await calendar.locator("..").getByRole("button", { name: "Manage step" }).click();
+    await editor.getByRole("dialog", { name: "Manage step" }).getByRole("button", { name: "Remove step" }).click();
+    await expect(tile).toHaveAccessibleName("When my agent decides · Decisions · Sheets · Sites");
+    await expect(tile.locator("use").last()).toHaveAttribute("href", /#app-sites$/);
+  });
+
   test("GAT-16: a flow on a schedule shows its rule and its zone, is turned on from the page, and says when it runs next", async ({ page, request }) => {
     const flow = await capability<Flow>(request, "automation.flow.create", { definition: {
       document: { ...head("weekday-report", "Weekday report"), metadata: { schedule: { timeZone: "America/New_York" } } },
@@ -352,9 +388,16 @@ test.describe("Flows in a workspace of one's own", () => {
   });
 
   test("FAT-05: a test run on a real mail shows each card's input and output, and the Chat step asks before sending", async ({ page, request }) => {
+    const chatTexts = async () => (await capability<{ text: string }[]>(request, "flowsfixture.chat.message.list", { space: "finance" })).map(message => message.text);
+    const previousMessages = await chatTexts();
     const table = await capability<{ id: string }>(request, "flowsfixture.table.create", { name: "Invoices", columns: ["From", "Amount"] });
     const flow = await capability<Flow>(request, "automation.flow.create", { definition: invoices(table.id) });
+    await capability(request, "flowsfixture.mail.deliver", { from: "billing@example.com", subject: "Earlier invoice", text: "900" });
     await capability(request, "flowsfixture.mail.deliver", { from: "billing@example.com", subject: "Invoice 42", text: "1200" });
+    await page.route("**/workspace-api/capabilities/workspace.event.list", async route => {
+      const input = route.request().postDataJSON();
+      await route.continue(input.after ? {} : { postData: JSON.stringify({ ...input, limit: 1 }) });
+    });
     await page.goto(`/#/flows/f/${flow.id}`);
     await page.getByRole("button", { name: "Test run" }).click();
     const side = page.getByRole("complementary", { name: "Test run" });
@@ -374,7 +417,7 @@ test.describe("Flows in a workspace of one's own", () => {
     await chart.locator(".fl-card").filter({ hasText: "Send chat message" }).getByRole("button").first().click();
     await side.getByRole("button", { name: "Run it for real" }).click();
     await expect(chart.locator(".fl-card").filter({ hasText: "Send chat message" })).toContainText("Done");
-    expect((await capability<{ text: string }[]>(request, "flowsfixture.chat.message.list", { space: "finance" })).map((message) => message.text)).toEqual(["Invoice over 1,000 from billing@example.com"]);
+    expect(await chatTexts()).toEqual([...previousMessages, "Invoice over 1,000 from billing@example.com"]);
   });
 
   test("FAT-06, FAT-11: a run fails at the step that lost access with what fixes it, resumes from there, and a flow that keeps failing tells once and is paused", async ({ page, request }) => {
@@ -412,8 +455,15 @@ test.describe("Flows in a workspace of one's own", () => {
     await expect(notices).toHaveCount(1);
     await expect(notices).toContainText("Paused after 20 failed runs in a row. The last failed because: Local user can no longer edit Invoices.");
     await expect(page.getByRole("switch", { name: "Turn Invoices on or off" })).toHaveAttribute("aria-checked", "false");
-    const told = await capability<{ events: { data: { id: string } }[] }>(request, "workspace.event.list", { types: ["automation.flow.failing"], limit: 200 });
-    expect(told.events.filter((event) => event.data.id === flow.id).length, "told once when it began to fail, and once again when it failed anew").toBe(2);
+    let after: string | undefined;
+    let told = 0;
+    do {
+      const page: { events: { data: { id: string } }[]; more: boolean; cursor?: string } =
+        await capability(request, "workspace.event.list", { types: ["automation.flow.failing"], limit: 200, after });
+      told += page.events.filter(event => event.data.id === flow.id).length;
+      after = page.more ? page.cursor : undefined;
+    } while (after);
+    expect(told, "told once when it began to fail, and once again when it failed anew").toBe(2);
     await setting(request, "automation.pauseAfterFailedRuns");
   });
 

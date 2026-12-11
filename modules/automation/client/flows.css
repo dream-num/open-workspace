@@ -695,3 +695,21 @@
 .fl-mark-more { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
 .fl-featured-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .fl-featured:has(.fl-featured-navigation) .fl-featured-footer { padding-inline-end: 76px; }
+
+.fl-mobile-label { display: none; }
+@media (max-width: 600px) {
+  .fl-library .fl-mine .fl-discover-row { flex-direction: column; align-items: flex-start; }
+  .fl-library .fl-mine .fl-table { display: block; }
+  .fl-library .fl-mine thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .fl-library .fl-mine tbody { display: grid; gap: 8px; }
+  .fl-library .fl-mine tbody tr {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px 8px;
+    height: auto; padding: 12px; border-radius: var(--ow-radius-12); background: var(--ow-color-surface-tonal);
+  }
+  .fl-library .fl-mine tbody td { background: transparent; padding: 0; }
+  .fl-library .fl-flow-identity { text-align: start; }
+  .fl-library .fl-row-actions { grid-column: 2; grid-row: 1; }
+  .fl-library .fl-flow-starter, .fl-library .fl-flow-run { grid-column: 1 / -1; overflow-wrap: anywhere; }
+  .fl-library .fl-flow-no-run { display: none; }
+  .fl-library .fl-mobile-label { display: inline; margin-inline-end: 8px; color: var(--ow-color-on-surface-variant); }
+}

@@ -70,11 +70,12 @@ export interface StoredPendingMention {
    * what its person chose: whether it tells anything is asked of that module when it is due (`MENTION_ALERTS`); where
    * it tells nothing, only `notifications.mention.told` is published, for an app that raises its own marks then.
    * `otherwise`: what the mention's own event of the same request asked, told instead where the alert tells nothing.
+   * `undone`: its author took it back, and it was removed from its text afterwards: put back there, it stays undone.
    * `quiet`: written by rows held before alerts stopped carrying the person's choice, and read as `alert`.
    */
   origin: {
     actor: { id: string; name: string; kind: "person" | "agent" | "service" | "system" }; requestId: string; correlationId?: string; causationId?: string; replaces?: boolean;
-    alert?: boolean; otherwise?: NotificationRequest; quiet?: boolean;
+    alert?: boolean; otherwise?: NotificationRequest; undone?: boolean; quiet?: boolean;
   };
   /** `held` until the delay ends; then `told`, or `dropped` with why. */
   state: "held" | "told" | "dropped";

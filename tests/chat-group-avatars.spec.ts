@@ -106,12 +106,16 @@ test("group collage sizing, stable order, cover upload/restore, manager inherita
   const coverBlue = makeSolidPng(96, 96, [26, 115, 232]);
   const coverGreen = makeSolidPng(96, 96, [15, 157, 88]);
   const coverAmber = makeSolidPng(96, 96, [232, 113, 10]);
+  const cleanupGroups: string[] = [];
+  const cleanupSpaces: string[] = [];
 
+  try {
   // 1. 4-member group (Ada creator + Grace, Katherine, Hedy) for collage geometry & org admin override.
   const fourGroup = await call<Conversation>(ada, "chat.conversation.create", {
     kind: "group",
     people: [ids.grace, ids.katherine, ids.hedy],
   });
+  cleanupGroups.push(fourGroup.id);
   expect(fourGroup.avatarPeople?.length).toBe(4);
   const fourHref = `#/chat/c/${fourGroup.id}`;
 
@@ -207,6 +211,7 @@ test("group collage sizing, stable order, cover upload/restore, manager inherita
     kind: "group",
     people: [ids.grace, ids.katherine],
   });
+  cleanupGroups.push(threeGroup.id);
   const threeWithCover = await call<Conversation>(ada, "chat.conversation.avatar.set", {
     conversation: threeGroup.id,
     content: coverBlue.toString("base64"),
@@ -246,6 +251,7 @@ test("group collage sizing, stable order, cover upload/restore, manager inherita
     people: [ids.grace, ids.hedy],
     discoverable: true,
   });
+  cleanupSpaces.push(space.id);
   await openConversation(ada, space.id);
   await ada.locator(".ch-conversation > header").getByRole("button", { name: "More options" }).click();
   await ada.locator(".popover-items").getByRole("button", { name: "Space settings" }).click();
@@ -307,4 +313,15 @@ test("group collage sizing, stable order, cover upload/restore, manager inherita
     await ada.screenshot({ path: join(shotDir, "06-mobile-cover-dialog.png") });
   }
   await mobileDialog.getByRole("button", { name: "Done" }).click();
+  } finally {
+    // Leave created groups and delete created spaces so later specs on the shared server see no leftover conversations.
+    for (const groupId of cleanupGroups) {
+      for (const page of [ada, grace, katherine, hedy]) {
+        await page.request.post(api("capabilities/chat.conversation.leave"), { data: { conversation: groupId } }).catch(() => {});
+      }
+    }
+    for (const spaceId of cleanupSpaces) {
+      await ada.request.post(api("capabilities/chat.conversation.delete"), { data: { conversation: spaceId } }).catch(() => {});
+    }
+  }
 });

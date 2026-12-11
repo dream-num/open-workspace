@@ -8,8 +8,9 @@ import { importImage, ImportRefused, type Refusal } from "./render";
 
 /*
  * An uploaded picture as it is about to become an image file, when a person chooses Edit in Drive: checked before
- * the file is made, so that a picture this editor refuses leaves no file behind that cannot open. A TIFF, which no
- * browser decodes, is made into an image file by the workspace server, where it has the picture renderer.
+ * the file is made, so that a picture this editor refuses leaves no file behind that cannot open. A TIFF or a
+ * HEIC, which browsers do not decode, is made into an image file by the workspace server, or refused by it: it knows
+ * whether it has the picture renderer, and whether that has a reader for HEIC.
  */
 
 /** Each reason a picture is refused for, as its message. The server names the same reasons (contracts/pictures.ts). */
@@ -36,8 +37,8 @@ async function madeOnServer(upload: WorkspaceFile, name: string) {
   }
   if (task.state !== "done") {
     const picture = (task.error?.detail as { picture?: Refusal } | undefined)?.picture;
-    throw new Error(task.error?.code === "not_configured" ? translate("images.import.renderer")
-      : picture && Object.hasOwn(refusals, picture) ? translate(refusals[picture]) : task.error?.message ?? translate(refusals.decode));
+    throw new Error(picture && Object.hasOwn(refusals, picture) ? translate(refusals[picture])
+      : task.error?.code === "not_configured" ? translate("images.import.renderer") : task.error?.message ?? translate(refusals.decode));
   }
   filesChanged();
   return readFile((task.output as { id: string }).id);
@@ -47,7 +48,8 @@ async function madeOnServer(upload: WorkspaceFile, name: string) {
 export async function fromUpload(upload: WorkspaceFile, name: string): Promise<WorkspaceFile | undefined> {
   const bytes = await readUpload(upload.id);
   if (!bytes) throw new Error(translate(refusals.decode));
-  if (sniffed(new Uint8Array(await bytes.slice(0, 1024).arrayBuffer())) === "image/tiff") return madeOnServer(upload, name);
+  const type = sniffed(new Uint8Array(await bytes.slice(0, 1024).arrayBuffer()));
+  if (type === "image/tiff" || type === "image/heic") return madeOnServer(upload, name);
   try {
     await importImage(bytes);
   } catch (error) {

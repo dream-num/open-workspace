@@ -18,7 +18,7 @@ const PATIENCE_MS = 280_000;
 
 const refusals: Record<PictureRefusal, string> = {
   type: "This kind of picture cannot be edited. An image file is made from a PNG, JPEG, WebP, BMP, AVIF or TIFF picture.",
-  heic: "A HEIC picture cannot be read here: it is coded with HEVC, whose decoders are under licenses the workspace does not take and whose use needs patent licenses. Save it as JPEG or PNG first, which the phone or the computer it came from can do.",
+  heic: "This workspace has no reader for HEIC pictures. An administrator can add one to the covers service (WORKSPACE_PICTURES_HEIC_DECODER), or save the picture as JPEG or PNG first.",
   animated: "A moving picture cannot be edited: only its first frame would be kept.",
   pages: "A TIFF with several pages cannot be edited: only its first page would be kept.",
   large: "This picture has more pixels than the workspace edits.",
@@ -69,7 +69,8 @@ export function pictureRenderer(address: string | undefined): PictureRenderer {
         }
         const said = reply.status === 422 ? (await reply.json().catch(() => undefined) as PictureServiceRefusal | undefined)?.reason : undefined;
         if (!reply.bodyUsed) await reply.body?.cancel();
-        if (said && Object.hasOwn(refusals, said)) throw pictureRefused(said);
+        // A reader of HEIC is for the service's operator to add (decision 0100, point 4), so it is missing rather than refused.
+        if (said && Object.hasOwn(refusals, said)) throw pictureRefused(said, said === "heic" ? "not_configured" : undefined);
         if (reply.status === 413) throw pictureRefused("large");
         // A covers service from before it drew pictures answers as for any address it does not know.
         if (reply.status === 404) throw new WorkspaceError("not_configured", "The covers service at WORKSPACE_COVERS_URL does not draw pictures yet. Update it to this release.");

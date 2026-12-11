@@ -76,8 +76,8 @@ export interface Picture {
 export async function importImage(file: Blob, inline = false): Promise<Picture> {
   let bytes = new Uint8Array(await file.arrayBuffer());
   let type = sniffed(bytes);
+  // A TIFF or a HEIC becomes a PNG on the workspace server before an editor sees it (./make.ts).
   if (type === "image/heic") throw new ImportRefused("heic");
-  // A TIFF becomes a PNG on the workspace server before an editor sees it (./make.ts).
   if (!type || type === "image/gif" || type === "image/tiff") throw new ImportRefused("type");
   if (animated(bytes)) throw new ImportRefused("animated");
   const drawn = type === "image/svg+xml";

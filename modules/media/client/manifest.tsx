@@ -28,8 +28,8 @@ export const media: AppManifest = {
     Miniature: ImageMiniature,
     // An image file starts from a picture, never from nothing.
     creatable: false,
-    // The same list as IMPORTS in ./editor, which loads only when a file opens, and TIFF, which the server converts.
-    converts: ["png", "jpg", "jpeg", "webp", "bmp", "avif", "svg", "tif", "tiff"],
+    // The same list as IMPORTS in ./editor, which loads only when a file opens, and TIFF and HEIC, which the server converts or refuses.
+    converts: ["png", "jpg", "jpeg", "webp", "bmp", "avif", "svg", "tif", "tiff", "heic", "heif"],
     fromUpload: async (upload, name) => (await import("./make")).fromUpload(upload, name),
     picture: async (file) => (await import("./picture")).picture(file),
     editor: async () => (await import("./editor")).editor,

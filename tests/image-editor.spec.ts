@@ -335,7 +335,7 @@ test("a picture the editor refuses is refused with the reason, and leaves no ima
 test("a picture the browser cannot decode shows no preview rather than a broken one, and is not edited", async ({ page, request }) => {
   // Named a PNG and begun as a HEIC, as some phones' pictures arrive after they were renamed.
   await edit(page, "phone.png", "image/png", Buffer.from("\0\0\0\x18ftypheic\0\0\0\0mif1heic", "latin1"));
-  await expect(page.getByTestId("drive-edit-copy-dialog").getByRole("alert")).toContainText("A HEIC picture cannot be edited here");
+  await expect(page.getByTestId("drive-edit-copy-dialog").getByRole("alert")).toHaveText("This workspace has no reader for HEIC pictures. An administrator can add one, or you can save the picture as JPEG or PNG and upload that.");
   expect(await imageFiles(request)).toEqual([]);
   await expect(page.getByText("No preview available", { exact: true })).toBeVisible();
   await expect(page.locator(".dv-stage img")).toHaveCount(0);

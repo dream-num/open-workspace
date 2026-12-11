@@ -64,8 +64,8 @@ export function pictureCapabilities({ files, documents, renderer, events, disclo
     if (typeof header !== "string") return { bytes, source: header, drawn: false };
     const type = sniffed(bytes);
     if (type === "image/svg+xml") throw new WorkspaceError("invalid_input", "A vector picture becomes an image file in the browser, which draws it: a person does it with Edit in Drive. Send a PNG or a JPEG of it here.", { detail: { picture: "type" } });
-    if (type !== "image/tiff") throw pictureRefused(header);
-    if (!renderer.configured) throw new WorkspaceError("not_configured", `A TIFF becomes a PNG as its image file is made. ${RENDERER_MISSING}`);
+    if (type !== "image/tiff" && type !== "image/heic") throw pictureRefused(header);
+    if (!renderer.configured) throw type === "image/heic" ? pictureRefused("heic", "not_configured") : new WorkspaceError("not_configured", `A TIFF becomes a PNG as its image file is made. ${RENDERER_MISSING}`);
     const { bytes: png, source } = await renderer.draw(bytes, { type: "image/png" }, signal);
     return { bytes: png, source: { type: "image/png", ...source }, drawn: true };
   }
@@ -74,7 +74,7 @@ export function pictureCapabilities({ files, documents, renderer, events, disclo
     definition: {
       ...shared, execution: "task", id: "media.image.create", kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] },
       acts: [{ act: "create", resource: "drive.file", undo: "drive.file.trash" }, { act: "copy", resource: "drive.file", target: "file", when: "file" }],
-      description: "Makes an image file, which the image editor and media.image.transform work on, from a picture: an uploaded one in Drive (file) or one the call carries (data). The picture stays as it arrived, and so does the upload. Takes PNG, JPEG, WebP, BMP and AVIF, and TIFF of one page where the workspace has the picture renderer; a TIFF is kept as a PNG. Refuses a moving picture, a HEIC picture and one that cannot be read, and then leaves no file behind. Needs the right to take a copy of the upload. Returns a task. Its output is the new image file's state, as media.image.get reads it.",
+      description: "Makes an image file, which the image editor and media.image.transform work on, from a picture: an uploaded one in Drive (file) or one the call carries (data). The picture stays as it arrived, and so does the upload. Takes PNG, JPEG, WebP, BMP and AVIF, TIFF of one page where the workspace has the picture renderer, and HEIC where its administrator added a reader to it; those two are kept as a PNG. Refuses a moving picture and one that cannot be read, and then leaves no file behind. Needs the right to take a copy of the upload. Returns a task. Its output is the new image file's state, as media.image.get reads it.",
       input: {
         type: "object", additionalProperties: false,
         properties: {

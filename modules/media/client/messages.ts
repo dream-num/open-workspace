@@ -3,7 +3,7 @@ export default {
   "images.picture": "{name}, the picture as it is now",
   "images.unreadable": "This file cannot be shown: what it holds is not a picture this editor made.",
   "images.import.type": "This kind of picture cannot be edited here. Images opens PNG, JPEG, WebP, BMP, AVIF, SVG and TIFF pictures.",
-  "images.import.heic": "A HEIC picture cannot be edited here: reading it needs software the workspace may not include. Save it as JPEG or PNG first, then upload that.",
+  "images.import.heic": "This workspace has no reader for HEIC pictures. An administrator can add one, or you can save the picture as JPEG or PNG and upload that.",
   "images.import.animated": "A moving picture cannot be edited here: only its first frame would be kept.",
   "images.import.pages": "A TIFF with several pages cannot be edited here: only its first page would be kept.",
   "images.import.large": "This picture is too large to edit in the browser.",

@@ -6,6 +6,8 @@ import { cell, menu, SERVER, startEmpty } from "./support/workspace";
  *  1. What `media.image.export` writes is what the page's own Download gives for the same content, pixel by pixel.
  *  2. A program's change shows in Drive's list without anyone opening the file.
  *  3. A TIFF, which no browser shows, has no preview in Drive and opens in the editor as a PNG of it.
+ *  4. So does a HEIC where the service's operator added a reader for it. WORKSPACE_PICTURES_HEIC_DECODER names the
+ *     stand-in tests/support/heic-reader.sh, for the service and, so that it knows, for this spec.
  * The drawing needs the optional covers service, as tests/covers.spec.ts does. Without it what is checked is that the
  * workspace says so: the export names what is missing, and Edit on a TIFF says why it cannot.
  */
@@ -142,4 +144,30 @@ test("a TIFF has no preview in Drive, and Edit makes an image file of it or says
   const [image] = await images();
   expect(image.name).toBe("Scan");
   expect((await run<Image>(request, "media.image.get", { id: image.id })).source.type).toBe("image/png");
+});
+
+/** The container of a HEIC picture 60 by 30, with nothing in it that a decoder could read. */
+function heic() {
+  const be32 = (value: number) => [0, 0, value >> 8, value & 255];
+  const box = (name: string, ...body: number[]) => [...be32(body.length + 8), ...Buffer.from(name), ...body];
+  return Buffer.from([...box("ftyp", ...Buffer.from("heic"), 0, 0, 0, 0, ...Buffer.from("mif1heic")), ...box("meta", 0, 0, 0, 0, ...box("pitm", 0, 0, 0, 0, 0, 1),
+    ...box("iprp", ...box("ipco", ...box("ispe", 0, 0, 0, 0, ...be32(60), ...be32(30))), ...box("ipma", 0, 0, 0, 0, ...be32(1), 0, 1, 1, 1)))]);
+}
+
+test("Edit makes an image file of a HEIC where the service has a reader for it, and says what is missing where not", async ({ page, request }) => {
+  test.setTimeout(90_000);
+  const read = await drawing(request) && Boolean(process.env.WORKSPACE_PICTURES_HEIC_DECODER);
+  await page.goto("/#/files");
+  await page.getByLabel("File upload").setInputFiles({ name: "Beach.heic", mimeType: "image/heic", buffer: heic() });
+  await cell(page, "Beach.heic").dblclick();
+  await expect(page.getByText("No preview available", { exact: true })).toBeVisible();
+  await page.getByTestId("drive-preview-edit-btn").click();
+  await page.getByTestId("drive-edit-copy-confirm").click();
+  if (!read) {
+    await expect(page.getByRole("alert")).toHaveText("This workspace has no reader for HEIC pictures. An administrator can add one, or you can save the picture as JPEG or PNG and upload that.");
+    return;
+  }
+  await expect(page.getByTestId("image-canvas")).toHaveAttribute("data-width", "60", { timeout: 60_000 });
+  await page.goto("/#/files");
+  await expect(cell(page, "Beach").locator('img[src^="data:image/webp"]')).toBeVisible();
 });

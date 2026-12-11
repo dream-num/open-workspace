@@ -28,7 +28,8 @@ const heic = Buffer.from("\0\0\0\x18ftypheic\0\0\0\0mif1heic", "latin1");
 
 async function renderer(context: TestContext) {
   const orders: { order: any; bytes: Buffer; headers: Record<string, unknown> }[] = [];
-  const state = { busy: 0, away: false };
+  // `heic` stands for a service whose operator added a reader for HEIC (decision 0100, point 4).
+  const state = { busy: 0, away: false, heic: false };
   const provider = fastify({ bodyLimit: 8 * 1024 * 1024 });
   provider.addContentTypeParser("application/octet-stream", { parseAs: "buffer" }, (_request, body, done) => done(null, body));
   provider.post<{ Body: Buffer }>("/picture/draw", (request, reply) => {
@@ -37,6 +38,8 @@ async function renderer(context: TestContext) {
     const order = JSON.parse(String(request.headers["x-picture-order"]));
     orders.push({ order, bytes: request.body, headers: request.headers });
     if (request.body.includes("damaged")) return reply.code(422).send({ reason: "decode" });
+    if (request.body.includes("ftypheic") && !state.heic) return reply.code(422).send({ reason: "heic" });
+    if (request.body.includes("ftypheic")) return reply.type(order.type).header("x-picture-source-size", "30,40").send(png(30, 40));
     const { width, height } = order.source ?? (request.body[0] === 0x49 ? { width: 40, height: 20 } : { width: 1, height: 1 });
     return reply.type(order.type).header("x-picture-source-size", `${width},${height}`).send(order.type === "image/png" && !order.transform ? png(width, height) : Buffer.from(`drawn as ${order.type}`));
   });
@@ -171,7 +174,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
     const reason = async (input: object) => { const { state, error } = await run("media.image.create", input, ada); assert.equal(state, "failed"); return error; };
     const of = (bytes: Buffer) => ({ data: bytes.toString("base64") });
-    assert.match((await reason(of(heic))).message, /HEIC .*patent licenses/);
+    const unread = await reason(of(heic));
+    assert.deepEqual([unread.code, unread.detail.picture], ["not_configured", "heic"]);
+    assert.match(unread.message, /no reader for HEIC pictures\. An administrator can add one .*JPEG or PNG/);
     assert.match((await reason(of(Buffer.from("GIF89a\x01\0\x01\0;")))).message, /PNG, JPEG, WebP, BMP, AVIF or TIFF/);
     assert.match((await reason(of(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>')))).message, /vector/);
     assert.match((await reason(of(png(100_000, 100_000)))).message, /more pixels/);
@@ -186,6 +191,26 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(await images(), 2);
   });
 
+  test(`${engine}: a HEIC becomes an image file once the service's operator has added a reader`, async (context) => {
+    const service = await renderer(context);
+    const { app, ended, upload, bytes, listed } = await workspace(context, engine, { WORKSPACE_COVERS_URL: service.address });
+    const ada = await app.person("ada", "member"), program = await app.app("Picture tools", ada);
+    const photo = await upload("Beach.heic", "image/heic", heic, ada);
+    const overHttp = async () => ended((await app.capability("media.image.create", { file: photo }, ada)).body.id, ada);
+    assert.equal((await overHttp()).error.code, "not_configured");
+    // The workspace needs no word of it: it asks the service each time.
+    service.state.heic = true;
+    const asked = (await app.mcp("tools/call", { name: "media_image_create", arguments: { file: photo } }, program.headers)).body.result;
+    assert.ok(!asked.isError, JSON.stringify(asked));
+    for (const made of [await overHttp(), await ended((asked.structuredContent ?? JSON.parse(asked.content[0].text)).id, ada)]) {
+      assert.equal(made.state, "done", JSON.stringify(made));
+      // Kept as the PNG it was drawn to, with a small picture, and the upload stays as it arrived.
+      assert.deepEqual([made.output.name, made.output.source.type, made.output.output], ["Beach", "image/png", { width: 30, height: 40 }]);
+      assert.match((await listed(ada)).find((file) => file.id === made.output.id)!.preview!, /^data:image\/webp;base64,/);
+    }
+    assert.deepEqual(await bytes(photo, ada), heic);
+  });
+
   test(`${engine}: without the renderer browsers' pictures still become image files, and what needs it says what is missing`, async (context) => {
     const { app, run, upload, listed } = await workspace(context, engine);
     const ada = await app.person("ada", "member");
@@ -194,6 +219,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.deepEqual([made.output.name, made.output.output], ["Untitled image", { width: 1000, height: 1600 }]);
     const scan = await run("media.image.create", { file: await upload("Scan.tif", "image/tiff", tiff, ada) }, ada);
     assert.equal(scan.error.code, "not_configured");
+    const phone = await run("media.image.create", { data: heic.toString("base64") }, ada);
+    assert.deepEqual([phone.error.code, phone.error.detail.picture], ["not_configured", "heic"]);
     assert.equal((await listed(ada)).filter((file) => file.kind === "image").length, 1);
     const refused = await app.capability("media.image.export", { id: made.output.id }, ada);
     assert.equal(refused.body.code, "not_configured");

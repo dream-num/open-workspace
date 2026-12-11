@@ -7,12 +7,13 @@ import {
 import { DocSelectionManagerService, RichTextEditingMutation, SetTextSelectionsOperation, type IRichTextEditingMutationParams } from "@univerjs/docs";
 import { DocCanvasPopManagerService, IEditorService, ReplaceSelectionCommand } from "@univerjs/docs-ui";
 import { ComponentManager, IShortcutService, KeyCode } from "@univerjs/ui";
+import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { MentionNotice, mentionMade } from "@open-workspace/client-core/people/MentionNotice";
 import { PeopleList, usePeopleSearch, type PickerEntry } from "@open-workspace/client-core/people/PeoplePicker";
 import { rememberPick } from "@open-workspace/client-core/people/directory";
 import { FILE_RESOURCE_TYPE } from "@open-workspace/core/files";
-import type { PendingMention } from "@open-workspace/core/mention";
+import { mentionHoldCapabilities, type PendingMention, type PendingMentions } from "@open-workspace/core/mention";
 import { OFFICE_MENTION_BODY, officeMentionAnchorOf } from "@open-workspace/core/office-mention";
 import { mentionBody, mentionQuery, mentionSpan, withoutSpan, writableName, type MentionQuery } from "./mention-text";
 import "./mentions.css";
@@ -120,7 +121,7 @@ export function watchMentions(container: HTMLElement, host: MentionHost, file: {
         body: mentionBody({ id: entry.id, name: entry.name }, generateRandomId(12)),
       });
       // The notice asks the server what it holds for the author: the mention is held once the change is committed.
-      if (done) mentionMade();
+      if (done) { showNotice(); window.setTimeout(mentionMade, 100); }
     } finally {
       writing = false;
     }
@@ -218,11 +219,23 @@ export function watchMentions(container: HTMLElement, host: MentionHost, file: {
       }
     }
   }
-  const holder = document.createElement("div");
-  holder.dataset.officeMentions = "1";
-  container.append(holder);
-  let root: Root | undefined = createRoot(holder);
-  root.render(<MentionNotice app="office" resource={{ type: FILE_RESOURCE_TYPE, id: file.id }} onUndone={(mentions) => void takeOut(mentions)}/>);
+  // The notice, with its live region, is put in the page once there is something for it to say: after a pick here, or
+  // when the author opens the document again while a mention of theirs in it is still held. An editor where nobody
+  // mentions anyone keeps no second status region beside the save status.
+  let holder: HTMLDivElement | undefined;
+  let root: Root | undefined;
+  let stopped = false;
+  const showNotice = () => {
+    if (root || stopped) return;
+    holder = document.createElement("div");
+    holder.dataset.officeMentions = "1";
+    container.append(holder);
+    root = createRoot(holder);
+    root.render(<MentionNotice app="office" resource={{ type: FILE_RESOURCE_TYPE, id: file.id }} onUndone={(mentions) => void takeOut(mentions)}/>);
+  };
+  void callCapability<PendingMentions>(mentionHoldCapabilities.pending)
+    .then((answer) => { if (answer.mentions.some((mention) => mention.resource?.id === file.id)) showNotice(); })
+    .catch(() => { /* Without the notifications module nothing is held, and there is nothing to show. */ });
 
   return () => {
     window.clearTimeout(pending);
@@ -230,8 +243,9 @@ export function watchMentions(container: HTMLElement, host: MentionHost, file: {
     typing.dispose();
     close();
     registered.dispose();
-    const kept = root;
+    stopped = true;
+    const kept = root, place = holder;
     root = undefined;
-    queueMicrotask(() => { kept?.unmount(); holder.remove(); });
+    queueMicrotask(() => { kept?.unmount(); place?.remove(); });
   };
 }

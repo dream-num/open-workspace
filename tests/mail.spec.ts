@@ -458,11 +458,14 @@ test("MAT-03, MAT-04, MAT-09, MAT-10: a sheet card, a message forwarded whole, e
     await composer.getByLabel("To", { exact: true }).fill(`${BOB}, defer@openworkspace.test, nobody@openworkspace.test, carol@outside.example`);
     await composer.getByRole("button", { name: "Insert files using Drive" }).click();
     const picker = ada.getByRole("dialog", { name: "Insert files using Drive" });
-    await picker.getByRole("button", { name: "Budget 2027" }).click();
+    await picker.getByRole("option", { name: "Budget 2027" }).click();
+    await picker.getByRole("button", { name: "Insert" }).click();
     const cards = composer.getByRole("list", { name: "Drive files in this message" });
     await expect(cards).toContainText("Budget 2027");
     // The composer says who cannot open it, and that sending outside follows the organization's rules.
-    await expect(cards).toContainText(`${BOB}, defer@openworkspace.test, nobody@openworkspace.test can't open this file.`);
+    await expect(cards).toContainText(`${BOB} can't open this file.`);
+    // Whose an address is that no mailbox here has is not known, and it is said so.
+    await expect(cards).toContainText("We can't tell whether defer@openworkspace.test, nobody@openworkspace.test can open this file.");
     await expect(cards).toContainText("carol@outside.example is outside your organization");
     await expect(cards.getByRole("button", { name: "Share in Drive" })).toBeVisible();
     await composer.getByRole("button", { name: "Save & close" }).click();
@@ -476,6 +479,11 @@ test("MAT-03, MAT-04, MAT-09, MAT-10: a sheet card, a message forwarded whole, e
       const reopened = draftTab.getByRole("dialog", { name: "Fwd: Notes" });
       await expect(reopened.getByText("Notes.eml", { exact: true })).toHaveCount(1);
       await reopened.getByRole("button", { name: "Send", exact: true }).click();
+      // At Send the platform's dialog says who cannot open the card, and that people from outside are here (OD3).
+      const access = draftTab.getByRole("dialog", { name: "People outside your organization are here" });
+      await expect(access).toContainText("carol@outside.example can't be given access from here.");
+      await access.getByRole("radio", { name: "Don't give access" }).check();
+      await access.getByRole("button", { name: "Send anyway" }).click();
       await expect(draftTab.getByRole("status").filter({ hasText: "Message sent, except to" })).toContainText("nobody@openworkspace.test", { timeout: 35_000 });
     } finally { await draftTab.close(); }
 
@@ -687,7 +695,7 @@ test("MAIL-051, MAIL-040: a document's card from the composer, and an Outlook .m
     const insert = composer.getByRole("button", { name: "Insert files using Drive" });
     await insert.click();
     const picker = ada.getByRole("dialog", { name: "Insert files using Drive" });
-    const findFile = picker.getByRole("searchbox", { name: "Find a file by name" });
+    const findFile = picker.getByRole("searchbox", { name: "Search in Drive" });
     await expect(findFile).toBeFocused();
     await findFile.press("Shift+Tab");
     await ada.keyboard.press("Shift+Tab");
@@ -696,11 +704,25 @@ test("MAIL-051, MAIL-040: a document's card from the composer, and an Outlook .m
     await expect(picker).toHaveCount(0);
     await expect(insert).toBeFocused();
     await insert.press("Enter");
-    await picker.getByRole("searchbox", { name: "Find a file by name" }).fill(plan);
-    await picker.getByRole("list", { name: "Drive files" }).getByRole("button", { name: plan }).click();
+    await picker.getByRole("searchbox", { name: "Search in Drive" }).fill(plan);
+    await picker.getByRole("option", { name: plan }).click();
+    await picker.getByRole("button", { name: "Insert" }).click();
     const cards = composer.getByRole("list", { name: "Drive files in this message" });
     await expect(cards).toContainText(plan);
     await expect(cards).toContainText(`${BOB} can't open this file.`);
+    // OD3: the shared picker's Upload puts a file from the device into Mail/<mailbox> in Ada's Drive, and it goes in as a card.
+    await insert.click();
+    await picker.getByRole("tab", { name: "Upload" }).click();
+    await picker.locator('input[type="file"]').setInputFiles({ name: `minutes-${plan}.txt`, mimeType: "text/plain", buffer: Buffer.from("minutes") });
+    await expect(picker.getByRole("list", { name: "Uploads" })).toContainText("Uploaded");
+    await picker.getByRole("button", { name: "Insert" }).click();
+    await expect(cards).toContainText(`minutes-${plan}.txt`);
+    const { folder: mailFolder } = await call<{ folder: string }>(ada, "mail.upload.prepare", { mailbox: ALICE });
+    const adasFiles = await (await ada.request.get(api("files"))).json() as { id: string; name: string; parentId: string | null }[];
+    const uploadedCard = adasFiles.find((file) => file.name === `minutes-${plan}.txt`)!;
+    expect(uploadedCard.parentId).toBe(mailFolder);
+    expect(adasFiles.find((file) => file.id === mailFolder)?.name).toBe(ALICE);
+    await composer.getByRole("button", { name: `Remove minutes-${plan}.txt` }).click();
     await composer.locator('input[type="file"]').setInputFiles({ name: "agenda.txt", mimeType: "text/plain", buffer: Buffer.from("Draft attachment") });
     await expect(composer.getByText("Draft saved")).toBeVisible();
     await composer.getByRole("button", { name: "Save & close" }).click();
@@ -727,6 +749,9 @@ test("MAIL-051, MAIL-040: a document's card from the composer, and an Outlook .m
         await input.fill(field === "To" ? BOB : "");
       }
       await reopened.getByRole("button", { name: "Send", exact: true }).press("Enter");
+      const access = draftsTab.getByRole("dialog", { name: "Share with them?" });
+      await access.getByRole("radio", { name: "Don't give access" }).check();
+      await access.getByRole("button", { name: "Send anyway" }).click();
       await expect(draftsTab.getByRole("status").filter({ hasText: "Message sent." })).toBeVisible();
 
       await test.step("Compose in the original tab starts a new message after the other tab sends its draft", async () => {

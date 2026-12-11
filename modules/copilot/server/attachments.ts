@@ -1,23 +1,17 @@
-import { randomUUID } from "node:crypto";
 import type { ExecutionContext } from "@open-workspace/core/context";
-import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
-import { FILE_RESOURCE_TYPE, isContainer } from "@open-workspace/core/files";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import { isContainer } from "@open-workspace/core/files";
 import type { RunAttachment } from "@open-workspace/copilot-contracts";
-import { callerOf, type Caller, type Documents } from "@open-workspace/server-core/documents";
-import type { RetentionPort } from "@open-workspace/server-core/retention";
+import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import type { BlobStorage } from "@open-workspace/server-core/storage";
-import { personalWork, updatePersonalWork } from "./conversation.ts";
-import type { CopilotRepository, StoredRun } from "./repository.ts";
+import type { StoredRun } from "./repository.ts";
 
 /*
- * Drive-backed Copilot attachments, 30-day automatic temporary file cleanup, on-demand reading, and multimodal vision
- * image loading. Every attachment is a normal Drive file subject to Drive permissions, protection rules (decision
- * 0044), legal holds (RETENTION_PORT), and V.4 outbound DLP.
+ * Drive-backed Copilot attachments: the folder uploads go to, on-demand reading, and multimodal vision image loading.
+ * Every attachment is a normal Drive file subject to Drive permissions, protection rules (decision 0044), legal holds
+ * and V.4 outbound DLP, and stays until its person deletes it.
  */
 
-export const TEMP_UPLOAD_FOLDER_NAME = "Copilot temporary files";
-export const TEMP_RETENTION_DAYS = 30;
-export const TEMP_RETENTION_MS = TEMP_RETENTION_DAYS * 24 * 60 * 60 * 1000;
 export const MAX_ATTACHMENTS = 10;
 export const MAX_INLINE_IMAGES = 4;
 export const MAX_INLINE_IMAGE_BYTES = 10 * 1024 * 1024;
@@ -64,7 +58,7 @@ export interface LoadedAttachmentImages {
   omittedReasons: Map<string, string>;
 }
 
-export type AttachmentDocuments = Partial<Pick<Documents, "find" | "capabilities" | "create" | "entry" | "children" | "trash" | "bytes">>;
+export type AttachmentDocuments = Partial<Pick<Documents, "find" | "capabilities" | "entry" | "bytes" | "uploadFolder" | "findUploadFolder" | "rename">>;
 
 function normalizeMediaType(mediaType?: string): string | undefined {
   const normalized = mediaType?.split(";")[0]?.trim().toLowerCase();
@@ -119,111 +113,48 @@ export function recordAttachments(record: Pick<StoredRun, "context">): RunAttach
   return ctx.attachments.length ? ctx.attachments : undefined;
 }
 
+/** What the folder of a conversation is called while nothing has been said in it, and so it has no title. */
+export const UNTITLED_FOLDER = "New conversation";
+
+/** A conversation as its uploads' folder is named after it: without a title where its first turn is still to come. */
+export interface UploadConversation { id: string; title?: string }
+
+/** A title as a folder's name, by the rule Drive names upload folders with (modules/drive/server/sending.ts). */
+const asName = (title: string | undefined) => (title ?? "").replace(/[\u0000-\u001f\u007f/\\]+/g, " ").replace(/\s+/g, " ").trim();
+
 /**
- * Ensures the caller's personal Drive has a top-level "Copilot temporary files" folder and records its id on
- * `StoredWork.tempUploadFolder` for the 30-day automatic trash sweep. Handles optimistic-concurrency races cleanly.
+ * The folder of the caller's Drive where files uploaded for a conversation with Copilot are kept, `Copilot/<its title>`
+ * (decision 0093, point 6; the owner, 2026-12-11), found again by the conversation wherever the person moved it and
+ * whatever they called it. They are the person's files: Copilot never removes them, also when the conversation goes.
  */
-export async function prepareUploadFolder(
-  deps: {
-    repository: Pick<CopilotRepository, "work" | "putWork" | "atomically">;
-    documents?: Pick<Documents, "find" | "create"> & Partial<Pick<Documents, "children" | "trash">>;
-    now?: () => number;
-  },
-  context: ExecutionContext,
-): Promise<{ folder: string }> {
-  if (!deps.documents) {
+export async function uploadFolderOf(documents: AttachmentDocuments | undefined, context: ExecutionContext, conversation: UploadConversation): Promise<string> {
+  if (!documents?.uploadFolder) {
     throw new WorkspaceError("unsupported", "Uploading files to Copilot needs Drive, which this server does not run.");
   }
-  const { documents, repository } = deps;
-  const now = deps.now ?? Date.now;
-  const caller = callerOf(context);
-  const isValidPersonalRootFolder = (file: { kind: string; parentId: string | null; trashedAt?: number; driveId?: string } | undefined): boolean =>
-    Boolean(file && file.kind === "folder" && file.parentId === null && file.trashedAt === undefined && !file.driveId);
+  const { folder } = await documents.uploadFolder(callerOf(context), { app: "copilot", place: conversation.id, appName: "Copilot", placeName: asName(conversation.title) || UNTITLED_FOLDER });
+  if (conversation.title) await nameFolder(documents, context, folder, conversation.title);
+  return folder;
+}
 
-  for (let attempt = 0; attempt < 5; attempt++) {
-    const work = await repository.work(context.workspace, context.actor.id);
-    const staleFolderId = work?.tempUploadFolder;
-    if (staleFolderId) {
-      const existing = await documents.find(caller, staleFolderId);
-      if (isValidPersonalRootFolder(existing)) {
-        return { folder: existing!.id };
-      }
-    }
+/** Calls a folder made before its conversation had a title by that title, and leaves one the person named. */
+async function nameFolder(documents: AttachmentDocuments, context: ExecutionContext, folder: string, title: string) {
+  const name = asName(title);
+  if (!name || (await documents.find?.(callerOf(context), folder))?.name !== UNTITLED_FOLDER) return;
+  // A folder that cannot be renamed keeps its files all the same.
+  await documents.rename?.(callerOf(context), folder, name).catch(() => undefined);
+}
 
-    // Reuse an existing personal root folder with the canonical name if one already exists.
-    if (documents.children) {
-      const rootEntries = await documents.children(context.workspace, null);
-      const existingRoot = rootEntries.find(
-        (entry) =>
-          entry.kind === "folder" &&
-          entry.name === TEMP_UPLOAD_FOLDER_NAME &&
-          entry.parentId === null &&
-          entry.trashedAt === undefined &&
-          !entry.sharedDriveId &&
-          entry.owner === context.actor.id,
-      );
-      if (existingRoot) {
-        const verified = await documents.find(caller, existingRoot.id);
-        if (isValidPersonalRootFolder(verified)) {
-          try {
-            await repository.atomically(async (store) => {
-              const current = await personalWork(store, context, now());
-              if (current.tempUploadFolder === existingRoot.id) return;
-              await updatePersonalWork(store, current, { tempUploadFolder: existingRoot.id });
-            });
-            return { folder: existingRoot.id };
-          } catch (error) {
-            if (isWorkspaceError(error) && error.code === "conflict") continue;
-            throw error;
-          }
-        }
-      }
-    }
-
-    let made;
-    try {
-      made = await documents.create(caller, {
-        id: randomUUID(),
-        kind: "folder",
-        name: TEMP_UPLOAD_FOLDER_NAME,
-        parentId: null,
-      });
-    } catch (error) {
-      if (isWorkspaceError(error) && error.code === "forbidden") {
-        throw new WorkspaceError("forbidden", "Your organization doesn't let you keep files in Drive, so you can't upload files to Copilot.");
-      }
-      throw error;
-    }
-
-    let winner: string | undefined;
-    try {
-      const claimed = await repository.atomically(async (store) => {
-        const current = await personalWork(store, context, now());
-        if (current.tempUploadFolder && current.tempUploadFolder !== staleFolderId) {
-          return { won: false as const, winner: current.tempUploadFolder };
-        }
-        await updatePersonalWork(store, current, { tempUploadFolder: made.id });
-        return { won: true as const, winner: made.id };
-      });
-      if (claimed.won) return { folder: made.id };
-      winner = claimed.winner;
-    } catch (error) {
-      await documents.trash?.(caller, made.id).catch(() => undefined);
-      if (isWorkspaceError(error) && error.code === "conflict") continue;
-      throw error;
-    }
-
-    // Another concurrent call persisted a different folder while we were creating `made`; trash the duplicate.
-    await documents.trash?.(caller, made.id).catch(() => undefined);
-    if (winner) {
-      const existingWinner = await documents.find(caller, winner);
-      if (isValidPersonalRootFolder(existingWinner)) {
-        return { folder: existingWinner!.id };
-      }
-    }
+/** Once a first turn gave the conversation its title: the folder its attachments were uploaded to takes it. */
+export async function titleUploads(documents: AttachmentDocuments | undefined, context: ExecutionContext, conversation: Required<UploadConversation>, fileIds: readonly string[]): Promise<void> {
+  if (!documents?.find || !documents.findUploadFolder) return;
+  const folder = await documents.findUploadFolder(callerOf(context), { app: "copilot", place: conversation.id });
+  if (!folder) return;
+  for (const id of fileIds) {
+    const parent = (await documents.find(callerOf(context), id))?.parentId;
+    if (parent !== folder) continue;
+    await nameFolder(documents, context, folder, conversation.title);
+    return;
   }
-
-  throw new WorkspaceError("conflict", "Could not prepare your Copilot temporary files folder. Try again.");
 }
 
 /**
@@ -400,110 +331,4 @@ export async function loadAttachmentImages(
   }
 
   return { images, inlineIds, omittedReasons };
-}
-
-/**
- * Moves files left untouched for more than 30 days inside each user's "Copilot temporary files" folder to Drive Trash.
- * Files moved out of the folder are never listed as its children and are therefore never touched.
- * Respects active legal holds and retention keep rules through `RETENTION_PORT`.
- */
-export async function sweepTempUploadFolders(
-  deps: {
-    repository: Pick<CopilotRepository, "tempUploadFolders">;
-    documents?: Partial<Pick<Documents, "entry" | "children" | "trash">>;
-    retention?: Pick<RetentionPort, "canDeleteByPolicy" | "recordPolicyDeletion">;
-    now?: () => number;
-  },
-  nowMs: number = deps.now?.() ?? Date.now(),
-): Promise<{ checked: number; trashed: number; skipped: number }> {
-  const result = { checked: 0, trashed: 0, skipped: 0 };
-  if (!deps.repository.tempUploadFolders || !deps.documents?.entry || !deps.documents?.children || !deps.documents?.trash) {
-    return result;
-  }
-
-  const folders = await deps.repository.tempUploadFolders();
-  const cutoff = nowMs - TEMP_RETENTION_MS;
-
-  for (const { workspace, person, folder } of folders) {
-    try {
-      const folderEntry = await deps.documents.entry(workspace, folder);
-      if (
-        !folderEntry ||
-        folderEntry.kind !== "folder" ||
-        folderEntry.inTrash ||
-        folderEntry.trashedAt !== undefined ||
-        folderEntry.owner !== person
-      ) {
-        continue;
-      }
-
-      const children = await deps.documents.children(workspace, folder);
-      const sysCtx: ExecutionContext = {
-        workspace,
-        actor: { id: "system", name: "System", kind: "service" },
-        scopes: ["read", "write"],
-        channel: "automation",
-        requestId: randomUUID(),
-      };
-      const ownerCaller: Caller = {
-        workspace,
-        user: person,
-        context: {
-          workspace,
-          actor: { id: person, name: person, kind: "person" },
-          scopes: ["read", "write"],
-          channel: "automation",
-          requestId: randomUUID(),
-        },
-      };
-
-      for (const file of children) {
-        result.checked += 1;
-        if (file.owner !== person) {
-          result.skipped += 1;
-          continue;
-        }
-        const lastTouched = Math.max(file.createdAt, file.modifiedAt, file.savedAt ?? 0, file.openedAt ?? 0);
-        if (lastTouched > cutoff) {
-          result.skipped += 1;
-          continue;
-        }
-
-        let ruleId: string | undefined;
-        if (deps.retention) {
-          const decision = await deps.retention.canDeleteByPolicy(sysCtx, {
-            app: "drive",
-            resourceId: file.id,
-            containerId: folder,
-            userIds: [person],
-            createdAt: file.createdAt,
-            asOf: nowMs,
-          });
-          if (!decision.allowed) {
-            result.skipped += 1;
-            continue;
-          }
-          ruleId = decision.ruleId;
-        }
-
-        await deps.documents.trash(ownerCaller, file.id);
-        result.trashed += 1;
-
-        if (deps.retention) {
-          await deps.retention.recordPolicyDeletion(sysCtx, {
-            app: "drive",
-            resourceType: FILE_RESOURCE_TYPE,
-            resourceId: file.id,
-            ...(ruleId ? { ruleId } : {}),
-            reason: `Moved to Trash after ${TEMP_RETENTION_DAYS} days untouched in ${TEMP_UPLOAD_FOLDER_NAME}.`,
-            count: 1,
-          }).catch(() => undefined);
-        }
-      }
-    } catch {
-      // Continue sweeping remaining folders even if one folder fails.
-    }
-  }
-
-  return result;
 }

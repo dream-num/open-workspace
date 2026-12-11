@@ -7,6 +7,7 @@ import type { ResourceRef } from "@open-workspace/core/resource";
 import type { ContentUse } from "@open-workspace/core/protection";
 import { normalizeTeamDriveGovernance, type TeamDriveRole } from "@open-workspace/core/team-drives";
 import type { AddressBookDirectoryPort, AddressBookPort } from "@open-workspace/server-core/address-book";
+import type { PartsRefusal } from "@open-workspace/core/parts";
 import type { AccessBoundary, AudienceGain, Authorization, Placement, Reach } from "@open-workspace/server-core/authorization";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { Caller } from "@open-workspace/server-core/documents";
@@ -432,11 +433,36 @@ export function filesAccess(repository: FilesRepository, authorization: Authoriz
    * Refuses a file's content unless the caller's request comes from a browser approved for every protected place above
    * it, with a fresh proof (EN2, decision 0044). Asked after `check` on every way content leaves: the page's routes,
    * the documents port, the index, the editors' collaboration. Without the authorization service nothing is protected.
+   *
+   * An `export` is a whole copy that leaves as a document of its own, so it needs every protected part passed too
+   * (`partsPassed`): a copy in the workspace, a template, a translation, a file downloaded or exported, a file forwarded.
    */
   async function guard(caller: Caller, id: string, use: ContentUse) {
+    await approved(caller, id, use);
+    if (use === "export") await partsPassed(caller, id);
+  }
+  async function approved(caller: Caller, id: string, use: ContentUse) {
     if (!authorization?.protect) return;
     const context = caller.context ?? { workspace: caller.workspace, actor: { id: caller.user, name: caller.user, kind: "system" as const }, scopes: [], channel: "page" as const, requestId: "" };
     await authorization.protect(context, fileRef(caller.workspace, id), use);
+  }
+
+  /**
+   * Refuses a whole copy of a file with protected parts the caller does not pass (PP1, the owner's decision 4 of
+   * 2026-12-11): strict wins over the file's own `duplicate`. The refusal names the parts, and the caller may ask for
+   * access to each of them (office.part.request). The owner, and whoever passes every
+   * part, copies as before. New content for the whole file (`replace`) changes its protected parts too, and is refused
+   * the same way: a document is changed in its editor, where each part is kept.
+   */
+  async function partsPassed(caller: Caller, id: string, what: "copy" | "replace" = "copy") {
+    if (!authorization?.unpassedParts || !caller.context) return;
+    const unpassed = await authorization.unpassedParts(caller.context, fileRef(caller.workspace, id));
+    if (!unpassed.length) return;
+    const names = unpassed.map((part) => part.name ? `"${part.name}"` : "a protected part").join(", ");
+    const detail: PartsRefusal = { parts: unpassed.map((part) => ({ type: part.type, id: part.id, parent: part.parent, name: part.name, kind: part.kind })) };
+    throw new WorkspaceError("forbidden", `${what === "copy" ? "A copy would take protected parts you may not change out of their protection" : "The file has protected parts you may not change, and its content is replaced as a whole here"}: ${names}. Ask for access to it.`, {
+      detail: detail as unknown as Record<string, never>, hint: "Ask for access to each part with office.part.request, then try again.", hintCapabilities: ["office.part.request"],
+    });
   }
   /** Which files of a catalog are under a protected place, whoever asks: one read of the protections for all of them. */
   async function protectedIds(workspace: string, catalog: OwnedFile[]) {
@@ -451,11 +477,12 @@ export function filesAccess(repository: FilesRepository, authorization: Authoriz
     reach,
     check,
     guard,
+    partsPassed,
     isProtected,
     protectedIds,
-    /** Whether the content reaches the caller: `guard` as an answer. */
-    async reaches(caller: Caller, id: string, use: ContentUse) {
-      try { await guard(caller, id, use); return true; } catch (error) { if (isWorkspaceError(error) && error.code === "forbidden") return false; throw error; }
+    /** Whether the content reaches the caller: `guard` as an answer. With `whole` false, for what copies no more than a selection. */
+    async reaches(caller: Caller, id: string, use: ContentUse, whole = use === "export") {
+      try { await (whole ? guard : approved)(caller, id, use); return true; } catch (error) { if (isWorkspaceError(error) && error.code === "forbidden") return false; throw error; }
     },
     /** The catalog as the caller may see it. */
     async visible(caller: Caller) {
@@ -536,6 +563,16 @@ export function filesAccess(repository: FilesRepository, authorization: Authoriz
     },
     async may(caller: Caller, id: string, action: Action) {
       try { await this.check(caller, id, action); return true; } catch { return false; }
+    },
+    /**
+     * Whether the place a file is in lets a subject be given a role on it at all: its shared drive's rule for people who
+     * are not members, and its labels'. The grant itself asks the same again; this spares offering what it would refuse.
+     */
+    async permitsGrant(caller: Caller, id: string, subject: Subject) {
+      const placement = (await placements(caller, await repository.catalog(caller.workspace, [id]))).get(id);
+      if (!placement) return false;
+      for (const line of [placement.restrictions, placement.boundary]) if (line?.permitsGrant && !await line.permitsGrant(subject)) return false;
+      return true;
     },
     forget: (workspace: string, ids: string[]) => authorization?.forget(workspace, FILE, ids),
   };

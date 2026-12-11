@@ -340,6 +340,8 @@ export default {
   "meet.people.remove": "将{name}移出通话",
   "meet.chat.note": "只有通话中的人可以看到消息，消息与此次通话一起保存。",
   "meet.chat.openWorkspace": "打开工作区聊天",
+  "meet.attach": "添加附件",
+  "meet.callFiles": "通话文件",
   "meet.chat.placeholder": "发送消息",
   "meet.chat.send": "发送",
   "meet.info.joining": "加入信息",

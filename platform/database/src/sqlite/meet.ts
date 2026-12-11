@@ -29,7 +29,7 @@ export function sqliteMeet(database: SqliteDatabase): MeetRepository {
   const meetingsOf = sql(`SELECT * FROM meet_meetings WHERE workspace_id = ? AND COALESCE(json_extract(calendar_schedule, '$.cancelled'), 0) = 0 AND (host = ? OR EXISTS (SELECT 1 FROM json_each(cohosts) WHERE value = ?)
     OR EXISTS (SELECT 1 FROM json_each(invitees) WHERE value = ?)) ORDER BY created_at DESC, id DESC LIMIT ?`);
   const messages = sql("SELECT * FROM (SELECT * FROM meet_messages WHERE workspace_id = ? AND call_id = ? ORDER BY at DESC, id DESC LIMIT ?) ORDER BY at, id");
-  const putMessage = sql(`INSERT INTO meet_messages (${messageColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  const putMessage = sql(`INSERT INTO meet_messages (${messageColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   const appointment = sql("SELECT * FROM meet_agent_appointments WHERE workspace_id = ? AND meeting_id = ?");
   const appointmentOfCall = sql("SELECT * FROM meet_agent_appointments WHERE workspace_id = ? AND call_id = ? AND state = 'appointed'");
   const putAppointment = sql(`INSERT INTO meet_agent_appointments (${agentAppointmentColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -125,6 +125,7 @@ export function sqliteMeet(database: SqliteDatabase): MeetRepository {
     insertMeeting: entry => reserve.run(...meetingValues(entry)).changes > 0,
     putMeeting: (entry) => void putMeeting.run(...meetingValues(entry)),
     meetingsOf: (workspace, user, limit) => (meetingsOf.all(workspace, user, user, user, limit) as MeetingRow[]).map(meetingRow),
+    callFiles: (workspace, call) => (sql("SELECT DISTINCT j.value AS id FROM meet_messages AS m, json_each(m.files_json) AS j WHERE m.workspace_id = ? AND m.call_id = ? ORDER BY id").all(workspace, call) as { id: string }[]).map(({ id }) => id),
     messages: (workspace, call, limit) => (messages.all(workspace, call, limit) as MessageRow[]).map(messageRow),
     putMessage: (entry) => void putMessage.run(...messageValues(entry)),
     putCallAnswer: (entry) => void putCallAnswer.run(...callAnswerValues(entry)),

@@ -38,7 +38,7 @@ import type { ResourceLinkResolveItem, ResourceLinks } from "@open-workspace/ser
 import type { StorageQuotaPort } from "@open-workspace/server-core/storage-quota";
 import { createConversationAvatarStore, type ConversationAvatarStore } from "./avatar.ts";
 import type { LinkPreviewService } from "./link-preview.ts";
-import { cardKindFromFileKind, formatCardPreview, normalizeMessageLinks, resolveResourceCards } from "./resource-cards.ts";
+import { cardKindFromFileKind, formatCardPreview, isDriveFileCardType, normalizeMessageLinks, resolveResourceCards } from "./resource-cards.ts";
 import { mentionedPeople, type ChatProvider, type ProviderEvent, type ProviderMember, type ProviderMessage, type ProviderVoice } from "./provider.ts";
 import { meetingViewOf } from "./meetings.ts";
 import { classifyMessageContent, resolveFileMeta } from "./classification.ts";
@@ -1339,6 +1339,43 @@ export function createChat(deps: ChatDeps) {
     if (kept.length >= perMinute) throw new WorkspaceError("rate_limited", `You can send up to ${perMinute} messages a minute. Wait a moment and send again.`);
     kept.push(at);
     recent.set(key, kept);
+  }
+
+  /** What a conversation is called in its sender's Drive and on a file it was sent in: a space's name, oneself, or the others' names. */
+  async function placeName(context: ExecutionContext, conversation: StoredConversation) {
+    if (conversation.kind === "space") return conversation.name;
+    if (conversation.kind === "self") return context.actor.name;
+    const people = await peopleOf(context.workspace, (await repository.members(context.workspace, conversation.id))
+      .filter((member) => member.state === "active" && member.user !== context.actor.id).map((member) => member.user));
+    return [...people.values()].map((person: ChatPerson) => person.name).join(", ") || "Conversation";
+  }
+
+  /** The Drive files a message's text links to: what one pastes or types is sent as much as what one attaches. */
+  function linkedFiles(context: ExecutionContext, text: string): string[] {
+    const links = deps.resourceLinks?.extract(text, { workspace: context.workspace, limit: 20 }) ?? [];
+    return [...new Set(links.filter(({ ref }) => isDriveFileCardType(ref.type)).map(({ ref }) => ref.id))];
+  }
+
+  /** The files linked in a message as it stands: its text is the provider's, the links kept with its entry are the first of them. */
+  async function filesLinkedIn(context: ExecutionContext, conversation: StoredConversation, stored: StoredMessage): Promise<string[]> {
+    const kept = (stored.links ?? []).filter(({ ref }) => isDriveFileCardType(ref.type)).map(({ ref }) => ref.id);
+    const event = stored.editEvent ?? stored.eventId;
+    const read = (await provider.read(context.workspace, room(conversation), [event]).catch(() => undefined))?.get(event);
+    const text = read && contentOf(read)?.text;
+    return text ? [...kept, ...linkedFiles(context, text)] : kept;
+  }
+
+  /**
+   * Records on the files a message carried that they were sent in this conversation (OD3, decision 0093, point 7). The
+   * message is sent already: a record Drive cannot write is not a reason to say it was not.
+   */
+  async function recordSent(context: ExecutionContext, conversation: StoredConversation, files: readonly string[]) {
+    if (!files.length || !documents?.sent) return;
+    try {
+      await documents.sent(callerOf(context), files, { app: "chat", place: conversation.id, resource: CONVERSATION, name: (await placeName(context, conversation)).slice(0, 200) });
+    } catch (error) {
+      deps.log?.(error);
+    }
   }
 
   interface Draft { text: string; mentions?: Mention[]; everyone?: boolean; files?: string[]; meeting?: MeetingCard }
@@ -2906,6 +2943,7 @@ export function createChat(deps: ChatDeps) {
       await projectOwn(context, conversation, shared ? { ...sent, message: { ...sent.message, shared } } : sent);
       // Where the room's stream projected it first, the sharing is kept now.
       await markShared(context.workspace, id, shared);
+      await recordSent(context, conversation, conversation.kind === "ephemeral" ? draft.files : [...new Set([...draft.files, ...linkedFiles(context, draft.text)])]);
       return service.message(context, { conversation: conversation.id, message: id });
     },
 
@@ -3094,6 +3132,8 @@ export function createChat(deps: ChatDeps) {
         }
       }
       const message: ProviderMessage = { id: stored.id, ...draft, ...(links.length ? { links } : {}), ...(nextPreview ? { linkPreview: nextPreview } : {}) };
+      const linked = linkedFiles(context, draft.text);
+      const linkedBefore = linked.length ? [...stored.files, ...await filesLinkedIn(context, conversation, stored)] : [];
       const transaction = `edit-${randomUUID()}`;
       await repository.atomically(context.workspace, async (store) => {
         const state = await store.editState(context.workspace, stored.id);
@@ -3115,6 +3155,8 @@ export function createChat(deps: ChatDeps) {
       if (previewSvc && previousPreview && (previousPreview.imageKey !== nextPreview?.imageKey || previousPreview.faviconUrl !== nextPreview?.faviconUrl)) {
         await previewSvc.cleanupUnreferenced(context.workspace, previousPreview).catch(() => undefined);
       }
+      // A link the edit put in is sent by it; those that were there were recorded when the message went.
+      await recordSent(context, conversation, linked.filter((file) => !linkedBefore.includes(file)));
       return service.message(context, { conversation: conversation.id, message: stored.id });
     },
 
@@ -3743,7 +3785,10 @@ export function createChat(deps: ChatDeps) {
           const theirs: ExecutionContext = { workspace: context.workspace, role: roles.get(member.user), actor: { id: member.user, name: personOf(people, member.user).name, kind: "person" }, scopes: ["read"], channel: context.channel, requestId: context.requestId };
           if (!await documents.allowed(callerOf(theirs), file, "read")) cannot.push(personOf(people, member.user));
         }
-        out.push({ file: cards.get(file)!, cannotOpen: cannot, canShare: Boolean(cards.get(file)?.canShare) });
+        const canShare = Boolean(cards.get(file)?.canShare);
+        // The roles the sender may give, where Drive says: the dialog offers no other, and none above their own (OD3).
+        const grantable = canShare ? await documents?.grantable?.(callerOf(context), file) : undefined;
+        out.push({ file: cards.get(file)!, cannotOpen: cannot, canShare, ...(grantable ? { grantable } : {}) });
       }
       return { conversation: conversation.id, external: members.some((member) => roles.get(member.user) === "guest"), files: out };
     },
@@ -3838,35 +3883,17 @@ export function createChat(deps: ChatDeps) {
       return { conversation: conversation.id, granted };
     },
 
-    /** The folder of the caller's Drive a file uploaded to this conversation goes to (CHAT-042), made when first needed. */
+    /**
+     * The folder of the caller's Drive a file uploaded to this conversation goes to (CHAT-042): `Chat/<conversation>`,
+     * which Drive makes when first needed and finds again by the conversation (OD3, decision 0093). Folders Chat made
+     * before are Drive's now, so they and their files stay where they were.
+     */
     async uploadFolder(context: ExecutionContext, input: { conversation: string }) {
       const { conversation, member } = await within(context, input.conversation);
       must((await permissions(context, conversation, member)).shareFiles);
-      if (!documents) throw new WorkspaceError("unsupported", "Uploading needs Drive, which this server does not run.");
-      const caller = callerOf(context);
-      const ensure = async (key: string, name: string, parentId: string | null) => {
-        const changed = new Error("Another upload claimed the folder.");
-        for (;;) {
-          const kept = await repository.uploadFolder(context.workspace, context.actor.id, key);
-          if (kept && await documents.find(caller, kept)) return kept;
-          try {
-            const made = await documents.create(caller, { id: randomUUID(), kind: "folder", name, parentId }, undefined, async (entry) => {
-              // Roll back this candidate folder together with its event if another upload won the claim.
-              if (!await repository.claimUploadFolder(context.workspace, context.actor.id, key, entry.id, kept)) throw changed;
-            });
-            return made.id;
-          } catch (error) {
-            if (error === changed) continue;
-            if (error instanceof WorkspaceError && error.code === "forbidden") throw new WorkspaceError("forbidden", "Your organization doesn't let you keep files in Drive, so you can't upload here.");
-            throw error;
-          }
-        }
-      };
-      const top = await ensure("", "Chat", null);
-      const people = conversation.kind === "space" || conversation.kind === "self" ? new Map() : await peopleOf(context.workspace, (await repository.members(context.workspace, conversation.id))
-        .filter((member) => member.state === "active" && member.user !== context.actor.id).map((member) => member.user));
-      const name = conversation.kind === "space" ? conversation.name : conversation.kind === "self" ? context.actor.name : [...people.values()].map((person: ChatPerson) => person.name).join(", ") || "Conversation";
-      return { conversation: conversation.id, folder: await ensure(conversation.id, name.slice(0, 200), top) };
+      if (!documents?.uploadFolder) throw new WorkspaceError("unsupported", "Uploading needs Drive, which this server does not run.");
+      const made = await documents.uploadFolder(callerOf(context), { app: "chat", place: conversation.id, appName: "Chat", placeName: await placeName(context, conversation) });
+      return { conversation: conversation.id, folder: made.folder };
     },
 
     /**

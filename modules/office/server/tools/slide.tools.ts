@@ -1,8 +1,10 @@
 import { ImageSourceType } from "@univerjs/core";
+import type { ExecutionContext } from "@open-workspace/core/context";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { inspectAiProvenance, type AiDisclosurePort } from "@open-workspace/server-core/ai-disclosure";
 import type { EmbeddedImageStore } from "../embedded-files.ts";
 import { allowedImageTypes, decodeImageInput, MAX_IMAGE_ALT, safeImageFilename, sanitizeAlt, type AllowedImageType } from "../generate/illustration.ts";
+import { presentationMentions } from "../mentions.ts";
 import { capability, command, id, kinds, query } from "./define.ts";
 import type { ToolKit } from "./kit.ts";
 import type { UnitKind } from "./session.ts";
@@ -69,7 +71,8 @@ const slide = { type: ["integer", "string"], description: "Use a slide ID from o
 const paragraphs = { type: "array", items: { type: "array", items: { type: "string" } }, description: "The paragraphs and their formatted text spans, in their existing order." };
 const secondVersion = { type: "object", required: ["element", "paragraphs"], properties: { element: { type: "string", description: "The id of the text box added below the original." }, paragraphs } };
 
-export function slideTools(kit: ToolKit, embedded?: EmbeddedImageStore, aiDisclosure?: () => AiDisclosurePort | undefined): Capability[] {
+export function slideTools(kit: ToolKit, embedded?: EmbeddedImageStore, aiDisclosure?: () => AiDisclosurePort | undefined,
+  currentNames?: (context: ExecutionContext, people: string[]) => Promise<ReadonlyMap<string, string>>): Capability[] {
   return [
     capability<{ id: string; slideId?: string; titleRevision?: number; element?: string; expectedRevision?: number }>({
       ...query, id: "office.slide.read",
@@ -87,7 +90,11 @@ export function slideTools(kit: ToolKit, embedded?: EmbeddedImageStore, aiDisclo
         if (!slideId) throw new SlideError("A reviewed title needs the native slide ID.");
         return kit.read(context, file, presentations, (_api, deck) => reviewSlideTitle(deck, slideId), titleRevision);
       }
-      return kit.read(context, file, presentations, (_api, presentation) => readPresentation(presentation, slideId));
+      return kit.read(context, file, presentations, async (_api, presentation) => {
+        // Each mention reads with its person's name now (MN2, PAT-05).
+        const people = currentNames ? presentationMentions(file.id, presentation.save()).map((mention) => mention.person) : [];
+        return readPresentation(presentation, slideId, people.length ? await currentNames!(context, people) : undefined);
+      });
     }),
     capability<{ id: string; slides: NewSlide[]; at?: number }>({
       ...command, id: "office.slide.add", idempotent: false,
@@ -126,7 +133,7 @@ export function slideTools(kit: ToolKit, embedded?: EmbeddedImageStore, aiDisclo
     capability<{ id: string; slideId?: string; expectedRevision: number; data: string; mediaType: AllowedImageType; alt?: string; left?: number; top?: number; width?: number; height?: number }>({
       ...command, id: "office.slide.image.place", idempotent: false,
       acts: [{ act: "edit", resource: "drive.file", target: "id" }],
-      description: "Inserts a reviewed PNG, JPEG or WebP illustration onto a slide as one change at expectedRevision, positioned cleanly inside the slide canvas without overflowing. Validates image bytes, size and media type; external URLs are not accepted. Stores the bytes in the workspace's embedded asset store when collaboration runs. Refuses when the presentation moved on from expectedRevision or is protected. office.slide.illustrate draws such an illustration.",
+      description: "Inserts a reviewed PNG, JPEG or WebP illustration onto a slide as one change at expectedRevision, positioned cleanly inside the slide canvas without overflowing. Validates image bytes, size and media type; external URLs are not accepted. Keeps the bytes as a part of the file when collaboration runs, named by their SHA-256 (drive.file.part.list lists it; fileId is its name). Refuses when the presentation moved on from expectedRevision or is protected. office.slide.illustrate draws such an illustration.",
       input: {
         type: "object", required: ["id", "expectedRevision", "data", "mediaType"], additionalProperties: false,
         properties: {
@@ -176,7 +183,7 @@ export function slideTools(kit: ToolKit, embedded?: EmbeddedImageStore, aiDisclo
           if (embedded) {
             const saved = await embedded.save({
               unitId: file.id,
-              userId: context.actor.id,
+              context,
               name: safeImageFilename(cleanAlt, valid.mediaType, "slide-illustration"),
               contentType: valid.mediaType,
               bytes: valid.bytes,
@@ -209,7 +216,7 @@ export function slideTools(kit: ToolKit, embedded?: EmbeddedImageStore, aiDisclo
           };
         }, expectedRevision);
         for (const stale of storedFileIds) {
-          if (stale !== committedFileId) await embedded?.remove?.(stale, context.actor.id);
+          if (stale !== committedFileId) await embedded?.remove?.(stale, context);
         }
         // BP65 (W.3): if the placed image carries C2PA / GB 45438 AI provenance, record disclosure on the presentation so PDF/PPTX exports preserve it.
         const disclosure = aiDisclosure?.();
@@ -231,7 +238,7 @@ export function slideTools(kit: ToolKit, embedded?: EmbeddedImageStore, aiDisclo
         }
         return outcome;
       } catch (error) {
-        for (const created of storedFileIds) await embedded?.remove?.(created, context.actor.id);
+        for (const created of storedFileIds) await embedded?.remove?.(created, context);
         throw error;
       }
     }),

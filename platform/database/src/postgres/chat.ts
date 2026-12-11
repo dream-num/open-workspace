@@ -52,6 +52,6 @@ export function postgresChat(database: PostgresDatabase): ChatRepository {
     return providerEventRow(rows[0]);
   };
   return repositoryOf<ChatRepository>(database, { ...statements, appendProviderMessage } as never, {
-    lock: "chat", partOf: organizationOf, readJoins: ["memberships", "conversation", "activeConversations", "message", "conversationMembership"], joinMethods: ["claimUploadFolder", "incomingRule"],
+    lock: "chat", partOf: organizationOf, readJoins: ["memberships", "conversation", "activeConversations", "message", "conversationMembership"], joinMethods: ["incomingRule"],
   });
 }

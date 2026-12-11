@@ -1,6 +1,6 @@
 import {
-  ArrowDownAZ, Check, ChevronRight, ChevronsDownUp, ChevronsUpDown, CircleCheck, CircleHelp, EllipsisVertical,
-  ExternalLink, Folder, FolderClosed, FolderKanban, LayoutGrid, List, Menu, Plus, Search, Settings, Trash2, Type,
+  ArrowDownAZ, Check, ChevronsDownUp, ChevronsUpDown, CircleCheck, CircleHelp, EllipsisVertical,
+  ExternalLink, Folder, LayoutGrid, List, Menu, Plus, Search, Settings, Trash2, Type,
   X,
 } from "../ui/icons";
 import { Fragment, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
@@ -13,12 +13,13 @@ import { nounParams, useLocale, useT } from "../i18n";
 import { chooseInterfaceLocale, interfaceLocales } from "../localization";
 import { Cover } from "../covers";
 import { Miniature } from "../Miniature";
-import { ancestry, formatActivity, isContainer, isTrashed, type Kind, type WorkspaceFile } from "../model";
+import { formatActivity, isTrashed, type WorkspaceFile } from "../model";
 import { appPath, AppsLauncher, errorText, FileDialog, filePath, Popover, ProductIcon, NewMark } from "../shell";
 import { createFile, filesChanged, filesPlace, sharingHere, updateFile } from "../storage";
 import { byName, nameFilter } from "../names";
 import { composing, UserText } from "../text";
-import { Dialog, HelpDialog, PhoneDrawer, SettingsDialog } from "./dialogs";
+import { FilePicker } from "../files/FilePicker";
+import { HelpDialog, PhoneDrawer, SettingsDialog } from "./dialogs";
 import { useFileLayout, usePreference, writePreference } from "./preferences";
 import { homeFrame, shellBarFrame } from "../frames/own";
 import { arrangeNavigation, NAVIGATION_SEPARATOR, type NavigationEntry } from "../navigation";
@@ -41,32 +42,6 @@ function groupByDay(files: WorkspaceFile[], time: (file: WorkspaceFile) => numbe
   ].map((section) => ({ ...section, files: [] as WorkspaceFile[] }));
   for (const file of files) sections.find((section) => (time(file) ?? -Infinity) >= section.from)?.files.push(file);
   return sections.filter((section) => section.files.length);
-}
-
-/** Browses the workspace folders for a file of one product, as the file picker of the Google home screens does. */
-function FilePicker({ kind, files, onClose }: { kind: Kind; files: WorkspaceFile[]; onClose: () => void }) {
-  const t = useT();
-  const locale = useLocale();
-  const [folderId, setFolderId] = useState<string | null>(null);
-  const live = files.filter((file) => !isTrashed(files, file));
-  const folder = live.find((file) => file.id === folderId && isContainer(file.kind));
-  const path = folder ? [...ancestry(live, folder), folder] : [];
-  const entries = live.filter((file) => file.parentId === (folder?.id ?? null) && (isContainer(file.kind) || file.kind === kind))
-    .sort((left, right) => Number(isContainer(right.kind)) - Number(isContainer(left.kind)) || byName(locale)(left, right));
-  return <Dialog title={t("workspace.openAFile")} className="ph-picker" onClose={onClose}>
-    <nav className="ph-picker-path" aria-label={t("workspace.folder")}>
-      <button type="button" onClick={() => setFolderId(null)}>{t("workspace.myFiles")}</button>
-      {path.map((parent) => <Fragment key={parent.id}><ChevronRight size={16} className="ow-mirror"/>
-        <button type="button" onClick={() => setFolderId(parent.id)}><UserText>{parent.name}</UserText></button></Fragment>)}
-    </nav>
-    <div className="ph-picker-list">
-      {entries.length === 0 && <p>{t("workspace.noKindInFolder", nounParams(describe(kind, locale).plural))}</p>}
-      {entries.map((entry) => isContainer(entry.kind)
-        ? <button type="button" key={entry.id} onClick={() => setFolderId(entry.id)}>{entry.kind === "project" ? <FolderKanban size={20}/> : <FolderClosed size={20}/>}<span><UserText>{entry.name}</UserText></span><ChevronRight size={18} className="ow-mirror"/></button>
-        : <a key={entry.id} href={filePath(entry)}><ProductIcon kind={kind} size={20}/><span><UserText>{entry.name}</UserText></span><small>{formatActivity(entry.modifiedAt, locale)}</small></a>)}
-    </div>
-    <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>{t("workspace.cancel")}</button></div>
-  </Dialog>;
 }
 
 /** An entry of the drawer, with what draws it. */
@@ -354,7 +329,7 @@ export default function ProductHome({ app, files }: AppPageProps) {
       {notice && <div className="toast" role="status"><Check size={18}/>{t(notice)}</div>}
     {renaming && <FileDialog action={{ type: "name", file: renaming }} files={files} onClose={() => setRenaming(undefined)}
       onSubmit={async (value) => { await updateFile(renaming.id, { name: value }); setNotice("workspace.nameSaved"); }}/>}
-    {dialog === "picker" && <FilePicker kind={kind} files={files} onClose={() => setDialog(undefined)}/>}
+    {dialog === "picker" && <FilePicker title={t("workspace.openAFile")} kinds={[kind]} protectedFiles onPick={({ files: [file] }) => { location.href = filePath(file); setDialog(undefined); }} onClose={() => setDialog(undefined)}/>}
     {dialog === "settings" && <SettingsDialog onClose={() => setDialog(undefined)}/>}
     {dialog === "help" && <HelpDialog onClose={() => setDialog(undefined)}/>}
     </>}/>;

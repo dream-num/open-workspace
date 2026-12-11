@@ -100,6 +100,7 @@ export function unitSessions(options: {
     work: (api: FUniver, unit: Unit) => Result | Promise<Result>, onSaved?: (file: WorkspaceFile) => Promise<void>, expectedRevision?: number | "readRevision",
     submitOptions?: { trustedReportingSync?: boolean }): Promise<Worked<Result>> {
     const owner = callerOf(context);
+    const unit = { id: file.id, type: kind.type, keepNativePermissions: submitOptions?.trustedReportingSync };
     const checkRevision = (revision: number) => {
       if (typeof expectedRevision === "number" && revision !== expectedRevision) throw new WorkspaceError("precondition_failed", "The source revision changed. Request a new suggestion.");
     };
@@ -116,7 +117,7 @@ export function unitSessions(options: {
         });
       }
     }
-    if (collaboration) return withUniver(license, { id: file.id, type: kind.type }, async (api) => {
+    if (collaboration) return withUniver(license, unit, async (api) => {
       const { snapshot: before, revision } = await collaboration.read(owner, file.id);
       checkRevision(revision);
       const beforeSnapshot = onDirectEdit ? structuredClone(before) : before;
@@ -141,7 +142,7 @@ export function unitSessions(options: {
       await onDirectEdit?.({ context, file, capability, beforeRevision: revision, afterRevision, beforeSnapshot });
       return { result, revision: afterRevision };
     });
-    return onLatest(() => withUniver(license, { id: file.id, type: kind.type }, async (api) => {
+    return onLatest(() => withUniver(license, unit, async (api) => {
       // Read here, once it is this call's turn, so that it sees what the call before it saved.
       const { snapshot: before, revision } = await documents.read(owner, file.id);
       checkRevision(revision);

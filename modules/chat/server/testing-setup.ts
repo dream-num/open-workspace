@@ -94,6 +94,8 @@ export const as = (id: string, workspace = "acme"): ExecutionContext => {
 export function fakeDrive() {
   const files = new Map<string, WorkspaceFile & { owner: string; readers: Set<string>; trashed?: boolean }>();
   const conversationGrants = new Map<string, Set<string>>();
+  const uploadFolders = new Map<string, string>();
+  const sent: { file: string; app: string; place: string; resource: string; name?: string; by: string }[] = [];
   let membersOf: (conversation: string) => Promise<string[]> = async () => [];
   const reads = async (user: string, id: string) => {
     const file = files.get(id);
@@ -121,6 +123,23 @@ export function fakeDrive() {
     async capabilities(caller, id) { return await reads(caller.user, id) ? capabilities(files.get(id)!.owner === caller.user) : undefined; },
     async entry(_workspace, id) { return files.get(id); },
     async mirror() {},
+    // Drive's App/Place folders (OD3), made at once and so never twice for one place.
+    async uploadFolder(caller, place) {
+      const ensure = (key: string, name: string, parentId: string | null) => {
+        const kept = uploadFolders.get(key);
+        if (kept && files.get(kept) && !files.get(kept)!.trashed) return kept;
+        const id = `folder-${uploadFolders.size + files.size + 1}`;
+        uploadFolders.set(key, id);
+        files.set(id, { id, name, kind: "folder", parentId, createdAt: 1, modifiedAt: 1, owner: caller.user, readers: new Set<string>() } as never);
+        return id;
+      };
+      const appFolder = ensure([caller.workspace, caller.user, place.app, ""].join("\u0000"), place.appName, null);
+      const folder = ensure([caller.workspace, caller.user, place.app, place.place].join("\u0000"), place.placeName, appFolder);
+      return { app: place.app, place: place.place, folder };
+    },
+    async sent(caller, ids, place) {
+      for (const file of ids) if (await reads(caller.user, file)) sent.push({ file, ...place, by: caller.user });
+    },
   };
   const authorization = {
     async grant(_context: ExecutionContext, resource: { id: string }, subject: { kind: string; id?: string }) {
@@ -137,7 +156,7 @@ export function fakeDrive() {
     registerSubjects() {},
   } as unknown as Authorization;
   return {
-    files, documents, authorization,
+    files, documents, authorization, sent,
     add(id: string, owner: string, name: string, readers: string[] = []) {
       files.set(id, { id, name, kind: "sheet", parentId: null, createdAt: 1, modifiedAt: 1, owner, readers: new Set(readers) } as never);
     },

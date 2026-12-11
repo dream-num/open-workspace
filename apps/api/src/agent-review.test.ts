@@ -488,6 +488,11 @@ for (const kind of ["sqlite", "postgres"] as const) {
     assert.equal((await capability("office.worktree.open", { id: quote }, ada)).status, 400, "a person's direct edits are never held while it is off");
     const on = await ok("office.review.update", { id: quote, expectedVersion: 0, enabled: true, reviewers: ["grace"] }, ada) as DocumentReviewSetting;
     assert.deepEqual([on.enabled, on.reviewers, on.version, on.updatedBy], [true, ["grace"], 1, "ada"]);
+    const eli = await person("eli", "member");
+    const reviewedShare = await capability("office.mention.create", { id: quote, cell: "C1", person: "eli", share: "viewer" }, assistant.headers);
+    assert.equal(reviewedShare.status, 412, JSON.stringify(reviewedShare.body));
+    const privateRead = await capability("office.mention.list", { id: quote }, eli);
+    assert.ok([403, 404].includes(privateRead.status), JSON.stringify(privateRead.body));
 
     // An outside agent acting for the owner, over MCP: its change is kept, and is not in the main document (AGP-051).
     const first = await tool(...write("Lamp 40", "A3"), assistant.headers);

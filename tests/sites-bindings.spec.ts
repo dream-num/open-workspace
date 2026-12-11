@@ -30,7 +30,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await page.getByRole("button", { name: "Link a sheet" }).click();
     let bind = page.getByRole("dialog", { name: "Show data from a sheet" });
     await expect(bind.getByText("Sharing the Site does not share the spreadsheet.", { exact: false })).toBeVisible();
-    await bind.getByLabel("Spreadsheet", { exact: true }).selectOption({ label: `Equipment Catalog ${tag}` });
+    await bind.getByLabel("Spreadsheet", { exact: true }).click();
+    await page.getByRole("option").filter({ hasText: `Equipment Catalog ${tag}` }).dblclick();
     await bind.getByLabel("Data", { exact: true }).selectOption("range");
     await bind.getByLabel("Range", { exact: true }).fill("A1:B3");
     await bind.getByRole("button", { name: "Read columns" }).click();
@@ -49,7 +50,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await page.getByRole("button", { name: "Linked sheets · 1" }).click();
     await page.getByRole("button", { name: "Link another sheet" }).click();
     bind = page.getByRole("dialog", { name: "Show data from a sheet" });
-    await bind.getByLabel("Spreadsheet", { exact: true }).selectOption({ label: `Borrowing Requests ${tag}` });
+    await bind.getByLabel("Spreadsheet", { exact: true }).click();
+    await page.getByRole("option").filter({ hasText: `Borrowing Requests ${tag}` }).dblclick();
     await bind.getByLabel("Data", { exact: true }).selectOption("range");
     await bind.getByLabel("Range", { exact: true }).fill("A1:D1");
     await bind.getByRole("button", { name: "Read columns" }).click();
@@ -206,7 +208,8 @@ test("two accounts see a bound input and a live formula result with their own sp
         await ada.getByRole("button", { name: "Link another sheet" }).click();
       }
       const bind = ada.getByRole("dialog", { name: "Show data from a sheet" });
-      await bind.getByLabel("Spreadsheet", { exact: true }).selectOption(sheet.id);
+      await bind.getByLabel("Spreadsheet", { exact: true }).click();
+      await ada.locator(`[role="option"][data-file="${sheet.id}"]`).dblclick();
       await bind.getByLabel("Data", { exact: true }).selectOption("cell");
       await bind.getByLabel("Single cell", { exact: true }).fill(cell);
       await bind.getByLabel("Name in the page").fill(name);

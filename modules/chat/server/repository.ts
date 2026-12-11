@@ -862,9 +862,6 @@ export interface ChatRepository {
   stream(workspace: string): Promise<string | undefined>;
   putStream(workspace: string, since: string, at: number): Promise<void>;
 
-  uploadFolder(workspace: string, user: string, conversation: string): Promise<string | undefined>;
-  /** Claims the mapping during Drive folder creation if it still points to the previously observed folder. */
-  claimUploadFolder(workspace: string, user: string, conversation: string, folder: string, previous: string | undefined): Promise<boolean>;
 
   /**
    * Messages in the organization's order after a position, of every conversation or of one: what the content index

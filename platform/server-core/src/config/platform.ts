@@ -49,7 +49,7 @@ export const platformSettings: ConfigDefinition[] = translateSettings([
   deployment("oidc.clientSecret", "WORKSPACE_OIDC_CLIENT_SECRET", "secret", "Client secret", "The workspace's secret with the provider."),
   deployment("oidc.name", "WORKSPACE_OIDC_NAME", "string", "Provider name", "What the sign-in button calls the provider."),
   deployment("oidc.domains", "WORKSPACE_OIDC_DOMAINS", "list", "Allowed domains", "Only people with a verified address at one of these domains are let in."),
-  deployment("coversUrl", "WORKSPACE_COVERS_URL", "url", "Cover service address", "The optional service that draws file covers from saved content."),
+  deployment("coversUrl", "WORKSPACE_COVERS_URL", "url", "Cover service address", "The optional service that draws file covers from saved content, and image files for programs."),
   deployment("coversDebounceSeconds", "WORKSPACE_COVERS_DEBOUNCE_SECONDS", "integer", "Cover redraw settle seconds", "Seconds to wait for continuous edits to pause before redrawing an existing file cover in the background (0 to 300).", { default: 30, minimum: 0, maximum: 300 }),
   deployment("renderPage", "WORKSPACE_RENDER_PAGE", "string", "Render page", "The built page that draws file covers."),
   deployment("webRoot", "WORKSPACE_WEB_ROOT", "string", "Page", "The built page the server hands to browsers. Without it the server answers its API alone."),

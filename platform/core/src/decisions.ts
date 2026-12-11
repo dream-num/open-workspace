@@ -510,6 +510,8 @@ export interface DecisionMaterial {
   decisionId: string;
   kind: DecisionMaterialKind;
   title: string;
+  sourceResourceType?: string;
+  sourceResourceId?: string;
   pinned?: PinnedAnchor;
   knownAt?: string;
   externalRecord?: ExternalRecordReference;
@@ -1027,6 +1029,8 @@ export const decisionMaterialSchema: JsonSchema = closedObject(
     decisionId: nonempty,
     kind: { type: "string", enum: [...DECISION_MATERIAL_KINDS] },
     title: nonempty,
+    sourceResourceType: nonempty,
+    sourceResourceId: nonempty,
     pinned: pinnedAnchorSchema,
     knownAt: isoTimestamp,
     externalRecord: externalRecordSchema,

@@ -4,8 +4,8 @@ import { test } from "node:test";
 import { Ajv } from "ajv";
 import { routes } from "./api.ts";
 import {
-  FILE_PART_FILE_NAME_LENGTH, FILE_PART_NAME, FILE_PART_SHA256, FILE_PARTS_USED_FIELD, filePartAddedEvent, filePartFileName, filePartMediaType, filePartNames,
-  filePartOperations, filePartSchema, filePartsRemovedEvent, UNKNOWN_PART_TYPE, type FilePart,
+  FILE_PART_FILE_NAME_LENGTH, FILE_PART_NAME, FILE_PART_SHA256, filePartAddedEvent, filePartFileName, filePartMediaType, filePartOperations, filePartSchema, fileSpaceFreedEvent, fileSpaceOperations,
+  partNamesInText, UNKNOWN_PART_TYPE, type FilePart,
 } from "./file-parts.ts";
 
 const sha256 = createHash("sha256").update("a part").digest("hex");
@@ -33,30 +33,15 @@ test("a part's schema takes a part and refuses what is not one", () => {
   assert.ok(!valid(untyped));
 });
 
-test("the capabilities and the events of parts are Drive's, and one capability removes the parts nothing uses", () => {
-  assert.deepEqual(filePartOperations, { list: "drive.file.part.list", get: "drive.file.part.get", put: "drive.file.part.put", clean: "drive.file.part.clean" });
+test("the capabilities and the events of parts are Drive's, and none removes a part by its name", () => {
+  assert.deepEqual(filePartOperations, { list: "drive.file.part.list", get: "drive.file.part.get", put: "drive.file.part.put" });
   assert.equal(filePartAddedEvent.type, "files.file.part.added");
   assert.equal(filePartAddedEvent.resource, "drive.file");
   assert.deepEqual(filePartAddedEvent.data.required, ["id", "kind", "name", "sha256", "size", "mediaType"]);
-  assert.equal(filePartsRemovedEvent.type, "files.file.part.removed");
-  assert.equal(filePartsRemovedEvent.resource, "drive.file");
-  assert.deepEqual(filePartsRemovedEvent.data.required, ["id", "kind", "reason", "names", "bytes"]);
-  assert.deepEqual(filePartsRemovedEvent.data.properties.reason.enum, ["expired", "cleaned"]);
-});
-
-test("a part that is unused says since when, and a part in use does not", () => {
-  const valid = new Ajv({ strict: false }).compile(filePartSchema);
-  const part: FilePart = { name: sha256, sha256, size: 6, mediaType: "image/png", createdAt: 1767225600000 };
-  assert.ok(valid(part));
-  assert.ok(valid({ ...part, unusedSince: 1767225600001 }));
-  assert.ok(!valid({ ...part, unusedSince: "yesterday" }));
-});
-
-test("the names a save declares are kept once each, and a list with a name no part could have is no list", () => {
-  assert.equal(FILE_PARTS_USED_FIELD, "parts");
-  assert.deepEqual(filePartNames([]), []);
-  assert.deepEqual(filePartNames([sha256, "source", sha256]), [sha256, "source"]);
-  for (const given of [undefined, null, "source", { 0: "source" }, [sha256, "a/b"], [".."], [1], [sha256, null]]) assert.equal(filePartNames(given), undefined, JSON.stringify(given));
+  assert.deepEqual(fileSpaceOperations, { get: "drive.file.space.get", free: "drive.file.space.free" });
+  assert.equal(fileSpaceFreedEvent.type, "files.file.space.freed");
+  assert.equal(fileSpaceFreedEvent.resource, "drive.file");
+  assert.deepEqual(fileSpaceFreedEvent.data.required, ["id", "kind", "names", "bytes"]);
 });
 
 test("a part keeps a plain media type and a bare file name", () => {
@@ -71,4 +56,28 @@ test("a part keeps a plain media type and a bare file name", () => {
   assert.equal(filePartFileName("  "), undefined);
   assert.equal(filePartFileName(undefined), undefined);
   assert.equal(filePartFileName("x".repeat(400))?.length, FILE_PART_FILE_NAME_LENGTH);
+});
+
+const hash = (text: string) => createHash("sha256").update(text).digest("hex");
+
+test("the names of parts in a text are found wherever they stand, and no others", () => {
+  const [quoted, nested, address, longer, absent, short] = [hash("quoted"), hash("nested"), hash("address"), hash("longer"), hash("absent"), "logo.png"];
+  const text = JSON.stringify({
+    a: quoted, resources: [{ data: JSON.stringify({ fill: { fillImageSource: nested } }) }], link: `/files/${address}?x=1`, word: `x${longer}y`, s: short,
+    near: absent.slice(0, -1),
+  });
+  assert.deepEqual(partNamesInText(text, [quoted, nested, address, longer, absent, short, quoted, ""]).sort(), [quoted, nested, address, longer, short].sort());
+  assert.deepEqual(partNamesInText("", [quoted]), []);
+  assert.deepEqual(partNamesInText(text, []), []);
+});
+
+test("a name is found at every offset of the text, at its ends too, and beside others that share a part with it", () => {
+  const name = hash("one"), twin = `${name.slice(0, 40)}${hash("two").slice(0, 24)}`;
+  for (const each of [name, name.slice(0, 16), name.slice(0, 17)]) {
+    for (let before = 0; before < 40; before += 1) {
+      for (const after of ["", "-"]) assert.deepEqual(partNamesInText(`${"z".repeat(before)}${each}${after}`, [each, hash("other")]), [each], `${each.length} at ${before}`);
+    }
+  }
+  assert.deepEqual(partNamesInText(`${name.slice(0, 40)} ${twin}`, [name, twin]), [twin]);
+  assert.deepEqual(partNamesInText(name.repeat(3), [name]), [name]);
 });

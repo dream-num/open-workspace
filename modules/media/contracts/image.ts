@@ -10,30 +10,64 @@
  *   4. cut to the frame: `width` by `height` source pixels, centred on (`cx`, `cy`) of the turned picture, its sides
  *      parallel to the result's.
  * A frame never reaches beyond the picture: the result has no empty corners.
+ *
+ * Where the source's bytes are (OD2, decision 0093): in version 2 they are a part of the image file, which its content
+ * names, so a save carries the frame and not the picture. Version 1 carried them in the content, in base64; such files
+ * are read for good; on a workspace server the editor puts one's source as a part when someone who may edit it opens
+ * it, and their next save writes version 2. A page without a server has no parts and keeps writing version 1.
+ *
+ * A change a model made (P1.4) makes a new source, a part of its own, and the content names the one that arrived as
+ * `original`: it is never changed or removed, and resetting the file returns to it. Version 2 only, and left out of a
+ * file no model has changed, so every reader that asks for the result reads both the same way.
  */
+import { FILE_PART_NAME } from "@open-workspace/core/file-parts";
+
+export { animated, sniffed } from "./pictures.ts";
 
 /** The kind written into every image file. It never changes once files exist. */
 export const IMAGE_KIND = "image";
 
-/** The media types a source may have: what every supported browser decodes to pixels. */
+/** The version of the content the editor writes where files own parts. */
+export const IMAGE_VERSION = 2;
+
+/**
+ * The media types a source may have: what every supported browser decodes to pixels. An SVG and a TIFF are drawn to a
+ * PNG once, when the image file is made, and the upload beside it stays as it arrived.
+ */
 export const SOURCE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/bmp", "image/avif"] as const;
 export type SourceType = typeof SOURCE_TYPES[number];
 
-/** The largest source kept in a file, in bytes. A saved file travels whole, so this stays well below the request limit. */
-export const MAX_SOURCE_BYTES = 24 * 1024 * 1024;
+/**
+ * The largest source a page without a server takes, in bytes: there the content carries it, whole with every save
+ * (version 1). On a workspace server the source is a part of the file and only the organization's largest part holds
+ * it (Drive's `files.maxPartMegabytes`, 50 MB by default): the 24 MB went with decision 0103.
+ */
+export const MAX_INLINE_BYTES = 24 * 1024 * 1024;
 /** How far the fine rotation goes either way, in degrees. */
 export const ANGLE_LIMIT = 90;
 /** The smallest side of a frame, in source pixels. */
 export const MIN_FRAME = 8;
 
 export interface ImageSize { width: number; height: number }
-/** The picture as it arrived: its bytes in base64, its type, and its upright size in pixels. */
-export interface ImageSource extends ImageSize { type: SourceType; data: string }
+/** The picture as it arrived: its type, its upright size in pixels, and the name of the part of the file that holds its bytes. */
+export interface ImageSource extends ImageSize { type: SourceType; part: string }
+/** The picture as version 1 kept it: its bytes in base64 inside the content, its type, and its upright size in pixels. */
+export interface InlineSource extends ImageSize { type: SourceType; data: string }
 /** The part of the turned picture that is shown, in source pixels. */
 export interface ImageFrame extends ImageSize { cx: number; cy: number }
 export interface ImageTransform { turns: 0 | 1 | 2 | 3; angle: number; frame: ImageFrame }
-/** The content of an image file, as the editor saves it. */
-export interface ImageDocument { version: 1; source: ImageSource; transform: ImageTransform }
+/** The content of an image file, as the editor saves it where files own parts. */
+export interface ImageDocument {
+  version: 2;
+  source: ImageSource;
+  transform: ImageTransform;
+  /** The picture as it arrived, where `source` is one a model has changed (P1.4). */
+  original?: ImageSource;
+}
+/** The content of an image file of version 1, with its source inside. Read for good; written only where files own no parts. */
+export interface InlineImageDocument { version: 1; source: InlineSource; transform: ImageTransform }
+/** What an image file may hold: either version. */
+export type ImageContent = ImageDocument | InlineImageDocument;
 
 /** How far past the edge a corner may lie, in source pixels: what turning a frame back and forth costs in arithmetic. */
 const TOLERANCE = 1e-6;
@@ -125,48 +159,57 @@ export function checkedTransform(source: ImageSize, value: unknown): { transform
   return { transform: { turns, angle, frame: kept } };
 }
 
-/** What an image file holds, when it is one: a saved content of another shape is `undefined`. */
-export function imageDocument(value: unknown): ImageDocument | undefined {
-  const given = value as Partial<ImageDocument> | null | undefined, source = given?.source as Partial<ImageSource> | undefined;
-  if (!given || typeof given !== "object" || given.version !== 1 || !source || typeof source !== "object") return undefined;
-  if (!SOURCE_TYPES.includes(source.type as SourceType) || typeof source.data !== "string" || !source.data) return undefined;
+/** A picture that is a part of the file, as a content names it, or nothing when it is not one. */
+function partSource(value: unknown): ImageSource | undefined {
+  const given = value as Partial<ImageSource> | null | undefined;
+  if (!given || typeof given !== "object" || !SOURCE_TYPES.includes(given.type as SourceType)) return undefined;
+  if (!number(given.width) || !number(given.height) || given.width < 1 || given.height < 1) return undefined;
+  if (typeof given.part !== "string" || !FILE_PART_NAME.test(given.part)) return undefined;
+  return { type: given.type as SourceType, part: given.part, width: Math.round(given.width), height: Math.round(given.height) };
+}
+
+/**
+ * What an image file holds, when it is one, of either version: a saved content of another shape is `undefined`. A
+ * broken frame falls back to the whole picture, so a file always opens.
+ */
+export function imageDocument(value: unknown): ImageContent | undefined {
+  const given = value as { version?: unknown; source?: unknown; transform?: unknown; original?: unknown } | null | undefined;
+  const source = given?.source as Partial<ImageSource & InlineSource> | undefined;
+  if (!given || typeof given !== "object" || (given.version !== 1 && given.version !== 2) || !source || typeof source !== "object") return undefined;
+  if (!SOURCE_TYPES.includes(source.type as SourceType)) return undefined;
   if (!number(source.width) || !number(source.height) || source.width < 1 || source.height < 1) return undefined;
-  const kept: ImageSource = { type: source.type as SourceType, data: source.data, width: Math.round(source.width), height: Math.round(source.height) };
-  const checked = checkedTransform(kept, given.transform);
-  return { version: 1, source: kept, transform: "transform" in checked ? checked.transform : identity(kept) };
-}
-
-const ascii = (bytes: Uint8Array, at: number, length: number) => String.fromCharCode(...bytes.subarray(at, at + length));
-const big = (bytes: Uint8Array, at: number) => ((bytes[at] << 24) | (bytes[at + 1] << 16) | (bytes[at + 2] << 8) | bytes[at + 3]) >>> 0;
-
-/** What the bytes are, by how they begin: a browser's word for an upload's type is often empty or wrong. */
-export function sniffed(bytes: Uint8Array): SourceType | "image/gif" | "image/svg+xml" | undefined {
-  if (bytes.length >= 8 && big(bytes, 0) === 0x89504e47 && big(bytes, 4) === 0x0d0a1a0a) return "image/png";
-  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
-  if (bytes.length >= 12 && ascii(bytes, 0, 4) === "RIFF" && ascii(bytes, 8, 4) === "WEBP") return "image/webp";
-  if (bytes.length >= 2 && ascii(bytes, 0, 2) === "BM") return "image/bmp";
-  if (bytes.length >= 12 && ascii(bytes, 4, 4) === "ftyp" && ["avif", "avis"].includes(ascii(bytes, 8, 4))) return "image/avif";
-  if (bytes.length >= 6 && ["GIF87a", "GIF89a"].includes(ascii(bytes, 0, 6))) return "image/gif";
-  const start = new TextDecoder().decode(bytes.subarray(0, 1024)).replace(/^﻿/, "").trimStart().toLowerCase();
-  if (start.startsWith("<svg") || (start.startsWith("<?xml") && start.includes("<svg")) || (start.startsWith("<!--") && start.includes("<svg"))) return "image/svg+xml";
-  return undefined;
-}
-
-/** Whether a PNG, WebP or AVIF moves. An editor shows one frame, so editing such a picture would drop the rest. */
-export function animated(bytes: Uint8Array): boolean {
-  const type = sniffed(bytes);
-  if (type === "image/png") {
-    // An animated PNG announces itself in an `acTL` chunk before the first picture data.
-    for (let at = 8; at + 8 <= bytes.length;) {
-      const length = big(bytes, at), name = ascii(bytes, at + 4, 4);
-      if (name === "acTL") return true;
-      if (name === "IDAT") return false;
-      at += 12 + length;
-    }
-    return false;
+  const type = source.type as SourceType, size = { width: Math.round(source.width), height: Math.round(source.height) };
+  const checked = checkedTransform(size, given.transform), transform = "transform" in checked ? checked.transform : identity(size);
+  if (given.version === 2) {
+    const part = partSource(source), original = partSource(given.original);
+    return part && { version: 2, source: part, transform, ...(original ? { original } : {}) };
   }
-  // The extended header's flags say whether a WebP has animation frames.
-  if (type === "image/webp") return bytes.length > 20 && ascii(bytes, 12, 4) === "VP8X" && (bytes[20] & 0x02) !== 0;
-  if (type === "image/avif") return ascii(bytes, 8, 4) === "avis";
-  return false;
+  if (typeof source.data !== "string" || !source.data) return undefined;
+  return { version: 1, source: { type, data: source.data, ...size }, transform };
+}
+
+/** Whether a content keeps its source inside, as version 1 did. */
+export const isInline = (document: ImageContent): document is InlineImageDocument => document.version === 1;
+
+/** A new image file's content, its source the part named `part` and the whole of it in the frame. */
+export const partDocument = (type: SourceType, size: ImageSize, part: string): ImageDocument =>
+  ({ version: 2, source: { type, part, width: size.width, height: size.height }, transform: identity(size) });
+
+/** What a file holds once a model has made a new picture of its result: that one whole, and still the one that arrived. */
+export const changedDocument = (document: ImageDocument, source: ImageSource): ImageDocument =>
+  ({ ...partDocument(source.type, source, source.part), original: document.original ?? document.source });
+
+/** The content of a file returned to its picture as it arrived, whole and unturned. */
+export function resetDocument<Content extends ImageContent>(document: Content): Content | ImageDocument {
+  const original = isInline(document) ? undefined : (document as ImageDocument).original;
+  return original ? partDocument(original.type, original, original.part) : { ...document, transform: identity(document.source) };
+}
+
+/**
+ * A version 1 content as version 2, once its source's bytes are the part named `part` of the same file. Nothing but
+ * where the bytes are changes: the type, the size and the frame stay as they were.
+ */
+export function upgraded(document: InlineImageDocument, part: string): ImageDocument {
+  const { type, width, height } = document.source;
+  return { version: 2, source: { type, part, width, height }, transform: document.transform };
 }

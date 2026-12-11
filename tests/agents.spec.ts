@@ -15,6 +15,17 @@ type Tool = { name: string };
 const mcp = async (request: APIRequestContext, address: string, method: string, params: object, headers: Record<string, string> = {}) =>
   (await request.post(address, { headers: { Accept: "application/json, text/event-stream", ...headers }, data: { jsonrpc: "2.0", id: 1, method, params } })).json();
 
+async function listTools(page: (cursor?: string) => Promise<{ tools: Tool[]; nextCursor?: string }>) {
+  const tools: Tool[] = [];
+  let cursor: string | undefined;
+  do {
+    const result = await page(cursor);
+    tools.push(...result.tools);
+    cursor = result.nextCursor;
+  } while (cursor);
+  return tools;
+}
+
 async function openConnect(page: Page) {
   await page.getByRole("button", { name: /^Account:/ }).click();
   await page.getByRole("link", { name: "Connect an AI assistant", exact: true }).click();
@@ -94,7 +105,7 @@ test.describe("a workspace of one's own", () => {
     expect(vscode.servers.workspace).toEqual({ type: "http", url: selectedAddress });
     await expect(page.getByLabel("Claude Code · terminal", { exact: true })).toHaveText(`claude mcp add --transport http workspace '${selectedAddress}'`);
     const path = new URL(await address.textContent() ?? "").pathname;
-    const tools = (await mcp(request, `${SERVER}${path}`, "tools/list", {})).result.tools as Tool[];
+    const tools = await listTools(async (cursor) => (await mcp(request, `${SERVER}${path}`, "tools/list", { cursor })).result);
     expect(tools.map((tool) => tool.name)).toEqual(expect.arrayContaining(["drive_file_list", "office_document_create", "office_sheet_write", "workspace_skills_get"]));
     expect(tools.some((tool) => tool.name.startsWith("automation_"))).toBe(false);
     const made = await mcp(request, `${SERVER}${path}`, "tools/call", { name: "office_document_create", arguments: { kind: "doc", name: "Made by an assistant" } });
@@ -141,7 +152,7 @@ test.describe("a workspace with accounts", () => {
     await client.connect(new StreamableHTTPClientTransport(new URL(address!), { requestInit: { headers: as } }));
     let createdId: string;
     try {
-      const tools = (await client.listTools()).tools;
+      const tools = await listTools((cursor) => client.listTools({ cursor }));
       expect(tools.map((tool) => tool.name)).toEqual(expect.arrayContaining(["drive_file_list", "office_document_create"]));
       expect(tools.some((tool) => tool.name.startsWith("automation_"))).toBe(false);
       const made = await client.callTool({ name: "office_document_create", arguments: { kind: "doc", name: "Notes from the chat app" } });

@@ -55,6 +55,9 @@ export function memoryMeet(): MeetRepository {
         .filter((meeting) => meeting.workspace === workspace && !meeting.calendarSchedule?.cancelled && (meeting.host === user || meeting.cohosts.includes(user) || meeting.invitees.includes(user)))
         .sort((left, right) => right.createdAt - left.createdAt || right.id.localeCompare(left.id)).slice(0, limit).map(copy);
     },
+    async callFiles(workspace, call) {
+      return [...new Set(state.messages.filter((message) => message.workspace === workspace && message.call === call).flatMap((message) => message.files ?? []))].sort();
+    },
     async messages(workspace, call, limit) {
       return state.messages.filter((message) => message.workspace === workspace && message.call === call)
         .sort((left, right) => left.at - right.at || left.id.localeCompare(right.id)).slice(-limit).map(copy);

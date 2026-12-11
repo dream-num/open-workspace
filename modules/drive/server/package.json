@@ -13,8 +13,7 @@
     "./testing": "./testing.ts",
     "./access": "./access.ts",
     "./uploads": "./uploads.ts",
-    "./blobs": "./blobs.ts",
-    "./unused-parts": "./unused-parts.ts"
+    "./blobs": "./blobs.ts"
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*",

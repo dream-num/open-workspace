@@ -1,5 +1,5 @@
 import type { DocumentLocaleRecord, OfficeRepository } from "@open-workspace/office-server/repository";
-import { orgTemplateColumns, orgTemplateFromRow, orgTemplateValues, type OrgTemplateRow } from "../schema/document-management.ts";
+import { orgTemplateColumns, orgTemplateEntryColumns, orgTemplateEntryFromRow, orgTemplateFromRow, orgTemplateValues, type OrgTemplateRow } from "../schema/document-management.ts";
 import {
   aiProvenanceRow, aiProvenanceValues, exportRow, exportValues, localeRow, localeValues, reviewRow, reviewValues, spokenDocumentRow, spokenDocumentValues, worktreeChange, worktreeRow, worktreeValues,
   type AiProvenanceRow, type ExportRow, type LocaleRow, type ReviewRow, type SpokenDocumentRow, type WorktreeRow,
@@ -89,7 +89,7 @@ export function sqliteOffice(database: SqliteDatabase): OfficeRepository {
       const params: unknown[] = [workspace];
       if (filter.kind) { clauses.push("kind = ?"); params.push(filter.kind); }
       if (!filter.includeArchived) clauses.push("status = 'published'");
-      return (sql(`SELECT * FROM office_org_templates WHERE ${clauses.join(" AND ")} ORDER BY updated_at DESC, id ASC`).all(...params) as OrgTemplateRow[]).map(orgTemplateFromRow);
+      return (sql(`SELECT ${orgTemplateEntryColumns.join(", ")} FROM office_org_templates WHERE ${clauses.join(" AND ")} ORDER BY updated_at DESC, id ASC`).all(...params) as OrgTemplateRow[]).map(orgTemplateEntryFromRow);
     },
     orgTemplate: (workspace, id) => { const row = orgTemplateById.get(workspace, id) as OrgTemplateRow | undefined; return row && orgTemplateFromRow(row); },
     createOrgTemplate: (record) => void createOrgTemplate.run(...orgTemplateValues(record)),

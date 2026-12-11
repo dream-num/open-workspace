@@ -66,10 +66,17 @@ export interface StoredPendingMention {
   /**
    * Who caused it and the ids its event carried, for the notification's own events when it is told. `replaces`: what
    * the person was told under the same key before is taken back when this is told, as Chat's plain notification of a
-   * message is when its mention is told. `quiet`: nothing is told when it is due; only `notifications.mention.told`
-   * is published, for an app that raises its own marks then (Chat, for a member whose rules give no alert).
+   * message is when its mention is told. `alert`: an alert its module asked for apart (Chat's), which carries nothing of
+   * what its person chose: whether it tells anything is asked of that module when it is due (`MENTION_ALERTS`); where
+   * it tells nothing, only `notifications.mention.told` is published, for an app that raises its own marks then.
+   * `otherwise`: what the mention's own event of the same request asked, told instead where the alert tells nothing.
+   * `undone`: its author took it back, and it was removed from its text afterwards: put back there, it stays undone.
+   * `quiet`: written by rows held before alerts stopped carrying the person's choice, and read as `alert`.
    */
-  origin: { actor: { id: string; name: string; kind: "person" | "agent" | "service" | "system" }; requestId: string; correlationId?: string; causationId?: string; replaces?: boolean; quiet?: boolean };
+  origin: {
+    actor: { id: string; name: string; kind: "person" | "agent" | "service" | "system" }; requestId: string; correlationId?: string; causationId?: string; replaces?: boolean;
+    alert?: boolean; otherwise?: NotificationRequest; undone?: boolean; quiet?: boolean;
+  };
   /** `held` until the delay ends; then `told`, or `dropped` with why. */
   state: "held" | "told" | "dropped";
   reason?: "undone" | "removed" | "deleted" | "access";

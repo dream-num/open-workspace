@@ -95,3 +95,12 @@ test("the filters decide on type, owner, place, star, Trash, dates and labels", 
   // A file kept in the browser alone is the person's own.
   assert.equal(matchesFileQuery({ kind: "doc", name: "Local", modifiedAt: at }, parseFileQuery("owner:me in:my-files"), live), true);
 });
+
+test("the source filter round trips and matches only a visible sending", () => {
+  const query = parseFileQuery("source:chat");
+  assert.equal(formatFileQuery(query), "source:chat");
+  const file = { kind: "doc", name: "Notes", modifiedAt: 1 };
+  const context = { trashed: false, startOfDay: () => 0 };
+  assert.equal(matchesFileQuery(file, query, context), false);
+  assert.equal(matchesFileQuery(file, query, { ...context, source: "chat" }), true);
+});

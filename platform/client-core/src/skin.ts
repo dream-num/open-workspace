@@ -33,7 +33,12 @@ export const skinClasses: readonly string[] = [
   "editor-mobile", "editor-name", "editor-people", "editor-return", "editor-round", "editor-share", "editor-shell", "editor-titleblock",
   "editor-titlerow", "editor-toast", "editor-tool", "editor-view-only", "emb-back", "emb-canvas", "emb-editor", "emb-file",
   "emb-files", "emb-message", "emb-picker", "emb-primary", "emb-search", "emb-tabs", "error", "expanded", "file-cover",
-  "file-cover-icon", "gc-count", "gc-description", "gc-hidden", "gc-member", "gc-members", "gc-name", "group", "icon-button", "label", "labeled", "list", "me", "mention-notice", "mention-notice-text", "mention-notice-undo", "menus-hidden", "message", "move-list",
+  "file-cover-icon",
+  "fp-access", "fp-actions", "fp-again", "fp-body", "fp-check", "fp-choices", "fp-close", "fp-count", "fp-dialog", "fp-error", "fp-folder", "fp-foot",
+  "fp-head", "fp-icon", "fp-lacking", "fp-link", "fp-list", "fp-name", "fp-note", "fp-open", "fp-over", "fp-path",
+  "fp-primary", "fp-radio", "fp-role", "fp-row", "fp-search", "fp-sent", "fp-status", "fp-tab", "fp-tabs", "fp-text", "fp-tone-doc", "fp-tone-media", "fp-tone-sheet", "fp-tone-slide",
+  "fp-upload", "fp-warning", "fp-when", "fp-where", "fp-why",
+  "gc-count", "gc-description", "gc-hidden", "gc-member", "gc-members", "gc-name", "group", "icon-button", "is-chosen", "is-disabled", "is-dragging", "label", "labeled", "list", "me", "mention-notice", "mention-notice-text", "mention-notice-undo", "menus-hidden", "message", "move-list",
   "move-place", "nested", "ob-avatar-actions", "ob-avatar-panel", "ob-avatar-preview", "ob-badge", "ob-button",
   "ob-button-danger", "ob-email", "ob-field", "ob-guest-banner", "ob-header-meta", "ob-lock-badge", "ob-no-model",
   "ob-profile-grid", "ob-skills-card", "ob-skills-list", "ob-status", "ob-step-stack", "ob-welcome-line",
@@ -62,13 +67,14 @@ export const skinClasses: readonly string[] = [
   "ow-tool", "ow-tool-arrow", "ow-tool-caret", "ow-tool-select", "ow-tool-value", "ow-toolbar", "ow-toolbar-bar",
   "ow-toolbar-separator", "ow-toolbar-side", "ow-tooltip", "ow-voice", "ow-voice-install", "ow-voice-meter", "ow-voice-mic",
   "ow-voice-send", "ow-voice-settings", "ow-voice-status", "ow-voice-time", "ow-voice-words", "own", "panel-button",
-  "panel-expanded", "panel-open", "pc-action", "pc-actions", "pc-bio", "pc-card", "pc-chip", "pc-chip-name", "pc-departed", "pc-facts", "pc-head", "pc-holder", "pc-line", "pc-mark",
+  "panel-expanded", "panel-open", "parts-ask", "parts-list", "parts-name",
+  "pc-action", "pc-actions", "pc-bio", "pc-card", "pc-chip", "pc-chip-name", "pc-departed", "pc-facts", "pc-head", "pc-holder", "pc-line", "pc-mark",
   "pc-mention", "pc-name", "pc-names", "pc-owner-link", "pc-owner-row", "pc-popup", "pc-sections", "pc-trigger", "pc-unavailable", "ph", "ph-bar", "ph-bar-end",
   "ph-bar-navigation", "ph-bar-start", "ph-brand-logo", "ph-card", "ph-card-meta", "ph-card-row", "ph-card-thumb",
   "ph-card-title", "ph-check", "ph-drawer", "ph-drawer-foot", "ph-drawer-head", "ph-empty", "ph-fab", "ph-file-home",
   "ph-file-menu", "ph-frame-sheet", "ph-frame-slide", "ph-gallery-button", "ph-grid", "ph-help", "ph-icon-button",
   "ph-language", "ph-list", "ph-list-more", "ph-list-owner", "ph-list-row", "ph-logo", "ph-margins", "ph-menu",
-  "ph-menu-button", "ph-owner", "ph-picker", "ph-picker-list", "ph-picker-path", "ph-planned-body", "ph-planned-note", "ph-policy-note",
+  "ph-menu-button", "ph-owner", "ph-planned-body", "ph-planned-note", "ph-policy-note",
   "ph-recent", "ph-recent-head", "ph-recent-tools", "ph-scrim", "ph-search", "ph-select", "ph-separator",
   "ph-settings", "ph-sort-label", "ph-switch", "ph-template", "ph-template-badge", "ph-template-blank", "ph-template-caption",
   "ph-template-empty", "ph-template-preview", "ph-template-row", "ph-template-tab", "ph-template-tabs", "ph-templates", "ph-templates-head", "ph-templates-inner", "ph-thumb",
@@ -101,7 +107,7 @@ export const skinClasses: readonly string[] = [
  * The data attributes a skin may select on: the form factor and the print restriction the frames set, and the states
  * the behavior kit (Base UI) sets on its parts.
  */
-export const skinAttributes: readonly string[] = ["data-disabled", "data-form-factor", "data-highlighted", "data-initial", "data-panel", "data-panel-expanded", "data-phone-review", "data-popup-open", "data-print-restricted", "data-theme", "data-tool", "data-tools-only"];
+export const skinAttributes: readonly string[] = ["data-disabled", "data-form-factor", "data-highlighted", "data-initial", "data-panel", "data-panel-expanded", "data-phone-review", "data-popup-open", "data-print-restricted", "data-state", "data-theme", "data-tool", "data-tools-only"];
 
 /** The rule preludes of a stylesheet: what stands before each block, without comments and quoted text. */
 function preludes(css: string): string[] {

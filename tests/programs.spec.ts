@@ -72,8 +72,10 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "drive_draft_keep", "drive_draft_list", "drive_draft_get", "drive_draft_discard", "drive_draft_copy",
     // Files sent in parts (K4): the bytes themselves go over HTTP.
     "drive_upload_start", "drive_upload_get", "drive_upload_cancel",
-    // The parts a file owns beside its content (OD1): listed, read and added; those nothing uses are removed (OD2).
-    "drive_file_part_list", "drive_file_part_get", "drive_file_part_put", "drive_file_part_clean",
+    // The parts a file owns beside its content (OD1): listed, read and added.
+    "drive_file_part_list", "drive_file_part_get", "drive_file_part_put", "drive_file_part_fromimage",
+    // What only older versions of a file use, and freeing it by its owner's or a manager's choice (OD2).
+    "drive_file_space_get", "drive_file_space_free",
     // Personal pooled storage summary and effective quota (BP26).
     "drive_storage_summary",
     // Effective document creation policy and organization classification labels (BP30).
@@ -89,9 +91,13 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "drive_drive_governance_get", "drive_drive_governance_update",
     "drive_publish_request", "drive_publish_list", "drive_publish_get",
     "drive_drive_member_add", "drive_drive_member_update", "drive_drive_member_remove", "drive_drive_serviceaccount_list",
+    "drive_file_access_check", "drive_file_sent_list",
     "drive_access_get", "drive_access_explain", "drive_access_request", "office_file_cover", ...modules.covers.ready ? ["office_page_render"] : [],
     "office_tool_submit", "office_tool_result", "office_document_create", "office_sheet_read", "office_sheet_write", "office_sheet_reshape",
-    "office_sheet_cell_get", "office_sheet_cell_set", "office_doc_read", "office_doc_write", "office_doc_place", "office_doc_image_place",
+    "office_sheet_cell_get", "office_sheet_cell_set", "office_doc_read", "office_mention_list", "office_mention_create", "office_doc_write", "office_doc_place", "office_doc_image_place",
+    // The comments of every kind of document, with the people they mention (MN3).
+    "office_comment_list", "office_comment_add", "office_comment_reply", "office_comment_edit", "office_comment_delete",
+    "office_part_explain", "office_part_grant", "office_part_list", "office_part_protect", "office_part_request", "office_part_revoke", "office_part_unprotect", "office_part_update",
     // What keeps its place in a sheet, for whatever binds to it (S2), and a record worked out unsaved (S3).
     "office_range_list", "office_range_read", "office_range_append", "office_range_try", "office_range_name", "office_range_remove",
     "office_slide_read", "office_slide_add", "office_slide_place", "office_slide_image_place", "office_slide_change", "office_base_read", "office_base_write", "office_base_reshape",
@@ -209,7 +215,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "chat_todos_preferences_set", "chat_unread_get", "chat_unread_mark", "chat_upload_prepare", "chat_voice_get", "chat_voice_send",
     // Mail says how it stands and which mailboxes the caller may use, also before a mail server is set up (E1);
     // Web Mail finds, reads, marks and sends, and shared mailboxes' members are managed by those who may (E2).
-    "mail_status_get", "mail_mailbox_list", "mail_message_search", "mail_thread_get", "mail_message_mark", "mail_message_star", "mail_attachment_get",
+    "mail_status_get", "mail_mailbox_list", "mail_message_search", "mail_thread_get", "mail_message_mark", "mail_message_star", "mail_attachment_get", "mail_upload_prepare",
     "mail_message_send", "mail_message_reply", "mail_message_forward", "mail_shared_list", "mail_shared_member_set",
     "mail_outbox_get", "mail_outbox_undo", "mail_outbox_retry", "mail_undo_preference_get", "mail_undo_preference_update",
     // People connect the mailboxes they already have at Gmail, Microsoft 365 or by IMAP, by a password or OAuth, find the
@@ -269,7 +275,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "notificationsfixture_server_offer", "notificationsfixture_server_list",
     "rtc_call_get", "rtc_call_list", "rtc_call_ringing", "rtc_call_join", "rtc_call_answer", "rtc_call_leave", "rtc_call_end",
     "rtc_call_update", "rtc_participant_hand", "rtc_hand_lower", "rtc_participant_admit", "rtc_participant_remove", "rtc_participant_restrict", "rtc_service_get", "rtc_network_check",
-    "meet_meeting_create", "meet_meeting_get", "meet_meeting_list", "meet_meeting_update", "meet_session_create",
+    "meet_file_list", "meet_upload_prepare", "meet_meeting_create", "meet_meeting_get", "meet_meeting_list", "meet_meeting_update", "meet_session_create",
     "meet_session_join", "meet_session_list", "meet_call_start", "meet_message_post", "meet_message_list", "meet_attendance_get", "meet_attendance_set", "meet_attendance_export",
     // The agent that hosts a meeting (MA1) and floor coordination across several agents (AX5): appointed, read, changed, held, resumed, stopped and granted the floor by programs as by the page.
     "meet_agent_appoint", "meet_agent_get", "meet_agent_update", "meet_agent_hold", "meet_agent_resume", "meet_agent_stop", "meet_agent_floor",
@@ -389,8 +395,9 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
       "delivery_list", "event_list"].map((name) => `workspace_${name}`),
     // The skills, and the rest of an answer cut for its length, are the host's too (X7); start page (HP1).
     "workspace_skills_list", "workspace_skills_get", "workspace_result_continue", "workspace_startpage_get", "workspace_startpage_set",
-    // The image file for programs (P1.2): its state, and its frame set or reset.
-    "media_image_get", "media_image_transform", "media_image_reset"].sort());
+    // The image file for programs (P1.2, P1.3): its state, its frame set or reset, and one made from a picture.
+    // media_image_export is omitted without the covers service, which draws it.
+    "media_image_get", "media_image_transform", "media_image_reset", "media_image_create"].sort());
   // The server says which modules it has and which this deployment loaded.
   const loaded = JSON.parse((await call("tools/call", { name: "workspace_module_list", arguments: {} })).result.content[0].text);
   type Listed = { id: string; state: string };

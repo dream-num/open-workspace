@@ -59,6 +59,7 @@ The enrolled guide and checklist carry the translated “Sample” label beside 
 | Storage sorted by size | Lists uploads. The size of an editor's file is not recorded |
 | Download | An upload downloads as it was uploaded; an editor's file as a Univer snapshot |
 | Details panel, activity, the full table of keyboard shortcuts | Not there. File information is a dialog |
+| Free up space in a document's details | A deliberate difference: for the owner and managers, under "Storage" in File information, "This file takes 12 MB, of which 8.0 MB are pictures only older versions use." with the text button "Free up space" and a confirmation. Google Docs has no such action (from public documentation, not measured). The section follows the dialog's other ones: the same heading and text, no measure of its own |
 
 ## How uploads are shown
 
@@ -69,7 +70,7 @@ Office and delimited uploads also have a [format badge](google-icon-palette.md#u
 | Type | Recognized by | Shown as |
 | --- | --- | --- |
 | Office | docx, doc, xlsx, xls, pptx, ppt | Inline read-only Univer preview ([OfficePreview.tsx](../../modules/drive/client/OfficePreview.tsx)) without creating a duplicate file or showing editor menus; falls back to Try again and Download if the workspace server is unavailable |
-| Picture | png, jpg, gif, webp, avif, bmp, ico, svg, or `image/*` | `<img>`. An SVG is shown as a picture and its scripts do not run. A thumbnail 416px wide is made at upload and shown in the grid. The top-right **Edit** button adds an image file next to a PNG, JPEG, WebP, BMP, AVIF or SVG picture and opens it in the image editor ([media.md](media.md#the-image-editor-compared-with-google-pics)) |
+| Picture | png, jpg, gif, webp, avif, bmp, ico, svg, or `image/*` | `<img>`. An SVG is shown as a picture and its scripts do not run. A thumbnail 416px wide is made at upload and shown in the grid, of an SVG too, drawn from an image element so that nothing inside it runs. An image file shows its result the same way. A picture the browser cannot decode, such as a TIFF or a HEIC, shows "No preview available" with Download. The top-right **Edit** button adds an image file next to a PNG, JPEG, WebP, BMP, AVIF, SVG, TIFF or HEIC picture and opens it in the image editor ([media.md](media.md#the-image-editor-compared-with-google-pics)) |
 | Video | mp4, webm, mov, m4v, ogv, or `video/*` | The browser's player; whether it plays depends on the codecs the browser has. One frame is taken at upload as the thumbnail; a video the browser cannot decode shows its type icon |
 | Audio | mp3, wav, ogg, m4a, aac, flac, opus, or `audio/*` | The browser's player |
 | PDF | pdf | The browser's PDF viewer, with the top-right **Edit** button creating a collaborative PDF copy |
@@ -185,6 +186,25 @@ Built with W5 ([design/permissions.md](../design/permissions.md)): [ShareDialog.
 - Thumbnails for uploaded PDFs and for PDF files. Pictures and videos have them. Files of Docs, Smart Docs, Sheets, Slides, Smart Tables and Whiteboard show the cover the server draws; see [covers.md](covers.md).
 - The viewer was not compared with Google's by measurement: opening a file in Google's viewer records a visit in the account, so it waits for the owner.
 - Home shows "Suggested files" and no "Suggested folders".
+
+## The shared picker (OD3)
+
+Every app chooses Drive files in one dialog, `platform/client-core/src/files/FilePicker.tsx` ([decision 0093](../decisions/0093-one-drive-file-parts-and-one-picker.md), point 5), after Google's file picker: a title, a search field over all of Drive, the tabs Recent, My files, Shared with me, Shared drives and Upload, a list of rows (the mark of being chosen, the file's icon, its name with the reason it cannot be chosen where it cannot, its place or owner, its date, and for a folder a button to open it), a path above the list inside a folder, and at the bottom how many are chosen, Cancel and the app's action (Insert, Add, Select).
+
+| What | Value | Source |
+| --- | --- | --- |
+| Dialog size | At most 1051×650 and at least 566×350 CSS pixels, less only where the window is smaller; the whole window on a phone | The Picker API's published bounds: "It has a minimum size of (566,350) and a maximum size of (1051,650)" ([PickerBuilder.setSize](https://developers.google.com/workspace/drive/picker/reference/picker.pickerbuilder.setsize), read 2026-12-11) |
+| Tabs | Recent, My files, Shared with me, Shared drives, Upload, in that order; a tab the app cannot use (Upload without a folder) is not shown | Google's picker's views (Recent, My Drive, Shared with me, Shared drives, Upload), by the same API's view ids; My Drive is called My files here as in Drive's own side column |
+| File marks | The marks of Drive's own lists at 20px: the product's for an editor's file, the type's in its color for an upload, the filled folder in the variant text color (a shared drive's has its own shape), in the container's text color when chosen | Drive's lists here ([above](#how-uploads-are-shown)); not measured from Google's picker |
+| Long lists | 100 rows are drawn at first, 100 more each time less than a screen of them is left below; a search finds every file whose name matches; Recent is the last 50 | Ours |
+| An upload that failed | The name on one line with Try again beside it, why it failed under it | Ours |
+| Everything else | The interface pack's tokens: 48px search on the tonal surface, 48px tabs with a 3px indicator in the primary color, 48px rows, 40px pill buttons | Not measured from Google's picker |
+
+By keyboard (the workspace's own, after the ARIA patterns for tabs and list boxes; from public documentation, not measured): the tabs and the list are one stop of Tab each, with arrows, Home and End inside; Space chooses a file or takes it back, Enter chooses it and ends the choice, Enter or the right arrow opens a folder, Backspace goes up to it, and the down arrow goes from the search to the list. At phone widths (under 600px) the rows keep the name and the reason, and leave out the place and the date.
+
+**Not compared.** The picker has not been put beside Google's on screen: that needs the owner's signed-in browser in the Business Plus test organization (references.md, rule 7), which the machine it was built on did not have. Only the sizes above come from published material; heights, spacing, colors and type of Google's picker are still to be measured and recorded here, with what differs.
+
+The dialog of who cannot open a file, `platform/client-core/src/files/FileAccessDialog.tsx`, follows the shape of Google Drive's question after sharing a link with people without access ("Share with them?"): who cannot open which file, the choice of giving access with a role or not, and the button that shares and goes on, or goes on without sharing. Where it is not known whether someone can open a file, as with an address no mailbox here has, it says that and not that they cannot; and where there is nothing to share, the title says that some people can't, or may not be able to, open the files instead of asking. It was not measured either; it is drawn with the pack's tokens, 512px wide with a 28px radius, as Material's basic dialog.
 
 ## Embedded picker
 

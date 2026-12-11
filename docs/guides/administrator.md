@@ -69,7 +69,7 @@ See [HTTPS on a private IPv4 address](installation.md#https-on-a-private-ipv4-ad
 
 4. Optional services — connect only what your organization needs:
    - **AI models**: configure in **Admin › Apps › AI models › Connections** ([installation.md](installation.md#connect-an-existing-model-for-ai-features)). Nothing is sent to a model until an administrator explicitly enables each feature.
-   - **File covers**: set `WORKSPACE_COVERS_URL` and start the `--profile covers` service ([installation.md](installation.md#running-it-in-a-container)).
+   - **File covers**, and image files exported by programs or made from a TIFF or, with a [reader you add](../../services/covers/README.md#heic), a HEIC: set `WORKSPACE_COVERS_URL` and start the `--profile covers` service ([installation.md](installation.md#running-it-in-a-container)).
    - **Meet audio/video & recording**: set `WORKSPACE_RTC_MEDIA_URL`, `WORKSPACE_RTC_MEDIA_SECRET`, `WORKSPACE_RTC_GRANT_KEY`, and `WORKSPACE_RTC_ANNOUNCED_ADDRESS`, then enable `--profile media` or `--profile recorder` ([installation.md](installation.md#meet-media-and-recording)).
 
 ---

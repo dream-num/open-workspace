@@ -513,8 +513,19 @@ export interface DrawInput {
   shape?: ImageShape;
   /** Optional source image bytes for image-editing uses such as subject isolation (BP28; SAI-007). */
   sourceImage?: { bytes: Uint8Array; mediaType: string };
+  /**
+   * With `sourceImage`: which part of it may change, as a PNG of the same size, transparent there and opaque elsewhere
+   * (the image editor, P1.4). A model takes it as guidance, so a caller that promises the rest stays keeps the rest itself.
+   */
+  mask?: Uint8Array;
   /** Ask the image model for a transparent PNG background when editing or isolating a subject. */
   transparentBackground?: boolean;
+  /**
+   * Set when the answer is laid into another picture before anyone sees it (the image editor, P1.4): a label drawn on
+   * the answer's corner would be cut off there. The caller then marks what it keeps itself, with
+   * `AI_DISCLOSURE_PORT.stampMedia` and a record, before it is kept. Left out, the answer comes marked (BP65).
+   */
+  markedByCaller?: boolean;
   priority?: "interactive" | "batch";
   signal?: AbortSignal;
   /** Optional per-person allowance this call counts against (GEN-013). */
@@ -571,7 +582,8 @@ export interface ModelService {
   speakStream?(input: SpeakStreamInput, context: ExecutionContext): Promise<SpokenStream>;
   /**
    * Draws one picture from a description through a use of the kind `image`: the file comes back in memory and is
-   * kept nowhere. Only the description is sent to the model, and each picture is recorded as usage.
+   * kept nowhere. Only the description is sent to the model, with the picture to change when the caller gives one, and
+   * each picture is recorded as usage.
    */
   draw(input: DrawInput, context: ExecutionContext): Promise<DrawnImage>;
   /**

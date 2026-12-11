@@ -22,7 +22,7 @@ import { viewerFor } from "@open-workspace/client-core/uploads";
 import type { VoiceHeard } from "@open-workspace/client-core/voice";
 import { MAX_COPILOT_ATTACHMENTS, PendingAttachmentTray, TurnAttachments, type PendingAttachment } from "./AttachmentCards";
 import { capability, useAvailability, useOffered } from "./availability";
-import { DriveAttachmentPicker } from "./DriveAttachmentPicker";
+import { FilePicker } from "@open-workspace/client-core/files/FilePicker";
 import { DocCondense } from "./DocCondense";
 import { DocDraft, type OpenDoc } from "./DocDraft";
 import { DocProofread } from "./DocProofread";
@@ -41,7 +41,7 @@ import { attend, read, stopReading, useReading } from "./speech";
 import { AgentVoicePlayer } from "./AgentVoicePlayer";
 import { AgentIntro, AgentMark } from "./AgentIntro";
 import { useAgent } from "./agent-store";
-import { captureContext, conversationStore, prepareUploadFolder, running, type Turn } from "./store";
+import { captureContext, conversationStore, running, type Turn } from "./store";
 import { proposalFor, type TidyProposal } from "./tidy";
 import { MailboxQuestion, routedMailbox } from "./MailboxQuestion";
 import { Followup } from "./Followup";
@@ -407,7 +407,7 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
   wide?: boolean; onAgent?: () => void; setupStore?: typeof conversationStore; privateThread?: PrivateThread;
 }) {
   const store = privateThread?.store ?? setupStore ?? conversationStore;
-  const { say, stop, dismissError, useConversation } = store;
+  const { say, stop, dismissError, uploadFolder, useConversation } = store;
   const t = useT();
   const who = useSession();
   const conversation = useConversation();
@@ -684,7 +684,7 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
 
     let folder: string;
     try {
-      folder = await prepareUploadFolder();
+      folder = await uploadFolder();
     } catch (failure) {
       const reason = errorText(failure);
       const failedKeys = new Set(batch.map((item) => item.entry.key));
@@ -1185,9 +1185,15 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
     {!picking && <SkillMenu mention={mention} onPick={write}/>}
     {privateThread && !going && <SelectedSources sources={turnSources} disabled={submitting}/>}
     {privateThread && !going && turnSources.catalog && !turnSources.ready && <p role="status" className="cp-source-status">{t("copilot.source.reselect")}</p>}
-    {drivePickerOpen && <DriveAttachmentPicker
-      existingIds={existingAttachmentIds}
-      onAdd={addDriveFiles}
+    {/* The workspace's one picker (OD3): files Copilot may read, not protected ones, up to the turn's limit. */}
+    {drivePickerOpen && <FilePicker
+      title={t("copilot.attachments.drivePickerTitle")}
+      action={t("copilot.attachments.add")}
+      multiple
+      limit={MAX_COPILOT_ATTACHMENTS}
+      already={[...existingAttachmentIds]}
+      uploadFolder={uploadFolder}
+      onPick={({ files }) => { addDriveFiles(files); setDrivePickerOpen(false); requestAnimationFrame(() => field.current?.focus()); }}
       onClose={() => { setDrivePickerOpen(false); requestAnimationFrame(() => field.current?.focus()); }}
     />}
     {/* Typing or speaking into the composer ends an answer that is being read aloud. */}

@@ -26,7 +26,7 @@ import type { ToolEntry } from "@open-workspace/client-core/ui/Toolbar";
 import type { EditorContext } from "./session";
 import { shapes } from "./shapes";
 import {
-  commandEntry, exportEntry, noExport, commandRun, fileMenu, findReplace, fontOptions, fullScreen, helpMenu, historyTools, sizeOptions, unavailable,
+  commandEntry, driveImageEntry, exportEntry, noExport, commandRun, fileMenu, findReplace, fontOptions, fullScreen, helpMenu, historyTools, sizeOptions, unavailable,
   undoRedo, watermarkMenu, zoomMenu, zoomTool, type CommandRef,
 } from "./shared";
 import type { SheetSession } from "./sheet";
@@ -280,6 +280,13 @@ export function menus(session: SheetSession): MenuGroup<Context>[] {
     { id: "insert.image", label: "Image", children: [
       command("insert.image.cell", "Insert image in cell", commands.cellImage),
       command("insert.image.float", "Insert image over cells", commands.floatImage),
+      driveImageEntry<SheetSession>(async (session, part) => {
+        const sheet = session.workbook.getActiveSheet();
+        const cell = sheet.getActiveCell();
+        const image = await sheet.newOverGridImage().setSource(part, session.api.Enum.ImageSourceType.UUID)
+          .setColumn(cell?.getColumn() ?? 0).setRow(cell?.getRow() ?? 0).buildAsync();
+        return sheet.insertImages([image]);
+      }),
     ] },
     // Google's drawing editor has no counterpart; the SDK's shapes cover the same need.
     { id: "insert.drawing", label: "Drawing", children: shapes.map(({ type, label }) =>

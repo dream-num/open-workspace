@@ -1,3 +1,4 @@
+import type { FileSentRecord } from "@open-workspace/core/file-sending";
 import {
   Archive, ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, CircleCheck, Clock3, Cloud, CloudUpload, Copy, Download,
   EllipsisVertical, ExternalLink, Eye, FileArchive, FileAudio, FileImage, FileUp, FileVideo, Folder, FolderInput, FolderKanban,
@@ -12,7 +13,7 @@ import { AccountMenu, Avatar } from "@open-workspace/client-core/AccountMenu";
 import { Cover, hasCover } from "@open-workspace/client-core/covers";
 import { readPreference, useFileLayout } from "@open-workspace/client-core/home/preferences";
 import { Dialog, HelpDialog, PhoneDrawer, SettingsDialog } from "@open-workspace/client-core/home/dialogs";
-import { appName, appOfKind, describe, fileKinds, kindById, type AppPageProps } from "@open-workspace/client-core/apps";
+import { appById, appName, appOfKind, describe, fileKinds, kindById, type AppPageProps } from "@open-workspace/client-core/apps";
 import { DetailsDialog, formatSize, typeLabel } from "@open-workspace/client-core/FileDetails";
 import { WorkspaceSearch } from "@open-workspace/client-core/knowledge";
 import { Miniature } from "@open-workspace/client-core/Miniature";
@@ -28,7 +29,7 @@ import { CONTEXT_MAX_RESOURCES, FILE_RESOURCE } from "@open-workspace/core/surfa
 import { capability, provideSurface, providerId } from "@open-workspace/client-core/surface";
 import { useSession } from "@open-workspace/client-core/account";
 import { useLiveEvents } from "@open-workspace/client-core/live";
-import { callCapability } from "@open-workspace/client-core/capabilities";
+import { callCapability, partsRefused } from "@open-workspace/client-core/capabilities";
 import { teamDriveEvents, teamDriveOperations, type TeamDrive } from "@open-workspace/core/team-drives";
 import { extensionText } from "@open-workspace/core/extensions";
 import { messageFallbacks, useLocale, useT, type MessageParams } from "@open-workspace/client-core/i18n";
@@ -39,8 +40,9 @@ import { arrangeNavigation, NAVIGATION_SEPARATOR, navigationGroups, type Navigat
 import { composing, limited, limitedInput, NAME_LENGTH, UserText } from "@open-workspace/client-core/text";
 import { AppsLauncher, download, errorText, FileDialog, filePath, ProductIcon, ShareDialog, type Action, NewMark } from "@open-workspace/client-core/shell";
 import { AppPanels } from "@open-workspace/client-core/panels";
-import { createFile, createFromUpload, deleteFile, duplicateFile, filesChanged, filesPlace, readContent, sharingHere, updateFile } from "@open-workspace/client-core/storage";
+import { createFile, deleteFile, duplicateFile, filesChanged, filesPlace, readContent, sharingHere, updateFile } from "@open-workspace/client-core/storage";
 import { convertsOnUpload, editorsFor, uploadIcon, uploadTone, viewerFor } from "@open-workspace/client-core/uploads";
+import { editUpload } from "./edit-upload";
 import { RESUMABLE_ABOVE } from "@open-workspace/drive-contracts/uploads";
 import type { MenuEntry, MenuItem, OpenMenu } from "./menus";
 import { FileLabelsEditor } from "./FileLabelsEditor";
@@ -83,9 +85,11 @@ type Entry = MenuEntry;
 const menus = import("./menus");
 const FloatingMenu = lazy(() => menus.then((module) => ({ default: module.FloatingMenu })));
 const TeamDriveDialog = lazy(() => import("./TeamDrive"));
+const PartsRefused = lazy(() => import("@open-workspace/client-core/PartsRefused"));
 const ImportWizard = lazy(() => import("@open-workspace/client-core/export-import"));
 const FileApprovalModal = lazy(() => import("./FileApprovalModal"));
 const FileApprovalsPanel = lazy(() => import("./FileApprovalsPanel").then((m) => ({ default: m.FileApprovalsPanel })));
+const FileSpace = lazy(() => import("./FileSpace"));
 const PublishToDriveModal = lazy(() => import("./PublishToDriveModal"));
 const AdvancedSearch = lazy(() => import("./AdvancedSearch"));
 const DateRangeDialog = lazy(() => import("./AdvancedSearch").then((m) => ({ default: m.DateRangeDialog })));
@@ -98,6 +102,32 @@ const mayManageDrive = (file: WorkspaceFile) => isTeamDrive(file) && can(file, "
  * ------------------------------------------------------------------------------------------------------------- */
 
 /** What the app that opens a kind of file is called: "Docs" for a document. */
+function sourceName(id: string, locale?: Parameters<typeof appName>[1]) {
+  const app = appById(id);
+  return app ? appName(app, locale) : id;
+}
+
+function SentIn({ id }: { id: string }) {
+  const t = useT();
+  const locale = useLocale();
+  const [places, setPlaces] = useState<FileSentRecord[]>([]);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let active = true;
+    callCapability<FileSentRecord[]>("drive.file.sent.list", { id }).then(
+      (records) => { if (active) setPlaces(records); },
+      (error) => { if (active) setError(errorText(error)); },
+    );
+    return () => { active = false; };
+  }, [id]);
+  if (!places.length && !error) return null;
+  return <section><h3>{t("drive.sentIn")}</h3>{error && <p role="alert">{error}</p>}
+    <ul>{places.map((record) => <li key={JSON.stringify([record.app, record.place, record.by.id])}>
+      {sourceName(record.app, locale)} · <bdi>{record.name ?? record.place}</bdi>
+    </li>)}</ul>
+  </section>;
+}
+
 const productName = (kind: Kind) => { const app = appOfKind(kind); return app ? appName(app) : describe(kind).label; };
 
 /** The 16px mark of a file: the product for an editor file, the type for an uploaded one, a folder otherwise. */
@@ -321,6 +351,24 @@ export function Drive({ route, files }: AppPageProps) {
   }, [route]);
   // The words of a search are looked for inside files too, by the workspace's content search, within what the person
   // may read (AUTH-09). Without a server, or where content search is off, names alone are searched.
+  const source = asked?.source;
+  const [sourceMatches, setSourceMatches] = useState<{ source: string; scope: string; ids: Set<string> }>();
+  useEffect(() => {
+    if (!source || !scope) return;
+    let active = true;
+    const load = async () => {
+      const ids = new Set<string>();
+      let cursor: string | undefined;
+      do {
+        const page = await callCapability<{ files: { id: string }[]; nextCursor?: string }>("drive.file.search", { source, cursor });
+        for (const file of page.files) ids.add(file.id);
+        cursor = page.nextCursor;
+      } while (cursor && active);
+      if (active) setSourceMatches({ source, scope, ids });
+    };
+    void load().catch((error) => { if (active) { setSourceMatches(undefined); setError(errorText(error)); } });
+    return () => { active = false; };
+  }, [source, scope, files]);
   const insideWords = asked && scope ? asked.words.join(" ") : "";
   useEffect(() => {
     if (!insideWords || !scope) return;
@@ -336,9 +384,14 @@ export function Drive({ route, files }: AppPageProps) {
     return () => window.clearTimeout(timer);
   }, [notice]);
 
+  // What was refused for a document's protected parts names them, and offers to ask for access to each.
+  const [refusedParts, setRefusedParts] = useState<ReturnType<typeof partsRefused>>();
   async function perform(operation: () => Promise<unknown>, message?: string, undo?: () => Promise<unknown>) {
     setError("");
-    try { await operation(); if (message) setNotice({ text: message, undo }); } catch (error) { setError(errorText(error)); }
+    try { await operation(); if (message) setNotice({ text: message, undo }); } catch (error) {
+      const refusedFor = partsRefused(error);
+      if (refusedFor) setRefusedParts(refusedFor); else setError(errorText(error));
+    }
   }
   const open = (file: WorkspaceFile) => { window.location.hash = filePath(file); };
 
@@ -354,7 +407,7 @@ export function Drive({ route, files }: AppPageProps) {
   const found = (file: WorkspaceFile) => nameHit(file.name) || Boolean(contentWords && foundInside?.has(file.id) && titleHit(file.name));
   const matchesDriveName = nameFilter(driveName, locale);
   const range = modified && dateRange(modified);
-  const listed = asked ? files.filter((file) => matchesFileQuery(file, asked, { trashed: isTrashed(files, file), startOfDay: startOfLocalDay }) && found(file))
+  const listed = asked ? files.filter((file) => matchesFileQuery(file, asked, { source: sourceMatches && sourceMatches.source === source && sourceMatches.scope === scope && sourceMatches.ids.has(file.id) ? source : undefined, trashed: isTrashed(files, file), startOfDay: startOfLocalDay }) && found(file))
     : (trash ? files.filter((file) => file.trashedAt && !ancestry(files, file).some((parent) => parent.trashedAt)) : live)
     .filter((file) => {
       if (type && !matchesType(file, type)) return false;
@@ -554,7 +607,7 @@ export function Drive({ route, files }: AppPageProps) {
     setCopyError("");
     try {
       if (!(await serverStatus(true))?.ok) throw new Error(t("drive.startTheWorkspaceServerPnpmServe"));
-      const copy = await createFromUpload(copyTarget.file.id, copyTarget.kind, copyName);
+      const copy = await editUpload(copyTarget.file, copyTarget.kind, copyName);
       setCopyTarget(null);
       open(copy);
     } catch (err) {
@@ -1010,10 +1063,15 @@ export function Drive({ route, files }: AppPageProps) {
     setMenu({ x: box.left, y: box.bottom + 2, entries, label: t(which === "type" ? "drive.type" : which === "people" ? "drive.search.people" : "drive.modified") });
   }
   const titleOnly = Boolean(asked && asked.title.length && !asked.words.length);
+  const sourceChip = (query: FileQuery) => chip(t("drive.search.source"), query.source && sourceName(query.source, locale),
+    ["chat", "mail", "copilot", "meet", "calendar", "decisions"].filter((id) => appById(id)).map((id): Item => ({
+      id, label: sourceName(id, locale), checked: query.source === id, run: () => go({ ...query, source: id }),
+    })), () => go({ ...query, source: undefined }));
   const searchChips = asked && <div className="dr-chips dr-search-chips" role="group" aria-label={t("drive.search.filters")}>
     {chip(t("drive.type"), asked.type && t(typeName(asked.type)), typeEntriesFor(asked.type, (entry) => go({ ...asked, type: entry })), () => go({ ...asked, type: undefined }))}
     {chip(t("drive.search.people"), peopleName(asked), peopleEntries(asked, go), () => go({ ...asked, owner: undefined, notOwner: undefined }))}
     {chip(t("drive.modified"), modifiedName(asked), modifiedEntries(asked, go), () => go({ ...asked, after: undefined, before: undefined }))}
+    {sourceChip(asked)}
     {chip(t("drive.search.location"), placeOf(asked) && t(placeNames[placeOf(asked)!]), locationEntries(asked), () => go({ ...asked, location: undefined, starred: undefined, trashed: undefined }))}
     <button type="button" className={`dr-chip dr-chip-toggle ${titleOnly ? "active" : ""}`} aria-pressed={titleOnly} disabled={!asked.words.length && !asked.title.length}
       onClick={() => go(titleOnly ? { ...asked, words: [...asked.words, ...asked.title], title: [] } : { ...asked, title: [...asked.title, ...asked.words], words: [] })}>
@@ -1214,6 +1272,7 @@ export function Drive({ route, files }: AppPageProps) {
         <input type="search" className="dr-drive-name" aria-label={t("drive.filterDrivesByName")} placeholder={t("drive.filterDrivesByName")}
           value={driveName} onChange={event => { setDriveName(event.target.value); setSelection([]); }}/>
       </div> : searching ? searchChips : page === "storage" ? null : <div className="dr-chips dr-project-actions">
+        {sharingHere() && sourceChip(emptyFileQuery())}
         {chip(t("drive.type"), type && t(typeName(type)), typeEntries, () => setType(undefined))}
         {chip(t("drive.modified"), modified && dateName(modified, t), dateEntries, () => setModified(undefined))}
         {labelDefs.length > 0 && chip(t("drive.labels.filter"), activeLabelName, labelEntries, () => setLabelFilter(undefined))}
@@ -1272,6 +1331,7 @@ export function Drive({ route, files }: AppPageProps) {
     <input ref={fileInput} type="file" multiple hidden aria-label={t("drive.fileUpload")} onChange={(event) => { receive(event.currentTarget.files); event.currentTarget.value = ""; }}/>
     <input ref={folderInput} type="file" multiple hidden aria-label={t("drive.folderUpload")} {...{ webkitdirectory: "" }}
       onChange={(event) => { receive(event.currentTarget.files, true); event.currentTarget.value = ""; }}/>
+    {refusedParts && <Suspense fallback={null}><PartsRefused refusal={refusedParts} onClose={() => setRefusedParts(undefined)}/></Suspense>}
     {menu && <Suspense fallback={null}><FloatingMenu menu={menu} container={root} onClose={() => { setMenu(undefined); setSearchMenuChip(undefined); }}/></Suspense>}
     {notice && <div className="dr-toast" role="status" data-testid="drive-toast"><span>{notice.text}</span>
       {notice.actions && notice.actions.length > 0 && <div className="dr-toast-actions">
@@ -1342,7 +1402,11 @@ export function Drive({ route, files }: AppPageProps) {
       scope={here ? { place: { workspace, type: FILE_RESOURCE, id: here.id }, label: here.name } : { module: "drive", label: t("drive.drive") }}
       name={source => source.resource.type === FILE_RESOURCE ? files.find(file => file.id === source.resource.id)?.name : undefined}/>}
     {details && <DetailsDialog file={details} files={files} onClose={() => setDetails(undefined)}>
+      {sharingHere() && <SentIn key={details.id} id={details.id}/>}
       {sharingHere() && <FileLabelsEditor file={files.find((entry) => entry.id === details.id) ?? details} canEdit={can(details, "canEdit")} definitions={labelDefs} onChanged={() => filesChanged()}/>}
+      {sharingHere() && !isContainer(details.kind) && !isTrashed(files, details) && !details.source && can(details, "canDelete") && <Suspense fallback={null}>
+        <FileSpace key={details.id} id={details.id} onFreed={filesChanged}/>
+      </Suspense>}
       {sharingHere() && !isContainer(details.kind) && <Suspense fallback={null}>
         <FileApprovalsPanel
           key={details.id}

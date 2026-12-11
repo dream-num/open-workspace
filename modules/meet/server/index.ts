@@ -239,6 +239,20 @@ export const meet: ServerModule = {
     }]);
     // Who reads a meeting, for the live channel: the people it names. Anyone else has only its code.
     services.find(AUTHORIZATION)?.register({
+      type: "meet.session",
+      async resolve(workspace, ids, context) {
+        const placements = new Map<string, Placement>();
+        if (context.workspace !== workspace) return placements;
+        for (const id of ids) {
+          const participant = await calls.participant(context, id);
+          if (participant?.admission !== "admitted" && participant?.admission !== "left") continue;
+          const call = await calls.get(context, id);
+          if (call) placements.set(id, { owner: call.createdBy, parents: [], boundary: { id, role: "viewer" } });
+        }
+        return placements;
+      },
+    });
+    services.find(AUTHORIZATION)?.register({
       type: "meet.meeting",
       async resolve(workspace, ids, context) {
         const placements = new Map<string, Placement>();
@@ -284,6 +298,7 @@ export const meet: ServerModule = {
       }, { ...caller, idempotencyKey: "meet.calendar:" + meeting.id });
     }
     const service = createMeetService({
+      documents: () => services.find(DOCUMENTS), resourceLinks: () => services.find(RESOURCE_LINKS),
       repository, calls, attendance: services.find(CALL_ATTENDANCE), events: services.find(EVENTS), memberships: services.find(MEMBERSHIPS), time: services.find(TIME),
       trustedDomains: () => services.find(TRUSTED_DOMAINS),
       calendar: {

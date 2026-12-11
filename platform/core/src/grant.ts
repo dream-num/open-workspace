@@ -120,6 +120,7 @@ const resourceKindFlags = {
   "decisions.policy": true, // Approved locked organization or department policy in force with effective dates (BP84-Lite).
   "drive.storage": true, // A person's own pooled storage usage and effective quota summary.
   "office.input": false, // Content supplied by the caller without a stored Office file.
+  "office.part": true, // A protected part inside an Office document: a range, a sheet, a section, a slide or an element (decision 0095).
   "office.worktree": true, // A branch of an Office document that can be edited and submitted for merge.
   "office.export": true, // The provenance and format of an exported Office file.
   "office.branding": true, // An organization's default document branding and themes.

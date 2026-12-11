@@ -1,3 +1,5 @@
+import { FILE_RESOURCE_TYPE } from "@open-workspace/core/files";
+import { FilePicker } from "@open-workspace/client-core/files/FilePicker";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useFeatureSuite, useModelsConfigured, useSession } from "@open-workspace/client-core/account";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
@@ -1100,6 +1102,8 @@ function DecisionDetailView({
 
   // Attach material
   const [showAddMaterial, setShowAddMaterial] = useState(false);
+  const [pickingMaterial, setPickingMaterial] = useState(false);
+  const [matFile, setMatFile] = useState<string>();
   const [matKind, setMatKind] = useState<DecisionMaterialKind>("document");
   const [matTitle, setMatTitle] = useState("");
 
@@ -1999,6 +2003,8 @@ function DecisionDetailView({
               )}
             </div>
 
+            {pickingMaterial && !isClosed && <FilePicker title={t("workspace.openAFile")} protectedFiles onClose={() => setPickingMaterial(false)}
+              onPick={({ files: [file] }) => { setMatFile(file.id); setMatTitle(file.name); setMatKind("document"); setPickingMaterial(false); }}/>}
             {showAddMaterial && !isClosed && (
               <form
                 className="dc-inline-form"
@@ -2009,9 +2015,11 @@ function DecisionDetailView({
                     await decisionsApi.attachMaterial({
                       decisionId: decision.id,
                       kind: matKind,
+                      ...(matFile ? { sourceResourceType: FILE_RESOURCE_TYPE, sourceResourceId: matFile } : {}),
                       title: matTitle.trim(),
                     });
                     setMatTitle("");
+                    setMatFile(undefined);
                     setShowAddMaterial(false);
                     await reload();
                   }, t("decisions.detail.statusUpdated"));
@@ -2025,6 +2033,7 @@ function DecisionDetailView({
                     ))}
                   </select>
                 </label>
+                <button type="button" className="dc-secondary" onClick={() => setPickingMaterial(true)}>{t("workspace.openAFile")}</button>
                 <label className="dc-field">
                   {t("decisions.detail.materialTitle")}
                   <input type="text" required value={matTitle} onChange={(e) => setMatTitle(e.target.value)} />
@@ -2051,7 +2060,8 @@ function DecisionDetailView({
                     <div className="dc-card-top">
                       <div className="dc-chip-row">
                         {restricted ? <Lock size={16} aria-hidden /> : <LinkIcon size={16} aria-hidden />}
-                        <strong>{restricted ? t("decisions.detail.materialRestricted") : mat.title}</strong>
+                        <strong>{restricted ? t("decisions.detail.materialRestricted") : mat.sourceResourceType === FILE_RESOURCE_TYPE && mat.sourceResourceId
+                          ? <a href={"#/file/" + encodeURIComponent(mat.sourceResourceId)}>{mat.title}</a> : mat.title}</strong>
                         <span className="dc-pill">{t(`decisions.detail.materialKind.${mat.kind}`)}</span>
                         {mat.stale && <span className="dc-pill dc-state-carrying_out">{t("decisions.detail.materialStale")}</span>}
                       </div>

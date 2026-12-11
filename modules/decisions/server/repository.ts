@@ -290,6 +290,7 @@ export function materializeMaterial(stored: StoredDecisionMaterial): DecisionMat
     decisionId: stored.decisionId,
     kind: stored.kind,
     title: stored.title,
+    ...(stored.sourceResourceType && stored.sourceResourceId ? { sourceResourceType: stored.sourceResourceType, sourceResourceId: stored.sourceResourceId } : {}),
     ...(stored.pinned ? { pinned: stored.pinned } : {}),
     ...(stored.knownAt ? { knownAt: stored.knownAt } : {}),
     ...(stored.externalRecord ? { externalRecord: stored.externalRecord } : {}),

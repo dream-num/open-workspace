@@ -497,9 +497,9 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-app-list { display: grid; gap: 12px; }
 .ch-app-list p { margin: 4px 0 0; color: var(--ow-color-on-surface-variant); }
 .ch-app-list .text-button { justify-self: start; }
-.ch-people-found, .ch-drive, .ch-members { max-height: 300px; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
-.ch-people-found li, .ch-drive li { display: flex; align-items: center; gap: 12px; padding: 8px; border-radius: var(--ow-radius-8); cursor: pointer; }
-.ch-people-found li:hover, .ch-drive li:hover, .ch-drive li[aria-selected="true"] { background: var(--ow-color-secondary-container); }
+.ch-people-found, .ch-members { max-height: 300px; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.ch-people-found li { display: flex; align-items: center; gap: 12px; padding: 8px; border-radius: var(--ow-radius-8); cursor: pointer; }
+.ch-people-found li:hover { background: var(--ow-color-secondary-container); }
 .ch-people-found span, .ch-member-name { display: flex; flex-direction: column; flex: 1; min-width: 0; }
 .ch-people-found small, .ch-member-name small { color: var(--ow-color-on-surface-variant); }
 .ch-members li { display: flex; align-items: center; gap: 12px; padding: 8px 0; }

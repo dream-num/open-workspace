@@ -202,9 +202,9 @@ const readAloudChoice: JsonSchema = {
 };
 const ownChoice = "Not a step of flows: whether answers are read aloud is a person's own choice for their ears.";
 
-export interface CapabilityParts { calls?: Calls; media?: Pick<CallExits, "tracks">; runs: Runs; contexts: Contexts; profiles: Profiles; models: ModelService; readAloud: ReadAloud; prepareUpload?(context: ExecutionContext): Promise<{ folder: string }> }
+export interface CapabilityParts { calls?: Calls; media?: Pick<CallExits, "tracks">; runs: Runs; contexts: Contexts; profiles: Profiles; models: ModelService; readAloud: ReadAloud }
 
-export function copilotCapabilities({ calls, media, runs, contexts, profiles, models, readAloud, prepareUpload }: CapabilityParts): Capability[] {
+export function copilotCapabilities({ calls, media, runs, contexts, profiles, models, readAloud }: CapabilityParts): Capability[] {
   const define = <Input>(definition: CapabilityDefinition, run: Capability<Input>["run"], extra: Partial<Capability<Input>> = {}) => ({ definition, run, ...extra }) as Capability;
   // Saved command results can include the task's private prompt, question and answer.
   const authorizeRunResult: NonNullable<Capability<{ id: string }>["authorizeResult"]> = async ({ id }, caller) => { await runs.read(id, caller); };
@@ -330,25 +330,26 @@ export function copilotCapabilities({ calls, media, runs, contexts, profiles, mo
       output: run,
     }, (input, call) => runs.start(input, call), modelReady),
 
-    define({
-      ...command, id: "copilot.upload.prepare", idempotent: true,
+    define<{ conversation?: string }>({
+      // Without a conversation each call begins another, with a folder of its own.
+      ...command, id: "copilot.upload.prepare", idempotent: false,
       channels: ["http", "mcp", "cli"],
       leftOut: {
-        automation: "Preparing a personal Copilot temporary upload folder is for uploading attachments interactively before starting a Copilot turn, not a background flow step.",
+        automation: "Preparing the upload folder of a conversation is for uploading attachments interactively before starting a Copilot turn, not a background flow step.",
       },
-      acts: [{ act: "create", resource: "drive.folder" }],
-      description: "Returns the folder in the caller's personal Drive (Copilot temporary files) where files uploaded for Copilot turns are kept, creating it if needed. Files left untouched in this folder are moved to Drive Trash after 30 days; moving a file elsewhere in Drive keeps it permanently. Upload into the returned folder through Drive, then pass the file id in copilot.run.start attachments.",
-      input: { type: "object", additionalProperties: false, properties: {} },
+      acts: [{ act: "create", resource: "drive.folder" }, { act: "read", resource: "copilot.session", when: "conversation" }],
+      description: "Gives the folder of the caller's Drive where files uploaded for a conversation with Copilot are kept, Copilot/<conversation>, making the folders when needed (decision 0093). The files are the caller's own and stay until they delete them, also when the conversation is deleted. The same conversation answers the same folder. For a conversation not begun yet, leave conversation out: the answer names the id to give copilot.run.start as its session, and the folder takes the conversation's title with its first turn. Upload into the folder through Drive, then pass the file ids in copilot.run.start attachments.",
+      input: { type: "object", additionalProperties: false, properties: {
+        conversation: { type: "string", minLength: 8, maxLength: 100, description: "The conversation, as an earlier run answered it or as copilot.run.start will be given it. Left out: a new one." },
+      } },
       output: {
-        type: "object", required: ["folder"], additionalProperties: false,
+        type: "object", required: ["conversation", "folder"], additionalProperties: false,
         properties: {
-          folder: { type: "string", description: "The Drive folder id of the caller's Copilot temporary files folder." },
+          conversation: { type: "string", description: "The conversation's id: the session to give copilot.run.start." },
+          folder: { type: "string", description: "The id of the conversation's folder in the caller's Drive." },
         },
       },
-    }, async (_input, call) => {
-      if (!prepareUpload) throw new WorkspaceError("unsupported", "Uploading files to Copilot needs Drive, which this server does not run.");
-      return prepareUpload(call);
-    }),
+    }, ({ conversation }, call) => runs.uploadFolder(conversation, call)),
 
     define<{ id: string; after?: number }>({
       ...query, id: "copilot.run.read", acts: [{ act: "read", resource: "copilot.run" }],

@@ -1,6 +1,6 @@
 # 0095 Protected parts of a document keep their grants in the one authorization service; the SDK keeps only which part is protected
 
-Date: 2026-12-10. Status: accepted, by the owner's decision of that day; the stage named in point 6 is proposed, and nothing of it is built. Amends [design/permissions.md](../design/permissions.md#7-where-it-is-enforced), section 7, "Protected parts". Applies [decision 0076](0076-roles-approvals-forms-learning-data.md) (one authorization model across every app).
+Date: 2026-12-10. Status: accepted, by the owner's decision of that day; its design questions settled by the owner on 2026-12-11, and what was left open on 2026-12-12 (both below); built by PP1. Amends [design/permissions.md](../design/permissions.md#7-where-it-is-enforced), section 7, "Protected parts". Applies [decision 0076](0076-roles-approvals-forms-learning-data.md) (one authorization model across every app).
 
 ## Context
 
@@ -19,6 +19,39 @@ These are not the protected files of [decision 0044](0044-protected-files-in-app
 5. **The people come from the directory.** The dialog that sets who may change a part uses the shared people picker (decision 0030), not a list of the SDK's own.
 6. **The stage of a decision this serves** (decision 0084, section 5): `prepare`, since the parts of a sheet or a brief that others rely on are kept from change while the rest is worked on. Proposed with this record; the owner confirms it on its pull request.
 
+## Settled on 2026-12-11
+
+The owner answered the design questions of PP1 on [#1294](https://github.com/dream-num/open-workspace/issues/1294):
+
+1. The layer is generic: the authorization service keeps parts of any resource and knows nothing of Office. How resources that exist today are decided does not change.
+2. Only the file's owner passes a part's line without a grant. A manager of the file is limited until named.
+3. The file's owner and managers change protections, and so does whoever made one (2026-12-12, below), on the page, over HTTP, on the command line, over MCP and in flows, each call authorized and audited, with declared events.
+4. A copy of the file is refused to whoever does not pass every part, with the reason and a way to ask for access.
+5. There is no "no one else can view".
+6. Every editor in which the SDK offers protection is included. In the SDK 1.6.0, and unchanged in 1.7.0-alpha.1, these are Sheets, Docs, Slides, Bases and Boards; its PDF editor has none.
+
+## Settled on 2026-12-12
+
+The owner answered the questions PP1 had left open:
+
+1. **Whoever sets a protection is the owner of that part.** They change it, remove it, name people on it, answer requests and make new ones, also by an undo and through every channel. The file's owner is limited by no protection. Only people who may edit the file set one, and somebody who loses edit access to the file loses the part's management with it. This replaces the reading of 2026-12-11 under which an editor who made a part did not manage it.
+2. **A move is no copy.** Moving a file to another owner or to a shared drive is allowed whatever its parts, and the parts and their people go with it. Export, template, translation, forwarding, publishing and keeping a draft as a copy stay refused for whoever may not have the whole.
+3. **Who is told of a request**: the one who set the protection and the file's owner. The file's other managers are not told, those who manage through a group included; they still may name the asker on the part. A file in a shared drive has no owner, so the drive's managers are told in the owner's place.
+
+What follows from the first answer, settled with it:
+
+- **A part whose maker left** the organization, or may no longer edit the file, is managed by the file's owner and managers, or the shared drive's. Requests go to the owner alone then. A maker who may edit the file again has the part again.
+- **The file's other managers manage a part they did not make**, without passing it: they are limited by it until it names them. Google's documentation names only owners and editors and says nothing against it, so the answer of 2026-12-11 stands.
+- **A copy's parts are whoever's made the copy**, in a shared drive too, whoever opens it first.
+- **Protections a document held before its parts were kept** do not say who set them. They are the file's owner's, and in a shared drive nobody's but its managers' to manage.
+
+Google's rule, which the owner named as the one to follow, from public documentation, not measured:
+
+- Owners and editors of a spreadsheet both decide who may edit ranges and sheets; an editor cannot take an owner's permission away; viewers and commenters change nothing ([Protect, hide, and edit sheets](https://support.google.com/docs/answer/1218656?hl=en)). The same here.
+- The spreadsheet's owner always edits protected ranges, and neither the owner nor the person running a script can be taken off a protection by it ([Apps Script, Protection](https://developers.google.com/apps-script/reference/spreadsheet/protection)). Here the owner always passes, and a part's maker stays on it while they may edit the file.
+- Reading who a protection names takes edit permission on the protected range, and the reference's examples remove a protection once the person is found to have it (the same page). So an editor named on a range appears to be able to change and remove its protection. **Here they may not**: the owner's sentence gives the part to whoever set it, and where the two differ it wins. Someone a part names changes what it covers.
+- What becomes of a protection whose maker has left is not documented.
+
 ## Alternatives refused
 
 - **Grants stored and evaluated by the SDK**, as the design said. A second permission model beside the authorization service, against decision 0076; unseen by access review and by "why can or cannot"; and decided in the page for a change the server would then have to trust.
@@ -33,4 +66,4 @@ These are not the protected files of [decision 0044](0044-protected-files-in-app
 
 ## Open
 
-- How the SDK asks for a protected object is verified on the pinned SDK (1.6.0) before PP1 starts. If it cannot ask per object, PP1 says so on its issue.
+Nothing here. What PP1 read into these answers is in [Office's design](../../modules/office/DESIGN.md#open) and [authorization's](../../modules/authorization/DESIGN.md#open).

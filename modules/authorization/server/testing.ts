@@ -66,4 +66,29 @@ export function accessRepositoryContract(name: string, make: () => AccessReposit
     assert.deepEqual((await store.protections("default")).map((place) => place.id), ["f9"]);
     assert.equal((await store.protections("other")).length, 1, "each organization's own");
   });
+
+  test(`${name}: parts are kept with their parent and line, written against their version, and forgotten (PP1)`, async () => {
+    const store = await make();
+    const part = {
+      type: "office.part", id: "p1", parent: "f1", kind: "sheet.range", name: "Totals", line: { edit: "named" as const, actions: { sort: "all" as const } },
+      detail: { scope: 1 }, createdBy: "ada", createdAt: 100, changedBy: "ada", changedAt: 100, version: 1,
+    };
+    assert.equal(await store.putPart("default", part, 0), true);
+    assert.equal(await store.putPart("default", part, 0), false, "made once");
+    assert.equal(await store.putPart("default", { ...part, id: "p2", detail: undefined, createdAt: 101 }, 0), true);
+    assert.equal(await store.putPart("default", { ...part, id: "p3", parent: "f2", createdAt: 102 }, 0), true);
+    assert.equal(await store.putPart("other", { ...part, name: "Elsewhere" }, 0), true);
+    const { detail: _detail, ...plain } = part;
+    assert.deepEqual(await store.parts("default", "office.part", ["p2", "p1", "p9"]), [part, { ...plain, id: "p2", createdAt: 101 }]);
+    assert.deepEqual((await store.partsUnder("default", "office.part", ["f1"])).map((found) => found.id), ["p1", "p2"]);
+    assert.deepEqual(await store.parts("default", "office.part", []), []);
+    assert.equal(await store.putPart("default", { ...part, name: "Inputs", changedAt: 200 }, 2), false, "against the version it was read at");
+    assert.equal(await store.putPart("default", { ...part, name: "Inputs", changedBy: "bob", changedAt: 200, removedAt: 300 }, 1), true);
+    assert.deepEqual(await store.parts("default", "office.part", ["p1"]), [{ ...part, name: "Inputs", changedBy: "bob", changedAt: 200, removedAt: 300, version: 2 }]);
+    assert.equal(await store.putPart("default", { ...part, name: "Inputs", version: 3 }, 2), true);
+    assert.equal((await store.parts("default", "office.part", ["p1"]))[0].removedAt, undefined, "back in its content");
+    await store.forgetParts("default", "office.part", ["p1", "p3"]);
+    assert.deepEqual((await store.partsUnder("default", "office.part", ["f1", "f2"])).map((found) => found.id), ["p2"]);
+    assert.deepEqual((await store.parts("other", "office.part", ["p1"])).map((found) => found.name), ["Elsewhere"], "each organization's own");
+  });
 }

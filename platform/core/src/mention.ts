@@ -16,7 +16,8 @@ import type { ResourceRef } from "./resource.ts";
  * person is told only that they were mentioned until they may read it.
  *
  * Each module with mentions declares `<module>.mention.created` (`mentionCreatedEvent`) and publishes `MentionCreated`
- * as its data; the notifications module listens to every such type and tells each person once per place (K3).
+ * as its data, for a name newly put in; the notifications module listens to every such type and tells each person once
+ * per mention (K3). A name put in again later, once the earlier mention ended, is a new mention, told again (MN1).
  *
  * The person is told after a delay the organization sets, and not at all when the mention is taken back first (MN1,
  * decision 0094). A module therefore also declares `<module>.mention.removed` (`mentionRemovedEvent`) and publishes
@@ -73,6 +74,19 @@ export interface MentionCreated {
    * were mentioned, without the text, until they may read it (PEO-005).
    */
   readable: boolean;
+  /**
+   * The order of this event among the events of the same mention, where the module knows it better than the order
+   * they reach the outbox in, such as the revision of a document that two tasks publish from concurrently (MN2).
+   * Absent: the outbox's order. A module that gives it gives it on every event of that mention.
+   */
+  order?: number;
+  /**
+   * Where the name was not newly put in but is back, such as by an Undo and Redo or a cut and paste, in a module that
+   * knows its mentions by ids of their own (MN2): how long after the mention was first made, in milliseconds. It is
+   * the same mention, not a new one: held again where its delay would not have ended yet, with `author` still whoever
+   * made it, and otherwise telling nobody. Absent: a mention newly made.
+   */
+  putBackAfter?: number;
 }
 
 const text = (description: string) => ({ type: "string", minLength: 1, description });
@@ -106,6 +120,8 @@ export const mentionCreatedSchema: JsonSchema & { type: "object" } = {
       description: "Who made the mention.",
     },
     readable: { type: "boolean", description: "Whether the person named could read the place; if not, they are told only that they were mentioned." },
+    order: { type: "integer", minimum: 0, description: "The order of this event among the events of the same mention, such as the document's revision; absent, the order they were published in." },
+    putBackAfter: { type: "integer", minimum: 0, description: "Set when the mention is not new but back in its place, as after an Undo and Redo: how many milliseconds after it was first made. It tells its person only where its delay would not have ended yet." },
   },
 };
 
@@ -149,6 +165,8 @@ export interface MentionRemoved {
   mention: MentionRef;
   /** `deleted` when the place the mention was made in is gone; absent or `removed` when the name was taken out of it. */
   reason?: "removed" | "deleted";
+  /** As `MentionCreated.order`: the order among the events of the same mention, where the module knows it. */
+  order?: number;
 }
 
 export const mentionRemovedSchema: JsonSchema & { type: "object" } = {
@@ -156,6 +174,7 @@ export const mentionRemovedSchema: JsonSchema & { type: "object" } = {
   properties: {
     mention: mentionRefSchema,
     reason: { type: "string", enum: ["removed", "deleted"], description: "deleted when the place the mention was made in is gone; removed, or absent, when the name was taken out of it." },
+    order: { type: "integer", minimum: 0, description: "The order of this event among the events of the same mention, such as the document's revision; absent, the order they were published in." },
   },
 };
 

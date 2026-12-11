@@ -18,6 +18,8 @@ export interface DrawingRequest {
   shape: ImageShape;
   /** Optional source image bytes for image editing / subject isolation (BP28; SAI-007). */
   sourceImage?: { bytes: Uint8Array; mediaType: string };
+  /** With a source image: a PNG of its size, transparent where the picture may change. */
+  mask?: Uint8Array;
   /** Ask the provider for a transparent PNG background when editing or isolating a subject. */
   transparentBackground?: boolean;
   signal: AbortSignal;
@@ -44,6 +46,12 @@ export function sizeOf(model: string, shape: ImageShape): `${number}x${number}` 
   return shape === "landscape" ? `${long}x1024` : `1024x${long}`;
 }
 
+/** A file of a form, over a copy of the bytes that no later write changes. */
+const fileOf = (bytes: Uint8Array, type: string) => new Blob([Uint8Array.from(bytes)], { type });
+
+/** OpenAI's GPT image models always answer in base64 and refuse to be asked for it; other models answer an address unless asked. */
+const answersBase64 = (model: string) => /^(gpt-image|chatgpt-image)/i.test(model.split("/").at(-1) ?? model);
+
 async function editImage(baseURL: string, key: string | undefined, request: DrawingRequest): Promise<{ bytes: Uint8Array; mediaType: string }> {
   const source = request.sourceImage!;
   const form = new FormData();
@@ -51,11 +59,10 @@ async function editImage(baseURL: string, key: string | undefined, request: Draw
   form.set("prompt", request.prompt);
   form.set("n", "1");
   form.set("size", sizeOf(request.model, request.shape));
-  form.set("response_format", "b64_json");
+  if (!answersBase64(request.model)) form.set("response_format", "b64_json");
   if (request.transparentBackground) form.set("background", "transparent");
-  const copy = new Uint8Array(source.bytes.byteLength);
-  copy.set(source.bytes);
-  form.set("image", new Blob([copy], { type: source.mediaType }), `source.${extensionFor(source.mediaType)}`);
+  form.set("image", fileOf(source.bytes, source.mediaType), `source.${extensionFor(source.mediaType)}`);
+  if (request.mask) form.set("mask", fileOf(request.mask, "image/png"), "mask.png");
   const headers: Record<string, string> = {};
   if (key) headers.Authorization = `Bearer ${key}`;
   const response = await fetch(`${baseURL}/images/edits`, { method: "POST", headers, body: form, signal: request.signal });

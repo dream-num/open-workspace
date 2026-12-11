@@ -395,7 +395,9 @@ function linkedSchedules(postgres: boolean): string {
       WHERE links.position = 1 AND links.workspace_id = meet_meetings.workspace_id AND links.created_by = meet_meetings.host AND links.meeting = meet_meetings.id;`;
 }
 
+const messageFiles = "ALTER TABLE meet_messages ADD COLUMN files_json TEXT";
 export const meetMigrations: Migration[] = [
+  { id: 843, name: "meet: Drive files sent in a call", sqlite: messageFiles, postgres: messageFiles },
   { id: 832, name: "meet: link the organizer calendar schedule to its room", sqlite: linkedSchedules(false), postgres: linkedSchedules(true) },
   { id: 331, name: "a host's appointment of their agent to a meeting", sqlite: appointments("INTEGER"), postgres: appointments("BIGINT") },
   { id: 370, name: "meeting and call agendas for agenda-driven hosting", sqlite: agendas("INTEGER"), postgres: agendas("BIGINT") },
@@ -502,12 +504,12 @@ export function meetingRow(row: MeetingRow): MeetingRecord {
   return record;
 }
 
-export interface MessageRow { id: string; workspace_id: string; meeting_id: string; call_id: string; author: string; author_name: string; body: string; at: number | string; by_agent?: number | boolean }
-export const messageColumns = "id, workspace_id, meeting_id, call_id, author, author_name, body, at, by_agent";
-export const messageValues = (entry: MessageRecord) => [entry.id, entry.workspace, entry.meeting, entry.call, entry.author, entry.authorName, entry.text, entry.at, entry.byAgent ? 1 : 0];
+export interface MessageRow { id: string; workspace_id: string; meeting_id: string; call_id: string; author: string; author_name: string; body: string; files_json?: string | null; at: number | string; by_agent?: number | boolean }
+export const messageColumns = "id, workspace_id, meeting_id, call_id, author, author_name, body, at, by_agent, files_json";
+export const messageValues = (entry: MessageRecord) => [entry.id, entry.workspace, entry.meeting, entry.call, entry.author, entry.authorName, entry.text, entry.at, entry.byAgent ? 1 : 0, entry.files?.length ? JSON.stringify(entry.files) : null];
 export const messageRow = (row: MessageRow): MessageRecord => ({
   id: row.id, workspace: row.workspace_id, meeting: row.meeting_id, call: row.call_id, author: row.author, authorName: row.author_name,
-  ...(Number(row.by_agent) === 1 ? { byAgent: true } : {}), text: row.body, at: Number(row.at),
+  ...(Number(row.by_agent) === 1 ? { byAgent: true } : {}), text: row.body, ...(row.files_json ? { files: JSON.parse(row.files_json) as string[] } : {}), at: Number(row.at),
 });
 
 export interface CallAnswerRow {

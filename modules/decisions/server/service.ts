@@ -1,3 +1,4 @@
+import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import { createHash, randomUUID } from "node:crypto";
 import type { PinnedAnchor } from "@open-workspace/core/anchors";
 import {
@@ -92,6 +93,7 @@ export function isRationaleRequiredOnDecision(stored: StoredDecision): boolean {
 }
 
 export interface DecisionsServiceOptions {
+  documents?: () => Documents | undefined;
   repository: DecisionsRepository;
   events: Events;
   authorization?: Authorization;
@@ -1970,8 +1972,12 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
       version: stored.version + 1,
       updatedAt: at,
     };
+    const recordFiles = refType === "drive.file" && refId
+      ? await options.documents?.()?.prepareSent?.(callerOf(context), [refId], { app: "decisions", resource: DECISION_RESOURCE, place: stored.id, name: stored.question })
+      : undefined;
     await repository.atomically(async (store) => {
       await store.putMaterial(mat);
+      await recordFiles?.();
       await store.putDecision(updatedDecision);
       await events.publish(
         context,

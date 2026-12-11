@@ -6,13 +6,16 @@ import { searchAddressBook } from "@open-workspace/client-core/people/directory"
 import { WritingHelp } from "./WritingHelp";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { describe } from "@open-workspace/client-core/apps";
-import { isContainer, isTrashed, type WorkspaceFile } from "@open-workspace/client-core/model";
-import { errorText, Modal, ShareDialog } from "@open-workspace/client-core/shell";
+import type { WorkspaceFile } from "@open-workspace/client-core/model";
+import { FileAccessDialog, needsAccessDialog } from "@open-workspace/client-core/files/FileAccessDialog";
+import { FilePicker } from "@open-workspace/client-core/files/FilePicker";
+import type { FileAccessCheck } from "@open-workspace/core/file-sending";
+import { errorText, ShareDialog } from "@open-workspace/client-core/shell";
 import { listFiles } from "@open-workspace/client-core/storage";
-import { CircleAlert, HardDrive, Mail, Minus, Paperclip, Search, Trash2, Users, X } from "@open-workspace/client-core/ui/icons";
+import { CircleAlert, HardDrive, Mail, Minus, Paperclip, Trash2, Users, X } from "@open-workspace/client-core/ui/icons";
 import { MAIL_ADDRESS, MAIL_ATTACHMENTS_LIMIT, renderMailMergeTemplate, type Mailbox, type MailBulkRecipient, type MailBulkSendOutcome, type MailCardCheck, type HeldSend } from "@open-workspace/mail-contracts";
 import { base64Of, mailApi } from "./api";
-import { kindIcon } from "./cards";
+import { cardAccessOf, kindIcon } from "./cards";
 import { attachmentSize, draftText, type Draft } from "./drafts";
 
 /*
@@ -34,33 +37,6 @@ import { attachmentSize, draftText, type Draft } from "./drafts";
 
 /** How long after the last change a draft is saved: Gmail saves while one writes, a moment after typing stops. */
 const SAVE_AFTER_MS = 1500;
-
-/** Drive's files the person may put in a message as cards (MAIL-050, MAIL-051), newest first, found by name. */
-function FilePicker({ onPick, onClose }: { onPick: (file: WorkspaceFile) => void; onClose: () => void }) {
-  const t = useT();
-  const search = useRef<HTMLInputElement>(null);
-  const [files, setFiles] = useState<WorkspaceFile[]>();
-  const [query, setQuery] = useState("");
-  useEffect(() => {
-    void listFiles().then((all) => setFiles(all.filter((file) => !isContainer(file.kind) && !isTrashed(all, file))
-      .sort((left, right) => (right.savedAt ?? right.modifiedAt ?? 0) - (left.savedAt ?? left.modifiedAt ?? 0))), () => setFiles([]));
-  }, []);
-  const shown = (files ?? []).filter((file) => file.name.toLowerCase().includes(query.trim().toLowerCase()));
-  return <Modal className="ml-dialog ml-file-picker-dialog" labelledBy="ml-file-picker-title" focus={search} onClose={onClose}>
-    <header><h2 id="ml-file-picker-title">{t("mail.compose.insertFiles")}</h2><button type="button" className="ml-round" onClick={onClose} aria-label={t("mail.read.close")} title={t("mail.read.close")}><X size={20}/></button></header>
-    <div className="ml-dialog-body">
-      <label className="ml-picker-search"><Search size={18} aria-hidden="true"/><input ref={search} type="search" value={query} placeholder={t("mail.compose.findFile")} aria-label={t("mail.compose.findFile")} onChange={(event) => setQuery(event.target.value)}/></label>
-      {!files && <p role="status">{t("mail.web.loading")}</p>}
-      {files && !shown.length && <p className="ml-muted">{t("mail.compose.noFiles")}</p>}
-      <ul className="ml-picker" aria-label={t("mail.compose.driveFiles")}>
-        {shown.map((file) => {
-          const Icon = kindIcon(file.kind);
-          return <li key={file.id}><button type="button" onClick={() => onPick(file)}><Icon size={20} aria-hidden="true" style={{ color: describe(file.kind).color }}/><span>{file.name}</span></button></li>;
-        })}
-      </ul>
-    </div>
-  </Modal>;
-}
 
 export interface ComposerHandle {
   saveAndClose(): Promise<boolean>;
@@ -181,6 +157,7 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
   }
   const picker = useRef<HTMLInputElement>(null);
   const [choosing, setChoosing] = useState(false);
+  const [asking, setAsking] = useState<FileAccessCheck>();
   const [checks, setChecks] = useState<Record<string, MailCardCheck | string>>({});
   const [sharing, setSharing] = useState<{ file: WorkspaceFile; files: WorkspaceFile[] }>();
   const [mergeMode, setMergeMode] = useState(false);
@@ -270,12 +247,26 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
     }
   }
 
-  async function send() {
+  async function send(confirmed = false) {
     if (finishing.current || sending || done.current) return;
     const invalid = everyone.find(address => !MAIL_ADDRESS.test(address));
     if (invalid) {
       setProblem(t("mail.compose.invalidRecipient", { address: invalid }));
       return;
+    }
+    // Before a card goes, who cannot open it, in the workspace's one dialog (MAIL-050; OD3), as Gmail asks at Send.
+    if (!confirmed && cards.length && everyone.length) {
+      setSending(true);
+      try {
+        const found = await Promise.all(cards.map((card) => mailApi.cardCheck(draft.from, card.file, everyone)));
+        const check = cardAccessOf(found);
+        if (needsAccessDialog(check)) { setAsking(check); return; }
+      } catch (failure) {
+        setProblem(errorText(failure));
+        return;
+      } finally {
+        setSending(false);
+      }
     }
     setSending(true);
     setProblem("");
@@ -441,7 +432,8 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
       {cards.length > 0 && <ul className="ml-compose-cards" aria-label={t("mail.compose.cardFiles")}>
         {cards.map((card) => {
           const check = checks[card.file];
-          const blocked = typeof check === "object" ? check.recipients.filter((recipient) => recipient.access === "no_access" || recipient.access === "unknown") : [];
+          const blocked = typeof check === "object" ? check.recipients.filter((recipient) => recipient.access === "no_access") : [];
+          const unknown = typeof check === "object" ? check.recipients.filter((recipient) => recipient.access === "unknown") : [];
           const outside = typeof check === "object" ? check.recipients.filter((recipient) => recipient.access === "outside") : [];
           const Icon = kindIcon(card.kind);
           return <li key={card.file}>
@@ -450,8 +442,9 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
                 onClick={() => set({ cards: cards.filter((other) => other.file !== card.file) })}><X size={16}/></button></div>
             {typeof check === "string" && <p className="ml-why">{check}</p>}
             {blocked.length > 0 && <p className="ml-card-warning" role="status"><CircleAlert size={16} aria-hidden="true"/>{t("mail.compose.cannotOpenFile", { addresses: blocked.map((recipient) => recipient.address).join(", ") })}</p>}
+            {unknown.length > 0 && <p className="ml-card-warning" role="status"><CircleAlert size={16} aria-hidden="true"/>{t("mail.compose.unknownAccess", { addresses: unknown.map((recipient) => recipient.address).join(", ") })}</p>}
             {outside.length > 0 && <p className="ml-card-warning" role="status"><CircleAlert size={16} aria-hidden="true"/>{t("mail.compose.outside", { addresses: outside.map((recipient) => recipient.address).join(", ") })}</p>}
-            {typeof check === "object" && check.share && (blocked.length > 0 || outside.length > 0) && <button type="button" className="ml-text-button" onClick={() => void share(card.file)}>{t("mail.compose.shareInDrive")}</button>}
+            {typeof check === "object" && check.share && (blocked.some((recipient) => recipient.shareable !== false) || unknown.length > 0 || outside.length > 0) && <button type="button" className="ml-text-button" onClick={() => void share(card.file)}>{t("mail.compose.shareInDrive")}</button>}
           </li>;
         })}
       </ul>}
@@ -470,10 +463,14 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
       {saved && <span className="ml-muted ml-saved" role="status">{saved === "saving" ? t("mail.compose.saving") : saved === "saved" ? t("mail.compose.saved") : t("mail.compose.notSaved", { reason: saved.problem })}</span>}
       <button type="button" className="ml-round" onClick={() => void finish(false)} aria-label={t("mail.compose.discard")} title={t("mail.compose.discard")}><Trash2 size={20}/></button>
     </footer>}
-    {choosing && <FilePicker onClose={() => setChoosing(false)} onPick={(file) => {
+    {/* The workspace's one picker (OD3): uploads go to Mail/<mailbox> in the sender's Drive, then in as cards. */}
+    {choosing && <FilePicker title={t("mail.compose.insertFiles")} action={t("mail.compose.insert")} multiple protectedFiles already={cards.map((card) => card.file)}
+      uploadFolder={() => mailApi.uploadFolder(draft.from).then((made) => made.folder)} onClose={() => setChoosing(false)} onPick={({ files: picked }) => {
       setChoosing(false);
-      if (!cards.some((card) => card.file === file.id)) set({ cards: [...cards, { file: file.id, name: file.name, kind: file.kind }] });
+      const added = picked.filter((file) => !cards.some((card) => card.file === file.id)).map((file) => ({ file: file.id, name: file.name, kind: file.kind }));
+      if (added.length) set({ cards: [...cards, ...added] });
     }}/>}
+    {asking && <FileAccessDialog check={asking} onCancel={() => setAsking(undefined)} onDone={() => { setAsking(undefined); void send(true); }}/>}
     {sharing && <ShareDialog file={sharing.file} files={sharing.files} onClose={() => { setSharing(undefined); setChecks({}); set({ cards: [...cards] }); }}/>}
   </section>;
 }

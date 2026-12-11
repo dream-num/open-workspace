@@ -6,6 +6,7 @@ import { UnitAction } from "@univerjs/protocol";
 import { getStyleInTextRange, SetDocZoomRatioCommand } from "@univerjs/docs-ui";
 import { ExchangeDocType } from "@univerjs-pro/exchange-client";
 import { createUniver } from "@univerjs/presets";
+import { dressComments } from "./comment-look";
 import { localTemplate } from "./templates";
 import { commandBridge, packLanguage, univerLocale, watermarkControl } from "./commands";
 import { editorLocale, markContentLanguage } from "./locale";
@@ -17,6 +18,7 @@ import { documentSurface } from "./doc-surface";
 import { extractDocParagraphFromStream, type ExtractedDocParagraph } from "./evidence-anchor";
 import type { EditorSession, MountEditor } from "./session";
 import { findHeadingOffset } from "./link-target";
+import { shapeTexts } from "./mention-shapes";
 import { phoneFor, pluginsForPhone, presetsForPhone } from "./phone";
 
 export { menus, toolbar } from "./doc.menus";
@@ -66,6 +68,7 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
   });
 
   const stopTheme = syncEditorTheme(univerAPI);
+  dressComments(univer, container, locale);
 
   try {
     if (together) await together.prepare(univer, kind, options, file, container);
@@ -168,6 +171,8 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
         };
       },
       save: () => document.save(), dispose: () => { stopTheme(); univer.dispose(); },
+      // @ in the body, a header, a footer or a shape, on a document shared through the workspace server (MN2).
+      ...(together && !options.view && !options.presentation ? { mentionHost: { kind: "doc" as const, injector, shapes: () => shapeTexts(univerAPI, document.getShapes()) } } : {}),
       // Typing reaches the document's changes a moment after it is shown; what was typed last goes before a save.
       prepareSave: () => univer.__getInjector().get(DocStateChangeManagerService).flushPendingChanges(file.id),
       exchange: {

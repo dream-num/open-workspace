@@ -60,7 +60,6 @@ export function sqliteCopilot(database: SqliteDatabase): CopilotRepository {
       AND (? IS NULL OR place_id = ?)
       AND ((? IS NOT NULL AND updated_at < ?) OR (? IS NOT NULL AND expires_at IS NOT NULL AND expires_at <= ?))`);
   const work = sql("SELECT body FROM copilot_agent_work WHERE workspace_id = ? AND person_id = ?");
-  const tempUploadFolders = sql("SELECT workspace_id, person_id, body FROM copilot_agent_work WHERE body LIKE '%\"tempUploadFolder\"%'");
   const addWork = sql("INSERT INTO copilot_agent_work (workspace_id, person_id, next_wake, version, body) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING");
   const changeWork = sql("UPDATE copilot_agent_work SET next_wake = ?, version = ?, body = ? WHERE workspace_id = ? AND person_id = ? AND version = ?");
   const unplanned = sql(`SELECT a.workspace_id, a.person_id FROM copilot_agents a LEFT JOIN copilot_agent_work w ON w.workspace_id = a.workspace_id AND w.person_id = a.person_id
@@ -163,21 +162,6 @@ export function sqliteCopilot(database: SqliteDatabase): CopilotRepository {
     putWork: (entry, expectedVersion) => expectedVersion === 0
       ? addWork.run(...workValues(entry)).changes > 0
       : changeWork.run(entry.nextWake ?? null, entry.version, JSON.stringify(entry), entry.workspace, entry.person, expectedVersion).changes > 0,
-    tempUploadFolders: () => {
-      const rows = tempUploadFolders.all() as { workspace_id: string; person_id: string; body: string }[];
-      const found: { workspace: string; person: string; folder: string }[] = [];
-      for (const row of rows) {
-        try {
-          const parsed = JSON.parse(row.body) as { tempUploadFolder?: unknown };
-          if (typeof parsed.tempUploadFolder === "string" && parsed.tempUploadFolder) {
-            found.push({ workspace: row.workspace_id, person: row.person_id, folder: parsed.tempUploadFolder });
-          }
-        } catch {
-          // Skip rows with unreadable JSON.
-        }
-      }
-      return found;
-    },
     unplanned: (before, limit) => (unplanned.all(before, limit) as { workspace_id: string; person_id: string }[]).map((row) => ({ workspace: row.workspace_id, person: row.person_id })),
     addInbox: (entry) => addInbox.run(...inboxValues(entry)).changes > 0,
     inbox: (workspace, person, limit) => all<StoredInboxItem>(inbox.all(workspace, person, limit)),

@@ -441,7 +441,7 @@
 }
 
 /* Subtle M3 scrollbars in dialogs, menus, panels, tables and picker popups. */
-:where(.app-dialog, .ow-panel-body, .ow-menu, .ow-list, .at-drawer-body, .move-list, .ph-picker-list, .sh-people, .pp-popup, .ow-iw-table-wrap) {
+:where(.app-dialog, .ow-panel-body, .ow-menu, .ow-list, .at-drawer-body, .move-list, .sh-people, .pp-popup, .ow-iw-table-wrap) {
   scrollbar-width: thin;
   scrollbar-color: var(--ow-color-scrollbar-thumb) transparent;
 }

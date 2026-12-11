@@ -56,8 +56,15 @@ export interface AccessReviewSource {
   grantedAt: number;
 }
 
+/** What a grant is on. A grant on a part of a resource (decision 0095) names the part and the resource it is inside. */
+export interface AccessReviewResource {
+  type: string;
+  id: string;
+  part?: { name: string; parent: { type: string; id: string } };
+}
+
 export interface AccessReviewResourceEntry {
-  resource: { type: string; id: string };
+  resource: AccessReviewResource;
   role: Role;
   /** App-specific role names mapped from `role` for `resource.type` via module `resourceRoles`. */
   appRoles: string[];
@@ -97,7 +104,7 @@ export interface AccessReviewByPersonResult {
 }
 
 export interface AccessReviewSubjectGrant {
-  resource: { type: string; id: string };
+  resource: AccessReviewResource;
   role: Role;
   appRoles: string[];
   viaSubjectKind: string;
@@ -141,11 +148,14 @@ export interface AccessReviewExportResult {
   content: string;
 }
 
+/** What a part is and what it is inside, for a row of the export: the id of a part alone says nothing. */
+const partOf = ({ part }: AccessReviewResource) => (part ? `${part.name ? `"${part.name}" in ` : ""}${part.parent.type} ${part.parent.id}` : "");
+
 /** Formats a by-person Access Review result as RFC 4180 CSV with OWASP formula-injection neutralization. */
 export function formatByPersonReviewCsv(result: AccessReviewByPersonResult): { csv: string; rowCount: number } {
   const header = [
     "userId", "personName", "email", "category", "resourceType", "resourceId",
-    "coreRole", "appRoles", "via", "subjectKind", "subjectName", "explanation",
+    "coreRole", "appRoles", "via", "subjectKind", "subjectName", "explanation", "part",
   ].map(escapeCsvCell).join(",");
   const lines: string[] = [header];
   for (const entry of result.entries) {
@@ -163,6 +173,7 @@ export function formatByPersonReviewCsv(result: AccessReviewByPersonResult): { c
         source.subjectKind,
         source.subjectName ?? source.subjectId ?? "",
         source.explanation,
+        partOf(entry.resource),
       ].map(escapeCsvCell).join(","));
     }
   }
@@ -180,6 +191,7 @@ export function formatByPersonReviewCsv(result: AccessReviewByPersonResult): { c
       "admin.role",
       adminRole.roleName,
       adminRole.explanation,
+      "",
     ].map(escapeCsvCell).join(","));
   }
   return { csv: lines.join("\r\n"), rowCount: lines.length - 1 };
@@ -189,7 +201,7 @@ export function formatByPersonReviewCsv(result: AccessReviewByPersonResult): { c
 export function formatBySubjectReviewCsv(result: AccessReviewBySubjectResult): { csv: string; rowCount: number } {
   const header = [
     "subjectKind", "subjectId", "subjectName", "recordType", "resourceType", "resourceId",
-    "coreRole", "appRoles", "userId", "personName", "email", "explanation",
+    "coreRole", "appRoles", "userId", "personName", "email", "explanation", "part",
   ].map(escapeCsvCell).join(",");
   const lines: string[] = [header];
   for (const grant of result.grants) {
@@ -206,6 +218,7 @@ export function formatBySubjectReviewCsv(result: AccessReviewBySubjectResult): {
       "",
       "",
       grant.viaSubjectName ? `Granted via ${grant.viaSubjectKind} '${grant.viaSubjectName}'` : `Direct grant on ${grant.viaSubjectKind}`,
+      partOf(grant.resource),
     ].map(escapeCsvCell).join(","));
   }
   for (const person of result.people) {
@@ -222,6 +235,7 @@ export function formatBySubjectReviewCsv(result: AccessReviewBySubjectResult): {
       person.name,
       person.email ?? "",
       person.explanation,
+      "",
     ].map(escapeCsvCell).join(","));
   }
   return { csv: lines.join("\r\n"), rowCount: lines.length - 1 };
@@ -250,17 +264,32 @@ const accessReviewSourceSchema: JsonSchema = {
   },
 };
 
+const accessReviewResourceSchema: JsonSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["type", "id"],
+  properties: {
+    type: { type: "string" },
+    id: { type: "string" },
+    part: {
+      type: "object",
+      description: "Set when the grant is on a part of a resource: the part's name, and the resource it is inside.",
+      additionalProperties: false,
+      required: ["name", "parent"],
+      properties: {
+        name: { type: "string" },
+        parent: { type: "object", additionalProperties: false, required: ["type", "id"], properties: { type: { type: "string" }, id: { type: "string" } } },
+      },
+    },
+  },
+};
+
 const accessReviewResourceEntrySchema: JsonSchema = {
   type: "object",
   additionalProperties: false,
   required: ["resource", "role", "appRoles", "sources"],
   properties: {
-    resource: {
-      type: "object",
-      additionalProperties: false,
-      required: ["type", "id"],
-      properties: { type: { type: "string" }, id: { type: "string" } },
-    },
+    resource: accessReviewResourceSchema,
     role: { enum: [...roles] },
     appRoles: { type: "array", items: { type: "string" } },
     sources: { type: "array", items: accessReviewSourceSchema },
@@ -337,12 +366,7 @@ const accessReviewBySubjectSchema: JsonSchema = {
         additionalProperties: false,
         required: ["resource", "role", "appRoles", "viaSubjectKind", "grantedBy", "grantedAt"],
         properties: {
-          resource: {
-            type: "object",
-            additionalProperties: false,
-            required: ["type", "id"],
-            properties: { type: { type: "string" }, id: { type: "string" } },
-          },
+          resource: accessReviewResourceSchema,
           role: { enum: [...roles] },
           appRoles: { type: "array", items: { type: "string" } },
           viaSubjectKind: { type: "string" },

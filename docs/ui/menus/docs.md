@@ -61,6 +61,7 @@ Compared with Google Docs, whose menu structure was read from the live product o
 | Tools | Spelling and grammar, Accessibility | Disabled | Not in the SDK | |
 | Tools | Notification settings | Disabled | Waits for notifications | |
 | Tools | Translate document | Available when the organization offers translation and the caller may duplicate the document | A task creates a translated copy through the organization’s translator. Its result opens in Drive | See [Translate](../editor.md#translate) |
+| Tools | Protect sections | Available | `doc.operation.open-permission-panel` opens the list of sections, each with who may change it. A paragraph is protected from its own menu | Not in Google Docs' menus; ours (PP1, [protected parts](../editor.md#protected-parts-pp1)) |
 | Tools | Compare documents, Citations, Voice typing and others | Absent | Google's own, or nothing to map to | |
 
 ## Toolbar

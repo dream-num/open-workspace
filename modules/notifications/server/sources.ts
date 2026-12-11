@@ -1,6 +1,7 @@
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { EventDefinition, EventEnvelope } from "@open-workspace/core/event";
 import type { NotificationRequest } from "@open-workspace/core/notification";
+import { mentionKeyKind } from "@open-workspace/core/office-mention";
 import type { MentionHolds, MentionToHold } from "./mentions.ts";
 import type { NotificationsService } from "./service.ts";
 
@@ -9,7 +10,7 @@ import type { NotificationsService } from "./service.ts";
  * what each becomes (K3). A module that only publishes what happened is told about here; one with more to say, such
  * as the calendar with an event's time, uses the port instead (platform/server-core/src/notifications.ts).
  *
- * - `<module>.mention.created`, from any module (PEO-006): the person mentioned is told once per place, and one who
+ * - `<module>.mention.created`, from any module (PEO-006): the person mentioned is told once per mention, and one who
  *   could not open the place only that they were mentioned (PEO-005). The data is `MentionCreated` of the core. They
  *   are told after the organization's delay, and not at all when the mention is taken back first (MN1, mentions.ts).
  * - `<module>.mention.removed`, from any module: a mention still held for that person at that place tells nobody.
@@ -17,8 +18,10 @@ import type { NotificationsService } from "./service.ts";
  * - `chat.alert.requested`: where the organization holds mentions, Chat delivers the message at once and asks for the
  *   mention's own alert apart (the owner, 2026-12-10). It is held like any mention, under the key of the message, and
  *   when it is told it takes the place of what the person was told of the message before. Chat raises its own marks
- *   when `notifications.mention.told` says so. A quiet one, for a member whom the conversation's rules give no alert,
- *   tells nothing when its delay ends: it only lets Chat raise its marks, and it can be undone like any other.
+ *   when `notifications.mention.told` says so. The event says nothing of what the person chose, since every member
+ *   of the conversation may read it: whether it tells anything is asked of Chat when its delay ends (`MENTION_ALERTS`).
+ *   For a member who muted the conversation, chose None there or paused notifications it tells nothing and only lets
+ *   Chat raise its marks; it can be undone like any other.
  * - `rtc.invitation.offered`, `.answered`, `.closed`: a call rings on the invitee's phones and stops ringing; one
  *   nobody answered leaves a missed call (RTC-056).
  *
@@ -35,7 +38,7 @@ const MENTION_REMOVED = /^[a-z][a-z0-9]*\.mention\.removed$/;
 const APPS: Record<string, string> = { exchange: "office", rtc: "meet" };
 export const appOf = (module: string) => APPS[module] ?? module;
 
-const placeKey = (type: string, id: string, anchor?: { kind: string; id: string }) => `place:${type}:${id}${anchor ? `:${anchor.kind}:${anchor.id}` : ""}`;
+const placeKey = (type: string, id: string, anchor?: { kind: string; id: string }) => `place:${type}:${id}${anchor ? `:${mentionKeyKind(anchor.kind)}:${anchor.id}` : ""}`;
 /** Where a resource opens in the page, for the types whose address is known; else its app. */
 function linkOf(module: string, resource: { type: string; id: string }, anchor?: { kind: string; id: string }): string {
   if (resource.type === "drive.file") return `/d/${encodeURIComponent(resource.id)}`;
@@ -48,8 +51,10 @@ interface Mention {
   author?: { id?: string; for?: string };
   readable?: boolean;
   reason?: string;
+  order?: number;
+  putBackAfter?: number;
 }
-interface ChatNotice { conversation?: string; thread?: string | null; message?: string; reason?: string; person?: string; quiet?: boolean }
+interface ChatNotice { conversation?: string; thread?: string | null; message?: string; reason?: string; person?: string }
 interface Invitation { call?: string; invitee?: string; expiresAt?: number; state?: string }
 
 /** The event types to subscribe to, of those the loaded modules declare. */
@@ -114,18 +119,19 @@ export function mentionOf(event: EventEnvelope, order: number): MentionToHold | 
   const request = requestOf(event);
   if (!request) return undefined;
   if (MENTION.test(event.type)) {
-    const { mention, author, readable } = event.data as Mention;
+    const { mention, author, readable, putBackAfter } = event.data as Mention;
     const anchor = mention?.anchor?.kind && mention.anchor.id ? { kind: mention.anchor.kind, id: mention.anchor.id } : undefined;
     // Whoever may take it back is the person: where an agent wrote it, the person it acted for (PEO-008).
     const owner = author?.for ?? author?.id ?? request.actor;
     // In Chat the message was told of at once by the conversation's own rules: the mention takes that telling's place.
     return { person: request.recipients[0], ...(owner ? { author: owner } : {}), ...(request.resource ? { resource: request.resource } : {}), ...(anchor ? { anchor } : {}), readable: readable !== false, request,
-      ...(request.resource?.type === "chat.conversation" ? { replaces: true } : {}), order };
+      ...(request.resource?.type === "chat.conversation" ? { replaces: true } : {}), ...(putBackAfter !== undefined ? { putBackAfter } : {}), order };
   }
   if (event.type === "chat.alert.requested") {
-    const { message, quiet } = event.data as ChatNotice;
+    const { message } = event.data as ChatNotice;
+    // Whatever else the event says is not read: whether the alert tells anything is Chat's to answer when it is due.
     return { person: request.recipients[0], ...(request.actor ? { author: request.actor } : {}), ...(request.resource ? { resource: request.resource } : {}), ...(message ? { anchor: { kind: "message", id: message } } : {}), readable: true, request, replaces: true,
-      ...(quiet === true ? { quiet: true } : {}), order };
+      alert: true, order };
   }
   return undefined;
 }
@@ -134,8 +140,12 @@ export function mentionOf(event: EventEnvelope, order: number): MentionToHold | 
  * Hands a listened event to the service. Delivery is at least once: the key makes a second one tell nobody. A mention
  * goes to `holds`, which tells it at once or after the organization's delay.
  */
-export async function handleEvent(event: EventEnvelope, service: NotificationsService, holds?: MentionHolds, order = Date.parse(event.time)): Promise<void> {
+export async function handleEvent(event: EventEnvelope, service: NotificationsService, holds?: MentionHolds, outboxOrder = Date.parse(event.time)): Promise<void> {
   const context = contextOf(event);
+  // A module that knows the order of a mention's events better than the outbox, such as a document's revision when
+  // two commits are delivered at once (MN2), says so in the event; every event of that mention then carries it.
+  const given = (event.data as Mention | undefined)?.order;
+  const order = (MENTION.test(event.type) || MENTION_REMOVED.test(event.type)) && typeof given === "number" && Number.isFinite(given) ? given : outboxOrder;
   if (MENTION_REMOVED.test(event.type)) {
     const { mention, reason } = event.data as Mention;
     if (!mention?.id || mention.kind !== "person" || !mention.resource?.type || !mention.resource.id) return;

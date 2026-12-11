@@ -31,7 +31,7 @@ import type { DocSession } from "./doc";
 import type { EditorContext } from "./session";
 import { shapes } from "./shapes";
 import {
-  commandEntry, exportEntry, noExport, commandRun, fileMenu, findReplace, fontOptions, fullScreen, helpMenu, historyTools, sizeOptions, unavailable,
+  commandEntry, driveImageEntry, exportEntry, noExport, commandRun, fileMenu, findReplace, fontOptions, fullScreen, helpMenu, historyTools, sizeOptions, unavailable,
   undoRedo, watermarkMenu, zoomTool, type CommandRef,
 } from "./shared";
 
@@ -67,6 +67,7 @@ const controls = [
 const commands = {
   print: "docs.operation.print",
   pageSetup: "docs.operation.open-page-setting",
+  protection: "doc.operation.open-permission-panel",
   paintFormat: "ui.operation.activate-format-painter",
   clearFormatting: "ui.command.clear-formatting",
   image: "doc.command.insert-float-image",
@@ -185,6 +186,7 @@ function allMenus(session: DocSession): MenuGroup<Context>[] {
     ] },
     { id: "insert", label: "Insert", entries: [
       command("insert.image", "Image", commands.image),
+      driveImageEntry<DocSession>((session, part) => session.document.insertImage({ source: part, imageSourceType: session.api.Enum.ImageSourceType.UUID })),
       { id: "insert.table", label: "Table", children: [2, 3, 4, 5].map((size) =>
         ({ ...command(`insert.table.${size}`, `${size} × ${size}`, CreateDocTableCommand, { params: { rowCount: size, colCount: size } }), literal: true })) },
       // Univer's block types stand in for Google's building blocks.
@@ -280,6 +282,8 @@ function allMenus(session: DocSession): MenuGroup<Context>[] {
       { id: "tools.word-count", label: "Word count", shortcut: "Mod+Shift+C", run: wordCount },
       "separator",
       translateEntry("doc", "Translate document"),
+      // A paragraph is protected from its own menu, an object from its toolbar (PP1).
+      command("tools.protect.doc", "Protect sections", commands.protection),
       ...(hasDecisionEvidencePicker() ? [{
         id: "tools.use-as-evidence.paragraph",
         label: "Use paragraph as evidence…",

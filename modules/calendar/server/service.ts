@@ -1,3 +1,4 @@
+import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import { syncAttachedMeetings } from "./attachments.ts";
 import { roughly, seriesBounds } from "./series-bounds.ts";
 export { seriesBounds } from "./series-bounds.ts";
@@ -71,6 +72,7 @@ const escapeText = (value: string) => value.replace(/\\/g, "\\\\").replace(/;/g,
 const unescapeText = (value: string) => value.replace(/\\([\\;,nN])/g, (_all, character: string) => character === "n" || character === "N" ? "\n" : character);
 
 export function eventCapabilities(options: {
+  documents?: () => Documents | undefined;
   repository: CalendarRepository; access: CalendarAccess; events: Events; time: ITimeService; memberships?: Memberships;
   /** Other modules' busy time, such as to-dos' planned blocks, asked for a person once their free and busy may be read. */
   busySources?: BusySource[];
@@ -103,6 +105,15 @@ export function eventCapabilities(options: {
   const guestsOf = (record: { attendees: string[]; occurrences?: { attendees: string[] }[] }) =>
     [...new Set([...record.attendees, ...(record.occurrences ?? []).flatMap((entry) => entry.attendees)])].sort();
   const now = () => epochMilliseconds(time.now());
+  async function prepareFiles(context: ExecutionContext, event: EventRecord, before?: EventRecord) {
+    const previous = new Set(before?.attachments.filter((ref) => ref.type === "drive.file").map((ref) => ref.id));
+    const ids = event.attachments.filter((ref) => ref.type === "drive.file" && !previous.has(ref.id)).map((ref) => ref.id);
+    if (!ids.length) return;
+    return options.documents?.()?.prepareSent?.(callerOf(context), ids, {
+      app: "calendar", resource: "calendar.event", place: event.id, name: event.title,
+    });
+  }
+
   async function saveReminder(store: CalendarRepository, context: ExecutionContext, event: string, minutes: number | null | undefined) {
     if (minutes === undefined) return;
     if (!options.reminders) throw new WorkspaceError("not_enabled", "Calendar reminders need Notifications and a task worker.");
@@ -559,6 +570,7 @@ export function eventCapabilities(options: {
       ...(input.agenda ? { agenda: input.agenda } : {}),
       ...(defaults.length ? { defaults } : {}), ...bounds, version: 1, createdBy: context.actor.id, createdAt: at, updatedAt: at,
     };
+    const recordFiles = await prepareFiles(context, record);
     const invite = await tell(context, "new", record, record.attendees);
     const saved = await repository.atomically(async (store) => {
       await kept(store, calendar);
@@ -570,6 +582,7 @@ export function eventCapabilities(options: {
       await store.putEvent(record);
       await syncMeeting(context, record);
       await saveReminder(store, context, record.id, input.reminderMinutes);
+      await recordFiles?.();
       await publish(context, calendarEvents.eventCreated.type, record, { event: record.id, version: 1 });
       await declineExistingOnOoo(store, events, time, context, record);
       await invite();
@@ -952,6 +965,7 @@ export function eventCapabilities(options: {
           ...seriesBounds(following), version: 1, createdBy: context.actor.id, createdAt: at, updatedAt: at,
         };
         // The following occurrences are a new event: who was invited before hears its time changed, whoever is new is invited.
+        const recordFiles = await prepareFiles(context, later);
         const moved = changedTime || recurrence !== undefined ? await tell(context, "changed", later, both(later.attendees, before.attendees)) : async () => {};
         const invite = await tell(context, "new", later, without(later.attendees, before.attendees));
         await repository.atomically(async (store) => {
@@ -993,6 +1007,7 @@ export function eventCapabilities(options: {
           for (const pref of await store.reminders(context.workspace, earlier.id)) await store.saveReminder(context.workspace, later.id, { ...pref, selection: randomUUID() });
           await saveReminder(store, context, later.id, input.reminderMinutes);
           await publish(context, calendarEvents.eventUpdated.type, earlier, { event: earlier.id, version: earlier.version, scope, recurrenceId, fields: ["recurrence"] });
+          await recordFiles?.();
           await publish(context, calendarEvents.eventCreated.type, later, { event: later.id, version: 1 });
           await declineExistingOnOoo(store, events, time, context, later);
           await moved();
@@ -1010,6 +1025,7 @@ export function eventCapabilities(options: {
       };
       if (changedTime && !changedTime.defaults.length) delete after.defaults;
       // Told only of what concerns them: a new time to those who had the old one, an invitation to those new to it.
+      const recordFiles = await prepareFiles(context, after, before);
       const retimedNow = JSON.stringify(after.series.time) !== JSON.stringify(before.series.time) || after.series.recurrence !== before.series.recurrence;
       const moved = retimedNow ? await tell(context, "changed", after, both(after.attendees, before.attendees)) : async () => {};
       const invite = await tell(context, "new", after, without(after.attendees, before.attendees));
@@ -1041,6 +1057,7 @@ export function eventCapabilities(options: {
         }
         await syncMeeting(context, after);
         await saveReminder(store, context, after.id, input.reminderMinutes);
+        await recordFiles?.();
         await publish(context, calendarEvents.eventUpdated.type, after, { event: after.id, version: after.version, scope: "all", fields });
         if (target) await publish(context, calendarEvents.eventDeleted.type, before, { event: before.id, version: after.version });
         await declineExistingOnOoo(store, events, time, context, after);

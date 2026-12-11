@@ -1,5 +1,5 @@
 import type { OfficeRepository } from "@open-workspace/office-server/repository";
-import { orgTemplateColumns, orgTemplateFromRow, orgTemplateValues, type OrgTemplateRow } from "../schema/document-management.ts";
+import { orgTemplateColumns, orgTemplateEntryColumns, orgTemplateEntryFromRow, orgTemplateFromRow, orgTemplateValues, type OrgTemplateRow } from "../schema/document-management.ts";
 import {
   aiProvenanceRow, aiProvenanceValues, exportRow, exportValues, localeRow, localeValues, reviewRow, reviewValues, spokenDocumentRow, spokenDocumentValues, worktreeChange, worktreeRow, worktreeValues,
   type AiProvenanceRow, type ExportRow, type LocaleRow, type ReviewRow, type SpokenDocumentRow, type WorktreeRow,
@@ -132,7 +132,7 @@ export function postgresOffice(database: PostgresDatabase): OfficeRepository {
       const params: unknown[] = [workspace];
       if (filter.kind) { params.push(filter.kind); clauses.push(`kind = $${params.length}`); }
       if (!filter.includeArchived) clauses.push("status = 'published'");
-      return (await on.query<OrgTemplateRow>(`SELECT * FROM office_org_templates WHERE ${clauses.join(" AND ")} ORDER BY updated_at DESC, id COLLATE "C" ASC`, params)).rows.map(orgTemplateFromRow);
+      return (await on.query<OrgTemplateRow>(`SELECT ${orgTemplateEntryColumns.join(", ")} FROM office_org_templates WHERE ${clauses.join(" AND ")} ORDER BY updated_at DESC, id COLLATE "C" ASC`, params)).rows.map(orgTemplateEntryFromRow);
     },
     async orgTemplate(on, workspace, id) {
       const row = (await on.query<OrgTemplateRow>("SELECT * FROM office_org_templates WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0];

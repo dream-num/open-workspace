@@ -1,16 +1,22 @@
 import { HorizontalAlign, IUniverInstanceService, mergeLocales, VerticalAlign, WrapStrategy, type IWorkbookData, type Workbook as WorkbookModel } from "@univerjs/core";
 import { ExchangeFormat } from "@univerjs-pro/exchange-client";
 import { createUniver } from "@univerjs/presets";
+import { dressComments } from "./comment-look";
 import { localTemplate, templateStyles } from "./templates";
 import { commandBridge, packLanguage, univerLocale, watermarkControl } from "./commands";
 import { editorLocale, markContentLanguage } from "./locale";
 import { editorTheme, syncEditorTheme } from "./theme";
 import type { EditorSession, MountEditor } from "./session";
 import { capability, providerId } from "@open-workspace/client-core/surface";
+import { shapeTexts } from "./mention-shapes";
 import { phoneFor, pluginsForPhone, presetsForPhone } from "./phone";
 import { sheetLocales, sheetPlugins, sheetPresets } from "./sheet.plugins";
 import { resolveLicense } from "./license";
 import { parseSheetRangeTarget } from "./link-target";
+import { holdsMention } from "./mention-text";
+import { translateText } from "@open-workspace/client-core/i18n";
+import { IMessageService } from "@univerjs/ui";
+import { MessageType } from "@univerjs/design";
 
 export { menus, toolbar } from "./sheet.menus";
 
@@ -49,6 +55,7 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, op
   });
 
   const stopTheme = syncEditorTheme(univerAPI);
+  dressComments(univer, container, locale);
 
   try {
     if (together) await together.prepare(univer, "sheet", options, file, container);
@@ -65,6 +72,15 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, op
       },
       "Call the workspace AI model from a cell. Evaluate via the Sheets assistant.",
     );
+    // A mention is off inside a formula (MN2, decision 0094 point 4): the panel does not open there, and a cell whose
+    // text was made a formula while it holds a mention is kept open with the reason; the server refuses it anyway.
+    const formulaGuard = together && !options.view ? univerAPI.addEvent(univerAPI.Event.BeforeSheetEditEnd, (event) => {
+      const body = event.value.getData().body;
+      if (!event.isConfirm || !/^[=\uff1d]/.test(body?.dataStream ?? "") || !holdsMention(body)) return;
+      event.cancel = true;
+      univer.__getInjector().get(IMessageService).show({ type: MessageType.Warning,
+        content: translateText("office.mention.inFormula", "A mention cannot be in a formula. Remove the mention, or write the cell as text.", locale) });
+    }) : undefined;
     // A shared workbook opens on its first sheet, as Google's does: the sheet someone else, or a program, last
     // added or chose is theirs.
     const first = loaded?.getSheets().find((each) => !each.isSheetHidden());
@@ -142,7 +158,9 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, op
           return false;
         }
       },
-      save: () => workbook.save(), dispose: () => { stopTheme(); aiFormula.dispose(); univer.dispose(); },
+      save: () => workbook.save(), dispose: () => { stopTheme(); aiFormula.dispose(); formulaGuard?.dispose(); univer.dispose(); },
+      // @ in a cell, in the formula bar and in a shape, on a workbook shared through the workspace server (MN2).
+      ...(together && !options.view && !options.presentation ? { mentionHost: { kind: "sheet" as const, injector: univer.__getInjector(), shapes: () => shapeTexts(univerAPI, workbook.getSheets().flatMap((sheet) => sheet.getShapes())) } } : {}),
       exchange: {
         imports: ["xlsx", "xls", "csv", "tsv"],
         importFile: (source) => univerAPI.importSheetToSnapshotAsync(source),

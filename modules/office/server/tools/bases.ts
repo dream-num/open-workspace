@@ -3,6 +3,7 @@ import type { FUniver } from "@univerjs/core/facade";
 import { SetBasePermissionRulesMutation, getBaseRecordPermissionObjectId } from "@univerjs-pro/bases";
 import { UnitObject } from "@univerjs/protocol";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import { BASE_PERMISSION_RESOURCE, REPORTING_LOCK_PREFIX, reportingRecordRule } from "../reporting-lock.ts";
 import { ToolInputError } from "./define.ts";
 
 /*
@@ -175,9 +176,6 @@ export function readTable(base: Base, given: string | undefined, page: { offset?
 }
 
 export interface RecordInput { id?: string; values: { [field: string]: unknown } }
-
-const BASE_PERMISSION_RESOURCE = "BASE_OBJECT_PERMISSION_PLUGIN";
-const REPORTING_LOCK_PREFIX = "approvals-reporting-readonly:";
 
 interface PersistedBasePermissionRule {
   objectId: string;
@@ -466,16 +464,8 @@ export async function syncReportingRecords(
 
   if (input.lockReadOnly && syncedRecords.length > 0) {
     const ruleBatch = syncedRecords.map((rec) => {
-      const objectId = getBaseRecordPermissionObjectId(table.getId(), rec.getId());
-      return {
-        objectId,
-        objectType: UnitObject.BaseRecord,
-        rule: {
-          objectId,
-          objectType: UnitObject.BaseRecord,
-          permissionId: `${REPORTING_LOCK_PREFIX}${rec.getId()}`,
-        },
-      };
+      const rule = reportingRecordRule(table.getId(), rec.getId());
+      return { objectId: rule.objectId, objectType: rule.objectType, rule };
     });
 
     await api.executeCommand(SetBasePermissionRulesMutation.id, {
@@ -489,19 +479,14 @@ export async function syncReportingRecords(
 
     // Verify honestly from persisted `BASE_OBJECT_PERMISSION_PLUGIN` resource + runtime permission state!
     const persistedLocked = lockedReportingRecordObjectIds(base);
-    let allVerified = true;
     for (const rec of syncedRecords) {
       const objId = getBaseRecordPermissionObjectId(table.getId(), rec.getId());
-      const perm = rec.getPermission?.();
-      const isPersisted = persistedLocked.has(objId);
-      const isRuntimeReadOnly = !perm?.canEdit || perm.canEdit() === false;
-      if (isPersisted && isRuntimeReadOnly) {
-        lockedRecordIds.push(rec.getId());
-      } else {
-        allVerified = false;
+      if (!persistedLocked.has(objId) || rec.getPermission?.().canEdit?.() !== false) {
+        throw new WorkspaceError("conflict", "The reporting records could not all be locked read-only.");
       }
+      lockedRecordIds.push(rec.getId());
     }
-    readOnlyLocked = allVerified && lockedRecordIds.length === syncedRecords.length;
+    readOnlyLocked = true;
   }
 
   return {

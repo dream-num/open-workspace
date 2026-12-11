@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { Action } from "@open-workspace/core/access";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { ContentUse } from "@open-workspace/core/protection";
-import { CatalogError, contentRevision, isTrashed, planCreate, planSave, planUpdate } from "@open-workspace/core/files";
+import { CatalogError, contentRevision, isTrashed, planCreate, planSave, planUpdate, type WorkspaceFile } from "@open-workspace/core/files";
 import type { Caller, Documents } from "@open-workspace/server-core/documents";
 import type { BlobStorage } from "@open-workspace/server-core/storage";
 import { newBlobKey } from "./blobs.ts";
@@ -12,7 +12,8 @@ import { blobOf } from "./blobs.ts";
 import { assertSharedDrivePlacementLimits, type SharedDriveLimits } from "./limits.ts";
 import type { PutNewFile } from "./projects.ts";
 import type { FilesRepository } from "./repository.ts";
-import type { UnusedParts } from "./unused-parts.ts";
+import { grantableOn, sendingOf, type CreateInTransaction } from "./sending.ts";
+import { stageParts } from "./parts.ts";
 
 /** Publishes what a change did, in its transaction (index.ts). */
 export type Announce = (caller: Caller, type: string, data: Record<string, unknown>, subject: string, folder?: string | null) => Promise<void>;
@@ -35,9 +36,7 @@ export interface UploadBytes {
   /** BP65 (W.4): inspects newly stored upload/export bytes for C2PA / GB 45438 AI provenance metadata. */
   onFileBytesStored?: (workspace: string, fileId: string, bytes: Uint8Array, mediaType: string | undefined, filename: string) => Promise<void>;
   /** The parts files own, by the rules of parts.ts (OD1). Absent for the documents handed out inside a transaction. */
-  parts?: Pick<Documents, "parts" | "part" | "putPart" | "releasePartVersions">;
-  /** What a save says of the parts its content uses, read before its transaction and kept inside it (OD2, unused-parts.ts). */
-  unused?: Pick<UnusedParts, "read" | "declare">;
+  parts?: Pick<Documents, "parts" | "part" | "putPart" | "checkPart" | "partEntry" | "adoptPart" | "freedPart">;
 }
 
 /**
@@ -74,7 +73,7 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
     return !(await repository.labelDefinitions(workspace, false)).some(def =>
       ids.has(def.id) && (def.rules?.noDownload || (def.rules as { noPreview?: boolean } | undefined)?.noPreview));
   }
-  return {
+  const documents: Documents = {
     find,
     permitsCover,
     async metadata(caller, id) {
@@ -97,11 +96,18 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
     create: async (caller, file, content, initialize, derived) => {
       await uploads.checkCreation?.(caller, file.kind);
       if (file.parentId) await access.check(caller, file.parentId, "create_child");
-      const snapshotBytes = content ? Buffer.byteLength(JSON.stringify(content.snapshot), "utf8") : 0;
+      // A file made from another file's content (`derived`, as a translated copy is) names that file's parts: it takes
+      // copies of them, as a copy does (OD2), or its pictures would be missing. Drive never reads content, so it takes them all.
+      const sourceParts = derived && content && uploads.parts ? await repository.parts(caller.workspace, derived.source) : [];
+      const snapshotBytes = (content ? Buffer.byteLength(JSON.stringify(content.snapshot), "utf8") : 0) + sourceParts.reduce((sum, part) => sum + part.size, 0);
       if (snapshotBytes > 0) await uploads.checkQuota?.(caller, { parentId: file.parentId }, snapshotBytes, "write");
       const driveLimits = file.parentId && uploads.readSharedDriveLimits ? await uploads.readSharedDriveLimits(caller.workspace) : undefined;
-      const declared = content ? await uploads.unused?.read(caller, content.parts) : undefined;
-      return repository.atomically(async (store) => {
+      const staged = sourceParts.length
+        ? await stageParts({ blobs: uploads.blobs, workspace: caller.workspace, source: sourceParts, sourceId: derived!.source, target: file.id, by: caller.user })
+        : undefined;
+      let took = false;
+      let named = false;
+      try { const made = await repository.atomically(async (store) => {
         const { workspace } = caller;
         const now = Date.now();
         if (derived) {
@@ -124,11 +130,21 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
         const entry = content ? { ...made, preview: content.preview, savedAt: now } : made;
         await putNewFile(store, caller, entry);
         if (content) await store.putContent(workspace, entry.id, { kind: "snapshot", body: JSON.stringify(content.snapshot) });
-        if (declared) await uploads.unused!.declare(store, workspace, { fileId: entry.id, revision: contentRevision(entry), by: caller.user }, declared, now);
-        await initialize?.(entry);
+        if (staged) {
+          await staged.commit(store);
+          took = true;
+        }
+        // Drive's own callers are handed the transaction's store as well (sending.ts).
+        await (initialize as ((entry: WorkspaceFile, store: FilesRepository) => Promise<void>) | undefined)?.(entry, store);
         await announce(caller, "files.file.created", { id: entry.id, kind: entry.kind, name: entry.name, parentId: entry.parentId }, entry.id);
         return entry;
       });
+      // Named once the transaction that writes their rows has committed.
+      named = took;
+      return made; } finally {
+        // The copies' bytes go unless the new file's rows name them: a change that failed, or a copy made before.
+        if (staged && !named) await uploads.release(staged.keys);
+      }
     },
     // An upload a module makes, as an export, is an upload like a person's: added, then holding its bytes.
     upload: async (caller, source, file, bytes, publication) => {
@@ -221,7 +237,7 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
     async allowed(caller, id, action) {
       if (!await access.may(caller, id, action)) return false;
       const use = contentUse(action);
-      return !use || access.reaches(caller, id, use);
+      return !use || access.reaches(caller, id, use, use === "export" && action !== "copy");
     },
     // What may be done with a protected file's content needs an approved browser: without one there is nothing to do
     // in it, and an editor open without one is put out (EN2, ENT-025). A locked file opens read-only in editors (BP55).
@@ -230,7 +246,7 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
       if (!view) return undefined;
       if (view.protected && !await access.reaches(caller, id, "collaborate")) return undefined;
       const locked = await uploads.approvals?.lockSummary(caller.workspace, id);
-      return locked?.locked ? { ...view.capabilities, canEdit: false } : view.capabilities;
+      return locked?.locked ? { ...view.capabilities, canEdit: false, canProtect: false } : view.capabilities;
     },
     lockState: async (workspace, id) => uploads.approvals?.lockSummary(workspace, id),
     onExternalEdit: async (caller, id, collabRevision, contentHash) => {
@@ -334,7 +350,6 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
       const hash = createHash("sha256").update(serialized).digest("hex");
       const size = Buffer.byteLength(serialized, "utf8");
       const skipVersionTracking = Boolean(opts?.skipVersionTracking);
-      const declared = await uploads.unused?.read(by, content.parts, id);
       const mirrored = await repository.atomically(async (store) => {
         const { workspace } = by;
         const file = (await store.catalog(workspace)).find((entry) => entry.id === id);
@@ -354,7 +369,6 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
         const updated = { ...entry, preview: content.preview || entry.preview, savedAt: now, modifiedAt: now };
         await store.put(workspace, owner, updated);
         await store.putContent(workspace, id, { kind: "snapshot", body: serialized });
-        if (declared) await uploads.unused!.declare(store, workspace, { fileId: id, revision: now, replaced: contentRevision(entry), by: by.user }, declared, now);
         await announce(by, "files.file.saved", { id, kind: entry.kind, revision: now }, id, entry.parentId);
         const reset = skipVersionTracking
           ? undefined
@@ -365,10 +379,19 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
         await uploads.approvals?.syncAfterEditReset(by, mirrored.file, mirrored.reset.resetRequestsToWithdraw, mirrored.reset.resetApprovalIds);
       }
     },
+    keepPreview: (by, id, preview, revision) => repository.atomically(async (store) => {
+      const file = (await store.catalog(by.workspace)).find((entry) => entry.id === id);
+      if (!file || file.source || contentRevision(file) !== revision) return false;
+      const { owner, ownerName: _name, ...entry } = file;
+      await store.put(by.workspace, owner, { ...entry, preview });
+      await announce(by, "files.file.changed", { id, kind: entry.kind, fields: ["preview"] }, id);
+      return true;
+    }),
     save: async (caller, id, content, base, onSaved) => {
       await access.check(caller, id, "edit");
       await uploads.approvals?.assertUnlocked(caller.workspace, id);
       await uploads.heldForReview?.(caller, id);
+      await access.partsPassed(caller, id, "replace");
       const serialized = JSON.stringify(content.snapshot);
       const hash = createHash("sha256").update(serialized).digest("hex");
       const nextBytes = Buffer.byteLength(serialized, "utf8");
@@ -376,16 +399,14 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
       const oldBytes = existing?.kind === "bytes" ? (existing.size ?? 0) : Buffer.byteLength(existing?.body ?? "", "utf8");
       const deltaBytes = Math.max(0, nextBytes - oldBytes);
       if (deltaBytes > 0) await uploads.checkQuota?.(caller, { fileId: id }, deltaBytes, "write");
-      const declared = await uploads.unused?.read(caller, content.parts, id);
       const saved = await repository.atomically(async (store) => {
         const { workspace, user } = caller;
         await uploads.approvals?.assertUnlocked(workspace, id, store);
-        const catalog = await store.catalog(workspace);
-        const replaced = catalog.find((file) => file.id === id);
-        const entry = planSave(catalog, id, content.preview, Date.now(), base);
+        const planned = planSave(await store.catalog(workspace), id, content.preview, Date.now(), base);
+        // Bytes that waited here for an editor have become the content just saved, so the file waits for none any more.
+        const entry = existing?.kind === "bytes" ? { ...planned, importName: undefined } : planned;
         await store.put(workspace, user, entry);
         await store.putContent(workspace, id, { kind: "snapshot", body: serialized });
-        if (declared) await uploads.unused!.declare(store, workspace, { fileId: id, revision: contentRevision(entry), replaced: replaced && contentRevision(replaced), by: user }, declared, entry.savedAt);
         await announce(caller, "files.file.saved", { id, kind: entry.kind, revision: contentRevision(entry) }, id, entry.parentId);
         const reset = await uploads.approvals?.onFileEditedInTransaction(store, caller, entry, { contentHash: hash, size: nextBytes, now: entry.savedAt });
         await onSaved?.(entry);
@@ -397,4 +418,7 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
       return saved.entry;
     },
   };
+  // Upload folders and the records of sending (OD3, sending.ts), made with the same create as any file.
+  const sending = sendingOf({ repository, announce, find, whose: (caller, id) => documents.metadata!(caller, id), create: documents.create as unknown as CreateInTransaction });
+  return { ...documents, uploadFolder: sending.uploadFolder, findUploadFolder: sending.findUploadFolder, prepareSent: sending.prepareSent, sent: sending.sent, grantable: (caller, id, user) => grantableOn(access, caller, id, undefined, user) };
 }

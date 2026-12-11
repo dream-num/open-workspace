@@ -384,6 +384,8 @@ export function drivePublishCapabilities(options: DrivePublishOptions): Capabili
       }
       const caller = callerOf(context);
       await access.check(caller, input.sourceFileId, "read");
+      // What is published is a copy of its own, with nobody's protections kept: it is asked for by who passes them (PP1).
+      await access.partsPassed(caller, input.sourceFileId);
 
       const catalog = await repository.catalog(context.workspace);
       const sourceFile = catalog.find((entry) => entry.id === input.sourceFileId);

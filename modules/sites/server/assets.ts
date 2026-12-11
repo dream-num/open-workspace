@@ -1,3 +1,4 @@
+import { Readable } from "node:stream";
 import { createHash } from "node:crypto";
 import { createInterface } from "node:readline";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -6,12 +7,12 @@ import { PUBLISHED_SITE, siteFileType, sitePathProblem, type SiteFile, type Site
 import type { Authorization } from "@open-workspace/server-core/authorization";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import type { BlobStorage } from "@open-workspace/server-core/storage";
-import type { SitesRepository } from "./repository.ts";
+import type { RetainedFile, SitesRepository } from "./repository.ts";
 
 const absent = () => new WorkspaceError("not_found", "This Drive file is unavailable.");
 export const mediaType = (type: string) => /^(image|video|audio)\//.test(type);
 
-export function siteAssets(documents: Documents, authorization: Authorization, blobs: BlobStorage, repository: SitesRepository) {
+export function siteAssets(documents: Documents, authorization: Authorization, blobs: BlobStorage, repository: SitesRepository, renderImage?: (context: ExecutionContext, id: string) => Promise<Uint8Array>) {
   async function source(context: ExecutionContext, id: string) {
     const entry = await documents.bytes?.(callerOf(context), id);
     if (!entry) throw absent();
@@ -20,15 +21,24 @@ export function siteAssets(documents: Documents, authorization: Authorization, b
   async function checkReadable(context: ExecutionContext, id: string) {
     const entry = await documents.entry(context.workspace, id);
     if (!entry || entry.trashedAt || entry.inTrash) throw absent();
+    await documents.protect?.(callerOf(context), id, "export");
     for (const action of ["read", "export"] as const) {
       await authorization.check(context, { workspace: context.workspace, type: "drive.file", id }, action);
     }
   }
   return {
     checkReadable,
-    async prepare(context: ExecutionContext, path: string, id: string) {
+    async prepare(context: ExecutionContext, path: string, id: string): Promise<{ file: SiteFile; pin?: RetainedFile; bytes?: Buffer }> {
       const problem = sitePathProblem(path);
       if (problem) throw new WorkspaceError("invalid_input", problem);
+      const entry = await documents.find(callerOf(context), id);
+      if (entry?.kind === "image") {
+        if (siteFileType(path) !== "image/png") throw new WorkspaceError("invalid_input", "A rendered Drive image needs a PNG path.");
+        if (!renderImage) throw new WorkspaceError("not_configured", "The image renderer is unavailable.");
+        const bytes = Buffer.from(await renderImage(context, id));
+        const hash = createHash("sha256").update(bytes).digest("hex");
+        return { file: { path, type: "image/png", size: bytes.length, hash, driveFile: id, rendered: true }, bytes };
+      }
       const file = await source(context, id);
       const type = file.type.split(";")[0].trim().toLowerCase();
       if (!mediaType(type) || type !== siteFileType(path).split(";")[0]) {
@@ -62,7 +72,12 @@ export function siteAssets(documents: Documents, authorization: Authorization, b
     },
     async open(context: ExecutionContext, site: string, file: SiteFile, published: boolean) {
       if (!file.driveFile) throw absent();
-      if (!published) await source(context, file.driveFile);
+      if (!published) await checkReadable(context, file.driveFile);
+      if (file.rendered) {
+        const bytes = (await repository.blobs(context.workspace, [file.hash])).get(file.hash);
+        if (!bytes) throw absent();
+        return Readable.from([Buffer.from(bytes, "base64")]);
+      }
       const key = await repository.retainedFile(context.workspace, site, file.driveFile, file.hash);
       if (!key || !await blobs.stat(key)) throw absent();
       return blobs.read(key);

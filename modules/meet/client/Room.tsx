@@ -1,3 +1,5 @@
+import { FilePicker } from "@open-workspace/client-core/files/FilePicker";
+import { DriveLinkCards } from "@open-workspace/client-core/files/DriveLinkCards";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useSession } from "@open-workspace/client-core/account";
@@ -1056,12 +1058,15 @@ function People({ snapshot, meeting, host, may, agentState, hosting, onFloorChan
   </div>;
 }
 
-interface Message { id: string; author: { id: string; name: string }; byAgent?: boolean; text: string; at: number }
+interface Message { files?: string[]; id: string; author: { id: string; name: string }; byAgent?: boolean; text: string; at: number }
 
 function Chat({ call, workspaceChat }: { call: string; workspaceChat: boolean }) {
   const t = useT();
   const locale = useLocale();
   const [messages, setMessages] = useState<Message[]>([]);
+  const [picking, setPicking] = useState(false);
+  const [files, setFiles] = useState<{ id: string; name: string }[]>([]);
+  const [sending, setSending] = useState(false);
   const [text, setText] = useState("");
   const [problem, setProblem] = useState<string>();
   const end = useRef<HTMLDivElement>(null);
@@ -1071,26 +1076,40 @@ function Chat({ call, workspaceChat }: { call: string; workspaceChat: boolean })
   useEffect(() => { end.current?.scrollIntoView?.({ block: "end" }); }, [messages]);
   const send = async (event: FormEvent) => {
     event.preventDefault();
-    if (!text.trim()) return;
-    try { await callCapability("meet.message.post", { call, text }); setText(""); read(); } catch (error) { setProblem(errorText(error)); }
+    if (sending || !text.trim() && !files.length) return;
+    setSending(true);
+    try { await callCapability("meet.message.post", { call, text, ...(files.length ? { files: files.map(({ id }) => id) } : {}) }); setFiles([]); setText(""); read(); } catch (error) { setProblem(errorText(error)); } finally { setSending(false); }
   };
   const time = new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" });
   return <div className="mm">
     <p className="mm-note">{t("meet.chat.note")}</p>
     {workspaceChat && <a className="mm-workspace" href="#/chat" target="_blank" rel="noopener noreferrer">{t("meet.chat.openWorkspace")}</a>}
-    <ol className="mm-list">{messages.map((message) => <li key={message.id} data-by-agent={message.byAgent ? "true" : undefined}><strong>{message.author.name}{message.byAgent && <> <AgentMark/></>}</strong><time>{time.format(message.at)}</time><p>{message.text}</p></li>)}<div ref={end}/></ol>
+    <ol className="mm-list">{messages.map((message) => <li key={message.id} data-by-agent={message.byAgent ? "true" : undefined}><strong>{message.author.name}{message.byAgent && <> <AgentMark/></>}</strong><time>{time.format(message.at)}</time><p>{message.text}</p><DriveLinkCards text={message.text} files={message.files}/></li>)}<div ref={end}/></ol>
     {problem && <p className="mp-problem" role="alert">{problem}</p>}
+    {files.map((file) => <button type="button" key={file.id} disabled={sending} onClick={() => setFiles(files.filter((entry) => entry.id !== file.id))}>{file.name} ×</button>)}
+    {picking && <FilePicker multiple protectedFiles limit={20} already={files.map(({ id }) => id)}
+      uploadFolder={async () => (await callCapability<{ folder: string }>("meet.upload.prepare", { call })).folder}
+      onClose={() => setPicking(false)} onPick={({ files: chosen }) => { setFiles([...files, ...chosen]); setPicking(false); }}/>}
     <form className="mm-send" onSubmit={send}>
-      <input value={text} onChange={(event) => setText(event.target.value)} placeholder={t("meet.chat.placeholder")} aria-label={t("meet.chat.placeholder")} maxLength={4000}/>
-      <button type="submit" disabled={!text.trim()} aria-label={t("meet.chat.send")} title={t("meet.chat.send")}>{t("meet.chat.send")}</button>
+      <button type="button" disabled={sending || files.length >= 20} onClick={() => setPicking(true)}>{t("meet.attach")}</button>
+      <input disabled={sending} value={text} onChange={(event) => setText(event.target.value)} placeholder={t("meet.chat.placeholder")} aria-label={t("meet.chat.placeholder")} maxLength={4000}/>
+      <button type="submit" disabled={sending || !text.trim() && !files.length} aria-label={t("meet.chat.send")} title={t("meet.chat.send")}>{t("meet.chat.send")}</button>
     </form>
   </div>;
 }
 
 function Details({ meeting, call }: { meeting?: MeetingView; call: CallView }) {
   const t = useT();
+  const [files, setFiles] = useState<string[]>([]);
+  useEffect(() => {
+    let active = true;
+    const read = () => callCapability<{ files: string[] }>("meet.file.list", { call: call.id }).then((page) => { if (active) setFiles(page.files); }, () => { if (active) setFiles([]); });
+    void read();
+    return () => { active = false; };
+  }, [call.id, call.state]);
   const link = meeting ? `${location.origin}${location.pathname}#/meet/${meeting.code}` : `${location.origin}${location.pathname}#/meet/call/${call.id}`;
   return <div className="mi">
+    {files.length > 0 && <section><h3>{t("meet.callFiles")}</h3><DriveLinkCards files={files}/></section>}
     <h3>{t("meet.info.joining")}</h3>
     <p className="mi-link">{link}</p>
     <button type="button" className="mi-copy" onClick={() => void navigator.clipboard?.writeText(link)}><Copy size={20}/>{t("meet.info.copy")}</button>

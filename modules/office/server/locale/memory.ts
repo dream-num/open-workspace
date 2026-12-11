@@ -105,7 +105,7 @@ export function memoryOffice(): OfficeRepository {
           && (!filter.kind || entry.kind === filter.kind)
           && (filter.includeArchived || entry.status === "published"))
         .sort((left, right) => right.updatedAt - left.updatedAt || left.id.localeCompare(right.id))
-        .map(copy);
+        .map(({ snapshot: _snapshot, ...entry }) => copy(entry));
     },
     async orgTemplate(workspace, id) {
       const found = templates.get(key(workspace, id));

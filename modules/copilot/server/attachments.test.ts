@@ -11,7 +11,6 @@ import { defaultAgentPolicy } from "@open-workspace/server-core/agents";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Caller, Documents } from "@open-workspace/server-core/documents";
 import { readOutsideDlp } from "@open-workspace/server-core/outside-connections";
-import type { RetentionPort } from "@open-workspace/server-core/retention";
 import type { BlobStorage } from "@open-workspace/server-core/storage";
 import type { AgentProvider, AgentRun, AgentTask, AgentTool } from "./agent.ts";
 import {
@@ -21,11 +20,11 @@ import {
   MAX_ATTACHMENTS,
   MAX_INLINE_IMAGE_BYTES,
   MAX_INLINE_IMAGES,
-  prepareUploadFolder,
   resolveTurnAttachments,
-  sweepTempUploadFolders,
-  TEMP_RETENTION_MS,
-  TEMP_UPLOAD_FOLDER_NAME,
+  titleUploads,
+  UNTITLED_FOLDER,
+  uploadFolderOf,
+  type UploadConversation,
 } from "./attachments.ts";
 import type { Contexts } from "./context.ts";
 import { memoryCopilot } from "./memory.ts";
@@ -84,8 +83,7 @@ interface MockEntry extends WorkspaceFile {
 function createMockDrive(initial: MockEntry[] = []) {
   const entries = new Map<string, MockEntry>();
   for (const e of initial) entries.set(e.id, { ...e });
-  const trashedIds: string[] = [];
-  let createdCount = 0;
+  const places = new Map<string, string>();
 
   const isEntryTrashed = (entry: MockEntry): boolean => {
     let cur: MockEntry | undefined = entry;
@@ -101,7 +99,10 @@ function createMockDrive(initial: MockEntry[] = []) {
   const canRead = (caller: Caller, entry: MockEntry) =>
     entry.owner === caller.user || Boolean(entry.readableBy?.has(caller.user));
 
-  const documents: Required<Pick<Documents, "find" | "capabilities" | "create" | "entry" | "children" | "trash" | "bytes">> = {
+  const sent: { files: readonly string[]; app: string; place: string; resource: string; name?: string }[] = [];
+  const documents: Required<Pick<Documents, "find" | "capabilities" | "create" | "entry" | "bytes" | "sent" | "uploadFolder" | "findUploadFolder" | "rename">> = {
+    // Where files were sent (OD3), as Drive would record it.
+    async sent(_caller, files, place) { sent.push({ files, ...place }); },
     async find(caller, id) {
       const entry = entries.get(id);
       if (!entry || isEntryTrashed(entry) || !canRead(caller, entry)) return undefined;
@@ -115,7 +116,6 @@ function createMockDrive(initial: MockEntry[] = []) {
       return { ...fullCaps };
     },
     async create(caller, file) {
-      createdCount += 1;
       const now = Date.now();
       const entry: MockEntry = {
         id: file.id,
@@ -136,21 +136,19 @@ function createMockDrive(initial: MockEntry[] = []) {
       const { readableBy: _r, blobKey: _k, blobBytes: _b, ...rest } = entry;
       return { ...rest, inTrash: isEntryTrashed(entry) };
     },
-    async children(_workspace, parentId) {
-      const result: (WorkspaceFile & { owner?: string; sharedDriveId?: string })[] = [];
-      for (const entry of entries.values()) {
-        if (entry.parentId === parentId && !isEntryTrashed(entry)) {
-          const { readableBy: _r, blobKey: _k, blobBytes: _b, ...rest } = entry;
-          result.push({ ...rest });
-        }
-      }
-      return result;
+    // Drive's port, whose rules are its own tests' (apps/api/src/file-sending.test.ts).
+    async findUploadFolder(caller, { app, place }) { return places.get(`${caller.user} ${app} ${place}`); },
+    async uploadFolder(caller, { app, place, appName, placeName }) {
+      const made = async (key: string, name: string, parentId: string | null) => {
+        if (!places.has(key)) places.set(key, (await documents.create(caller, { id: `folder-${places.size}`, kind: "folder", name, parentId })).id);
+        return places.get(key)!;
+      };
+      return { app, place, folder: await made(`${caller.user} ${app} ${place}`, placeName!, await made(`${caller.user} ${app}`, appName!, null)) };
     },
-    async trash(_caller, id) {
+    async rename(_caller, id, name) {
       const entry = entries.get(id);
-      if (!entry || entry.trashedAt !== undefined) return;
-      entry.trashedAt = Date.now();
-      trashedIds.push(id);
+      if (entry) entry.name = name;
+      return entry;
     },
     async bytes(caller, id) {
       const entry = entries.get(id);
@@ -175,66 +173,39 @@ function createMockDrive(initial: MockEntry[] = []) {
     },
   };
 
-  return { entries, documents, blobs, trashedIds, getCreatedCount: () => createdCount };
+  return { entries, documents, blobs, sent };
 }
 
-test("prepareUploadFolder creates 'Copilot temporary files', reuses idempotently, and recreates if trashed", async () => {
-  const repository = memoryCopilot();
+test("uploads go to Copilot/<conversation>, whose folder takes the conversation's title and is left as its person names it", async () => {
   const drive = createMockDrive();
-
-  const first = await prepareUploadFolder({ repository, documents: drive.documents }, ada);
-  assert.ok(first.folder);
-  const created = drive.entries.get(first.folder);
-  assert.equal(created?.name, TEMP_UPLOAD_FOLDER_NAME);
-  assert.equal(created?.kind, "folder");
-  assert.equal(created?.parentId, null);
-  assert.equal(drive.getCreatedCount(), 1);
-
-  // Stored in StoredWork.tempUploadFolder and returned by tempUploadFolders()
-  const listed = await repository.tempUploadFolders?.();
-  assert.deepEqual(listed, [{ workspace: "ws-1", person: "ada", folder: first.folder }]);
-
-  // Idempotent reuse
-  const second = await prepareUploadFolder({ repository, documents: drive.documents }, ada);
-  assert.equal(second.folder, first.folder);
-  assert.equal(drive.getCreatedCount(), 1);
-
-  // If the user trashes the old folder, prepareUploadFolder creates a fresh one and updates StoredWork
-  await drive.documents.trash({ workspace: "ws-1", user: "ada" }, first.folder);
-  const recreated = await prepareUploadFolder({ repository, documents: drive.documents }, ada);
-  assert.notEqual(recreated.folder, first.folder);
-  assert.equal(drive.entries.get(recreated.folder)?.name, TEMP_UPLOAD_FOLDER_NAME);
-  assert.equal(drive.getCreatedCount(), 2);
-  assert.deepEqual(await repository.tempUploadFolders?.(), [{ workspace: "ws-1", person: "ada", folder: recreated.folder }]);
-});
-
-test("prepareUploadFolder handles optimistic concurrency by trashing duplicate candidate and returning winner", async () => {
-  const repository = memoryCopilot();
-  const drive = createMockDrive();
-
-  // Simulate two concurrent callers racing past the initial work read
-  let releaseFirstCreate!: () => void;
-  let createCalls = 0;
-  const gate = new Promise<void>((resolve) => { releaseFirstCreate = resolve; });
-  const racingDocs = {
-    ...drive.documents,
-    async create(caller: Caller, file: { id: string; kind: string; name: string; parentId: string | null }) {
-      createCalls += 1;
-      if (createCalls === 2) releaseFirstCreate();
-      const created = await drive.documents.create(caller, file);
-      if (createCalls === 1) await gate;
-      return created;
-    },
-  };
-
-  const [a, b] = await Promise.all([
-    prepareUploadFolder({ repository, documents: racingDocs }, ada),
-    prepareUploadFolder({ repository, documents: racingDocs }, ada),
-  ]);
-
-  assert.equal(a.folder, b.folder, "both concurrent callers return the same winning folder");
-  assert.equal(drive.trashedIds.length, 1, "the losing duplicate candidate folder was trashed");
-  assert.notEqual(drive.trashedIds[0], a.folder);
+  const folder = (conversation: UploadConversation) => uploadFolderOf(drive.documents, ada, conversation);
+  const name = (id: string) => drive.entries.get(id)?.name;
+  const first = await folder({ id: "conversation-1" });
+  assert.equal(name(first), UNTITLED_FOLDER);
+  const top = drive.entries.get(drive.entries.get(first)!.parentId!)!;
+  assert.deepEqual([top.name, top.parentId], ["Copilot", null]);
+  assert.equal(await folder({ id: "conversation-1" }), first);
+  // Only a file that lies in such a folder brings it its title, whole as Drive names folders.
+  const at = Date.now();
+  drive.entries.set("picked", { id: "picked", name: "Plan", kind: "doc", parentId: null, createdAt: at, modifiedAt: at, owner: "ada" });
+  drive.entries.set("uploaded", { id: "uploaded", name: "q3.pdf", kind: "upload", parentId: first, createdAt: at, modifiedAt: at, owner: "ada" });
+  const before = drive.entries.size;
+  await titleUploads(drive.documents, ada, { id: "another-conversation", title: "Unrelated" }, ["uploaded"]);
+  assert.equal(drive.entries.size, before);
+  await titleUploads(drive.documents, ada, { id: "conversation-1", title: "Compare Q3/Q4" }, ["picked"]);
+  assert.equal(name(first), UNTITLED_FOLDER);
+  await titleUploads(drive.documents, ada, { id: "conversation-1", title: "Compare Q3/Q4" }, ["picked", "uploaded"]);
+  assert.equal(name(first), "Compare Q3 Q4");
+  // What the person calls it stays, and the conversation finds it by itself.
+  drive.entries.get(first)!.name = "Numbers";
+  assert.equal(await folder({ id: "conversation-1", title: "Compare Q3/Q4" }), first);
+  assert.equal(name(first), "Numbers");
+  // A conversation that has a title gives its folder that name at once, and a folder not named yet takes it later.
+  assert.equal(name(await folder({ id: "conversation-2", title: "Trip" })), "Trip");
+  const untitled = await folder({ id: "conversation-3" });
+  assert.equal(await folder({ id: "conversation-3", title: "Budget" }), untitled);
+  assert.equal(name(untitled), "Budget");
+  await assert.rejects(uploadFolderOf(undefined, ada, { id: "conversation-1" }), { code: "unsupported" });
 });
 
 test("resolveTurnAttachments accepts readable Drive files and rejects missing, trashed, unreadable, and protected files", async () => {
@@ -361,50 +332,6 @@ test("loadAttachmentImages encodes raster images for vision models, skips SVGs/o
   assert.equal(withoutVision.images.length, 0);
   assert.equal(withoutVision.inlineIds.size, 0);
   assert.match(withoutVision.omittedReasons.get("img-png") ?? "", /does not accept image input/i);
-});
-
-test("sweepTempUploadFolders trashes >30d untouched files, keeps recent/moved files, and respects RETENTION_PORT legal holds", async () => {
-  const repository = memoryCopilot();
-  const baseNow = Date.UTC(2026, 5, 1, 0, 0, 0);
-  const oldTs = baseNow - TEMP_RETENTION_MS - 60_000; // 30 days + 1 minute ago
-  const freshTs = baseNow - TEMP_RETENTION_MS + 3_600_000; // 29 days 23 hours ago
-
-  const drive = createMockDrive([
-    { id: "temp-folder", name: TEMP_UPLOAD_FOLDER_NAME, kind: "folder", parentId: null, createdAt: oldTs, modifiedAt: oldTs, owner: "ada" },
-    { id: "other-folder", name: "Projects", kind: "folder", parentId: null, createdAt: oldTs, modifiedAt: oldTs, owner: "ada" },
-    // Untouched >30 days in temp folder -> MUST be trashed
-    { id: "expired-file", name: "old.pdf", kind: "upload", mediaType: "application/pdf", parentId: "temp-folder", createdAt: oldTs, modifiedAt: oldTs, owner: "ada" },
-    // Opened recently -> MUST be kept
-    { id: "recent-opened", name: "recent.pdf", kind: "upload", mediaType: "application/pdf", parentId: "temp-folder", createdAt: oldTs, modifiedAt: oldTs, openedAt: freshTs, owner: "ada" },
-    // Moved out to Projects (>30 days old) -> MUST NEVER be touched
-    { id: "moved-out", name: "kept.pdf", kind: "upload", mediaType: "application/pdf", parentId: "other-folder", createdAt: oldTs, modifiedAt: oldTs, owner: "ada" },
-    // Untouched >30 days in temp folder, but blocked by RETENTION_PORT legal hold -> MUST be skipped
-    { id: "held-file", name: "evidence.pdf", kind: "upload", mediaType: "application/pdf", parentId: "temp-folder", createdAt: oldTs, modifiedAt: oldTs, owner: "ada" },
-  ]);
-
-  await repository.putWork({ workspace: "ws-1", person: "ada", day: "2026-06-01", calls: 0, version: 1, tempUploadFolder: "temp-folder" }, 0);
-
-  const policyDeletions: { resourceId: string; resourceType: string; app: string }[] = [];
-  const retention: Pick<RetentionPort, "canDeleteByPolicy" | "recordPolicyDeletion"> = {
-    async canDeleteByPolicy(_ctx, input) {
-      if (input.resourceId === "held-file") {
-        return { allowed: false, blockedBy: "hold", holdId: "hold-1", reason: "Litigation hold" };
-      }
-      return { allowed: true, blockedBy: null };
-    },
-    async recordPolicyDeletion(_ctx, input) {
-      policyDeletions.push({ resourceId: input.resourceId, resourceType: input.resourceType, app: input.app });
-    },
-  };
-
-  const summary = await sweepTempUploadFolders({ repository, documents: drive.documents, retention }, baseNow);
-  assert.deepEqual(summary, { checked: 3, trashed: 1, skipped: 2 });
-  assert.deepEqual(drive.trashedIds, ["expired-file"]);
-  assert.equal(drive.entries.get("expired-file")?.trashedAt !== undefined, true);
-  assert.equal(drive.entries.get("recent-opened")?.trashedAt, undefined);
-  assert.equal(drive.entries.get("moved-out")?.trashedAt, undefined);
-  assert.equal(drive.entries.get("held-file")?.trashedAt, undefined);
-  assert.deepEqual(policyDeletions, [{ resourceId: "expired-file", resourceType: "drive.file", app: "drive" }]);
 });
 
 test("copilot.run.start persists attachments, renders prompt hints, passes vision images, boosts crowded read tools, and tracks V.4 DLP", async () => {
@@ -583,6 +510,8 @@ test("copilot.run.start persists attachments, renders prompt hints, passes visio
   // RunView exposes top-level attachments and keeps RunView.context undefined/clean
   assert.equal(started.attachments?.length, 3);
   assert.equal(started.context, undefined);
+  // The files record that they were given in this conversation (OD3).
+  assert.deepEqual(drive.sent.map((entry) => [entry.files, entry.app, entry.place, entry.resource, entry.name]), [[["pdf-1", "sheet-1", "img-1"], "copilot", started.session, "copilot.session", undefined]]);
   const startedEvent = events.find((e) => e.type === "run.started");
   assert.equal(startedEvent?.type, "run.started");
   assert.equal(startedEvent.attachments?.length, 3);
@@ -614,7 +543,7 @@ test("copilot.run.start persists attachments, renders prompt hints, passes visio
   assert.deepEqual(new Set(feedbackOutputs[0].knowledgeSources), new Set(["drive.file:pdf-1", "drive.file:sheet-1", "drive.file:img-1"]));
 
   // Historical read refreshes state when a file is trashed
-  await drive.documents.trash({ workspace: "ws-1", user: "ada" }, "pdf-1");
+  drive.entries.get("pdf-1")!.trashedAt = Date.now();
   const reread = await runs.read(started.id, ada);
   assert.equal(reread.attachments?.find((a) => a.id === "pdf-1")?.state, "trashed");
   assert.equal(reread.attachments?.find((a) => a.id === "sheet-1")?.state, "ok");

@@ -18,6 +18,7 @@ import "@univerjs/watermark/facade";
 import "@univerjs-pro/bases/facade";
 import "@univerjs-pro/bases-dashboard/facade";
 import "@univerjs-pro/bases-ui/facade";
+import { dressComments } from "./comment-look";
 import { commandBridge, packLanguage, watermarkControl } from "./commands";
 import { createProUniver } from "./pro";
 import { syncEditorTheme } from "./theme";
@@ -140,6 +141,7 @@ export const mount: MountEditor<BaseSession> = async (container, file, data, opt
 
     const api = newAPI();
     stopTheme = syncEditorTheme(api);
+    dressComments(univer, container, locale);
     type Snapshot = NonNullable<Parameters<typeof api.createBase>[0]>;
     if (together) await together.prepare(univer, "base", options, file, container);
     const loaded = together && await together.loadUnit(univer, "base", file.id, !options.view) ? api.getBase(file.id) : null;
@@ -164,6 +166,8 @@ export const mount: MountEditor<BaseSession> = async (container, file, data, opt
         window.location.hash = `#/forms/${encodeURIComponent(created.id)}`;
       },
       ...(together ? { collaboration: together.collaborationState(univer, api, file.id, joined!.openHistory) } : {}),
+      // @ in a comment, on a smart table shared through the workspace server (MN3).
+      ...(together && !options.view ? { mentionHost: { kind: "base" as const, injector: univer.__getInjector() } } : {}),
       async focusPassage({ anchor }) {
         if (anchor.kind !== "baseRecord" || !base.getTableById(anchor.tableId)?.getRecordById(anchor.recordId)) return false;
         const ui = api.getBaseUI();

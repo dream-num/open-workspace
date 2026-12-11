@@ -294,7 +294,7 @@ test("Docs and Slides switch between review and editing controls as a phone user
         for (const _ of paragraph) await reader.keyboard.press("ArrowLeft");
         for (const _ of "Review") await reader.keyboard.press("Shift+ArrowRight");
         await comment.click();
-        const submit = reader.getByRole("button", { name: "Add comment", exact: true });
+        const submit = reader.getByRole("button", { name: "Comment", exact: true });
         await expect(submit).toBeVisible();
         await reader.keyboard.type("Please review from my phone");
         await submit.click();

@@ -120,7 +120,7 @@ export interface RunAsk {
   input?: unknown;
 }
 
-/** A Drive file attached to a Copilot turn: uploaded into Copilot temporary files or picked from Drive. */
+/** A Drive file attached to a Copilot turn: uploaded into the conversation's folder in the person's Drive, or picked from Drive. */
 export interface RunAttachment {
   id: string;
   name: string;

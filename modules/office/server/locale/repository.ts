@@ -82,6 +82,9 @@ export interface OrgTemplateRecord extends OrgTemplateSummary {
   snapshot: unknown;
 }
 
+/** A template without its content, which carries its pictures and may be many megabytes: what a list reads. */
+export type OrgTemplateEntry = Omit<OrgTemplateRecord, "snapshot">;
+
 export interface OfficeRepository extends ReviewRepository {
   locale(workspace: string, file: string): Promise<DocumentLocaleRecord | undefined>;
   /** Keeps `record` when the document has no settings yet. Answers the settings that are kept, the first ones to arrive. */
@@ -105,7 +108,8 @@ export interface OfficeRepository extends ReviewRepository {
   /** Lists recent AI cell provenance records for a file, newest first. */
   listAiProvenance(workspace: string, file: string, limit?: number): Promise<AiCellProvenanceRecord[]>;
   /** Organization template gallery records (BP30; DOCM-004). */
-  orgTemplates(workspace: string, filter?: { kind?: OrgTemplateKind; includeArchived?: boolean }): Promise<OrgTemplateRecord[]>;
+  orgTemplates(workspace: string, filter?: { kind?: OrgTemplateKind; includeArchived?: boolean }): Promise<OrgTemplateEntry[]>;
+  /** One template with its content. */
   orgTemplate(workspace: string, id: string): Promise<OrgTemplateRecord | undefined>;
   createOrgTemplate(record: OrgTemplateRecord): Promise<void>;
   updateOrgTemplate(record: OrgTemplateRecord, expectedVersion: number): Promise<boolean>;

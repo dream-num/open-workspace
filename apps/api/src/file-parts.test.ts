@@ -35,7 +35,7 @@ async function on(context: TestContext, engine: Engine, settings: Record<string,
   };
   const server = await accountsServer(context, { ...(pg ? { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database() } : {}), ...settings }, [...installed, reader]);
   /** A request with bytes, answered with its headers and its body as bytes. */
-  const send = async (method: "GET" | "HEAD" | "POST", url: string, who: Headers, headers: Headers = {}, payload?: Buffer) => {
+  const send = async (method: "GET" | "HEAD" | "POST" | "PUT", url: string, who: Headers, headers: Headers = {}, payload?: Buffer) => {
     const response = await server.server.app.inject({ method, url, payload, headers: { host: "127.0.0.1:4999", ...who, ...headers } });
     const isJson = response.rawPayload.length > 0 && response.headers["content-type"]?.toString().split(";")[0] === "application/json";
     return { status: response.statusCode, headers: response.headers, raw: response.rawPayload, body: isJson ? response.json() : response.body };
@@ -83,6 +83,21 @@ const refusedAsNoAccess = (status: number) => assert.ok([403, 404].includes(stat
 
 for (const engine of ["sqlite", "postgres"] as const) {
   const where = engine === "sqlite" ? "SQLite" : "PostgreSQL";
+
+  test(`OD4-AT-01 on ${where}: an Office file keeps a chosen Drive image as its own part`, async (context) => {
+    const { call, file, person, send, tool } = await on(context, engine);
+    const ada = await person("ada", "member");
+    const doc = await file(ada, "Report");
+    const image = await call("POST", routes.files, { kind: "upload", name: "Chart.png", mediaType: "image/png", parentId: null }, ada);
+    assert.equal(image.status, 201);
+    const bytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jCioAAAAASUVORK5CYII=", "base64");
+    assert.equal((await send("PUT", routes.fileBytes(image.body.id), ada, { "content-type": "application/octet-stream" }, bytes)).status, 200);
+    const answer = await tool("drive.file.part.fromimage", { id: doc.id, source: image.body.id }, ada);
+    assert.equal(answer.refused, false, JSON.stringify(answer.body));
+    assert.equal(answer.body.name, sha256(bytes));
+    await call("PATCH", routes.file(image.body.id), { trashedAt: Date.now() }, ada);
+    assert.deepEqual((await send("GET", routes.filePart(doc.id, answer.body.name), ada)).raw, bytes);
+  });
 
   test(`OD1-AT-01 and OD1-AT-04 on ${where}: a part is written once under its hash, read by whoever may read the file and written by whoever may edit it, over HTTP and MCP`, async (context) => {
     const { add, call, capability, file, person, published, send, share, stored, tool } = await on(context, engine);

@@ -12,6 +12,7 @@ import type { ChatPollView, ChatSurveyView, SpaceStandupConfigView, SpaceStandup
 import type {
   ChatMessage, ChatNotification, ChatPerson, ConversationKind, ConversationRole, ConversationView, ForwardInput, ForwardPreview, ForwardReceipt, ForwardSend, FileCard, HistoryGrant, MeetingCard, Mention, NotifyLevel, OutsideLinkPreview, SpaceSettings, StarredMessageView,
 } from "@open-workspace/chat-contracts";
+import type { SendingRole } from "@open-workspace/core/file-sending";
 import { routes } from "@open-workspace/core/api";
 import type { ResolvedCard, StoredResourceLink } from "@open-workspace/core/resource-links";
 import type { KnowledgeAnswer, KnowledgeAnswerInput, KnowledgeSearchPage } from "@open-workspace/core/knowledge";
@@ -32,7 +33,7 @@ export interface Page { messages: ChatMessage[]; older: boolean; newer: boolean;
 export interface Located { conversation: "ok" | "unavailable"; thread: "ok" | "removed" | "missing" | "none" | "unknown"; message: "ok" | "removed" | "missing" | "none" | "unknown"; reason?: string }
 
 export interface Member extends ChatPerson { role: ConversationRole; addedAt: number; history: HistoryGrant }
-export interface FileCheck { conversation: string; external: boolean; files: { file: FileCard; cannotOpen: ChatPerson[]; canShare: boolean }[] }
+export interface FileCheck { conversation: string; external: boolean; files: { file: FileCard; cannotOpen: ChatPerson[]; canShare: boolean; grantable?: SendingRole[] }[] }
 /** A recording ready to be sent as a voice message: its bytes in base64, and what a player draws of it. */
 export interface VoiceDraft { quote?: string; audio: string; mediaType: string; seconds: number; waveform: number[]; language?: string }
 export interface Draft { quote?: string; text: string; mentions?: Mention[]; everyone?: boolean; files?: string[]; links?: StoredResourceLink[]; meeting?: MeetingCard; linkPreview?: OutsideLinkPreview | null; thread?: string; id?: string; clip?: MessageClip }

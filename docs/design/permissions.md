@@ -211,7 +211,7 @@ decide(context, resource, action)
 
 This is stage 5 of the execution pipeline ([architecture.md, section 7](../architecture.md#7-capabilities-and-the-execution-pipeline)), behind the authorization service's four questions: one check, many checks, capabilities, explanation.
 
-**Capabilities** (AUTH-11) travel with every file a client receives: `canRead`, `canComment`, `canEdit`, `canCreateChild`, `canMove`, `canTrash`, `canDelete`, `canSeeAccess`, `canShare`, `canManageAccess`, `canCopy`, `canDuplicate`, `canPrint`, `canDownload`, `canExport`, `canReadHistory`, `canReadActivity`. A client shows and hides by them and never works out a role itself.
+**Capabilities** (AUTH-11) travel with every file a client receives: `canRead`, `canComment`, `canEdit`, `canCreateChild`, `canMove`, `canTrash`, `canDelete`, `canSeeAccess`, `canShare`, `canManageAccess`, `canCopy`, `canDuplicate`, `canPrint`, `canDownload`, `canExport`, `canReadHistory`, `canReadActivity`, `canProtect`. A client shows and hides by them and never works out a role itself.
 
 **Explanation** (AUTH-04) says where the answer comes from:
 
@@ -221,7 +221,7 @@ interface AccessExplanation {
   sources: { via: "direct" | "group" | "folder" | "drive" | "members" | "link"; on: ResourceRef; role: Role }[];
   actions: Record<Action, {
     allowed: boolean;
-    limitedBy?: { kind: "role" | "setting" | "policy" | "source" | "delegation"; where?: ResourceRef; needs?: Role };
+    limitedBy?: { kind: "role" | "setting" | "policy" | "source" | "delegation" | "part"; where?: ResourceRef; needs?: Role };
   }>;
 }
 ```
@@ -237,8 +237,8 @@ Every way in checks (AUTH-07). A hidden button is not a check.
 | `read` | Every route and tool that returns a name, content, a preview, a cover or a search hit; the collaboration service's `readUnitData` step | Not opening |
 | `edit` | The save route, and the collaboration service's `submitChangeset` step for every change that is not only comments | The unit's editable permission point: the document is read-only, and Univer says so when someone types |
 | `comment` | The `submitChangeset` step for a change that is only comments, and the comment service's add, reply and edit | The comment permission point |
-| `download`, `export` | The download route, the Exchange Service's `export` step when a conversion runs, the export tool | File › Download disabled, with the reason |
-| `duplicate` | The copy route and the copy tool | File › Make a copy disabled |
+| `download`, `export` | The download route, the Exchange Service's `export` step when a conversion runs, the export tool; each also asks that the person passes every protected part | File › Download disabled, with the reason; refused for a protected part, with the parts named and a way to ask for access |
+| `duplicate` | The copy route and the copy tool, which also ask that the person passes every protected part | File › Make a copy disabled; refused for a protected part, with the parts named and a way to ask for access |
 | `share`, `manage_access`, `list_access` | The access routes | The Share dialog shows what the person may do |
 | `copy` | Nowhere: the content is already in the reader's browser | The copy permission point: copying is off in the editor |
 | `print` | Nowhere: printing happens in the browser | The print permission point; File › Print disabled |
@@ -262,7 +262,11 @@ Every way in checks (AUTH-07). A hidden button is not a check.
 - In the browser the editors use the collaboration client's `IAuthzIoService`, which asks the server's authorization routes (`/universer-api/authz/…/batch_allowed`). The server answers each `UnitAction` with the workspace's action for that file and that person, so the SDK's own menus, shortcuts and context menus follow the same answer as the application's. For PDFs the application passes the file’s edit capability to the SDK when mounting its UI and registers its print plugin only where the file permits printing.
 - On the server every step of the collaboration service asks the workspace: `readUnitData` and joining a room need `read`, `submitChangeset` needs `edit`, or `comment` for a change made only of comments (`isCommentOnlyChangeset`). It refuses with `PERMISSION_DENIED`. Each participant is checked as themselves (DOC-05).
 - People in an open document are checked again every two seconds. When anyone's rights there changed, the service sends the room `update_permission_obj` and every editor asks again; someone who may no longer read is put out of the session, and the page, which asks for the file every three seconds, closes the document (AUTH-08).
-- **Protected parts** are permissions on something inside a document: a range, a sheet, a section, a slide. They narrow what an editor of the document may change and never widen what a viewer may do. The SDK keeps which part is protected, as an object of the document that moves with its content. The grants, to people, groups, departments and organization roles, live in the one authorization service as a narrowing under the file, like every other grant; the SDK asks it for each protected object, in the page and before the collaboration service accepts a change, and the people come from the directory ([decision 0095](../decisions/0095-protected-parts-in-the-authorization-service.md), which amends this paragraph: it said the SDK stored and evaluated them). Not built: package PP1.
+- **Protected parts** (PP1) are permissions on something inside a document: a range, a sheet, a section, a slide. They narrow what an editor of the document may change and never widen what a viewer may do. The SDK keeps which part is protected, as an object of the document that moves with its content; the grants, to people, groups and organization roles, live in the one authorization service like every other grant ([decision 0095](../decisions/0095-protected-parts-in-the-authorization-service.md)). Every editor of the installed SDK (1.7.0-alpha.1) that protects parts is included: Sheets (ranges and whole sheets), Docs (sections, paragraphs, objects), Slides (slides, the masters and layouts, objects), Bases (tables, fields, records, views, dashboards) and Boards (objects). The PDF editor has no protection of parts.
+  - **Who may what.** Viewing a part is reading the file. Protecting a part is `protect`, an editor's action, and the part is then its maker's for as long as they may edit the file (the owner, 2026-12-12). Changing a part needs `edit` on the file and then being the file's owner, the part's maker, named on the part, or a line open to every editor. Only the owner passes every part; a manager is limited until named. Changing a protection, its name, its line, whom it names, where it is, or removing it, is for its maker and for the file's owner and managers; someone it names changes what it covers and not the protection. A maker who may no longer edit the file, or left the organization, holds it no more: the file's owner and managers do.
+  - **Where it holds.** On the server, before the collaboration service takes a change from anyone by any way in: an editor, an agent, a tool, a merge of a worktree (as whoever merges it) or a version restored ([Office's design](../../modules/office/DESIGN.md#protected-parts-pp1)). In the page the editors ask for each protected object as itself.
+  - **Whole copies.** A copy of the file, a template or a translation of it, a download, an export, a draft kept as a copy, a forward and a publication take the content out of its protections, so each is refused to whoever does not pass every part, with the parts named. So is new content for the whole file. They may ask for access (`office.part.request`): the part's maker and the file's owner are told, or in a shared drive its managers in the owner's place; the file's other managers are not. A move to another owner or shared drive is no copy: the parts and their people go with the file. A copy's parts are whoever's made the copy. Reading, printing and copying a selection stay as the file allows.
+  - **No "no one else can view".** Every reader receives the whole content, so a part hidden in the page would not be secret.
 
 ## 8. Data
 
@@ -296,6 +300,10 @@ Defined once and served to the page, MCP and the CLI alike:
 | `drive.admin.files.list`, `drive.admin.files.get` | The organization's action to see files in Admin: administrators, Drive administrators, auditors |
 | `drive.admin.settings.update`, with lock and unlock; `drive.admin.access.grant`, `drive.admin.access.revoke`; `drive.admin.owner.transfer` | The organization's action to administer files: administrators, Drive administrators |
 | `drive.admin.takeover` | Its own action, and the organization's policy |
+| `office.part.list`, `office.part.explain` | `read` on the file; who a part names for those who may see who has access or manage the part |
+| `office.part.protect` | `protect` on the file |
+| `office.part.update`, `office.part.unprotect`, `office.part.grant`, `office.part.revoke` | Managing the file (`manage_access`) and `edit`; anyone takes themselves off a part |
+| `office.part.request` | `read` on the file; decided with `workspace.request.decide` by the part's maker, the file's owner or a manager, or a shared drive's managers |
 
 Through MCP the writing ones are off until an organization's administrator turns them on. An assistant led astray by what a document says must not be able to share it. The `drive.admin` ones are not offered to MCP.
 

@@ -26,10 +26,6 @@ startWorker({ tasks, events, idempotency, purge, intervalMs });
 
 The existing hourly purge asks identity which organizations have stored deliveries and applies each organization's current retention period to its received timestamps.
 
-## Unused parts of files (OD2)
-
-A process that runs the worker (`WORKSPACE_WORKER` not `off`) also runs Drive's hourly pass over the parts of files that no content uses any more ([Drive's design](../../modules/drive/DESIGN.md#unused-parts-od2)): in each organization, the parts marked longer ago than its `files.unusedPartDays` are removed, file by file, each in a transaction of its own that asks the rule again. It is a timer in the module, as the other periodic work of modules is, not a task of a queue: it runs as the workspace itself, for nobody, and its pace is the setting's, read at each pass. Several workers may pass at once; what one removed the other finds gone.
-
 ## Kept connections (BR6)
 
 A process that runs the worker starts `KEPT_CONNECTIONS` with it ([server-core](../../platform/server-core/DESIGN.md#connections-the-workers-keep-br6)): one connection per active installation of a platform that delivers over a connection the receiver opens, Discord's Gateway first, held by the one process that holds its lease. A clean stop, or the machine starting to drain, closes them first, so that the session stays resumable and the lease is given back, then drains the tasks. A process killed stops renewing; another takes the connection over once the lease lapses, 30 seconds at most, and resumes from the last delivery taken.

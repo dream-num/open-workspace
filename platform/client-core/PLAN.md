@@ -84,16 +84,18 @@ Proves: the requests the page makes and the refusals it passes on, in `src/stora
 
 Leaves for OD2: the editors and the image editor as the first callers.
 
-## OD2, step 1: A save names the parts its content uses
+## OD3: The shared picker and the dialog of who cannot open a file
 
-Needs: `FILE_PARTS_USED_FIELD` of `platform/core`; Drive's content route.
+Needs: the contracts of `platform/core` (`file-sending.ts`); Drive's `drive.file.access.check`.
 
-1. `storage/parts.ts`: `SaveOptions` and `savedBody`, the body of the page's save with `parts` only when the editor gave them. Done
-2. `storage.ts`: `saveContent(id, snapshot, preview, options)`; `FileStore.save` takes the options, and the browser's own store ignores them. Done
+1. `files/picker-logic.ts`: what each tab shows and what may be chosen, by the options. Done
+2. `files/FilePicker.tsx`: the dialog, its tabs, search, folders, Upload into the app's folder. Done
+3. `files/FileAccessDialog.tsx`: who cannot open which file; share with a role within what the sender may give, go on, or cancel; `driveAccessCheck`, `shareThroughDrive` and `needsAccessDialog`. Done
+4. A side-by-side comparison with Google's file picker in the Business Plus test organization, recorded in `docs/ui/drive.md`. Planned: it needs the owner's signed-in browser.
 
-Proves: the body with and without parts, in `src/storage/parts.test.ts`; what the server does with it in `apps/api/src/file-parts-unused.test.ts`.
+Proves: `src/files/picker-logic.test.ts`, `src/files/access-logic.test.ts`; on the page, `tests/file-picker.spec.ts` (Chat, with the keyboard, the options and a phone's width), `tests/mail.spec.ts` and `tests/mail-core.spec.ts` (Mail), `tests/copilot.spec.ts` (Copilot).
 
-Leaves for OD2's next steps: the image editor as the first caller.
+Leaves for OD4: the other apps, Office's Insert › Image from Drive, and mentions in documents through the dialog.
 
 ## Every step
 

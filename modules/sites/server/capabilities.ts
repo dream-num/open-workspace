@@ -470,8 +470,7 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
       if (!version) throw new WorkspaceError("not_found", `The draft has no version ${number}.`);
       const media = version.files.find((file) => file.path === path && file.driveFile);
       if (media?.driveFile) {
-        const source = await documents.bytes?.(callerOf(context), media.driveFile);
-        if (!source) throw new WorkspaceError("not_found", "This Drive file is unavailable.");
+        await options.assets.checkReadable(context, media.driveFile);
         return { path, type: media.type, size: media.size, version: number, content: media.driveFile, encoding: "drive" };
       }
       const found = await drafts.read(context.workspace, version.files, path);

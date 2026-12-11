@@ -44,6 +44,7 @@ export interface FileSearchInput {
   /** Drive's search query as one line: words and operators such as `type:`, `owner:me`, `after:` and `is:starred`. */
   q?: string;
   type?: string;
+  source?: string;
   owner?: string;
   notOwner?: boolean;
   location?: FileLocation;
@@ -78,6 +79,7 @@ export interface FileSearchResult {
 }
 
 export interface FileSearchOptions {
+  sentFiles?: ReadonlySet<string>;
   /** The caller's interface language, when their context has one. */
   locale?: LocaleTag;
   /** The page size when the caller names none. 100 unless given. */
@@ -123,6 +125,7 @@ export function filtersOf(input: FileSearchInput): FileQuery {
     if (!isPlainDate(input.modifiedBefore)) throw new WorkspaceError("invalid_input", `"${input.modifiedBefore}" is not a calendar day. Days are YYYY-MM-DD.`, { detail: { field: "modifiedBefore" } });
     query.before = input.modifiedBefore;
   }
+  if (input.source !== undefined) query.source = input.source;
   if (input.labelId !== undefined) query.label = input.labelId;
   if (query.location && !(FILE_LOCATIONS as readonly string[]).includes(query.location)) throw new WorkspaceError("invalid_input", `location is one of ${FILE_LOCATIONS.join(", ")}.`, { detail: { field: "location" } });
   if (!query.owner) delete query.notOwner;
@@ -176,7 +179,7 @@ export function searchFiles(views: readonly FileView[], input: FileSearchInput, 
   if (filters.before) startOfDay(filters.before);
   const found: { file: FileView; hit?: IndexedText }[] = [];
   for (const file of everything) {
-    if (!matchesFileQuery(file, filters, { trashed: trashed.has(file.id), startOfDay })) continue;
+    if (!matchesFileQuery(file, filters, { trashed: trashed.has(file.id), startOfDay, source: options.sentFiles?.has(file.id) ? filters.source : undefined })) continue;
     if (input.folder !== undefined && file.parentId !== input.folder) continue;
     if (!matchesLabelFilter(file.labels, filters.label, input.labelField)) continue;
     if (query.empty) { found.push({ file }); continue; }
@@ -234,6 +237,7 @@ export const fileSearchDefinition = {
         examples: ["budget type:spreadsheet owner:me after:2026-01-01"],
       },
       type: { type: "string", description: "Only this type of file: a kind such as doc, sheet, slide, smartdoc or pdf, or folder, image, video, audio, archive or file. An uploaded file counts as the kind of the editor that opens it: an .xlsx is a sheet.", examples: ["sheet"] },
+      source: { type: "string", pattern: "^[a-z][a-z0-9-]{0,39}$", description: "Only files with a sending the caller may see in this app, as source:chat in q." },
       owner: { type: "string", description: "Only files this person owns: me, or a person's id.", examples: ["me"] },
       notOwner: { type: "boolean", description: "With owner: only files that person does not own." },
       location: { enum: [...FILE_LOCATIONS], description: "Only files in this place: my-files (the caller's own, outside shared drives), shared-with-me (others', outside shared drives) or shared-drives." },

@@ -37,6 +37,16 @@ export function readVCards(input: string, options: { maxCards?: number } = {}): 
       if (!match) invalid("The contact contains a malformed vCard property.");
       const [name, ...parameters] = match![1].split(";"), value = match![2];
       const key = name.split(".").at(-1)!.toUpperCase(), params = parameters.join(";").toLowerCase();
+      if (key === "PHOTO") {
+        if (/^data:image\/(?:png|webp);base64,[A-Za-z0-9+/]+=*$/.test(value)) details.photo = value;
+        continue;
+      }
+      if (key === "X-OWS-STARRED") { details.starred = value === "1"; continue; }
+      if (key === "X-OWS-FIELD") {
+        const [label, field] = parts(value, ";").map(text);
+        if (label && field) (details.extraFields ??= []).push({ label, value: field });
+        continue;
+      }
       if (!["VERSION", "UID", "FN", "N", "EMAIL", "TEL", "ADR", "BDAY", "ORG", "TITLE", "NOTE", "CATEGORIES"].includes(key)) continue;
       if (/encoding=(quoted-printable|b|base64)/i.test(params)) invalid("Export your contacts as UTF-8 vCard text.");
       const values = parts(value, ";").map(component);
@@ -124,7 +134,7 @@ const pad2 = (n: number) => String(n).padStart(2, "0");
 /** Serializes one contact (personal or shared external) as RFC 6350 vCard 4.0 text. */
 export function writeVCard(
   contact: Pick<Contact | SharedExternalContact, "id" | "version" | "name" | "emails" | "phones" | "addresses" | "company" | "title" | "notes"> & {
-    birthday?: Contact["birthday"];
+    birthday?: Contact["birthday"]; photo?: string; starred?: boolean; extraFields?: Contact["extraFields"];
     labelIds?: string[];
   },
   labelNamesById?: ReadonlyMap<string, string>,
@@ -160,6 +170,9 @@ export function writeVCard(
     const formatted = b.year ? `${String(b.year).padStart(4, "0")}${pad2(b.month)}${pad2(b.day)}` : `--${pad2(b.month)}${pad2(b.day)}`;
     lines.push(`BDAY:${formatted}`);
   }
+  if (contact.photo) lines.push(`PHOTO:${contact.photo}`);
+  if (contact.starred) lines.push("X-OWS-STARRED:1");
+  for (const field of contact.extraFields ?? []) lines.push(`X-OWS-FIELD:${escapeVCardText(field.label)};${escapeVCardText(field.value)}`);
   if (contact.notes) lines.push(`NOTE:${escapeVCardText(contact.notes)}`);
   if (contact.labelIds?.length && labelNamesById) {
     const cats = contact.labelIds.map(id => labelNamesById.get(id)).filter((v): v is string => Boolean(v));
@@ -171,7 +184,7 @@ export function writeVCard(
 
 export function writeVCards(
   contacts: (Pick<Contact | SharedExternalContact, "id" | "version" | "name" | "emails" | "phones" | "addresses" | "company" | "title" | "notes"> & {
-    birthday?: Contact["birthday"];
+    birthday?: Contact["birthday"]; photo?: string; starred?: boolean; extraFields?: Contact["extraFields"];
     labelIds?: string[];
   })[],
   labelNamesById?: ReadonlyMap<string, string>,

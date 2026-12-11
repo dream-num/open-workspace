@@ -1,4 +1,6 @@
 export default {
+  "contacts.callingCode": "国际区号",
+  "contacts.chooseRegion": "国家或地区",
   "contacts.createMany": "创建多个联系人",
   "contacts.enterNames": "每行输入一个姓名、邮箱，或姓名 <邮箱>。",
   "contacts.titleCompany": "职务与公司",

@@ -205,3 +205,4 @@
 .ct-create-group { display: flex; align-self: flex-start; margin: 8px 0 18px; border-radius: 16px; background: var(--ow-color-secondary-container); }
 .ct-create-group .ct-create { margin: 0; padding-inline-end: 4px; }
 .ct-nav .ct-create-more { height: 56px; padding: 0 10px; color: var(--ow-color-on-secondary-container); }
+.ct-phone-fields { display: grid; grid-template-columns: minmax(100px, .8fr) minmax(120px, 1.2fr); gap: 12px; }

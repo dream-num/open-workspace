@@ -757,7 +757,7 @@ function contactCapabilities(options: {
     })),
 
     operation({
-      ...write, id: "contacts.contact.createMany", idempotent: false, acts: acts("create"),
+      ...write, id: "contacts.batch.create", idempotent: false, acts: acts("create"),
       description: "Create personal contacts from a reviewed list of names and optional details, validating all rows before completing the batch.",
       input: object({ contacts: { type: "array", minItems: 1, maxItems: 500, items: detailsSchema } }),
       output: listOf(contactSchema),

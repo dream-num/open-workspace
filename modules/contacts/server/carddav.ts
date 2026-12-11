@@ -470,7 +470,8 @@ export function registerCardDavRoutes(options: {
           const saved: Contact = before
             ? {
                 ...parsed.details,
-                starred: before.starred, photo: before.photo, extraFields: before.extraFields,
+                starred: parsed.details.starred ?? before.starred, photo: parsed.details.photo ?? before.photo,
+                extraFields: parsed.details.extraFields ?? before.extraFields,
                 id: before.id,
                 version: before.version + 1,
                 sources: before.sources.some(s => s.provider === "carddav")

@@ -1,4 +1,6 @@
 export default {
+  "contacts.callingCode": "Calling code",
+  "contacts.chooseRegion": "Country or region",
   "contacts.createMany": "Create multiple contacts",
   "contacts.enterNames": "Enter one name, email, or name <email> per line.",
   "contacts.titleCompany": "Job title & company",

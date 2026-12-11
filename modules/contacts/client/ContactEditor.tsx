@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import { useT } from "@open-workspace/client-core/i18n";
+import { useMemo, useEffect, useRef, useState, type FormEvent } from "react";
+import { callingCodes } from "./calling-codes";
+import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { AVATAR_ACCEPT, cropAndEncodeAvatar } from "@open-workspace/client-core/avatar";
 import { ChevronLeft, Plus, Star } from "@open-workspace/client-core/ui/icons";
 import { ContactAvatar } from "./ContactList";
@@ -16,7 +17,12 @@ interface Props {
 }
 
 export function ContactEditor({ contact, labels = [], busy, error, onClose, onSave }: Props) {
-  const t = useT();
+  const t = useT(), locale = useLocale();
+  const regions = useMemo(() => {
+    const names = new Intl.DisplayNames(locale, { type: "region" });
+    return Object.entries(callingCodes).map(([id, code]) => ({ id, code, name: names.of(id) ?? id }))
+      .sort((a, b) => a.name.localeCompare(b.name, locale));
+  }, [locale]);
   const [name, setName] = useState(contact?.name ?? { full: "" });
   const [company, setCompany] = useState(contact?.company ?? "");
   const [title, setTitle] = useState(contact?.title ?? "");
@@ -105,8 +111,20 @@ export function ContactEditor({ contact, labels = [], busy, error, onClose, onSa
         {emails.map((value, index) => <label key={index}>{t("contacts.email")}<input type="email" maxLength={320} value={value}
           onChange={e => setEmails(rows => rows.map((v, i) => i === index ? e.target.value : v))}/></label>)}
         <button className="ct-text" type="button" disabled={emails.length >= 32} onClick={() => setEmails([...emails, ""])}>{t("contacts.addEmail")}</button>
-        {phones.map((phone, index) => <label key={index}>{t("contacts.phone")}<input type="tel" maxLength={256} value={phone.value}
-          onChange={e => setPhones(rows => rows.map((v, i) => i === index ? { ...v, value: e.target.value } : v))}/></label>)}
+        {phones.map((phone, index) => <div className="ct-phone-fields" key={index}>
+          <label>{t("contacts.callingCode")}<select value="" onChange={e => {
+            const prefix = callingCodes[e.target.value];
+            if (!prefix) return;
+            setPhones(rows => rows.map((row, i) => {
+              if (i !== index) return row;
+              const previous = regions.find(region => row.value.startsWith("+" + region.code))?.code;
+              const national = previous ? row.value.slice(previous.length + 1).trimStart() : row.value;
+              return { ...row, value: "+" + prefix + " " + national };
+            }));
+          }}><option value="">{t("contacts.chooseRegion")}</option>
+            {regions.map(region => <option key={region.id} value={region.id}>{region.name} (+{region.code})</option>)}</select></label>
+          <label>{t("contacts.phone")}<input type="tel" maxLength={256} value={phone.value}
+            onChange={e => setPhones(rows => rows.map((v, i) => i === index ? { ...v, value: e.target.value } : v))}/></label></div>)}
         <button className="ct-text" type="button" disabled={phones.length >= 32} onClick={() => setPhones([...phones, { value: "" }])}>{t("contacts.addPhone")}</button>
         {addresses.map((address, index) => <div key={index} className="ct-address">
           <div className="ct-columns">

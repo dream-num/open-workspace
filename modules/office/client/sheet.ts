@@ -1,6 +1,7 @@
 import { HorizontalAlign, IUniverInstanceService, mergeLocales, VerticalAlign, WrapStrategy, type IWorkbookData, type Workbook as WorkbookModel } from "@univerjs/core";
 import { ExchangeFormat } from "@univerjs-pro/exchange-client";
 import { createUniver } from "@univerjs/presets";
+import { dressComments } from "./comment-look";
 import { localTemplate, templateStyles } from "./templates";
 import { commandBridge, packLanguage, univerLocale, watermarkControl } from "./commands";
 import { editorLocale, markContentLanguage } from "./locale";
@@ -54,6 +55,7 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, op
   });
 
   const stopTheme = syncEditorTheme(univerAPI);
+  dressComments(univer, container, locale);
 
   try {
     if (together) await together.prepare(univer, "sheet", options, file, container);

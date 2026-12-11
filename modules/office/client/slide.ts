@@ -44,6 +44,7 @@ import "@univerjs-pro/slides-table/facade";
 import "@univerjs-pro/slides-print/facade";
 import { UniverSlidesExchangeClientPlugin } from "@univerjs-pro/slides-exchange-client";
 import "@univerjs-pro/slides-exchange-client/facade";
+import { dressComments } from "./comment-look";
 import { localTemplate, templateStyles } from "./templates";
 import { resolveLicense } from "./license";
 import { registerExchangeClient } from "./pro";
@@ -255,6 +256,7 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, op
 
     const api = FUniver.newAPI(univer);
     stopTheme = syncEditorTheme(api);
+    dressComments(univer, container, locale);
     if (together) await together.prepare(univer, "slide", options, file, container);
     const loaded = together && await together.loadUnit(univer, "slide", file.id, !options.view) ? api.getPresentation(file.id) : null;
     if (together && !loaded) throw new Error("The workspace server could not give this presentation.");

@@ -45,7 +45,7 @@ test.describe("one person", () => {
     await page.locator('.univer-host canvas[id^="univer-sheet-main-canvas_"]').click({ position: A2 });
     await menu(page, "Insert", "Comment");
     await page.keyboard.type("Check the price");
-    await page.getByRole("button", { name: "Add Comment", exact: true }).click();
+    await page.getByRole("button", { name: "Comment", exact: true }).click();
     await other.getByRole("button", { name: "Comments", exact: true }).click();
     await expect(other.getByText("Check the price", { exact: true })).toBeVisible({ timeout: 20_000 });
 
@@ -98,9 +98,25 @@ test("Grace follows Ada's spreadsheet as a viewer, comments once she may, and is
   await grace.locator('.univer-host canvas[id^="univer-sheet-main-canvas_"]').click({ position: A1 });
   await menu(grace, "Insert", "Comment");
   await grace.keyboard.type("Ship it on Friday?");
-  await grace.getByRole("button", { name: "Add Comment", exact: true }).click();
+  await grace.getByRole("button", { name: "Comment", exact: true }).click();
   await ada.getByRole("button", { name: "Comments", exact: true }).click();
   await expect(ada.getByText("Ship it on Friday?", { exact: true })).toBeVisible({ timeout: 20_000 });
+
+  // The thread she reads is one card: who wrote it and when, her reply and Resolve. What a decision may use it for
+  // stays in its More menu, out of the way of people working together.
+  const thread = ada.locator('[id^="PANEL-"]').filter({ hasText: "Ship it on Friday?" });
+  await thread.getByText("Ship it on Friday?", { exact: true }).click();
+  await expect(thread.getByText(/^\d{1,2}:\d{2}\s[AP]M Today$/)).toBeVisible();
+  await expect(thread.getByText("Use as evidence…")).toHaveCount(0);
+  await thread.getByRole("button", { name: "More options" }).first().click();
+  await expect(ada.getByTestId("office-comment-use-as-evidence").filter({ visible: true })).toHaveCount(1);
+  await ada.keyboard.press("Escape");
+  await thread.locator("canvas").click();
+  await ada.keyboard.type("Friday it is.");
+  await thread.getByRole("button", { name: "Reply", exact: true }).last().click();
+  await expect(thread.getByText("Friday it is.", { exact: true })).toBeVisible();
+  await thread.getByRole("button", { name: "Mark as resolved and hide discussion" }).click();
+  await expect(thread.getByRole("button", { name: "Re-open" })).toBeVisible();
   expect((await call<{ values: unknown[][] }>(ada, "office.sheet.read", { id: sheet, range: "A1" })).values).toEqual([["Shared plan"]]);
 
   // Ada takes the access away: Grace's editor closes within 5 s, without her doing anything.
@@ -115,9 +131,11 @@ test("Grace follows Ada's spreadsheet as a viewer, comments once she may, and is
   await remove(ada, sheet);
 });
 
+const commentsPanel = (page: Page) => page.locator('[data-u-comp="sidebar"]').getByText("Comments", { exact: true });
+
 async function seeThread(page: Page, text: string) {
   await page.bringToFront();
-  const panel = page.getByText("Comment Management", { exact: true });
+  const panel = commentsPanel(page);
   if (!await panel.isVisible()) await page.getByRole("button", { name: "Comments", exact: true }).click();
   await expect(panel).toBeVisible();
   await expect(page.getByText(text, { exact: true }).filter({ visible: true }).first()).toBeVisible();
@@ -169,7 +187,7 @@ for (const kind of ["doc", "slide"] as const) {
         for (const _ of "Office ") await reviewer.keyboard.press("ArrowRight");
         for (const _ of "acceptance") await reviewer.keyboard.press("Shift+ArrowRight");
         await addComment.click();
-        const submit = reviewer.getByRole("button", { name: "Add Comment", exact: true });
+        const submit = reviewer.getByRole("button", { name: "Comment", exact: true });
         await expect(submit).toBeVisible();
         await reviewer.keyboard.type("Please check this wording");
         await submit.click();
@@ -177,7 +195,7 @@ for (const kind of ["doc", "slide"] as const) {
         await expect(reviewer.getByText(text, { exact: true }).first()).toBeVisible();
         await seeThread(owner, text);
         await owner.getByRole("button", { name: "Comments", exact: true }).click();
-        await expect(owner.getByText("Comment Management", { exact: true })).toBeHidden();
+        await expect(commentsPanel(owner)).toBeHidden();
         await owner.reload();
         await saved(owner, 30_000);
         await seeThread(owner, text);

@@ -109,7 +109,6 @@ export async function load(kind: OfficeKind): Promise<EditorModule> {
             ? watchPassage(container, session, file.id, file.kind, options.locale) : undefined;
           const stopCommentStances = !file.protected && isInteractive
             ? watchCommentStances(
-                container,
                 session,
                 file.id,
                 Boolean(file.capabilities?.canComment || file.capabilities?.canEdit),

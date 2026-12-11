@@ -152,25 +152,42 @@ export interface Documents {
  * Which parts a file's content uses at this moment, as the module that owns the content reads it (OD2, the owner's
  * decision of 2026-12-11 on issue #1287): parts are removed only with their file or when a person frees a file's
  * space, and then Drive, which never reads content, asks the content's module at that moment. The answer covers the
- * current content and every draft of it still open (an Office worktree); what only older versions name is not in use.
+ * current content, every draft of it the module keeps open (an Office worktree) and every draft Drive keeps of it for a
+ * person (EN1, `drive.draft.keep`), whose content the module reads for Drive; what only older versions name is not in use.
+ * It is a moment: a part written at or after `readAt` (its `createdAt`), such as a picture pasted while the content was
+ * read, may be named by content the answer did not see, and is never judged unused by it.
  */
 export interface PartsInUse {
   /** The names of the parts in use, each once, in no particular order. A name the file has no part for may be among them. */
   names: string[];
   /** The revision of the current content that was read. */
   revision: number;
-  /** The open drafts that were read, by their ids. */
+  /** The open drafts the module keeps that were read, by their ids. */
   drafts: string[];
+  /** The people whose drafts Drive keeps of the file and were read, by their ids. Drive adds them. */
+  keptDrafts?: string[];
+  /** When the reading began, in milliseconds since 1970: a part written at or after it is in use whatever the names say. Drive adds it. */
+  readAt?: number;
 }
 
 /** Reads which parts a file's content uses now, or `undefined` when it cannot tell, in which case nothing may be judged unused. */
 export type PartsInUseReader = (workspace: string, id: string) => Promise<PartsInUse | undefined>;
 
+/** The names of the parts a content of a file of this kind uses, read by the module that owns the content: for drafts Drive keeps. */
+export type PartNamesReader = (kind: string, content: unknown) => Promise<string[]>;
+
 /** Where the modules that own content say how to read which parts their files use, one reader per kind of file. */
 export interface PartsInUseReaders {
-  /** Registers the reader of the files of these kinds. A kind has one reader: a second for it is refused. */
-  register(kinds: readonly string[], reader: PartsInUseReader): void;
-  /** The parts a file's content uses now, by the reader of its kind; `undefined` when no reader answers for the file. */
+  /**
+   * Registers the reader of the files of these kinds, and how to read the names in a content Drive hands over, for the
+   * drafts Drive keeps of a file. A kind has one reader: a second for it is refused. Without `namesIn`, a file of whose
+   * drafts Drive keeps one has no answer.
+   */
+  register(kinds: readonly string[], reader: PartsInUseReader, namesIn?: PartNamesReader): void;
+  /**
+   * The parts a file's content uses now, by the reader of its kind, with the names the drafts Drive keeps of the file use;
+   * `undefined` when no reader answers for the file.
+   */
   inUse(workspace: string, id: string): Promise<PartsInUse | undefined>;
 }
 

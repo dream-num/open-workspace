@@ -3,6 +3,7 @@ import { useOfficePreview } from "@open-workspace/client-core/editor/office-prev
 import { useT } from "@open-workspace/client-core/i18n";
 import type { Kind, WorkspaceFile } from "@open-workspace/client-core/model";
 import { uploadIcon } from "@open-workspace/client-core/uploads";
+import { fileLabel } from "./FileName";
 
 export interface OfficePreviewProps {
   file: WorkspaceFile;
@@ -37,7 +38,7 @@ export default function OfficePreview({ file, blob, editorKind, onSnapshot, onDo
       {state === "loading" && (
         <div className="dv-office-loading" role="status" data-testid="drive-office-preview-loading">
           <ProgressActivity size={24} className="dv-spinner" aria-hidden/>
-          <span>{t("drive.preview.loadingOffice", { name: file.name })}</span>
+          <span>{t("drive.preview.loadingOffice", { name: fileLabel(file).name })}</span>
         </div>
       )}
       {state === "error" && (

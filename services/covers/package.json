@@ -16,6 +16,7 @@
     "fastify": "5.12.8",
     "pdfjs-dist": "6.5.438",
     "puppeteer-core": "25.18.1",
+    "react": "19.3.1",
     "utif2": "4.1.0"
   }
 }

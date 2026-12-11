@@ -1,4 +1,5 @@
 import type { AccessSetting, Role, Subject } from "@open-workspace/core/access";
+import type { Part } from "@open-workspace/core/parts";
 import type { ProtectedPlace } from "@open-workspace/core/protection";
 import { token } from "@open-workspace/server-core/module";
 
@@ -51,6 +52,17 @@ export interface AccessRepository {
   putProtection(workspace: string, place: ProtectionRow): Promise<void>;
   /** Takes protection off a place: answers whether it was protected. */
   removeProtection(workspace: string, type: string, resource: string): Promise<boolean>;
+  /** Parts of resources (decision 0095): these parts of a kind, whatever their parent. */
+  parts(workspace: string, type: string, ids: string[]): Promise<Part[]>;
+  /** The parts of a kind inside these parents, oldest first. */
+  partsUnder(workspace: string, type: string, parents: string[]): Promise<Part[]>;
+  /**
+   * Keeps a part when the one kept has `expectedVersion` (0 when there is none), with the version that comes after it;
+   * answers whether it did.
+   */
+  putPart(workspace: string, part: Part, expectedVersion: number): Promise<boolean>;
+  /** Forgets these parts of a kind. Their grants are forgotten apart, with `forget`. */
+  forgetParts(workspace: string, type: string, ids: string[]): Promise<void>;
   /** Runs designated permission reads inside a workspace transaction already in progress. */
   withTransactionReads?<T>(work: () => Promise<T>): Promise<T>;
 }

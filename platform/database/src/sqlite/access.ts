@@ -1,5 +1,7 @@
 import type { AccessRepository } from "@open-workspace/authorization-server/repository";
-import { administeredColumns, grantRow, protectedPlaceRow, settingRow, subjectColumns, type GrantDbRow, type ProtectedPlaceDbRow, type SettingDbRow } from "../schema/access.ts";
+import {
+  administeredColumns, grantRow, partColumns, partRow, protectedPlaceRow, settingRow, subjectColumns, type GrantDbRow, type PartDbRow, type ProtectedPlaceDbRow, type SettingDbRow,
+} from "../schema/access.ts";
 import { repositoryOf, withTransactionReads, type SqliteDatabase } from "./database.ts";
 
 export function sqliteAccess(database: SqliteDatabase): AccessRepository {
@@ -80,6 +82,24 @@ export function sqliteAccess(database: SqliteDatabase): AccessRepository {
     },
     putProtection: (workspace, place) => void putProtection.run(workspace, place.type, place.id, place.approvers, place.reverifyHours, place.exportVerify ? 1 : 0, place.approvalDays, place.by, place.at),
     removeProtection: (workspace, type, resource) => Number(sql("DELETE FROM protected_places WHERE workspace_id = ? AND resource_type = ? AND resource_id = ?").run(workspace, type, resource).changes) > 0,
-  }, { readJoins: ["grants", "settings", "protections"] });
+    parts: (workspace, type, ids) => ids.length ? (sql(`SELECT * FROM resource_parts WHERE workspace_id = ? AND part_type = ? AND id IN (${marks(ids.length)}) ORDER BY created_at, id`)
+      .all(workspace, type, ...ids) as unknown as PartDbRow[]).map(partRow) : [],
+    partsUnder: (workspace, type, parents) => parents.length ? (sql(`SELECT * FROM resource_parts WHERE workspace_id = ? AND part_type = ? AND parent_id IN (${marks(parents.length)}) ORDER BY created_at, id`)
+      .all(workspace, type, ...parents) as unknown as PartDbRow[]).map(partRow) : [],
+    putPart: (workspace, part, expectedVersion) => {
+      const columns = partColumns(part, expectedVersion + 1);
+      if (expectedVersion === 0) {
+        return Number(sql(`INSERT INTO resource_parts (workspace_id, part_type, id, parent_id, kind, name, line_json, detail_json, created_by, created_at, changed_by, changed_at, version, removed_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (workspace_id, part_type, id) DO NOTHING`).run(workspace, ...columns).changes) > 0;
+      }
+      const [type, id, parent, kind, name, line, detail, createdBy, createdAt, changedBy, changedAt, version, removedAt] = columns;
+      return Number(sql(`UPDATE resource_parts SET parent_id = ?, kind = ?, name = ?, line_json = ?, detail_json = ?, created_by = ?, created_at = ?, changed_by = ?, changed_at = ?,
+        version = ?, removed_at = ? WHERE workspace_id = ? AND part_type = ? AND id = ? AND version = ?`)
+        .run(parent, kind, name, line, detail, createdBy, createdAt, changedBy, changedAt, version, removedAt, workspace, type, id, expectedVersion).changes) > 0;
+    },
+    forgetParts: (workspace, type, ids) => {
+      if (ids.length) sql(`DELETE FROM resource_parts WHERE workspace_id = ? AND part_type = ? AND id IN (${marks(ids.length)})`).run(workspace, type, ...ids);
+    },
+  }, { readJoins: ["grants", "settings", "protections", "parts", "partsUnder"] });
   return { ...store, withTransactionReads: (work) => withTransactionReads(database, work) };
 }

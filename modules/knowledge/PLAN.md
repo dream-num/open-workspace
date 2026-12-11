@@ -1,6 +1,6 @@
 # Content index acceptance
 
-KG1 is done by its scenarios. Drive, Office and Chat contribute indexed passages. Mail, Calendar, Tasks, Contacts, Sites and meeting transcripts register live query providers through the same service. Query-time authorization, resource revision checks, two-database indexing and the W7/W14 update path qualify together. Search results carry typed anchors for file names, document positions, cells, slide elements and messages.
+KG1 is done by its scenarios. Drive, Office and Chat contribute indexed passages. SRC-002a adds local Calendar events, Tasks, personal Contacts, published Sites and meeting transcripts. Mail and external calendars use live providers. Query-time authorization, resource revision checks, two-database indexing and the W7/W14 update path qualify together. Search results carry typed anchors for file names, document positions, cells, slide elements and messages.
 
 | Scenario | Held by |
 | --- | --- |
@@ -10,6 +10,7 @@ KG1 is done by its scenarios. Drive, Office and Chat contribute indexed passages
 | KAT-05 | The same test through `admin.indexing.change`, and `tests/knowledge-indexing.spec.ts` through Admin › Apps › Knowledge: a space's switch removes its passages, and turning it on again indexes what the space holds then |
 | KAT-08 | The same test: words that read like an order are kept and returned as written |
 | KAT-09 | `apps/api/src/knowledge.test.ts` for documents and the same test for messages: Chinese and Japanese are found by their own words |
+| SRC-002a | `apps/api/src/knowledge-products.test.ts`, `knowledge-calendar-candidates.test.ts`, `anchors-bp88.test.ts` and `search-notebook.test.ts` cover local indexing, private address books, removal and backfill, recurring events, live revocation and original citations on both databases |
 | KAT-10 | `apps/api/src/knowledge-embeddings.test.ts`: synthetic private and external connections for indexing, query vectors, retries, fallback and live policy changes, through the real provider registry and the W14 queues |
 
 The [Calendar source acceptance](../../apps/api/src/knowledge-calendar-candidates.test.ts) imports 1,000 appointments through iCalendar. A keyword with no match reads the caller's calendar list once and opens no events. A match in the title, location or description still opens the current event and occurrence, including a renamed series and a moved invitation. The [product acceptance](../../apps/api/src/knowledge-products.test.ts) checks direct Sites reads and knowledge citations with a program grant for one published site before and after the viewer loses access.

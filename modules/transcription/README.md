@@ -20,6 +20,10 @@ In the long-audio qualification, FFmpeg encoded two English reference utterances
 
 A passage can include `evidence.model`, a list of reported `marks`, and the Whisper verbose segment fields `avg_logprob` (average token log probability) and `no_speech_prob` (probability of no speech). The reader shows each value in its original units. A high no-speech probability alone adds no inaudibility mark. An explicitly inaudible passage without words retains its playable interval and has an `[inaudible]` subtitle cue. Human edits preserve the recognition evidence on the original interval. Previously stored passages remain readable with the evidence retained in that revision.
 
+## Workspace search
+
+Ready transcripts contribute individual speech passages to the workspace index (SRC-002a). Corrections replace the indexed revision. Search checks current transcript and recording access before returning a citation to the original segment.
+
 ## Verify the private speech queue
 
 Install the [optional speech service](../../services/speech/README.md) and its English model with the upstream test WAVs. With FFmpeg, ffprobe and the disposable PostgreSQL fixture available, set `WORKSPACE_SPEECH_MODEL_DIRECTORY` to the model folder and run `node --test --test-concurrency=1 tests/verification/meet/native-speech.mts`.

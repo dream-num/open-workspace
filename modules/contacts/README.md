@@ -12,6 +12,8 @@ A personal address book. Organization membership and access to shared work stay 
 
 ## Offers to others
 
+Workspace search indexes each person's own address book (SRC-002a). An indexed contact belongs to its owner's book even when another book uses the same CardDAV UID. Only that owner can read the passage.
+
 - `contacts.contact.list`, `get`, `create`, `update`, `delete`, `duplicates`, `duplicates.all` and `merge` work in the current person's address book. A contact id never grants access.
 - `contacts.batch.create`, `contacts.contact.trash`, `contacts.contact.combine`, `contacts.trash.list`, `contacts.trash.change`, `contacts.duplicates.dismiss` and `contacts.frequent.list` serve personal address-book management over HTTP, MCP, CLI and automation.
 - `contacts.label.list`, `create`, `update`, `delete`, `assign` and `resolve` manage personal contact labels and expand them to emails and workspace user IDs.

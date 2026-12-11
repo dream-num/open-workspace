@@ -121,7 +121,9 @@ p.cp-context[data-sight="file"]::before { background: var(--ow-color-on-surface-
 .cp-turn-actions .ow-fb-controls:not(:has(.ow-fb-panel))::before { content: ""; display: inline-block; width: 1px; height: 16px; margin-inline: 4px 2px;
   background: var(--ow-color-outline-variant); flex: 0 0 auto; }
 .cp-turn-actions .ow-fb-controls:has(.ow-fb-panel) { flex-basis: 100%; flex-direction: column; align-items: flex-start; gap: 8px; }
-.cp-turn-actions .ow-fb-row { gap: 2px; opacity: 1; }
+.cp-turn-actions .ow-fb-row { gap: 2px; }
+.cp-turn:hover .cp-turn-actions .ow-fb-row,
+.cp-turn:focus-within .cp-turn-actions .ow-fb-row { opacity: 1; }
 .cp-copy-answer { width: 32px; height: 32px; }
 /* A tidied transcript waiting to be sent (V5): the words as said above the composer, and the way back to them. */
 .cp-tidy { display: flex; align-items: center; gap: 8px; margin: 0 16px 4px; padding: 8px 8px 8px 12px; border-radius: 12px; background: var(--ow-color-surface-container);

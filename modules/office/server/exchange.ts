@@ -452,7 +452,8 @@ export const exchange: ServerModule = {
         drafts.push(worktree.id);
       }
       return { names: [...names], revision, drafts };
-    });
+    // A person's draft Drive keeps of a document (EN1) is the editor's content as it was: its pictures are read the same way.
+    }, async (_kind, content) => partNamesIn(content));
 
     // The pictures the SDK kept before parts move onto parts of their documents' files, where the worker runs, in the
     // background, each time the server starts; a picture moved already is passed over (pictures-move.ts).

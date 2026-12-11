@@ -512,6 +512,9 @@ export const calendar: ServerModule = {
     const coexistence = createCalendarCoexistence({
       repository: services.find(CALENDAR_COEXISTENCE_REPOSITORY) ?? memoryCalendarCoexistence(),
       calendarRepository: repository,
+      tasks: services.find(TASKS),
+      canRunFor: async (workspace, person) => await context.isOn(workspace, { fresh: true }) && await activePerson(workspace, person),
+      people: (workspace, ids) => memberships?.people(workspace, ids) ?? Promise.resolve([]),
       meetingLink: async (caller, meetingId) => {
         if (!context.config.url || !registry) throw new WorkspaceError("precondition_failed", "A public workspace URL is required to share a meeting link.");
         const { meeting } = await registry.execute("meet.meeting.get", { meeting: meetingId }, caller) as { meeting: { code: string } };
@@ -779,7 +782,7 @@ export const calendar: ServerModule = {
       await configuration?.value<boolean>("calendar.timeInsightsEnabled", placesOf(workspace)) !== false;
     return {
       capabilities: [
-        ...eventCapabilities({ repository, access, reminders, events: services.get(EVENTS), time, busySources, personalTime, enabled: workspace => context.isOn(workspace, { fresh: true }), defaultConferencing, workingLocationEnabled, models: () => services.find(MODELS), registry: () => services.find(CAPABILITIES), agentAccounts: () => services.find(AGENT_ACCOUNTS), delegations: () => services.find(AGENT_DELEGATIONS), meetAttendeeSync: () => services.find(MEET_ATTENDEE_SYNC), addressBook: () => services.find(ADDRESS_BOOK), addressBookDirectory: () => services.find(ADDRESS_BOOK_DIRECTORY), writeExternalEvent: coexistence.tryWriteCreatedEvent, ...(memberships ? { memberships } : {}), ...(invitations ? { invitations } : {}) }),
+        ...eventCapabilities({ repository, access, reminders, events: services.get(EVENTS), time, busySources, personalTime, enabled: workspace => context.isOn(workspace, { fresh: true }), defaultConferencing, workingLocationEnabled, models: () => services.find(MODELS), registry: () => services.find(CAPABILITIES), agentAccounts: () => services.find(AGENT_ACCOUNTS), delegations: () => services.find(AGENT_DELEGATIONS), meetAttendeeSync: () => services.find(MEET_ATTENDEE_SYNC), addressBook: () => services.find(ADDRESS_BOOK), addressBookDirectory: () => services.find(ADDRESS_BOOK_DIRECTORY), writeExternalEvent: coexistence.tryWriteCreatedEvent, queueGoogleCancellation: coexistence.queueGoogleCancellation, ...(memberships ? { memberships } : {}), ...(invitations ? { invitations } : {}) }),
         ...calendarCapabilities(repository, services.get(EVENTS), time),
         ...visitorBookingCapabilities(publishedBookings),
         ...appointmentCapabilities(repository, access, time, services.get(EVENTS)),

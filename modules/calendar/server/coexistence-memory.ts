@@ -3,11 +3,13 @@ import type {
   CalendarExternalAccountRecord,
   CalendarExternalBusySpanRecord,
   CalendarProviderConnectionRecord,
+  GoogleEventLink,
 } from "./coexistence-repository.ts";
 
 /* In-memory CalendarCoexistenceRepository for fast unit tests. */
 export function memoryCalendarCoexistence(): CalendarCoexistenceRepository {
   let state = {
+    links: new Map<string, GoogleEventLink>(),
     connections: new Map<string, CalendarProviderConnectionRecord>(),
     accounts: new Map<string, CalendarExternalAccountRecord>(),
     busy: new Map<string, CalendarExternalBusySpanRecord>(),
@@ -17,6 +19,11 @@ export function memoryCalendarCoexistence(): CalendarCoexistenceRepository {
   const busyKey = (s: CalendarExternalBusySpanRecord) => `${s.workspace}\n${s.accountId}\n${s.startAt}\n${s.endAt}\n${s.busyKind}`;
 
   const store: Omit<CalendarCoexistenceRepository, "atomically"> = {
+    async googleEventLinks(workspace, accountId) {
+      return [...state.links.values()].filter(link => link.workspace === workspace && link.accountId === accountId).map(copy);
+    },
+    async putGoogleEventLink(link) { state.links.set(JSON.stringify([link.workspace, link.accountId, link.googleId]), copy(link)); },
+    async removeGoogleEventLink(workspace, accountId, id) { state.links.delete(JSON.stringify([workspace, accountId, id])); },
     async providerConnections(workspace) {
       return [...state.connections.values()]
         .filter((c) => c.workspace === workspace)

@@ -71,7 +71,21 @@ export interface CalendarExternalBusySpanRecord {
   expiresAt: number;
 }
 
+/** Last version observed on both sides. The row survives native event deletion until Google acknowledges it. */
+export interface GoogleEventLink {
+  workspace: string;
+  accountId: string;
+  eventId: string;
+  googleId: string;
+  etag: string;
+  version: number;
+  cancelRequested?: boolean;
+}
+
 export interface CalendarCoexistenceRepository {
+  googleEventLinks(workspace: string, accountId: string): Promise<GoogleEventLink[]>;
+  putGoogleEventLink(link: GoogleEventLink): Promise<void>;
+  removeGoogleEventLink(workspace: string, accountId: string, googleId: string): Promise<void>;
   /** Provider connections configured for an organization (Migration 710). */
   providerConnections(workspace: string): Promise<CalendarProviderConnectionRecord[]>;
   providerConnection(workspace: string, id: string): Promise<CalendarProviderConnectionRecord | undefined>;

@@ -24,15 +24,14 @@ const session = (page: Page) => page.request.get(api("session")).then((response)
 interface Summary { id: string; name: string; role: string }
 
 let accounts: Page[];
-test.beforeAll(async ({ browser }) => { accounts = await prepareAccounts(browser, "Ada Lovelace"); });
+test.beforeAll(async ({ browser }) => { accounts = await prepareAccounts(browser, "Ada Lovelace", "Katherine Johnson"); });
 test.afterAll(async () => { await closeAccounts(accounts ?? []); });
 
-test("a deployment's administrator makes an organization, and its owner runs it from Admin", async ({ browser }) => {
+test("a deployment's administrator makes an organization, and its owner runs it from Admin", async () => {
   test.setTimeout(180_000);
   const name = `Analytical Engines ${Date.now()}`;
   // Each person has a browser of their own.
-  const [hedyPage, adaPage] = accounts;
-  const katherinePage = await browser.newPage();
+  const [hedyPage, adaPage, katherinePage] = accounts;
 
   // Hedy signs in: she administers the deployment, and owns its first organization.
   await expect(account(hedyPage, "Hedy Lamarr")).toBeVisible();
@@ -43,8 +42,12 @@ test("a deployment's administrator makes an organization, and its owner runs it 
   try {
     // Katherine is to come in by invitation only: for this test the first organization takes in nobody else, and
     // she is in none of the organizations an earlier run made, nor invited to one.
-    for (const each of (hedy.workspaces as Summary[])) {
-      await workIn(hedyPage, each.id);
+    // Only visit Katherine's organizations. Other fixtures include HTTPS-only organizations.
+    const katherine = await session(katherinePage);
+    const affected = new Set((katherine.workspaces as Summary[]).map(each => each.id));
+    for (const invitation of katherine.invitations) affected.add(invitation.workspace);
+    for (const id of affected) {
+      await workIn(hedyPage, id);
       const members = await call<{ userId: string; email?: string }[]>(hedyPage, "organization.member.list");
       const her = members.find((member) => member.email === "katherine@example.com");
       if (her) await call(hedyPage, "organization.member.remove", { userId: her.userId });
@@ -221,6 +224,5 @@ test("a deployment's administrator makes an organization, and its owner runs it 
     // Restore the first organization's admission policy for the next run.
     await workIn(hedyPage, "default");
     await call(hedyPage, "organization.organization.update", { joinPolicy: "anyone" });
-    await katherinePage.close();
   }
 });

@@ -228,6 +228,8 @@ test.describe("UI polish, layout & interactive health audit", () => {
       // Meet home: centered agenda column (1052px), unified pill code capsule, 40×40 Calendar link, 3D Hairline illustration, and 56px empty-state New pill
       await page.goto("/#/meet");
       await expect(page.getByRole("button", { name: "New meeting", exact: true })).toBeVisible();
+      // Meetings made for later by other tests are shown on today's agenda.
+      await page.getByRole("button", { name: "Next week", exact: true }).click();
       await expect(page.locator(".mh-illustration .atmo-hairline-svg")).toBeVisible();
       await assertNoOverflowOrRawKeys(page, "Meet 1440x900");
       for (const vp of [{ width: 1440, height: 900 }, { width: 1920, height: 1080 }]) {
@@ -256,9 +258,7 @@ test.describe("UI polish, layout & interactive health audit", () => {
         expect(meetLayout.codeRadius, "Meet code+Join bar is a full pill capsule").toBeGreaterThanOrEqual(24);
         expect(meetLayout.calW, "Meet calendar shortcut button is 40px wide").toBe(40);
         expect(meetLayout.calH, "Meet calendar shortcut button is 40px tall").toBe(40);
-        if (meetLayout.emptyNewH > 0) {
-          expect(meetLayout.emptyNewH, "Meet empty-state New button is 56px tall").toBe(56);
-        }
+        expect(meetLayout.emptyNewH, "Meet empty-state New button is 56px tall").toBe(56);
       }
       await page.setViewportSize({ width: 1440, height: 900 });
       // Meet New meeting dropdown & Create a meeting for later modal dialog

@@ -2,6 +2,7 @@ import type { AppManifest } from "@open-workspace/client-core/apps";
 import { FileAppHome } from "@open-workspace/client-core/home";
 import { registerMessages } from "@open-workspace/client-core/i18n";
 import { FileImage } from "@open-workspace/client-core/ui/icons";
+import { ImageMiniature } from "./ImageMiniature";
 
 registerMessages("images", { "en-US": () => import("./messages"), "zh-CN": () => import("./messages.zh-CN") });
 
@@ -24,6 +25,7 @@ export const media: AppManifest = {
     label: "Image", plural: "Images", title: "Untitled image",
     color: "#d93025", icon: FileImage,
     frame: "sheet",
+    Miniature: ImageMiniature,
     // An image file starts from a picture, never from nothing.
     creatable: false,
     // The same list as IMPORTS in ./editor, which loads only when a file opens, and TIFF, which the server converts.

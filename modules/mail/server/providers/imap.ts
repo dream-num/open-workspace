@@ -1,10 +1,11 @@
+import { fileLinksHeader, listedAttachments } from "../list-files.ts";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type {
-  MailAbilities, MailAttachment, MailboxAccess, MailFolder, MailFolderCount, MailMessage, MailPage, MailProvider, MailSearch, MailSummary, MailThread, OutgoingDraft, OutgoingMessage, SendOutcome,
+  MailAbilities, MailAttachment, MailboxAccess, MailFolder, MailFolderCount, MailMessage, ProviderMailPage, MailProvider, MailSearch, MailSummary, MailThread, OutgoingDraft, OutgoingMessage, SendOutcome,
 } from "@open-workspace/mail-contracts";
 import type { MailCredentials } from "../accounts.ts";
 import { languagesOf, sentDateOf } from "../dates.ts";
-import { addressesOf, messageIdsOf, parseMessage, previewOf, writeMessage } from "../mime.ts";
+import { mimeFileName, decodeMimeParameters, addressesOf, messageIdsOf, parseMessage, previewOf, writeMessage } from "../mime.ts";
 import type { ImapFeatures, MailBindingRecord } from "../repository.ts";
 import { astring, imapSession, OAuthUnsupported, ServerUnreachable, SignInRefused, searchDate, type ImapFolder, type ImapSecret, type ImapSession, type ImapValue } from "./imap-client.ts";
 import { smtpCheck, smtpSend } from "./smtp-client.ts";
@@ -60,6 +61,31 @@ const flagsOf = (map: Map<string, ImapValue>) => ((map.get("FLAGS") as ImapValue
 /** Whether a BODYSTRUCTURE names a part given as an attachment. */
 const attached = (value: ImapValue | undefined): boolean => Array.isArray(value) ? value.some((entry) => (typeof entry === "string" && entry.toLowerCase() === "attachment") || attached(entry)) : false;
 
+/** RFC 3501 BODYSTRUCTURE supplies MIME part numbers even when the bytes lie beyond the preview prefix. */
+function imapFiles(value: ImapValue | undefined, id: string, path = ""): MailAttachment[] {
+  if (!Array.isArray(value)) return [];
+  if (Array.isArray(value[0])) {
+    const files: MailAttachment[] = [];
+    for (let i = 0; Array.isArray(value[i]); i++) files.push(...imapFiles(value[i], id, path ? path + "." + (i + 1) : String(i + 1)));
+    return files;
+  }
+  const type = String(value[0]).toLowerCase() + "/" + String(value[1]).toLowerCase();
+  const disposition = value.find(item => Array.isArray(item) && typeof item[0] === "string" && /^(inline|attachment)$/i.test(item[0]));
+  const role = Array.isArray(disposition) ? String(disposition[0]).toLowerCase() : undefined;
+  if (role !== "attachment" && value[3]) return [];
+  function parameter(parameters: ImapValue | undefined, key: string) {
+    if (!Array.isArray(parameters)) return undefined;
+    const entries: [string, string][] = [];
+    for (let i = 0; i + 1 < parameters.length; i += 2) {
+      if (parameters[i] && parameters[i + 1]) entries.push([String(parameters[i]), String(parameters[i + 1])]);
+    }
+    return decodeMimeParameters(entries).get(key);
+  }
+  const name = mimeFileName(type, role, parameter(Array.isArray(disposition) ? disposition[1] : null, "filename") ?? parameter(value[2], "name"));
+  if (!name) return [];
+  return [{ blobId: id + "/" + (path || "1"), type, name, size: Number(value[6]) || 0 }];
+}
+
 /** The folders a role is found in. */
 function rolesOf(list: ImapFolder[]) {
   const folders = list.filter(folder => !folder.flags.includes("\\noselect"));
@@ -109,7 +135,7 @@ export function imapProvider(credentials: MailCredentials) {
     }
   }
 
-  async function summaries(session: ImapSession, folder: string, validity: string, uids: number[]): Promise<(MailSummary & { at: number })[]> {
+  async function summaries(session: ImapSession, folder: string, validity: string, uids: number[], fileLinkHeaders: Map<string, string>): Promise<(MailSummary & { at: number })[]> {
     const fetched = await session.fetch(uids, `UID FLAGS INTERNALDATE BODYSTRUCTURE BODY.PEEK[]<0.${START}>`);
     return fetched.map((map) => {
       const parsed = parseMessage(bodyOf(map));
@@ -117,8 +143,16 @@ export function imapProvider(credentials: MailCredentials) {
       const flags = flagsOf(map);
       const messageId = messageIdsOf(parsed.header("message-id"))[0];
       const at = Date.parse(String(map.get("INTERNALDATE") ?? "")) || 0;
+      const id = idOf({ folder, validity, uid });
+      const links = parsed.header(fileLinksHeader);
+      if (links) fileLinkHeaders.set(id, links);
+      const attachments = imapFiles(map.get("BODYSTRUCTURE"), id);
+      // A few servers omit extended BODYSTRUCTURE fields. The bounded MIME prefix still identifies smaller attachments.
+      if (!attachments.length) attachments.push(...listedAttachments(parsed.attachments).map(file => ({
+        name: file.name, type: file.type, size: file.size, blobId: id + "/" + file.blobId,
+      })));
       return {
-        id: idOf({ folder, validity, uid }), ...(messageId ? { messageId } : {}), from: addressesOf(parsed.header("from"))[0] ?? "", to: addressesOf(parsed.header("to")),
+        id, ...(attachments.length ? { attachments } : {}), ...(messageId ? { messageId } : {}), from: addressesOf(parsed.header("from"))[0] ?? "", to: addressesOf(parsed.header("to")),
         subject: parsed.header("subject") ?? "", receivedAt: at, at, ...(sentDateOf(parsed.header("date")) ? { sent: sentDateOf(parsed.header("date")) } : {}), preview: previewOf(parsed.text), unread: !flags.includes("\\seen"), starred: flags.includes("\\flagged"), hasAttachment: attached(map.get("BODYSTRUCTURE")),
       };
     });
@@ -209,7 +243,7 @@ export function imapProvider(credentials: MailCredentials) {
     async list(workspace, mailbox, query) {
       return (await provider.search(workspace, { address: mailbox }, { folder: "inbox", limit: query.limit })).messages;
     },
-    async search(workspace, access, query): Promise<MailPage> {
+    async search(workspace, access, query): Promise<ProviderMailPage> {
       return within(workspace, access, async (session) => {
         const listed = await session.list();
         const roles = rolesOf(listed);
@@ -232,15 +266,16 @@ export function imapProvider(credentials: MailCredentials) {
           .sort((left, right) => right.at - left.at);
         const page = kept.slice(position, position + query.limit);
         const messages: MailSummary[] = [];
+        const fileLinkHeaders = new Map<string, string>();
         for (const name of where) {
           const mine = page.filter((entry) => entry.folder === name);
           if (!mine.length) continue;
           await session.select(name);
-          messages.push(...(await summaries(session, name, mine[0].validity, mine.map((entry) => entry.uid))).map(({ at: _at, ...summary }) => summary));
+          messages.push(...(await summaries(session, name, mine[0].validity, mine.map((entry) => entry.uid), fileLinkHeaders)).map(({ at: _at, ...summary }) => summary));
         }
         const order = new Map(page.map((entry, index) => [idOf(entry), index]));
         messages.sort((left, right) => (order.get(left.id) ?? 0) - (order.get(right.id) ?? 0));
-        return { messages, total: kept.length, position };
+        return { messages, total: kept.length, position, fileLinkHeaders };
       });
     },
     async watchInbox(workspace, access, signal, listening, changed) {

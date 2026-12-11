@@ -131,6 +131,7 @@ export { Crop } from "./Crop";
 export { Rotate90Ccw } from "./Rotate90Ccw";
 export { LogOut } from "./LogOut";
 export { Mail } from "./Mail";
+export { MailOpen } from "./MailOpen";
 export { Maximize } from "./Maximize";
 export { Menu } from "./Menu";
 export { Monitor } from "./Monitor";

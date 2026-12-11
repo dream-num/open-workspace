@@ -11,8 +11,8 @@ import { animated, MAX_PIXELS, MAX_SIDE, sniffed, type PictureRefusal } from "@o
  * picture's bytes are kept, in a part of the file or inside its content, is decided by the editor (editor.tsx).
  */
 
-/** Why a picture cannot become an image file. Each has a message under `media.import.<reason>`. */
-export type Refusal = Extract<PictureRefusal, "type" | "heic" | "animated" | "large" | "decode"> | "bytes";
+/** Why a picture cannot become an image file: the reasons the server names too, and a page without one's limit of bytes. Each has a message (./make.ts). */
+export type Refusal = PictureRefusal | "bytes";
 export class ImportRefused extends Error {
   reason: Refusal;
   constructor(reason: Refusal) { super(reason); this.reason = reason; }

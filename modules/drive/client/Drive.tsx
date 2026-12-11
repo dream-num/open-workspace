@@ -38,8 +38,8 @@ import { arrangeNavigation, NAVIGATION_SEPARATOR, navigationGroups, type Navigat
 import { composing, limited, limitedInput, NAME_LENGTH, UserText } from "@open-workspace/client-core/text";
 import { AppsLauncher, download, errorText, FileDialog, filePath, ProductIcon, ShareDialog, type Action, NewMark } from "@open-workspace/client-core/shell";
 import { AppPanels } from "@open-workspace/client-core/panels";
-import { createFile, createFromUpload, deleteFile, duplicateFile, filesChanged, filesPlace, readContent, sharingHere, updateFile } from "@open-workspace/client-core/storage";
-import { convertsOnUpload, editorsFor, uploadFormatLabel, uploadIcon, uploadTone, viewerFor } from "@open-workspace/client-core/uploads";
+import { createFile, deleteFile, duplicateFile, filesChanged, filesPlace, readContent, sharingHere, updateFile } from "@open-workspace/client-core/storage";
+import { convertsOnUpload, editorsFor, editUpload, uploadFormatLabel, uploadIcon, uploadTone, viewerFor } from "@open-workspace/client-core/uploads";
 import { RESUMABLE_ABOVE } from "@open-workspace/drive-contracts/uploads";
 import type { MenuEntry, MenuItem, OpenMenu } from "./menus";
 import { FileLabelsEditor } from "./FileLabelsEditor";
@@ -539,7 +539,7 @@ export function Drive({ route, files }: AppPageProps) {
     setCopyError("");
     try {
       if (!(await serverStatus(true))?.ok) throw new Error(t("drive.startTheWorkspaceServerPnpmServe"));
-      const copy = await createFromUpload(copyTarget.file.id, copyTarget.kind, copyName);
+      const copy = await editUpload(copyTarget.file, copyTarget.kind, copyName);
       setCopyTarget(null);
       open(copy);
     } catch (err) {

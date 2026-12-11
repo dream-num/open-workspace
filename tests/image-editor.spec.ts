@@ -312,15 +312,51 @@ test("two people open the same file that keeps its picture inside, and the chang
   await other.close();
 });
 
-test("a moving picture is refused with the reason", async ({ page }) => {
-  // An animated PNG says so in an `acTL` chunk before its picture data; the editor shows one frame, so it refuses it.
-  const still = picture(8, 8), marker = Buffer.from([0, 0, 0, 8, 0x61, 0x63, 0x54, 0x4c, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0]);
-  const moving = Buffer.concat([still.subarray(0, 33), marker, still.subarray(33)]);
+/** Chooses Edit on an uploaded picture in Drive, and confirms. */
+async function edit(page: Page, name: string, mimeType: string, buffer: Buffer) {
   await page.goto("/#/files");
-  await page.getByLabel("File upload").setInputFiles({ name: "moving.png", mimeType: "image/png", buffer: moving });
-  await cell(page, "moving.png").dblclick();
+  await page.getByLabel("File upload").setInputFiles({ name, mimeType, buffer });
+  await cell(page, name).dblclick();
   await page.getByTestId("drive-preview-edit-btn").click();
   await page.getByTestId("drive-edit-copy-confirm").click();
-  await expect(page.getByText("A moving picture cannot be edited here: only its first frame would be kept.")).toBeVisible({ timeout: 30_000 });
+}
+const imageFiles = async (request: APIRequestContext) => (await (await request.get(`${SERVER}/workspace-api/files`)).json() as Listed[]).filter((file) => file.kind === "image");
+
+test("a picture the editor refuses is refused with the reason, and leaves no image file that cannot open", async ({ page, request }) => {
+  // An animated PNG says so in an `acTL` chunk before its picture data; the editor shows one frame, so it refuses it.
+  const still = picture(8, 8), marker = Buffer.from([0, 0, 0, 8, 0x61, 0x63, 0x54, 0x4c, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0]);
+  await edit(page, "moving.png", "image/png", Buffer.concat([still.subarray(0, 33), marker, still.subarray(33)]));
+  const dialog = page.getByTestId("drive-edit-copy-dialog");
+  await expect(dialog.getByRole("alert")).toHaveText("A moving picture cannot be edited here: only its first frame would be kept.");
   await expect(page.getByTestId("image-editor")).toHaveCount(0);
+  expect(await imageFiles(request)).toEqual([]);
+});
+
+test("a picture the browser cannot decode shows no preview rather than a broken one, and is not edited", async ({ page, request }) => {
+  // Named a PNG and begun as a HEIC, as some phones' pictures arrive after they were renamed.
+  await edit(page, "phone.png", "image/png", Buffer.from("\0\0\0\x18ftypheic\0\0\0\0mif1heic", "latin1"));
+  await expect(page.getByTestId("drive-edit-copy-dialog").getByRole("alert")).toContainText("A HEIC picture cannot be edited here");
+  expect(await imageFiles(request)).toEqual([]);
+  await expect(page.getByText("No preview available", { exact: true })).toBeVisible();
+  await expect(page.locator(".dv-stage img")).toHaveCount(0);
+});
+
+test("an uploaded vector picture has a small picture in the file grid, drawn without running what is inside it", async ({ page }) => {
+  const asked: string[] = [];
+  page.on("request", (sent) => { if (sent.url().includes("beyond-the-picture")) asked.push(sent.url()); });
+  await page.goto("/#/files");
+  const vector = '<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 20" width="40" height="20" onload="top.ran = true"><script>top.ran = true</script>'
+    + '<image href="/beyond-the-picture.png" width="5" height="5"/><rect width="40" height="20" fill="#1e8e3e"/></svg>';
+  // With no type, as a browser leaves it for many files.
+  await page.getByLabel("File upload").setInputFiles({ name: "logo.svg", mimeType: "", buffer: Buffer.from(vector) });
+  const shown = cell(page, "logo.svg").locator('img[src^="data:image/webp"]').first();
+  await expect(shown).toBeVisible();
+  expect(await shown.evaluate((image: HTMLImageElement) => {
+    const context = Object.assign(document.createElement("canvas"), { width: image.naturalWidth, height: image.naturalHeight }).getContext("2d")!;
+    context.drawImage(image, 0, 0);
+    const [red, green, blue] = context.getImageData(image.naturalWidth / 2, image.naturalHeight / 2, 1, 1).data;
+    return { size: [image.naturalWidth, image.naturalHeight], green: green > red + 60 && green > blue + 40 };
+  })).toEqual({ size: [416, 208], green: true });
+  expect(await page.evaluate(() => "ran" in window)).toBe(false);
+  expect(asked).toEqual([]);
 });

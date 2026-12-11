@@ -585,7 +585,7 @@ jobs:
             sleep 1
           done
           curl -fsS "$WORKSPACE_COVERS_URL/health/ready"
-          pnpm test:e2e tests/covers.spec.ts
+          pnpm test:e2e tests/covers.spec.ts tests/image-server.spec.ts
       - name: A call carries media through the separate media service
         if: matrix.shard == 2 && matrix.storage == 'local'
         env:

@@ -181,7 +181,7 @@ Needs: MN1, MN2. Decision [0094](../../docs/decisions/0094-mentions-held-then-to
 
 | Id | Scenario | Held by |
 | --- | --- | --- |
-| MN3-1 | @ in the draft of a new thread, of a reply and of an edited comment opens the workspace's people panel; the pick is the comment's own `MENTION` range, the person's id as its `rangeId` | `tests/office-comment-mentions.spec.ts`, `client/mention-text.test.ts` |
+| MN3-1 | @ in the draft of a new thread, of a reply and of an edited comment opens the workspace's people panel; the pick is the comment's own `MENTION` range, the person's id as its `rangeId` | `tests/office-comment-mentions.spec.ts`, `client/comment-mentions.test.ts` |
 | MN3-2 | The panel's keys (arrows, Enter, Tab, Escape) are taken before the comment editor: nothing is sent, no line is broken and the draft stays | `tests/office-comment-mentions.spec.ts` |
 | MN3-3 | Nobody is told of a draft. Once the comment is sent the author sees MN1's notice, and the person is told once after the delay; Undo takes the mention out of the sent comment and nobody is told | `tests/office-comment-mentions.spec.ts`, `apps/api/src/office-comment-mentions.test.ts` |
 | MN3-4 | An edit that keeps a mention tells nobody again, one that names someone new tells only them; a mention edited out, and a comment or a whole thread deleted, within the delay tells nobody | `apps/api/src/office-comment-mentions.test.ts` |

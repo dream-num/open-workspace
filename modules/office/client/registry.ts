@@ -117,9 +117,9 @@ export async function load(kind: OfficeKind): Promise<EditorModule> {
               )
             : undefined;
           const stopTarget = isInteractive ? watchOfficeLinkTarget(session, file.id) : undefined;
-          // @ in the text, for whoever may write in it (MN2). Loaded with its editor's SDK packages, apart from the shell.
+          // @ in the text, for whoever may write in it (MN2), and in comments, for whoever may comment (MN3). Loaded with its editor's SDK packages, apart from the shell.
           let stopMentions: (() => void) | undefined, stopped = false;
-          if (isInteractive && session.mentionHost && file.capabilities?.canEdit !== false) {
+          if (isInteractive && session.mentionHost && (file.capabilities?.canEdit !== false || file.capabilities.canComment)) {
             void import("./mentions").then(({ watchMentions }) => { if (!stopped) stopMentions = watchMentions(container, session.mentionHost!, file); });
           }
           return () => { stopped = true; stopMentions?.(); stopTarget?.(); stopCommentStances?.(); stopPassage?.(); stop(); };

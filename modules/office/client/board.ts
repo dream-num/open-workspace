@@ -199,6 +199,8 @@ export const mount: MountEditor<BoardSession> = async (container, file, data, op
     return {
       api, commands: commandBridge(univer),
       ...(together ? { collaboration: together.collaborationState(univer, api, file.id, joined!.openHistory) } : {}),
+      // @ in a comment, on a board shared through the workspace server (MN3).
+      ...(together && !options.view ? { mentionHost: { kind: "board" as const, injector: univer.__getInjector() } } : {}),
       focusPassage({ anchor }) {
         if (anchor.kind !== "boardElement") return false;
         const data = board.getData(), pageId = data.activePageId ?? data.pageOrder[0];

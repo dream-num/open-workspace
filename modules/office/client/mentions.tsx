@@ -1,11 +1,12 @@
 import { useEffect, useId, useSyncExternalStore } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import {
-  CommandType, DOCS_FORMULA_BAR_EDITOR_UNIT_ID_KEY, DOCS_NORMAL_EDITOR_UNIT_ID_KEY, generateRandomId, ICommandService, IUniverInstanceService,
+  CommandType, DOCS_FORMULA_BAR_EDITOR_UNIT_ID_KEY, DOCS_NORMAL_EDITOR_UNIT_ID_KEY, generateRandomId, ICommandService, isCommentEditorID, IUniverInstanceService,
   type DocumentDataModel, type ICellData, type IDisposable, type Injector, type Workbook,
 } from "@univerjs/core";
 import { DocSelectionManagerService, RichTextEditingMutation, SetTextSelectionsOperation, type IRichTextEditingMutationParams } from "@univerjs/docs";
 import { DocCanvasPopManagerService, IEditorService, ReplaceSelectionCommand } from "@univerjs/docs-ui";
+import { IThreadCommentDataSourceService, ThreadCommentModel, UpdateCommentCommand } from "@univerjs/thread-comment";
 import { ComponentManager, IShortcutService, KeyCode } from "@univerjs/ui";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
@@ -17,6 +18,7 @@ import { mentionHoldCapabilities, type PendingMention, type PendingMentions } fr
 import { officeMentionAnchorOf } from "@open-workspace/core/office-mention";
 import { onAgentPage } from "./agent-page";
 import { worktreeIn } from "./collaboration";
+import { commentMentionBody, settlingMentions, withoutCommentMention } from "./comment-mentions";
 import { isShapeEditor, type ShapeText } from "./mention-shapes";
 import { mentionBody, mentionQuery, mentionSpans, withoutSpan, writableName, type MentionQuery } from "./mention-text";
 import "./mentions.css";
@@ -32,16 +34,22 @@ import "./mentions.css";
  * it for the organization's delay. The page shows MN1's notice, and its Undo also takes the field out of the text, so
  * that what was undone is not left in the document looking like a mention.
  *
+ * In a comment, of any of the editors, the same panel writes the SDK's own mention of a comment instead, and nobody is
+ * mentioned until the comment is sent (MN3; comment-mentions.ts).
+ *
  * The panel is drawn in the SDK's own popup beside the text, which follows the canvas as it scrolls; its keys are
  * taken before the editor sees them while it is open, as a list that owns them does.
  */
 
-/** Where the editors take mentions: the document's own text, a cell's editor and the formula bar, and the text of shapes. */
+/**
+ * Where the editors take mentions: the document's own text, a cell's editor and the formula bar, the text of shapes, and
+ * the comments of all five. A smart table and a whiteboard take them in comments alone.
+ */
 export interface MentionHost {
-  kind: "doc" | "sheet" | "slide";
+  kind: "doc" | "sheet" | "slide" | "base" | "board";
   injector: Injector;
   /** The texts of the document's shapes, for Undo to take a mention out of them. */
-  shapes(): ShapeText[];
+  shapes?(): ShapeText[];
 }
 
 interface Asking { editorId: string; segmentId: string; query: MentionQuery; sheetCell: boolean }
@@ -131,11 +139,16 @@ export function watchMentions(container: HTMLElement, host: MentionHost, file: {
     rememberPick(entry);
     writing = true;
     try {
+      const mentionId = generateRandomId(12), inComment = isCommentEditorID(now.editorId);
+      if (inComment) picked.set(mentionId, entry.id);
       const done = await commands.executeCommand(ReplaceSelectionCommand.id, {
         unitId: now.editorId, segmentId: now.segmentId,
         selection: { startOffset: now.query.start, endOffset: now.query.caret, collapsed: false },
-        body: mentionBody({ id: entry.id, name: entry.name }, { unit: file.id, mentionId: generateRandomId(12), ...knownRevision() }),
+        body: inComment ? commentMentionBody({ id: entry.id, name: entry.name }, { unit: file.id, mentionId })
+          : mentionBody({ id: entry.id, name: entry.name }, { unit: file.id, mentionId, ...knownRevision() }),
       });
+      // A draft mentions nobody: the notice waits until the comment is sent.
+      if (inComment) return;
       // The notice asks the server what it holds for the author: the mention is held once the change is committed.
       if (done) { showNotice(); window.setTimeout(mentionMade, 100); }
     } finally {
@@ -183,7 +196,22 @@ export function watchMentions(container: HTMLElement, host: MentionHost, file: {
   }
   const registered = injector.get(ComponentManager).register(PANEL, Panel);
 
+  /* ---- what a comment is sent with ---- */
+  /** The people picked in drafts here, by the mention's own id, until the comment that names them is kept. */
+  const picked = new Map<string, string>();
+  const comments = injector.has(IThreadCommentDataSourceService) ? injector.get(IThreadCommentDataSourceService) : undefined;
+  const source = comments?.dataSource;
+  if (comments && source) {
+    comments.dataSource = settlingMentions(source, {
+      unit: file.id, picked, newId: () => generateRandomId(12),
+      former: (comment) => injector.get(ThreadCommentModel).getComment(comment.unitId, comment.subUnitId, comment.id)?.text,
+      sent: () => { showNotice(); window.setTimeout(mentionMade, 100); },
+    });
+  }
+
   /* ---- what is typed, wherever the person types it ---- */
+  const inText = host.kind === "doc" || host.kind === "sheet" || host.kind === "slide";
+  const takes = (unitId: string) => isCommentEditorID(unitId) || (inText && (unitId === file.id ? host.kind === "doc" : isShapeEditor(unitId) || (host.kind === "sheet" && SHEET_EDITORS.has(unitId))));
   /** The shape editor that was typed in last. Its text is the shape's once the editor closes, so Undo looks there too. */
   let shapeEditor: string | undefined;
   let pending = 0;
@@ -198,7 +226,7 @@ export function watchMentions(container: HTMLElement, host: MentionHost, file: {
       const params = command.params as IRichTextEditingMutationParams | undefined;
       if (!params || params.isSync) return;
       if (isShapeEditor(params.unitId)) shapeEditor = params.unitId;
-      if (params.unitId === file.id ? host.kind === "doc" : isShapeEditor(params.unitId) || (host.kind === "sheet" && SHEET_EDITORS.has(params.unitId))) later(params.unitId);
+      if (takes(params.unitId)) later(params.unitId);
     } else if (command.id === SetTextSelectionsOperation.id && state.asking) {
       const unitId = (command.params as { unitId?: string } | undefined)?.unitId;
       if (unitId === state.asking.editorId) later(unitId);
@@ -214,10 +242,17 @@ export function watchMentions(container: HTMLElement, host: MentionHost, file: {
       });
     }
   }
+  async function takeOutOfComment(commentId: string, person: string) {
+    const comment = injector.get(ThreadCommentModel).getUnit(file.id).flatMap((thread) => [thread.root, ...thread.children]).find((each) => each.id === commentId);
+    if (!comment) return;
+    const text = withoutCommentMention(comment.text, person);
+    await commands.executeCommand(UpdateCommentCommand.id, { unitId: file.id, subUnitId: comment.subUnitId, payload: { commentId, text: structuredClone(text) } });
+  }
   async function takeOut(mentions: PendingMention[]) {
     for (const mention of mentions) {
       const anchor = officeMentionAnchorOf(mention.anchor);
       if (!anchor || anchor.unit !== file.id || mention.resource?.id !== file.id) continue;
+      if (anchor.place === "comment") { await takeOutOfComment(anchor.mentionId, mention.person.id); continue; }
       // Every copy of it, wherever it stands now: a mention pasted or moved keeps its id.
       if (anchor.place === "text" && host.kind === "doc") {
         const unit = instances.getUnit<DocumentDataModel>(file.id);
@@ -225,7 +260,7 @@ export function watchMentions(container: HTMLElement, host: MentionHost, file: {
         for (const segmentId of segments) await takeOutOfText(file.id, segmentId, anchor.mentionId);
       } else if (anchor.place === "shape") {
         if (shapeEditor) await takeOutOfText(shapeEditor, "", anchor.mentionId);
-        for (const shape of host.shapes()) {
+        for (const shape of host.shapes?.() ?? []) {
           const data = shape.data();
           let body = data?.body;
           const spans = mentionSpans(body, anchor.mentionId);
@@ -275,6 +310,7 @@ export function watchMentions(container: HTMLElement, host: MentionHost, file: {
     window.clearTimeout(pending);
     for (const key of keys) key.dispose();
     typing.dispose();
+    if (comments && source) comments.dataSource = source;
     close();
     registered.dispose();
     stopped = true;

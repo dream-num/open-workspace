@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { officeMentionAnchor, officeMentionAnchorOf, officeMentionInstruction, officeMentionPerson, officeMentionProperties, writableMentionName } from "./office-mention.ts";
+import { isOfficeMentionId, mentionKeyKind, officeMentionAnchor, officeMentionAnchorOf, officeMentionInstruction, officeMentionPerson, officeMentionProperties, writableMentionName } from "./office-mention.ts";
 
 test("a mention's instruction carries the person's id and reads back", () => {
   assert.equal(officeMentionInstruction("u1"), "APP_MENTION \"u1\"");
@@ -27,6 +27,13 @@ test("an anchor names the unit and the mention's id, and reads back", () => {
 test("a field's properties name the person, the document and the mention, and only what its writer said", () => {
   const field = { fieldType: "APP_MENTION", instruction: "APP_MENTION \"u1\"", sourceKind: "complex", pickedIn: "f1", mentionId: "m1" };
   assert.deepEqual(officeMentionProperties("u1", { unit: "f1", mentionId: "m1" }), field);
-  assert.deepEqual(officeMentionProperties("u1", { unit: "f1", mentionId: "m1", revision: 0, withoutNotifying: true }), { ...field, pickedAt: 0, withoutNotifying: true });
+  assert.deepEqual(officeMentionProperties("u1", { unit: "f1", mentionId: "m1", withoutNotifying: true }), { ...field, withoutNotifying: true });
   assert.deepEqual([writableMentionName("Lina"), writableMentionName(" "), writableMentionName("a\u2028b")], [true, false, false]);
+});
+
+test("an id in a field is a short string of whole characters; the kinds of text of a document are kept under one", () => {
+  for (const id of ["a", "0b57d0aF", "\ud83d\ude00", "x".repeat(128)]) assert.equal(isOfficeMentionId(id), true, id);
+  for (const id of ["", "x".repeat(129), "a\u0000", "\ud800", "a\udc00b", 4, null, undefined, {}]) assert.equal(isOfficeMentionId(id), false, String(id));
+  assert.equal(officeMentionPerson("APP_MENTION \"b\ud800\""), undefined);
+  assert.deepEqual(["text", "cell", "shape", "comment", "message"].map(mentionKeyKind), ["text", "text", "text", "comment", "message"]);
 });

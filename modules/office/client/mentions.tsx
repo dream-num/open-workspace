@@ -15,8 +15,6 @@ import { rememberPick } from "@open-workspace/client-core/people/directory";
 import { FILE_RESOURCE_TYPE } from "@open-workspace/core/files";
 import { mentionHoldCapabilities, type PendingMention, type PendingMentions } from "@open-workspace/core/mention";
 import { officeMentionAnchorOf } from "@open-workspace/core/office-mention";
-import { onAgentPage } from "./agent-page";
-import { worktreeIn } from "./collaboration";
 import { isShapeEditor, type ShapeText } from "./mention-shapes";
 import { mentionBody, mentionQuery, mentionSpans, withoutSpan, writableName, type MentionQuery } from "./mention-text";
 import "./mentions.css";
@@ -111,16 +109,6 @@ export function watchMentions(container: HTMLElement, host: MentionHost, file: {
       { componentKey: PANEL, direction: "vertical", onClickOutside: () => close() }, asking.editorId);
   }
 
-  /**
-   * The document's revision here, which holds nothing of a mention about to be written: the server reads the history
-   * from it on to tell a mention put back from one newly picked. Nothing where the page edits a worktree, whose revisions are its own.
-   */
-  function knownRevision() {
-    if (worktreeIn(file.id) || onAgentPage(file.id, window.location.hash)) return {};
-    const revision = instances.getUnit(file.id)?.getRev();
-    return revision === undefined ? {} : { revision };
-  }
-
   /** Writes the picked person in place of the question, if the question is still the one the list was for. */
   async function pick(entry: PickerEntry) {
     const asked = state.asking;
@@ -134,7 +122,7 @@ export function watchMentions(container: HTMLElement, host: MentionHost, file: {
       const done = await commands.executeCommand(ReplaceSelectionCommand.id, {
         unitId: now.editorId, segmentId: now.segmentId,
         selection: { startOffset: now.query.start, endOffset: now.query.caret, collapsed: false },
-        body: mentionBody({ id: entry.id, name: entry.name }, { unit: file.id, mentionId: generateRandomId(12), ...knownRevision() }),
+        body: mentionBody({ id: entry.id, name: entry.name }, { unit: file.id, mentionId: generateRandomId(12) }),
       });
       // The notice asks the server what it holds for the author: the mention is held once the change is committed.
       if (done) { showNotice(); window.setTimeout(mentionMade, 100); }

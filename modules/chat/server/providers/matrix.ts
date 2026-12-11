@@ -41,6 +41,13 @@ const sdk = () => loaded ??= import("matrix-js-sdk");
 
 /** The key of the workspace's own record in a message's content. */
 export const RECORD = "org.openworkspace.message";
+/** A video message's description as the workspace writes it (CHAT-166). */
+const isClip = (value: unknown): value is { kind: "video"; seconds: number; width: number; height: number } => {
+  const clip = value as Record<string, unknown> | undefined;
+  return Boolean(clip) && clip!.kind === "video" && typeof clip!.seconds === "number" && clip!.seconds > 0
+    && Number.isInteger(clip!.width) && Number.isInteger(clip!.height);
+};
+
 /** How a transcript's event is related to its voice message. */
 export const TRANSCRIPT = "org.openworkspace.transcript";
 /** The keys other Matrix clients read a voice message by, unstable until their proposals are merged. */
@@ -222,6 +229,7 @@ export function matrixProvider(settingsOf: (workspace: string) => Promise<Matrix
       id: message.id, mentions: message.mentions, everyone: message.everyone, files: message.files,
       ...(message.links?.length ? { links: message.links } : {}),
       ...(proof ? { pickProof: proof } : {}), ...(message.app ? { app: message.app } : {}), ...(message.meeting ? { meeting: message.meeting } : {}),
+      ...(message.clip ? { clip: message.clip } : {}),
       ...(message.audience && audience ? { audience: message.audience, audienceProof: audience } : {}),
       ...(message.shared && shared ? { shared: message.shared, sharedProof: shared } : {}),
     };
@@ -272,6 +280,8 @@ export function matrixProvider(settingsOf: (workspace: string) => Promise<Matrix
       everyone: Boolean(record.everyone), files: Array.isArray(record.files) ? record.files.filter((file) => typeof file === "string") : [],
       ...(Array.isArray(record.links) && record.links.length ? { links: record.links } : {}),
       ...(record.meeting ? { meeting: record.meeting } : {}), ...(root ? { root } : {}), ...(voice ? { voice } : {}),
+      // A video message's description, kept only when it is one: another client's key of the same name is not trusted.
+      ...(isClip(record.clip) ? { clip: { kind: "video" as const, seconds: record.clip.seconds, width: record.clip.width, height: record.clip.height } } : {}),
     };
   }
 

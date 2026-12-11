@@ -117,9 +117,9 @@ const conversation: JsonSchema = {
     history: { type: "object", properties: { member: policy, guest: policy } },
     voiceMessageSeconds: { type: "integer", description: "The longest voice message that may be sent here, in seconds." },
     capture: {
-      type: "object", description: "What the composer may capture here, by the organization's settings: a screenshot, a screen recording, and the longest recording in seconds. Capturing is the client's own act; what it makes is sent as an ordinary file.",
+      type: "object", description: "What the composer may capture here, by the organization's settings: a screenshot, a screen recording, and the longest recording in seconds; and whether video messages are recorded here, and the longest. Capturing is the client's own act; what it makes is sent as an ordinary file.",
       required: ["screenshots", "screenRecording", "screenRecordingSeconds"],
-      properties: { screenshots: { type: "boolean" }, screenRecording: { type: "boolean" }, screenRecordingSeconds: { type: "integer" } },
+      properties: { screenshots: { type: "boolean" }, screenRecording: { type: "boolean" }, screenRecordingSeconds: { type: "integer" }, videoMessage: { type: "boolean" }, videoMessageSeconds: { type: "integer" } },
     },
     encrypted: { type: "boolean", description: "The conversation is end-to-end encrypted: voice input listens on the device only." },
     historyEnabled: { type: "boolean", description: "Whether conversation history is currently on or off for this conversation." },
@@ -248,6 +248,11 @@ const voice: JsonSchema = {
     language: { type: "string" },
   },
 };
+const clip: JsonSchema = {
+  type: "object", required: ["kind", "seconds", "width", "height"],
+  description: "A video message (CHAT-166): the message's one file is the sender's camera recording, of this length and size. Sent where chat.videoMessages.enabled holds for the sender and no longer than chat.videoMessage.maxSeconds.",
+  properties: { kind: { type: "string", enum: ["video"] }, seconds: { type: "number", exclusiveMinimum: 0 }, width: { type: "integer", minimum: 0 }, height: { type: "integer", minimum: 0 } },
+};
 const meeting: JsonSchema = {
   type: "object",
   description: "A meeting card: its title, the link that joins it, and optionally its scheduled time window and agenda.",
@@ -260,7 +265,7 @@ const message = {
     position: { type: "integer" }, sender: chatAuthorSchema, sentAt: { type: "integer" }, text: { type: "string", description: "With Google Chat's marks: *bold*, _italic_, ~strike~, `code`. For a voice message, its transcript." },
     mentions: { type: "array", items: mentionSchema }, everyone: { type: "boolean" }, files: { type: "array", items: fileCard },
     links: { type: "array", items: resolvedCardSchema, description: "Workspace resource links recognized in this message, resolved per reader." },
-    meeting, linkPreview: outsideLinkPreviewSchema, meetingProposal: spaceMeetingViewSchema, poll: chatPollViewSchema, survey: chatSurveyViewSchema, voice, task: threadTaskSchema,
+    meeting, linkPreview: outsideLinkPreviewSchema, meetingProposal: spaceMeetingViewSchema, poll: chatPollViewSchema, survey: chatSurveyViewSchema, voice, clip, task: threadTaskSchema,
     edited: { type: "integer" }, removed: { type: "object", properties: { at: { type: "integer" }, by: { type: "string" }, kind: { type: "string", enum: [...removalKinds] }, mode: { type: "string", enum: [...messageTakeBackModes] } } },
     expiresAt: { type: "integer", description: "Effective server expiry timestamp in epoch milliseconds when the message has a history-off or ephemeral deadline." },
     readTriggeredAt: { type: "integer", description: "Server timestamp when recipient first displayed an ephemeral message." },
@@ -803,7 +808,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
         mentions: { type: "array", items: mentionSchema }, everyone: { type: "boolean", description: "Mentions everyone, as @all in the text." },
         files: { type: "array", items: { type: "string" }, maxItems: 20, description: "Drive file ids the caller can open, from drive.file.list." },
         links: { type: "array", items: storedResourceLinkSchema, maxItems: 20, description: "Optional workspace resource links to attach as cards (re-parsed and capped at 5 by the server; omitted to auto-extract from text)." },
-        meeting,
+        meeting, clip,
         linkPreview: { oneOf: [outsideLinkPreviewSchema, { type: "null" }], description: "Optional outside https link preview from chat.link.preview to attach to this message, or null when the sender removed it before sending." },
         share: { type: "string", enum: ["viewer", "editor"], description: "Shares the files with the conversation as it posts them: its members can view or edit them for as long as they are in it." },
         id: string("An id of the caller's choosing, 8 to 64 letters, digits, dashes or underscores, so that sending again posts once."),

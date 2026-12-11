@@ -77,6 +77,14 @@ Still different from Google:
 - The triangles of bullets and numbering list the SDK's six presets in words; Google shows pictures. The checklist has one preset and no triangle.
 - The editing mode button is narrower than Google's 161px, and Suggesting and Viewing cannot be used.
 
+## Mentions in the text
+
+MN2 ([decision 0094](../decisions/0094-mentions-held-then-told-and-in-the-editors.md), points 1 and 4). Typing @ at the start of a word in a document's body, header or footer, or in a cell, opens the workspace's one people list ([README.md](README.md#people), "Picker and @ menu"): people only, filled from the directory, under the @ in the SDK's popup, which follows the canvas as it scrolls. ↑ and ↓ move, Enter or Tab picks, Escape closes it until another @ is typed; a click picks without leaving the text. In a cell that starts with `=` or `'` it does not open. The panel is the people list's own: up to 400 px wide here, since it stands in the text rather than under a field, and up to 392 px high.
+
+The pick is "@" and the name, a field with the person's id, and a plain space after it. The SDK draws a field as text only, so a mention is text in the colors of Google's person chip, `#0b57d0` on `#e9eef6`; Google Docs inserts a people chip for an @, which shows related information on hover and grants no access by itself ([Google's help on smart chips](https://support.google.com/docs/answer/10710316)); the SDK cannot draw a chip, so none is faked here, and the card on hover is MN4's. These values are chosen from Google's palette, not measured: the on-screen comparison with Google Docs in the Business Plus organization was not made in this step.
+
+After a pick the author sees the platform's notice "… will be notified in N seconds · Undo" ([README.md](README.md#people), "Notice after a mention (MN1)"); its Undo also takes the mention out of the text. A cell whose draft became a formula while it holds a mention is not committed: the SDK's message says "A mention cannot be in a formula. Remove the mention, or write the cell as text."
+
 ## Where the snapshot download went
 
 A "Download snapshot" button used to sit where Google has Share. The Univer snapshot is now under **File › Download › Univer snapshot (.univer.json)**, and "Download" on an editor's file in Drive gives the same format.

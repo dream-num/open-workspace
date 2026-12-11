@@ -134,6 +134,28 @@ Needs: T1, AP5; the models module's A1, A2, A6 and V5. Requirements GEN-001 to G
 | GEN-AT-10 | Ada describes a picture in Slides and in Docs, sees the preview before anything changes, and inserts it on her click at the saved revision; permissions, protected files, MIME/magic-byte validation and agent-review holds are enforced | GEN-009, GEN-010, GEN-011, GEN-012, GEN-014 | `apps/api/src/office-illustrations.test.ts` on SQLite and PostgreSQL over HTTP and MCP, `server/generate/illustration.test.ts`, `tests/bp19-illustrations.spec.ts` |
 | GEN-AT-11 | With an allowance of one, the second request of the month is refused with the allowance's name, its number and the day it starts again, in the page and over HTTP and MCP | GEN-013, GEN-014 | `apps/api/src/bp19-allowances.test.ts` on SQLite and PostgreSQL over HTTP and MCP, `modules/models/server/allowances.test.ts`, `tests/bp19-allowances.spec.ts` |
 
+## MN2: Mentions in the text (in progress)
+
+Needs: PE1, W8, MN1. Decision [0094](../../docs/decisions/0094-mentions-held-then-told-and-in-the-editors.md), points 1, 2, 4, 6 and 8 (the `notice` and `discuss` stages); requirements PEO-003 to PEO-007 in [requirements-people-and-mentions.md](../../docs/requirements-people-and-mentions.md). Issue [#1291](https://github.com/dream-num/open-workspace/issues/1291).
+
+1. The contract in `platform/core/src/office-mention.ts`: the field and its instruction, and the anchor of each mention (unit, segment, sheet or page, range id). Done
+2. The server reads the `APP_MENTION` fields of each committed revision of a main document or workbook, compares them with the revision before and publishes `office.mention.created` and `office.mention.removed` through MN1's contract, for members who may read the document; a field in a formula is refused where any change is submitted (`server/mentions.ts`, `server/commit-delivery.ts`, `server/collaboration.ts`). Done
+3. Programs: `office.mention.list`; `office.doc.read` with the names the directory has now; `office.sheet.read` with a rich-text cell's text and its mentions. Done
+4. The page: @ in a document's body, headers and footers and in a cell opens the client core's people list in the SDK's popup, the pick is written with `ReplaceSelectionCommand`; MN1's notice, whose Undo also takes the field out; the SDK's people source answered from the directory; a formula holding a mention is not committed (`client/mentions.tsx`, `client/mention-text.ts`, `client/mention-io.ts`, `client/sheet.ts`). Done
+5. Shapes in Slides, Docs and Sheets, and the formula bar as the place of input verified in the page. Planned ([DESIGN.md](DESIGN.md#open))
+
+| Id | Scenario | Held by |
+| --- | --- | --- |
+| MN2-1 | @ in a document's body opens the workspace's people panel; the pick is a `FIELD` with the person's id in its instruction, styled as a mention | `tests/office-mentions.spec.ts`, `client/mention-text.test.ts` |
+| MN2-2 | @ in a cell does the same in the cell's text; in a cell that is a formula the panel stays closed; a field forced into a formula is refused from a session and from a program's tool | `tests/office-mentions.spec.ts`, `apps/api/src/office-mentions.test.ts` (both databases, HTTP and MCP), `server/mentions.test.ts` |
+| MN2-3 | The author sees MN1's notice; Undo takes the mention out of the text and nobody is told | `tests/office-mentions.spec.ts` |
+| MN2-4 | Left in place, the person's bell shows it after the organization's delay | `tests/office-mentions.spec.ts`, `apps/api/src/office-mentions.test.ts` |
+| MN2-5 | A committed mention is told once; a later commit that keeps it tells nobody again; taking it out publishes its removal, and one taken out within the delay tells nobody | `apps/api/src/office-mentions.test.ts` |
+| MN2-6 | A non-member, and a member who may not read the document, are not told | `apps/api/src/office-mentions.test.ts` |
+| MN2-7 | Text that only looks like a mention, typed without picking, is none (PAT-06) | `tests/office-mentions.spec.ts` |
+| MN2-8 | Programs read each mention with the person's id and current name over HTTP and MCP; a renamed person reads right (PAT-05) | `apps/api/src/office-mentions.test.ts` |
+| MN2-9 | A mention survives reopening and is in a second person's editor | `tests/office-mentions.spec.ts` |
+
 ## Every step
 
 The committed Office event scenarios exercise direct SDK and MCP writes, sheet regions after an OT merge, draft isolation, document/slide/chart changes, and replay after an outbox outage on SQLite and PostgreSQL. [Commit projection tests](server/commit-events.test.ts), [SDK and MCP scenarios](../../apps/api/src/agent-review.test.ts), [recovery tests](../../apps/api/src/office-tool-recovery.test.ts).

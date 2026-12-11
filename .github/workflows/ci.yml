@@ -179,7 +179,7 @@ jobs:
       - name: Enable persistent Node compile cache
         run: echo "NODE_COMPILE_CACHE=$HOME/.cache/ow-node-compile" >> "$GITHUB_ENV"
       - name: Verify the PR reuse and scheduling rules
-        run: node --test .github/scripts/verified-pr-tree.test.mjs .github/scripts/hosted-pr-capacity.test.mjs
+        run: node --test .github/scripts/*.test.mjs
       - run: pnpm install --frozen-lockfile --prefer-offline
       - run: pnpm check
         env:
@@ -313,17 +313,7 @@ jobs:
           for tool in pg_dump pg_restore psql; do install -m 0755 .github/scripts/postgres-recovery-client.sh "$clients/$tool"; done
           echo "$clients" >> "$GITHUB_PATH"
       - name: Unit and API tests, shard ${{ matrix.shard }} of ${{ strategy.job-total }}
-        run: |
-          # The three drills below have their own stricter checks, including zero skipped tests.
-          shopt -s globstar nullglob
-          files=()
-          for file in {platform,modules,protocols,connectors,apps}/**/*.test.ts scripts/*.test.mjs; do
-            case "$file" in
-              apps/api/src/backup-restore-drill.test.ts|apps/api/src/upgrade-drill.test.ts|apps/api/src/univer-compat.test.ts) continue ;;
-            esac
-            files+=("$file")
-          done
-          node --experimental-strip-types --test --test-concurrency=${{ steps.machine.outputs.workers }} --test-shard=${{ matrix.shard }}/${{ strategy.job-total }} "${files[@]}"
+        run: node --experimental-strip-types .github/scripts/test-shards.mjs unit ${{ matrix.shard }} ${{ strategy.job-total }} ${{ steps.machine.outputs.workers }}
         env:
           WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/postgres
           WORKSPACE_TEST_S3_ENDPOINT: http://127.0.0.1:8333
@@ -486,7 +476,7 @@ jobs:
             if [ "$MAIL_SELECTED" = true ]; then test "$NATIVE_MAIL" = success; fi
           fi
 
-  # Build the workspace and its cover render page in parallel. Each browser shard receives both outputs.
+  # Build both pages in parallel. Only the shard running the cover service needs the render page.
   e2e-build:
     needs: changes
     if: needs.changes.outputs.full == 'true' && needs.changes.outputs.code == 'true'
@@ -505,7 +495,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile --prefer-offline
       - if: matrix.directory == 'dist'
-        run: pnpm build
+        # The required static job already runs tsc --noEmit. Keep the size and license checks here.
+        run: node scripts/modules.mjs && pnpm build:bundle
       - if: matrix.directory == 'dist-render'
         run: pnpm build:render
       - name: The optional service draws a spreadsheet with its own dependencies
@@ -570,19 +561,24 @@ jobs:
           name: e2e-dist
           path: dist
       - uses: actions/download-artifact@v4
+        if: matrix.shard == 1 && matrix.storage == 'local'
         with:
           name: e2e-dist-render
           path: dist-render
       - name: Install the CJK system font for offline Drive rendering
         if: runner.os == 'Linux' && runner.environment == 'github-hosted'
         run: |
-          if ! dpkg -s fonts-wqy-zenhei 2>/dev/null | grep -qx 'Status: install ok installed'; then
+          if ! dpkg -s fonts-wqy-zenhei 2>/dev/null | grep -qx 'Status: install ok installed' &&
+             ! sudo apt-get install -y --no-install-recommends fonts-wqy-zenhei; then
             sudo apt-get update -qq
             sudo apt-get install -y --no-install-recommends fonts-wqy-zenhei
           fi
-      - if: matrix.storage == 'local'
-        # The PR matrix has only local storage. Nightly and manual runs have three shards per storage type.
-        run: pnpm test:e2e --shard=${{ matrix.shard }}/${{ github.event_name == 'pull_request' && strategy.job-total || 3 }}
+      - if: matrix.storage == 'local' && github.event_name == 'pull_request'
+        run: |
+          node .github/scripts/test-shards.mjs browser ${{ matrix.shard }} ${{ strategy.job-total }} "$RUNNER_TEMP/browser-tests"
+          pnpm test:e2e --test-list "$RUNNER_TEMP/browser-tests"
+      - if: matrix.storage == 'local' && github.event_name != 'pull_request'
+        run: pnpm test:e2e --shard=${{ matrix.shard }}/3
       - name: Drive displays the separate service's real cover
         if: matrix.shard == 1 && matrix.storage == 'local'
         env:

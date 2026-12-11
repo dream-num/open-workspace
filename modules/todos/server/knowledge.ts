@@ -1,9 +1,11 @@
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { PassageAnchor } from "@open-workspace/core/knowledge";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
-import type { NativeKnowledgeSource } from "@open-workspace/server-core/knowledge";
-import { productPage, productPassages, productRead } from "@open-workspace/server-core/knowledge-query";
-import { LIST, TODO, type TodoView } from "./definitions.ts";
+import type { Authorization } from "@open-workspace/server-core/authorization";
+import type { IndexedSource, NativeKnowledgeSource } from "@open-workspace/server-core/knowledge";
+import { needsProductGrant, productPage, productPassages, productRead, productResources, productRevisions, productSnapshot } from "@open-workspace/server-core/knowledge-query";
+import { LIST, TODO, todoEvents, type TodoView } from "./definitions.ts";
+import type { TodoRecord, TodoRepository } from "./repository.ts";
 
 export type TaskAnchor = Extract<PassageAnchor, { kind: "task" }>;
 
@@ -19,18 +21,21 @@ export function buildTaskAnchor(todo: Pick<TodoView, "id" | "list">): TaskAnchor
   };
 }
 
-export function todoKnowledge(registry: CapabilityRegistry): NativeKnowledgeSource {
-  function passages(context: ExecutionContext, todo: TodoView) {
+export function todoKnowledge(registry: CapabilityRegistry, repository: TodoRepository,
+  readable: (context: ExecutionContext, id: string) => Promise<TodoRecord>, enabled: (workspace: string) => Promise<boolean>, authorization?: Authorization): IndexedSource {
+  function passages(context: Pick<ExecutionContext, "workspace" | "localization">, todo: TodoView | TodoRecord) {
     if (todo.state === "dismissed") return [];
     const anchor = buildTaskAnchor(todo);
     if (!anchor) return [];
-    return productPassages({ context, type: TODO, id: todo.id, revision: String(todo.version), at: Date.parse(todo.updatedAt),
+    const idOf = (person: string | { id: string }) => typeof person === "string" ? person : person.id;
+    return productPassages({ context, type: TODO, id: todo.id, revision: String(todo.version),
+      at: typeof todo.updatedAt === "number" ? todo.updatedAt : Date.parse(todo.updatedAt),
       places: [{ type: LIST, id: todo.list }], href: "#/calendar/tasks/item/" + encodeURIComponent(todo.id),
-      people: [todo.owner.id, ...(todo.assignedTo ? [todo.assignedTo.id] : []), ...(todo.assignedBy ? [todo.assignedBy.id] : []),
-        ...todo.related.map(person => person.id)], fields: [["title", todo.title], ["notes", todo.notes]] })
+      people: [idOf(todo.owner), ...(todo.assignedTo ? [idOf(todo.assignedTo)] : []), ...(todo.assignedBy ? [idOf(todo.assignedBy)] : []),
+        ...todo.related.map(idOf)], fields: [["title", todo.title], ["notes", todo.notes]] })
       .map(hit => ({ ...hit, anchor }));
   }
-  return {
+  const original: NativeKnowledgeSource = {
     module: "todos", placeTypes: [LIST],
     async search(context, input) {
       if (input.place && (input.place.workspace !== context.workspace || input.place.type !== LIST)) return { hits: [] };
@@ -48,5 +53,41 @@ export function todoKnowledge(registry: CapabilityRegistry): NativeKnowledgeSour
       const row = await productRead<TodoView>(registry, context, "todos.item.get", { item: resource.id });
       return row && passages(context, row).find(hit => hit.key === key);
     },
+  };
+  authorization?.registerSearchTokens?.(TODO, async ({ workspace, id }) => {
+    const row = await repository.todo(workspace, id);
+    if (!row) return;
+    const holder = row.parent ? await repository.todo(workspace, row.parent) ?? row : row;
+    const list = await authorization.indexTokensFor?.({ workspace, type: LIST, id: holder.list });
+    const people = [holder.owner, ...holder.related, ...(holder.assignedTo ? [holder.assignedTo] : []), ...(holder.assignedBy ? [holder.assignedBy] : [])];
+    return { allow: [...new Set([...people.map(person => "user:" + person), ...list?.allow ?? []])], labels: list?.labels ?? [] };
+  });
+  return {
+    module: "todos", private: true, original,
+    events: [...Object.values(todoEvents).map(event => event.type).filter(type => type.startsWith("todos.item.")), todoEvents.listDeleted.type],
+    existing: productResources(TODO, repository.listForIndex),
+    async affected(event) {
+      const { item, next } = event.data as { item?: string; next?: string };
+      return [item, next].flatMap(id => id ? [{ workspace: event.workspace, type: TODO, id }] : []);
+    },
+    affectedPlaces(event) {
+      const { item, list } = event.data as { item: string; list: string };
+      if (event.type === todoEvents.listDeleted.type) return [{ workspace: event.workspace, type: LIST, id: list }];
+      return item ? [{ workspace: event.workspace, type: TODO, id: item }] : [];
+    },
+    async read(resource) {
+      if (resource.type !== TODO || resource.source) return;
+      const row = await repository.todo(resource.workspace, resource.id);
+      if (!row) return;
+      const snapshot = productSnapshot(resource, passages(resource, row));
+      if (snapshot && row.parent) snapshot.places.push({ ...resource, id: row.parent });
+      return snapshot;
+    },
+    readableRevisions: productRevisions(TODO, enabled, async (context, resource, mode) => {
+      if (resource.source) return;
+      const row = await readable(context, resource.id);
+      if (row.state === "dismissed" || needsProductGrant(context) && !await registry.admitRead("todos.item.get", { item: resource.id }, context, mode)) return;
+      return String(row.version);
+    }),
   };
 }

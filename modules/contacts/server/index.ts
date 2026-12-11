@@ -1505,7 +1505,8 @@ export const contacts: ServerModule = {
     const now = host.now ?? Date.now;
 
     if (registry) {
-      services.find(PASSAGE_SOURCES)?.registerQuery("contacts.contact", contactKnowledge(registry, contactsRepository, accountAddresses, memberships));
+      services.find(PASSAGE_SOURCES)?.register("contacts.contact", contactKnowledge(registry, contactsRepository, accountAddresses, memberships,
+        workspace => host.isOn(workspace, { fresh: true }), services.get(AUTHORIZATION)));
     }
 
     const resolveMemberWorkspace = async (workspace: string, ctx: ExecutionContext) => {

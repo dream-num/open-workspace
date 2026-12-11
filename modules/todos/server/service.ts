@@ -1246,6 +1246,7 @@ export function todoService(options: {
 
   return {
     capabilities,
+    async readableTodo(context: ExecutionContext, id: string) { return (await reach(context, id)).record; },
     spaceTodos: spaceTodosPort,
     meetingTodos: meetingTodos({ repository, memberships, events, notifications, now, dueAt, creatorOf, keptList, positionIn,
       canRead: async (context, id) => {

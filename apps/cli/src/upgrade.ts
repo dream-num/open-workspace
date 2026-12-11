@@ -5,13 +5,14 @@ import { cp, mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promis
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { RestoreReport } from "@open-workspace/core/operations";
-import { openWorkspaceDatabase, type DatabaseKind } from "@open-workspace/database/open";
+import type { DatabaseKind } from "@open-workspace/database/open";
 import { backUp, clearPostgresDatabase, restore } from "@open-workspace/database/operations";
 import { openSet, readManifest, readPart, safeSubpath, verifySet, type BackupPart } from "@open-workspace/server-core/operations/backup";
 import { createJournal, readJournalExport } from "@open-workspace/server-core/operations/journal";
 import { CliError, exitCodes, type Terminal } from "./cli.ts";
 import { checkUpgradeReadiness, type UpgradeCheckItem } from "./host.ts";
 import { journalOf, objectAreas, readDeploymentSettings, readKeyFile } from "./operations.ts";
+import { verifyDatabaseHealth } from "./upgrade-health.ts";
 
 /*
  * Single-machine safe upgrade with verified pre-upgrade backup checkpoints, state manifest persistence,
@@ -262,18 +263,6 @@ async function verifyRestoredFiles(backupPath: string, dataDir: string, mailArch
     }
   }
   return checked;
-}
-
-async function verifyDatabaseHealth(databaseKind: DatabaseKind, dataDir: string, databaseUrl?: string, expectedRestoreId?: string): Promise<void> {
-  const opened = await openWorkspaceDatabase(databaseKind, { directory: dataDir, ...(databaseUrl ? { url: databaseUrl } : {}) });
-  try {
-    const latest = await opened.operations.restores.latest();
-    if (expectedRestoreId && latest?.id !== expectedRestoreId) {
-      throw new Error("Restored database did not record the expected rollback restore report.");
-    }
-  } finally {
-    await opened.close();
-  }
 }
 
 async function runHealthCheck(options: {

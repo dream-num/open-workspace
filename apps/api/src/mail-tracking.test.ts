@@ -169,6 +169,25 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.deepEqual((await ok<typeof sentIn>("drive.file.sent.list", { id: sheet }, headers)).map((entry) => entry.place), seen);
       assert.deepEqual((await tool<typeof sentIn>("drive_file_sent_list", { id: sheet }, headers)).map((entry) => entry.place), seen);
     }
+    // OD3: what a reply quotes is not sent again by the one who answers; a file put into the reply is.
+    assert.equal((await capability("drive.access.grant", { id: sheet, subject: { kind: "user", id: "grace" }, role: "viewer" }, ada)).status, 200);
+    const [budget] = (await ok<{ messages: { id: string }[] }>("mail.message.search", { mailbox: BOB, subject: "The budget" }, grace)).messages;
+    await ok("mail.message.reply", { mailbox: BOB, message: budget.id, text: "Thank you." }, grace);
+    const placesOf = async (id: string, as: Record<string, string>) => (await ok<typeof sentIn>("drive.file.sent.list", { id }, as)).map((entry) => [entry.place, entry.by.id, entry.times]);
+    assert.deepEqual(await placesOf(sheet, grace), []);
+    const answer = (await call("POST", routes.files, { kind: "doc", name: "Answer", parentId: null }, grace)).body as { id: string };
+    const replied = await tool<{ send: string }>("mail_message_reply", { mailbox: BOB, message: budget.id, text: `Here.\n\nAnswer\n${PAGE}/#/file/${answer.id}\n` }, grace);
+    assert.ok(replied.send);
+    assert.deepEqual([await placesOf(answer.id, grace), await placesOf(sheet, grace)], [[[BOB, "grace", 1]], []]);
+    assert.equal((await capability("drive.access.revoke", { id: sheet, subject: { kind: "user", id: "grace" } }, ada)).status, 200);
+    // OD3: a mail merge is one sending, however many it goes to, over HTTP and MCP.
+    const merged = (await call("POST", routes.files, { kind: "doc", name: "Merged", parentId: null }, ada)).body as { id: string };
+    const merge = { mailbox: ALICE, subject: "Hello {{name}}", text: `Dear {{name}}\n\nMerged\n${PAGE}/#/file/${merged.id}\n`,
+      recipients: [{ address: BOB, fields: { name: "Bob" } }, { address: "defer@openworkspace.test", fields: { name: "Carol" } }] };
+    assert.equal((await ok<{ sent: number }>("mail.bulk.send", merge, ada)).sent, 2);
+    assert.deepEqual(await placesOf(merged.id, ada), [[ALICE, "ada", 1]]);
+    assert.equal((await tool<{ sent: number }>("mail_bulk_send", merge, ada)).sent, 2);
+    assert.deepEqual(await placesOf(merged.id, ada), [[ALICE, "ada", 2]]);
     // OD3: an upload from the composer goes to Mail/<mailbox> in Ada's Drive, the same folder each time, over HTTP and MCP.
     const folder = await ok<{ mailbox: string; folder: string }>("mail.upload.prepare", { mailbox: ALICE }, ada);
     assert.equal(folder.mailbox, ALICE);

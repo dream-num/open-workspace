@@ -612,9 +612,9 @@ export function createMail(deps: {
    * submitted. The same id again answers the first outcome; after a timeout, the provider is asked for the message by
    * its Message-ID before anything is submitted again. The same id for another message is refused.
    */
-  function deliver(context: ExecutionContext, capability: string, kind: MailSendRecord["kind"], target: Target, input: SendInput, message: Composed, options?: { dispatch?: boolean }): Promise<SendOutcome>;
+  function deliver(context: ExecutionContext, capability: string, kind: MailSendRecord["kind"], target: Target, input: SendInput, message: Composed, options?: { dispatch?: boolean; files?: Set<string> }): Promise<SendOutcome>;
   function deliver(context: ExecutionContext, capability: string, kind: MailSendRecord["kind"], target: Target, input: SendInput, message: Composed, options: { hold: () => Promise<HeldSend> }): Promise<HeldSend>;
-  async function deliver(context: ExecutionContext, capability: string, kind: MailSendRecord["kind"], target: Target, input: SendInput, message: Composed, options: { dispatch?: boolean; hold?: () => Promise<HeldSend> } = {}): Promise<SendOutcome | HeldSend> {
+  async function deliver(context: ExecutionContext, capability: string, kind: MailSendRecord["kind"], target: Target, input: SendInput, message: Composed, options: { dispatch?: boolean; hold?: () => Promise<HeldSend>; files?: Set<string> } = {}): Promise<SendOutcome | HeldSend> {
     // A send its person confirmed sends what they approved or nothing (AGP-031, issue #479): the message compared is the
     // one handed to the mail server below, so a draft or a message read again after the approval cannot add anyone.
     holdToConfirmed(context, confirmedSend(target.mailbox.address, message, target.senderGrant));
@@ -976,12 +976,24 @@ export function createMail(deps: {
         await deps.addressBook?.()?.recordInteraction(context, { people: sentAddresses, source: "mail" }).catch(() => undefined);
       }
       // OD3 (decision 0093, point 7): the Drive files the message carried as cards record that they were sent from this
-      // mailbox. The message went already; a record Drive cannot write does not say it did not.
-      const origin = deps.origin?.();
-      const files = origin ? [...new Set(cardLinksOf(effectiveMessage.text ?? "", origin).map((card) => card.file))] : [];
-      if (files.length) await deps.documents?.sent?.(callerOf(context), files, { app: "mail", place: from, resource: MAILBOX_RESOURCE, name: from }).catch(() => undefined);
+      // mailbox. What a reply quotes was sent by whoever wrote it, not again by the one who answers.
+      const text = effectiveMessage.text ?? "";
+      const files = cardFilesOf(kind === "reply" ? text.split("\n").filter((line) => !line.startsWith(">")).join("\n") : text);
+      // A mail merge is one sending, recorded once when all its messages went (bulkSend).
+      if (options.files) for (const file of files) options.files.add(file);
+      else await recordSent(context, from, files);
     }
     return outcome;
+  }
+
+  /** The Drive files a text carries as cards, each once. */
+  function cardFilesOf(text: string): string[] {
+    const origin = deps.origin?.();
+    return origin ? [...new Set(cardLinksOf(text, origin).map((card) => card.file))] : [];
+  }
+  /** Records on the files that they were sent from a mailbox. The mail went already: a record Drive cannot write does not say it did not. */
+  async function recordSent(context: ExecutionContext, mailbox: string, files: string[]) {
+    if (files.length) await deps.documents?.sent?.(callerOf(context), files, { app: "mail", place: mailbox, resource: MAILBOX_RESOURCE, name: mailbox }).catch(() => undefined);
   }
 
   // --- E2: drafts, labels, archive and the Trash, counts, new mail (MAIL-023) ----------------------------------------
@@ -2728,6 +2740,7 @@ export function createMail(deps: {
       // Every recipient gets the same bytes even if the provider replaces the draft during the batch.
       const decodedFiles = await readAttachmentBytes(context, target, selectedFiles);
       const results: MailBulkResultItem[] = [];
+      const files = new Set<string>();
       for (let index = 0; index < unique.length; index++) {
         const entry = unique[index];
         const renderedSubject = renderMailMergeTemplate(input.subject, entry.fields).trim();
@@ -2741,6 +2754,7 @@ export function createMail(deps: {
             target,
             { mailbox: input.mailbox, send: perRecipientSendId, to: [entry.address], subject: renderedSubject, text: renderedText, attachments: input.attachments },
             { to: [entry.address], cc: [], bcc: [], subject: renderedSubject, text: renderedText, attachments: decodedFiles },
+            { files },
           );
           const recipientStatus = outcome.recipients[0];
           if (outcome.state === "refused" || recipientStatus?.state === "refused") {
@@ -2752,6 +2766,7 @@ export function createMail(deps: {
           results.push({ address: entry.address, subject: renderedSubject, status: "failed", error: (error as Error).message });
         }
       }
+      await recordSent(context, target.mailbox.address, [...files]);
       const sent = results.filter((r) => r.status === "sent").length;
       const failed = results.length - sent;
       const bulkRecipients = results.map((r) => r.address).slice(0, 50);

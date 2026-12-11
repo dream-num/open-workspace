@@ -1,6 +1,6 @@
 {
   "engine": "sqlite",
-  "lastMigrationId": 835,
+  "lastMigrationId": 841,
   "migrationCount": 335,
   "migrations": {
     "1": {
@@ -1339,12 +1339,12 @@
       "name": "chat: a video message's description with its message (VM1)",
       "sha256": "e575ee436943bdd0fd61828c22115f1514b30ccbfa637f0a973407a444fd0f6d"
     },
-    "835": {
+    "841": {
       "name": "parts of resources",
       "sha256": "4c406bae9f54384f6c0d039e82ffe6e094e9c879237c4e13a8d8eef6c69260fc"
     }
   },
-  "migrationsHash": "e2aaccd7524e9e8854c55ec2a5363bdfe0c489cf89258cc4e1f66602e0342136",
+  "migrationsHash": "6c3d1e78bcf3f2eeec343a57a76d3adb47ea98979d1fb5422dcb2c1b7fe5c320",
   "schemaVersion": 1,
   "tables": {
     "account_links": {

@@ -69,7 +69,7 @@ Something inside a resource that is kept from change apart from the rest, such a
 - **Made.** `protect` on the parent, an editor's action. Its maker is named on it as manager unless they own the parent. Grants on a part use the subjects and the checks of grants on the parent (`grantable`): a person of the organization, a group, everyone, an organization role, a set a module keeps; the parent's owner is never named.
 - **In the content.** The owning module reports which parts its content holds after a change (`boundParts`); a part no longer held keeps its row and grants with `removedAt`, so an undo or a restored version puts it back with whom it names then. Content new to a parent, a copy's or an import's, brings ids that are not the parent's: `adoptParts` makes a part of the parent for each, with the source's line where it is in the organization, named on nobody but whoever brought it in.
 - **Copies.** `unpassedParts` lists the parts in effect a caller does not pass: who does not pass every one may not take a whole copy (the owner's decision 4).
-- **Stored.** `resource_parts` (migration 835); grants in `grants` under the part's type, so the access review and `grantedTo` see them. `forget` of a parent forgets its parts and their grants in one transaction.
+- **Stored.** `resource_parts` (migration 841); grants in `grants` under the part's type, so the access review and `grantedTo` see them. `forget` of a parent forgets its parts and their grants in one transaction.
 - **Told.** `authorization.part.changed` when a part is made or changed; `authorization.access.changed`, with `parent`, when someone is named on it or taken off.
 
 ## The acts each module declares (AGP-024, AGP-025)

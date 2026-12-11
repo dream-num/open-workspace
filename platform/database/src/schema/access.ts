@@ -119,7 +119,7 @@ export const accessMigrations: Migration[] = [
   { id: 10, name: "grants, settings and each person's marks", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   { id: 13, name: "settings administrators set and lock", sqlite: administered, postgres: administered },
   { id: 197, name: "protected places", sqlite: protectedPlaces("INTEGER"), postgres: protectedPlaces("BIGINT") },
-  { id: 835, name: "parts of resources", sqlite: resourceParts("INTEGER"), postgres: resourceParts("BIGINT") },
+  { id: 841, name: "parts of resources", sqlite: resourceParts("INTEGER"), postgres: resourceParts("BIGINT") },
 ];
 
 // "members" names no one in particular; its id is empty, so that the key stays one row.

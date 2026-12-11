@@ -89,7 +89,7 @@ Proves: HAT-05 to HAT-07 on the port (`server/audiences.test.ts`, `apps/api/src/
 Needs: W5, W8. Decision 0095 and the owner's decisions of 2026-12-11 on issue #1294.
 
 - [x] Contracts first, by addition: `protect` as an action of its own with `canProtect`, the `part` limit of an explanation, the vocabulary of parts (`platform/core/src/parts.ts`) and the port's optional methods (`platform/server-core/src/authorization.ts`).
-- [x] Storage: `resource_parts` on both databases (migration 835), the repository's part methods with their contract on memory, SQLite and PostgreSQL; grants on parts in `grants`.
+- [x] Storage: `resource_parts` on both databases (migration 841), the repository's part methods with their contract on memory, SQLite and PostgreSQL; grants on parts in `grants`.
 - [x] The layer in `server/service.ts`: register a kind under a parent type, make and change a part, decide many, explain, name and unname subjects, what a copy would not pass, which parts the content holds, adopting parts of content new to a resource, forgetting them with the parent. Events: `authorization.part.changed`, and `authorization.access.changed` for grants.
 
 Proves: `server/parts.test.ts`; the service's own tests unchanged; PP1's scenarios over HTTP and MCP on SQLite and PostgreSQL (`apps/api/src/protected-parts.test.ts`).

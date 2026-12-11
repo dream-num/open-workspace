@@ -685,7 +685,7 @@ export const exchange: ServerModule = {
      * from the authorization service. Making and changing a part is the page's: a program calls office.part.* instead.
      * Each change is recorded in the audit as the capability it stands for, as a program's call of it is.
      */
-    const parts = collaborating.collaboration.parts;
+    const protectedParts = collaborating.collaboration.parts;
     const audit = services.find(AUDIT_LOG);
     const partRoute = <T>(capability: string, work: (context: ExecutionContext, request: { body?: unknown; params?: unknown; query?: unknown }) => Promise<T>) =>
       async (request: Parameters<typeof asked>[0] & { body?: unknown; params?: unknown; query?: unknown }, reply: { code(status: number): { send(body: unknown): unknown } }) => {
@@ -694,7 +694,7 @@ export const exchange: ServerModule = {
           id: randomUUID(), workspace: context.workspace, at: Date.now(), actor: context.actor, channel: context.channel, capability, outcome, requestId: context.requestId,
           operation: { service: "office", resource: { workspace: context.workspace, type: "office.part", id: target ?? "" } },
         }).catch(() => undefined);
-        if (!parts) return reply.code(501).send({ error: { code: 501, message: "Protected parts need the authorization service." } });
+        if (!protectedParts) return reply.code(501).send({ error: { code: 501, message: "Protected parts need the authorization service." } });
         try {
           const answer = await work(context, request);
           await record("done", (answer as { objectID?: string })?.objectID ?? (request.params as { objectID?: string } | undefined)?.objectID ?? (request.body as { objectID?: string } | undefined)?.objectID);
@@ -711,22 +711,22 @@ export const exchange: ServerModule = {
       // A document only shown changes no protection, whoever looks at it.
       const shown = <T>(work: T) => viewing ? async () => { throw new WorkspaceError("forbidden", "This document is only shown here: nothing in it is changed."); } : work;
       app.post<{ Params: { objectType: string }; Body: Record<string, unknown> }>(`${prefix}/:objectType/object`, { ...page, preHandler: allow("write", { instead: "office.part.protect" }) },
-        partRoute("office.part.protect", shown(async (context, request) => parts!.create(context, Number((request.params as { objectType: string }).objectType), (request.body ?? {}) as Record<string, unknown>))));
+        partRoute("office.part.protect", shown(async (context, request) => protectedParts!.create(context, Number((request.params as { objectType: string }).objectType), (request.body ?? {}) as Record<string, unknown>))));
       app.put<{ Params: { objectType: string; objectID: string }; Body: Record<string, unknown> }>(`${prefix}/:objectType/object/:objectID`, { ...page, preHandler: allow("write", { instead: "office.part.update" }) },
-        partRoute("office.part.update", shown(async (context, request) => parts!.update(context, (request.params as { objectID: string }).objectID, (request.body ?? {}) as Record<string, unknown>))));
+        partRoute("office.part.update", shown(async (context, request) => protectedParts!.update(context, (request.params as { objectID: string }).objectID, (request.body ?? {}) as Record<string, unknown>))));
       app.post<{ Body: { unitID?: string; objectIDs?: string[]; actions?: UnitAction[] } }>(`${prefix}/-/object/list`, { ...page, preHandler: allow("read", { instead: "office.part.list" }) },
-        partRoute("office.part.list", async (context, request) => parts!.list(context, (request.body ?? {}) as { unitID?: string; objectIDs?: string[] })));
-      app.post(`${prefix}/:objectType/role`, { ...page, preHandler: allow("read", { instead: "office.part.list" }) }, async () => parts ? parts.roles() : { error: { code: 501, message: "" }, roles: [], actions: [], defaultStrategies: [] });
+        partRoute("office.part.list", async (context, request) => protectedParts!.list(context, (request.body ?? {}) as { unitID?: string; objectIDs?: string[] })));
+      app.post(`${prefix}/:objectType/role`, { ...page, preHandler: allow("read", { instead: "office.part.list" }) }, async () => protectedParts ? protectedParts.roles() : { error: { code: 501, message: "" }, roles: [], actions: [], defaultStrategies: [] });
       app.get<{ Querystring: { objectID?: string; unitID?: string } }>(`${prefix}/collaborator`, { ...page, preHandler: allow("read", { instead: "office.part.list" }) },
         partRoute("office.part.list", async (context, request) => {
           const { objectID = "", unitID = "" } = (request.query ?? {}) as { objectID?: string; unitID?: string };
-          return parts!.collaborators(context, objectID, unitID);
+          return protectedParts!.collaborators(context, objectID, unitID);
         }));
       for (const [method, how] of [["POST", "create"], ["PUT", "put"], ["PATCH", "update"], ["DELETE", "delete"]] as const) {
         app.route<{ Body: Record<string, unknown>; Querystring: Record<string, string> }>({
           method, url: `${prefix}/collaborator`, ...page, preHandler: allow("write", { instead: how === "delete" ? "office.part.revoke" : "office.part.grant" }),
           handler: partRoute(how === "delete" ? "office.part.revoke" : "office.part.grant", shown(async (context, request) =>
-            parts!.changeCollaborators(context, how, { ...(request.query as Record<string, unknown> ?? {}), ...(request.body as Record<string, unknown> ?? {}) }))) as never,
+            protectedParts!.changeCollaborators(context, how, { ...(request.query as Record<string, unknown> ?? {}), ...(request.body as Record<string, unknown> ?? {}) }))) as never,
         });
       }
     }

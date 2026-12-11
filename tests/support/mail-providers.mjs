@@ -231,6 +231,19 @@ async function token(provider, request, response) {
   json(response, 200, { access_token: access, refresh_token: refresh, expires_in: importScope ? importLifetime : 3600, token_type: "Bearer", ...(importScope && { scope: importScope }) });
 }
 
+/** Gmail exposes lazy MIME parts separately from the raw message or base64 contents. */
+function gmailStructure(raw) {
+  const headers = headersOf(raw);
+  const contentType = headers["content-type"] ?? "text/plain";
+  const mimeType = contentType.split(";")[0].trim();
+  const boundary = /boundary="([^"]+)"/i.exec(contentType)?.[1];
+  const body = bodyText(raw);
+  const filename = /filename="([^"]+)"/i.exec(headers["content-disposition"] ?? "")?.[1] ?? "";
+  const parts = boundary ? body.split("--" + boundary).slice(1, -1).map(part => gmailStructure(part.replace(/^\r?\n/, ""))) : undefined;
+  return { mimeType, filename, headers: Object.entries(headers).map(([name, value]) => ({ name, value })),
+    ...(parts ? { parts } : { body: { size: headers["content-transfer-encoding"] === "base64" ? Buffer.from(body, "base64").length : Buffer.byteLength(body) } }) };
+}
+
 async function gmailApi(request, response, path, url, user) {
   const me = caller(request, "gmail");
   if (!me) return json(response, 401, { error: { code: 401, message: "Invalid Credentials" } });
@@ -243,10 +256,9 @@ async function gmailApi(request, response, path, url, user) {
     return status ? json(response, 200, { delegateEmail: decodeURIComponent(delegate[1]).toLowerCase(), verificationStatus: status }) : json(response, 404, { error: { code: 404, message: "Requested entity was not found." } });
   }
   const box = gmailBox(me);
-  const headers = (message) => { const all = headersOf(message.raw); return ["From", "To", "Subject", "Message-ID"].filter((name) => all[name.toLowerCase()] !== undefined).map((name) => ({ name, value: all[name.toLowerCase()] })); };
   const view = (message, format) => ({
     id: message.id, threadId: message.threadId, labelIds: message.labelIds, internalDate: message.internalDate, snippet: bodyText(message.raw).slice(0, 100),
-    ...(format === "raw" ? { raw: message.raw.toString("base64url") } : {}), ...(format === "metadata" ? { payload: { headers: headers(message) } } : {}),
+    ...(format === "raw" ? { raw: message.raw.toString("base64url") } : {}), ...((format === "metadata" || format === "full") ? { payload: gmailStructure(message.raw) } : {}),
   });
   if (path === "/profile") return json(response, 200, { emailAddress: me, messagesTotal: box.length });
   const labels = gmailLabels.get(me) ?? [];
@@ -384,7 +396,8 @@ async function graphApi(request, response, path, url) {
     found.sort((left, right) => right.receivedDateTime.localeCompare(left.receivedDateTime));
     const skip = Number(url.searchParams.get("$skip") ?? 0);
     const top = Number(url.searchParams.get("$top") ?? 10);
-    return json(response, 200, { value: found.slice(skip, skip + top).map(shown), ...(url.searchParams.get("$count") ? { "@odata.count": found.length } : {}) });
+    return json(response, 200, { value: found.slice(skip, skip + top).map(message => ({ ...shown(message),
+      ...(url.searchParams.get("$expand")?.includes("attachments") ? { attachments: message.attachments.map(({ contentBytes: _bytes, ...file }) => file) } : {}) })), ...(url.searchParams.get("$count") ? { "@odata.count": found.length } : {}) });
   }
   if (list && request.method === "POST" && !list[1]) {
     const body = JSON.parse(await readBody(request));

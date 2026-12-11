@@ -1,9 +1,10 @@
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type {
-  MailAbilities, MailAttachment, MailboxAccess, MailFolder, MailFolderCount, MailLabel, MailMessage, MailPage, MailProvider, MailSearch, MailSummary, MailThread, OutgoingDraft,
+  MailAbilities, MailAttachment, MailboxAccess, MailFolder, MailFolderCount, MailLabel, MailMessage, ProviderMailPage, MailProvider, MailSearch, MailSummary, MailThread, OutgoingDraft,
   OutgoingMessage, SendOutcome,
 } from "@open-workspace/mail-contracts";
 import type { MailCredentials } from "../accounts.ts";
+import { fileLinksHeader } from "../list-files.ts";
 import { languagesOf, sentDateOf } from "../dates.ts";
 import { addressesOf, messageIdsOf, parseMessage, previewOf, writeMessage } from "../mime.ts";
 
@@ -36,7 +37,29 @@ type Fetch = typeof fetch;
 const isUserLabel = (id: string) => /^Label_/.test(id);
 interface GmailLabel { id: string; name: string; type?: "system" | "user"; messagesTotal?: number; messagesUnread?: number }
 interface GmailDraft { id: string; message?: { id: string; threadId?: string } }
-interface GmailMessage { id: string; threadId: string; labelIds?: string[]; snippet?: string; internalDate?: string; raw?: string; payload?: { mimeType?: string; headers?: { name: string; value: string }[] } }
+interface GmailPart {
+  mimeType?: string; filename?: string; headers?: { name: string; value: string }[]; body?: { size?: number }; parts?: GmailPart[];
+}
+const headerOf = (part: GmailPart | undefined, name: string) => part?.headers?.find(header => header.name.toLowerCase() === name.toLowerCase())?.value;
+
+// Gmail's partial response selects MIME structure, never body.data (including small inline attachments).
+const partFields = "mimeType,filename,headers(name,value),body(size)";
+let structureFields = partFields;
+for (let depth = 0; depth < 16; depth++) structureFields = partFields + ",parts(" + structureFields + ")";
+const listFields = "id,threadId,labelIds,snippet,internalDate,payload(" + structureFields + ")";
+
+function filesOf(id: string, part: GmailPart, path = ""): MailAttachment[] {
+  const type = part.mimeType?.toLowerCase() ?? "application/octet-stream";
+  if (type.startsWith("multipart/")) {
+    return (part.parts ?? []).flatMap((child, i) => filesOf(id, child, path ? path + "." + (i + 1) : String(i + 1)));
+  }
+  const disposition = headerOf(part, "Content-Disposition")?.split(";")[0].toLowerCase().trim();
+  if (disposition !== "attachment" && headerOf(part, "Content-ID")) return [];
+  if (!part.filename && disposition !== "attachment" && type !== "message/rfc822") return [];
+  return [{ blobId: id + "/" + (path || "1"), name: part.filename || (type === "message/rfc822" ? "message.eml" : "attachment"), type, size: part.body?.size ?? 0 }];
+}
+
+interface GmailMessage { id: string; threadId: string; labelIds?: string[]; snippet?: string; internalDate?: string; raw?: string; payload?: GmailPart }
 
 /** A value for Gmail's search: quoted when it holds a space, without the quotes it cannot hold. */
 const term = (value: string) => { const clean = value.replace(/"/g, " ").trim(); return /\s/.test(clean) ? `"${clean}"` : clean; };
@@ -84,11 +107,13 @@ export function gmailProvider(credentials: MailCredentials, options: { fetch?: F
   }
 
   const summaryOf = (message: GmailMessage): MailSummary => {
-    const header = (name: string) => message.payload?.headers?.find((entry) => entry.name.toLowerCase() === name.toLowerCase())?.value;
+    const header = (name: string) => headerOf(message.payload, name);
+    const attachments = message.payload ? filesOf(message.id, message.payload) : [];
     const messageId = messageIdsOf(header("Message-ID"))[0];
     return {
       id: message.id, threadId: message.threadId, ...(messageId ? { messageId } : {}), from: addressesOf(header("From"))[0] ?? "", to: addressesOf(header("To")),
       subject: header("Subject") ?? "", receivedAt: Number(message.internalDate ?? 0), ...(sentDateOf(header("Date")) ? { sent: sentDateOf(header("Date")) } : {}),
+      ...(attachments.length ? { hasAttachment: true, attachments } : {}),
       preview: message.snippet ?? "", unread: (message.labelIds ?? []).includes("UNREAD"), starred: (message.labelIds ?? []).includes("STARRED"), labels: (message.labelIds ?? []).filter(isUserLabel),
     };
   };
@@ -151,15 +176,15 @@ export function gmailProvider(credentials: MailCredentials, options: { fetch?: F
     async list(workspace, mailbox, query) {
       return (await provider.search(workspace, { address: mailbox }, { folder: "inbox", limit: query.limit })).messages;
     },
-    async search(workspace, access, query): Promise<MailPage> {
+    async search(workspace, access, query): Promise<ProviderMailPage> {
       const position = query.position ?? 0;
       // Within a label, Gmail's labelIds narrows the list; its search leaves the Trash and spam out unless asked (support.google.com/mail/answer/7190).
       const { found, more, estimate } = await ids(workspace, access, gmailQuery(query.label ? { ...query, folder: "all" } : query), position + query.limit, query.label);
       const page = found.slice(position, position + query.limit);
-      const headers = ["From", "To", "Subject", "Message-ID", "Date"].map((name) => `metadataHeaders=${name}`).join("&");
-      const messages = await Promise.all(page.map((id) => api<GmailMessage>(workspace, access, `/messages/${encodeURIComponent(id)}?format=metadata&${headers}`)));
+      const messages = await Promise.all(page.map((id) => api<GmailMessage>(workspace, access, `/messages/${encodeURIComponent(id)}?format=full&fields=${encodeURIComponent(listFields)}`)));
       // Gmail gives an estimate of how many there are while more pages remain (developers.google.com/gmail/api).
-      return { messages: messages.map(summaryOf), total: more ? Math.max(estimate, found.length + 1) : found.length, position };
+      const fileLinkHeaders = new Map(messages.map(message => [message.id, headerOf(message.payload, fileLinksHeader) ?? ""]));
+      return { messages: messages.map(summaryOf), fileLinkHeaders, total: more ? Math.max(estimate, found.length + 1) : found.length, position };
     },
     async thread(workspace, access, id): Promise<MailThread | undefined> {
       let first: GmailMessage;
@@ -211,7 +236,7 @@ export function gmailProvider(credentials: MailCredentials, options: { fetch?: F
       if (message.inReplyTo) threadId = (await ids(workspace, access, `rfc822msgid:${message.inReplyTo}`, 1).then(async (answer) => answer.found[0] ? (await api<GmailMessage>(workspace, access, `/messages/${answer.found[0]}?format=minimal`)).threadId : undefined).catch(() => undefined));
       const agentHttpHeaders: Record<string, string> = {};
       for (const [key, value] of Object.entries(message.headers ?? {})) {
-        if (/^X-Open-Workspace-/i.test(key) || /^Auto-Submitted$/i.test(key)) agentHttpHeaders[key] = value;
+        if (key.toLowerCase() !== fileLinksHeader.toLowerCase() && (/^X-Open-Workspace-/i.test(key) || /^Auto-Submitted$/i.test(key))) agentHttpHeaders[key] = value;
       }
       const sent = await api<{ id: string }>(workspace, access, "/messages/send", { method: "POST", headers: { "content-type": "application/json", ...agentHttpHeaders }, body: JSON.stringify({ raw: raw.toString("base64url"), ...(threadId ? { threadId } : {}) }) });
       // Gmail takes a message for every recipient or refuses it whole; what happens after is not said (deliveryStatus).

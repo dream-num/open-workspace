@@ -55,6 +55,9 @@ async function openAiModels(page: Page) {
 const tab = (page: Page, name: string) => page.getByRole("tab", { name, exact: true });
 
 test("self-hosted services/llm connection discovers models, runs fast and private-only uses offline, and never exposes its key (AI-08)", async ({ page, request }) => {
+  // The shared workspace can report an outside connection incident while the model defaults are being edited.
+  const incident = page.getByRole("region", { name: /^Operational incident \(P1\): Outside connection/ });
+  await page.addLocatorHandler(incident, card => card.getByRole("button", { name: "Dismiss", exact: true }).click());
   await openAiModels(page);
   await tab(page, "Connections").click();
   await page.getByRole("button", { name: "Add connection" }).click();

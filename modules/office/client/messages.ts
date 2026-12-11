@@ -38,7 +38,7 @@ export default {
   "office.theWhiteboardHasNothingToExport": "The whiteboard has nothing to export yet.",
   "office.wordCount": "Words: {words, number} · Characters: {characters, number}",
   "office.parts.title": "Protected parts",
-  "office.parts.hint": "Only the people a part names, and the file's owner, change it. Everyone who has the file can see and copy it.",
+  "office.parts.hint": "Only the people a part names, and the file's owner, change it. Everyone who has the file can see it. A copy of the whole file needs access to every part.",
   "office.parts.loading": "Loading protected parts…",
   "office.parts.none": "Nothing in this file is protected. Select a range, a sheet, a paragraph, a slide or an object and protect it there.",
   "office.parts.by": "Protected by",

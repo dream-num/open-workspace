@@ -264,7 +264,7 @@ export default {
   "office.watermark.draft": "草稿",
   "office.wordCount": "字数：{words, number} · 字符数：{characters, number}",
   "office.parts.title": "受保护的部分",
-  "office.parts.hint": "只有该部分指定的人员和文件所有者可以更改它。有此文件权限的人都能查看和复制其内容。",
+  "office.parts.hint": "只有该部分指定的人员和文件所有者可以更改它。有此文件权限的人都能查看它。复制整个文件需要拥有每个部分的权限。",
   "office.parts.loading": "正在加载受保护的部分…",
   "office.parts.none": "此文件没有受保护的内容。请在编辑器中选择区域、工作表、段落、幻灯片或对象，再设置保护。",
   "office.parts.by": "保护者",

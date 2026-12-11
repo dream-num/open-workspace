@@ -276,7 +276,9 @@ export function knowledgeNotebooks(deps: NotebookDeps): Capability[] {
 
     // 1. Indexed passage sources: drive.file (Docs, Sheets, Slides, PDFs, Boards, Bases, uploads), chat.message, minutes.summary.
     const indexed = types.get(resource.type);
-    if (indexed) {
+    // Pins made before a product joined the index can name an occurrence or a contact without its address book.
+    // Its original reader below still knows how to resolve that reference for this caller.
+    if (indexed && (!indexed.original || resource.source || passageRef && !passageRef.startsWith("source."))) {
       if (disabled.has(indexed.module) || !await store.enabled(context.workspace, indexed.module, [])) {
         return { readable: false, passages: [] };
       }

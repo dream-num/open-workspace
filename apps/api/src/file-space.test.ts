@@ -112,7 +112,15 @@ async function presentation(server: Server, who: Headers) {
       assert.ok(answer.status === 409 && attempt < 5, JSON.stringify(answer.body));
     }
   };
-  const remove = (element: string) => server.ok("office.slide.change", { id: deck.id, slide, change: "delete_element", element }, who);
+  /** Takes a picture out, and waits for the content Drive keeps, which follows the presentation a moment later and is in use too. */
+  const remove = async (element: string) => {
+    await server.ok("office.slide.change", { id: deck.id, slide, change: "delete_element", element }, who);
+    for (const deadline = Date.now() + 30_000; ; await wait(100)) {
+      const { body } = await server.call("GET", routes.fileContent(deck.id), undefined, who);
+      if (!(typeof body === "string" ? body : JSON.stringify(body)).includes(element)) return;
+      assert.ok(Date.now() < deadline, "Drive's copy of the presentation never followed it");
+    }
+  };
   return { deck, slide, read, place, remove };
 }
 
@@ -185,18 +193,23 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const ada = await person("ada", "member");
     const { deck, place, remove, read } = await presentation(server, ada);
     let element = await place(RED, "Red");
+    let went = 0;
     for (let round = 0; round < 12; round += 1) {
       await remove(element.id);
+      // Its bytes were handed in long ago, so it may go: placed again a moment ago, it would wait.
+      await server.database.files.offerPart("default", deck.id, sha256(RED), 1);
       // Both at once, the freeing started a little earlier or later each time.
       const [again, answer] = await Promise.all([
         wait(round % 4 * 4).then(() => place(RED, `Red ${round}`)),
         wait((round + 2) % 3 * 4).then(() => ok(fileSpaceOperations.free, { id: deck.id }, ada) as Promise<FileSpaceFreed>),
       ]);
       element = again;
+      went += answer.removed.length;
       assert.ok((await read()).slides[0].elements.some((shown) => shown.id === element.id));
       assert.deepEqual(await parts(deck.id, ada), [sha256(RED)], `round ${round}, where ${answer.removed.length} went`);
       assert.deepEqual((await picture(sha256(RED), ada, deck.id)).bytes, RED);
     }
+    assert.ok(went > 0, "in some rounds the picture went before it was placed again");
     assert.equal(await stored(), 1, "each freed copy's bytes are gone, and the kept one's are not");
     // Asked twice at once, the same part is freed and told once.
     await remove(element.id);

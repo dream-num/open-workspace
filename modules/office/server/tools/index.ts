@@ -776,7 +776,7 @@ export const office: ServerModule = {
     const minutes = services.find(MINUTES_DOCUMENTS);
     const meetingDocuments = minutes && registry && tasks ? [minutesDocumentTool(minutes, () => services.find(MEETING_MINUTES_SOURCE), registry, tasks, license)] : [];
     const branding = brandingCapabilities({ configuration, events });
-    const templates = repository ? orgTemplateCapabilities({ repository, documents, collaboration, license, events, blobs: services.find(BLOB_STORAGE)?.area("blobs") }) : [];
+    const templates = repository ? orgTemplateCapabilities({ repository, documents, collaboration, license, events, configuration, blobs: services.find(BLOB_STORAGE)?.area("blobs") }) : [];
     // Periodic staleness sweep (default 7d re-sync/remind, 30d discard) across all workspaces with active worktrees.
     let staleTimer: NodeJS.Timeout | undefined;
     if (reviews && config.worker !== "off") {

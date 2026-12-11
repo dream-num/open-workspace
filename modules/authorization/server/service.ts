@@ -144,6 +144,11 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
   const resolvers = new Map<string, ResourceResolver>();
   const transactionReads = new AsyncLocalStorage<true>();
   const grantChanges = new AsyncLocalStorage<AccessRepository>();
+  let invalidateSearch: ((resource: ResourceRef) => Promise<void>) | undefined;
+  async function changed(...args: Parameters<NonNullable<AuthorizationOptions["changed"]>>) {
+    await invalidateSearch?.(args[1]);
+    await options.changed?.(...args);
+  }
   function changeGrant(work: (store: AccessRepository) => Promise<void>) {
     const store = grantChanges.getStore();
     return store ? work(store) : repository.atomically(work);
@@ -388,7 +393,7 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
     const { expectedVersion, ...row } = setting;
     const done = await repository.atomically(async (store) => {
       const put = await store.putSetting(context.workspace, { type: resource.type, resource: resource.id, ...row, changedBy: context.actor.id, changedAt: now() }, expectedVersion);
-      if (put) await options.changed?.(context, resource, change);
+      if (put) await changed(context, resource, change);
       return put;
     });
     if (!done) throw new WorkspaceError("conflict", "Someone changed this setting after you opened it. Reload to see their change.");
@@ -488,6 +493,7 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
       if (resolvers.has(found.type)) throw new Error(`Two modules decide access to ${found.type}.`);
       resolvers.set(found.type, found);
     },
+    registerSearchInvalidation(invalidate) { invalidateSearch = invalidate; },
     registerSearchTokens(type, project) {
       if (searchResolvers.has(type)) throw new Error(`Two modules project search access to ${type}.`);
       searchResolvers.set(type, project);
@@ -664,7 +670,7 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
       if (there && there.role !== role && !decision.answers.manage_access.allowed) throw refusal("manage_access", decision.answers.manage_access.limitedBy!, data);
       await changeGrant(async (store) => {
         await store.putGrant(context.workspace, { type: resource.type, resource: resource.id, subject, role, grantedBy: context.actor.id, grantedAt: now() });
-        await options.changed?.(context, resource, { subject, role });
+        await changed(context, resource, { subject, role });
       });
       return reload(context, resource);
     },
@@ -676,7 +682,7 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
       if (!leaving && !decision.answers.manage_access.allowed) throw refusal("manage_access", decision.answers.manage_access.limitedBy!, data);
       await changeGrant(async (store) => {
         await removeGrant(store, context, resource, subject, placement);
-        await options.changed?.(context, resource, { subject, removed: true });
+        await changed(context, resource, { subject, removed: true });
       });
       // Someone who left may see nothing of it any more.
       return leaving ? { owner: "", grants: [], settings: [] } : reload(context, resource);
@@ -707,7 +713,7 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
       await grantable(context, placement, subject);
       await changeGrant(async (store) => {
         await store.putGrant(context.workspace, { type: resource.type, resource: resource.id, subject, role, grantedBy: context.actor.id, grantedAt: now() });
-        await options.changed?.(context, resource, { subject, role, byAdministrator: true });
+        await changed(context, resource, { subject, role, byAdministrator: true });
       });
       return (await administered(context, resource)).list();
     },
@@ -720,7 +726,7 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
         if (!current || (reason === "ownership-transfer" && (subject.kind !== "user" || subject.id !== current.owner))) return;
         await removeGrant(store, context, resource, subject, current);
         const change = reason === "ownership-transfer" ? { owner: current.owner } : { removed: true };
-        await options.changed?.(context, resource, { subject, ...change, byAdministrator: true });
+        await changed(context, resource, { subject, ...change, byAdministrator: true });
       });
       return (await administered(context, resource)).list();
     },

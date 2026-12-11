@@ -134,7 +134,7 @@ for (const kind of ["sqlite", "postgres"] as const) {
     await repository.resetSearchCheckpoint("default", local);
     await repository.saveSearchCheckpoint("default", local, first, acl);
     assert.deepEqual(await repository.searchCheckpoint("default", local), start);
-    assert.deepEqual(await repository.searchCheckpoint("default", remote), backfill);
+    assert.deepEqual(await repository.searchCheckpoint("default", remote), { version: backfill.version, key: backfill.key });
     const erased = await repository.erasePersonFacts!("default", "ada", "person-ada", ["ada@example.com"]);
     assert.deepEqual(erased.erasedPassageIds, ["ledger"]);
     assert.equal(await repository.searchLag("default", backfill), 1);

@@ -42,7 +42,7 @@ jobs:
   changes:
     name: >-
       ${{ github.event_name == 'pull_request' && github.base_ref == 'main' && !github.event.pull_request.draft && 'changes' || 'additional changes' }}
-    if: (github.event.action != 'edited' || github.event.changes.base || (github.base_ref == 'main' && !github.event.pull_request.draft)) && ((github.event.action != 'labeled' && github.event.action != 'unlabeled') || github.event.label.name == 'migration')
+    if: github.event.pull_request.state != 'closed' && (github.event.action != 'edited' || github.event.changes.base || (github.base_ref == 'main' && !github.event.pull_request.draft)) && ((github.event.action != 'labeled' && github.event.action != 'unlabeled') || github.event.label.name == 'migration')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -53,6 +53,7 @@ jobs:
       required: ${{ github.event_name == 'pull_request' && github.base_ref == 'main' && !github.event.pull_request.draft }}
       full: ${{ github.event_name != 'pull_request' || (github.base_ref == 'main' && !github.event.pull_request.draft) }}
       code: ${{ steps.decide.outputs.code }}
+      pr_shards: ${{ steps.shards.outputs.matrix }}
       image: ${{ steps.decide.outputs.image }}
       parity_only: ${{ steps.decide.outputs.parity_only }}
       mail_selected: ${{ steps.decide.outputs.native_mail == 'true' || steps.decide.outputs.booking_mail == 'true' || steps.decide.outputs.mail_recovery == 'true' }}
@@ -109,6 +110,21 @@ jobs:
           if grep -Eq '^(services/(media|recorder)/|modules/(meet|rtc|recording|transcription)/|platform/(core|server-core)/src/(call|record|transcrib|media-service)|apps/server/build-service\.mjs$|tests/meeting-organizer-transcript\.spec\.ts$|\.github/workflows/ci\.yml$)' <<< "$changed"; then echo "native_recording=true" >> "$GITHUB_OUTPUT"; fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "image=$image" >> "$GITHUB_OUTPUT"
+      - name: Size the hosted PR matrix
+        id: shards
+        shell: bash
+        if: steps.decide.outputs.code == 'true' && github.event_name == 'pull_request' && github.base_ref == 'main' && !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Keep the eight-way split when another Verify is active or queued, or the API cannot tell us.
+          runs="repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?per_page=1&exclude_pull_requests=true"
+          if gh api "$runs&status=in_progress" | jq -e --argjson id "$GITHUB_RUN_ID" '.total_count == 1 and .workflow_runs[0].id == $id' >/dev/null &&
+             gh api "$runs&status=queued" | jq -e '.total_count == 0' >/dev/null; then
+            echo 'matrix=[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16]' >> "$GITHUB_OUTPUT"
+          else
+            echo 'matrix=[1,2,3,4,5,6,7,8]' >> "$GITHUB_OUTPUT"
+          fi
 
   # Relative links in every document resolve. Needs no installed packages, so it answers within a minute.
   docs:
@@ -219,8 +235,7 @@ jobs:
           if-no-files-found: error
 
   # The unit and API tests, most of them on both databases, split by file into shards that run at once. The files
-  # are those of `pnpm test:unit`; a test file must not depend on another having run before it. They run on GitHub's
-  # machines as eight shards, which can all run at once however many pull requests wait. A run started by hand may
+  # are those of `pnpm test:unit`; a test file must not depend on another having run before it. A run started by hand may
   # send them to the project's own Linux machines (label ow-linux) as two shards instead; the repository variable no
   # longer does, because three local machines became the queue for every pull request. Fork pull requests use GitHub's
   # machines.
@@ -232,7 +247,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(needs.changes.outputs.local_unit == 'true' && '[1, 2]' || '[1, 2, 3, 4, 5, 6, 7, 8]') }}
+        shard: ${{ fromJSON(needs.changes.outputs.local_unit == 'true' && '[1, 2]' || needs.changes.outputs.pr_shards || '[1,2,3,4,5,6,7,8]') }}
     services:
       postgres:
         image: postgres:15
@@ -300,18 +315,18 @@ jobs:
           printf '%s\n' "$POSTGRES" > "$clients/service"
           for tool in pg_dump pg_restore psql; do install -m 0755 .github/scripts/postgres-recovery-client.sh "$clients/$tool"; done
           echo "$clients" >> "$GITHUB_PATH"
-      - name: Restore Node compile cache
-        if: runner.environment == 'github-hosted'
-        uses: actions/cache/restore@v4
-        with:
-          path: ~/.cache/ow-node-compile
-          key: node-compile-${{ runner.os }}-${{ runner.arch }}-node24-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: node-compile-${{ runner.os }}-${{ runner.arch }}-node24-
-      - name: Enable Node compile cache
-        run: echo "NODE_COMPILE_CACHE=$HOME/.cache/ow-node-compile" >> "$GITHUB_ENV"
       - name: Unit and API tests, shard ${{ matrix.shard }} of ${{ strategy.job-total }}
-        run: >-
-          node --experimental-strip-types --test --test-concurrency=${{ steps.machine.outputs.workers }} --test-shard=${{ matrix.shard }}/${{ strategy.job-total }} "platform/**/*.test.ts" "modules/**/*.test.ts" "protocols/**/*.test.ts" "connectors/**/*.test.ts" "apps/**/*.test.ts" "scripts/*.test.mjs"
+        run: |
+          # The three drills below have their own stricter checks, including zero skipped tests.
+          shopt -s globstar nullglob
+          files=()
+          for file in {platform,modules,protocols,connectors,apps}/**/*.test.ts scripts/*.test.mjs; do
+            case "$file" in
+              apps/api/src/backup-restore-drill.test.ts|apps/api/src/upgrade-drill.test.ts|apps/api/src/univer-compat.test.ts) continue ;;
+            esac
+            files+=("$file")
+          done
+          node --experimental-strip-types --test --test-concurrency=${{ steps.machine.outputs.workers }} --test-shard=${{ matrix.shard }}/${{ strategy.job-total }} "${files[@]}"
         env:
           WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/postgres
           WORKSPACE_TEST_S3_ENDPOINT: http://127.0.0.1:8333
@@ -321,6 +336,7 @@ jobs:
           WORKSPACE_TEST_REDIS_URL: redis://127.0.0.1:6379
       - name: Backup-wipe-restore-compare and upgrade-rollback drill (SQLite & PostgreSQL)
         if: matrix.shard == 1
+        shell: bash
         env:
           WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/postgres
         run: |
@@ -329,6 +345,7 @@ jobs:
           grep -Fx '# skipped 0' "$RUNNER_TEMP/backup-drill.tap"
       - name: Stored-data upgrade drill and Univer document compatibility suite (BP45, SQLite & PostgreSQL)
         if: matrix.shard == 2
+        shell: bash
         env:
           WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/postgres
         run: |
@@ -518,8 +535,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # A pull request from this repository spreads E2E across eight shards to keep wall-clock time low.
-        shard: ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && '[1,2,3,4,5,6,7,8]' || '[1,2,3]') }}
+        shard: ${{ fromJSON(needs.changes.outputs.pr_shards || '[1,2,3]') }}
         storage: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["local","s3"]' || '["local"]') }}
     services:
       postgres:

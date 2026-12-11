@@ -641,3 +641,60 @@ dualDb("BP81 Round 1 regressions: SSRF/loopback guard, private event isolation, 
   assert.equal(resync.synced.length, 1);
   assert.ok(graph.getCalendarViewRequests() > afterFirstFailure, "Explicit sync must clear backoff and call upstream");
 });
+
+dualDb("BP81 private Google calendar requires separate consent and propagates only explicit native cancellations", async (context, _engine, vars) => {
+  const deleted: string[] = [];
+  const event = { id: "remote", etag: '"v1"', organizer: { self: true }, summary: "Private Google review",
+    start: { dateTime: "2026-12-16T14:00:00Z" }, end: { dateTime: "2026-12-16T15:00:00Z" } };
+  const google = createServer((request, reply) => {
+    const url = new URL(request.url ?? "/", "http://localhost");
+    if (request.headers.authorization === "Bearer expired-fixture") {
+      reply.writeHead(401).end();
+      return;
+    }
+    if (url.pathname === "/calendar/v3/users/me/calendarList") {
+      reply.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ items: [{ id: "selected", summary: "Private test calendar" }] }));
+    } else if (url.pathname === "/calendar/v3/calendars/selected/events" && request.method === "GET") {
+      reply.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ items: url.searchParams.has("syncToken") ? [] : [event], nextSyncToken: "cursor" }));
+    } else if (url.pathname === "/calendar/v3/calendars/selected/events/remote" && request.method === "DELETE" && request.headers["if-match"] === event.etag) {
+      deleted.push(url.pathname);
+      reply.writeHead(204).end();
+    } else {
+      reply.writeHead(404).end();
+    }
+  });
+  await new Promise<void>(resolve => google.listen(0, "127.0.0.1", resolve));
+  context.after(() => new Promise<void>(resolve => google.close(() => resolve())));
+  const server = await accountsServer(context, vars);
+  const { ok, mcpTool } = helpers(server);
+  const owner = await server.person("admin", "owner"), member = await server.person("member", "member");
+  const provider = await ok("calendar.provider.create", { kind: "google", displayName: "Google", enabled: true, orgWriteAllowed: true,
+    endpointUrl: "http://127.0.0.1:" + (google.address() as AddressInfo).port }, owner);
+  const account = await ok("calendar.externalAccount.connect", { connectionId: provider.id, externalAccountLabel: "primary", accessToken: "fixture", userWriteEnabled: true,
+    syncNow: false, verify: false }, member);
+  assert.equal((await mcpTool("calendar.google.sync", { accountId: account.id }, member)).refused, true);
+  const calendars = await ok("calendar.google.list", { accountId: account.id }, member);
+  assert.deepEqual(calendars, [{ id: "selected", name: "Private test calendar" }]);
+  const sync = await mcpTool("calendar.google.sync", { accountId: account.id, calendarId: "selected", enabled: true }, member);
+  assert.equal(sync.refused, false, JSON.stringify(sync.output));
+  const range = { from: "2026-12-16T00:00:00Z", to: "2026-12-17T00:00:00Z" };
+  const mine = (await ok("calendar.event.list", range, member)).occurrences.find((row: { title: string }) => row.title === event.summary);
+  assert.ok(mine);
+  assert.ok([403, 404].includes((await server.capability("calendar.event.get", { event: mine.event }, owner)).status));
+  assert.equal((await mcpTool("calendar.google.sync", { accountId: account.id }, owner)).refused, true);
+  await ok("calendar.externalAccount.update", { id: account.id, accessToken: "expired-fixture" }, member);
+  assert.equal((await server.capability("calendar.google.sync", { accountId: account.id }, member)).status, 412);
+  assert.equal((await ok("calendar.externalAccount.list", {}, member)).accounts[0].status, "reconnect_required");
+  const inactive = await server.capability("calendar.google.sync", { accountId: account.id }, member);
+  assert.match(JSON.stringify(inactive.body), /account_inactive/);
+  await ok("calendar.externalAccount.update", { id: account.id, accessToken: "renewed-fixture", status: "connected" }, member);
+  await ok("calendar.google.sync", { accountId: account.id }, member);
+  assert.equal((await ok("calendar.externalAccount.list", {}, member)).accounts[0].meetingSyncEnabled, true);
+  await ok("calendar.event.delete", { event: mine.event }, member);
+  assert.equal(deleted.length, 0);
+  await ok("calendar.google.sync", { accountId: account.id }, member);
+  await ok("calendar.google.sync", { accountId: account.id }, member);
+  assert.deepEqual(deleted, ["/calendar/v3/calendars/selected/events/remote"]);
+  await ok("calendar.provider.delete", { id: provider.id }, owner);
+  await ok("calendar.calendar.delete", { calendar: mine.calendar }, member);
+});

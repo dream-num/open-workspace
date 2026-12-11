@@ -69,7 +69,7 @@ test("the command line signs in with a code Grace confirms on the page, works as
     const skill = cli(home, "skills", "get", "core");
     expect(await skill.ended, skill.errors()).toBe(0);
     expect(skill.output()).toContain(`This is Open Workspace ${version}.`);
-    expect(skill.output()).toContain("`openworkspace drive file list`");
+    expect(skill.output()).toContain("`ows drive file list`");
     const sheet = cli(home, "office", "document", "create", "--kind", "sheet", "--name", `${name} budget`, "--folder", folder.id, "--data", JSON.stringify({ rows: [["Item", "Cost"]] }));
     expect(await sheet.ended, sheet.errors()).toBe(0);
     const book = JSON.parse(sheet.output()) as { id: string };

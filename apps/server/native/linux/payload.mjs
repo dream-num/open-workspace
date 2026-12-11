@@ -17,8 +17,8 @@ export async function stageLinuxPayload(root, tarball) {
   await chmod(join(root, "etc/open-workspace"), 0o750);
   const version = await stageRuntime(bundle, tarball, "linux");
   await copyFile(join(source, "service.mjs"), join(files, "service.mjs"));
-  await copyFile(join(source, "openworkspace"), join(root, "usr/bin/openworkspace"));
-  await chmod(join(root, "usr/bin/openworkspace"), 0o755);
+  await copyFile(join(source, "ows"), join(root, "usr/bin/ows"));
+  await chmod(join(root, "usr/bin/ows"), 0o755);
   await writeFile(join(root, "etc/open-workspace/server.env"), "# Optional workspace settings, read by the service's Node runtime.\n");
   await writeFile(join(root, "usr/lib/sysusers.d/open-workspace.conf"), 'u open-workspace - "Open Workspace" /var/lib/open-workspace /usr/sbin/nologin\n');
   await writeFile(join(root, "usr/lib/tmpfiles.d/open-workspace.conf"), "d /etc/open-workspace 0750 root open-workspace -\nd /var/lib/open-workspace 0700 open-workspace open-workspace -\n");

@@ -261,9 +261,11 @@ test("BP52 SQLite path validator blocks relative paths, URIs, symlinks into WORK
     writeFileSync(allowedDb, "");
     writeFileSync(outsideDb, "");
 
-    // Symlink placed inside allowedDir pointing into workspace-data/workspace.db!
-    const symlinkToInternal = join(allowedDir, "sneaky-link.sqlite");
-    symlinkSync(internalDb, symlinkToInternal);
+    // Windows permits directory junctions without the privilege needed for file symlinks.
+    const link = join(allowedDir, "sneaky-link");
+    if (process.platform === "win32") symlinkSync(dataDir, link, "junction");
+    else symlinkSync(internalDb, link);
+    const symlinkToInternal = process.platform === "win32" ? join(link, "workspace.db") : link;
 
     const rules = { privateNetworks: true, loopback: true };
 
@@ -281,7 +283,7 @@ test("BP52 SQLite path validator blocks relative paths, URIs, symlinks into WORK
     );
     // Dangling symlink pointing to a non-existent file inside workspace data dir rejected even when requireExists is false!
     const danglingToInternal = join(allowedDir, "dangling-link.sqlite");
-    symlinkSync(join(dataDir, "future-workspace.db"), danglingToInternal);
+    symlinkSync(join(dataDir, "future-workspace.db"), danglingToInternal, process.platform === "win32" ? "junction" : "file");
     assert.throws(
       () => validateSqlitePath(danglingToInternal, rules, { workspaceDataDir: dataDir, allowedSqliteDirs: [allowedDir], requireExists: false }),
       /dangling symbolic link/i,

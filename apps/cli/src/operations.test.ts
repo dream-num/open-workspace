@@ -11,7 +11,7 @@ import { createJournal, directoryTarget, journalKey } from "@open-workspace/serv
 import { exitCodes, main, type Terminal } from "./cli.ts";
 
 /*
- * `openworkspace backup`, `backup verify` and `restore` as the customer's IT runs them on the server's machine (EN3;
+ * `ows backup`, `backup verify` and `restore` as the customer's IT runs them on the server's machine (EN3;
  * ENT-041, ENT-043, ENT-044), with the deployment's settings in the environment, on SQLite. Both databases are held to
  * the same steps in platform/database/src/operations.test.ts and apps/api/src/operations.test.ts.
  */
@@ -77,7 +77,7 @@ test("backup, verify and restore apart from the command line, with the journal's
   assert.equal(code, exitCodes.ok, restoring.err.join("\n"));
   const report = JSON.parse(restoring.out.join("\n")) as RestoreReport;
   assert.deepEqual([report.state, report.apart, report.applied.map((step) => step.seq)], ["held", { address: "https://drill.example.com" }, [1]]);
-  assert.match(restoring.err.at(-1)!, /openworkspace workspace restore release --id /);
+  assert.match(restoring.err.at(-1)!, /ows workspace restore release --id /);
   assert.equal(readFileSync(join(drill, "blobs", "budget"), "utf8"), "Budget: 42");
   const restored = await openWorkspaceDatabase("sqlite", { directory: drill });
   try {

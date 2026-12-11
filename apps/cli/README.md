@@ -19,7 +19,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 ## Offers to others
 
-- `pnpm cli <command>`; `openworkspace` as the package's command
+- `pnpm cli <command>`; `ows` as the package's command
 
 ## Plan
 
@@ -28,7 +28,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | AP1.1 | Device login accepts the requested grant items as JSON with `--authorization-details`. | done |
 | W9 | Signing in, and commands for the capabilities served over HTTP | done |
 | EN3 | `backup`, `backup verify`, `restore` with `--apart`, on the server's machine | done |
-| X2 | A command per capability from the catalog, `openworkspace <module> <noun> <verb>`; JSON in and out, exit codes from the standard errors, `--wait`, `events tail`; files up and down; a workspace of one's own (AGT-07). Paging follows when capabilities page with a cursor; `sites` and `mail` commands with their modules | done |
+| X2 | A command per capability from the catalog, `ows <module> <noun> <verb>`; JSON in and out, exit codes from the standard errors, `--wait`, `events tail`; files up and down; a workspace of one's own (AGT-07). Paging follows when capabilities page with a cursor; `sites` and `mail` commands with their modules | done |
 | FR1 | The installer's choices (`src/installer.ts`: first-run data and feature choices in the first ten terminal locales, or `--features`, `--yes`, `--answers FILE`) and `setup <link>`, the first administrator from a terminal | in progress |
 | BP41 | Single-machine host lifecycle (`src/host.ts`): `install` (systemd, launchd, Windows helper, ACME vs. local CA), `https` (`init`, `renew`, `export`, `trust`, `enroll`), `license set`, `firewall rules`, and `upgrade --check` (`src/host.test.ts`, OPS-001 to OPS-006) | done |
 | BP44 | Online mail archive backup/restore (`--mail-dir` / `WORKSPACE_MAIL_BACKUP_DIR`), checkpointed single-machine `upgrade` (`src/upgrade.ts`) with verified pre-upgrade backup, `upgrade-state.json`, `upgrade status`, `--rollback`, and automatic rollback on failure (`src/upgrade.test.ts`, `src/operations.test.ts`, BKP-001 to BKP-004) | done |

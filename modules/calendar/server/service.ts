@@ -1,3 +1,6 @@
+import { syncAttachedMeetings } from "./attachments.ts";
+import { roughly, seriesBounds } from "./series-bounds.ts";
+export { seriesBounds } from "./series-bounds.ts";
 import { randomUUID } from "node:crypto";
 import { namesAgent, personInPerson } from "@open-workspace/core/agent-delegation";
 import { CALL_ATTEND_DEFAULTS } from "@open-workspace/core/call-agent";
@@ -62,30 +65,7 @@ function invalid(message: string, guidance?: ConstructorParameters<typeof Worksp
 }
 const notFound = () => new WorkspaceError("not_found", "There is no such event, or you cannot see it. calendar.event.list lists the ones you can.", { hintCapabilities: ["calendar.event.list"] });
 
-/** A date, a local time or an instant as milliseconds, the first two read on a wall clock at UTC: only for bounds, with slack. */
-function roughly(value: string): number {
-  if (isPlainDate(value)) return localMilliseconds(`${value}T00:00:00`);
-  if (isInstant(value)) return epochMilliseconds(value);
-  return localMilliseconds(value);
-}
 
-/** Where a series' occurrences can fall: from a day or two before its first, until a day or two after its last, or without end. */
-export function seriesBounds(series: EventSeries): { firstAt: number; lastAt: number | null } {
-  const times = [series.time, ...(series.overrides ?? []).flatMap((override) => override.time ? [override.time] : [])];
-  const length = Math.max(0, roughly(series.time.end) - roughly(series.time.start));
-  const starts = [...times.map((time) => roughly(time.start)), ...(series.rdates ?? []).map(roughly)];
-  const ends = [...times.map((time) => roughly(time.end)), ...(series.rdates ?? []).map((id) => roughly(id) + length)];
-  const firstAt = Math.min(...starts) - SLACK;
-  let last = Math.max(...ends);
-  if (series.recurrence) {
-    let rule;
-    try { rule = parseRecurrence(series.recurrence); } catch { return { firstAt, lastAt: null }; }
-    if (!rule.until) return { firstAt, lastAt: null };
-    const until = rule.until;
-    last = Math.max(last, ("date" in until ? roughly(until.date) + DAY : "local" in until ? roughly(until.local) : epochMilliseconds(until.instant)) + length);
-  }
-  return { firstAt, lastAt: last + SLACK };
-}
 
 const escapeText = (value: string) => value.replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
 const unescapeText = (value: string) => value.replace(/\\([\\;,nN])/g, (_all, character: string) => character === "n" || character === "N" ? "\n" : character);
@@ -112,6 +92,7 @@ export function eventCapabilities(options: {
   addressBook?: () => AddressBookPort | undefined;
   addressBookDirectory?: () => AddressBookDirectoryPort | undefined;
   /** Optional write-back to a connected outside calendar when `writeToExternal: true` (BP81; CL.1). */
+  queueGoogleCancellation?: (context: ExecutionContext, record: EventRecord, store: CalendarRepository) => Promise<void>;
   writeExternalEvent?: (context: ExecutionContext, record: EventRecord, externalAccountId?: string) => Promise<ExternalWriteOutcome>;
 }): Capability[] {
   const { repository, access, events, time, memberships, busySources = [], invitations } = options;
@@ -246,13 +227,16 @@ export function eventCapabilities(options: {
     parseRecurrence(text, kind);
     return text;
   }
-  async function checkedAttendees(context: ExecutionContext, ids: string[]): Promise<string[]> {
+  async function checkedAttendees(context: ExecutionContext, ids: string[], google = false): Promise<string[]> {
     const unique = [...new Set(ids)];
+    const outside = unique.filter(id => id.startsWith("google-guest:"));
+    if (outside.some(id => !google || !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(id.slice(13)))) invalid("External guests need a valid email address on a connected Google calendar.");
     if (!memberships) return unique;
     const found = await names(context.workspace, unique);
     const expanded: string[] = [];
     const missing: string[] = [];
     for (const id of unique) {
+      if (google && outside.includes(id)) { expanded.push(id); continue; }
       if (found.has(id)) { expanded.push(id); continue; }
       const rawGroupId = id.startsWith("group:") ? id.slice("group:".length) : id;
       if (
@@ -279,6 +263,10 @@ export function eventCapabilities(options: {
     const people = hidden ? [] : await memberships?.people(context.workspace, inviteesOf(record)) ?? [];
     const known = new Map(people.map(person => [person.id, person]));
     const guest = (id: string) => {
+      if (id.startsWith("google-guest:") && record.googleMeeting) {
+        const email = id.slice(13);
+        return { id, name: record.googleMeeting.guests.find(g => g.email.toLowerCase() === email)?.name || email };
+      }
       const person = known.get(id);
       return { id, ...(person?.name ? { name: person.name } : {}), ...(person?.picture ? { picture: person.picture } : {}) };
     };
@@ -292,7 +280,8 @@ export function eventCapabilities(options: {
       id: record.id, calendar: record.calendar, uid: series.uid, time: series.time, title: hidden ? "" : record.title,
       attendees: hidden ? [] : record.attendees.map(guest), attachments: hidden ? [] : record.attachments,
       busy: record.busy, visibility: record.visibility, version: record.version, createdBy: record.createdBy, createdAt: instant(record.createdAt), updatedAt: instant(record.updatedAt),
-      canEdit: atLeast(reach.level, "write"),
+      canEdit: atLeast(reach.level, "write") && record.googleMeeting?.organizer !== false,
+      ...(!hidden && record.googleMeeting?.joinUrl ? { conferenceUrl: record.googleMeeting.joinUrl } : {}),
       ...(!hidden && record.eventKind ? { eventKind: record.eventKind } : {}),
       ...(!hidden && record.autoDecline !== undefined ? { autoDecline: record.autoDecline } : {}),
       ...(!hidden && record.declineMessage ? { declineMessage: record.declineMessage } : {}),
@@ -303,7 +292,7 @@ export function eventCapabilities(options: {
       ...(series.rdates?.length ? { rdates: series.rdates } : {}), ...(series.overrides?.length ? { overrides: series.overrides } : {}),
       ...(!hidden && record.description ? { description: record.description } : {}), ...(!hidden && record.location ? { location: record.location } : {}),
       ...(!hidden && record.agenda ? { agenda: record.agenda } : {}),
-      ...(record.defaults?.length ? { defaults: record.defaults } : {}), ...(reach.invited ? { invited: true as const } : {}), ...(hidden ? { hidden: true as const } : {}),
+      ...(record.defaults?.length ? { defaults: record.defaults } : {}), ...((reach.invited || (record.googleMeeting?.organizer === false && record.attendees.includes(context.actor.id))) ? { invited: true as const } : {}), ...(hidden ? { hidden: true as const } : {}),
       ...(!hidden && record.occurrences?.length ? {
         occurrences: record.occurrences.map((entry) => ({ recurrenceId: entry.recurrenceId, attendees: entry.attendees.map(guest) })),
       } : {}),
@@ -338,12 +327,12 @@ export function eventCapabilities(options: {
     return {
       id: `${record.id}/${occurrence.recurrenceId}`, event: record.id, calendar: record.calendar, recurrenceId: occurrence.recurrenceId, time: occurrence.time,
       start: occurrence.start, end: occurrence.end, title: hidden ? "" : record.title, busy: record.busy, visibility: record.visibility,
-      recurring: Boolean(record.series.recurrence || record.series.rdates?.length), color, canEdit: atLeast(reach.level, "write"),
+      recurring: Boolean(record.series.recurrence || record.series.rdates?.length), color, canEdit: atLeast(reach.level, "write") && record.googleMeeting?.organizer !== false,
       ...(!hidden && record.location ? { location: record.location } : {}),
       ...(!hidden && record.eventKind ? { eventKind: record.eventKind } : {}),
       ...(!hidden && resolvedResources?.length ? { resources: resolvedResources } : {}),
       ...(occurrence.changed ? { changed: true as const } : {}),
-      ...(occurrence.applied ? { applied: occurrence.applied } : {}), ...(reach.invited ? { invited: true as const } : {}), ...(hidden ? { hidden: true as const } : {}),
+      ...(occurrence.applied ? { applied: occurrence.applied } : {}), ...((reach.invited || (record.googleMeeting?.organizer === false && record.attendees.includes(context.actor.id))) ? { invited: true as const } : {}), ...(hidden ? { hidden: true as const } : {}),
       ...responseFor(record, context.actor.id, occurrence.recurrenceId),
     };
   }
@@ -364,6 +353,7 @@ export function eventCapabilities(options: {
   }
   async function writable(context: ExecutionContext, id: string) {
     const found = await reachEvent(context, id);
+    if (found.record.googleMeeting?.organizer === false) throw new WorkspaceError("forbidden", "Only the Google organizer can edit or cancel this event.");
     if (!atLeast(found.reach.level, "write")) throw new WorkspaceError("forbidden", "Changing this event needs its calendar to be shared with you to make changes. Ask its owner.");
     return found;
   }
@@ -395,15 +385,8 @@ export function eventCapabilities(options: {
       throw new WorkspaceError("conflict", "The event changed while saving. Read it again and retry.");
     }
   }
-  async function syncMeeting(context: ExecutionContext, record: EventRecord, cancelled = false) {
-    const sync = options.meetAttendeeSync?.();
-    if (!sync?.applySchedule) return;
-    for (const link of record.attachments) {
-      if (link.type === "meet.meeting") await sync.applySchedule(context, link.id, {
-        event: record.id, organizer: record.createdBy, title: record.title, series: record.series, attendees: record.attendees, cancelled,
-      });
-    }
-  }
+  const syncMeeting = (context: ExecutionContext, record: EventRecord, cancelled = false) =>
+    syncAttachedMeetings(options.meetAttendeeSync?.(), context, record, cancelled);
   const reviewTime = ({ kind, start, end, ...rest }: EventTime) => ({ kind, start, end, ...("timeZone" in rest ? { timeZone: rest.timeZone } : {}) });
   async function reviewCalendar(context: ExecutionContext, id: string) {
     const { calendar } = await access.require(context, id, "write");
@@ -437,7 +420,7 @@ export function eventCapabilities(options: {
       // For the iTIP object sent by mail: the series, its organizer and who is invited to what is told (G7).
       series: record.series, organizer: record.createdBy, attendees: recurrenceId ? invitedTo(record, recurrenceId) : record.attendees,
       ...(recurrenceId ? { recurrenceId } : {}), ...(record.description ? { description: record.description } : {}), ...(record.location ? { location: record.location } : {}),
-    }, recipients);
+    }, recipients.filter(id => !id.startsWith("google-guest:")));
   const both = (left: string[], right: string[]) => left.filter((person) => right.includes(person));
   const without = (left: string[], right: string[]) => left.filter((person) => !right.includes(person));
 
@@ -560,7 +543,7 @@ export function eventCapabilities(options: {
     const { calendar } = await access.require(context, input.calendar ?? primaryId(context.actor.id), "write");
     const { time: when, defaults } = eventTime(input.time, context);
     const recurrence = input.recurrence ? checkedRule(input.recurrence, when.kind) : undefined;
-    const attendees = await checkedAttendees(context, input.attendees ?? []);
+    const attendees = await checkedAttendees(context, input.attendees ?? [], Boolean(calendar.googleSync));
     const id = randomUUID();
     const series: EventSeries = { uid: `${id}@open-workspace`, time: when, ...(recurrence ? { recurrence } : {}) };
     const at = now();
@@ -732,6 +715,7 @@ export function eventCapabilities(options: {
     capability<{ calendar: string; name?: string; description?: string; color?: string; timeZone?: TimeZoneId; organization?: OrganizationAccess; expectedVersion: number }>(ops.updateCalendar, async (input, context) => {
       const { calendar } = await access.require(context, input.calendar, "manage");
       if (calendar.version !== input.expectedVersion) throw new WorkspaceError("conflict", `${calendar.name} is at version ${calendar.version}. Read it again and make the change from there.`);
+      if (calendar.googleSync && input.organization && input.organization !== "none") throw new WorkspaceError("forbidden", "A synchronized private calendar cannot be shared with the organization.");
       if (input.timeZone) zoneOf(input.timeZone, context);
       const name = input.name?.trim();
       if (input.name !== undefined && !name) invalid("A calendar needs a name.");
@@ -754,6 +738,7 @@ export function eventCapabilities(options: {
     }),
     capability<{ calendar: string }>(ops.deleteCalendar, async (input, context) => {
       const { calendar } = await access.require(context, input.calendar, "manage");
+      if (calendar.googleSync?.enabled) throw new WorkspaceError("forbidden", "Turn off synchronization before deleting this calendar.");
       if (calendar.primary) throw new WorkspaceError("forbidden", "A person's own calendar is not deleted. Delete its events instead.");
       if (calendar.owner !== context.actor.id) throw new WorkspaceError("forbidden", "Only the person who made a calendar deletes it.");
       await repository.atomically(async (store) => {
@@ -853,9 +838,12 @@ export function eventCapabilities(options: {
       const { record: before, reach } = await writable(context, input.event);
       if (before.version !== input.expectedVersion) throw new WorkspaceError("conflict", `The event is at version ${before.version}. Read it again and make the change from there.`);
       const target = input.calendar && input.calendar !== before.calendar ? (await access.require(context, input.calendar, "write")).calendar : undefined;
+      if (target && (target.googleSync || (await repository.calendar(context.workspace, before.calendar))?.googleSync)) {
+        throw new WorkspaceError("invalid_input", "A synchronized event must stay on its connected calendar.");
+      }
       const changedTime = input.time ? eventTime(input.time, context) : undefined;
       const recurrence = input.recurrence === undefined ? undefined : input.recurrence === null ? null : checkedRule(input.recurrence, (changedTime?.time ?? before.series.time).kind);
-      const attendees = input.attendees ? await checkedAttendees(context, input.attendees) : undefined;
+      const attendees = input.attendees ? await checkedAttendees(context, input.attendees, Boolean((await repository.calendar(context.workspace, before.calendar))?.googleSync)) : undefined;
       const series = before.series;
       const repeats = Boolean(series.recurrence || series.rdates?.length);
       let scope = repeats ? input.scope ?? "all" : "all";
@@ -1085,6 +1073,7 @@ export function eventCapabilities(options: {
         }
         await repository.atomically(async (store) => {
           await checkEventVersion(store, record);
+          if (record.calendar.startsWith("google-")) await options.queueGoogleCancellation?.(context, record, store);
           await store.removeEvent(context.workspace, record.id);
           await syncMeeting(context, record, true);
           await publish(context, calendarEvents.eventDeleted.type, record, { event: record.id, scope: "all" });
@@ -1210,7 +1199,7 @@ export function eventCapabilities(options: {
             at: now(),
           },
         ];
-        const next: EventRecord = { ...current, responses };
+        const next: EventRecord = { ...current, responses, ...(current.googleMeeting && { version: current.version + 1, updatedAt: now() }) };
         await store.putEvent(next);
         await publish(context, calendarEvents.eventResponded.type, next, { event: next.id, person: me, ...(rid !== undefined ? { recurrenceId: rid } : {}), response });
         return next;
@@ -1301,6 +1290,7 @@ export function eventCapabilities(options: {
       const { calendar } = await access.require(context, input.calendar, "manage");
       const authorization = access.authorization;
       if (!authorization) throw new WorkspaceError("unavailable", "Sharing calendars needs the authorization module, which this server does not run.");
+      if (calendar.googleSync) throw new WorkspaceError("forbidden", "A synchronized private calendar cannot be shared.");
       if (input.subject.kind === "user" && input.subject.id === calendar.owner) throw new WorkspaceError("conflict", "That is the calendar's owner, who has every access already.");
       const stored = await repository.atomically((store) => kept(store, calendar));
       const before = await accessList(context, stored);

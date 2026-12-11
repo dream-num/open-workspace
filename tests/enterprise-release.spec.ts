@@ -59,7 +59,7 @@ function settingsOf(data: string, origin: string, databaseUrl?: string, journal?
   };
 }
 
-/** Runs one of the guides' commands on the server's machine: `openworkspace <args>` or `pnpm admin:first`. */
+/** Runs one of the guides' commands on the server's machine: `ows <args>` or `pnpm admin:first`. */
 // Asynchronous, with a limit of its own: a command that waits would otherwise hold the test's own timeout up as well.
 function command(entry: string, args: string[], env: NodeJS.ProcessEnv): Promise<string> {
   return new Promise((resolve, reject) => {

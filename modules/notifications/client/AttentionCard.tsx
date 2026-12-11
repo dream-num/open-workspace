@@ -1,12 +1,13 @@
-import { attentionDefaultText } from "@open-workspace/client-core/attention";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useSession } from "@open-workspace/client-core/account";
 import { AgentAvatar } from "@open-workspace/client-core/AgentAvatar";
-import { notifyAttentionChanged, openAttentionDetail, showAttentionSnackbar } from "@open-workspace/client-core/attention";
+import { attentionDefaultText, attentionSource, notifyAttentionChanged, openAttentionDetail, showAttentionSnackbar, useAttentionCardHost } from "@open-workspace/client-core/attention";
+import { MaterialButton, MaterialIconButton } from "@open-workspace/client-core/ui/MaterialButton";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
-import { composing } from "@open-workspace/client-core/text";
-import { BellOff, Clock3, TriangleAlert, X } from "@open-workspace/client-core/ui/icons";
+import { composing, UserText } from "@open-workspace/client-core/text";
+import { Bell, BellOff, Clock3, TriangleAlert, X } from "@open-workspace/client-core/ui/icons";
 import type { AgentOwnerBadge } from "@open-workspace/core/agent-face";
 import type { AttentionAction, AttentionItemView, AttentionNextCardResponse } from "@open-workspace/core/attention";
 import { pendingChangeCapabilities } from "@open-workspace/core/pending-changes";
@@ -35,11 +36,14 @@ import {
 export default function AttentionCard() {
   const t = useT();
   const session = useSession();
+  const host = useAttentionCardHost();
   const version = useVersion();
   const [card, setCard] = useState<AttentionNextCardResponse>();
   const [busy, setBusy] = useState("");
   const [showSnooze, setShowSnooze] = useState(false);
-  const [paused, setPaused] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const paused = hovered || focused;
   const presentedRef = useRef<Set<string>>(new Set());
   const desktopNotifiedRef = useRef<Set<string>>(new Set());
 
@@ -47,7 +51,6 @@ export default function AttentionCard() {
     try {
       const next = await nextAttentionCard();
       setCard(next);
-      setShowSnooze(false);
       if (next.item) {
         if (next.item.state === "new" && !presentedRef.current.has(next.item.id)) {
           presentedRef.current.add(next.item.id);
@@ -73,6 +76,9 @@ export default function AttentionCard() {
 
   const item = card?.item;
   const collapseSeconds = card?.cardCollapseSeconds ?? 30;
+  // Relocating the card unmounts its old element without a blur or pointer-leave event.
+  useEffect(() => { setHovered(false); setFocused(false); }, [host, Boolean(item)]);
+  useEffect(() => { setShowSnooze(false); }, [item?.id]);
 
   // Auto-collapse untouched P1/P2 card into Bell WITHOUT marking seen (P0 NEVER auto-collapses).
   useEffect(() => {
@@ -88,9 +94,13 @@ export default function AttentionCard() {
 
   // Escape collapses non-P0 card (ignoring IME composition).
   useEffect(() => {
-    if (!item || item.level === "P0") return;
+    if (!item || (item.level === "P0" && !showSnooze)) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !composing(event)) {
+        if (showSnooze) {
+          setShowSnooze(false);
+          return;
+        }
         void collapseAttention(item.id).then(() => {
           notifyAttentionChanged();
           void load();
@@ -99,7 +109,7 @@ export default function AttentionCard() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [item, load]);
+  }, [item, load, showSnooze]);
 
   if (!item) return null;
 
@@ -189,32 +199,35 @@ export default function AttentionCard() {
   const isP0 = item.level === "P0";
   const factsText = formatFacts(item, t);
 
-  return <section
+  const content = <section
     className={`nt-at-card nt-at-card-${item.level.toLowerCase()}`}
     role={isP0 ? "alert" : "region"}
     aria-live={isP0 ? "assertive" : "polite"}
     aria-label={item.title}
     data-testid="attention-card"
+    data-inline={host ? "" : undefined}
     data-level={item.level}
     data-item-id={item.id}
-    onMouseEnter={() => setPaused(true)}
-    onMouseLeave={() => setPaused(false)}
-    onFocus={() => setPaused(true)}
-    onBlur={() => setPaused(false)}
+    onMouseEnter={() => setHovered(true)}
+    onMouseLeave={() => setHovered(false)}
+    onFocus={() => setFocused(true)}
+    onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false); }}
   >
     <div className="nt-at-card-head">
+      {item.personalAgent ? <AgentAvatar
+        agentId={item.personalAgent.id}
+        agentName={item.personalAgent.name}
+        face={item.personalAgent.face}
+        state={item.personalAgent.state}
+        size={32}
+        owner={personalOwner}
+      /> : <span className="nt-at-card-symbol"><Bell size={18} aria-hidden/></span>}
       <div className="nt-at-card-badges">
-        {item.personalAgent && (
-          <AgentAvatar
-            agentId={item.personalAgent.id}
-            agentName={item.personalAgent.name}
-            face={item.personalAgent.face}
-            state={item.personalAgent.state}
-            size={24}
-            owner={personalOwner}
-          />
-        )}
-        <span className={`nt-level nt-level-${item.level.toLowerCase()}`}>{item.level}</span>
+        {item.personalAgent && <strong><UserText>{item.personalAgent.name}</UserText></strong>}
+        <span className="nt-at-card-kind">{attentionSource(t, item)}</span>
+        {(isP0 || item.level === "P1") && <span className={`nt-level nt-level-${item.level.toLowerCase()}`}>
+          {isP0 ? t("notifications.attention.urgent") : t("notifications.attention.important")}
+        </span>}
         {item.onBehalfOfUserName && <span className="nt-state-pill">{t("notifications.attention.onBehalfOf", { name: item.onBehalfOfUserName })}</span>}
         {item.provenance?.outsideOrg && (
           <span className="nt-state-pill nt-state-warn">
@@ -229,9 +242,7 @@ export default function AttentionCard() {
           </span>
         )}
       </div>
-      <button type="button" className="nt-at-card-close" aria-label={t("notifications.attention.dismiss")} title={t("notifications.attention.dismiss")} disabled={busy !== ""} onClick={() => void onDismiss()}>
-        <X size={16}/>
-      </button>
+      <MaterialIconButton icon={X} className="nt-at-card-close" label={t("notifications.attention.dismiss")} disabled={busy !== ""} onClick={() => void onDismiss()}/>
     </div>
 
     <div className="nt-at-card-title">{item.title}</div>
@@ -241,51 +252,42 @@ export default function AttentionCard() {
     {item.requiresDetailReview && !item.openedAt && <div className="nt-at-card-warn"><TriangleAlert size={12}/> {t("notifications.attention.reviewRequired")}</div>}
 
     <div className="nt-at-card-actions">
-      {canConfirmFromCard && primaryAction && <button
-        type="button"
-        className="nt-at-btn nt-at-btn-primary"
-        data-testid="attention-card-primary"
+      <MaterialIconButton icon={BellOff} className="nt-at-card-mute" label={t("notifications.attention.stopSuggesting")}
+        data-testid="attention-card-mute" disabled={busy !== ""} onClick={() => void onMuteKind()}/>
+      <MaterialButton
+        icon={Clock3}
+        expanded={showSnooze}
+        data-testid="attention-card-later"
         disabled={busy !== ""}
-        onClick={() => void onPrimary(primaryAction)}
+        onClick={() => setShowSnooze((v) => !v)}
       >
-        {attentionDefaultText(t, primaryAction.label)}
-      </button>}
-      <button
-        type="button"
-        className="nt-at-btn"
+        {t("notifications.attention.later")}
+      </MaterialButton>
+      <MaterialButton
+        variant={canConfirmFromCard ? "text" : "filled-tonal"}
         data-testid="attention-card-details"
         disabled={busy !== ""}
         onClick={() => openAttentionDetail(item.id)}
       >
         {t("notifications.attention.viewDetails")}
-      </button>
-      <button
-        type="button"
-        className="nt-at-btn"
-        data-testid="attention-card-later"
+      </MaterialButton>
+      {canConfirmFromCard && primaryAction && <MaterialButton
+        variant="filled"
+        data-testid="attention-card-primary"
         disabled={busy !== ""}
-        onClick={() => setShowSnooze((v) => !v)}
+        onClick={() => void onPrimary(primaryAction)}
       >
-        <Clock3 size={14}/> {t("notifications.attention.later")}
-      </button>
-      <button
-        type="button"
-        className="nt-at-btn nt-at-btn-subtle"
-        data-testid="attention-card-mute"
-        disabled={busy !== ""}
-        title={t("notifications.attention.stopSuggesting")}
-        onClick={() => void onMuteKind()}
-      >
-        <BellOff size={14}/> {t("notifications.attention.stopSuggesting")}
-      </button>
+        {attentionDefaultText(t, primaryAction.label)}
+      </MaterialButton>}
     </div>
 
     {showSnooze && <div className="nt-at-card-snooze">
-      <button type="button" className="nt-at-btn" disabled={busy !== ""} onClick={() => void onSnooze(15)}>{t("notifications.attention.snooze15m")}</button>
-      <button type="button" className="nt-at-btn" disabled={busy !== ""} onClick={() => void onSnooze(60)}>{t("notifications.attention.snooze1h")}</button>
-      <button type="button" className="nt-at-btn" disabled={busy !== ""} onClick={() => void onSnooze(24 * 60)}>{t("notifications.attention.snoozeTomorrow")}</button>
+      <MaterialButton variant="outlined" disabled={busy !== ""} onClick={() => void onSnooze(15)}>{t("notifications.attention.snooze15m")}</MaterialButton>
+      <MaterialButton variant="outlined" disabled={busy !== ""} onClick={() => void onSnooze(60)}>{t("notifications.attention.snooze1h")}</MaterialButton>
+      <MaterialButton variant="outlined" disabled={busy !== ""} onClick={() => void onSnooze(24 * 60)}>{t("notifications.attention.snoozeTomorrow")}</MaterialButton>
     </div>}
   </section>;
+  return host ? createPortal(content, host) : content;
 }
 
 function formatFacts(item: AttentionItemView, t: ReturnType<typeof useT>): string {

@@ -51,7 +51,7 @@ async function signIn() {
 async function start(fresh = false) {
   const command = executable ? process.execPath : "npx";
   // A script answers the installer's choices with a flag: every built feature, nothing asked.
-  const args = executable ? [executable, "start", "--yes"] : ["--yes", "@open-workspace/server", "start", "--yes"];
+  const args = executable ? [executable, "start", "--yes"] : ["--yes", "@universpace/ows", "start", "--yes"];
   const child = spawn(command, args, {
     cwd: data, env: { ...process.env, WORKSPACE_DATA: data, PORT: String(port) },
     detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe"],
@@ -106,7 +106,7 @@ let chatAddress, chatRoom, chatMessage;
 async function addChat(chatPort) {
   const args = ["add", "chat", "--data", data, "--port", String(chatPort)];
   if (process.env.WORKSPACE_TEST_TUWUNEL_ARCHIVE) args.push("--archive", process.env.WORKSPACE_TEST_TUWUNEL_ARCHIVE);
-  await promisify(execFile)(executable ? process.execPath : "npx", executable ? [executable, ...args] : ["--yes", "@open-workspace/server", ...args], { cwd: data, env: process.env });
+  await promisify(execFile)(executable ? process.execPath : "npx", executable ? [executable, ...args] : ["--yes", "@universpace/ows", ...args], { cwd: data, env: process.env });
 }
 const modelPackage = process.env.WORKSPACE_TEST_INSTALLED_LLM;
 let modelAddress, modelKey, modelNode;
@@ -146,7 +146,7 @@ try {
   // A fresh OIDC installation can name one administrator using just the installed package.
   const bootstrap = join(data, "oidc-bootstrap");
   const admin = (email) => promisify(execFile)(executable ? process.execPath : "npx",
-    [...(executable ? [executable] : ["--yes", "@open-workspace/server"]), "admin", "first", email, "--data", bootstrap], {
+    [...(executable ? [executable] : ["--yes", "@universpace/ows"]), "admin", "first", email, "--data", bootstrap], {
       cwd: data, env: { ...process.env, WORKSPACE_AUTH: "oidc", WORKSPACE_DATABASE: "sqlite", WORKSPACE_DATABASE_URL: "" },
     });
   assert.match((await admin("first@example.com")).stdout, /verified by the provider/);

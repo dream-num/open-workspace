@@ -26,6 +26,8 @@ export function ExternalCalendarsDialog({ onClose, onChanged }: {
   const [accounts, setAccounts] = useState<CalendarExternalAccountView[]>([]);
   const [connectionId, setConnectionId] = useState("");
   const [accountLabel, setAccountLabel] = useState("");
+  const [choices, setChoices] = useState<Record<string, { id: string; name: string }[]>>({});
+  const [selected, setSelected] = useState<Record<string, string>>({});
   const [accessToken, setAccessToken] = useState("");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -46,6 +48,12 @@ export function ExternalCalendarsDialog({ onClose, onChanged }: {
       setConnectionId((prev) => (prev && enabledConns.some((c) => c.id === prev) ? prev : enabledConns[0]?.id ?? ""));
       setAccounts(acctRes);
       setProblem(undefined);
+      for (const account of acctRes) {
+        if (account.providerKind === "google" && account.canWrite && !account.meetingCalendarId) {
+          const items = await calendarApi.googleCalendars(account.id);
+          setChoices(prior => ({ ...prior, [account.id]: items }));
+        }
+      }
     } catch (failure) {
       setProblem(failure instanceof Error ? failure.message : String(failure));
     }
@@ -101,18 +109,43 @@ export function ExternalCalendarsDialog({ onClose, onChanged }: {
     }
   };
 
+  const reconnectGoogle = async (e: FormEvent<HTMLFormElement>, account: CalendarExternalAccountView) => {
+    e.preventDefault();
+    const token = String(new FormData(e.currentTarget).get("accessToken") ?? "").trim();
+    if (!token) return;
+    setSyncingId(account.id);
+    setProblem(undefined);
+    setNotice(undefined);
+    try {
+      await calendarApi.updateExternalAccount({ id: account.id, accessToken: token, status: "connected" });
+      await calendarApi.syncExternalAccount({ accountId: account.id });
+      if (account.meetingSyncEnabled) await calendarApi.syncMeetings(account.id);
+      await load();
+      const message = t("calendar.coex.connectedToast");
+      setNotice(message);
+      onChanged(message);
+    } catch (failure) {
+      await load();
+      setProblem(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      setSyncingId(undefined);
+    }
+  };
+
   const syncAccount = async (account: CalendarExternalAccountView) => {
     setSyncingId(account.id);
     setProblem(undefined);
     setNotice(undefined);
     try {
+      const meetings = account.meetingSyncEnabled ? await calendarApi.syncMeetings(account.id) : undefined;
       const res = await calendarApi.syncExternalAccount({ accountId: account.id });
       const count = res.synced[0]?.spanCount ?? 0;
-      const msg = t("calendar.coex.syncedToast", { count });
+      const msg = meetings ? t("calendar.coex.meetingsRefreshed", { count: meetings.changed }) : t("calendar.coex.syncedToast", { count });
       setNotice(msg);
       await load();
       onChanged(msg);
     } catch (failure) {
+      await load();
       setProblem(failure instanceof Error ? failure.message : String(failure));
     } finally {
       setSyncingId(undefined);
@@ -166,6 +199,38 @@ export function ExternalCalendarsDialog({ onClose, onChanged }: {
                   <span className="cal-muted">
                     {account.lastSyncedAt ? t("calendar.coex.busySpanSummary", { count: account.cachedBusyCount ?? 0 }) : t("calendar.coex.awaitingSync")}
                   </span>
+                  {account.providerKind === "google" && account.status === "reconnect_required" && (
+                    <form className="cal-coex-form" onSubmit={e => void reconnectGoogle(e, account)}>
+                      <label>
+                        <span>{t("calendar.coex.newAccessToken")}</span>
+                        <input name="accessToken" type="password" autoComplete="new-password" required/>
+                      </label>
+                      <MaterialButton type="submit" variant="filled-tonal" disabled={Boolean(syncingId)}>
+                        {t("calendar.coex.reconnectButton")}
+                      </MaterialButton>
+                    </form>
+                  )}
+                  {account.providerKind === "google" && account.canWrite && <label className="cal-field">
+                    <span>{t("calendar.coex.googleCalendar")}</span>
+                    <select disabled={Boolean(account.meetingCalendarId)} value={account.meetingCalendarId ?? selected[account.id] ?? ""}
+                      onChange={e => setSelected({ ...selected, [account.id]: e.target.value })}>
+                      {account.meetingCalendarId
+                        ? <option value={account.meetingCalendarId}>{account.meetingCalendarName}</option>
+                        : <option value="">{t("calendar.coex.chooseCalendar")}</option>}
+                      {(choices[account.id] ?? []).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+                    </select>
+                  </label>}
+                  {account.providerKind === "google" && <label className="cal-coex-check">
+                    <input type="checkbox" role="switch" checked={Boolean(account.meetingSyncEnabled)}
+                      disabled={Boolean(syncingId) || (!account.meetingSyncEnabled && (!account.canWrite || !(selected[account.id] || account.meetingCalendarId)))}
+                      onChange={async () => {
+                        setSyncingId(account.id); setProblem(undefined);
+                        try { await calendarApi.syncMeetings(account.id, !account.meetingSyncEnabled, selected[account.id]); await load(); onChanged(t("calendar.coex.syncUpdated")); }
+                        catch (failure) { await load(); setProblem(failure instanceof Error ? failure.message : String(failure)); }
+                        finally { setSyncingId(undefined); }
+                      }}/>
+                    <span>{t("calendar.coex.privateMeetings")}</span>
+                  </label>}
                   <label className="cal-coex-check">
                     <input type="checkbox" role="switch" checked={account.userWriteEnabled}
                       aria-label={t("calendar.coex.toggleUserWriteFor", { label: account.externalAccountLabel })}
@@ -178,8 +243,8 @@ export function ExternalCalendarsDialog({ onClose, onChanged }: {
                 </div>
                 <div className="cal-coex-acct-actions">
                   <button type="button" className="cal-round small" disabled={syncingId === account.id}
-                    aria-label={t("calendar.coex.syncNamed", { label: account.externalAccountLabel })}
-                    title={t("calendar.coex.syncNow")}
+                    aria-label={account.meetingSyncEnabled ? t("calendar.coex.refreshCalendar") : t("calendar.coex.syncNamed", { label: account.externalAccountLabel })}
+                    title={t(account.meetingSyncEnabled ? "calendar.coex.refreshCalendar" : "calendar.coex.syncNow")}
                     onClick={() => void syncAccount(account)}>
                     <RefreshCw size={16}/>
                   </button>

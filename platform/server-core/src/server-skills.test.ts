@@ -79,5 +79,5 @@ test("a skill names capabilities as each way in has them, and settings by their 
   assert.deepEqual(settingsNamed(text), ["outbound.smtp.host", "authorization.minimum.take_out"]);
   assert.equal(skillText(text, "mcp"), "Read `identity_platform_installation_list`, then set `outbound.smtp.host` and `authorization.minimum.take_out`. `knowledge_search` too.");
   assert.equal(skillText(text, "http"), "Read `identity.platform.installation.list`, then set `outbound.smtp.host` and `authorization.minimum.take_out`. `knowledge.search` too.");
-  assert.match(skillText(text, "cli"), /^Read `openworkspace identity platform installation list`/);
+  assert.match(skillText(text, "cli"), /^Read `ows identity platform installation list`/);
 });

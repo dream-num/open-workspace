@@ -226,8 +226,8 @@
 [data-slot="popover-content"] > div > ul.univer-list-none > li > button:hover { background: var(--ow-color-state-hover) !important; }
 
 /* On a phone it is a sheet from below. */
-[role="dialog"]:has(> div > ul.univer-list-none > li > button) { background: var(--ow-color-surface) !important; }
-[role="dialog"] > div > ul.univer-list-none > li > button { min-height: 48px; color: var(--ow-color-on-surface); font: var(--ow-font-weight-regular) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-body); }
+[role="dialog"]:not([data-slot="popover-content"]):has(> div > ul.univer-list-none > li > button) { background: var(--ow-color-surface) !important; }
+[role="dialog"]:not([data-slot="popover-content"]) > div > ul.univer-list-none > li > button { min-height: 48px; color: var(--ow-color-on-surface); font: var(--ow-font-weight-regular) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-body); }
 
 /* What the workspace adds (comment-stances.tsx): its entries in the comment's More menu, or in one of its own, drawn in
  * the same place, where the SDK gives none; and, on a comment a decision follows, the stances at the card's foot. */

@@ -30,7 +30,7 @@ import { handOver } from "./cluster.ts";
  * had alone, so the next machines join it with tokens.
  *
  * Nothing is moved while the server runs on the data, since what it wrote after the copy would be lost:
- * - on the command line, `openworkspace cluster enable` checks that the server is stopped and moves at once;
+ * - on the command line, `ows cluster enable` checks that the server is stopped and moves at once;
  * - as the capability `workspace.cluster.enable`, the running server checks the stores and keeps the request, sealed
  *   with its secret key, and moves as it next starts, before it opens anything (main.ts).
  * A move that fails leaves the machine as it was: the files copied stay where they were copied, which a second run
@@ -281,7 +281,7 @@ export async function enableCluster(config: Config, target: EnableTarget, option
     });
     return {
       state: "enabled", checks, cluster: first.cluster.id, node: first.node.id, moved,
-      next: `This machine is ${name}, the first of cluster ${first.cluster.id}. Start it with openworkspace start; make tokens for the next machines in ${new URL("/#/admin/p/console.cluster", url)} or with openworkspace token create.`,
+      next: `This machine is ${name}, the first of cluster ${first.cluster.id}. Start it with ows start; make tokens for the next machines in ${new URL("/#/admin/p/console.cluster", url)} or with ows token create.`,
     };
   } finally {
     await database.close();

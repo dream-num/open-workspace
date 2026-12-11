@@ -102,7 +102,7 @@ test("Mail says it is not configured, shows its instance to administrators, test
   assert.match(status.reason ?? "", /Admin › Apps › Mail/);
   assert.ok(status.abilities.every((ability) => !ability.available && ability.reason));
   const overview = await off.overview(context());
-  assert.equal(overview.testCommand, "openworkspace add mail --test");
+  assert.equal(overview.testCommand, "ows add mail --test");
   assert.deepEqual(overview.domains, []);
   await assert.rejects(off.testConnection(context()), { code: "not_configured" });
   assert.deepEqual(await off.mailboxes(context()), []);

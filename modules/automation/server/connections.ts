@@ -924,7 +924,7 @@ export function startConnections(options: ConnectionsOptions) {
   const stepOnly = {
     http: "A call through a connection is a step of a flow: it runs as the flow's owner under the connection's rules and approvals, which need a run to apply to. A program makes a flow with this step and runs it (automation.flow.create, automation.flow.run).",
     mcp: "A call through a connection is a step of a flow: it runs as the flow's owner under the connection's rules and approvals, which need a run to apply to. An agent makes a flow with this step and runs it (automation_flow_create, automation_flow_run).",
-    cli: "A call through a connection is a step of a flow: it runs as the flow's owner under the connection's rules and approvals, which need a run to apply to. Make a flow with this step and run it (openworkspace automation flow create, run).",
+    cli: "A call through a connection is a step of a flow: it runs as the flow's owner under the connection's rules and approvals, which need a run to apply to. Make a flow with this step and run it (ows automation flow create, run).",
   } as const;
   const outsideRun = () => { throw new WorkspaceError("unsupported", "A call through a connection runs as a step of a flow kept as a file.", { hint: "Make a flow with this step with `automation.flow.create` and run it with `automation.flow.run`.", hintCapabilities: ["automation.flow.create", "automation.flow.run"] }); };
 

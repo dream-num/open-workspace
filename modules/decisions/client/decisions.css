@@ -218,6 +218,8 @@
 .dc-version-row.dc-anchor-focused { padding: 6px 10px; border: 1px solid var(--ow-color-primary); }
 
 .dc-rights-stack { display: grid; gap: 10px; }
+.dc-agent-attention:empty { display: none; }
+.dc-agent-card .ow-material-button { scroll-margin-block-start: var(--ow-control-height-64); }
 .dc-rights-bar {
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px;
   padding: 10px 14px; border-radius: var(--ow-radius-12);

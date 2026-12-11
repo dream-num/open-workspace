@@ -30,6 +30,7 @@
 
 .cp-conversation { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .cp-dock { flex: 0 0 auto; display: flex; flex-direction: column; padding-block-start: 4px; }
+.cp-thread-card { max-block-size: 32dvh; overflow: auto; }
 .cp-context { display: flex; align-items: center; gap: 8px; margin-block: 0 6px; margin-inline: 16px; padding-block: 5px; padding-inline: 10px; box-sizing: border-box;
   border: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 70%, transparent); border-radius: var(--ow-radius-8);
   background: var(--ow-color-surface-container-low); color: var(--ow-color-on-surface-variant);
@@ -84,7 +85,8 @@ p.cp-context[data-sight="file"]::before { background: var(--ow-color-on-surface-
 .cp-step { display: flex; align-items: flex-start; gap: 8px; padding: 6px 8px; border-radius: 8px; background: var(--ow-color-page); color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-13); }
 .cp-step-tool { flex: 0 0 auto; margin-top: 1px; color: var(--ow-color-on-surface-variant); }
 .cp-step-title { display: flex; flex-direction: column; flex: 1; min-width: 0; }
-.cp-step-title code { color: var(--ow-color-on-surface-muted); font-size: var(--ow-font-size-11); }
+.cp-step-title summary, .cp-ask-details summary { cursor: pointer; }
+.cp-step-title code, .cp-ask-details code { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); overflow-wrap: anywhere; }
 .cp-step-reason { margin-top: 2px; color: var(--ow-color-on-error-container); }
 .cp-step-outcome { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; white-space: nowrap; }
 .cp-step-done .cp-step-outcome { color: var(--ow-color-success); }
@@ -95,7 +97,8 @@ p.cp-context[data-sight="file"]::before { background: var(--ow-color-on-surface-
 @media (prefers-reduced-motion: reduce) { .cp-spin { animation: none; } }
 .cp-ask { padding: 12px 16px; border: 1px solid var(--ow-color-outline-variant); border-radius: 12px; background: var(--ow-color-surface); }
 .cp-ask p { margin: 0 0 4px; }
-.cp-ask-title { font-weight: var(--ow-font-weight-medium); }
+.cp-ask-title, .cp-ask-details { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-13); }
+.cp-ask-what { color: var(--ow-color-on-surface); font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); overflow-wrap: anywhere; }
 .cp-ask-effect { color: var(--ow-color-on-surface-variant); }
 .cp-ask-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 .cp-ask .cp-ask-elsewhere { margin: 8px 0 0; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
@@ -464,12 +467,11 @@ p.cp-context[data-sight="file"]::before { background: var(--ow-color-on-surface-
 .ag-text strong { font-weight: var(--ow-font-weight-medium); }
 .ag-detail { font: var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); color: var(--ow-color-on-surface-variant); }
 .ag-time { font: var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); color: var(--ow-color-on-surface-variant); white-space: nowrap; }
-.ag-buttons { display: flex; gap: 8px; }
+.ag-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
 .ag-empty { margin: 0; padding: 8px 12px; font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); color: var(--ow-color-on-surface-variant); }
 .ag-link { display: inline-flex; align-items: center; gap: 4px; color: var(--ow-color-primary); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); text-decoration: none; }
 .ag-link:hover { text-decoration: underline; }
 .ag-failure { color: var(--ow-color-error); }
-.ag-button { display: inline-flex; align-items: center; height: 36px; padding: 0 16px; border-radius: 18px; text-decoration: none; }
 .ag-meter { height: 8px; margin: 8px 12px 0; border-radius: 4px; background: var(--ow-color-surface-container); overflow: hidden; }
 .ag-meter span { display: block; height: 100%; border-radius: 4px; background: var(--ow-color-primary); }
 /* What the agent does on its own, above the conversation (WAT-02). */

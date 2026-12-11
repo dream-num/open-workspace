@@ -111,7 +111,8 @@ test("COP-03: summarize only the open mail conversation and review a reply in Dr
     const allow = async (id: string) => {
       await expect.poll(async () => await confirm.isVisible() ? "ask" : await side.locator('[data-capability="' + id + '"]').last().getAttribute("class").catch(() => "")).toMatch(/ask|done/);
       if (await confirm.isVisible()) {
-        await expect(confirm).toContainText(id);
+        await expect(confirm.locator(".cp-ask-what")).toHaveText(id === "mail.thread.get" ? "Read an email thread" : "Save an email draft");
+        await expect(confirm.locator("details code")).toHaveText(id);
         await confirm.getByRole("button", { name: "Allow", exact: true }).click();
       }
     };
@@ -167,10 +168,11 @@ test("COP-03: summarize only the open mail conversation and review a reply in Dr
     await side.getByText("Prepare a reply in Drafts for me to review", { exact: true }).click();
     await expect.poll(async () => {
       if (!await confirm.isVisible()) return "";
-      const question = await confirm.innerText();
-      if (question.includes("mail.thread.get")) await confirm.getByRole("button", { name: "Allow", exact: true }).click();
+      const question = await confirm.locator(".cp-ask-what").innerText();
+      if (question === "Read an email thread") await confirm.getByRole("button", { name: "Allow", exact: true }).click();
       return question;
-    }, { timeout: 20_000 }).toContain("mail.draft.save");
+    }, { timeout: 20_000 }).toBe("Save an email draft");
+    await expect(confirm.locator("details code")).toHaveText("mail.draft.save");
     await confirm.getByRole("button", { name: "Don't allow", exact: true }).click();
     const declinedTurn = side.locator(".cp-turn").last();
     await expect(declinedTurn).toHaveAttribute("data-state", "failed");

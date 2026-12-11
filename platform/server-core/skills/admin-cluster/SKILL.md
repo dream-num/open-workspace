@@ -34,7 +34,7 @@ This is for the **deployment's administrators**. Almost every step is a command 
 Ask first: it moves the database and every file's bytes to other stores.
 
 1. The administrator prepares the three stores (Outside the workspace, 1). Their addresses hold passwords: they are typed on the machine, never here.
-2. A check that changes nothing, on the machine with the server stopped: `openworkspace cluster enable --database postgres://… --objects s3://… --bus redis://… --check`. It checks that the three answer, that the database holds no other workspace, that nothing kept on this machine cannot move, and that the machine's environment does not set other stores itself.
+2. A check that changes nothing, on the machine with the server stopped: `ows cluster enable --database postgres://… --objects s3://… --bus redis://… --check`. It checks that the three answer, that the database holds no other workspace, that nothing kept on this machine cannot move, and that the machine's environment does not set other stores itself.
 3. The same without `--check` moves SQLite to PostgreSQL and the bytes to the object store, and makes this machine the cluster's first. The stores' settings go into the machine's node file under the data directory, readable by its user alone.
 4. Start the server. `capability:workspace.cluster.get` then says the stores can be shared and lists this machine.
 
@@ -42,22 +42,22 @@ Do not call `capability:workspace.cluster.enable` with `database`, `objects` or 
 
 ### Adding a machine
 
-1. A token for the roles the machine will run. It is shown once and is a secret: the administrator makes it in Admin › Account › Cluster, or on a machine of the cluster with `openworkspace token create --roles api --expires 1h`. Do not call `capability:workspace.cluster.token.create`: its answer would carry the token here.
-2. On the new machine: `npm install -g @open-workspace/server`, then `openworkspace join <the workspace's address> --token <the token> --roles <roles> --address <host:port where the others reach it>`, then `openworkspace service install`. Joining checks the cluster's certificate authority against the fingerprint in the token, gets the machine a certificate, and gives it only the configuration its roles need.
-3. Within ten seconds the gateway sends it requests; a company's own balancer is written from the roster with `openworkspace lb nginx --out … --watch`. People stay signed in: sessions are in the database.
+1. A token for the roles the machine will run. It is shown once and is a secret: the administrator makes it in Admin › Account › Cluster, or on a machine of the cluster with `ows token create --roles api --expires 1h`. Do not call `capability:workspace.cluster.token.create`: its answer would carry the token here.
+2. On the new machine: `npm install -g @open-workspace/server`, then `ows join <the workspace's address> --token <the token> --roles <roles> --address <host:port where the others reach it>`, then `ows service install`. Joining checks the cluster's certificate authority against the fingerprint in the token, gets the machine a certificate, and gives it only the configuration its roles need.
+3. Within ten seconds the gateway sends it requests; a company's own balancer is written from the roster with `ows lb nginx --out … --watch`. People stay signed in: sessions are in the database.
 4. `capability:workspace.cluster.get` lists it with its roles, the cluster's version and a fresh heartbeat. A machine of another version or without the cluster's features is refused with the reason.
 
 ### Draining and removing a machine
 
-- To take a machine away in order: `openworkspace leave` on it. It stops taking new requests, lets those under way and the tasks in hand finish within `setting:workspace.drainSeconds` seconds (30 unless changed), gives the rest back to the queues, and leaves the roster.
-- A machine that is gone or must be cut off now: `capability:workspace.cluster.node.remove` with its `id` from the roster, or `openworkspace node remove <id>`. Its certificate is revoked, the others refuse it at once, the tasks it held go back to the queues, and it stops at its next heartbeat. To come back it joins again with a new token. Ask first, and name the machine.
+- To take a machine away in order: `ows leave` on it. It stops taking new requests, lets those under way and the tasks in hand finish within `setting:workspace.drainSeconds` seconds (30 unless changed), gives the rest back to the queues, and leaves the roster.
+- A machine that is gone or must be cut off now: `capability:workspace.cluster.node.remove` with its `id` from the roster, or `ows node remove <id>`. Its certificate is revoked, the others refuse it at once, the tasks it held go back to the queues, and it stops at its next heartbeat. To come back it joins again with a new token. Ask first, and name the machine.
 - A token that should no longer be used: `capability:workspace.cluster.token.revoke`. Machines that joined with it stay.
 
 ### Upgrading, one machine at a time
 
 1. Read the release notes for a step that asks for something first. Take a backup.
-2. `openworkspace upgrade check` on the first machine asks whether it is its turn without upgrading: every other machine heard from within 30 seconds, none leaving, none with a process stopping, each that serves `api` or `collab` serving.
-3. `openworkspace upgrade` on that machine, as root with the deployment's variables. It takes the upgrade's turn, installs the new release beside the old one, restarts the service, which drains first, and waits until the machine is back in the roster with the new release.
+2. `ows upgrade check` on the first machine asks whether it is its turn without upgrading: every other machine heard from within 30 seconds, none leaving, none with a process stopping, each that serves `api` or `collab` serving.
+3. `ows upgrade` on that machine, as root with the deployment's variables. It takes the upgrade's turn, installs the new release beside the old one, restarts the service, which drains first, and waits until the machine is back in the roster with the new release.
 4. The same on the next machine, and so on. Two releases run side by side for a while; never three.
 5. When the last machine that holds the stores runs the new release, the cluster's own release becomes it: `capability:workspace.cluster.get` says so, and a machine that joins from then on runs it.
 
@@ -70,12 +70,12 @@ Do not call `capability:workspace.cluster.enable` with `database`, `objects` or 
    - An S3-compatible object store: a bucket for this deployment and a key pair limited to it.
    - Valkey 7.2 or later, standalone or in cluster mode, reachable by every machine; `rediss://` for TLS. It holds nothing authoritative and needs no backup.
 2. **The network**: every machine reaches the three stores and the other machines' control listeners (port 3011 unless said); people reach only the gateway or the company's load balancer, over TLS.
-3. **On each machine**: the installed command, the service, and the token pasted into `openworkspace join` by the administrator.
+3. **On each machine**: the installed command, the service, and the token pasted into `ows join` by the administrator.
 
 ## Verify
 
 - `capability:workspace.cluster.get`: every machine expected is in the roster, with the same version, a heartbeat within seconds, and the roles meant.
-- `openworkspace status` on any machine lists each machine's release.
+- `ows status` on any machine lists each machine's release.
 - After adding or removing: requests still answered (the administrator opens the workspace), and the queues not growing: `capability:admin.queue.list` shows each queue's tasks by state.
 - You see the roster, not the machines. Say which commands' results you only heard about.
 
@@ -94,7 +94,7 @@ Do not call `capability:workspace.cluster.enable` with `database`, `objects` or 
 
 ## Undo
 
-- A machine added is taken away with `openworkspace leave`.
+- A machine added is taken away with `ows leave`.
 - A machine removed joins again with a new token.
 - Enabling the cluster is not undone by a command: there is no way back from PostgreSQL to SQLite. The backup taken before it is the way back.
 - An upgrade: the workspace's documents describe no command that rolls one back. The backup taken before it is the way back; say so rather than improvise.

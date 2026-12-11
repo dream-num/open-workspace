@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { test } from "node:test";
 import { complete, loadFeatures, readSelection, resolveSelection, without, writeSelection } from "./features.mjs";
 import { moduleLists, writeModuleLists } from "./modules.mjs";
@@ -144,7 +144,7 @@ test("registration honors client export conditions and refuses invalid public ta
 
 test("features CLI --install installs everything without prompting and plain invocation lists choices", async () => {
   const { spawnSync } = await import("node:child_process");
-  const script = new URL("./features.mjs", import.meta.url).pathname;
+  const script = fileURLToPath(new URL("./features.mjs", import.meta.url));
   const listed = spawnSync(process.execPath, [script], { encoding: "utf8", env: { ...process.env, CI: "" } });
   assert.equal(listed.status, 0, listed.stderr);
   assert.match(listed.stdout, /Change features by command: pnpm features --all/);

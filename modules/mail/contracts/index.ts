@@ -747,7 +747,7 @@ export interface MailOverview extends MailStatus {
 export interface MailCheck { step: "session" | "domains" | "send" | "receive" | "outside"; ok: boolean; detail?: string }
 export interface MailConnectionTest { ok: boolean; mode: MailMode; checks: MailCheck[] }
 
-export const MAIL_TEST_COMMAND = "openworkspace add mail --test";
+export const MAIL_TEST_COMMAND = "ows add mail --test";
 
 const string = (description: string) => ({ type: "string", description });
 

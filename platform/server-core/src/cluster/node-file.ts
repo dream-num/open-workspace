@@ -5,7 +5,7 @@ import type { NodeIdentity } from "./control.ts";
 /*
  * What `init` and `join` leave on a machine (N2; design, section 8): who it is in its cluster, its key and
  * certificate, the authority's certificate, the cluster's address, and the settings its roles were given, as the
- * variables the server reads. Only its user can read the file. `openworkspace start` reads it before the settings
+ * variables the server reads. Only its user can read the file. `ows start` reads it before the settings
  * (config.ts), so a machine that joined needs no other configuration; a variable set in the environment still wins.
  */
 

@@ -135,7 +135,7 @@ copilotScenario("with the AG-UI adapter left out or turned off, Copilot's own st
   // No business service imports the AG-UI SDK: only the adapter does.
   const sources = (directory: string): string[] => readdirSync(join(root, directory)).flatMap((name) => {
     if (name === "node_modules") return [];
-    const path = join(directory, name);
+    const path = directory + "/" + name;
     return statSync(join(root, path)).isDirectory() ? sources(path) : /\.(ts|tsx)$/.test(name) ? [path] : [];
   });
   const importers = ["modules", "platform", "protocols"].flatMap(sources).filter((path) => /from "@ag-ui\//.test(readFileSync(join(root, path), "utf8")));

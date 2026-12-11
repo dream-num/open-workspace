@@ -35,8 +35,8 @@ For a privately enrolled installation, select **Private device enrollment** on t
 Use the address assigned to this machine on the local network. The following example uses a separate installation data directory. Choose the same directory for every command.
 
 ```sh
-openworkspace https init --ip 192.168.1.20 --data ./workspace-data
-openworkspace start --lan-https --data ./workspace-data --port 3443
+ows https init --ip 192.168.1.20 --data ./workspace-data
+ows start --lan-https --data ./workspace-data --port 3443
 ```
 
 The first command displays the SHA-256 fingerprint and the path to the public `root.pem`. Check that fingerprint through the installer before importing the public certificate into a device's trusted certificates. In Chrome, open **Settings › Privacy and security › Security › Manage certificates › Local certificates › Installed by you**, then import the certificate under **Trusted Certificates**. Keep the two private key files on the server. Only the public root is needed by another device.
@@ -44,9 +44,9 @@ The first command displays the SHA-256 fingerprint and the path to the public `r
 To enroll another desktop, export just the public root as the service account. Check its SHA-256 fingerprint against the one on the server through a separate trusted channel. The extension selects the platform's native format.
 
 ```sh
-openworkspace https export --data ./workspace-data --out workspace.cer
-openworkspace https export --data ./workspace-data --out workspace.crt
-openworkspace https export --data ./workspace-data --out workspace.mobileconfig
+ows https export --data ./workspace-data --out workspace.cer
+ows https export --data ./workspace-data --out workspace.crt
+ows https export --data ./workspace-data --out workspace.mobileconfig
 ```
 
 - **Windows Chrome.** Open the `.cer` file, check its details and choose **Install Certificate › Local Machine › Trusted Root Certification Authorities**. Approve the Windows administrator prompt. To remove it, open **Manage computer certificates**, find that root by thumbprint and remove it.
@@ -54,13 +54,13 @@ openworkspace https export --data ./workspace-data --out workspace.mobileconfig
 - **Fedora.** Copy the `.crt` file to `/etc/pki/ca-trust/source/anchors/` under a unique name and run `sudo update-ca-trust extract`. To withdraw trust, remove that file and run the same command.
 - **macOS.** Open the `.mobileconfig` on a Mac. In **System Settings › General › Device Management**, review the certificate fingerprint and approve installation as an administrator. The profile requests system-wide trust for the single public root. Remove this profile there to withdraw trust. The browser-only Chrome procedure above has also been exercised end to end. [Apple certificate profile](https://developer.apple.com/documentation/devicemanagement/certificateroot) · [Apple profile scope](https://developer.apple.com/documentation/devicemanagement/toplevel)
 
-To transfer one public root to a device on the same LAN, run `openworkspace https enroll --data ./workspace-data --out enrollment.svg`. For an Apple certificate profile add `--format mobileconfig`. Open that SVG on the installation computer and scan its QR code. The printed HTTP address also works for a desktop download. The temporary listener binds only the enrolled private IPv4 address and stops after one download or Ctrl+C. If the LAN requires a particular transfer port, pass `--port PORT`.
+To transfer one public root to a device on the same LAN, run `ows https enroll --data ./workspace-data --out enrollment.svg`. For an Apple certificate profile add `--format mobileconfig`. Open that SVG on the installation computer and scan its QR code. The printed HTTP address also works for a desktop download. The temporary listener binds only the enrolled private IPv4 address and stops after one download or Ctrl+C. If the LAN requires a particular transfer port, pass `--port PORT`.
 
 Before approving trust, compare the fingerprint on the receiving device with the SHA-256 printed on the installation computer. Each transfer serves the public certificate or profile. The recipient approves it on their device. Apple documents a separate trust step for manually downloaded profiles. [Apple certificate trust](https://support.apple.com/en-us/102390)
 
 Open `https://192.168.1.20:3443` in an enrolled browser. The server uses workspace accounts. Its plain HTTP listener stays on loopback for the local service manager. The HTTPS listener accepts requests only on the configured network address and forwards HTTP and WebSocket connections to the same process. The installation can issue TLS server certificates for this IPv4 address. An existing directory keeps its enrolled identity when setup is repeated.
 
-The running LAN listener renews the 90-day certificate during the last third of its validity and applies it to new connections. To rotate it immediately, run `openworkspace https renew --data ./workspace-data` as the service account. Enrolled browsers keep their existing trust. Removing the imported root from the browser removes that installation's trust. Further device enrollment and DNS certificate qualification are tracked in [BP1](https://github.com/dream-num/open-workspace/issues/530).
+The running LAN listener renews the 90-day certificate during the last third of its validity and applies it to new connections. To rotate it immediately, run `ows https renew --data ./workspace-data` as the service account. Enrolled browsers keep their existing trust. Removing the imported root from the browser removes that installation's trust. Further device enrollment and DNS certificate qualification are tracked in [BP1](https://github.com/dream-num/open-workspace/issues/530).
 
 For an installed system service, initialize HTTPS for its data directory **as the service account**, then set `WORKSPACE_SERVICE_LAN_HTTPS=true` in the service's private environment file. The deployment JSON file also accepts `workspace.service.lanHttps` as a boolean. The environment takes precedence. Restart the service. It advertises the enrolled origin and keeps its plain backend on loopback. A staged service upgrade keeps the same environment file. It checks on startup and twice daily, and watches for a manually renewed certificate. If renewal fails, the listener keeps its working certificate and reports the failure. Restore the issuer key and its permissions before the current certificate expires. To turn the LAN listener off, set the value to `false` and restart. Browser enrollment uses only the public root above.
 
@@ -69,8 +69,8 @@ For an installed system service, initialize HTTPS for its data directory **as th
 First start the installation with `--lan-https`. On a host already managed by firewalld, check the address and ports from the local installation. Use the HTTPS port chosen for this installation. The native Linux packages keep their data in `/var/lib/open-workspace`.
 
 ```sh
-sudo openworkspace firewall show --data /var/lib/open-workspace --port 3443
-sudo openworkspace firewall watch --data /var/lib/open-workspace --port 3443
+sudo ows firewall show --data /var/lib/open-workspace --port 3443
+sudo ows firewall watch --data /var/lib/open-workspace --port 3443
 ```
 
 `show` lists ready listeners without changing the OS. Run `watch` from a trusted installation as the host administrator, or supervise this same command from a local service. The enrolled private interface must already belong to its own non-default zone without source bindings. Inspect the zone with `firewall-cmd --get-active-zones`. The monitor leaves the operator’s zone assignments and permanent policy alone.
@@ -121,7 +121,7 @@ Drive and SDK file bytes use the selected store with either database. SQLite kee
 
 ## Configure an Office multi-node license
 
-In **Admin › Apps › Office import and export**, a deployment administrator chooses the ZIP archive (`license.txt` and `licenseKey.txt`) or JSON file (`license` and `licenseKey`) issued by Univer, then selects **Verify and save license**. The installed SDK checks the pair and node entitlement, stores the pair encrypted, and applies it live without downtime (`service.license.update()` and `configureExchange()`), notifying peer Office processes over the bus to hot-reload from the shared store (only a cluster node that originally started in single-node `refused` mode needs a one-time restart to attach multi-node pub/sub). A failed check leaves the current license active. The same ZIP or JSON file is accepted by `openworkspace license set --file FILE` for a host-managed installation and by `pnpm license:set FILE` (`pnpm license:status` / `pnpm license:clear`) in a source checkout. Explicit host environment variables and the CLI file take precedence over the Admin setting. Signed-in browsers receive the active browser license token from the server at runtime (without `licenseKey`), so pre-built installations on LAN IPs (`192.168.x.x`) and custom domains run licensed without rebuilding the web bundle.
+In **Admin › Apps › Office import and export**, a deployment administrator chooses the ZIP archive (`license.txt` and `licenseKey.txt`) or JSON file (`license` and `licenseKey`) issued by Univer, then selects **Verify and save license**. The installed SDK checks the pair and node entitlement, stores the pair encrypted, and applies it live without downtime (`service.license.update()` and `configureExchange()`), notifying peer Office processes over the bus to hot-reload from the shared store (only a cluster node that originally started in single-node `refused` mode needs a one-time restart to attach multi-node pub/sub). A failed check leaves the current license active. The same ZIP or JSON file is accepted by `ows license set --file FILE` for a host-managed installation and by `pnpm license:set FILE` (`pnpm license:status` / `pnpm license:clear`) in a source checkout. Explicit host environment variables and the CLI file take precedence over the Admin setting. Signed-in browsers receive the active browser license token from the server at runtime (without `licenseKey`), so pre-built installations on LAN IPs (`192.168.x.x`) and custom domains run licensed without rebuilding the web bundle.
 
 Restart the Office processes one machine at a time. Select **Refresh node reports** to read each reachable machine's current source and SDK mode. **Shared through the bus** requires a shared bus and multi-node entitlement. **Limited to one node** means the SDK refused pub/sub. A silent machine has unknown status. Run `node --test --test-concurrency=1 apps/api/src/office-license.test.ts apps/api/src/collaboration-nodes.test.ts` with `UNIVER_LICENSE` and `UNIVER_LICENSE_KEY` supplied privately in the test environment to qualify the paid upload, second machine, shared sessions and live changes. The bundled development license covers the single-node refusal and recovery path.
 
@@ -141,7 +141,7 @@ Restart the Office processes one machine at a time. Select **Refresh node report
 | `WORKSPACE_BUS` | The bus a cluster's machines share: `memory`, the default, for one machine, or the `redis://` or `rediss://` address of a Valkey ([below](#the-bus-between-machines)). It may hold a password |
 | `WORKSPACE_WEB_ROOT` | The built page (`pnpm build`, the `dist` folder) for the server to hand out at `/`, so that one process is the whole workspace. Without it the server answers its API alone and something else serves the page |
 | `WORKSPACE_WORKER` | Whether this process also delivers events and runs tasks: `embedded`, the default, beside the API; `off`, the API alone; `only`, the worker alone, listening for no requests. Processes on one database share the queues, so a deployment can run its API in some processes and its worker in others ([decision 0021](../decisions/0021-tasks-events-and-audit.md)) |
-| `WORKSPACE_ROLES` | What this process runs: `api`, `collab` and `worker` in any mix, or `gateway` alone; `openworkspace start --roles` sets it. Without it, the roles the machine joined its cluster for, or all three on a machine of its own. It decides `WORKSPACE_WORKER`, which then needs no value ([cluster design](../design/cluster.md#3-roles)) |
+| `WORKSPACE_ROLES` | What this process runs: `api`, `collab` and `worker` in any mix, or `gateway` alone; `ows start --roles` sets it. Without it, the roles the machine joined its cluster for, or all three on a machine of its own. It decides `WORKSPACE_WORKER`, which then needs no value ([cluster design](../design/cluster.md#3-roles)) |
 | `WORKSPACE_DRAIN_SECONDS` | How long a process asked to stop lets requests and tasks in hand finish before it gives back the tasks left to other workers: 30 by default |
 | `WORKSPACE_GATEWAY_TLS_CERT`, `WORKSPACE_GATEWAY_TLS_KEY` | The PEM files the `gateway` role serves TLS with; without them it serves plain HTTP behind something that serves TLS |
 | `WORKSPACE_WORKER_INTERVAL` | How often, in milliseconds, the worker looks for work nobody told it of: 1000 by default |
@@ -312,7 +312,7 @@ What the workspace does while the primary fails over:
 
 **Read replicas.** `WORKSPACE_DATABASE_REPLICA_URL` names a replica, such as one of Patroni's replicas behind HAProxy's `/replica` check or a managed read replica. Only reads that may be a little late go there: the audit's list and the models' usage reports today. Everything else reads the primary, so a person always reads what they just wrote. A replica that does not answer is left alone for 30 seconds and the primary answers meanwhile.
 
-**Upgrading one machine at a time.** The database lets machines of two releases in a row run side by side: a step of the schema only adds while the release before still runs, and a step that removes what an earlier release reads comes a release later. A machine whose release would remove what another machine still reads does not start, and says which machine to upgrade or remove first. `openworkspace upgrade` takes the machines in turn ([operations](operations.md#8-upgrading-a-cluster-one-machine-at-a-time)).
+**Upgrading one machine at a time.** The database lets machines of two releases in a row run side by side: a step of the schema only adds while the release before still runs, and a step that removes what an earlier release reads comes a release later. A machine whose release would remove what another machine still reads does not start, and says which machine to upgrade or remove first. `ows upgrade` takes the machines in turn ([operations](operations.md#8-upgrading-a-cluster-one-machine-at-a-time)).
 
 ## The bus between machines
 
@@ -324,7 +324,7 @@ The machines of a cluster share a bus that speaks the Redis protocol: committed 
 
 ## Backing up
 
-`openworkspace backup` takes the database, the originals, the collaboration content, the configuration and, in an encrypted set, the secret key, as one consistent set while the server runs, and `openworkspace backup verify` checks a set. Restoring starts the server held until an administrator releases it, and applies again what a journal kept outside the machine (`WORKSPACE_JOURNAL`, required for an enterprise deployment) says was taken away after the backup. The steps are in [operations.md](operations.md).
+`ows backup` takes the database, the originals, the collaboration content, the configuration and, in an encrypted set, the secret key, as one consistent set while the server runs, and `ows backup verify` checks a set. Restoring starts the server held until an administrator releases it, and applies again what a journal kept outside the machine (`WORKSPACE_JOURNAL`, required for an enterprise deployment) says was taken away after the backup. The steps are in [operations.md](operations.md).
 
 The secret key, `WORKSPACE_SECRET_KEY` or the data directory's `secret.key`, is kept apart from the backups unless they are encrypted: without it the secrets kept in the database cannot be opened.
 
@@ -347,6 +347,6 @@ The command copies committed Drive blobs from `blobs/` and SDK files from `files
    It copies the workspace's tables in one transaction and counts the rows on both sides. It reads the SQLite database and changes nothing in it. A database that already holds workspace data is refused.
 4. Start the server with `WORKSPACE_DATABASE=postgres`, the same `WORKSPACE_DATABASE_URL` and the same `WORKSPACE_DATA`, which keeps the uploaded bytes.
 
-Both `db:move` and `openworkspace cluster enable --check` inspect the local Office collaboration database. A fresh installation with empty SDK tables can move. With the released Univer SDK 1.6.0, a populated store stays on SQLite. The separately qualified native-transfer SDK build copies existing revisions, history, comments, drafts and file metadata together with the catalog. The move checks every attachment at its original key. For a cluster, Sheet blocks are written to the configured shared store and read back before the database commits. Keep the source backup until a second machine can open a known file and attachment.
+Both `db:move` and `ows cluster enable --check` inspect the local Office collaboration database. A fresh installation with empty SDK tables can move. With the released Univer SDK 1.6.0, a populated store stays on SQLite. The separately qualified native-transfer SDK build copies existing revisions, history, comments, drafts and file metadata together with the catalog. The move checks every attachment at its original key. For a cluster, Sheet blocks are written to the configured shared store and read back before the database commits. Keep the source backup until a second machine can open a known file and attachment.
 
 To move the installation to another machine while preserving its Office data, take and verify an encrypted backup, restore the complete set on the other machine using the same release and SQLite, then check a known document, its history and an attachment before releasing the restored workspace. Keep the source and its revocation journal through verification. See [backup and restore](operations.md) for the restore hold and the [SDK transfer limits](../../platform/database/DESIGN.md#native-office-data-during-database-conversion) for the cross-engine requirements.

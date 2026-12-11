@@ -100,6 +100,7 @@ export interface EventView {
   occurrences?: { recurrenceId: string; attendees: { id: string; name?: string; picture?: string }[] }[];
   responses?: { person: string; recurrenceId?: string; response: Response; agentName?: string; label?: string; update?: string }[];
   allowAttendingAgents?: boolean;
+  conferenceUrl?: string;
   externalSync?: ExternalWriteOutcome;
 }
 export interface TimeInput { kind: EventTime["kind"]; start: string; end: string; timeZone?: TimeZoneId; dst?: DstPolicy }
@@ -203,6 +204,8 @@ export const calendarApi = {
     abilities?: Partial<CalendarProviderAbilities>; orgWriteAllowed?: boolean; enabled?: boolean;
   }) => callCapability<CalendarProviderConnectionView>("calendar.provider.update", input),
   deleteProvider: (id: string) => callCapability<{ id: string; deleted: boolean }>("calendar.provider.delete", { id }),
+  googleCalendars: (accountId: string) => callCapability<{ id: string; name: string }[]>("calendar.google.list", { accountId }),
+  syncMeetings: (accountId: string, enabled?: boolean, calendarId?: string) => callCapability<{ changed: number }>("calendar.google.sync", { accountId, enabled, calendarId }),
   externalAccounts: () =>
     callCapability<{ accounts: CalendarExternalAccountView[] }>("calendar.externalAccount.list").then((a) => a.accounts),
   connectExternalAccount: (input: {

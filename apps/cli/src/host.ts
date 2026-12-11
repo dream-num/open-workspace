@@ -14,23 +14,23 @@ import { renderEnrollmentQrSvg } from "@open-workspace/server-core/tls/qr";
 import { CliError, exitCodes, type Terminal } from "./cli.ts";
 
 /*
- * Single-machine host operations for `openworkspace` (BP41; OPS-001 to OPS-006):
+ * Single-machine host operations for `ows` (BP41; OPS-001 to OPS-006):
  *
- *   openworkspace install [--data DIR] [--port PORT] [--ip PRIVATE_IPV4 | --domain DOMAIN]
+ *   ows install [--data DIR] [--port PORT] [--ip PRIVATE_IPV4 | --domain DOMAIN]
  *                          [--platform linux|darwin|win32] [--user ACCOUNT] [--env-file FILE]
  *                          [--https-port PORT] [--media-ports FIRST-LAST] [--dry-run] [--json]
- *   openworkspace upgrade [--check | --rollback | status] [--data DIR] [--backup-dir DIR]
+ *   ows upgrade [--check | --rollback | status] [--data DIR] [--backup-dir DIR]
  *                          [--key-file FILE] [--mail-dir DIR] [--to-version VERSION]
  *                          [--apply-command CMD] [--health-url URL] [--dry-run] [--json]
- *   openworkspace license set [--data DIR] [--file FILE]
- *   openworkspace firewall [rules|show] [--backend auto|ufw|firewalld|windows|pf]
+ *   ows license set [--data DIR] [--file FILE]
+ *   ows firewall [rules|show] [--backend auto|ufw|firewalld|windows|pf]
  *                           [--https-port 443] [--media-ports 44000-44099]
  *                           [--ip PRIVATE_IP] [--subnet CIDR] [--interface IFACE] [--json]
- *   openworkspace https init --ip PRIVATE_IPV4 [--extra-ip IP] [--hostname NAME] [--data DIR] [--json]
- *   openworkspace https renew [--data DIR]
- *   openworkspace https export --out FILE [--data DIR]
- *   openworkspace https trust --os macos|windows|linux [--out FILE] [--data DIR]
- *   openworkspace https enroll --out FILE.svg [--format cer|crt|mobileconfig|ps1|sh|command] [--port PORT] [--data DIR]
+ *   ows https init --ip PRIVATE_IPV4 [--extra-ip IP] [--hostname NAME] [--data DIR] [--json]
+ *   ows https renew [--data DIR]
+ *   ows https export --out FILE [--data DIR]
+ *   ows https trust --os macos|windows|linux [--out FILE] [--data DIR]
+ *   ows https enroll --out FILE.svg [--format cer|crt|mobileconfig|ps1|sh|command] [--port PORT] [--data DIR]
  */
 
 export type HostPlatform = "linux" | "darwin" | "win32";
@@ -68,7 +68,7 @@ function flag(args: string[], name: string): boolean {
 }
 
 function nothingElse(args: string[]) {
-  if (args.length) throw usageError(`${args.join(" ")} is not understood here. openworkspace help lists the commands.`);
+  if (args.length) throw usageError(`${args.join(" ")} is not understood here. ows help lists the commands.`);
 }
 
 function parsePort(value: string | undefined, fallback: number, label: string): number {
@@ -256,7 +256,7 @@ export function renderServiceDefinition(options: {
   if (options.platform !== "win32" && !/^[a-z_][a-z0-9_.-]*\$?$/iu.test(user)) {
     throw usageError("Supply a valid operating-system account name with --user.");
   }
-  const executable = options.executable ?? (options.platform === "win32" ? "openworkspace.cmd" : "/usr/local/bin/openworkspace");
+  const executable = options.executable ?? (options.platform === "win32" ? "ows.cmd" : "/usr/local/bin/ows");
   const args = [executable, "start", "--service", "--data", options.data, "--port", String(options.port)];
   if (options.lanHttps) args.push("--lan-https");
 
@@ -325,7 +325,7 @@ export function renderServiceDefinition(options: {
     "  Stop-Service -Name $serviceName -Force",
     "  & sc.exe delete $serviceName | Out-Null",
     "}",
-    `# For production MSI installs, prefer: openworkspace service install --msi OpenWorkspace.msi`,
+    `# For production MSI installs, prefer: ows service install --msi OpenWorkspace.msi`,
     `New-Service -Name $serviceName -DisplayName 'Open Workspace Server' -BinaryPathName $binaryPath -StartupType Automatic`,
     "Start-Service -Name $serviceName",
     "",
@@ -472,7 +472,7 @@ export async function checkUpgradeReadiness(dataDir: string, env: Record<string,
       checks.push({ name: "data_directory", status: "fail", message: `${dataDir} is not a directory.` });
     }
   } catch {
-    checks.push({ name: "data_directory", status: "fail", message: `Data directory ${dataDir} does not exist. Run openworkspace install or pass --data.` });
+    checks.push({ name: "data_directory", status: "fail", message: `Data directory ${dataDir} does not exist. Run ows install or pass --data.` });
   }
 
   const dbEngine = (env.WORKSPACE_DATABASE ?? "sqlite").trim().toLowerCase();
@@ -499,7 +499,7 @@ export async function checkUpgradeReadiness(dataDir: string, env: Record<string,
       if (!leaf.checkIP(ip)) {
         checks.push({ name: "tls", status: "fail", message: `LAN HTTPS server certificate does not match enrolled IP ${ip}.` });
       } else if (Date.parse(leaf.validTo) <= Date.now()) {
-        checks.push({ name: "tls", status: "warn", message: `LAN HTTPS certificate for ${ip} expired on ${leaf.validTo}. Run openworkspace https renew.` });
+        checks.push({ name: "tls", status: "warn", message: `LAN HTTPS certificate for ${ip} expired on ${leaf.validTo}. Run ows https renew.` });
       } else {
         checks.push({ name: "tls", status: "ok", message: `LAN HTTPS certificate for ${ip} is valid until ${leaf.validTo}.` });
       }
@@ -513,13 +513,13 @@ export async function checkUpgradeReadiness(dataDir: string, env: Record<string,
       parseLicenseJson(await readFile(join(dataDir, "license.json"), "utf8"));
       checks.push({ name: "license", status: "ok", message: "Deployment license file is present and well-formed." });
     } catch {
-      checks.push({ name: "license", status: "fail", message: "Deployment license file is invalid. Re-run openworkspace license set." });
+      checks.push({ name: "license", status: "fail", message: "Deployment license file is invalid. Re-run ows license set." });
     }
   }
 
   const ok = checks.every(item => item.status !== "fail");
   const nextSteps = ok ? [
-    `1. Take a verified backup first: openworkspace backup --to backup-pre-upgrade`,
+    `1. Take a verified backup first: ows backup --to backup-pre-upgrade`,
     "2. Upgrade the server package or container image and restart the service.",
     "3. Confirm readiness at GET /workspace-api/health/ready.",
   ] : [
@@ -557,7 +557,7 @@ export async function hostCommand(
 
   if (command === "license") {
     const sub = args.shift();
-    if (sub !== "set") throw usageError("Use: openworkspace license set [--data DIR] [--file FILE]");
+    if (sub !== "set") throw usageError("Use: ows license set [--data DIR] [--file FILE]");
     const data = defaultDataDir(option(args, "--data"), env, terminal.cwd);
     const file = option(args, "--file");
     nothingElse(args);
@@ -578,7 +578,7 @@ export async function hostCommand(
 
   if (command === "firewall") {
     const sub = args[0] && !args[0].startsWith("--") ? args.shift() : "rules";
-    if (sub !== "rules" && sub !== "show") throw usageError("Use: openworkspace firewall [rules|show] [--backend auto|ufw|firewalld|windows|pf] [--https-port 443] [--media-ports 44000-44099]");
+    if (sub !== "rules" && sub !== "show") throw usageError("Use: ows firewall [rules|show] [--backend auto|ufw|firewalld|windows|pf] [--https-port 443] [--media-ports 44000-44099]");
     const backend = option(args, "--backend");
     const httpsPort = parsePort(option(args, "--https-port") ?? option(args, "--port"), 443, "HTTPS port");
     const mediaPorts = parsePortRange(option(args, "--media-ports"));
@@ -598,7 +598,7 @@ export async function hostCommand(
 
   if (command === "upgrade") {
     if (flag(args, "--help") || flag(args, "-h")) {
-      terminal.out("Use: openworkspace upgrade [--check | --rollback | status] [--data DIR] [--backup-dir DIR] [--key-file FILE] [--mail-dir DIR] [--health-url URL] [--dry-run] [--json]");
+      terminal.out("Use: ows upgrade [--check | --rollback | status] [--data DIR] [--backup-dir DIR] [--key-file FILE] [--mail-dir DIR] [--health-url URL] [--dry-run] [--json]");
       return exitCodes.ok;
     }
     const sub = args[0] && !args[0].startsWith("--") ? args.shift() : undefined;
@@ -606,7 +606,7 @@ export async function hostCommand(
     const rollback = flag(args, "--rollback") || sub === "rollback";
     const dryRun = flag(args, "--dry-run");
     if (sub && sub !== "check" && sub !== "rollback" && sub !== "status") {
-      throw usageError("Use: openworkspace upgrade [--check | --rollback | status] [--data DIR] [--backup-dir DIR] [--key-file FILE] [--mail-dir DIR] [--dry-run] [--json]");
+      throw usageError("Use: ows upgrade [--check | --rollback | status] [--data DIR] [--backup-dir DIR] [--key-file FILE] [--mail-dir DIR] [--dry-run] [--json]");
     }
     const data = defaultDataDir(option(args, "--data"), env, terminal.cwd);
     if (checkOnly) {
@@ -768,7 +768,7 @@ export async function hostCommand(
       else terminal.out(`QR code written to ${target}\nOne-time URL: ${transfer.url}\nVerify SHA-256: ${transfer.fingerprint}\nExpires at ${expiresAt}. Ctrl+C cancels the transfer.`);
       return exitCodes.ok;
     }
-    throw usageError("Use: openworkspace https init|renew|export|trust|enroll");
+    throw usageError("Use: ows https init|renew|export|trust|enroll");
   }
 
   // `install`

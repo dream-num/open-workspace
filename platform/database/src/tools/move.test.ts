@@ -788,6 +788,19 @@ async function seeded() {
   await calCoex.replaceExternalBusySpans("default", "cal-acct-move-1", "u-ada", { from: now, to: now + 7_200_000 }, [
     { startAt: now + 600_000, endAt: now + 3_600_000, busyKind: "meeting", fetchedAt: now + 10, expiresAt: now + 86_400_000 },
   ]);
+  await calCoex.putProviderConnection({
+    id: "cal-google-move", workspace: "default", kind: "google", displayName: "Google Calendar",
+    abilities: { readEvents: true, writeEvents: true, freeBusy: true, invitations: true, rooms: false, changeNotifications: false },
+    orgWriteAllowed: true, enabled: true, createdBy: "u-ada", createdAt: now, updatedAt: now,
+  });
+  await calCoex.putExternalAccount({
+    id: "google-account-move", workspace: "default", userId: "u-ada", connectionId: "cal-google-move",
+    externalAccountLabel: "ada@example.test", userWriteEnabled: true, status: "connected", createdAt: now, updatedAt: now,
+  });
+  await calCoex.putGoogleEventLink({
+    workspace: "default", accountId: "google-account-move", eventId: "removed-meeting", googleId: "remote-meeting",
+    etag: "remote-revision", version: 4, cancelRequested: true,
+  });
   // BP55 Step 2 approvals tables (migrations 635-639): templates, versions, requests, steps, comments, chat cards, away delegates, agent delegations.
   const approvals = sqliteApprovals(database);
   await approvals.putTemplate({
@@ -1707,7 +1720,8 @@ function expectedTables() {
     { table: "calendar_appointment_schedules", rows: 0 }, { table: "calendar_guest_bookings", rows: 0 }, { table: "calendar_event_reminders", rows: 0 },
     { table: "calendar_buildings", rows: 0 }, { table: "calendar_resources", rows: 0 }, { table: "calendar_event_resources", rows: 0 },
     { table: "calendar_work_locations", rows: 0 }, { table: "calendar_subscriptions", rows: 0 }, { table: "calendar_mail_imports", rows: 0 },
-    { table: "calendar_provider_connections", rows: 1 }, { table: "calendar_external_accounts", rows: 1 }, { table: "calendar_external_busy_cache", rows: 1 },
+    { table: "calendar_provider_connections", rows: 2 }, { table: "calendar_external_accounts", rows: 2 }, { table: "calendar_external_busy_cache", rows: 1 },
+    { table: "calendar_google_event_links", rows: 1 },
     { table: "region_regions", rows: 0 }, { table: "region_assignments", rows: 0 }, { table: "region_migrations", rows: 0 }, { table: "region_department_assignments", rows: 0 },
     { table: "office_document_locales", rows: 0 }, { table: "office_exports", rows: 0 },
     { table: "office_document_reviews", rows: 0 }, { table: "office_worktrees", rows: 0 }, { table: "office_spoken_documents", rows: 0 }, { table: "office_ai_provenance", rows: 0 },
@@ -2031,6 +2045,7 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
     await calCoexMoved.externalBusySpans("default", "u-ada", 0, 9_999_999_999_999, 0),
     await calCoexBefore.externalBusySpans("default", "u-ada", 0, 9_999_999_999_999, 0),
   );
+  assert.deepEqual(await calCoexMoved.googleEventLinks("default", "google-account-move"), await calCoexBefore.googleEventLinks("default", "google-account-move"));
   const [approvalsBefore, approvalsMoved] = [sqliteApprovals(source), postgresApprovals(target)];
   assert.deepEqual(await approvalsMoved.listTemplates("default"), await approvalsBefore.listTemplates("default"));
   assert.deepEqual(await approvalsMoved.listTemplateVersions("default", "tmpl-move-1"), await approvalsBefore.listTemplateVersions("default", "tmpl-move-1"));

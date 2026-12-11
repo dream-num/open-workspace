@@ -394,13 +394,10 @@ test.describe("Flows in a workspace of one's own", () => {
     const flow = await capability<Flow>(request, "automation.flow.create", { definition: invoices(table.id) });
     await capability(request, "flowsfixture.mail.deliver", { from: "billing@example.com", subject: "Earlier invoice", text: "900" });
     await capability(request, "flowsfixture.mail.deliver", { from: "billing@example.com", subject: "Invoice 42", text: "1200" });
-    await page.route("**/workspace-api/capabilities/workspace.event.list", async route => {
-      const input = route.request().postDataJSON();
-      await route.continue(input.after ? {} : { postData: JSON.stringify({ ...input, limit: 1 }) });
-    });
     await page.goto(`/#/flows/f/${flow.id}`);
     await page.getByRole("button", { name: "Test run" }).click();
     const side = page.getByRole("complementary", { name: "Test run" });
+    await expect(side.getByRole("radio").nth(1)).toHaveAccessibleName(/Invoice 42/);
     await side.getByRole("radio", { name: /Invoice 42/ }).check();
     await side.getByRole("button", { name: "Start test run" }).click();
     const chart = page.getByRole("list", { name: "Steps" });

@@ -40,7 +40,7 @@ test.afterEach(async () => {
   if (directory) await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 });
 
-async function command(input: object) {
+async function command(input: object | "holdReminder" | "releaseReminder") {
   const answer = once(child, "message");
   child.send(input);
   const [body] = await answer as [{ error?: string }];
@@ -110,10 +110,18 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await expect(gracePanel.getByRole("button", { name: /Mark .*send the quote.* done/i })).toBeDisabled();
 
       // HAT-85 & HAT-86 (AGH-232, AGH-234): Advance clock to Friday 09:00 -> reminder card appears in the thread.
+      await command("holdReminder");
       await command({ until: fridayMorning });
       const threadHref = `${origin}/#/chat/c/${space.id}/t/${commitment.id}`;
       await grace.goto(threadHref);
       await bob.goto(threadHref);
+
+      // Both readers see the posted text before the worker records the task card. Keep the thread open.
+      for (const reader of [bob, grace]) {
+        await expect(reader.getByRole("log", { name: "Replies" }).getByText(/Reminder for/)).toBeVisible({ timeout: 15_000 });
+        await expect(reader.locator(".ch-todo-reminder")).toHaveCount(0);
+      }
+      await command("releaseReminder");
 
       const graceReminder = grace.locator(".ch-todo-reminder").first();
       await expect(graceReminder).toBeVisible({ timeout: 15_000 });

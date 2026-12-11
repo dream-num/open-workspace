@@ -677,6 +677,8 @@ export default {
   "organization.accessReview.scope": "Scope",
   "organization.accessReview.colResourceType": "Resource type",
   "organization.accessReview.colResourceId": "Resource ID",
+  "organization.accessReview.unnamedPart": "Protected part without a name",
+  "organization.accessReview.partInside": "inside",
   "organization.accessReview.colRole": "Core & app roles",
   "organization.accessReview.explanation": "Why they have access",
   "organization.accessReview.noResources": "This person has no explicit cross-app resource grants.",

@@ -125,11 +125,8 @@ export interface ShareAudience { id: string; name: string; description?: string 
 
 /** A refusal with what the server said beside its reason: for a time the clocks skip or repeat, the choices. */
 export class CalendarRefusal extends CapabilityRefusal {
-  readonly detail?: { kind?: "skipped" | "repeated"; choices?: string[] };
-  constructor(code: string, message: string, detail?: CalendarRefusal["detail"]) {
-    super(code, message);
-    if (detail) this.detail = detail;
-  }
+  declare readonly detail?: { kind?: "skipped" | "repeated"; choices?: string[] };
+  constructor(code: string, message: string, detail?: CalendarRefusal["detail"]) { super(code, message, { detail }); }
 }
 /** Calls a capability as callCapability does, by its id, keeping the refusal's detail, which the event dialog shows as choices (GLB-030). */
 export async function capability<T>(id: string, input: object): Promise<T> {

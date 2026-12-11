@@ -1,4 +1,5 @@
 import { sessionEnded } from "../account";
+import { CapabilityRefusal } from "../capabilities";
 import { isMine, type WorkspaceFile } from "../model";
 import { CONTENT_KIND, CONTENT_REVISION, routes } from "../server";
 import { filePartsThrough, savedBody } from "./parts";
@@ -23,8 +24,8 @@ function turnedAway(response: Response) {
 async function call(path: string, init?: RequestInit) {
   const response = turnedAway(await fetch(at(path), { cache: "no-store", ...init }));
   if (response.ok) return response;
-  const message: unknown = await response.json().then((body) => body?.message, () => undefined);
-  throw new Error(typeof message === "string" ? message : `The workspace server answered ${response.status}.`);
+  const body = await response.json().catch(() => undefined) as { code?: string; message?: unknown; detail?: unknown; hintCapabilities?: string[] } | undefined;
+  throw new CapabilityRefusal(body?.code ?? "internal", typeof body?.message === "string" ? body.message : `The workspace server answered ${response.status}.`, body);
 }
 
 /**

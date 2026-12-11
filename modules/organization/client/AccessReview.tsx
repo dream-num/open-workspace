@@ -6,6 +6,7 @@ import {
   type AccessReviewByPersonResult,
   type AccessReviewBySubjectResult,
   type AccessReviewExportResult,
+  type AccessReviewResource,
   type AccessReviewSubjectKind,
 } from "@open-workspace/core/access-review";
 import { adminPrivilegeIds, type AdminMeResult, type AdminRole } from "@open-workspace/core/admin-roles";
@@ -24,6 +25,14 @@ function triggerDownload(filename: string, mediaType: string, content: string) {
   link.click();
   link.remove();
   URL.revokeObjectURL(url);
+}
+
+/** A resource by its id. Of a part, such as a protected range, its name and the file it is inside, which is what its id stands for. */
+function ResourceId({ resource }: { resource: AccessReviewResource }) {
+  const t = useT();
+  if (!resource.part) return <code className="ad-code">{resource.id}</code>;
+  const { name, parent } = resource.part;
+  return <>{name || t("organization.accessReview.unnamedPart")}<br />{t("organization.accessReview.partInside")} <code className="ad-code">{parent.type} {parent.id}</code></>;
 }
 
 /**
@@ -364,7 +373,7 @@ export default function AccessReview() {
                   {personResult.entries.map((entry) => (
                     <tr key={`${entry.resource.type}:${entry.resource.id}`}>
                       <td><code className="ad-code">{entry.resource.type}</code></td>
-                      <td><code className="ad-code">{entry.resource.id}</code></td>
+                      <td><ResourceId resource={entry.resource} /></td>
                       <td>
                         <div className="og-chip-list">
                           <span className="og-dept-badge primary">{entry.role}</span>
@@ -425,7 +434,7 @@ export default function AccessReview() {
                   {subjectResult.grants.map((grant, idx) => (
                     <tr key={`${grant.resource.type}:${grant.resource.id}:${idx}`}>
                       <td><code className="ad-code">{grant.resource.type}</code></td>
-                      <td><code className="ad-code">{grant.resource.id}</code></td>
+                      <td><ResourceId resource={grant.resource} /></td>
                       <td>
                         <div className="og-chip-list">
                           <span className="og-dept-badge primary">{grant.role}</span>

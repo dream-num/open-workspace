@@ -692,6 +692,8 @@ export default {
   "organization.accessReview.scope": "作用范围",
   "organization.accessReview.colResourceType": "资源类型",
   "organization.accessReview.colResourceId": "资源 ID",
+  "organization.accessReview.unnamedPart": "未命名的受保护部分",
+  "organization.accessReview.partInside": "所在资源",
   "organization.accessReview.colRole": "核心与应用角色",
   "organization.accessReview.explanation": "权限来源说明",
   "organization.accessReview.noResources": "该成员当前没有任何显式跨应用资源授权。",

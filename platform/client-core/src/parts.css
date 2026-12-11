@@ -1,0 +1,6 @@
+/* Protected parts of a file: what a refusal names (PartsRefused.tsx) and the Office editors' list (ProtectedParts.tsx). */
+.parts-list { list-style: none; margin-block: 12px 0; margin-inline: 0; padding: 0; display: grid; }
+.parts-list > li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding-block: 10px; border-block-end: 1px solid var(--ow-color-divider-soft); }
+.parts-list > li:last-child { border-block-end: 0; }
+.parts-name { flex: 1; min-inline-size: 120px; overflow-wrap: anywhere; color: var(--ow-color-on-surface); font-size: var(--ow-font-size-14); font-weight: var(--ow-font-weight-medium); }
+.parts-ask { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); color: var(--ow-color-on-surface-variant); }

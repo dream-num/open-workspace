@@ -89,6 +89,7 @@
     "./resource-links": "./src/resource-links.ts",
     "./resource-card-slot": "./src/ResourceCardSlot.tsx",
     "./ResourceCard": "./src/ResourceCard.tsx",
+    "./PartsRefused": "./src/PartsRefused.tsx",
     "./kept": "./src/kept.tsx",
     "./sharing/ShareDialog": "./src/sharing/ShareDialog.tsx"
   },

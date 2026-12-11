@@ -1,11 +1,11 @@
 import { openedPartnerPlace } from "../account";
 import { ArrowLeft, CircleAlert, CloudCheck, CloudUpload, EllipsisVertical, Eye, FolderInput, History, Link, Lock, MessageSquareText, Star, UserPlus, StarFilled } from "../ui/icons";
-import { useEffect, useMemo, useRef, useState, type ComponentType, type RefObject } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ComponentType, type RefObject } from "react";
 import type { FileCapabilities } from "@open-workspace/core/access";
 import type { FileSyncFreshness } from "@open-workspace/core/data-sync";
 import type { ReturnTarget } from "@open-workspace/core/navigation";
 import { memberPicture } from "@open-workspace/core/member-portraits";
-import { callCapability } from "../capabilities";
+import { callCapability, partsRefused } from "../capabilities";
 import { AccountMenu, Avatar } from "../AccountMenu";
 import { AppPanels } from "../panels";
 import { declareMessages, getLocale, loadLocale, nounParams, translate, translateText, useLocale } from "../i18n";
@@ -38,6 +38,7 @@ import type { AppActions, EditorContext, EditorDialogProps, EditorModule, Editor
 import { DraftDialog, type DraftPlace } from "./DraftDialog";
 
 void loadSkinPart("editor");
+const PartsRefused = lazy(() => import("../PartsRefused"));
 
 type Control = () => unknown;
 /** `connecting`: a collaborated document waits for its connection to the server, as after a reload. */
@@ -217,7 +218,8 @@ function Editor({ file, kind, back, closing, returnTo, reviewOnPhone }: { review
   const canCopy = can(file, "canCopy");
   const canPrint = can(file, "canPrint");
   const [ProductDialog, setProductDialog] = useState<ComponentType<EditorDialogProps>>();
-  const dialogOpen = Boolean(panel || ProductDialog);
+  const [refusedParts, setRefusedParts] = useState<ReturnType<typeof partsRefused>>();
+  const dialogOpen = Boolean(panel || ProductDialog || refusedParts);
   useEffect(() => {
     if (canCopy && canPrint) return;
     const fromEditor = (event: Event) => (event.target instanceof Node && host.current?.contains(event.target))
@@ -626,6 +628,9 @@ function Editor({ file, kind, back, closing, returnTo, reviewOnPhone }: { review
   }, [loaded, stage, file, kind]);
 
   function handleError(error: unknown) {
+    // What was refused for the document's protected parts names them, and offers to ask for access to each.
+    const protectedParts = partsRefused(error);
+    if (protectedParts) { setRefusedParts(protectedParts); return; }
     // A browser lets a page reach the clipboard from a menu only while the page has focus and permission.
     const clipboard = error instanceof DOMException && error.name === "NotAllowedError"
       && /clipboard|not focused|permission denied/i.test(error.message);
@@ -916,6 +921,7 @@ function Editor({ file, kind, back, closing, returnTo, reviewOnPhone }: { review
       {unsaved?.open && !lost && <DraftDialog reason={unsaved.reason} place={unsaved.place} contents={drafts.contents} compare={loaded?.product.compare}
         canDownload={can(file, "canDownload") && !file.protected} onKeepTheirs={drafts.keepTheirs} onKeepMine={drafts.keepMine} onDownload={drafts.download}
         onLater={unsaved.place === "kept" ? () => setUnsaved({ ...unsaved, open: false }) : undefined} run={run}/>}
+      {refusedParts && !lost && <Suspense fallback={null}><PartsRefused refusal={refusedParts} onClose={() => setRefusedParts(undefined)}/></Suspense>}
       {ProductDialog && !lost && <ProductDialog file={file} flush={() => flushRef.current()} onClose={() => setProductDialog(undefined)}/>}
       {panel?.type === "move" && <FileDialog action={{ type: "move", files: [file] }} files={panel.files} onClose={() => setPanel(undefined)}
         onSubmit={async (destination) => { await updateFile(file.id, { parentId: destination || null }); setNote("workspace.fileMoved"); }}/>}

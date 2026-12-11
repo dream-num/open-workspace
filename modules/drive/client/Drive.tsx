@@ -27,7 +27,7 @@ import { CONTEXT_MAX_RESOURCES, FILE_RESOURCE } from "@open-workspace/core/surfa
 import { capability, provideSurface, providerId } from "@open-workspace/client-core/surface";
 import { useSession } from "@open-workspace/client-core/account";
 import { useLiveEvents } from "@open-workspace/client-core/live";
-import { callCapability } from "@open-workspace/client-core/capabilities";
+import { callCapability, partsRefused } from "@open-workspace/client-core/capabilities";
 import { teamDriveEvents, teamDriveOperations, type TeamDrive } from "@open-workspace/core/team-drives";
 import { extensionText } from "@open-workspace/core/extensions";
 import { messageFallbacks, useLocale, useT, type MessageParams } from "@open-workspace/client-core/i18n";
@@ -81,6 +81,7 @@ type Entry = MenuEntry;
 const menus = import("./menus");
 const FloatingMenu = lazy(() => menus.then((module) => ({ default: module.FloatingMenu })));
 const TeamDriveDialog = lazy(() => import("./TeamDrive"));
+const PartsRefused = lazy(() => import("@open-workspace/client-core/PartsRefused"));
 const ImportWizard = lazy(() => import("@open-workspace/client-core/export-import"));
 const FileApprovalModal = lazy(() => import("./FileApprovalModal"));
 const FileApprovalsPanel = lazy(() => import("./FileApprovalsPanel").then((m) => ({ default: m.FileApprovalsPanel })));
@@ -334,9 +335,14 @@ export function Drive({ route, files }: AppPageProps) {
     return () => window.clearTimeout(timer);
   }, [notice]);
 
+  // What was refused for a document's protected parts names them, and offers to ask for access to each.
+  const [refusedParts, setRefusedParts] = useState<ReturnType<typeof partsRefused>>();
   async function perform(operation: () => Promise<unknown>, message?: string, undo?: () => Promise<unknown>) {
     setError("");
-    try { await operation(); if (message) setNotice({ text: message, undo }); } catch (error) { setError(errorText(error)); }
+    try { await operation(); if (message) setNotice({ text: message, undo }); } catch (error) {
+      const refusedFor = partsRefused(error);
+      if (refusedFor) setRefusedParts(refusedFor); else setError(errorText(error));
+    }
   }
   const open = (file: WorkspaceFile) => { window.location.hash = filePath(file); };
 
@@ -1262,6 +1268,7 @@ export function Drive({ route, files }: AppPageProps) {
     <input ref={fileInput} type="file" multiple hidden aria-label={t("drive.fileUpload")} onChange={(event) => { receive(event.currentTarget.files); event.currentTarget.value = ""; }}/>
     <input ref={folderInput} type="file" multiple hidden aria-label={t("drive.folderUpload")} {...{ webkitdirectory: "" }}
       onChange={(event) => { receive(event.currentTarget.files, true); event.currentTarget.value = ""; }}/>
+    {refusedParts && <Suspense fallback={null}><PartsRefused refusal={refusedParts} onClose={() => setRefusedParts(undefined)}/></Suspense>}
     {menu && <Suspense fallback={null}><FloatingMenu menu={menu} container={root} onClose={() => { setMenu(undefined); setSearchMenuChip(undefined); }}/></Suspense>}
     {notice && <div className="dr-toast" role="status" data-testid="drive-toast"><span>{notice.text}</span>
       {notice.actions && notice.actions.length > 0 && <div className="dr-toast-actions">

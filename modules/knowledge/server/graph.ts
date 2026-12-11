@@ -378,15 +378,39 @@ export function knowledgeGraph({ store, sources, ontology, visiblePassages, peop
     return { suggestions: page, ...(!exact && page.length > 0 && (done || suggestions.length > page.length) && { nextAfter: page[page.length - 1].label }) };
   }
   /** Only a visible edge connecting an admitted seed to its other endpoint can explain a clue. */
-  async function clueTargets(passages: KnowledgePassage[], context: ExecutionContext) {
+  async function clueTargets(passages: KnowledgePassage[], context: ExecutionContext, window?: BitemporalWindow,
+    common?: (resources: ResourceRef[]) => Promise<Set<string>>) {
     const seeds = passages.slice(0, 5).map(passage => passage.resource);
     const keys = new Set(seeds.map(keyOf));
     const associations = await store.searchEntities(context.workspace, seeds);
     const ids = [...new Set(associations.flatMap(row => row.entityIds))].slice(0, 5);
     if (!ids.length) return [];
-    const view = await viewOf(context);
-    const relations = await store.relationsOf(context.workspace, ids, { limit: PAGE });
+    const view = await viewOf(context, store, window);
+    const temporal = window?.historical ? { validAt: window.validAt, knownAt: window.knownAt } : {};
+    const relations = await store.relationsOf(context.workspace, ids, { limit: PAGE, ...temporal });
     const visible = await view.seen(relations);
+    if (common) {
+      const required = new Map<string, ResourceRef>();
+      for (const edge of relations) {
+        const witnesses = visible.get(edge.id);
+        if (!witnesses) continue;
+        for (const source of witnesses) required.set(keyOf(source.resource), source.resource);
+        for (const id of [edge.from, edge.to]) {
+          const ref = view.entities.get(id)?.resource;
+          if (ref) required.set(keyOf(ref), ref);
+        }
+      }
+      const allowed = await common([...required.values()]);
+      for (const edge of relations) {
+        const witnesses = visible.get(edge.id)?.filter(source => allowed.has(keyOf(source.resource)));
+        const denied = [edge.from, edge.to].some(id => {
+          const ref = view.entities.get(id)?.resource;
+          return ref && !allowed.has(keyOf(ref));
+        });
+        if (!witnesses?.length || denied) visible.delete(edge.id);
+        else visible.set(edge.id, witnesses);
+      }
+    }
     // A hit can name an entity owned by a different resource. First prove the association through
     // a readable witness. A second readable edge can then lead to another document about that entity.
     const admitted = new Set<string>();
@@ -399,7 +423,7 @@ export function knowledgeGraph({ store, sources, ontology, visiblePassages, peop
         if (entity.resource && keys.has(keyOf(entity.resource)) || witnesses.some(source => keys.has(keyOf(source.resource)))) admitted.add(id);
       }
     }
-    const targets = new Map<string, { id: string; type: string; relation: string; resources: Set<string> }>();
+    const targets = new Map<string, { id: string; type: string; relation: string; resources: Map<string, ResourceRef> }>();
     for (const edge of relations) {
       const sources = visible.get(edge.id);
       if (!sources) continue;
@@ -407,9 +431,9 @@ export function knowledgeGraph({ store, sources, ontology, visiblePassages, peop
         const other = view.entities.get(to);
         if (!admitted.has(from) || !other || other.principal || other.resource && keys.has(keyOf(other.resource))) continue;
         if (!targets.has(to) && targets.size === 10) continue;
-        const target = targets.get(to) ?? { id: to, type: other.type, relation: edge.type, resources: new Set<string>() };
-        if (other.resource) target.resources.add(keyOf(other.resource));
-        for (const source of sources) target.resources.add(keyOf(source.resource));
+        const target = targets.get(to) ?? { id: to, type: other.type, relation: edge.type, resources: new Map<string, ResourceRef>() };
+        if (other.resource) target.resources.set(keyOf(other.resource), other.resource);
+        for (const source of sources) target.resources.set(keyOf(source.resource), source.resource);
         targets.set(to, target);
       }
     }

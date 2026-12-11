@@ -166,9 +166,9 @@ export interface EventRecord {
   mailSource?: EventMailSource;
   /** Display-only outside identities never grant access to a workspace calendar. */
   googleMeeting?: {
-    organizer: boolean; joinUrl?: string;
+    organizer: boolean; joinUrl?: string; guestsIncomplete?: boolean;
     guests: { email: string; name?: string; response: string; self?: boolean }[];
-    instances?: Record<string, { id: string; etag: string; guests?: { email: string; response: string; self?: boolean }[] }>;
+    instances?: Record<string, { id: string; etag?: string; cancelled?: boolean; guests?: { email: string; response: string; self?: boolean }[] }>;
   };
   /** The people invited, by id. Being invited lets a person see the event, and nothing it links (COM-07). */
   attendees: string[];

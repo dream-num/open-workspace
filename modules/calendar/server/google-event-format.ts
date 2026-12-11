@@ -3,7 +3,7 @@ import type { TimeZoneId } from "@open-workspace/core/localization";
 import { exportICalendar, importICalendar } from "@open-workspace/intl/icalendar";
 import type { EventSeries, EventTime } from "@open-workspace/intl/recurrence";
 import { icalendarDstPolicy, instant, isPlainDate, type ITimeService } from "@open-workspace/intl/time";
-import type { GoogleDate, GoogleMeeting } from "./providers/google-meetings.ts";
+import type { GoogleChange, GoogleDate } from "./providers/google-meetings.ts";
 import type { EventRecord } from "./repository.ts";
 
 export function googleTime(time: ITimeService, start?: GoogleDate, end?: GoogleDate, fallback = "UTC"): EventTime {
@@ -28,7 +28,7 @@ export function googleDates(time: ITimeService, value: EventTime, fallback: Time
 
 const calendarFormat = { productId: "Open Workspace", stamp: "1970-01-01T00:00:00Z" } as const;
 
-export function googleRecurrence(time: ITimeService, event: GoogleMeeting, when: EventTime): Pick<EventSeries, "recurrence" | "exdates" | "rdates"> {
+export function googleRecurrence(time: ITimeService, event: GoogleChange, when: EventTime): Pick<EventSeries, "recurrence" | "exdates" | "rdates"> {
   const lines = event.recurrence ?? [];
   if (!lines.length) return {};
   if (lines.some(line => /[\r\n]/.test(line) || !/^(?:RRULE|RDATE|EXDATE)[:;]/.test(line)) || lines.filter(line => line.startsWith("RRULE:")).length > 1) {
@@ -53,14 +53,18 @@ export function originalId(time: ITimeService, start: GoogleDate, series: EventT
   return series.kind === "zoned" ? time.toLocal(at, series.timeZone) : at;
 }
 
-export function googleMetadata(event: GoogleMeeting, prior?: EventRecord["googleMeeting"]): NonNullable<EventRecord["googleMeeting"]> {
+export function googleMetadata(event: GoogleChange, prior?: EventRecord["googleMeeting"]): NonNullable<EventRecord["googleMeeting"]> {
   const url = event.conferenceData?.entryPoints?.find(entry => entry.entryPointType === "video")?.uri ?? event.hangoutLink;
+  const returned = (event.attendees ?? []).map(guest => ({
+    email: guest.email, name: guest.displayName, response: guest.responseStatus ?? "needsAction", self: guest.self,
+  }));
+  const emails = new Set(returned.map(g => g.email.toLowerCase()));
+  const previous = event.attendeesOmitted ? (prior?.guests ?? []).filter(g => !emails.has(g.email.toLowerCase())) : [];
   return {
     organizer: Boolean(event.organizer?.self),
+    ...(event.attendeesOmitted && { guestsIncomplete: true }),
     ...(url && /^https:\/\//i.test(url) ? { joinUrl: url } : {}),
-    guests: (event.attendees ?? []).map(guest => ({
-      email: guest.email, name: guest.displayName, response: guest.responseStatus ?? "needsAction", self: guest.self,
-    })),
+    guests: [...previous, ...returned],
     ...(prior?.instances ? { instances: prior.instances } : {}),
   };
 }

@@ -1,4 +1,5 @@
 import type {
+  GoogleEventLink,
   CalendarExternalAccountRecord,
   CalendarExternalBusySpanRecord,
   CalendarProviderAbilities,
@@ -245,4 +246,23 @@ export function calendarExternalBusyFromRow(row: CalendarExternalBusyRow): Calen
     fetchedAt: Number(row.fetched_at),
     expiresAt: Number(row.expires_at),
   };
+}
+
+export interface GoogleEventLinkRow {
+  workspace_id: string;
+  account_id: string;
+  event_id: string;
+  google_id: string;
+  etag: string;
+  event_version: number;
+  cancel_requested: number;
+}
+
+export function googleEventLinkFromRow(row: GoogleEventLinkRow): GoogleEventLink {
+  return { workspace: row.workspace_id, accountId: row.account_id, eventId: row.event_id, googleId: row.google_id,
+    etag: row.etag, version: row.event_version, cancelRequested: Boolean(row.cancel_requested) };
+}
+
+export function googleEventLinkValues(link: GoogleEventLink) {
+  return [link.workspace, link.accountId, link.eventId, link.googleId, link.etag, link.version, link.cancelRequested ? 1 : 0];
 }

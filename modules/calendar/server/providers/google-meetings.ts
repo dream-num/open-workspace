@@ -2,8 +2,8 @@ import type { CalendarProviderContext } from "./types.ts";
 
 export interface GoogleDate { dateTime?: string; date?: string; timeZone?: string }
 export interface GoogleGuest { email: string; displayName?: string; responseStatus?: string; self?: boolean; organizer?: boolean }
-export interface GoogleMeeting {
-  id: string; etag: string; status?: string; eventType?: string; iCalUID?: string;
+export interface GoogleChange {
+  id: string; etag?: string; status?: string; eventType?: string; iCalUID?: string;
   summary?: string; description?: string; location?: string;
   start?: GoogleDate; end?: GoogleDate; recurrence?: string[];
   recurringEventId?: string; originalStartTime?: GoogleDate;
@@ -11,7 +11,8 @@ export interface GoogleMeeting {
   hangoutLink?: string; conferenceData?: { entryPoints?: { entryPointType?: string; uri?: string }[] };
   transparency?: string; attendeesOmitted?: boolean;
 }
-export type GoogleChanges = { items?: GoogleMeeting[]; nextPageToken?: string; nextSyncToken?: string; timeZone?: string };
+export interface GoogleMeeting extends GoogleChange { etag: string }
+export type GoogleChanges = { items?: GoogleChange[]; nextPageToken?: string; nextSyncToken?: string; timeZone?: string };
 export type GoogleMutation = Partial<GoogleMeeting>;
 
 export interface GoogleMeetingTransport {

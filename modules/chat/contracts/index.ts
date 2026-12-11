@@ -574,6 +574,7 @@ export interface ConversationPermissions {
 export const spaceAgentDutiesBuilt: readonly SpaceAgentDuty[] = ["answering", "welcoming", "housekeeping", "todos", "summaries", "meetings", "polls", "standups"];
 
 export { CHAT_SPACE_TODOS_USE, CHAT_SPACE_ASYNC_USE };
+export const TODO_REMINDER_MESSAGE_PREFIX = "agent-todo-rem-";
 
 /** Live card attached to a space agent's reminder message for a space to-do (CA4; AGH-232, AGH-234). */
 export interface TodoReminderCard {

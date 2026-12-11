@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
-  CHAT_SPACE_TODOS_USE, CONVERSATION, MESSAGE, chatRoute,
+  CHAT_SPACE_TODOS_USE, CONVERSATION, MESSAGE, TODO_REMINDER_MESSAGE_PREFIX, chatRoute,
   type ChatMessage, type Mention, type SpaceTodoBoardItem, type SpaceTodoBoardView, type TodoReminderCard,
 } from "@open-workspace/chat-contracts";
 import { namesAgent } from "@open-workspace/core/agent-delegation";
@@ -433,7 +433,7 @@ export function spaceTodosService(deps: SpaceTodosDeps) {
       : words.remindBefore(mentionText, item.title, item.due?.date);
     const start = text.indexOf(mentionText);
     const mentions: Mention[] = start >= 0 ? [{ start, length: mentionText.length, ref: { kind: "person", id: item.owner.id, resource: { workspace, type: CONVERSATION, id } } }] : [];
-    const msgId = "agent-todo-rem-" + createHash("sha256").update(`${workspace}\0${item.id}\0${kind}\0${dueKey}`).digest("hex").slice(0, 40);
+    const msgId = TODO_REMINDER_MESSAGE_PREFIX + createHash("sha256").update(`${workspace}\0${item.id}\0${kind}\0${dueKey}`).digest("hex").slice(0, 40);
 
     // Record the reminder only after posting succeeds (deterministic msgId prevents duplicate posts on races/retries).
     let threadUnreadable = false;

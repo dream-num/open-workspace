@@ -1,6 +1,6 @@
 import { createHmac, randomUUID } from "node:crypto";
 import {
-  VIDEO_MESSAGE_SECONDS, type MessageClip,
+  TODO_REMINDER_MESSAGE_PREFIX, VIDEO_MESSAGE_SECONDS, type MessageClip,
   CHAT_COLLAGE_MAX_MEMBERS, CHAT_SECTION_MAX_COUNT, CHAT_SECTION_MAX_NAME, CHAT_VOICE_MESSAGE_USE, chatConversationAvatarUrl, chatRoute, chosenHistory, conversationKinds, CONVERSATION, CONVERSATION_SUBJECT, DEFAULT_QUICK_REACTIONS, defaultSpaceSettings, describeHistory, extractFirstOutsideUrl, INBOX, MESSAGE,
   quoteOf, validateEphemeralTimers, type MessageQuote, type AnswerKept, type AgentAnswerState, type BridgeRecallWarning, type ChatApprovalCard, type ChatAuthor, type ChatConnector, type ChatInvitationView, type ChatSectionView, type ConversationAgent, type ChatMessage, type ChatNotification, type ChatPerson, type ConversationKind, type ConversationRole, type ConversationView,
   type EphemeralConversationView, type FileCard, type HistoryGrant, type MeetingCard, type Mention, type MessageEditDeletePolicy, type MessageTakeBackMode, type Notice, type NotifyLevel, type OutsideLinkPreview, type Permission, type RecalledText, type RemovalKind, type RemoveMessageResult, type RetentionSweepResult, type SharedRole, type SpaceSettings, type StarredMessageView, type TakeBackPolicy, type ThreadState, type TodoReminderCard,
@@ -873,7 +873,7 @@ export function createChat(deps: ChatDeps) {
     // A space agent's answers carry what their readers said of them (AGH-215); a thread may be resolved (AGH-242).
     // Only a real answer takes feedback, marked by its id (answers.ts); the agent's other replies carry none.
     const answers = stored.filter((message) => message.app && (message.app.personalFace || message.app.organizationAgent) && message.id.startsWith("agent-answer-") && conversation.kind === "space" && !message.removedAt).map((message) => message.id);
-    const reminderIds = stored.filter((message) => message.app && (message.app.personalFace || message.app.organizationAgent) && message.id.startsWith("agent-todo-rem-") && conversation.kind === "space" && !message.removedAt).map((message) => message.id);
+    const reminderIds = stored.filter((message) => message.app && (message.app.personalFace || message.app.organizationAgent) && message.id.startsWith(TODO_REMINDER_MESSAGE_PREFIX) && conversation.kind === "space" && !message.removedAt).map((message) => message.id);
     const messageIds = stored.map((message) => message.id);
     const [feedback, resolutions, reminderCards, proposals, pollCards, surveyCards, approvalCards] = await Promise.all([
       answers.length ? repository.feedback(context.workspace, answers) : [],

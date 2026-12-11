@@ -21,6 +21,7 @@ import { createHomeserver } from "./matrix-homeserver.mjs";
 
 const sessions: Record<string, string> = {};
 let chat!: ReturnType<typeof seeded>;
+let reminderRelease: (() => void) | undefined;
 const people = [["ada", "Ada Lovelace", "member"], ["grace", "Grace Hopper", "member"], ["bob", "Bob Kahn", "member"], ["gus", "Gus Guest", "guest"], ["owner", "Olive Owner", "owner"]] as const;
 function seeded(services: Parameters<ServerModule["start"]>[1]) {
   return { chat: services.get(CHAT_REPOSITORY), organization: services.get(ORGANIZATION_REPOSITORY) };
@@ -90,13 +91,28 @@ const server = await compose(config, [...installed, fixture.module, seed]);
 await server.app.listen({ port, host: "127.0.0.1" });
 process.send!({ origin, sessions });
 
-process.on("message", async (command: "stop" | { encrypt: string } | { leave: string } | { files: { refund: string; board: string } } | { use: string; off?: string } | { until: number } | { allow: string; conversation: string } | { backdate: { conversation: string; user: string; days: number } }) => {
+process.on("message", async (command: "stop" | "holdReminder" | "releaseReminder" | { encrypt: string } | { leave: string } | { files: { refund: string; board: string } } | { use: string; off?: string } | { until: number } | { allow: string; conversation: string } | { backdate: { conversation: string; user: string; days: number } }) => {
   try {
     if (command === "stop") {
+      reminderRelease?.();
       await server.close();
       await postgres?.stop();
       await matrix.close();
       process.disconnect();
+    } else if (command === "holdReminder") {
+      // Expose the real interval between posting a public message and recording its task metadata.
+      const recorded = Promise.withResolvers<void>();
+      const put = chat.chat.putTodoReminder.bind(chat.chat);
+      chat.chat.putTodoReminder = async (entry) => {
+        if (entry.message) await recorded.promise;
+        return put(entry);
+      };
+      reminderRelease = () => { chat.chat.putTodoReminder = put; recorded.resolve(); };
+      process.send!({ ok: true });
+    } else if (command === "releaseReminder") {
+      reminderRelease?.();
+      reminderRelease = undefined;
+      process.send!({ ok: true });
     } else if ("backdate" in command) {
       const { conversation, user, days } = command.backdate;
       const member = await chat.chat.member("default", conversation, user);

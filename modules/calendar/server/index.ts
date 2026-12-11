@@ -512,6 +512,7 @@ export const calendar: ServerModule = {
     const coexistence = createCalendarCoexistence({
       repository: services.find(CALENDAR_COEXISTENCE_REPOSITORY) ?? memoryCalendarCoexistence(),
       calendarRepository: repository,
+      notifications: () => services.find(NOTIFICATIONS),
       meetAttendeeSync: () => services.find(MEET_ATTENDEE_SYNC),
       tasks: services.find(TASKS),
       canRunFor: async (workspace, person) => await context.isOn(workspace, { fresh: true }) && await activePerson(workspace, person),

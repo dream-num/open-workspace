@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { NotificationRequest } from "@open-workspace/core/notification";
+import { WorkspaceError } from "@open-workspace/core/errors";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { createTimeService } from "@open-workspace/intl/time";
 import { memoryCalendarCoexistence } from "./coexistence-memory.ts";
@@ -22,17 +24,20 @@ async function fixture(people = async (_ids: string[]): Promise<{ id: string; em
     version: 1, createdAt: 1, updatedAt: 1, organization: "none", googleSync: { enabled: true, accountId: "account", label: "selected" } };
   await calendars.putCalendar(mirror);
   const removed: string[] = [];
+  const notices = new Map<string, NotificationRequest>();
+  let revision = 0;
   let delta: GoogleChange[] = [];
   const unexpected = async (): Promise<never> => { throw Error("unexpected provider operation"); };
-  const transport: GoogleMeetingTransport = { calendars: unexpected, changes: async () => ({ items: delta, nextSyncToken: "next", timeZone: "Asia/Tokyo" }),
+  const transport: GoogleMeetingTransport = { calendars: unexpected, changes: async () => ({ items: delta, nextSyncToken: "next-" + ++revision, timeZone: "Asia/Tokyo" }),
     get: unexpected, instance: unexpected, create: unexpected, patch: unexpected, cancel: async (_, id) => { removed.push(id); } };
   async function sync(items: GoogleChange[], permitted = async () => {}) {
     delta = items;
     return syncGoogleMeetings({ caller, calendar: (await calendars.calendar("test", "mirror"))!, calendars, links, time, transport,
+      notifications: { async notify(_, note) { notices.set(note.key, note); return { told: note.recipients }; } },
       provider: { workspace: "test", userId: "member", accountLabel: "selected" }, people, permitted });
   }
   async function records() { return calendars.events("test", ["mirror"], Date.UTC(2026, 0), Date.UTC(2027, 0)); }
-  return { calendars, links, removed, sync, records, transport };
+  return { calendars, links, notices, removed, sync, records, transport };
 }
 
 test("a private meeting keeps its join URL, series and per-occurrence replies when Google replays a delta", async () => {
@@ -164,3 +169,49 @@ test("replaying the first of two moved occurrences resumes the second after a re
   const [saved] = await f.records();
   assert.equal(saved.responses?.find(r => r.recurrenceId === rids[0])?.person, "member-guest");
 });
+
+for (const timing of ["delta", "lookup", "first lookup", "conditional write"] as const) {
+  test(`concurrent occurrence moves survive a conflict at ${timing} while other meetings sync both ways`, async () => {
+    const f = await fixture();
+    const rid = "2026-12-01T10:00:00";
+    const first = { ...series, id: "first", recurringEventId: series.id, originalStartTime: series.start };
+    const other = { ...series, id: "outbound", summary: "Another meeting" };
+    await f.sync(timing === "first lookup" ? [series, other] : [series, first, other]);
+    const rows = await f.records();
+    const parent = rows.find(row => row.title === series.summary)!;
+    const outbound = rows.find(row => row.title === other.summary)!;
+    const wanted = { ...parent.series.time, start: "2026-12-01T11:00:00", end: "2026-12-01T11:30:00" };
+    await f.calendars.putEvent({ ...parent, version: parent.version + 1, series: { ...parent.series, overrides: [{ recurrenceId: rid, time: wanted }] } });
+    await f.calendars.putEvent({ ...outbound, version: outbound.version + 1, title: "Changed in OWS" });
+    const moved = { ...first, etag: "moved", start: { ...series.start, dateTime: "2026-12-01T03:00:00Z" }, end: { ...series.end, dateTime: "2026-12-01T03:30:00Z" } };
+    let lookup = timing === "conditional write" ? first : moved;
+    f.transport.instance = async () => ({ items: [lookup] });
+    f.transport.get = async (_, id) => id === other.id ? other : series;
+    const written: string[] = [];
+    f.transport.patch = async (_, id, tag, patch) => {
+      if (timing === "conditional write" && id === first.id && tag === first.etag) {
+        lookup = moved;
+        throw new WorkspaceError("unavailable", "Precondition failed", { detail: { status: 412 } });
+      }
+      assert.equal(id, other.id);
+      written.push(id);
+      return { ...other, ...patch, etag: "fresh" };
+    };
+    const incoming = { ...series, id: "inbound", summary: "Created in Google" };
+    await f.sync(timing === "delta" ? [moved, incoming] : [incoming]);
+    await f.sync([]);
+    const saved = await f.records();
+    assert.equal(saved.find(row => row.id === parent.id)?.series.overrides?.[0].time?.start, wanted.start);
+    assert.ok(saved.some(row => row.title === incoming.summary));
+    assert.deepEqual(written, [other.id]);
+    assert.equal(f.notices.size, 1);
+    const [notice] = f.notices.values();
+    assert.deepEqual(notice.recipients, [caller.actor.id]);
+    assert.equal(notice.title.params?.title, series.summary);
+    assert.equal(notice.body?.params?.occurrence, rid);
+    assert.equal(notice.link, "/#/calendar/event/" + parent.id);
+    const binding = (await f.calendars.calendar("test", "mirror"))!.googleSync!;
+    assert.equal(binding.cursor, "next-3");
+    assert.equal(binding.conflicts?.[0].googleId, series.id);
+  });
+}

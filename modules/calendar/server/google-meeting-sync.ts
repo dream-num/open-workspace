@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { TimeZoneId } from "@open-workspace/core/localization";
-import { overrideOccurrence, type EventSeries, type EventTime } from "@open-workspace/intl/recurrence";
+import { occurrenceTimeAt, overrideOccurrence, type EventSeries, type EventTime } from "@open-workspace/intl/recurrence";
 import { epochMilliseconds, instant, icalendarDstPolicy, type ITimeService } from "@open-workspace/intl/time";
 import { googleDates, googleGuests, googleMetadata, googleRecurrence, googleRecurrenceLines, googleTime, originalId } from "./google-event-format.ts";
 import type { GoogleChange, GoogleDate, GoogleMeeting, GoogleMutation, GoogleMeetingTransport } from "./providers/google-meetings.ts";
@@ -10,6 +10,8 @@ import type { CalendarProviderContext } from "./providers/types.ts";
 import type { CalendarCoexistenceRepository, GoogleEventLink } from "./coexistence-repository.ts";
 import type { CalendarRecord, CalendarRepository, EventRecord, EventResponseRecord } from "./repository.ts";
 import type { MeetAttendeeSync } from "@open-workspace/server-core/calls";
+import type { NotificationRequest } from "@open-workspace/core/notification";
+import type { Notifications } from "@open-workspace/server-core/notifications";
 import { syncAttachedMeetings } from "./attachments.ts";
 import { seriesBounds } from "./series-bounds.ts";
 
@@ -19,7 +21,10 @@ const statusOf = (error: unknown) => {
   const detail = error instanceof WorkspaceError && error.toBody().detail;
   return detail && typeof detail === "object" ? detail.status : undefined;
 };
-const conflict = () => new WorkspaceError("conflict", "The meeting changed in both calendars. Both edits are preserved. Resolve the differences before syncing again.");
+class MeetingConflict extends Error {
+  occurrence?: string;
+  constructor(occurrence?: string) { super("This meeting changed in both calendars."); this.occurrence = occurrence; }
+}
 const isReply = (status: string): status is "accepted" | "declined" | "tentative" => ["accepted", "declined", "tentative"].includes(status);
 
 function sameDate(a: GoogleDate | undefined, b: GoogleDate | undefined, zone: string) {
@@ -31,6 +36,7 @@ interface SyncOptions {
   calendars: CalendarRepository; links: CalendarCoexistenceRepository; time: ITimeService;
   transport: GoogleMeetingTransport; provider: CalendarProviderContext; calendar: CalendarRecord; caller: ExecutionContext;
   people: (ids: string[]) => Promise<{ id: string; email?: string }[]>;
+  notifications?: Pick<Notifications, "notify">;
   meetAttendeeSync?: MeetAttendeeSync;
   meetingLink?: (caller: ExecutionContext, id: string) => Promise<string>;
   permitted: () => Promise<void>;
@@ -57,7 +63,7 @@ export async function syncGoogleMeetings(options: SyncOptions) {
     await permitted();
     await calendars.atomically(async store => {
       const current = await store.event(workspace, record.id, "update");
-      if (current?.version !== previous?.version || (current && current.calendar !== calendar.id)) throw conflict();
+      if (current?.version !== previous?.version || (current && current.calendar !== calendar.id)) throw new MeetingConflict();
       await store.putEvent(record);
       if (previous && (record.title !== previous.title || JSON.stringify(record.series) !== JSON.stringify(previous.series) || JSON.stringify(record.attendees) !== JSON.stringify(previous.attendees))) {
         await syncAttachedMeetings(options.meetAttendeeSync, caller, record);
@@ -72,7 +78,7 @@ export async function syncGoogleMeetings(options: SyncOptions) {
     await calendars.atomically(async store => {
       if (previous) {
         const current = await store.event(workspace, previous.id, "update");
-        if (current?.version !== previous.version || current.calendar !== calendar.id) throw conflict();
+        if (current?.version !== previous.version || current.calendar !== calendar.id) throw new MeetingConflict();
         await store.removeEvent(workspace, previous.id);
         await syncAttachedMeetings(options.meetAttendeeSync, caller, previous, true);
       }
@@ -83,7 +89,7 @@ export async function syncGoogleMeetings(options: SyncOptions) {
     byGoogle.delete(link.googleId);
     changed++;
   }
-  // Hold the original cursor until every page, exception and local mutation has been applied.
+  // A cursor covers every page. Conflicted changes are checkpointed alongside it.
   let cursor = binding.cursor;
   const incoming: GoogleChange[] = [];
   let page: string | undefined, next: string | undefined;
@@ -117,8 +123,10 @@ export async function syncGoogleMeetings(options: SyncOptions) {
   async function importMaster(remote: GoogleChange, pushing?: EventRecord) {
     const link = byGoogle.get(remote.id);
     const prior = pushing ?? (link ? local.get(link.eventId) : generated.get(remote.id));
+    // Creation may have succeeded before the first acknowledgement reached OWS.
+    if (!pushing && !link && prior && prior.version > 1) throw new MeetingConflict();
     if (!pushing && link && link.etag === remote.etag && (prior || link.cancelRequested)) return;
-    if (!pushing && link && (prior || link.cancelRequested) && prior?.version !== link.version && !(remote.status === "cancelled" && !prior)) throw conflict();
+    if (!pushing && link && (prior || link.cancelRequested) && prior?.version !== link.version && !(remote.status === "cancelled" && !prior)) throw new MeetingConflict();
     if (remote.status === "cancelled") { if (link) await forget(link, prior); return; }
     if (!remote.etag) throw new WorkspaceError("unavailable", "Google returned a meeting without its revision.");
     const when = googleTime(time, remote.start, remote.end, zone);
@@ -138,13 +146,6 @@ export async function syncGoogleMeetings(options: SyncOptions) {
       createdBy: actor, createdAt: prior?.createdAt ?? now, updatedAt: now, version: (prior?.version ?? 0) + 1 };
     await save(record, prior, { id: remote.id, etag: remote.etag });
   }
-  for (const remote of incoming) if (!remote.recurringEventId) await importMaster(remote);
-  // A full enumeration can omit tombstones older than Google's retention period.
-  if (!cursor) for (const link of all) if (!remoteIds.has(link.googleId)) {
-    const record = local.get(link.eventId);
-    if (record && record.version !== link.version) throw conflict();
-    await forget(link, record);
-  }
   async function importInstance(remote: GoogleChange) {
     const link = byGoogle.get(remote.recurringEventId!);
     const parent = link && local.get(link.eventId);
@@ -162,7 +163,7 @@ export async function syncGoogleMeetings(options: SyncOptions) {
       const sameTime = dates && sameDate(dates.start, remote.start, zone) && sameDate(dates.end, remote.end, zone);
       const sameReply = reply && remote.attendees?.find(g => g.self)?.responseStatus === reply.response;
       const wantsCancellation = desired?.cancelled || parent.series.exdates?.includes(rid);
-      if (cancelled ? !wantsCancellation : (wantsCancellation || (!sameTime && !sameReply) || (dates && !sameTime) || (reply && !sameReply))) throw conflict();
+      if (cancelled ? !wantsCancellation : (wantsCancellation || (!sameTime && !sameReply) || (dates && !sameTime) || (reply && !sameReply))) throw new MeetingConflict(rid);
     }
     const series = overrideOccurrence(parent.series, cancelled ? { recurrenceId: rid, cancelled: true } : { recurrenceId: rid, time: googleTime(time, remote.start, remote.end, zone) });
     const guests = cancelled ? [] : googleGuests(remote, cached?.guests);
@@ -173,22 +174,20 @@ export async function syncGoogleMeetings(options: SyncOptions) {
     const updated = { ...parent, series, ...seriesBounds(series), responses, googleMeeting: { ...parent.googleMeeting, instances: { ...parent.googleMeeting.instances, [rid]: instance } }, version: parent.version + 1, updatedAt: now };
     await save(updated, parent, { id: link.googleId, etag: link.etag }, dirty ? link.version : updated.version);
   }
-  for (const remote of incoming) if (remote.recurringEventId) await importInstance(remote);
-
-  for (const link of [...byLocal.values()]) if (link.cancelRequested && !local.has(link.eventId)) {
+  async function cancelMaster(link: GoogleEventLink) {
     await permitted();
     try { await transport.cancel(provider, link.googleId, link.etag); }
     catch (error) { if (![404, 410].includes(Number(statusOf(error)))) throw error; }
     await forget(link);
   }
-  for (const record of [...local.values()]) {
+  async function push(record: EventRecord) {
     const link = byLocal.get(record.id);
-    if (link?.version === record.version) continue;
+    if (link?.version === record.version) return;
     await permitted();
     const addresses = new Map((await options.people(record.attendees.filter(id => !id.startsWith("google-guest:")))).map(p => [p.id, p.email]));
     const guests = record.attendees.map(id => {
       const email = id.startsWith("google-guest:") ? id.slice(13) : addresses.get(id) ?? (id === actor ? record.googleMeeting?.guests.find(g => g.self)?.email : undefined);
-      if (!email) throw new WorkspaceError("precondition_failed", "An invited workspace member needs an email address to receive a Google invitation.");
+      if (!email) throw new WorkspaceError("precondition_failed", "An invited workspace member needs an email address to receive a Google invitation.", { detail: { meetingOnly: true } });
       return { email, responseStatus: record.responses?.find(r => !r.recurrenceId && r.person === id)?.response ?? "needsAction" };
     });
     const owner = record.googleMeeting?.organizer !== false;
@@ -206,7 +205,7 @@ export async function syncGoogleMeetings(options: SyncOptions) {
     let remote: GoogleMeeting;
     if (link) {
       const current = await transport.get(provider, link.googleId);
-      if (current.etag !== link.etag) throw conflict();
+      if (current.etag !== link.etag) throw new MeetingConflict();
       const normalizedGuests = (items: GoogleMeeting["attendees"]) => JSON.stringify((items ?? []).map(g => [g.email.toLowerCase(), g.responseStatus ?? "needsAction"]).sort());
       if (owner) {
         if (fields.summary === (current.summary ?? "")) delete fields.summary;
@@ -220,7 +219,7 @@ export async function syncGoogleMeetings(options: SyncOptions) {
         if (current.attendeesOmitted || record.googleMeeting?.guestsIncomplete) {
           const known = record.googleMeeting?.guests.filter(g => !g.self).map(g => g.email.toLowerCase()).sort();
           if (JSON.stringify(guests.map(g => g.email.toLowerCase()).sort()) !== JSON.stringify(known)) {
-            throw new WorkspaceError("precondition_failed", "Google shared a partial guest list. Edit guests in Google Calendar.");
+            throw new WorkspaceError("precondition_failed", "Google shared a partial guest list. Edit guests in Google Calendar.", { detail: { meetingOnly: true } });
           }
           delete fields.attendees;
         } else if (normalizedGuests(fields.attendees) === normalizedGuests(current.attendees)) delete fields.attendees;
@@ -241,7 +240,11 @@ export async function syncGoogleMeetings(options: SyncOptions) {
       const id = digest(record.id);
       await permitted();
       try { remote = await transport.create(provider, { id, ...fields }); }
-      catch (error) { if (statusOf(error) !== 409) throw error; remote = await transport.get(provider, id); }
+      catch (error) {
+        if (statusOf(error) !== 409) throw error;
+        if (record.version > 1) throw new MeetingConflict();
+        remote = await transport.get(provider, id);
+      }
     }
     // Save the remote acknowledgement before touching individual occurrences. An interrupted push
     // resumes from this ETag while the native revision remains dirty until every occurrence succeeds.
@@ -253,19 +256,23 @@ export async function syncGoogleMeetings(options: SyncOptions) {
     }
     // The instance is addressed by its original start, including after it has been moved.
     const overrides = new Map(record.series.overrides?.map(o => [o.recurrenceId, o]));
+    const observed: GoogleChange[] = [];
     for (const rid of new Set([...overrides.keys(), ...(record.responses ?? []).flatMap(r => r.recurrenceId ? [r.recurrenceId] : [])])) {
       const original = record.series.time;
       const value = original.kind === "zoned" || original.kind === "floating"
         ? time.toInstant(rid as typeof original.start, original.kind === "zoned" ? original.timeZone : zone, icalendarDstPolicy).instant : rid;
       if (!value) throw new WorkspaceError("invalid_input", "This Google occurrence has no valid original instant.");
       const instance = (await transport.instance(provider, remote.id, value)).items?.[0];
-      if (!instance) throw new WorkspaceError("conflict", "The Google occurrence could not be identified.");
+      if (!instance) throw new MeetingConflict(rid);
       const override = overrides.get(rid);
       const cancelled = override?.cancelled || record.series.exdates?.includes(rid);
-      if (cancelled && instance.status === "cancelled") continue;
-      if (!instance.etag) throw conflict();
-      await permitted();
-      if (cancelled) { await transport.cancel(provider, instance.id, instance.etag); continue; }
+      const cached = record.googleMeeting?.instances?.[rid];
+      if (instance.status === "cancelled") {
+        if (!cancelled) throw new MeetingConflict(rid);
+        observed.push(instance);
+        continue;
+      }
+      if (!instance.etag) throw new MeetingConflict(rid);
       const patch: GoogleMutation = {};
       if (override?.time && owner) {
         const dates = googleDates(time, override.time, zone);
@@ -273,15 +280,88 @@ export async function syncGoogleMeetings(options: SyncOptions) {
       }
       const response = record.responses?.find(r => r.recurrenceId === rid && r.person === actor);
       if (response && ownGuest && instance.attendees?.find(g => g.self)?.responseStatus !== response.response) Object.assign(patch, { attendeesOmitted: true, attendees: [{ email: ownGuest.email, responseStatus: response.response }] });
-      if (Object.keys(patch).length) await transport.patch(provider, instance.id, instance.etag, patch);
+      let acknowledged = instance;
+      if (cancelled || Object.keys(patch).length) {
+        // A first lookup is not a baseline. Check the original slot before trusting its ETag.
+        if (cached) {
+          if (cached.id !== instance.id || cached.etag !== instance.etag) throw new MeetingConflict(rid);
+        } else {
+          if (patch.attendees && (instance.attendees?.find(g => g.self)?.responseStatus ?? "needsAction") !== (ownGuest?.response ?? "needsAction")) throw new MeetingConflict(rid);
+          const expected = googleDates(time, occurrenceTimeAt(record.series, rid), zone);
+          if (!sameDate(expected.start, instance.start, zone) || !sameDate(expected.end, instance.end, zone)) throw new MeetingConflict(rid);
+        }
+        await permitted();
+        try {
+          if (cancelled) {
+            await transport.cancel(provider, instance.id, instance.etag);
+            observed.push({ ...instance, status: "cancelled", etag: undefined });
+            continue;
+          }
+          acknowledged = await transport.patch(provider, instance.id, instance.etag, patch);
+        } catch (error) {
+          if (statusOf(error) === 412) throw new MeetingConflict(rid);
+          throw error;
+        }
+      }
+      observed.push(acknowledged);
     }
     await importMaster(remote, record);
+    for (const change of observed) await importInstance(change);
+  }
+  const notices: NotificationRequest[] = [];
+  const previous = new Map(binding.conflicts?.map(item => [item.googleId, item]));
+  const conflicts: NonNullable<typeof binding.conflicts> = [];
+  const groups = new Map<string, Map<string, GoogleChange>>();
+  function group(id: string) {
+    let items = groups.get(id);
+    if (!items) { items = new Map(); groups.set(id, items); }
+    return items;
+  }
+  // A later change for an occurrence supersedes its deferred revision. A full scan is authoritative.
+  if (cursor) for (const item of previous.values()) for (const change of item.pending) group(item.googleId).set(change.id, change);
+  for (const change of incoming) group(change.recurringEventId ?? change.id).set(change.id, change);
+  for (const link of all) {
+    const items = group(link.googleId);
+    if (!cursor && !remoteIds.has(link.googleId)) items.set(link.googleId, { id: link.googleId, status: "cancelled" });
+  }
+  for (const record of local.values()) if (byLocal.get(record.id)?.version !== record.version) group(byLocal.get(record.id)?.googleId ?? digest(record.id));
+  for (const [googleId, items] of groups) {
+    const master = items.get(googleId);
+    let occurrence: string | undefined;
+    try {
+      if (master) await importMaster(master);
+      for (const change of items.values()) if (change.recurringEventId) await importInstance(change);
+      const link = byGoogle.get(googleId);
+      const record = link ? local.get(link.eventId) : generated.get(googleId);
+      if (record) await push(record);
+      else if (link?.cancelRequested) await cancelMaster(link);
+      continue;
+    } catch (error) {
+      const detail = error instanceof WorkspaceError && error.toBody().detail;
+      const isolated = detail && typeof detail === "object" && detail.meetingOnly === true;
+      if (!(error instanceof MeetingConflict) && !isolated && ![404, 410, 412].includes(Number(statusOf(error)))) throw error;
+      if (error instanceof MeetingConflict) occurrence = error.occurrence;
+    }
+    const link = byGoogle.get(googleId);
+    const record = link ? local.get(link.eventId) : generated.get(googleId);
+    const key = previous.get(googleId)?.key ?? "calendar:google-conflict:" + digest(JSON.stringify([calendar.id, googleId, binding.cursor, link?.etag, record?.version]));
+    conflicts.push({ googleId, key, pending: [...items.values()] });
+    await permitted();
+    const title = record?.title || master?.summary;
+    notices.push({
+      app: "calendar", category: "syncConflict", recipients: [actor], includeActor: true, key,
+      title: { id: "calendar.syncConflict.title", params: { named: title ? "yes" : "no", title: title ?? "" } },
+      body: { id: "calendar.syncConflict.body", params: { dated: occurrence ? "yes" : "no", occurrence: occurrence ?? "" } },
+      link: record ? "/#/calendar/event/" + encodeURIComponent(record.id) : "/#/calendar",
+      ...(record && { resource: { type: "calendar.event", id: record.id } }),
+    });
   }
   await permitted();
   await calendars.atomically(async store => {
     const current = await store.calendar(workspace, calendar.id);
-    if (!current?.googleSync?.enabled || current.googleSync.cursor !== binding.cursor) throw conflict();
-    await store.putCalendar({ ...current, googleSync: { ...current.googleSync, cursor: next }, timeZone: zone });
+    if (!current?.googleSync?.enabled || current.googleSync.cursor !== binding.cursor || JSON.stringify(current.googleSync.conflicts) !== JSON.stringify(binding.conflicts)) throw new WorkspaceError("conflict", "The calendar synchronization changed during this refresh.");
+    for (const notice of notices) await options.notifications?.notify(caller, notice);
+    await store.putCalendar({ ...current, googleSync: { ...current.googleSync, cursor: next, conflicts: conflicts.length ? conflicts : undefined }, timeZone: zone });
   });
   return changed;
 }

@@ -32,11 +32,11 @@ export function googleRecurrence(time: ITimeService, event: GoogleChange, when: 
   const lines = event.recurrence ?? [];
   if (!lines.length) return {};
   if (lines.some(line => /[\r\n]/.test(line) || !/^(?:RRULE|RDATE|EXDATE)[:;]/.test(line)) || lines.filter(line => line.startsWith("RRULE:")).length > 1) {
-    throw new WorkspaceError("precondition_failed", "This Google recurrence cannot be represented on the private calendar.");
+    throw new WorkspaceError("precondition_failed", "This Google recurrence cannot be represented on the private calendar.", { detail: { meetingOnly: true } });
   }
   const template = exportICalendar([{ series: { uid: "meeting", time: when } }], calendarFormat);
   const parsed = importICalendar(template.replace("END:VEVENT", () => [...lines, "END:VEVENT"].join("\r\n")), time);
-  if (parsed.differences.length || !parsed.events.length) throw new WorkspaceError("precondition_failed", "This Google recurrence needs an unsupported calendar rule.");
+  if (parsed.differences.length || !parsed.events.length) throw new WorkspaceError("precondition_failed", "This Google recurrence needs an unsupported calendar rule.", { detail: { meetingOnly: true } });
   const { recurrence, rdates, exdates } = parsed.events[0].series;
   return { recurrence, rdates, exdates };
 }

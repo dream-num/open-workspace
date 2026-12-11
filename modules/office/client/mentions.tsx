@@ -202,42 +202,42 @@ export function watchMentions(container: HTMLElement, host: MentionHost, file: {
       });
     }
   }
+  async function takeOutOfCells(mentionId: string) {
+    const workbook = instances.getUnit<Workbook>(file.id);
+    for (const sheet of workbook?.getSheets() ?? []) {
+      const cells: { row: number; column: number; cell: ICellData }[] = [];
+      sheet.getCellMatrix().forValue((row, column, cell) => {
+        if (cell?.p?.body && mentionSpans(cell.p.body, mentionId).length) cells.push({ row, column, cell });
+      });
+      for (const { row, column, cell } of cells) {
+        let body = cell.p!.body!;
+        for (const span of mentionSpans(body, mentionId)) body = withoutSpan(body, span.start, span.end);
+        await commands.executeCommand("sheet.command.set-range-values", {
+          unitId: file.id, subUnitId: sheet.getSheetId(),
+          range: { startRow: row, endRow: row, startColumn: column, endColumn: column },
+          value: { p: { ...cell.p, body } },
+        });
+      }
+    }
+  }
   async function takeOut(mentions: PendingMention[]) {
     for (const mention of mentions) {
       const anchor = officeMentionAnchorOf(mention.anchor);
       if (!anchor || anchor.unit !== file.id || mention.resource?.id !== file.id) continue;
-      // Every copy of it, wherever it stands now: a mention pasted or moved keeps its id.
-      if (anchor.place === "text" && host.kind === "doc") {
+      // Every copy of it, wherever it stands now and whatever text it was picked in: one pasted or moved keeps its id.
+      if (host.kind === "doc") {
         const unit = instances.getUnit<DocumentDataModel>(file.id);
         const segments = ["", ...Object.keys(unit?.getSnapshot().headers ?? {}), ...Object.keys(unit?.getSnapshot().footers ?? {})];
         for (const segmentId of segments) await takeOutOfText(file.id, segmentId, anchor.mentionId);
-      } else if (anchor.place === "shape") {
-        if (shapeEditor) await takeOutOfText(shapeEditor, "", anchor.mentionId);
-        for (const shape of host.shapes()) {
-          const data = shape.data();
-          let body = data?.body;
-          const spans = mentionSpans(body, anchor.mentionId);
-          if (!data || !body || !spans.length) continue;
-          for (const span of spans) body = withoutSpan(body, span.start, span.end);
-          shape.write({ ...data, body });
-        }
-      } else if (anchor.place === "cell" && host.kind === "sheet") {
-        const workbook = instances.getUnit<Workbook>(file.id);
-        for (const sheet of workbook?.getSheets() ?? []) {
-          const cells: { row: number; column: number; cell: ICellData }[] = [];
-          sheet.getCellMatrix().forValue((row, column, cell) => {
-            if (cell?.p?.body && mentionSpans(cell.p.body, anchor.mentionId).length) cells.push({ row, column, cell });
-          });
-          for (const { row, column, cell } of cells) {
-            let body = cell.p!.body!;
-            for (const span of mentionSpans(body, anchor.mentionId)) body = withoutSpan(body, span.start, span.end);
-            await commands.executeCommand("sheet.command.set-range-values", {
-              unitId: file.id, subUnitId: sheet.getSheetId(),
-              range: { startRow: row, endRow: row, startColumn: column, endColumn: column },
-              value: { p: { ...cell.p, body } },
-            });
-          }
-        }
+      } else if (host.kind === "sheet") await takeOutOfCells(anchor.mentionId);
+      if (shapeEditor) await takeOutOfText(shapeEditor, "", anchor.mentionId);
+      for (const shape of host.shapes()) {
+        const data = shape.data();
+        let body = data?.body;
+        const spans = mentionSpans(body, anchor.mentionId);
+        if (!data || !body || !spans.length) continue;
+        for (const span of spans) body = withoutSpan(body, span.start, span.end);
+        shape.write({ ...data, body });
       }
     }
   }

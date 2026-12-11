@@ -89,12 +89,12 @@ test("BP50: personal contact selection, recovery, editing and compact navigation
     await page.emulateMedia({ colorScheme: "light" });
     await button("List settings").click();
     await dialog.getByRole("checkbox", { name: "Compact rows" }).check();
-    await dialog.getByLabel("Column 1", { exact: true }).selectOption("phone");
+    await dialog.getByRole("combobox", { name: "Column 1", exact: true }).selectOption("phone");
     await dialog.getByRole("button", { name: "Done" }).click();
     await page.reload();
     await button("List settings").click();
     await expect(dialog.getByRole("checkbox", { name: "Compact rows" })).toBeChecked();
-    await expect(dialog.getByLabel("Column 1", { exact: true })).toHaveValue("phone");
+    await expect(dialog.getByRole("combobox", { name: "Column 1", exact: true })).toHaveValue("phone");
     await dialog.getByRole("button", { name: "Done" }).click();
 
     const choosePair = async () => {

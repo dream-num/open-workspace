@@ -1,3 +1,4 @@
+import { Checkbox } from "@open-workspace/client-core/ui/Checkbox";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
@@ -562,7 +563,10 @@ function CalendarGrid({ app, route }: AppPageProps) {
 
   const activeGhost = dialog?.kind === "quickNew" ? dialog.ghost : undefined;
 
-  return <div className={`cal-page ${drawer ? "with-drawer" : ""}`}>
+  return <div className={`cal-page ${drawer ? "with-drawer" : ""}`} onKeyDownCapture={key => {
+    // Escape in the select popup dismisses its options before the surrounding dialog.
+    if (key.key === "Escape" && key.target instanceof HTMLOptionElement) key.stopPropagation();
+  }}>
     <ProductBar app={app} navigation={navigation}/>
     <div className="cal-body">
       {drawer && <aside className="cal-side" aria-label={t("calendar.sidePanel")}>
@@ -734,7 +738,7 @@ function CalendarList({ heading, open, onToggleOpen, calendars, unchecked, onTog
       {action}
     </h2>
     {open && <ul>{calendars.map((calendar) => <li key={calendar.id} style={{ "--calendar": calendar.color } as CSSProperties}>
-      <label><input type="checkbox" checked={!unchecked.has(calendar.id)} onChange={() => onToggle(calendar.id)}/>
+      <label><Checkbox checked={!unchecked.has(calendar.id)} onChange={() => onToggle(calendar.id)}/>
         <span>{calendar.name}</span>{calendar.access === "freeBusy" && <span className="cal-muted"> · {t("calendar.level.freeBusy")}</span>}</label>
       {onSettings && calendar.access === "manage" && <button type="button" className="cal-round tiny cal-cal-opts" aria-label={t("calendar.settingsFor", { name: calendar.name })}
         title={t("calendar.settingsFor", { name: calendar.name })} onClick={() => onSettings(calendar)}><EllipsisVertical size={18}/></button>}

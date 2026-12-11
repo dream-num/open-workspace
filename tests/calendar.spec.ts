@@ -78,6 +78,10 @@ test("drag-to-select multi-time and multi-day spans, move/resize timed events, a
 
   const quick = dialog(page, "New event");
   await expect(quick).toBeVisible();
+  await expect(quick.getByLabel("Start time")).toBeHidden();
+  await quick.locator("summary").focus();
+  await page.keyboard.press("Enter");
+  await expect(quick.getByLabel("Start time")).toBeVisible();
   await expect(quick.getByLabel("Start time")).toHaveValue("10:00");
   await expect(quick.getByLabel("End time")).toHaveValue("12:00");
   await quick.getByLabel("Add title").fill("Sprint planning");
@@ -147,9 +151,12 @@ test("an event is made from the grid, opened, changed and deleted, and the dialo
   await side(page).getByRole("button", { name: "Create", exact: true }).click();
   await side(page).getByRole("menuitem", { name: "Event", exact: true }).click();
   const made = dialog(page, "New event");
-  await expect(made).toHaveCSS("width", "448px");
+  await expect(made.locator(".cal-editor-columns")).toHaveCSS("display", "grid");
   await expect(made).toHaveCSS("border-radius", "28px");
   await made.getByLabel("Add title").fill("Design review");
+  await made.getByLabel("Repeat", { exact: true }).press("Space");
+  await page.keyboard.press("Escape");
+  await expect(made.getByLabel("Add title")).toHaveValue("Design review");
   await made.getByLabel("Start date").fill("2026-11-20");
   await made.getByLabel("Start time").fill("10:00");
   await made.getByLabel("End time").fill("11:00");
@@ -435,19 +442,16 @@ test.describe("with accounts, default conferencing policy", () => {
       await expect(setting.locator(".ad-value")).toHaveText("On");
       restoreSetting = true;
 
-      // (b) Member creates a new event with a guest -> Open Meet conferencing is automatically pending -> saved -> EventDetails opens Meet cleanly.
+      // A guest selected on the grid and the default Meet policy survive the handoff to the full editor.
       await visit(grace, "#/calendar/week/2027-05-06");
-      await side(grace).getByRole("button", { name: "Create", exact: true }).click();
-      await side(grace).getByRole("menuitem", { name: "Event", exact: true }).click();
+      await grace.locator('.cal-column[data-day="2027-05-06"]').click({ position: { x: 20, y: 480 } });
       const autoDialog = dialog(grace, "New event");
       const autoTitle = `Policy sync ${stamp}`;
       await autoDialog.getByLabel("Add title").fill(autoTitle);
-      await autoDialog.getByLabel("Start date").fill("2027-05-06");
-      await autoDialog.getByLabel("Start time").fill("10:00");
-      await autoDialog.getByLabel("End time").fill("11:00");
-      await expect(autoDialog.getByRole("button", { name: "Add Open Meet video conferencing", exact: true })).toBeVisible();
       await autoDialog.getByLabel("Add guests").fill("Hedy Lamarr");
-      await autoDialog.getByLabel("Add guests").press("Enter");
+      await autoDialog.getByRole("option", { name: /Hedy Lamarr/ }).click();
+      await expect(autoDialog.getByText("Open Meet video conferencing will be added when saved")).toBeVisible();
+      await autoDialog.getByRole("button", { name: "More options" }).click();
       await expect(autoDialog.getByRole("list", { name: "Guests" })).toContainText("Hedy Lamarr");
       await expect(autoDialog.getByText("Open Meet video conferencing will be added when saved")).toBeVisible();
       await autoDialog.getByRole("button", { name: "Save", exact: true }).click();

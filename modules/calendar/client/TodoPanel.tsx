@@ -1,3 +1,4 @@
+import { Checkbox } from "@open-workspace/client-core/ui/Checkbox";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { composing } from "@open-workspace/client-core/text";
@@ -221,7 +222,7 @@ export function TodoPanel({ todo: given, draft, highlighted, lists, zone, me, on
       {todo && !todo.parent && <section className="cal-todo-steps" aria-label={t("calendar.tasks.steps")}>
         <h3>{t("calendar.tasks.steps")} <span className="cal-muted">{t("calendar.tasks.stepsDone", { done: todo.steps.done, total: todo.steps.total })}</span></h3>
         <ul>{steps.map((step, index) => <li key={step.id} className={step.state === "done" ? "done" : ""}>
-          <input type="checkbox" aria-label={t("calendar.tasks.stepDone", { title: step.title })} checked={step.state === "done"} disabled={!editable}
+          <Checkbox aria-label={t("calendar.tasks.stepDone", { title: step.title })} checked={step.state === "done"} disabled={!editable}
             onChange={stepAct(() => step.state === "done" ? todosApi.reopen(step.id) : todosApi.complete(step.id))}/>
           <span className="cal-step-title">{step.title}</span>
           <input type="date" aria-label={t("calendar.tasks.stepDue", { title: step.title })} value={step.due?.date ?? ""} disabled={!editable}
@@ -247,7 +248,7 @@ export function TodoPanel({ todo: given, draft, highlighted, lists, zone, me, on
           </li>)}</ul>}
           {managing && <PeoplePicker label={t("calendar.tasks.addPeople")} placeholder={t("calendar.tasks.addPeople")} kinds={["person"]} exclude={[...relatedIds, todo?.owner.id ?? me]}
             onPick={(entry) => setRelated([...related, { id: entry.id, name: entry.name }])}/>}
-          {managing && todo && <label className="cal-check"><input type="checkbox" checked={membersCanEdit} onChange={(change) => setMembersCanEdit(change.target.checked)}/>{t("calendar.tasks.membersCanEdit")}</label>}
+          {managing && todo && <label className="cal-check"><Checkbox checked={membersCanEdit} onChange={(change) => setMembersCanEdit(change.target.checked)}/>{t("calendar.tasks.membersCanEdit")}</label>}
         </div>
       </div>
       {todo && managing && !todo.parent && todo.state !== "done" && <div className="cal-row"><UserPlus size={20} aria-hidden/>

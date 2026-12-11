@@ -131,7 +131,12 @@ test("Admin › Apps › Calendar setup, personal link + write opt-in, and leak-
     const originalViewport = grace.viewportSize();
     await grace.setViewportSize({ width: 1024, height: 620 });
     const writeConsent = extDialog.getByRole("checkbox");
-    await writeConsent.check();
+    const mark = await writeConsent.boundingBox();
+    expect(mark?.width).toBe(18);
+    expect(mark?.height).toBe(18);
+    await writeConsent.focus();
+    await grace.keyboard.press("Space");
+    await expect(writeConsent).toBeChecked();
     await writeConsent.uncheck();
     if (originalViewport) await grace.setViewportSize(originalViewport);
     await extDialog.getByLabel("External account").fill("grace@contoso.test");

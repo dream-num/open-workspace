@@ -42,7 +42,8 @@ test("an administrator verifies the search connection, watches synchronization a
     await expect(ocr.getByRole("status")).toHaveText("The Read model is reachable.");
     await test.info().attach("configured-OCR", { body: await ocr.screenshot(), contentType: "image/png" });
     const connection = region("Search index connection");
-    await expect(connection).toContainText("Keyword searches use the workspace database.");
+    await expect(connection).toContainText(/local Tantivy index|Local keyword searches use the workspace database/);
+    await expect(connection).toContainText("pending resources");
     await connection.getByRole("button", { name: "Test OpenSearch connection" }).click();
     await expect(connection.getByRole("status")).toHaveText("Set the cluster URL before testing.");
     await setting("OpenSearch cluster URL", cluster.url);
@@ -62,7 +63,7 @@ test("an administrator verifies the search connection, watches synchronization a
     await test.info().attach("configured-search-index", { body: await connection.screenshot(), contentType: "image/png" });
     await setting("Use OpenSearch for keyword searches", false);
     await connection.getByRole("button", { name: "Refresh index status" }).click();
-    await expect(connection).toContainText("Keyword searches use the workspace database.");
+    await expect(connection).toContainText(/local Tantivy index|Local keyword searches use the workspace database/);
     await page.goto(site.origin + "/#/drive");
     const drive = page.getByRole("searchbox", { name: "Search in Drive" });
     await drive.fill("Jasperite");

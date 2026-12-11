@@ -153,3 +153,78 @@ test("SRC-007 distinguishes a busy writer from corruption and reopens after a re
     await other.close();
   }
 });
+
+test("SRC-006 an ACL refresh never revives a staged deletion or overwrites newer content", async t => {
+  const { engine } = await fixture(t);
+  await engine.upsertBatch(workspace, [doc("old"), doc("deleted"), doc("partial"), doc("keep", { resource: "resource-partial" })]);
+  await engine.commit(workspace);
+  await engine.deleteByResources(workspace, ["resource-deleted"]);
+  await engine.deleteByPids(workspace, ["partial"]);
+  await engine.upsertBatch(workspace, [doc("old", { words: "current", version: 2 }), doc("new", { words: "current" })]);
+  for (const id of ["old", "new", "deleted", "partial", "absent"]) {
+    await engine.updateResourceAcl(workspace, "resource-" + id, ["user:bob"], []);
+  }
+  await engine.commit(workspace);
+  const filter = { aclTokens: ["user:bob"] };
+  assert.deepEqual((await engine.search(workspace, ["current"], filter, 10)).map(hit => hit.pid), ["new", "old"]);
+  assert.deepEqual((await engine.search(workspace, ["planning"], filter, 10)).map(hit => hit.pid), ["keep"]);
+  assert.equal((await engine.stats(workspace)).docs, 3);
+});
+
+test("SRC-008 a purge removes every dirty segment while a second reader holds the previous commit", async t => {
+  const { engine, open, path } = await fixture(t);
+  const other = open();
+  try {
+    for (let i = 0; i < 3; i++) {
+      await engine.applyBatch(workspace, {
+        documents: [doc("erase" + i, { words: "private" }), doc("keep" + i)], resources: [],
+        previous: cursor(i), checkpoint: cursor(i + 1),
+      });
+    }
+    assert.equal((await other.search(workspace, ["private"], {}, 5)).length, 3);
+    const old = (await readdir(path)).filter(file => file.endsWith(".term"));
+    assert.ok(old.length > 1);
+    await engine.applyBatch(workspace, {
+      resources: ["resource-erase0", "resource-erase1", "resource-erase2", "resource-keep2"],
+      documents: [], previous: cursor(3), checkpoint: cursor(4), purge: true,
+    });
+    const current = await readdir(path);
+    assert.ok(old.every(name => !current.includes(name)));
+    assert.deepEqual(await other.search(workspace, ["private"], {}, 5), []);
+    assert.deepEqual(await other.checkpoint(workspace), cursor(4));
+    assert.equal((await other.stats(workspace)).docs, 2);
+  } finally {
+    await other.close();
+  }
+});
+
+test("SRC-007 rejects a malformed segment footer even when commit metadata is intact", async t => {
+  const { engine, path } = await fixture(t);
+  await engine.applyBatch(workspace, { documents: [doc("p")], resources: [], checkpoint: cursor(1) });
+  const terms = (await readdir(path)).find(name => name.endsWith(".term"));
+  assert.ok(terms);
+  await writeFile(join(path, terms), "truncated segment");
+  await assert.rejects(engine.checkpoint(workspace), isSearchCorruption);
+  await engine.dropWorkspace(workspace);
+  assert.equal(await engine.checkpoint(workspace), undefined);
+});
+
+test("SRC-007 competing writers cannot both publish from the same checkpoint", async t => {
+  const { engine, open } = await fixture(t);
+  const other = open();
+  try {
+    const results = await Promise.allSettled([engine, other].map((writer, index) => writer.applyBatch(workspace, {
+      resources: ["resource-p"], documents: [doc("p", { revision: "r" + index })],
+      previous: cursor(0), checkpoint: cursor(index + 1),
+    })));
+    assert.equal(results.filter(result => result.status === "fulfilled").length, 1);
+    const winner = results.findIndex(result => result.status === "fulfilled");
+    const loser = results[1 - winner];
+    assert.ok(loser.status === "rejected" && !isSearchCorruption(loser.reason));
+    assert.deepEqual(await other.checkpoint(workspace), cursor(winner + 1));
+    const hits = await engine.search(workspace, ["meeting"], {}, 2);
+    assert.deepEqual(hits.map(hit => hit.revision), ["r" + winner]);
+  } finally {
+    await other.close();
+  }
+});

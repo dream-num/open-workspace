@@ -288,7 +288,11 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
       if (!event) {
         const ti = timeInput();
         const attachments = await resolveAttachments(ti);
-        await calendarApi.create({ ...details(), ...(attachments ? { attachments } : {}), ...(reminder !== null && { reminderMinutes: reminder }), ...(writeToExternal && writableExternalAccounts.length > 0 ? { writeToExternal: true, externalAccountId: writableExternalAccounts[0].id } : {}), time: ti, ...(calendar ? { calendar } : {}), ...(rule ? { recurrence: rule } : {}) });
+        const created = await calendarApi.create({ ...details(), ...(attachments ? { attachments } : {}), ...(reminder !== null && { reminderMinutes: reminder }), ...(writeToExternal && writableExternalAccounts.length > 0 ? { writeToExternal: true, externalAccountId: writableExternalAccounts[0].id } : {}), time: ti, ...(calendar ? { calendar } : {}), ...(rule ? { recurrence: rule } : {}) });
+        if (writeToExternal && !created.externalSync?.written) {
+          onSaved(t("calendar.coex.savedLocally"));
+          return;
+        }
       } else if (onlyReminder) {
         await calendarApi.reminder(event.id, reminder);
       } else {

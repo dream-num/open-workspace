@@ -545,10 +545,10 @@
 .cal-pill-muted { opacity: 0.7; }
 
 .app-dialog.cal-bp34-modal { display: flex; flex-direction: column; width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); padding: 0; overflow: clip; }
-.cal-bp34-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-block: 16px 8px; padding-inline: 24px 16px; }
+.cal-bp34-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-block: 16px 8px; padding-inline: 24px 16px; }
 .cal-bp34-head h2 { display: inline-flex; align-items: center; gap: 8px; margin: 0; color: var(--ow-color-on-surface); font: var(--ow-font-weight-regular) var(--ow-font-size-22)/var(--ow-font-line-28) var(--ow-font-family-display); }
 .cal-bp34-body { display: flex; flex-direction: column; gap: 12px; min-height: 0; overflow-y: auto; padding-block: 8px 16px; padding-inline: 24px; }
-.cal-bp34-modal .cal-dialog-actions { margin: 0; padding-block: 12px 16px; padding-inline: 24px; }
+.cal-bp34-modal .cal-dialog-actions { position: static; flex: none; margin: 0; padding-block: 12px 16px; padding-inline: 24px; }
 .cal-field { display: flex; flex-direction: column; gap: 4px; color: var(--ow-color-on-surface-variant); font: var(--ow-font-weight-medium) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-body); }
 .cal-field input, .cal-field select, .cal-search-input { width: 100%; height: var(--ow-control-height-40); padding-inline: 12px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); background: var(--ow-color-surface); color: var(--ow-color-on-surface); font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
 .cal-segmented { display: inline-flex; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-20); overflow: hidden; align-self: flex-start; }

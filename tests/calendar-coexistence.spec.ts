@@ -128,6 +128,12 @@ test("Admin › Apps › Calendar setup, personal link + write opt-in, and leak-
     const extDialog = grace.getByRole("dialog", { name: "External calendars", exact: true });
     await expect(extDialog).toBeVisible();
 
+    const originalViewport = grace.viewportSize();
+    await grace.setViewportSize({ width: 1024, height: 620 });
+    const writeConsent = extDialog.getByRole("checkbox");
+    await writeConsent.check();
+    await writeConsent.uncheck();
+    if (originalViewport) await grace.setViewportSize(originalViewport);
     await extDialog.getByLabel("External account").fill("grace@contoso.test");
     await extDialog.getByLabel("Access token").fill("grace-e2e-bearer-token");
     await extDialog.getByRole("button", { name: "Connect calendar" }).click();
@@ -172,7 +178,7 @@ test("Admin › Apps › Calendar setup, personal link + write opt-in, and leak-
     await newEvent.getByLabel("Start date").fill("2026-11-20");
     await newEvent.getByLabel("Start time").fill("14:00");
     await newEvent.getByLabel("End time").fill("15:00");
-    await newEvent.getByLabel("Also write to external calendar (grace@contoso.test)").check();
+    await newEvent.getByLabel("Create a copy in grace@contoso.test (later changes stay in Open Calendar)").check();
     await newEvent.getByRole("button", { name: "Save", exact: true }).click();
     await expect(grace.getByRole("status").filter({ hasText: "Event saved" })).toBeVisible();
     expect(graph.written.length).toBe(1);

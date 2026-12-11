@@ -60,7 +60,7 @@ export function ExternalCalendarsDialog({ onClose, onChanged }: {
     setProblem(undefined);
     setNotice(undefined);
     try {
-      await calendarApi.connectExternalAccount({
+      const account = await calendarApi.connectExternalAccount({
         connectionId,
         externalAccountLabel: accountLabel.trim(),
         ...(selectedConn?.kind === "caldav"
@@ -74,7 +74,7 @@ export function ExternalCalendarsDialog({ onClose, onChanged }: {
       setUsername("");
       setPassword("");
       setUserWriteEnabled(false);
-      const msg = t("calendar.coex.connectedToast");
+      const msg = t(account.lastSyncedAt ? "calendar.coex.connectedToast" : "calendar.coex.awaitingSync");
       setNotice(msg);
       await load();
       onChanged(msg);
@@ -162,7 +162,7 @@ export function ExternalCalendarsDialog({ onClose, onChanged }: {
                     </span>
                   </div>
                   <span className="cal-muted">
-                    {t("calendar.coex.busySpanSummary", { count: account.cachedBusyCount ?? 0 })}
+                    {account.lastSyncedAt ? t("calendar.coex.busySpanSummary", { count: account.cachedBusyCount ?? 0 }) : t("calendar.coex.awaitingSync")}
                   </span>
                   <label className="cal-coex-check">
                     <input type="checkbox" role="switch" checked={account.userWriteEnabled}

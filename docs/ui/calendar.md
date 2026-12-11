@@ -146,3 +146,11 @@ An organizer opens the event from Meet to reschedule or cancel it. An invitee op
 The guest list uses a 32 px avatar and a 16 px response badge with a 2 px surface border. Accepted and declined invitations use a check and a cross. A pending invitation keeps the avatar clear. Text accompanies each state, including tentative responses and delegated attendance. The meeting action is shown near the time and guests, following the Google Calendar event surface.
 
 ![Chat controls and invitation responses before and after, and meeting actions in Google Calendar and Open Calendar](screens/meeting-controls.png)
+
+## External calendar connection
+
+At 1360 × 960 the previous Done footer started at y=607 and overlapped the write-consent checkbox at y=634. The form now scrolls independently between the header and the footer. The account and token inputs, write consent and Done were exercised at 1360 × 960, 1024 × 620 and 390 × 690.
+
+![External calendar connection before and after the footer fix](screens/calendar-external-dialog.png)
+
+A Google-originated meeting contributes availability. Google displays the event and attendee responses in its details. When a person opts to create a Google copy of an Open Calendar meeting, Google displays the Open Meet URL in the event description.

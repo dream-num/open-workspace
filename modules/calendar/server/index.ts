@@ -5,6 +5,7 @@ import type { EventDefinition } from "@open-workspace/core/event";
 import {
   dstPolicySchema, instantSchema, localDateTimeSchema, plainDateSchema, timeZoneSchema, type DstPolicy, type Instant, type LocalDateTime, type PlainDate, type TimeZoneId,
 } from "@open-workspace/core/localization";
+import { MEETING_CODE } from "@open-workspace/core/meeting-code";
 import { administers } from "@open-workspace/core/organization";
 import {
   addWorkingDays, businessCalendarRefSchema, businessCalendarRulesSchema, calendarChanges, checkedRules, dayStatus, type BusinessCalendarRules,
@@ -511,6 +512,12 @@ export const calendar: ServerModule = {
     const coexistence = createCalendarCoexistence({
       repository: services.find(CALENDAR_COEXISTENCE_REPOSITORY) ?? memoryCalendarCoexistence(),
       calendarRepository: repository,
+      meetingLink: async (caller, meetingId) => {
+        if (!context.config.url || !registry) throw new WorkspaceError("precondition_failed", "A public workspace URL is required to share a meeting link.");
+        const { meeting } = await registry.execute("meet.meeting.get", { meeting: meetingId }, caller) as { meeting: { code: string } };
+        if (!MEETING_CODE.test(meeting.code)) throw new WorkspaceError("unavailable", "The meeting has no join code.");
+        return new URL(`/#/meet/${meeting.code}`, context.config.url).href;
+      },
       access,
       events: services.get(EVENTS),
       time,

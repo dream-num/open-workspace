@@ -178,7 +178,7 @@ scenario("an export keeps the context it was made with, traceable from the file 
     [book.id, "sheet", "xlsx", byAda.id, "zh-CN", "de-DE", "Asia/Tokyo"]);
   assert.deepEqual([adaContext.contentLanguage, adaContext.calculationLocale, adaContext.calculationTimeZone, adaContext.dateSystem, adaContext.template],
     ["zh-CN", "de-DE", "Asia/Tokyo", "1900", null]);
-  assert.deepEqual(adaContext.converter, { name: "@univerjs-pro/exchange-node", version: "1.6.0" });
+  assert.deepEqual(adaContext.converter, { name: "@univerjs-pro/exchange-node", version: "1.7.0-alpha.1" });
   assert.deepEqual(adaContext.exportedBy, { id: "ada", name: "ada" });
   assert.ok(typeof adaContext.revision === "number" && typeof adaContext.task === "string" && !Number.isNaN(Date.parse(adaContext.askedAt)));
   // Grace's export of the same revision names her language and zone, and the document's own settings unchanged.

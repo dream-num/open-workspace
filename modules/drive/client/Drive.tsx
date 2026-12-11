@@ -21,6 +21,7 @@ import type { CreationPolicy, LabelDefinition } from "@open-workspace/core/docum
 import { driveApprovalEvents, type DriveApprovalPolicy } from "@open-workspace/core/drive-approvals";
 import { isPdfFile, type SharedDriveStorageStatus } from "@open-workspace/core/drive-ai";
 import { emptyFileQuery, fileTypeOf, formatFileQuery, hasFileFilters, matchesFileQuery, nameWordsOf, type FileQuery } from "@open-workspace/core/file-query";
+import { portableSnapshot } from "@open-workspace/core/files";
 import type { KnowledgeSearchPage } from "@open-workspace/core/knowledge";
 import { driveStorageSummaryCapability, formatStorageBytes, type PersonalStorageSummary } from "@open-workspace/core/storage-quota";
 import { CONTEXT_MAX_RESOURCES, FILE_RESOURCE } from "@open-workspace/core/surface";
@@ -568,7 +569,7 @@ export function Drive({ route, files }: AppPageProps) {
       if (content instanceof Blob) download(content, file.importName ?? file.name);
       else if (content === undefined) throw new Error(t("drive.thisFileHasNoSavedContent"));
       // An editor file leaves Drive as its Univer snapshot, the format File › Download offers in the editor.
-      else download(new Blob([JSON.stringify({ sdk: "1.6.0", kind: file.kind, name: file.name, data: content }, null, 2)],
+      else download(new Blob([portableSnapshot(file.kind, file.name, content)],
         { type: "application/json" }), `${file.name}.univer.json`);
     });
   }

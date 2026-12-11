@@ -175,7 +175,7 @@ test("To-dos: adding someone with @ shows the same notice, and Undo takes them o
     const people = ada.getByRole("combobox", { name: "Add people", exact: true });
     await expect(people).toBeVisible({ timeout: 20_000 });
     await people.fill("Gra");
-    await ada.getByRole("option", { name: /Grace Hopper/ }).click();
+    await ada.getByRole("option", { name: /\bgrace@example\.com$/ }).click();
     await ada.getByRole("button", { name: "Save", exact: true }).click();
     await expect(notice(ada)).toContainText(/^Grace Hopper will be notified in \d seconds?/, { timeout: 10_000 });
   };

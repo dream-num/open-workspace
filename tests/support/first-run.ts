@@ -1,11 +1,12 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, type Page } from "@playwright/test";
 import { openBlobStores } from "../../connectors/storage/index.ts";
+import { removeTestDirectory } from "../../platform/database/src/testing/directory.ts";
 import { startTestPostgres } from "../../platform/database/src/testing/postgres.ts";
 import { readConfig } from "../../platform/server-core/src/config.ts";
 import type { BlobStores } from "../../platform/server-core/src/storage.ts";
@@ -54,7 +55,7 @@ export async function freshServer(modules = WITH_AI, worker: "off" | "embedded" 
       await once(child, "exit");
       await blobs?.close();
       await postgres?.stop();
-      await rm(data, { recursive: true, force: true });
+      removeTestDirectory(data);
     },
   };
 }

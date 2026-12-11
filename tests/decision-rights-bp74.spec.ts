@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { api, call, closeAccounts, PAGE, prepareAccounts, visit, workIn } from "./support/accounts";
+import { api, call, closeAccounts, PAGE, prepareAccounts, sessionUserId, visit } from "./support/accounts";
 
 /*
  * BP74 — Admin › Decision rights matrix CRUD, CSV export/import, "Who decides this?" live tester,
@@ -14,7 +14,7 @@ const DEVICE = "urn:ietf:params:oauth:grant-type:device_code";
 
 let accounts: Page[];
 test.beforeAll(async ({ browser }) => {
-  accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
+  accounts = await prepareAccounts(browser);
 });
 test.afterAll(async () => {
   if (accounts?.[0]) {
@@ -56,15 +56,9 @@ test("BP74: Admin Decision rights matrix CRUD, CSV export/import, Who decides te
   const [hedy] = accounts;
   const stamp = Date.now();
   await hedy.setViewportSize({ width: 1440, height: 900 });
-  await workIn(hedy, "default");
   // BP93: Enable `decisions.governance` (default OFF) before testing BP74 decision rights matrix & without_review.
   await call(hedy, "admin.featureSuites.set", { suiteId: "decisions.governance", enabled: true });
-  await hedy.reload({ waitUntil: "networkidle" });
-
-  const hedySession = (await (await hedy.request.get(api("session"))).json()) as {
-    principal: { user: { id: string; name: string } };
-  };
-  const hedyId = hedySession.principal.user.id;
+  const hedyId = await sessionUserId(hedy);
   const ruleType = `expense-exception-${stamp}`;
   const csvRuleType = `travel-policy-${stamp}`;
 

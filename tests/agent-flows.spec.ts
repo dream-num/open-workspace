@@ -58,10 +58,11 @@ test.describe("The Workspace Agent and flows", () => {
 
   test("WAT-14: a flow starts when the agent decides; once both hold, under For me the run waits as a proposal, and the flow's page and the Agent page give the reasons and sources", async ({ page, request }) => {
     const contract = (await capability<{ id: string }>(request, "office.document.create", { kind: "doc", name: "Acme contract" })).body.id;
+    const space = `finance-${contract}`;
     const made = await capability<{ id: string; draftRevision: number }>(request, "automation.flow.create", { definition: {
       document: head("send-signed-contract", "Send the signed contract to finance", { agentStarter: { condition: "When the customer has signed and legal has approved.", window: { hours: 24 } } }),
       schedule: { on: { any: [{ with: { type: "files.file.changed", subject: contract } }] } },
-      do: [{ tell: { call: "flowsfixture.chat.message.send:1@default", with: { space: "finance", text: "The signed Acme contract is ready." } } }],
+      do: [{ tell: { call: "flowsfixture.chat.message.send:1@default", with: { space, text: "The signed Acme contract is ready." } } }],
     } });
     expect(made.status, JSON.stringify(made.body)).toBe(200);
     expect((await capability(request, "automation.flow.turnon", { id: made.body.id, revision: made.body.draftRevision })).status).toBe(200);
@@ -101,6 +102,8 @@ test.describe("The Workspace Agent and flows", () => {
     await waiting.getByRole("button", { name: "Approve" }).click();
     await expect.poll(async () => (await capability<{ state: string }[]>(request, "automation.run.list", { format: "document", flow: made.body.id })).body.map((run) => run.state), { timeout: 30_000 })
       .toEqual(["done"]);
+    const messages = await capability<{ text: string }[]>(request, "flowsfixture.chat.message.list", { space });
+    expect(messages.body.map(message => message.text)).toEqual(["The signed Acme contract is ready."]);
   });
 
   test("a person makes a flow start when their agent decides, from the editor", async ({ page, request }) => {

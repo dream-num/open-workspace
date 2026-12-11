@@ -7,6 +7,7 @@ import { displayDate } from "@open-workspace/client-core/model";
 import { withReturn } from "@open-workspace/core/navigation";
 import type { AgentFace, AgentOwnerBadge, FaceState } from "@open-workspace/core/agent-face";
 import type { DirectoryCard } from "@open-workspace/core/people";
+import { Avatar as PersonAvatar } from "@open-workspace/client-core/PersonAvatar";
 import { AgentAvatar } from "@open-workspace/client-core/AgentAvatar";
 import { DecisionStanceSlot, type DecisionStanceProposalTarget } from "@open-workspace/client-core/decision-stance-slot";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -52,6 +53,7 @@ export function Avatar({ person, size = 32, state }: {
   }
   const departed = person.state === "departed" || person.state === "erased";
   const erased = person.state === "erased";
+  if (!departed && !isAgentKind) return <PersonAvatar user={person} size={size} className="ch-avatar"/>;
   if (!erased && person.kind !== "app" && person.picture) {
     return <img className={`ch-avatar${departed ? " departed" : ""}`} src={person.picture} alt="" width={size} height={size} data-member-state={person.state}/>;
   }
@@ -212,6 +214,7 @@ function MediaAttachmentCard({ card, message, conversation, me, viewer }: { card
         <img src={card.preview ?? routes.fileContent(card.id)} alt={name} loading="lazy" draggable={false}/>
       </button>
     )}
+    {video && message.clip && <p className="ch-clip-label"><Video size={16} aria-hidden="true"/>{t("chat.video.label", { time: clock(message.clip.seconds) })}</p>}
     {video && <InlineVideoCard card={card} driveHref={driveHref}/>}
     <a className="ch-card-row" href={driveHref}>
       <Icon size={20} className="ch-card-icon"/>
@@ -900,7 +903,13 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
         <span>{removedNoticeText(message, me, t)}</span>
         {isOwnRecall && canReedit && onReedit && <button type="button" className="ch-reedit" onClick={() => onReedit(message)}>{t("chat.reedit")}</button>}
       </p> : <p className="ch-removed">{t("chat.messageRemoved")}</p>) : <>
-        <div className={!app && !message.voice && !message.unavailable && (message.text || message.quote) ? "ch-bubble" : undefined}>
+        <div className={(() => {
+          const agentSender = message.sender.kind === "app" && Boolean(message.sender.personalAgent || message.sender.organizationAgent);
+          if ((!app || agentSender) && !message.voice && !message.unavailable && (message.text || message.quote)) {
+            return agentSender ? "ch-bubble ch-bubble-agent" : "ch-bubble";
+          }
+          return undefined;
+        })()}>
           {message.quote && <Quote quote={message.quote} conversation={conversation.id} me={me} link/>}
           {message.forwarded && <p className="ch-forward-origin">
             {t("chat.forward.origin", { conversation: message.forwarded.conversationName, author: message.forwarded.authorName,

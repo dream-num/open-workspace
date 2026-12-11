@@ -1,17 +1,24 @@
 import { createRoot } from "react-dom/client";
-import type { EditorContext, EditorModule, EditorSession } from "@open-workspace/client-core/editor/session";
+import { isInline, partDocument } from "@open-workspace/media-contracts/image";
+import type { EditorContext, EditorModule, EditorSession, MountOptions } from "@open-workspace/client-core/editor/session";
 import { translate } from "@open-workspace/client-core/i18n";
+import { can, type WorkspaceFile } from "@open-workspace/client-core/model";
+import { partsHere, putFilePart } from "@open-workspace/client-core/storage";
 import { Crop, Download, Redo2, Rotate90Ccw, Undo2 } from "@open-workspace/client-core/ui/icons";
 import type { MenuGroup } from "@open-workspace/client-core/ui/menu";
 import type { ToolEntry } from "@open-workspace/client-core/ui/Toolbar";
 import { ImageEditor } from "./ImageEditor";
-import { importImage, ImportRefused, type Refusal } from "./render";
+import { importImage, ImportRefused, inlineDocument, pictureBlob, sourceBlob, type Picture, type Refusal } from "./render";
 import { ImageStore } from "./store";
 
 /*
  * The image editor as the editor shell sees it: how an image file is mounted, what the menus and the toolbar offer,
  * and how an uploaded picture becomes an image file. The file's content and its rules are the contract's
  * (modules/media/contracts/image.ts).
+ *
+ * Where the picture's bytes are (OD2, decision 0093): on a workspace server they are a part of the image file, which
+ * its content names (version 2); a page without a server keeps them inside the content (version 1). Only someone who
+ * may change the file adds a part to it, so someone who may only read it sees what is there and changes nothing.
  */
 
 /** The extensions of the uploads an image file can be made from. The manifest offers the same to Drive. */
@@ -25,6 +32,31 @@ const refusals: Record<Refusal, string> = {
 };
 /** Someone who may only read the file changes nothing in it. */
 const held = ({ session }: Context) => session.store.readOnly ? "access" as const : false;
+
+/** Whether this opening may put the picture into a part of the file: on a server, by someone who may edit it, in the editor itself. */
+const keepsParts = (file: WorkspaceFile, options: MountOptions) =>
+  partsHere() && can(file, "canEdit") && !options.readOnly && !options.presentation;
+
+/** A new image file's content: the picture as a part of the file where it may have one, inside the content otherwise. */
+async function imported(picture: Picture, upload: File, file: WorkspaceFile, parts: boolean) {
+  if (!parts) return inlineDocument(picture);
+  // A picture drawn from a vector is no longer the upload's bytes, so it does not keep the upload's name.
+  const part = await putFilePart(file.id, pictureBlob(picture), picture.drawn ? {} : { fileName: upload.name });
+  return partDocument(picture.type, picture.size, part.name);
+}
+
+/**
+ * A version 1 file's picture put as a part of the file in the background, for version 2 (OD2): the store names it once
+ * it has landed, and the person's next save writes version 2. Nothing is saved for the opening itself, so an opening
+ * moves no date, records no version, resets no approval and makes no other tab's content stale; the menus do not
+ * wait for the put either.
+ */
+function upgrade(store: ImageStore, file: WorkspaceFile) {
+  const document = store.document;
+  if (!document || !isInline(document)) return;
+  store.upgrade(putFilePart(file.id, sourceBlob(document.source)).then((part) => part.name));
+}
+
 const ZOOMS = [50, 75, 100, 150, 200];
 
 const menus = (): MenuGroup<Context>[] => [
@@ -71,8 +103,9 @@ const toolbar = (): ToolEntry<Context>[] => [
 const imageEditor: EditorModule<ImageSession> = {
   async mount(container, file, data, options) {
     const store = new ImageStore();
-    await store.open(data);
+    await store.open(data, file.id);
     if (options.readOnly) store.setReadOnly(true);
+    const parts = keepsParts(file, options);
     const host = document.createElement("div");
     host.className = "mi-host";
     container.append(host);
@@ -88,10 +121,22 @@ const imageEditor: EditorModule<ImageSession> = {
       if (key === "y" || event.shiftKey) store.redo(); else store.undo();
     };
     host.addEventListener("keydown", keys);
+    // An edit that waits for the part has not reached the shell, which warns before a page with unsaved changes
+    // closes; this warns for it.
+    const unsaved = (event: BeforeUnloadEvent) => {
+      if (!store.waiting) return;
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener("beforeunload", unsaved);
+    if (parts) upgrade(store, file);
     return {
       store,
       // A content this editor cannot read is kept as it is: opening a file never empties it.
       save: () => store.document ?? data,
+      // The shell asks before it saves for good (leaving the editor, a hidden page): an edit still waiting for the
+      // part is handed over then, and saved as it is.
+      prepareSave: () => store.release(),
       preview: () => store.thumbnail(),
       watch: (events) => {
         store.events = events;
@@ -101,6 +146,7 @@ const imageEditor: EditorModule<ImageSession> = {
       readOnly: (readOnly) => store.setReadOnly(readOnly),
       dispose: () => {
         host.removeEventListener("keydown", keys);
+        window.removeEventListener("beforeunload", unsaved);
         root.unmount();
         host.remove();
         store.close();
@@ -108,11 +154,15 @@ const imageEditor: EditorModule<ImageSession> = {
       exchange: {
         imports: IMPORTS,
         importFile: async (upload) => {
+          let picture: Picture;
           try {
-            return await importImage(upload);
+            picture = await importImage(upload);
           } catch (error) {
             throw new Error(translate(error instanceof ImportRefused ? refusals[error.reason] : refusals.decode));
           }
+          // Mounted without content, the editor converts this very file's upload, so the picture may become a part of
+          // it. One that holds content hands the result to another file, which reads it and upgrades it when it opens.
+          return imported(picture, upload, file, parts && data === undefined);
         },
         exports: { png: () => store.export("image/png"), jpg: () => store.export("image/jpeg") },
       },

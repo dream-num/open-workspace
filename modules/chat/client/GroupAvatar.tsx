@@ -6,9 +6,11 @@ import {
   type ConversationKind,
   type ConversationView,
 } from "@open-workspace/chat-contracts";
+import { useDefaultAvatarStyle } from "@open-workspace/client-core/account";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { RotateCcw, Upload, Users } from "@open-workspace/client-core/ui/icons";
+import { memberPicture } from "@open-workspace/core/member-portraits";
 import { useRef, useState, type ChangeEvent } from "react";
 import { chatApi } from "./api";
 
@@ -45,6 +47,7 @@ function initialOf(name: string): string {
 }
 
 export function ConversationAvatar({ conversation, size }: { conversation: GroupAvatarSource; size: number }) {
+  const avatarStyle = useDefaultAvatarStyle();
   const radius = Math.round(size * 0.25);
   const spaceClasses = conversation.kind === "space" ? " ch-avatar space" : "";
 
@@ -109,11 +112,13 @@ export function ConversationAvatar({ conversation, size }: { conversation: Group
           <span key={rowIndex} className="ch-collage-row" style={{ gap }}>
             {slice.map((person) => {
               const departed = person.state === "departed";
-              if (person.picture) {
+              const picture = departed ? person.picture : memberPicture(person.id, person.picture, avatarStyle);
+              if (picture) {
                 return (
                   <img
                     key={person.id}
-                    src={person.picture}
+                    src={picture}
+                    referrerPolicy="no-referrer"
                     alt=""
                     className={`ch-collage-cell${departed ? " departed" : ""}`}
                     style={{ width: cell, height: cell, borderRadius: cellRadius }}
@@ -226,7 +231,7 @@ export function ConversationCoverEditor({
         />
         <button
           type="button"
-          className="text-button ch-cover-btn"
+          className="ch-cover-btn ch-cover-primary"
           disabled={!allowed || busy}
           title={refusal}
           onClick={() => inputRef.current?.click()}
@@ -237,7 +242,7 @@ export function ConversationCoverEditor({
         {conversation.avatarUrl && (
           <button
             type="button"
-            className="text-button ch-cover-btn"
+            className="ch-cover-btn ch-cover-secondary"
             disabled={!allowed || busy}
             title={refusal}
             onClick={() => void onClear()}

@@ -53,22 +53,30 @@ p.cp-context[data-sight="file"]::before { background: var(--ow-color-on-surface-
   transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), border-color var(--ow-motion-duration-short) var(--ow-motion-easing), transform var(--ow-motion-duration-short) var(--ow-motion-easing); }
 .cp-chip:hover:not(:disabled) { background: var(--ow-color-surface-container-low); border-color: var(--ow-color-outline); transform: translateY(-1px); }
 .cp-chip:disabled { opacity: 0.48; cursor: default; }
+.cp-flow-preview { text-decoration: none; }
 .cp-turn .cp-chip { width: auto; align-self: flex-start; }
 
 .cp-agent-notice { margin-bottom: 16px; padding: 12px 16px; background: var(--ow-color-surface-container); border-radius: var(--ow-radius-16); }
 .cp-highlight-output { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
 .cp-agent-notice a { color: var(--ow-color-primary); }
-.cp-agent-thread { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; background: var(--ow-color-surface); border-radius: var(--ow-radius-16); }
-.cp-agent-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 16px; }
-.cp-agent-heading h1 { flex: 1; font: var(--ow-font-weight-medium) var(--ow-font-size-18)/var(--ow-font-line-24) var(--ow-font-family-display); }
+.cp-agent-thread { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; background: var(--ow-color-surface); border-radius: var(--ow-radius-28); overflow: hidden; }
+.cp-agent-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: var(--ow-control-height-64); padding-block: 8px; padding-inline: 24px 16px; box-sizing: border-box;
+  border-block-end: 1px solid var(--ow-color-divider-subtle); }
+.cp-agent-heading-title { display: flex; flex-direction: column; flex: 1; min-width: 0; gap: 1px; }
+.cp-agent-heading h1 { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font: var(--ow-font-weight-medium) var(--ow-font-size-18)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.cp-agent-heading-subtitle { overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font: var(--ow-font-weight-regular) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); color: var(--ow-color-on-surface-variant); }
+.cp-agent-heading-actions { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
 .cp-turn { display: flex; flex-direction: column; gap: 8px; margin-bottom: 24px; }
 /* A prompt the person said carries a small microphone before its words (VOI-020). */
-.cp-spoken { display: inline-flex; margin-inline-end: 6px; vertical-align: -3px; color: var(--ow-color-on-surface-variant); }
-.cp-prompt { align-self: flex-end; max-width: 85%; margin: 0; padding: 10px 16px; border-radius: 18px 4px 18px 18px; background: var(--ow-color-surface-container);
+.cp-spoken { display: inline-flex; margin-inline-end: 6px; vertical-align: -3px; color: inherit; opacity: 0.78; }
+.cp-prompt { align-self: flex-end; max-width: 85%; margin: 0; padding: 10px 16px; border-radius: var(--ow-radius-20); border-end-end-radius: var(--ow-radius-4);
+  background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container);
   white-space: pre-wrap; overflow-wrap: anywhere; font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
 .cp-target { align-self: flex-start; margin: 0; padding: 2px 8px; border-radius: 6px; background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container);
   font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); }
-.cp-answer { display: flex; flex-direction: column; gap: 4px; font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); color: var(--ow-color-on-surface); overflow-wrap: anywhere; }
+.cp-answer { display: flex; flex-direction: column; gap: 8px; font: var(--ow-font-size-14)/1.6 var(--ow-font-family-body); color: var(--ow-color-on-surface); overflow-wrap: anywhere; }
 .cp-text p { margin: 0 0 8px; }
 .cp-text table { border-collapse: collapse; } .cp-text th, .cp-text td { padding: 2px 8px; border: 1px solid var(--ow-color-outline-variant); }
 .cp-text code { font-size: var(--ow-font-size-13); }
@@ -97,13 +105,26 @@ p.cp-context[data-sight="file"]::before { background: var(--ow-color-on-surface-
 .cp-note { margin: 0; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-13); }
 /* An answer read aloud (V5; docs/ui/copilot.md, "Voice"). The button stands under the answer, where Gemini has the
  * answer's actions, in their size and color; pressed while it reads, as the microphone is while it listens. */
-.cp-read { display: flex; align-items: center; gap: 8px; min-height: 32px; margin: 0; }
+.cp-read { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; margin: 0; }
 .cp-read .cp-read-button { width: 32px; height: 32px; margin-inline-start: -4px; }
 .cp-read .cp-read-button[aria-pressed="true"] { background: var(--ow-color-primary-container); color: var(--ow-color-primary); }
 .cp-read .cp-read-button[aria-disabled="true"] { color: var(--ow-color-on-surface-disabled); cursor: default; }
 .cp-read .cp-read-button[aria-disabled="true"]:hover { background: transparent; }
 .cp-read-status { min-width: 0; overflow-wrap: anywhere; color: var(--ow-color-on-surface-variant); font: var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); }
-.cp-turn-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.cp-read-status:empty { display: none; }
+.cp-turn-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 4px; opacity: 0.78;
+  transition: opacity var(--ow-motion-duration-short) var(--ow-motion-easing); }
+.cp-turn:hover .cp-turn-actions,
+.cp-turn:focus-within .cp-turn-actions,
+.cp-turn-actions:has(.ow-fb-active),
+.cp-turn-actions:has([aria-pressed="true"]) { opacity: 1; }
+.cp-turn-actions .ow-fb-controls { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 0; }
+.cp-turn-actions .ow-fb-controls:not(:has(.ow-fb-panel))::before { content: ""; display: inline-block; width: 1px; height: 16px; margin-inline: 4px 2px;
+  background: var(--ow-color-outline-variant); flex: 0 0 auto; }
+.cp-turn-actions .ow-fb-controls:has(.ow-fb-panel) { flex-basis: 100%; flex-direction: column; align-items: flex-start; gap: 8px; }
+.cp-turn-actions .ow-fb-row { gap: 2px; }
+.cp-turn:hover .cp-turn-actions .ow-fb-row,
+.cp-turn:focus-within .cp-turn-actions .ow-fb-row { opacity: 1; }
 .cp-copy-answer { width: 32px; height: 32px; }
 /* A tidied transcript waiting to be sent (V5): the words as said above the composer, and the way back to them. */
 .cp-tidy { display: flex; align-items: center; gap: 8px; margin: 0 16px 4px; padding: 8px 8px 8px 12px; border-radius: 12px; background: var(--ow-color-surface-container);
@@ -116,19 +137,22 @@ p.cp-context[data-sight="file"]::before { background: var(--ow-color-on-surface-
 
 /* Mainstream 2-tier rounded composer card: auto-growing textarea above, compact action bar below. */
 .cp-composer { display: flex; flex-direction: column; gap: 8px; margin-block: 0 4px; margin-inline: 16px; padding-block: 12px 10px; padding-inline: 14px 10px; box-sizing: border-box;
-  border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-20); background: var(--ow-color-surface);
-  box-shadow: 0 1px 3px color-mix(in srgb, var(--ow-color-on-surface) 6%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 85%, transparent); border-radius: var(--ow-radius-24); background: var(--ow-color-surface);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--ow-color-on-surface) 5%, transparent);
   transition: border-color var(--ow-motion-duration-short) var(--ow-motion-easing), box-shadow var(--ow-motion-duration-short) var(--ow-motion-easing); }
 .cp-composer:focus-within { border-color: var(--ow-color-primary);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ow-color-primary) 14%, transparent), 0 2px 8px color-mix(in srgb, var(--ow-color-on-surface) 8%, transparent); }
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--ow-color-on-surface) 8%, transparent); }
 .cp-composer textarea { width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; min-height: 24px; max-height: 180px; padding: 0; border: 0; background: transparent; resize: none; outline: none; box-shadow: none;
   font: var(--ow-font-size-14)/var(--ow-font-line-22) var(--ow-font-family-body); color: var(--ow-color-on-surface); field-sizing: content; }
+/* Override outer Chat shell `.ch :focus-visible` so the textarea never draws a second blue focus ring inside the composer card. */
+.cp-conversation .cp-composer textarea:focus,
+.cp-conversation .cp-composer textarea:focus-visible { outline: none; box-shadow: none; }
 .cp-composer-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 32px; }
 .cp-composer-start { display: inline-flex; align-items: center; gap: 6px; margin-inline-end: auto; }
 .cp-plus-trigger { display: inline-grid; place-items: center; flex: 0 0 auto; width: 32px; height: 32px; padding: 0; border: 0; border-radius: var(--ow-radius-circle);
-  background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer;
+  background: var(--ow-color-surface-container); color: var(--ow-color-on-surface-variant); cursor: pointer;
   transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), color var(--ow-motion-duration-short) var(--ow-motion-easing); }
-.cp-plus-trigger:hover:not(:disabled) { background: var(--ow-color-state-hover-variant); color: var(--ow-color-on-surface); }
+.cp-plus-trigger:hover:not(:disabled) { background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); }
 .cp-plus-trigger:disabled { opacity: 0.45; cursor: default; }
 .cp-plus-trigger:focus-visible { outline: 2px solid var(--ow-color-focus-ring); outline-offset: 2px; }
 .cp-round { display: inline-grid; place-items: center; flex: 0 0 auto; width: 32px; height: 32px; padding: 0; border: 0; border-radius: var(--ow-radius-circle); cursor: pointer;
@@ -301,8 +325,22 @@ p.cp-context[data-sight="file"]::before { background: var(--ow-color-on-surface-
 .cp-wide .cp-selected-sources, .cp-wide .cp-source-status, .cp-wide .cp-mention, .cp-wide .cp-unavailable, .cp-wide .cp-error { width: min(680px, calc(100% - 32px)); margin-inline: auto; box-sizing: border-box; }
 .cp-wide .cp-dock .cp-context, .cp-wide .cp-dock .cp-composer, .cp-wide .cp-dock .cp-notice { width: 100%; margin-inline: 0; }
 .cp-wide .cp-scroll { padding-inline: 0; }
-.cp-wide .cp-empty { max-width: 100%; }
-@media (max-width: 899px) { .cp-sources { display: none; } }
+.cp-agent-welcome-mark { margin-block-end: 14px; }
+.cp-wide .cp-empty { max-width: 100%; padding-block: 44px 20px; }
+.cp-wide .cp-greeting { font-size: 28px; line-height: 36px; font-weight: var(--ow-font-weight-regular); letter-spacing: -0.01em; }
+.cp-wide .cp-help { margin-block: 6px 24px; }
+.cp-wide .cp-suggestions { flex-direction: row; flex-wrap: wrap; justify-content: center; gap: 10px; }
+.cp-wide .cp-suggestions .cp-chip { width: auto; border-radius: var(--ow-radius-pill); padding-block: 10px; padding-inline: 18px;
+  background: var(--ow-color-surface-container-low); border-color: color-mix(in srgb, var(--ow-color-outline-variant) 75%, transparent); }
+.cp-wide .cp-suggestions .cp-chip:hover:not(:disabled) { background: var(--ow-color-surface-container); border-color: var(--ow-color-outline); }
+@media (max-width: 899px) {
+  .cp-sources { display: none; }
+  .cp-agent-thread { border-radius: 0; }
+}
+@media (max-width: 600px) {
+  .cp-agent-heading { flex-wrap: wrap; min-height: 0; padding-block: 10px; padding-inline: 16px 12px; gap: 8px 10px; }
+  .cp-agent-heading-actions { position: relative; flex-wrap: wrap; flex: 1 0 100%; gap: 6px; }
+}
 
 /* The desktop editors. Applied when the side panel is docked beside Docs, Sheets or Slides (not expanded full-window). */
 @media (min-width: 1024px) {
@@ -1009,7 +1047,7 @@ a.cp-turn-att-card:focus-visible { outline: 2px solid var(--ow-color-focus-ring)
 .cp-drive-picker-actions .primary:disabled { opacity: 0.45; cursor: default; }
 
 @media (prefers-reduced-motion: reduce) {
-  .cp-icon, .cp-menu-item, .cp-chip, .cp-composer, .cp-plus-trigger, .cp-round, .cp-settings-nav-item, .cp-settings-link-card,
+  .cp-icon, .cp-menu-item, .cp-chip, .cp-composer, .cp-plus-trigger, .cp-round, .cp-turn-actions, .cp-settings-nav-item, .cp-settings-link-card,
   .cp-swatch, .cp-shuffle-btn, .cp-segmented button, .cp-switch, .cp-switch::after, .cp-picker-row,
   .cp-att-thumb .cp-att-remove, .cp-att-remove, .cp-turn-att-image, .cp-turn-att-card, .cp-drive-picker-row { transition: none; }
   .cp-chip:hover:not(:disabled), .cp-turn-att-image:hover { transform: none; }

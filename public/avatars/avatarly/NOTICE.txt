@@ -1,0 +1,5 @@
+Avatars by Avatarly. Copyright (c) 2026 Avatarly.
+Licensed under Creative Commons Attribution 4.0 International.
+https://creativecommons.org/licenses/by/4.0/
+Source: https://github.com/MUZEEBURRAHAMAN/ui-faces-avatars/tree/247431e81a8b74363311db492a68d05899101939/collections/memoji-avatars
+Each numbered file is the corresponding original Memoji thumbnail, renamed without changes to the image bytes. The interface displays a circular crop.

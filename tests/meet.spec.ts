@@ -212,18 +212,25 @@ test("the caller and the invited person enter a direct call and another member s
   const [caller, invitee, other] = pages;
   try {
     await visit(caller, "#/meet/calls");
+    await call(caller, "identity.account.avatar.set", { portraitId: 129 });
     await caller.getByRole("checkbox", { name: "Choose Ada Lovelace" }).check();
     await caller.getByRole("button", { name: "Call", exact: true }).click();
     await expect(caller.getByRole("button", { name: "Leave call" })).toBeVisible();
     await visit(invitee, "#/meet");
-    await invitee.getByRole("alertdialog").getByRole("button", { name: "Accept" }).click();
+    const incoming = invitee.getByRole("alertdialog");
+    await expect(incoming.getByRole("heading", { name: "Hedy Lamarr" })).toBeVisible();
+    await expect(incoming.locator("img.m-avatar")).toHaveAttribute("src", "/avatars/fluent/129.webp");
+    await incoming.getByRole("button", { name: "Accept" }).click();
     await expect(invitee.getByTestId("tile")).toHaveCount(2);
     await visit(other, new URL(caller.url()).hash);
     await expect(other.getByRole("heading", { name: "You can't join this call" })).toBeVisible();
     await expect(other.getByTestId("tile")).toHaveCount(0);
     await invitee.getByRole("button", { name: "Leave call" }).click();
     await expect(caller.getByTestId("tile")).toHaveCount(0);
-  } finally { await closeAccounts(pages); }
+  } finally {
+    try { await call(caller, "identity.account.avatar.remove"); }
+    finally { await closeAccounts(pages); }
+  }
 });
 
 test("a guest asks to enter a later occurrence and sees only that call's messages", async ({ browser }) => {

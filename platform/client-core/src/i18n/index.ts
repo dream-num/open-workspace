@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 import { FALLBACK_LANGUAGE, interfaceLanguages, type LocaleTag } from "@open-workspace/core/localization";
 import type { Formatters } from "@open-workspace/intl/format";
 import { formatMessage, formatMessageParts, loadMessageRuntime, nounParams, type MessageParams } from "@open-workspace/intl/messages";
@@ -82,6 +82,7 @@ export const messageFallbacks = (locale: Locale) => [...chainOf(locale)];
 export async function loadLocale(locale: Locale = current) {
   await loadMessageRuntime();
   const pending: Promise<void>[] = [];
+  let arrived = false;
   for (const tag of chainOf(locale)) {
     for (const [namespace, byLanguage] of loaders) {
       const load = byLanguage[tag];
@@ -94,6 +95,7 @@ export async function loadLocale(locale: Locale = current) {
           if (!id.startsWith(`${namespace}.`)) throw new Error(`The message "${id}" is outside its namespace "${namespace}".`);
           into.set(id, text);
         }
+        arrived = true;
       }, (error: unknown) => {
         if (tag === FALLBACK_LANGUAGE) throw error;
         // A translated chunk can be unavailable while its English source and the other modules are intact.
@@ -105,6 +107,12 @@ export async function loadLocale(locale: Locale = current) {
     }
   }
   await Promise.all(pending);
+  // A module's catalog that arrives after the page first drew (an editor's) is new text: what was worked out from the
+  // texts before it, by `useT()`'s function, is worked out again.
+  if (arrived) {
+    textsRevision++;
+    listeners.forEach((listener) => listener());
+  }
 }
 
 const listeners = new Set<() => void>();
@@ -315,10 +323,15 @@ export function useLocale() {
   return useSyncExternalStore(subscribeTexts, getLocale);
 }
 
-/** The translate function bound to the current language; the component draws again when the language changes. */
+/**
+ * The translate function bound to the current language; the component draws again when the language changes. It is
+ * the same function until the language or the texts change, so an effect or a memo that depends on it runs again only
+ * then, not at every drawing (an effect that restarted a camera or a video at each drawing did).
+ */
 export function useT() {
   const locale = useLocale();
-  // An organization's texts can change while the language stays.
-  useSyncExternalStore(subscribeTexts, () => textsRevision);
-  return (id: string, params?: MessageParams) => translate(id, locale, params);
+  // An organization's texts, or a module's catalog arriving late, can change while the language stays.
+  const revision = useSyncExternalStore(subscribeTexts, () => textsRevision);
+  // `revision` is not read inside: it stands for the texts translate() reads.
+  return useCallback((id: string, params?: MessageParams) => translate(id, locale, params), [locale, revision]);
 }

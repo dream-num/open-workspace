@@ -96,6 +96,11 @@ export interface NotificationSource { app: string }
 export interface Delivery {
   /** Receive the identifier of the exact record this operation created. */
   stored?(id: string): void;
+  /**
+   * The record's id, for one recipient: chosen by the caller where it must recognize the record later, as a held
+   * mention does to tell nobody twice however often its telling is tried (MN1).
+   */
+  id?: string;
   /** False: not in its person's list and not counted, only sent to phones or by mail. */
   list?: boolean;
   /** False: not to phones, whatever its person chose. */
@@ -510,6 +515,7 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
       if (request.body && !renderer.knows(request.body.id)) throw new Error(`${request.body.id} is in no catalog: a module registers its notification texts with catalog() while it starts.`);
       if (request.call?.state === "stopped") return { told: (await stop(context, request)).map((entry) => entry.user) };
       const recipients = [...new Set(request.recipients)].filter((user) => user && (request.includeActor || user !== request.actor));
+      if (delivery.id !== undefined && recipients.length > 1) throw new Error("A notification's own id is for one recipient: each recipient's notification is a record of its own.");
       const actor = request.actor ? { id: request.actor, name: request.actor === context.actor.id ? context.actor.name : request.actor } : undefined;
       const at = now();
       const told: string[] = [];
@@ -541,7 +547,7 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
           // Turned off for the list, an app tells its person nothing at all.
           if (!preference.inApp) continue;
           const stored: StoredNotification = {
-            id: randomUUID(), workspace: context.workspace, user, key: request.key, app: request.app, category: request.category, title: request.title,
+            id: delivery.id ?? randomUUID(), workspace: context.workspace, user, key: request.key, app: request.app, category: request.category, title: request.title,
             ...(request.body ? { body: request.body } : {}), ...(request.link ? { link: request.link } : {}), ...(request.resource ? { resource: request.resource } : {}),
             ...(actor ? { actor } : {}), urgency: request.urgency ?? "normal", ...(request.call ? { call: request.call } : {}),
             ...(request.expiresAt !== undefined || request.call?.expiresAt !== undefined ? { expiresAt: request.expiresAt ?? request.call!.expiresAt! } : {}), at,

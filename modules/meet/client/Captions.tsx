@@ -436,7 +436,7 @@ export function CaptionBand({ captions, names, participants, targetLanguage, int
       return <div key={caption.id} className="mc-caption" data-final={caption.final ? "true" : undefined} data-translated={translated ? "true" : undefined}>
         {participant?.kind === "agent"
           ? <AgentFaceOf person={participant} size={40} still/>
-          : <Avatar name={name} picture={participant?.user.picture} size={40}/>}
+          : <Avatar id={participant?.user.id} name={name} picture={participant?.user.picture} size={40}/>}
         <div className="mc-caption-body">
           <span className="mc-caption-name">
             {name}

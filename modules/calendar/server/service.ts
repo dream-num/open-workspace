@@ -148,10 +148,10 @@ export function eventCapabilities(options: {
     if (!time.isZone(zone)) invalid(`"${zone}" is not a time zone this server knows. calendar.timezone.list names them.`, { hintCapabilities: ["calendar.timezone.list"] });
     return zone;
   };
-  function range(input: { from: Instant; to: Instant }) {
+  function range(input: { from: Instant; to: Instant }, maximum = LONGEST_RANGE) {
     const from = epochMilliseconds(input.from), to = epochMilliseconds(input.to);
     if (to <= from) invalid("A range ends after it starts: to is later than from.");
-    if (to - from > LONGEST_RANGE) invalid("Ask for at most 400 days at a time.");
+    if (to - from > maximum) invalid(`Ask for at most ${maximum / DAY} days at a time.`);
     return { from, to };
   }
 
@@ -765,8 +765,8 @@ export function eventCapabilities(options: {
       return { calendar: calendar.id, deleted: true };
     }),
 
-    capability<{ calendars?: string[]; from: Instant; to: Instant; timeZone?: TimeZoneId }>(ops.listEvents, async (input, context) => {
-      const { from, to } = range(input);
+    capability<{ calendars?: string[]; from: Instant; to: Instant; timeZone?: TimeZoneId; search?: { words?: string; without?: string; location?: string; person?: string } }>(ops.listEvents, async (input, context) => {
+      const { from, to } = range(input, input.search ? 4019 * DAY : LONGEST_RANGE);
       const viewerZone = zoneOf(input.timeZone, context);
       const reading = input.calendars
         ? await Promise.all([...new Set(input.calendars)].map((id) => access.require(context, id, "read")))
@@ -793,23 +793,41 @@ export function eventCapabilities(options: {
         }
         return list.length ? list : undefined;
       };
+      const search = input.search;
+      const words = search?.words?.toLowerCase().trim().split(/\s+/).filter(Boolean) ?? [];
+      const excluded = search?.without?.toLowerCase().trim().split(/\s+/).filter(Boolean) ?? [];
+      const location = search?.location?.toLowerCase().trim();
+      function collect(record: EventRecord, color: string, reach: { level?: AccessLevel; invited: boolean }) {
+        if (search) {
+          if (hidesDetails(record, reach, context.actor.id)) return;
+          const text = [record.title, record.location, record.description].join(" ").toLowerCase();
+          if (!words.every(word => text.includes(word)) || excluded.some(word => text.includes(word))) return;
+          if (location && !record.location?.toLowerCase().includes(location)) return;
+        }
+        const resources = resolveRes(record);
+        const rendered = new Set<string>();
+        // Expand long searches in bounded windows so a daily series keeps its later occurrences.
+        const window = record.series.recurrence || record.series.rdates?.length ? LONGEST_RANGE : to - from;
+        for (let start = from; start < to; start += window) {
+          for (const occurrence of occurrencesOf(record, start, Math.min(to, start + window), viewerZone)) {
+            if (rendered.has(occurrence.recurrenceId)) continue;
+            const extras = extrasOf(record, occurrence.recurrenceId);
+            if (reach.invited && !record.attendees.includes(context.actor.id) && !extras.includes(context.actor.id)) continue;
+            const person = search?.person;
+            if (person && person !== record.createdBy && !record.attendees.includes(person) && !extras.includes(person)) continue;
+            rendered.add(occurrence.recurrenceId);
+            occurrences.push(occurrenceView(context, record, occurrence, color, reach, resources));
+          }
+        }
+      }
       for (const record of await repository.events(context.workspace, [...colors.keys()], from, to)) {
         seen.add(record.id);
-        const reach = { level: levels.get(record.calendar), invited: false };
-        const resViews = resolveRes(record);
-        for (const occurrence of occurrencesOf(record, from, to, viewerZone)) occurrences.push(occurrenceView(context, record, occurrence, colors.get(record.calendar)!, reach, resViews));
+        collect(record, colors.get(record.calendar)!, { level: levels.get(record.calendar), invited: false });
       }
       if (!input.calendars) {
-        // What the caller is invited to, in their own calendar's color: seen as an invitation, never as the calendar it is in.
         const own = reading.find((entry) => entry.calendar.primary && entry.calendar.owner === context.actor.id)?.calendar.color ?? DEFAULT_COLOR;
         for (const record of await repository.invitations(context.workspace, context.actor.id, from, to)) {
-          if (seen.has(record.id)) continue;
-          // Someone invited to one occurrence sees that one and no other (G7).
-          const everyOne = record.attendees.includes(context.actor.id);
-          const resViews = resolveRes(record);
-          for (const occurrence of occurrencesOf(record, from, to, viewerZone)) {
-            if (everyOne || extrasOf(record, occurrence.recurrenceId).includes(context.actor.id)) occurrences.push(occurrenceView(context, record, occurrence, own, { level: "read", invited: true }, resViews));
-          }
+          if (!seen.has(record.id)) collect(record, own, { level: "read", invited: true });
         }
       }
       occurrences.sort((left, right) => left.start.localeCompare(right.start) || left.end.localeCompare(right.end) || left.id.localeCompare(right.id));

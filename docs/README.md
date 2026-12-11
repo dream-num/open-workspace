@@ -145,6 +145,7 @@ Decisions so far:
 | [0096](decisions/0096-chat-captures-beyond-google-chat.md) | Chat's composer captures screenshots and screen recordings as extensions beyond Google Chat, through one capture source in client-core that Meet's sharing uses too and a desktop shell later replaces; nothing is converted on a server, and every capture ends in the composer and on the clipboard |
 | [0097](decisions/0097-the-call-stays-in-the-tab.md) | A call stays while the person moves in the workspace: the shell holds the room above the routes and docks it, and a tab and a browser are in one call at a time |
 | [0098](decisions/0098-picture-in-picture-in-the-browser.md) | Picture-in-picture is the browser's floating window, through client-core, opened from More options and by itself as Google Meet opens it; the person's choice is kept in the browser |
+| [0099](decisions/0099-office-pictures-move-at-start.md) | Office's pictures stored by the Univer SDK before parts move onto parts of their documents' files at each start, where the worker runs, without rewriting content; the SDK's records stay read-only until copies made before parts have their own. Applies 0093, point 4 |
 
 ## Rules
 

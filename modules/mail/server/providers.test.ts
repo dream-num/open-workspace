@@ -178,6 +178,54 @@ async function checkStar(mail: ReturnType<typeof setUp>["mail"], context: Return
   }
 }
 
+test("Gmail watches list inbox IDs and read only new messages once", async t => {
+  const stand = await launch(t);
+  const { mail, accounts, published } = setUp(stand);
+  t.after(() => mail.stopWatching());
+  const actor = as("ada"), mailbox = "ada@gmail.test";
+  await accounts.finish(actor, await signIn((await accounts.connect(actor, { provider: "gmail" })).authorizationUrl));
+  const deliver = (subject: string, removeAfterList = false) => control(stand, "deliver", { provider: "gmail", to: mailbox, from: "other@example.test", subject, text: subject, removeAfterList });
+  const stats = async () => (await (await fetch(stand.http + "/control/stats")).json()) as { gmailLists: number; gmailMessageReads: number };
+  await deliver("Already in the inbox");
+  await mail.watch(actor, { mailbox });
+  const initial = await stats();
+  await mail.watch(actor, { mailbox });
+  const idle = await stats();
+  assert.equal(idle.gmailLists, initial.gmailLists + 1);
+  assert.equal(idle.gmailMessageReads, initial.gmailMessageReads);
+  assert.equal(published.some(event => event.type === "mail.message.arrived"), false);
+  await deliver("Gone before the individual read", true);
+  await deliver("New arrival");
+  await mail.watch(actor, { mailbox });
+  await mail.watch(actor, { mailbox });
+  const arrivals = published.filter(event => event.type === "mail.message.arrived");
+  assert.equal(arrivals.length, 1);
+  assert.equal((await stats()).gmailMessageReads, idle.gmailMessageReads + 2);
+  const [latest] = (await mail.search(actor, { mailbox, subject: "New arrival" })).messages;
+  assert.deepEqual(arrivals[0].data.messages, [latest.id]);
+});
+
+test("Gmail list IDs download named inline text and unnamed binary parts, omitting embedded images", async t => {
+  const stand = await launch(t);
+  const { mail, accounts } = setUp(stand);
+  const actor = as("ada"), mailbox = "ada@gmail.test";
+  await accounts.finish(actor, await signIn((await accounts.connect(actor, { provider: "gmail" })).authorizationUrl));
+  const raw = ["From: alice@example.test", "To: " + mailbox, "Subject: MIME parts", 'Content-Type: multipart/mixed; boundary="parts"', "",
+    "--parts", "Content-Type: text/plain", "", "The report.",
+    "--parts", "Content-Type: text/csv", 'Content-Disposition: inline; filename="totals.csv"', "", "total,21",
+    "--parts", "Content-Type: application/pdf", "", "%PDF-1.4",
+    "--parts", "Content-Type: image/png", 'Content-Disposition: inline; filename="signature.png"', "Content-ID: <signature>", "", "image",
+    "--parts--", ""].join("\r\n");
+  await control(stand, "deliver", { provider: "gmail", to: mailbox, raw: Buffer.from(raw).toString("base64") });
+  const [message] = (await mail.search(actor, { mailbox })).messages;
+  const files = message.attachments!;
+  assert.deepEqual(files.map(file => file.name), ["totals.csv", "attachment"]);
+  for (const [index, file] of files.entries()) {
+    const answer = await mail.attachment(actor, { mailbox, message: message.id, attachment: file.blobId });
+    assert.equal(Buffer.from(answer.content, "base64").toString(), ["total,21", "%PDF-1.4"][index]);
+  }
+});
+
 test("IMAP keeps drafts and their files in the provider and counts its folders", async t => {
   const stand = await launch(t);
   const { mail, accounts } = setUp(stand);
@@ -251,7 +299,7 @@ test("MAT-08: a mailbox by IMAP and SMTP on an allowed server, read and sent fro
   const stand = await launch(t);
   const { mail, accounts, repository, secrets, audit, published } = setUp(stand);
   const grace = as("grace");
-  await control(stand, "deliver", { provider: "imap", to: GRACE, from: "carol@example.com", subject: "Quarterly plan", text: "The plan for the quarter is attached.", file: { name: "plan.txt", content: "Q1: ship" } });
+  await control(stand, "deliver", { provider: "imap", to: GRACE, from: "carol@example.com", subject: "Quarterly plan", text: "The plan for the quarter is attached.", file: { parameters: "filename*0*=UTF-8''%E5%8F%91; filename*1*=%E7%A5%A8.txt", content: "Q1: ship" } });
   await control(stand, "deliver", { provider: "imap", to: GRACE, from: "dave@example.com", subject: "Lunch", text: "Friday?" });
 
   // A server the organization does not allow is refused before anything is tried.
@@ -288,7 +336,11 @@ test("MAT-08: a mailbox by IMAP and SMTP on an allowed server, read and sent fro
 
   const thread = await mail.thread(grace, { mailbox: GRACE, message: inbox.messages[1].id });
   assert.equal(thread.messages[0].text, "The plan for the quarter is attached.");
-  const file = await mail.attachment(grace, { mailbox: GRACE, message: inbox.messages[1].id, attachment: thread.messages[0].attachments[0].blobId });
+  const listedFile = inbox.messages[1].attachments![0];
+  assert.equal(listedFile.name, "发票.txt");
+  assert.equal(thread.messages[0].attachments[0].name, listedFile.name);
+  assert.equal(listedFile.blobId, thread.messages[0].attachments[0].blobId);
+  const file = await mail.attachment(grace, { mailbox: GRACE, message: inbox.messages[1].id, attachment: listedFile.blobId });
   assert.equal(Buffer.from(file.content, "base64").toString(), "Q1: ship");
   await mail.mark(grace, { mailbox: GRACE, messages: [inbox.messages[1].id], seen: true });
   assert.equal((await mail.search(grace, { mailbox: GRACE, subject: "plan" })).messages[0].unread, false);
@@ -512,8 +564,13 @@ test("E2: Microsoft 365 counts its folders, archives, deletes and restores, and 
   const ada = as("ada");
   const OUTLOOK = "ada@contoso.test";
   await accounts.finish(ada, await signIn((await accounts.connect(ada, { provider: "microsoft" })).authorizationUrl));
-  await control(stand, "deliver", { provider: "microsoft", to: OUTLOOK, from: "carol@example.com", subject: "Report", text: "Attached soon." });
+  await control(stand, "deliver", { provider: "microsoft", to: OUTLOOK, from: "carol@example.com", subject: "Report", text: "Please review.", attachments: [
+    { "@odata.type": "#microsoft.graph.fileAttachment", id: "notes", name: "notes.txt", contentType: "text/plain", size: 1, contentBytes: "Qg==" },
+    { "@odata.type": "#microsoft.graph.itemAttachment", id: "invite", name: "Calendar invitation" },
+    { "@odata.type": "#microsoft.graph.referenceAttachment", id: "link", name: "Remote attachment" },
+  ] });
   const [report] = (await mail.search(ada, { mailbox: OUTLOOK })).messages;
+  assert.deepEqual(report.attachments?.map(file => file.name), ["notes.txt"]);
   assert.deepEqual((await mail.folders(ada, { mailbox: OUTLOOK })).folders.find((entry) => entry.folder === "inbox"), { folder: "inbox", total: 1, unread: 1 });
 
   await mail.move(ada, { mailbox: OUTLOOK, messages: [report.id], to: "trash" });
@@ -528,7 +585,12 @@ test("E2: Microsoft 365 counts its folders, archives, deletes and restores, and 
 
   const draft = await mail.draftSave(ada, { mailbox: OUTLOOK, to: ["carol@example.com"], subject: "Answer", text: "Soon", attachments: [{ name: "b.txt", type: "text/plain", content: Buffer.from("B").toString("base64") }] });
   const again = await mail.draftSave(ada, { mailbox: OUTLOOK, draft: draft.draft.id, to: ["carol@example.com"], subject: "Answer", text: "Now" });
-  assert.deepEqual((await mail.search(ada, { mailbox: OUTLOOK, folder: "drafts" })).messages.map((message) => message.id), [again.draft.id]);
+  const draftRows = (await mail.search(ada, { mailbox: OUTLOOK, folder: "drafts" })).messages;
+  assert.deepEqual(draftRows.map(message => message.id), [again.draft.id]);
+  const listedAttachment = draftRows[0].attachments![0];
+  assert.equal(listedAttachment.name, "b.txt");
+  const downloaded = await mail.attachment(ada, { mailbox: OUTLOOK, message: again.draft.id, attachment: listedAttachment.blobId });
+  assert.equal(Buffer.from(downloaded.content, "base64").toString(), "B");
   assert.deepEqual(again.draft.attachments.map((file) => file.name), ["b.txt"]);
   await mail.draftSend(ada, { mailbox: OUTLOOK, draft: again.draft.id, send: "outlook-draft-1" });
   assert.equal((await mail.search(ada, { mailbox: OUTLOOK, folder: "drafts" })).total, 0);

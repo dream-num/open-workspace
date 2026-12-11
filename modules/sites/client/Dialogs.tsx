@@ -8,6 +8,7 @@ import {
 import { interfaceLanguages } from "@open-workspace/core/localization";
 import { listFiles } from "@open-workspace/client-core/storage";
 import { useSession } from "@open-workspace/client-core/account";
+import { Avatar } from "@open-workspace/client-core/PersonAvatar";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import type { WorkspaceFile } from "@open-workspace/client-core/model";
@@ -17,10 +18,10 @@ import { getAnalytics, listVersions, publish, reviewPublication, unpublish, upda
 
 /* The editor's dialogs, after Google Sites': Share with others, Publish to the web, Embed, a new page and the settings. */
 
-interface Member { userId: string; name: string; email?: string; state: string }
+interface Member { userId: string; name: string; email?: string; picture?: string; state: string }
 interface Group { id: string; name: string; email?: string }
 interface AccessList { owner: string; grants: { subject: Subject; role: Role; inherited?: string }[] }
-type Person = { kind: "user" | "group"; id: string; name: string; email?: string };
+type Person = { kind: "user" | "group"; id: string; name: string; email?: string; picture?: string };
 
 const keyOf = (subject: Subject) => subject.kind === "members" ? "members" : `${subject.kind}:${subject.id}`;
 const initial = (name: string) => (name.trim()[0] ?? "?").toUpperCase();
@@ -39,11 +40,11 @@ function useDirectory() {
     const needle = query.trim().toLowerCase();
     if (!needle) return [];
     return [
-      ...members.filter((member) => member.state === "active").map((member): Person => ({ kind: "user", id: member.userId, name: member.name, email: member.email })),
+      ...members.filter((member) => member.state === "active").map((member): Person => ({ kind: "user", id: member.userId, name: member.name, email: member.email, picture: member.picture })),
       ...groups.map((group): Person => ({ kind: "group", id: group.id, name: group.name, email: group.email })),
     ].filter((entry) => !except.has(keyOf(entry)) && (entry.name.toLowerCase().includes(needle) || entry.email?.toLowerCase().includes(needle))).slice(0, 8);
   };
-  return { name, email, find };
+  return { name, email, find, members };
 }
 
 /** A field that finds people and groups of the organization to add. */
@@ -66,7 +67,7 @@ function AddPeople({ placeholder, except, disabled, roles, onAdd }: {
     </div>
     {suggestions.length > 0 && <ul className="ss-suggestions" role="listbox">
       {suggestions.map((entry) => <li key={keyOf(entry)} role="option" aria-selected={false} onMouseDown={(event) => { event.preventDefault(); setPicked([...picked, entry]); setQuery(""); }}>
-        <span className="ss-avatar" aria-hidden>{entry.kind === "group" ? <Users size={18}/> : initial(entry.name)}</span>
+        {entry.kind === "user" ? <Avatar user={entry} className="ss-avatar" size={32}/> : <span className="ss-avatar" aria-hidden><Users size={18}/></span>}
         <span className="ss-who"><strong>{entry.name}</strong>{entry.email && <small>{entry.email}</small>}</span>
       </li>)}
     </ul>}
@@ -121,7 +122,9 @@ export function ShareSiteDialog({ file, project, onClose, onChanged }: { file: W
 
   const person = (subject: Subject, fixed: string | undefined, roleSelect?: { role: Role; choices: Role[]; onChange: (role: Role | "remove") => void }) => {
     const name = directory.name(subject);
-    return <li key={keyOf(subject)}><span className="ss-avatar" aria-hidden>{subject.kind === "group" ? <Users size={18}/> : initial(name)}</span>
+    const member = subject.kind === "user" ? directory.members.find(entry => entry.userId === subject.id) : undefined;
+    return <li key={keyOf(subject)}>{member ? <Avatar user={{ ...member, id: member.state === "active" ? member.userId : undefined }} className="ss-avatar" size={32}/>
+      : <span className="ss-avatar" aria-hidden>{subject.kind === "group" ? <Users size={18}/> : initial(name)}</span>}
       <span className="ss-who"><strong>{name}{subject.kind === "user" && subject.id === me ? ` ${t("sites.share.you")}` : ""}</strong>{directory.email(subject) && <small>{directory.email(subject)}</small>}</span>
       {roleSelect ? <select className="ss-role" value={roleSelect.role} disabled={busy} aria-label={t("sites.share.roleOf", { name })} onChange={(event) => roleSelect.onChange(event.target.value as Role | "remove")}>
         {roleSelect.choices.map((choice) => <option key={choice} value={choice}>{roleName(choice)}</option>)}

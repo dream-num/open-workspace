@@ -11,7 +11,7 @@ import { release, useKeptPlaced } from "@open-workspace/client-core/kept";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { errorText, Popover, ProductIcon } from "@open-workspace/client-core/shell";
-import { Check, ChevronDown, ChevronUp, Copy, EllipsisVertical, Hand, Lock, Mic, MicOff, PhoneOff, PictureInPicture, Presentation as PresentationIcon, ScreenShare, SwitchCamera, UserPlus, Video, VideoOff, Volume2, X } from "@open-workspace/client-core/ui/icons";
+import { Check, ChevronDown, ChevronUp, Copy, EllipsisVertical, Hand, Lock, Mic, MicOff, PhoneOff, PictureInPicture, Presentation as PresentationIcon, ScreenShare, Settings, SwitchCamera, UserPlus, Video, VideoOff, Volume2, X } from "@open-workspace/client-core/ui/icons";
 import { actionOfSource, hosts, type CallAction, type CallSnapshot, type CallView, type JoinAnswer, type ListeningState } from "@open-workspace/core/call";
 import type { RaisedHand } from "@open-workspace/core/call-invitations";
 import type { EventEnvelope } from "@open-workspace/core/event";
@@ -22,7 +22,8 @@ import { startCallMedia, type CallMedia, type CallMediaState } from "./call/sess
 import { CALL_SLOT, keptCall } from "./call/kept";
 import { MiniCall } from "./MiniCall";
 import { FloatingCall, type FloatingTile } from "./FloatingCall";
-import { FLOATING_CHOICES, floatingChoice, opensOnSharing, opensOnTabSwitch } from "./call/floating-choice";
+import { floatingChoice, opensOnSharing, opensOnTabSwitch } from "./call/floating-choice";
+import { MeetSettings } from "./MeetSettings";
 import { createNoisePreference, type NoisePreference, type OpenMicrophone } from "./call/noise";
 import { useMediaPreferences, videoFilterOf, type MediaPreferencesState } from "./call/enhancement";
 import { NoiseCancellation } from "./NoiseCancellation";
@@ -271,6 +272,7 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
   const floatingNow = useRef<Floating | undefined>(undefined);
   floatingNow.current = floating;
   const [floatingProblem, setFloatingProblem] = useState<string>();
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const automatic = useSyncExternalStore(floatingChoice.subscribe, floatingChoice.get, floatingChoice.get);
   // One request at a time: a second one while the first is answered would close the first window the browser opens.
   const floatingAsked = useRef(false);
@@ -408,7 +410,8 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
     ...people.map((person) => {
       const mine = person.id === snapshot.you.participant;
       const track = mine ? own.tracks.camera : cameraOf(person.id)?.track;
-      return { key: person.id, name: person.user.name, ...(track ? { track } : {}), ...(mine ? { mirror: true } : {}), speaking: speaks(person.id) };
+      const user = person.kind === "agent" ? undefined : person.user;
+      return { key: person.id, name: person.user.name, user, ...(track ? { track } : {}), ...(mine ? { mirror: true } : {}), speaking: speaks(person.id) };
     }),
   ].slice(0, 4);
   const agentState = (participant: string): AgentState | undefined =>
@@ -426,7 +429,7 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
     const shown = mine ? (own.suspended.includes("camera") ? undefined : own.tracks.camera) : camera?.producer.paused ? undefined : camera?.track;
     const selfFilter = mine ? videoFilterOf(mediaPrefs.prefs.appearanceTouchUp, mediaPrefs.prefs.lightingAdjustment) : undefined;
     return <div key={person.id} className="mc-tile" data-participant={person.user.name} data-testid="tile" data-lighting={mine && mediaPrefs.prefs.lightingAdjustment ? "on" : undefined} data-appearance={mine && mediaPrefs.prefs.appearanceTouchUp !== "off" ? mediaPrefs.prefs.appearanceTouchUp : undefined}>
-      {shown ? <Track kind="video" track={shown} mirror={mine && own.facing !== "environment"} filter={selfFilter}/> : <Avatar name={person.user.name} picture={person.user.picture} size={phone ? 64 : 96}/>}
+      {shown ? <Track kind="video" track={shown} mirror={mine && own.facing !== "environment"} filter={selfFilter}/> : <Avatar id={person.user.id} name={person.user.name} picture={person.user.picture} size={phone ? 64 : 96}/>}
       {camera?.problem === "unsupported_codec" && <span className="mc-badge" role="status">{t("meet.call.trackUnsupported")}</span>}
       {known && !speaks(person.id) && <span className="mc-muted" role="img" aria-label={t("meet.call.micOff")}><MicOff size={16} filled/></span>}
       {away && <span className="mc-reconnecting" role="status">{t("meet.call.personReconnecting")}</span>}
@@ -541,16 +544,14 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
           <button type="button" disabled={!canFloat() || Boolean(floating)} title={canFloat() ? undefined : t("meet.float.unsupported")} onClick={() => void openFloat()}>
             <PictureInPicture size={20}/>{t("meet.float.open")}
           </button>
-          <p className="mc-more-heading" role="presentation">{t("meet.float.automatic")}</p>
-          {FLOATING_CHOICES.map((choice) => <button key={choice} type="button" role="menuitemradio" aria-checked={automatic === choice} onClick={() => floatingChoice.set(choice)}>
-            {automatic === choice ? <Check size={20}/> : <span className="mc-more-space" aria-hidden="true"/>}{t(`meet.float.choice.${choice}`)}
-          </button>)}
+          <button type="button" onClick={() => setSettingsOpen(true)}><Settings size={20}/>{t("meet.settings.title")}</button>
         </Popover>
         <button type="button" className="mc-leave" aria-label={t("meet.control.leave")} onClick={() => void leave()}><PhoneOff size={22}/></button>
         {may("call.end") && <button type="button" className="mc-end" onClick={() => void leave(true)}>{t("meet.more.endForAll")}</button>}
       </div>
       <nav className="mc-bar-end">{panels.map((name) => <button key={name} type="button" aria-pressed={panel === name} onClick={() => setPanel(panel === name ? undefined : name)}>{t(`meet.panel.${name}`)}</button>)}</nav>
     </footer>
+    {settingsOpen && <MeetSettings onClose={() => setSettingsOpen(false)}/>}
     {presentDialog && <PresentFileDialog call={snapshot.call.id} presenting={presenting} host={host} onStarted={() => void refresh()} onClose={() => setPresentDialog(false)}/>}
   </div>
   {floatingProblem && placed && <p className="mc-float-problem" role="status">{t(floatingProblem)}</p>}
@@ -984,7 +985,7 @@ function People({ snapshot, meeting, host, may, agentState, hosting, onFloorChan
     {host && waiting.length > 0 && <section>
       <h3>{t("meet.people.waiting")}</h3>
       <ul>{waiting.map((entry) => <li key={entry.id} className="mp-person">
-        <Avatar name={entry.user.name} picture={entry.user.picture} size={32}/><span>{entry.user.name}</span>
+        <Avatar id={entry.user.id} name={entry.user.name} picture={entry.user.picture} size={32}/><span>{entry.user.name}</span>
         <button type="button" className="mp-deny" onClick={() => act(() => callCapability("rtc.participant.admit", { call, participant: entry.id, admit: false }))}>{t("meet.people.deny")}</button>
         <button type="button" className="mp-admit" onClick={() => act(() => callCapability("rtc.participant.admit", { call, participant: entry.id, admit: true }))}>{t("meet.people.admit")}</button>
       </li>)}</ul>
@@ -1007,7 +1008,7 @@ function People({ snapshot, meeting, host, may, agentState, hosting, onFloorChan
         const hasFloor = Boolean(summary && hosting?.floor?.delegation === summary.delegation);
         return <AgentPerson key={entry.id} person={entry} state={agentState(entry.id)} call={call} host={host} summary={summary} hasFloor={hasFloor} onFloorChanged={onFloorChanged}/>;
       })() : <li key={entry.id} className="mp-person">
-        <Avatar name={entry.user.name} picture={entry.user.picture} size={32}/>
+        <Avatar id={entry.user.id} name={entry.user.name} picture={entry.user.picture} size={32}/>
         <span>{entry.user.name}{entry.id === snapshot.you.participant ? ` (${t("meet.call.you")})` : ""}<small>{entry.role === "participant" ? "" : t(`meet.role.${entry.role}`)}{entry.endpoints.length > 1 ? ` · ${t("meet.people.devices", { count: entry.endpoints.length })}` : ""}</small>
           {entry.stopped.audio && <small>{t("meet.people.audioStopped")}</small>}
         </span>
@@ -1050,7 +1051,7 @@ function People({ snapshot, meeting, host, may, agentState, hosting, onFloorChan
     </section>
     {invited.length > 0 && <section>
       <h3>{t("meet.people.invited")}</h3>
-      <ul>{invited.map((entry) => <li key={entry.invitee.id} className="mp-person"><Avatar name={entry.invitee.name} size={32}/><span>{entry.invitee.name}<small>{t("meet.people.ringing")}</small></span></li>)}</ul>
+      <ul>{invited.map((entry) => <li key={entry.invitee.id} className="mp-person"><Avatar id={entry.invitee.id} name={entry.invitee.name} size={32}/><span>{entry.invitee.name}<small>{t("meet.people.ringing")}</small></span></li>)}</ul>
     </section>}
   </div>;
 }

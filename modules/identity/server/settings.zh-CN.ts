@@ -2,6 +2,11 @@
 import type { SettingTranslation } from "@open-workspace/core/configuration";
 
 export default {
+  "identity.defaultAvatarStyle": {
+    label: "默认成员头像",
+    description: "选择没有个人照片的成员所显示的头像。",
+    options: { portraits: "3D 人物头像", initials: "姓名首字母" },
+  },
   "identity.administratorLinkHours": {
     label: "管理员签发的恢复链接的有效时间",
     description: "管理员签发的恢复链接的有效小时数。链接只能使用一次。",
@@ -20,7 +25,7 @@ export default {
   },
   "identity.memberCanEditAvatar": {
     label: "成员可自行更换个人头像",
-    description: "是否允许成员上传自定义位图头像（PNG、JPEG、GIF 或 WebP）或移除头像。对于由组织统一管理工牌照片的企业，可将其关闭。",
+    description: "允许成员选择内置头像、上传照片（PNG、JPEG、GIF 或 WebP），或恢复组织默认头像。",
   },
   "identity.memberCanEditName": {
     label: "成员可自行修改显示名称",

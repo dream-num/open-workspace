@@ -107,6 +107,7 @@ test("personal settings use the measured field size and keep section navigation 
   await expect(page.getByLabel("Interface language")).toHaveCSS("width", "352px");
   await expect(page.getByRole("button", { name: "Save", exact: true })).toHaveCSS("border-radius", "20px");
   await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator("html")).toHaveAttribute("data-form-factor", "mobile");
   await expect(nav).toBeHidden();
   await expect(page.getByLabel("Time zone", { exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);

@@ -1,11 +1,12 @@
 import {
   animated, identity, MAX_SOURCE_BYTES, outputSize, sniffed, turnedSize,
-  type ImageDocument, type ImageSize, type ImageSource, type ImageTransform, type SourceType,
+  type ImageContent, type ImageSize, type ImageTransform, type InlineImageDocument, type InlineSource, type SourceType,
 } from "@open-workspace/media-contracts/image";
 
 /*
- * Pixels, in the browser: reading an uploaded picture into an image file, drawing the file's result, and writing
- * that result out as PNG or JPEG. The rules of the frame are in the contract; this file only draws by them.
+ * Pixels, in the browser: reading an uploaded picture for an image file, drawing the file's result, and writing
+ * that result out as PNG or JPEG. The rules of the frame are in the contract; this file only draws by them. Where the
+ * picture's bytes are kept, in a part of the file or inside its content, is decided by the editor (editor.tsx).
  */
 
 /** Why a picture cannot become an image file. Each has a message under `media.import.<reason>`. */
@@ -26,8 +27,8 @@ function toBase64(bytes: Uint8Array) {
   return btoa(text);
 }
 
-/** The source's bytes, as the browser decodes them. */
-export function sourceBlob(source: ImageSource) {
+/** The bytes a version 1 file keeps inside its content, as the browser decodes them. */
+export function sourceBlob(source: InlineSource) {
   const text = atob(source.data), bytes = new Uint8Array(text.length);
   for (let at = 0; at < text.length; at++) bytes[at] = text.charCodeAt(at);
   return new Blob([bytes], { type: source.type });
@@ -59,12 +60,22 @@ async function rasterized(bytes: Uint8Array<ArrayBuffer>) {
   }
 }
 
-/** An uploaded picture as the content of a new image file: its bytes as they are, and the whole of it in the frame. */
-export async function importImage(file: Blob): Promise<ImageDocument> {
+/** An uploaded picture as an image file keeps it: its bytes, their type, and its upright size in pixels. */
+export interface Picture {
+  bytes: Uint8Array<ArrayBuffer>;
+  type: SourceType;
+  size: ImageSize;
+  /** Whether the bytes were drawn from a vector picture, and so are not the upload's own. */
+  drawn: boolean;
+}
+
+/** An uploaded picture checked and read for a new image file: its bytes as they are, or an SVG drawn to PNG once. */
+export async function importImage(file: Blob): Promise<Picture> {
   let bytes = new Uint8Array(await file.arrayBuffer());
   let type = sniffed(bytes);
   if (!type || type === "image/gif") throw new ImportRefused("type");
   if (animated(bytes)) throw new ImportRefused("animated");
+  const drawn = type === "image/svg+xml";
   if (type === "image/svg+xml") {
     bytes = await rasterized(bytes);
     type = "image/png";
@@ -80,11 +91,18 @@ export async function importImage(file: Blob): Promise<ImageDocument> {
   const size = { width: bitmap.width, height: bitmap.height };
   bitmap.close();
   if (size.width > MAX_SIDE || size.height > MAX_SIDE || size.width * size.height > MAX_AREA) throw new ImportRefused("large");
-  return { version: 1, source: { type: kept, data: toBase64(bytes), ...size }, transform: identity(size) };
+  return { bytes, type: kept, size, drawn };
 }
 
+/** A picture's bytes, to be kept as a part of its image file. */
+export const pictureBlob = (picture: Picture) => new Blob([picture.bytes], { type: picture.type });
+
+/** A picture as version 1 keeps it, inside the content: what a page without a server writes, where files own no parts. */
+export const inlineDocument = (picture: Picture): InlineImageDocument =>
+  ({ version: 1, source: { type: picture.type, data: toBase64(picture.bytes), ...picture.size }, transform: identity(picture.size) });
+
 /** The source's pixels, upright: the browser applies the orientation a camera wrote into the picture. */
-export const decoded = (source: ImageSource) => createImageBitmap(sourceBlob(source));
+export const decoded = (bytes: Blob) => createImageBitmap(bytes);
 
 type Context = CanvasRenderingContext2D;
 
@@ -111,7 +129,7 @@ export function drawResult(context: Context, picture: CanvasImageSource, source:
 }
 
 /** The result at its own size, as PNG, which keeps transparency, or as JPEG on white, which has none. */
-export async function exported(document: ImageDocument, picture: CanvasImageSource, type: "image/png" | "image/jpeg") {
+export async function exported(document: ImageContent, picture: CanvasImageSource, type: "image/png" | "image/jpeg") {
   const size = outputSize(document.transform), canvas = canvasOf(size), context = canvas.getContext("2d");
   if (!context) return undefined;
   if (type === "image/jpeg") {
@@ -124,7 +142,7 @@ export async function exported(document: ImageDocument, picture: CanvasImageSour
 }
 
 /** A small picture of the result for file lists, as Drive makes one of an uploaded picture. */
-export function thumbnail(document: ImageDocument, picture: CanvasImageSource, width = 416) {
+export function thumbnail(document: ImageContent, picture: CanvasImageSource, width = 416) {
   const size = outputSize(document.transform), scale = Math.min(1, width / size.width);
   const canvas = canvasOf({ width: Math.max(1, Math.round(size.width * scale)), height: Math.max(1, Math.round(size.height * scale)) });
   const context = canvas.getContext("2d");

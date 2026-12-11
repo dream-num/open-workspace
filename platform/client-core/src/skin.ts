@@ -75,7 +75,8 @@ export const skinClasses: readonly string[] = [
   "ph-thumb-doc", "ph-thumb-plain", "ph-thumb-sheet", "ph-thumb-slide", "ph-thumb-tabs", "ph-width", "phone-drawer",
   "phone-drawer-head", "pinned", "placed", "planned", "popover", "popover-items", "popover-positioner", "popover-trigger", "pp-avatar", "pp-avatar-departed", "pp-badge",
   "pp-detail", "pp-end", "pp-field", "pp-heading", "pp-list", "pp-mentions", "pp-name", "pp-name-row", "pp-option", "pp-popup",
-  "pp-who", "primary", "product-icon", "rp-box", "rp-chip", "rp-disabled", "rp-field", "rp-space", "save-status", "secondary", "setup", "setup-actions", "setup-alive",
+  "pp-who", "primary", "product-icon", "profile-avatar-actions", "profile-avatar-collections", "profile-avatar-controls",
+  "profile-avatar-gallery", "profile-avatar-row", "rp-box", "rp-chip", "rp-disabled", "rp-field", "rp-space", "save-status", "secondary", "setup", "setup-actions", "setup-alive",
   "setup-capabilities", "setup-content", "setup-done", "setup-error", "setup-facts", "setup-field", "setup-fold", "setup-frame",
   "setup-hero", "setup-hero-kicker", "setup-hero-lead", "setup-hero-pillars",
   "setup-lead", "setup-list", "setup-note", "setup-page", "setup-product", "setup-progress", "setup-progress-fill",
@@ -100,7 +101,7 @@ export const skinClasses: readonly string[] = [
  * The data attributes a skin may select on: the form factor and the print restriction the frames set, and the states
  * the behavior kit (Base UI) sets on its parts.
  */
-export const skinAttributes: readonly string[] = ["data-disabled", "data-form-factor", "data-highlighted", "data-initial", "data-panel", "data-panel-expanded", "data-phone-review", "data-popup-open", "data-print-restricted", "data-theme", "data-tool"];
+export const skinAttributes: readonly string[] = ["data-disabled", "data-form-factor", "data-highlighted", "data-initial", "data-panel", "data-panel-expanded", "data-phone-review", "data-popup-open", "data-print-restricted", "data-theme", "data-tool", "data-tools-only"];
 
 /** The rule preludes of a stylesheet: what stands before each block, without comments and quoted text. */
 function preludes(css: string): string[] {

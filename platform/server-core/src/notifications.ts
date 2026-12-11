@@ -45,6 +45,18 @@ export interface MentionDelay {
 }
 export const MENTION_DELAY = token<MentionDelay>("workspace.mention-delay", "how long a mention is held before its person is told");
 
+/**
+ * Whether a mention's own alert tells its person anything when its delay ends (MN1). A module that asks for an alert
+ * apart from its mention events, as Chat does, answers by that person's own choices in the place as they are then:
+ * one who muted it, chose to be told of nothing there or paused notifications is told nothing, and the module only
+ * raises its own marks. The notifications module asks on the server when the delay ends, so that what a person chose
+ * is carried by no event others may read. A place the provider does not know about tells, as asked.
+ */
+export interface MentionAlerts {
+  tells(workspace: string, person: string, place: { resource: { type: string; id: string }; anchor?: { kind: string; id: string } }): Promise<boolean>;
+}
+export const MENTION_ALERTS = token<MentionAlerts>("workspace.mention-alerts", "whether a mention's own alert tells its person anything, by their own choices", "on-use");
+
 /** Aggregate K.9 attention measures returned for release rollout guardrails (Part K.9 + M.5). */
 export interface AttentionGuardrailSummary {
   p0PerPersonPerDay: number;

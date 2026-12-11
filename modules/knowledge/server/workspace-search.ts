@@ -69,7 +69,7 @@ export function workspaceSearch(index: Index, queries: ReadonlyMap<string, Nativ
     const current = new Map((await indexedEvidence(localIds, filters, context, shared)).map(p => [p.id, p]));
     for (const ref of refs) {
       if (!ref.id.startsWith("source.")) continue;
-      if (shared || filters.entity) throw changed();
+      if (shared || filters.entity || filters.entityType) throw changed();
       try {
         const { hit, provider } = await native(ref.id, context);
         if (!inScope(hit, provider.module, filters)) throw changed();
@@ -90,13 +90,13 @@ export function workspaceSearch(index: Index, queries: ReadonlyMap<string, Nativ
       throw new WorkspaceError("invalid_input", "The end of a search period must follow its start.");
     if (input.place && input.place.workspace !== context.workspace) throw new WorkspaceError("invalid_input", "The search place must belong to this organization.");
     // The shared service's allowlist, graph entities, and bitemporal historical queries (`asOf`/`knownAt`) run against indexed resources only.
-    if (shared || input.entity || input.asOf !== undefined || input.knownAt !== undefined || !queries.size) return index.search(input, context, shared);
+    if (shared || input.entity || input.entityType || input.asOf !== undefined || input.knownAt !== undefined || !queries.size) return index.search(input, context, shared);
     if (!input.query.trim()) return { passages: [] };
     const { workspace } = context;
     const off = await disabled(workspace);
     const providers = new Map<string, NativeKnowledgeSource>();
     for (const [type, provider] of queries) {
-      if (off.has(provider.module) || input.type && type !== input.type || input.module && provider.module !== input.module ||
+      if (provider.route?.(input) === "index" || off.has(provider.module) || input.type && type !== input.type || input.module && provider.module !== input.module ||
         input.place && !provider.placeTypes?.includes(input.place.type)) continue;
       if (await enabled(workspace, provider.module, input.place ? [input.place] : [])) providers.set(type, provider);
     }
@@ -106,12 +106,16 @@ export function workspaceSearch(index: Index, queries: ReadonlyMap<string, Nativ
     const q = createHash("sha256").update(JSON.stringify([workspace, context.actor.kind, context.actor.id, context.actor.agent?.id,
       context.delegation?.grant, context.localization?.uiLocale, input.query, input.module, input.type,
       input.place && [input.place.type, input.place.id, input.place.source?.connection, input.place.source?.id],
-      input.field, input.person, input.from, input.to, input.ranking])).digest("hex");
+      input.field, input.person, input.from, input.to, input.ranking, input.entityType, input.expandEntities])).digest("hex");
     const label = "knowledge.sources " + q;
     let pending: Position[];
     if (cursor?.startsWith("sources.")) pending = unpack(label, cursor.slice(8), invalidCursor) as Position[];
     else if (cursor) return index.search(input, context);
-    else pending = [...(!input.type || !providers.has(input.type) ? [indexed] : []), ...Array.from(providers.keys()).sort()].map(type => [type]);
+    else {
+      const nativeOnly = !!(input.type && providers.has(input.type) && providers.get(input.type)?.route?.(input) !== "both") ||
+        [...providers.values()].some(provider => provider.route?.(input) === "native");
+      pending = [...(nativeOnly ? [] : [indexed]), ...Array.from(providers.keys()).sort()].map(type => [type]);
+    }
     const passages: KnowledgePassage[] = [];
     const unavailable = new Set<string>();
     let conflicts: KnowledgeSearchPage["conflicts"];

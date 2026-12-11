@@ -2,9 +2,11 @@ import type { RecordingView, Transcript, TranscriptMatches, TranscriptSegment } 
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { normalizeAnchorQuote, type PassageAnchor, type PassageAnchorQuote } from "@open-workspace/core/knowledge";
 import type { Authorization } from "@open-workspace/server-core/authorization";
+import type { MeetingTranscriptSource } from "@open-workspace/server-core/call-permissions";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
-import type { NativeKnowledgeSource } from "@open-workspace/server-core/knowledge";
-import { productPage, productPassages, productRead } from "@open-workspace/server-core/knowledge-query";
+import type { IndexedSource, NativeKnowledgeSource } from "@open-workspace/server-core/knowledge";
+import { needsProductGrant, productPage, productPassages, productRead, productResources, productRevisions, productSnapshot } from "@open-workspace/server-core/knowledge-query";
+import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { TranscriptRepository } from "./repository.ts";
 
 const type = "transcription.transcript";
@@ -84,7 +86,8 @@ export function buildTranscriptSegmentAnchor(
   };
 }
 
-export function transcriptKnowledge(registry: CapabilityRegistry, repository: TranscriptRepository, authorization?: Authorization): NativeKnowledgeSource {
+export function transcriptKnowledge(registry: CapabilityRegistry, repository: TranscriptRepository, reader: MeetingTranscriptSource,
+  enabled: (workspace: string) => Promise<boolean>, members?: Memberships, authorization?: Authorization): IndexedSource {
   async function open(context: ExecutionContext, id: string) {
     const transcript = await productRead<Transcript>(registry, context, "transcription.transcript.get", { transcript: id });
     if (transcript?.state !== "ready") return;
@@ -121,7 +124,7 @@ export function transcriptKnowledge(registry: CapabilityRegistry, repository: Tr
       return anchor ? [{ ...hit, anchor }] : [];
     });
   }
-  return {
+  const original: NativeKnowledgeSource = {
     module: "transcription", placeTypes: ["rtc.call", "recording.recording"],
     async search(context, input) {
       if (input.place && (input.place.workspace !== context.workspace || !["rtc.call", "recording.recording"].includes(input.place.type))) return { hits: [] };
@@ -159,5 +162,44 @@ export function transcriptKnowledge(registry: CapabilityRegistry, repository: Tr
       const segment = source?.transcript.segments.find(item => item.segmentId === parts[0]);
       return segment && source && passages(context, source, segment).find(hit => hit.key === key);
     },
+  };
+  return {
+    module: "transcription", original,
+    events: ["transcription.transcript.ready", "transcription.transcript.corrected", "transcription.transcript.filed", "recording.recording.deleted"],
+    existing: productResources(type, repository.listForIndex),
+    async affected(event) {
+      const { transcript } = event.data as { transcript?: string };
+      return transcript ? [{ workspace: event.workspace, type, id: transcript }] : [];
+    },
+    affectedPlaces(event) {
+      const { recording } = event.data as { recording?: string };
+      return recording ? [{ workspace: event.workspace, type: "recording.recording", id: recording }] : [];
+    },
+    async read(resource) {
+      if (resource.type !== type || resource.source) return;
+      const row = await repository.get(resource.workspace, resource.id);
+      if (!row || row.state !== "ready") return;
+      const member = (await members?.of(row.owner))?.find(item => item.id === resource.workspace);
+      if (members && !member) return;
+      const context: ExecutionContext = { workspace: resource.workspace, role: member?.role, actor: { kind: "person", id: row.owner, name: row.owner },
+        scopes: ["read"], channel: "automation", requestId: "knowledge.index:" + row.id };
+      const source = await open(context, row.id);
+      if (!source) return;
+      const snapshot = productSnapshot(resource, source.transcript.segments.flatMap(segment => passages(context, source, segment)));
+      if (snapshot && source.recording?.drive) snapshot.places.push({ workspace: row.workspace, type: "drive.file", id: source.recording.drive.file });
+      return snapshot;
+    },
+    readableRevisions: productRevisions(type, enabled, async (context, resource, mode) => {
+      if (resource.source) return;
+      const { transcript } = await reader.read(context, resource.id);
+      if (transcript.state !== "ready") return;
+      const recording = transcript.recordingRef?.id;
+      if (recording && (await authorization?.protectedPlaces?.(resource.workspace, { workspace: resource.workspace, type: "drive.file", id: recording }))?.length) return;
+      if (needsProductGrant(context)) {
+        if (!await registry.admitRead("transcription.transcript.get", { transcript: resource.id }, context, mode)) return;
+        if (recording && !await registry.admitRead("recording.recording.get", { recording }, context, mode)) return;
+      }
+      return String(transcript.revision);
+    }),
   };
 }

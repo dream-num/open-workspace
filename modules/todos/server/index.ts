@@ -140,7 +140,6 @@ export const todos: ServerModule = {
     const notifications = services.find(NOTIFICATIONS);
     notifications?.catalog("todos", texts);
     const registry = services.find(CAPABILITIES), memberships = services.find(MEMBERSHIPS);
-    if (registry) services.find(PASSAGE_SOURCES)?.registerQuery(TODO, todoKnowledge(registry));
     const agentWork = todoAgentWork({ repository: services.get(TODO_REPOSITORY), events: services.get(EVENTS), agent: () => services.find(PERSONAL_TODO_AGENT),
       enabled: workspace => server.isOn(workspace, { fresh: true }), now: () => epochMilliseconds(time.now()),
       ...(registry && { registry }), ...(memberships && { memberships }), ...(notifications && { notifications }), ...(tasks && { tasks }) });
@@ -193,6 +192,8 @@ export const todos: ServerModule = {
         },
       } : {}),
     });
+    if (registry) services.find(PASSAGE_SOURCES)?.register(TODO, todoKnowledge(registry, services.get(TODO_REPOSITORY), service.readableTodo,
+      workspace => server.isOn(workspace, { fresh: true }), services.find(AUTHORIZATION)));
     if (tasks) {
       tasks.defineQueue({ name: "todos.reminders", concurrency: 4, timeoutMs: 30_000, maxWaiting: 100_000, maxWaitingPerOrganization: 20_000, organizationShare: 2 });
       tasks.define({

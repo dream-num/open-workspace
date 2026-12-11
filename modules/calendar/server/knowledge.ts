@@ -4,11 +4,11 @@ import type { PassageAnchor } from "@open-workspace/core/knowledge";
 import { expandSeries } from "@open-workspace/intl/recurrence";
 import { dateOf, instant, type ITimeService } from "@open-workspace/intl/time";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
-import type { NativeKnowledgeSource } from "@open-workspace/server-core/knowledge";
-import { productPage, productPassages, productRead, productTextMatcher } from "@open-workspace/server-core/knowledge-query";
-import { hidesDetails } from "./access.ts";
+import type { IndexedSource, NativeKnowledgeSource } from "@open-workspace/server-core/knowledge";
+import { needsProductGrant, productPage, productPassages, productRead, productResources, productRevisions, productSnapshot, productTextMatcher } from "@open-workspace/server-core/knowledge-query";
+import { CALENDAR, hidesDetails, type CalendarAccess } from "./access.ts";
 import type { CalendarView, EventView, OccurrenceView } from "./definitions.ts";
-import type { CalendarRepository, EventRecord } from "./repository.ts";
+import { inviteesOf, type CalendarRepository, type EventRecord } from "./repository.ts";
 
 const type = "calendar.event";
 const day = 86_400_000;
@@ -33,7 +33,18 @@ export function buildCalendarEventAnchor(
   };
 }
 
-export function calendarKnowledge(registry: CapabilityRegistry, repository: CalendarRepository, time: ITimeService): NativeKnowledgeSource {
+export function calendarKnowledge(registry: CapabilityRegistry, repository: CalendarRepository, time: ITimeService,
+  access: CalendarAccess, enabled: (workspace: string) => Promise<boolean>): IndexedSource {
+  function first(row: EventRecord) {
+    const range = { from: instant(Math.max(0, row.firstAt)), to: instant(latest), viewerZone: "UTC", limit: 2 };
+    try { return expandSeries(time, row.series, range)[0]; }
+    catch (error) {
+      if (!isWorkspaceError(error)) throw error;
+      const { recurrence: _unknown, ...single } = row.series;
+      return expandSeries(time, single, range)[0];
+    }
+  }
+  const seriesPeople = (row: EventRecord) => [row.createdBy, ...row.attendees];
   function occurrences(context: ExecutionContext, from: number, to: number) {
     return productRead<{ occurrences: OccurrenceView[] }>(registry, context, "calendar.event.list", {
       from: instant(from), to: instant(to), timeZone: context.localization?.timeZone ?? "UTC",
@@ -52,8 +63,11 @@ export function calendarKnowledge(registry: CapabilityRegistry, repository: Cale
       people, prefix: occurrence.start, fields: [["title", occurrence.title], ["description", event.description], ["location", occurrence.location]] })
       .map(hit => ({ ...hit, anchor }));
   }
-  return {
+  const original: NativeKnowledgeSource = {
     module: "calendar", placeTypes: ["calendar.calendar"],
+    // Calendar-specific ranges and person filters need the actual occurrence in the caller's time zone.
+    route: input => input.place?.type === CALENDAR || (input.module === "calendar" || input.type === type) &&
+      (input.from !== undefined || input.to !== undefined || !!input.person) ? "native" : "both",
     async search(context, input) {
       if (input.field && input.field !== "body") return { hits: [] };
       if (input.place && (input.place.workspace !== context.workspace || input.place.type !== "calendar.calendar")) return { hits: [] };
@@ -63,7 +77,11 @@ export function calendarKnowledge(registry: CapabilityRegistry, repository: Cale
       const from = Math.max(0, input.from ?? 0), to = Math.min(latest, input.to ?? latest);
       if (from >= to) return { hits: [] };
       const byId = new Map<string, EventRecord>();
-      const ownedOrShared = await repository.events(context.workspace, [...readable.keys()], from, to);
+      const liveOnly = original.route!(input) === "native";
+      const mirrors = new Set((await repository.calendars(context.workspace, context.actor.id)).filter(cal => cal.googleSync).map(cal => cal.id));
+      const filtered = input.from !== undefined || input.to !== undefined || !!input.person;
+      const ids = [...readable.keys()].filter(id => liveOnly || filtered || mirrors.has(id));
+      const ownedOrShared = ids.length ? await repository.events(context.workspace, ids, from, to) : [];
       for (const row of ownedOrShared) byId.set(row.id, row);
       for (const row of await repository.invitations(context.workspace, context.actor.id, from, to)) {
         if (!input.place || input.place.id === row.calendar) byId.set(row.id, row);
@@ -77,6 +95,15 @@ export function calendarKnowledge(registry: CapabilityRegistry, repository: Cale
           if (pageOut.isBeforeCursor(row.id)) return false;
           const level = readable.get(row.calendar);
           if (hidesDetails(row, { level: level ?? "read", invited: !level }, context.actor.id)) return false;
+          // The index already supplies the first occurrence to readers of the series. A one-off invitation
+          // must never expose that occurrence to a guest of a different date.
+          if (!liveOnly && !mirrors.has(row.calendar) && (level || row.attendees.includes(context.actor.id))) {
+            if (!filtered || !row.series.recurrence && !row.series.rdates?.length && !row.occurrences?.length) return false;
+            const representative = first(row);
+            const start = representative && Date.parse(representative.start);
+            if (start !== undefined && start >= from && start < to &&
+              (!input.person || seriesPeople(row).some(id => id.toLowerCase() === input.person!.trim().toLowerCase()))) return false;
+          }
           // Calendar stores text on the series, including a new series for "this and following". An exception changes time or guests.
           return [row.title, row.description, row.location].some(matches);
         })
@@ -170,5 +197,54 @@ export function calendarKnowledge(registry: CapabilityRegistry, repository: Cale
       const current = result?.occurrences.find(occ => occ.event === resource.id && occ.start === parts[0] && !occ.hidden);
       return current && passages(context, event, current).find(hit => hit.key === key);
     },
+  };
+  const authorization = access.authorization;
+  authorization?.registerSearchTokens?.(type, async ({ workspace, id }) => {
+    const row = await repository.event(workspace, id);
+    if (!row) return;
+    const calendar = await access.calendar(workspace, row.calendar);
+    if (!calendar || calendar.googleSync) return;
+    const parent = await authorization.indexTokensFor?.({ workspace, type: CALENDAR, id: row.calendar });
+    const allow = ["user:" + calendar.owner, ...inviteesOf(row).map(id => "user:" + id), ...parent?.allow ?? []];
+    if (calendar.organization === "read") allow.push("org:" + workspace);
+    return { allow: [...new Set(allow)], labels: parent?.labels ?? [] };
+  });
+  return {
+    module: "calendar", original, private: true,
+    events: ["calendar.event.created", "calendar.event.updated", "calendar.event.deleted", "calendar.event.responded", "calendar.calendar.deleted"],
+    existing: productResources(type, repository.listForIndex),
+    async affected(event) {
+      const { event: id } = event.data as { event?: string };
+      return id ? [{ workspace: event.workspace, type, id }] : [];
+    },
+    affectedPlaces(event) {
+      const { calendar } = event.data as { calendar: string };
+      return event.type === "calendar.calendar.deleted" ? [{ workspace: event.workspace, type: CALENDAR, id: calendar }] : [];
+    },
+    async read(resource) {
+      if (resource.type !== type || resource.source) return;
+      const row = await repository.event(resource.workspace, resource.id);
+      if (!row) return;
+      const calendar = await access.calendar(resource.workspace, row.calendar);
+      if (!calendar || calendar.googleSync) return;
+      const occurrence = first(row);
+      if (!occurrence) return;
+      const anchor = buildCalendarEventAnchor(row, occurrence);
+      if (!anchor) return;
+      return productSnapshot(resource, productPassages({ context: resource, type, id: row.id, revision: String(row.version),
+        at: Date.parse(occurrence.start), anchor, places: [{ type: CALENDAR, id: row.calendar }], prefix: occurrence.start,
+        people: seriesPeople(row), fields: [["title", row.title], ["description", row.description], ["location", row.location]] }));
+    },
+    readableRevisions: productRevisions(type, enabled, async (context, resource, mode) => {
+      if (resource.source) return;
+      const row = await repository.event(context.workspace, resource.id);
+      if (!row) return;
+      const calendar = await access.calendar(context.workspace, row.calendar);
+      if (!calendar || calendar.googleSync) return;
+      const reach = await access.event(context, row);
+      if (!reach.level || reach.level === "freeBusy" || reach.invited && !row.attendees.includes(context.actor.id) || hidesDetails(row, reach, context.actor.id)) return;
+      if (needsProductGrant(context) && !await registry.admitRead("calendar.event.get", { event: row.id }, context, mode)) return;
+      return String(row.version);
+    }),
   };
 }

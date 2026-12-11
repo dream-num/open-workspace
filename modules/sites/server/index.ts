@@ -172,7 +172,8 @@ export const sites: ServerModule = {
     };
     // Bound to sheets (S2): the spreadsheet is reached through the catalog's pipeline, as whoever is looking.
     const registry = services.find(CAPABILITIES);
-    if (registry && origin) services.find(PASSAGE_SOURCES)?.registerQuery(PUBLISHED_SITE, siteKnowledge(registry, repository, access, drafts, authorization));
+    if (registry && origin) services.find(PASSAGE_SOURCES)?.register(PUBLISHED_SITE, siteKnowledge(registry, repository, access, drafts, authorization,
+      workspace => context.isOn(workspace, { fresh: true })));
     const publicPublishingAllowed = async (workspace: string) =>
       await configuration.value<boolean>("sites.publicPublishing", placesOf(workspace)) ?? false;
     const bindings = makeBindings({ repository, drafts, access, documents, registry, memberships: services.find(MEMBERSHIPS), events, limits });

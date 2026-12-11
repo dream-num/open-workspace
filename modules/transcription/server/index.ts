@@ -58,9 +58,10 @@ export const transcription: ServerModule = {
   start(server, services) {
     const tasks = services.get(TASKS), models = services.get(MODELS), registry = services.get(CAPABILITIES);
     const permissions = services.get(ARTIFACT_PERMISSIONS);
-    services.find(PASSAGE_SOURCES)?.registerQuery("transcription.transcript", transcriptKnowledge(registry, services.get(TRANSCRIPTS), services.find(AUTHORIZATION)));
     const source = services.get(RECORDING_SPEECH_SOURCE), events = services.get(EVENTS);
     const service = meetingTranscripts(services.get(TRANSCRIPTS), source, permissions, models, tasks, events, services.find(REGION_POLICY));
+    services.find(PASSAGE_SOURCES)?.register("transcription.transcript", transcriptKnowledge(registry, services.get(TRANSCRIPTS), service,
+      workspace => server.isOn(workspace, { fresh: true }), services.find(MEMBERSHIPS), services.find(AUTHORIZATION)));
     const configuration = services.find(CONFIGURATION);
     const driveFiling = createTranscriptDriveFiling({
       documents: services.find(DOCUMENTS),

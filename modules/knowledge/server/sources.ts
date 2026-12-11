@@ -9,6 +9,7 @@ export function passageSources() {
     register(type, source) {
       if (queries.has(type) || types.has(type)) throw new Error("Two knowledge sources registered " + type);
       types.set(type, source);
+      if (source.original) queries.set(type, { route: () => "index", ...source.original });
     },
     registerQuery(type, source) {
       if (queries.has(type) || types.has(type)) throw new Error("Two knowledge sources registered " + type);

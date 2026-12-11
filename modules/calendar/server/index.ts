@@ -498,7 +498,6 @@ export const calendar: ServerModule = {
     const time = services.find(TIME) ?? createTimeService();
     const repository = services.get(CALENDAR_REPOSITORY);
     const registry = services.find(CAPABILITIES);
-    if (registry) services.find(PASSAGE_SOURCES)?.registerQuery("calendar.event", calendarKnowledge(registry, repository, time));
     const memberships = services.find(MEMBERSHIPS);
     // Without the organization module there is one person, who is who they say.
     const nameOf = async (workspace: string, person: string) => memberships ? (await memberships.people(workspace, [person]))[0]?.name : person;
@@ -508,6 +507,8 @@ export const calendar: ServerModule = {
       return (await memberships.of(person)).some(membership => membership.id === workspace);
     };
     const access = calendarAccess(repository, services.find(AUTHORIZATION), nameOf, activePerson);
+    if (registry) services.find(PASSAGE_SOURCES)?.register("calendar.event", calendarKnowledge(registry, repository, time, access,
+      workspace => context.isOn(workspace, { fresh: true })));
     services.find(RESOURCE_LINKS)?.register(calendarResourceLinkResolver({ repository, access, nameOf }));
     const coexistence = createCalendarCoexistence({
       repository: services.find(CALENDAR_COEXISTENCE_REPOSITORY) ?? memoryCalendarCoexistence(),

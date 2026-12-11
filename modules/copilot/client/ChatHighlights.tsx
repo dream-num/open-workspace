@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { appById } from "@open-workspace/client-core/apps";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
+import { Bell } from "@open-workspace/client-core/ui/icons";
 import { highlightFormats, highlightSources, type ChatHighlight, type HighlightFormat, type HighlightPreferences } from "@open-workspace/copilot-contracts";
+import "./agent-call.css";
 
 const labels = { direct: "copilot.highlight.direct", mention: "copilot.highlight.mention", thread: "copilot.highlight.thread" } as const;
 
@@ -18,7 +20,7 @@ export function HighlightSettings({ preferences }: { preferences: HighlightPrefe
     } catch (failure) { setError(String(failure)); }
     finally { setBusy(false); }
   }
-  return <details className="cp-call-settings"><summary>{t("copilot.highlight.settings")}</summary>
+  return <details className="cp-call-settings"><summary><Bell size={16} aria-hidden="true"/><span>{t("copilot.highlight.settings")}</span></summary>
     <form className="cp-call-form" onSubmit={event => { event.preventDefault(); void save(); }}>
       <fieldset disabled={busy}>
         {highlightSources.map(source => <label key={source}><input type="checkbox" checked={sources.includes(source)} onChange={event =>

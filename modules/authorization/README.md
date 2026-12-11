@@ -21,7 +21,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 ## Offers to others
 
 - `Authorization` under the token `AUTHORIZATION` (`@open-workspace/server-core/authorization`): `check`, `reach` for many at once, `explain`, `access`, `grant`, `revoke`, `setSetting`, `sharedWith`, `forget`, and `register` for a module's resource type; stage 6 of the execution pipeline
-- Parts of a resource on the same port (PP1, [design](DESIGN.md#parts-of-a-resource-pp1)): `registerParts`, `createPart`, `changePart`, `partsOf`, `decideParts`, `checkPart`, `explainPart`, `partGrants`, `grantPart`, `revokePart`, `unpassedParts`, `boundParts`, `adoptParts`; the vocabulary in `@open-workspace/core/parts`
+- Parts of a resource on the same port (PP1, [design](DESIGN.md#parts-of-a-resource-pp1)): `registerParts`, `createPart`, `changePart`, `partsOf`, `decideParts`, `checkPart`, `explainPart`, `partGrants`, `grantPart`, `admitToPart`, `revokePart`, `unpassedParts`, `boundParts`, `adoptParts`; the vocabulary in `@open-workspace/core/parts`
 - The vocabulary in `@open-workspace/core/access`: roles, actions, the P0 settings, `FileCapabilities`, explanations
 - `Audiences` under the token `AUDIENCES` (`@open-workspace/server-core/audiences`): `of` a shared place, `readable` for everyone in it, and `register` and `registerReader` for the modules that own places and kinds of sources ([design](DESIGN.md#audiences-ax2))
 
@@ -44,7 +44,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | EN3 | Protection and approved browsers in "why can or cannot" (ENT-045): the protected places above a file with their setting, and the person's browsers approved for them, waiting or none, registered with `ACCESS_REASONS` | done: `protection.reasons` in `server/protection.ts`; ENT-045 in `apps/api/src/protected-files.test.ts` on SQLite and PostgreSQL |
 | AX2 | The audience service behind `AUDIENCES` (AGH-010, AGH-011): everyone present in a shared place checked for each source, when the answer is given; its bounds as settings | done: `server/audiences.ts` with `audiences.test.ts`; HAT-05 to HAT-07 on the port over HTTP and MCP on SQLite and PostgreSQL (`apps/api/src/audience-safety.test.ts`); its cost (`apps/api/src/audience-cost.test.ts`) |
 | BP18, step D | Trusted partner domains check on external file sharing grants (`grantable` consults `TRUSTED_DOMAINS` before writing a user grant, ADP-040) | done: verified with ADT-08 over HTTP and MCP on SQLite and PostgreSQL (`apps/api/src/trusted-domains.test.ts`) and in Chrome (`tests/trusted-domains.spec.ts`) |
-| PP1 | Parts of a resource: protected parts of documents decided as a narrowing under their file ([decision 0095](../../docs/decisions/0095-protected-parts-in-the-authorization-service.md)) | in progress on `wp/pp1-protected-parts`: `server/service.ts`, `server/parts.test.ts`, migration 841 |
+| PP1 | Parts of a resource: protected parts of documents decided as a narrowing under their file ([decision 0095](../../docs/decisions/0095-protected-parts-in-the-authorization-service.md)) | built, in review: `server/service.ts`, `server/review.ts`, `server/parts.test.ts`, migration 841 |
 | P1 | Links for anyone, expiry, access requests, policy extensions (AUTH-12) | planned |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.

@@ -162,15 +162,15 @@ Needs: OD1 (Drive's parts), W8. [Decision 0093](../../docs/decisions/0093-one-dr
 Needs: W5, W8, the authorization service's parts (modules/authorization, PP1). [Decision 0095](../../docs/decisions/0095-protected-parts-in-the-authorization-service.md) and the owner's decisions of 2026-12-11 on issue #1294.
 
 - [x] Answer every route of the SDK's authorization client from the service (`server/parts.ts`, `server/exchange.ts`): create, update, list, roles, collaborators and their changes, `allowed` and `batch_allowed` per object; under `/authz/view` only reading.
-- [x] Check every change against the parts it touches: the service's permission analysis in a `commitChangeset` middleware, and binding, rebinding, unbinding, deleting a sheet and restoring a version by hand in `submitChangeset`; after a change, which parts the content holds.
+- [x] Check every change against the parts it touches, from every way in, in one commit middleware (`server/parts-guard.ts`, `parts-content.ts`, `parts-structure.ts`); after it, settle which parts the content holds.
 - [x] Content new to a file, a copy's, an import's or a browser-only document's, brings parts of its own before its unit is made.
 - [x] Programs: `office.part.list`, `.protect`, `.update`, `.unprotect`, `.grant`, `.revoke`, `.explain`, `.request`, on HTTP, MCP, the command line and flows; requests for access to a part reach its maker and the file's owner or a shared drive's managers.
 - [x] Copies: Drive's copy paths ask the service which parts a caller does not pass.
 - [x] Every editor's object permissions turned on in the page (`objectPermissionTypes`).
-- [ ] The people picker in the panels' slot for whom a part names (decision 0095, point 5): the SDK's own dialog is fed from the directory today.
-- [ ] The editor's panels for documents, presentations, smart tables and whiteboards checked in the page; a spec for Sheets and one other editor.
+- [x] The people picker for whom a part names in every editor's panel, and File › Protected parts.
+- [ ] Two real accounts in the page: passes in Docs, not yet in Sheets.
 
-Proves: `apps/api/src/protected-parts.test.ts` on SQLite and PostgreSQL.
+Proves: `apps/api/src/protected-parts.test.ts`, `protected-parts-changes.test.ts` and `protected-parts-ways.test.ts` on SQLite and PostgreSQL; `server/parts-structure.test.ts`; `tests/protected-parts.spec.ts` in Chrome.
 
 ## Every step
 

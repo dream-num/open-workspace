@@ -1,6 +1,6 @@
 # 0095 Protected parts of a document keep their grants in the one authorization service; the SDK keeps only which part is protected
 
-Date: 2026-12-10. Status: accepted, by the owner's decision of that day; the stage named in point 6 is proposed, and nothing of it is built. Amends [design/permissions.md](../design/permissions.md#7-where-it-is-enforced), section 7, "Protected parts". Applies [decision 0076](0076-roles-approvals-forms-learning-data.md) (one authorization model across every app).
+Date: 2026-12-10. Status: accepted, by the owner's decision of that day; its design questions settled by the owner on 2026-12-11 (below); built by PP1. Amends [design/permissions.md](../design/permissions.md#7-where-it-is-enforced), section 7, "Protected parts". Applies [decision 0076](0076-roles-approvals-forms-learning-data.md) (one authorization model across every app).
 
 ## Context
 
@@ -19,6 +19,17 @@ These are not the protected files of [decision 0044](0044-protected-files-in-app
 5. **The people come from the directory.** The dialog that sets who may change a part uses the shared people picker (decision 0030), not a list of the SDK's own.
 6. **The stage of a decision this serves** (decision 0084, section 5): `prepare`, since the parts of a sheet or a brief that others rely on are kept from change while the rest is worked on. Proposed with this record; the owner confirms it on its pull request.
 
+## Settled on 2026-12-11
+
+The owner answered the design questions of PP1 on [#1294](https://github.com/dream-num/open-workspace/issues/1294):
+
+1. The layer is generic: the authorization service keeps parts of any resource and knows nothing of Office. How resources that exist today are decided does not change.
+2. Only the file's owner passes a part's line without a grant. A manager of the file is limited until named.
+3. The file's owner and managers change protections, on the page, over HTTP, on the command line, over MCP and in flows, each call authorized and audited, with declared events.
+4. A copy of the file is refused to whoever does not pass every part, with the reason and a way to ask the part's author or a manager for access.
+5. There is no "no one else can view".
+6. Every editor in which the SDK offers protection is included. In the installed 1.6.0 these are Sheets, Docs, Slides, Bases and Boards; its PDF editor has none.
+
 ## Alternatives refused
 
 - **Grants stored and evaluated by the SDK**, as the design said. A second permission model beside the authorization service, against decision 0076; unseen by access review and by "why can or cannot"; and decided in the page for a change the server would then have to trust.
@@ -33,4 +44,4 @@ These are not the protected files of [decision 0044](0044-protected-files-in-app
 
 ## Open
 
-- How the SDK asks for a protected object is verified on the pinned SDK (1.6.0) before PP1 starts. If it cannot ask per object, PP1 says so on its issue.
+Nothing here. What PP1 read into these answers is in [Office's design](../../modules/office/DESIGN.md#open) and [authorization's](../../modules/authorization/DESIGN.md#open).

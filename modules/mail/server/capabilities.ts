@@ -180,6 +180,8 @@ const summarySchema: JsonSchema = {
     },
     preview: { type: "string", description: "The start of its text." },
     unread: { type: "boolean" }, starred: { type: "boolean" }, hasAttachment: { type: "boolean" },
+    attachments: { type: "array", items: attachmentSchema, description: "Attachment metadata available from the provider, without the file contents." },
+    cards: { type: "array", items: cardSchema, description: "Workspace files the current reader can open from this row." },
     labels: { type: "array", items: { type: "string" }, description: "The labels it carries, by their ids as mail.folder.list names them." },
   },
 };

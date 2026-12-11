@@ -28,9 +28,9 @@ async function clear(page: Page) {
   if (notifications.length) await call(page, "notifications.notification.remove", { ids: notifications.map((entry) => entry.id) });
 }
 const pastTheDelay = (page: Page) => page.waitForTimeout(DELAY_SECONDS * 1000 + 3000);
-/** The comments of a document as they are kept: each one's words and whom it mentions. */
+/** The comments of a document as they are kept: each one's words, without the space after a last mention, and whom it mentions. */
 const kept = async (page: Page, id: string) => (await call<Threads>(page, "office.comment.list", { id })).threads
-  .map((thread) => thread.comments.map((comment) => ({ text: comment.text, mentions: comment.mentions.map((mention) => mention.person.id) })));
+  .map((thread) => thread.comments.map((comment) => ({ text: comment.text.trim(), mentions: comment.mentions.map((mention) => mention.person.id) })));
 /** A thread's card, in the side panel or beside its place. */
 const card = (page: Page, text: string): Locator => page.locator('[id^="PANEL-"], [id^="CELL-"]').filter({ hasText: text }).filter({ visible: true }).first();
 async function openComments(page: Page) {
@@ -38,8 +38,11 @@ async function openComments(page: Page) {
   if (!await title.isVisible()) await page.getByRole("button", { name: "Comments", exact: true }).click();
   await expect(title).toBeVisible();
 }
-/** Puts the caret in the reply field of a card. */
-const reply = (thread: Locator) => thread.locator("canvas").last().click();
+/** Opens a thread by its words and puts the caret in its reply field, which is drawn once the thread is open. */
+async function reply(thread: Locator, text: string) {
+  await thread.getByText(text).first().click();
+  await thread.locator("canvas").last().click();
+}
 
 let accounts: Page[];
 let ada: string, grace: string;
@@ -150,7 +153,7 @@ test("Sheets: a person picked with the mouse in a new thread is taken back by Un
 
   // In a reply, with Tab.
   await openComments(adaPage);
-  await reply(card(adaPage, "Check with soon"));
+  await reply(card(adaPage, "Check with soon"), "Check with soon");
   await adaPage.keyboard.type("@gra");
   await expect(person(adaPage, /Grace Hopper/)).toBeVisible({ timeout: 15_000 });
   await adaPage.keyboard.press("Tab");
@@ -221,7 +224,7 @@ test("Slides, boards and smart tables: @ works in their comments too, and Escape
     await saved(adaPage, 120_000);
     await openComments(adaPage);
     const thread = card(adaPage, "Is this right?");
-    await reply(thread);
+    await reply(thread, "Is this right?");
     await adaPage.keyboard.type("@gra");
     await expect(person(adaPage, /Grace Hopper/)).toBeVisible({ timeout: 15_000 });
     await adaPage.keyboard.press("Escape");

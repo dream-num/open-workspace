@@ -132,3 +132,6 @@ export function trail(files: readonly WorkspaceFile[], folder: string | undefine
 
 /** Whether Upload is offered: the app named a folder, and it takes uploads. */
 export const uploads = (options: FilePickerOptions, hasFolder: boolean) => hasFolder && offered({ id: "", name: "", kind: "upload", parentId: null, createdAt: 0, modifiedAt: 0 }, options);
+
+/** Whether a request failed on its way, so that the error's words are the browser's own and not a sentence of the server. */
+export const unreached = (error: unknown) => error instanceof TypeError || error instanceof DOMException;

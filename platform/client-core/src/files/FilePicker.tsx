@@ -8,7 +8,7 @@ import { createFile, listFiles } from "../storage";
 import { UserText } from "../text";
 import { ChevronRight, Folder, FolderKanban, Lock, RefreshCw, Search, Upload as UploadIcon, X } from "../ui/icons";
 import { uploadIcon, uploadTone, viewerFor } from "../uploads";
-import { DRAWN, drawnFor, found, moved, PICKER_TABS, remaining, room, rowsOf, tabOf, toggle, trail, unchoosable, uploads, usable, type PickerTab } from "./picker-logic";
+import { DRAWN, drawnFor, found, moved, PICKER_TABS, remaining, room, rowsOf, tabOf, toggle, trail, unchoosable, unreached, uploads, usable, type PickerTab } from "./picker-logic";
 import "./file-picker.css";
 
 /*
@@ -71,9 +71,10 @@ export function FilePicker(props: FilePickerProps) {
   const offersUpload = uploads(options, Boolean(uploadFolder));
   const tabs = PICKER_TABS.filter((each) => each !== "upload" || offersUpload);
 
+  const reason = (error: unknown) => unreached(error) ? t("workspace.picker.unreached") : errorText(error);
   const load = () => {
     setFailed("");
-    return listFiles().then((all) => setFiles(usable(all)), (error: unknown) => setFailed(errorText(error)));
+    return listFiles().then((all) => setFiles(usable(all)), (error: unknown) => setFailed(reason(error)));
   };
   useEffect(() => { void load(); }, []);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
@@ -183,7 +184,7 @@ export function FilePicker(props: FilePickerProps) {
       target = await uploadFolder!();
     } catch (error) {
       const keys = new Set<string>(entries.map((entry) => entry.key));
-      setSent((current) => current.map((entry) => keys.has(entry.key) ? { ...entry, state: "failed", error: errorText(error) } : entry));
+      setSent((current) => current.map((entry) => keys.has(entry.key) ? { ...entry, state: "failed", error: reason(error) } : entry));
       return;
     }
     for (const entry of entries) {
@@ -196,7 +197,7 @@ export function FilePicker(props: FilePickerProps) {
         setSent((current) => current.map((each) => each.key === entry.key ? { ...each, state: "done", id: made.id } : each));
         setChosen((current) => current.includes(made.id) ? current : toggle(current, made.id, options));
       } catch (error) {
-        setSent((current) => current.map((each) => each.key === entry.key ? { ...each, state: "failed", error: errorText(error) } : each));
+        setSent((current) => current.map((each) => each.key === entry.key ? { ...each, state: "failed", error: reason(error) } : each));
       }
     }
   }

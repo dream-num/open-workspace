@@ -291,6 +291,7 @@ test("OD3: a folder found by search opens where it is, a long list is drawn as o
   await picker.locator('input[type="file"]').setInputFiles({ name, mimeType: "text/plain", buffer: Buffer.from("notes") });
   const again = uploads.getByRole("button", { name: `Upload ${name} again` });
   await expect(again).toBeVisible();
+  await expect(uploads).toContainText("The server couldn't be reached. Check your connection and try again.");
   await expect(picker.getByRole("button", { name: "Insert" })).toBeDisabled();
   await test.info().attach("od3-upload-failed", { body: await picker.screenshot(), contentType: "image/png" });
   await ada.unroute("**/workspace-api/**");

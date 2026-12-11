@@ -1351,6 +1351,7 @@ export default {
   "workspace.picker.uploading": "正在上传…",
   "workspace.picker.uploaded": "已上传",
   "workspace.picker.again": "重新上传 {name}",
+  "workspace.picker.unreached": "无法连接到服务器。请检查网络连接，然后重试。",
   "workspace.fileAccess.title": "要与他们共享吗？",
   "workspace.fileAccess.externalTitle": "这里有组织外部的人员",
   "workspace.fileAccess.external": "这里有些人来自您的组织外部。请检查您共享的内容。",

@@ -1349,6 +1349,7 @@ export default {
   "workspace.picker.uploading": "Uploading…",
   "workspace.picker.uploaded": "Uploaded",
   "workspace.picker.again": "Upload {name} again",
+  "workspace.picker.unreached": "The server couldn't be reached. Check your connection and try again.",
   "workspace.fileAccess.title": "Share with them?",
   "workspace.fileAccess.externalTitle": "People outside your organization are here",
   "workspace.fileAccess.external": "Some people here are from outside your organization. Check what you share.",

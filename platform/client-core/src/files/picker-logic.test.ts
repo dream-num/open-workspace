@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { FileAccess, WorkspaceFile } from "@open-workspace/core/files";
-import { DRAWN, drawnFor, found, moved, offered, remaining, room, rowsOf, tabOf, toggle, trail, unchoosable, uploads, usable } from "./picker-logic.ts";
+import { DRAWN, drawnFor, found, moved, offered, remaining, room, rowsOf, tabOf, toggle, trail, unchoosable, unreached, uploads, usable } from "./picker-logic.ts";
 
 type File = WorkspaceFile & Partial<FileAccess>;
 const me = { id: "ada", me: true };
@@ -106,4 +106,10 @@ test("the arrows move over the rows and stop at the ends", () => {
   assert.equal(moved("End", 0, 3), 2);
   assert.equal(moved("a", 0, 3), undefined);
   assert.equal(moved("End", 0, 0), undefined);
+});
+
+test("a request that failed on its way is told from what the server said", () => {
+  assert.equal(unreached(new TypeError("Failed to fetch")), true);
+  assert.equal(unreached(new DOMException("The file could not be read.", "NotReadableError")), true);
+  assert.equal(unreached(new Error("There is no room left in this Drive.")), false);
 });

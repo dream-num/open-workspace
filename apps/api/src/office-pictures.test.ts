@@ -447,6 +447,19 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(seen.status, 200);
     assert.deepEqual(seen.bytes, RED);
     assert.equal((await picture(name, lee, made.id)).status, 403);
+    // A list of templates carries no content, and a template with more pictures than one may hold is refused in words.
+    const [listed] = await ok("office.template.org.list", {}, ada) as Record<string, unknown>[];
+    assert.ok(listed && listed.id === template.id && !("snapshot" in listed));
+    await ok("admin.setting.change", { key: "office.template.maxPictureMegabytes", value: 1, expectedVersion: 0 }, ada);
+    const large = await ok("office.document.create", { kind: "doc", name: "Photo book", text: "Photos" }, ada) as FileView;
+    // A document holds each picture twice: 600 KB of it are over a megabyte in a template.
+    const photo = Buffer.concat([BLUE, randomBytes(600 * 1024)]);
+    await ok("office.doc.image.place", { id: large.id, expectedRevision: await server.revision(large.id, ada), data: photo.toString("base64"), mediaType: "image/png", alt: "Photo" }, ada);
+    const over = await server.capability("office.template.org.publish", { title: "Photo book", sourceFileId: large.id }, ada);
+    assert.equal(over.status, 400, JSON.stringify(over.body));
+    assert.match(over.body.message, /^The pictures take 1\.2 MB in a template, and one template may hold 1 MB of them\./);
+    assert.deepEqual(over.body.detail, { reason: "template_pictures_too_large", limit: 1024 * 1024, bytes: photo.length * 2 });
+    assert.equal((await ok("office.template.org.list", {}, ada) as unknown[]).length, 1);
     // It does not lean on the source: with the source in Trash, a new document from the template still shows it.
     await ok("drive.file.trash", { id: doc.id }, ada);
     const later = await ok("office.template.org.use", { id: template.id, name: "After the source went" }, ada) as FileView;

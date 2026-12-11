@@ -139,6 +139,26 @@ export async function inlinePicturesToParts(snapshot: unknown, put: (bytes: Uint
 }
 
 /**
+ * How many bytes of pictures a content would hold if each that is a part were carried inline (`partsToInline`), those
+ * inline already included. A picture counts each time the content holds it, as a document does twice, since that is
+ * what is kept. `sizeOf` answers a part's size, or `undefined` for a name that stays a name. Nothing is changed.
+ */
+export async function inlineBytes(snapshot: unknown, sizeOf: (name: string) => Promise<number | undefined>): Promise<number> {
+  const sizes = new Map<string, number>();
+  let total = 0;
+  await walk(snapshot, async ({ holder, type, convertible }) => {
+    const source = holder.source as string;
+    if (type === "BASE64") total += Math.floor((source.length - source.indexOf(",") - 1) * 3 / 4);
+    else if (type === "UUID" && convertible && FILE_PART_NAME.test(source)) {
+      if (!sizes.has(source)) sizes.set(source, await sizeOf(source) ?? 0);
+      total += sizes.get(source)!;
+    }
+    return false;
+  });
+  return total;
+}
+
+/**
  * Carries the pictures of a content that are parts of the file it came from inline, as data URLs, for content that
  * leaves that file to be the start of others, as an organization's template does (OD2): a document made from it then
  * owns its pictures, made parts as its unit is made (`inlinePicturesToParts`), and does not lean on a file that may

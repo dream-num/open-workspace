@@ -1,5 +1,5 @@
 import {
-  Archive, ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, CircleCheck, CircleHelp, Clock3, Cloud, CloudUpload, Copy, Download,
+  Archive, ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, CircleCheck, Clock3, Cloud, CloudUpload, Copy, Download,
   EllipsisVertical, ExternalLink, Eye, FileArchive, FileAudio, FileImage, FileUp, FileVideo, Folder, FolderInput, FolderKanban,
   FolderPlus, FolderUp, HardDrive, History, House, Info, LayoutGrid, List, Menu as MenuIcon, Pencil, RotateCcw, Search,
   Settings, ShieldCheck, Sparkles, Star, Trash2, X,
@@ -1096,10 +1096,9 @@ export function Drive({ route, files }: AppPageProps) {
         owners={owners} mark={(file) => <FileMark file={file}/>} owner={owner} onSearch={runSearch} onOpen={open} openChip={searchMenuChip} onChip={searchChip}
         onAdvanced={(base) => setAdvanced(base)}/>
       <div className="dr-bar-end">
-        <button type="button" className="dr-icon" aria-label={t("drive.help")} title={t("drive.help")} onClick={() => setDialog("help")}><CircleHelp size={24}/></button>
         <button type="button" className="dr-icon" aria-label={t("drive.settings")} title={t("drive.settings")} onClick={() => setDialog("settings")}><Settings size={24}/></button>
         <AppPanels current="drive"/>
-        <AppsLauncher current="drive"/>
+        <AppsLauncher current="drive" help={{ label: t("drive.help"), action: t("drive.quickGuide"), open: () => setDialog("help") }}/>
         <AccountMenu/>
       </div>
     </header>

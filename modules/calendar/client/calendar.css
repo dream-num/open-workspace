@@ -251,6 +251,9 @@
 .cal-rsvp-choice:hover:not(:disabled) { background: var(--ow-color-state-hover); }
 .cal-rsvp-choice[aria-pressed="true"] { border-color: transparent; background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); }
 .cal-rsvp-choice:disabled { opacity: .45; cursor: not-allowed; }
+.cal-guest-avatar { position: relative; flex: none; display: inline-flex; }
+.cal-rsvp-mark { position: absolute; inset-inline-end: -2px; bottom: -2px; display: grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--ow-color-surface); background: var(--ow-color-success); color: var(--ow-color-on-success); }
+.cal-rsvp-mark.declined { background: var(--ow-color-error); color: var(--ow-color-on-error); }
 .cal-guest-item { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 2px 0; }
 .cal-agent-badge { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: var(--ow-radius-pill); background: var(--ow-color-surface-tonal); color: var(--ow-color-on-surface); font-size: var(--ow-font-size-12); }
 .cal-ai-mark { display: inline-flex; align-items: center; justify-content: center; padding: 0 5px; height: var(--ow-control-height-16); border-radius: var(--ow-radius-4); background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); font: 600 10px/16px var(--ow-font-family-body); }

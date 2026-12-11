@@ -28,6 +28,33 @@ async function meetingWith(access: "open" | "trusted" | "restricted", guests = t
   return { service, meeting, ask: (context: ExecutionContext) => rules.admit(context, { type: MEETING_ORIGIN, id: meeting.id }, call) };
 }
 
+test("scheduled rooms publish once on success and keep their queued retry when Calendar is unavailable", async () => {
+  const queued: string[] = [], published: string[] = [], cancelled: string[] = [];
+  let unavailable = false;
+  const service = createMeetService({
+    repository: memoryMeet(), calls, defaults: async () => ({ access: "trusted", guests: true }),
+    calendar: {
+      available: () => true,
+      async enqueue(_context, id) { queued.push(id); return id; },
+      async cancelRetry(id) { cancelled.push(id); },
+      async publish(_context, meeting) {
+        if (unavailable) throw new Error("Calendar is unavailable");
+        published.push(meeting.id);
+      },
+    },
+  });
+  const host = as("ada"), start = Date.UTC(2027, 0, 4, 9);
+  await service.create(host, {});
+  await service.create(host, { start, calendarEvent: false });
+  const scheduled = await service.create(host, { start });
+  unavailable = true;
+  const deferred = await service.create(host, { start });
+  assert.deepEqual(queued, [scheduled.id, deferred.id]);
+  assert.deepEqual(published, [scheduled.id]);
+  assert.deepEqual(cancelled, [scheduled.id]);
+  assert.equal((await service.get(host, { meeting: deferred.id })).id, deferred.id);
+});
+
 test("every Meet capability declares its grantable acts and resources", async () => {
   const { service } = await meetingWith("trusted");
   const definitions = meetCapabilities(service).map(capability => capability.definition);

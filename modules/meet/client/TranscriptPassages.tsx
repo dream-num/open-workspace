@@ -8,8 +8,12 @@ import {
 } from "@open-workspace/client-core/decision-evidence-menu";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { MaterialButton } from "@open-workspace/client-core/ui/MaterialButton";
+import { Checkbox } from "@open-workspace/client-core/ui/Checkbox";
+import { Search, Volume2 } from "@open-workspace/client-core/ui/icons";
 import { searchTranscript, type Transcript, type TranscriptMatches } from "@open-workspace/core/call-artifacts";
 import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
+import { EvidenceMenu } from "./EvidenceMenu";
 import { RecordingTime } from "./RecordingMinutes";
 import { TranscriptPassage } from "./TranscriptPassage";
 import { buildTranscriptSegmentEvidenceTarget } from "./evidence-anchor";
@@ -84,13 +88,13 @@ export function TranscriptPassages({ transcript, clocks, media, play, refresh, h
   return <>
     {transcript.state === "ready" && <form role="search" aria-label={t("meet.transcript.find")} onSubmit={event => { event.preventDefault(); void find(query); }}>
       <label>{t("meet.transcript.find")} <input type="search" maxLength={500} value={query} disabled={pending} onChange={event => setQuery(event.target.value)}/></label>
-      <button type="submit" disabled={pending || !query.trim()}>{t("meet.transcript.search")}</button>
-      {page && <button type="button" disabled={pending} onClick={() => { setPage(undefined); setProblem(undefined); setQuery(""); refresh(); }}>{t("meet.transcript.clearSearch")}</button>}
+      <MaterialButton type="submit" icon={Search} variant="outlined" disabled={pending || !query.trim()}>{t("meet.transcript.search")}</MaterialButton>
+      {page && <MaterialButton disabled={pending} onClick={() => { setPage(undefined); setProblem(undefined); setQuery(""); refresh(); }}>{t("meet.transcript.clearSearch")}</MaterialButton>}
     </form>}
     {problem && <p role="alert">{problem}</p>}
     {page && !pending && !problem && !segments.length && <p role="status">{t("meet.transcript.noMatches")}</p>}
     {rows.length > 0 && <>
-      <div className="mr-follow"><label><input type="checkbox" checked={follow && !page} disabled={!!page} onChange={event => setFollow(event.target.checked)}/>{t("meet.transcript.follow")}</label>
+      <div className="mr-follow"><label><Checkbox checked={follow && !page} disabled={!!page} onChange={event => setFollow(event.target.checked)}/>{t("meet.transcript.follow")}</label>
         <span aria-live="polite">{current?.length === 0 ? t("meet.transcript.noPassage") : current && current.length > 1 ? t("meet.transcript.simultaneous", { count: current.length }) : ""}</span></div>
       <ol ref={list} className="mr-passages" onWheel={() => setFollow(false)} onTouchMove={() => setFollow(false)}
         onPointerDown={event => { if (event.target === event.currentTarget) setFollow(false); }}
@@ -105,12 +109,9 @@ export function TranscriptPassages({ transcript, clocks, media, play, refresh, h
               {active && <strong>{t("meet.transcript.current")}</strong>}</div>
             <TranscriptPassage transcript={transcript.id} revision={transcript.revision} segment={segment} writable={Boolean(transcript.you?.edit)} refresh={refresh}
               seek={target && (() => play(target.object, target.seconds))}/>
-            <button className="mr-original" type="button" disabled={!original} onClick={() => { if (original) play(original.object, original.seconds); }}>{t("meet.transcript.playOriginal")}</button>
+            <MaterialButton icon={Volume2} disabled={!original} onClick={() => { if (original) play(original.object, original.seconds); }}>{t("meet.transcript.playOriginal")}</MaterialButton>
             {evidencePickerReady && effectiveCallId && (
-              <button
-                type="button"
-                className="mr-evidence-action"
-                data-testid={`transcript-segment-use-as-evidence-${segment.segmentId}`}
+              <EvidenceMenu testId={`transcript-segment-use-as-evidence-${segment.segmentId}`}
                 onClick={() => openDecisionEvidencePicker(
                   buildTranscriptSegmentEvidenceTarget({
                     workspace,
@@ -119,14 +120,11 @@ export function TranscriptPassages({ transcript, clocks, media, play, refresh, h
                     segment,
                     title: t("meet.transcript.title"),
                   }),
-                )}
-              >
-                {t("meet.evidence.useAsEvidence")}
-              </button>
+                )}/>
             )}
           </li>;
         })}
       </ol></>}
-    {page?.nextCursor && <button type="button" disabled={pending} onClick={() => void find(page.query, page.nextCursor)}>{t("meet.transcript.moreMatches")}</button>}
+    {page?.nextCursor && <MaterialButton disabled={pending} onClick={() => void find(page.query, page.nextCursor)}>{t("meet.transcript.moreMatches")}</MaterialButton>}
   </>;
 }

@@ -8,16 +8,18 @@ import { searchAddressBook } from "@open-workspace/client-core/people/directory"
 import { PersonName } from "@open-workspace/client-core/people/PersonCard";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { composing } from "@open-workspace/client-core/text";
+import { MaterialButton } from "@open-workspace/client-core/ui/MaterialButton";
 import { Modal } from "@open-workspace/client-core/shell";
 import { AlignLeft, Bell, Building, CalendarDays, Clock3, Globe, Lock, Monitor, Repeat, Users, Video, X } from "@open-workspace/client-core/ui/icons";
 import type { DstPolicy, PlainDate, TimeZoneId } from "@open-workspace/core/localization";
 import { MEETING_CODE } from "@open-workspace/core/meeting-code";
-import { addDays, createTimeService, dateOf, epochMilliseconds, icalendarDstPolicy, timeOf } from "@open-workspace/intl/time";
+import { addDays, createTimeService, dateOf, icalendarDstPolicy, timeOf } from "@open-workspace/intl/time";
 import { CalendarRefusal, calendarApi, members, type AiScheduleSuggestion, type CalendarExternalAccountView, type CalendarView, type EventKind, type EventView, type Member, type Occurrence, type ResourceView, type Scope, type TimeInput, type Visibility } from "./api";
 import type { SchedulingAnswer } from "@open-workspace/calendar-contracts/scheduling";
 import { AiScheduleAssistant } from "./AiScheduleAssistant";
 import { SchedulingSuggestion } from "./SchedulingSuggestion";
 import { formatRecurrence } from "@open-workspace/intl/recurrence";
+import { createEventMeeting } from "./event-meeting";
 import { editableRepeat, repeatChoices, type AnchorRect } from "./layout";
 
 /*
@@ -29,6 +31,7 @@ import { editableRepeat, repeatChoices, type AnchorRect } from "./layout";
  */
 
 export interface Draft {
+  addMeeting?: boolean;
   date: PlainDate;
   endDate?: PlainDate;
   minutes?: number;
@@ -150,7 +153,7 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
   const [choice, setChoice] = useState<string>();
   const [asking, setAsking] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [meetingState, setMeetingState] = useState<"none" | "pending" | "attached">(initialMeeting ? "attached" : "none");
+  const [meetingState, setMeetingState] = useState<"none" | "pending" | "attached">(initialMeeting ? "attached" : draft?.addMeeting ? "pending" : "none");
   const meetingDismissed = useRef(false);
   const [meetingCode, setMeetingCode] = useState<string | null>();
   const createdMeeting = useRef<string | undefined>(undefined);
@@ -269,29 +272,7 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
       let meetingId = createdMeeting.current;
       if (!meetingId) {
         const invitees = guests.map((entry) => entry.id).filter((id) => id !== me);
-        let startMs: number | undefined;
-        let endMs: number | undefined;
-        if (ti.kind === "instant") {
-          startMs = Date.parse(ti.start);
-          endMs = Date.parse(ti.end);
-        } else if (ti.kind === "zoned" && ti.timeZone) {
-          const policy = ti.dst ?? icalendarDstPolicy;
-          const resolvedStart = wallClock.toInstant(ti.start, ti.timeZone, policy).instant;
-          const resolvedEnd = wallClock.toInstant(ti.end, ti.timeZone, policy).instant;
-          if (resolvedStart && resolvedEnd) {
-            startMs = epochMilliseconds(resolvedStart);
-            endMs = epochMilliseconds(resolvedEnd);
-          }
-        }
-        const trimmedTitle = title.trim().slice(0, 200);
-        const created = await callCapability<{ meeting: { id: string; code: string } }>("meet.meeting.create", {
-          ...(trimmedTitle ? { title: trimmedTitle } : {}),
-          timeZone: allDay ? zone : timeZone,
-          ...(startMs !== undefined && endMs !== undefined && Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs ? { start: startMs, end: endMs } : {}),
-          ...(rule && rule.length <= 500 ? { recurrence: rule } : {}),
-          ...(invitees.length ? { invitees } : {}),
-        });
-        meetingId = created.meeting.id;
+        meetingId = await createEventMeeting(ti, allDay ? zone : timeZone, title, rule, invitees);
         createdMeeting.current = meetingId;
       }
       return [...otherAttachments, { type: appointmentMeetingType, id: meetingId }];
@@ -507,7 +488,7 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
       </div>}
       {(meetingState !== "none" || canAddMeet) && <div className="cal-row"><Video size={20} aria-hidden/>
         <div className="cal-fields cal-meet-row">
-          {meetingState === "none" && <button type="button" className="cal-meet-add" onClick={() => { meetingDismissed.current = false; setMeetingState("pending"); }}>{t("calendar.meet.add")}</button>}
+          {meetingState === "none" && <MaterialButton variant="outlined" onClick={() => { meetingDismissed.current = false; setMeetingState("pending"); }}>{t("calendar.meet.add")}</MaterialButton>}
           {meetingState === "pending" && <div className="cal-meet-attached">
             <span>{t("calendar.meet.pending")}</span>
             <button type="button" className="cal-round small" aria-label={t("calendar.meet.remove")} title={t("calendar.meet.remove")} onClick={() => { meetingDismissed.current = true; setMeetingState("none"); }}><X size={16}/></button>

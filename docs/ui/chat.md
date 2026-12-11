@@ -361,6 +361,20 @@ Rules that hold for every control here:
 | Elsewhere in the workspace | While a recording is counted in, runs or waits for its review and its composer is not shown, the composer's panel stands docked at the foot of the page, as Meet's docked call does ([ui/meet.md](meet.md#the-call-while-elsewhere-mc1); CAP-003): 16px from the foot and the start, 64px high, corners of 16px, surface container high with the popup elevation. It shows the dot and the time, Pause or Resume, Discard, Back to conversation (a tonal button, 40px high) and Stop (filled); once stopped, "Your recording is ready to add" with Back to conversation, where the review waits. Nothing is added to a message from the dock |
 | After a capture | The file stands in the upload queue of CL2 with a small button before Remove, shaped as the queue's own (28px high, radius 8px; 44px on a phone): a crop mark on a picture ("Edit <name>"), a copy mark on a recording ("Copy the link of <name>"). The conversation's notice says "Added to your message and copied", "Added to your message. Link copied", or "Added to your message. Couldn't copy." |
 
+## Video messages (VM1)
+
+Google Chat records video messages from its message box, up to three minutes (CHAT-166, [decision 0096](../decisions/0096-chat-captures-beyond-google-chat.md)). Its recorder needs a camera, which only the owner may turn on in the test workspace, so it has not been measured: the dialog follows **Material Design 3's dialog** through the pack's tokens, with the capture panel's buttons and Material Symbols. The values were read in Chrome at `1440 × 900` on 2026-12-11 ([`chat-video-message.spec.ts`](../../tests/chat-video-message.spec.ts) attaches the review's picture).
+
+| Part | As built |
+| --- | --- |
+| The button | A 20px `videocam` in the composer's row after the capture button and before the microphone, named "Record a video message". Shown where the organization offers video messages (`capture.videoMessage`), the person may post and attach files, and the browser can record; not while editing and not in an ephemeral conversation |
+| The dialog | A modal over a 32% scrim: 560px wide at most, 24px padding, corners of 28px, surface container high, the dialog elevation; the title "Video message" in 24px/32px and a 40px close button |
+| The camera | A 16:9 frame with 12px corners on black, the camera mirrored as a person sees themselves; "Opening your camera…" until it is open, and why not when it cannot be opened |
+| Recording | "Start recording" (filled) and Cancel (text); a 64px disc counts 3, 2, 1 over the camera; then the error-coloured dot and "0:07 of 3:00", Pause or Resume as a 40px icon button and Stop (filled with its icon) |
+| Review | The take in the frame with the browser's controls, its length under it ("Recording stopped at the limit of 0:10." when it did), then Discard (text), Re-record (outlined) and Send (filled), 8px apart at the end |
+| Sending | The recording is uploaded to the sender's Drive like any upload, the dialog closes, and the question of who may open it is asked as for any file (CHAT-041); the composer's own text and attachments stay |
+| In the timeline | "Video message · 0:20" in 12px/16px with a 16px `videocam`, above the inline player of CHAT-152 |
+
 ## Lifecycle, inline media, controls and ephemeral chat (CL0–CL5)
 
 References and layout specifications for `CHAT-042`, `CHAT-043`, `CHAT-070`, `CHAT-071`, and `CHAT-150` to `CHAT-162` (measured in real Chrome at `1440 × 900` and `390 × 844`):

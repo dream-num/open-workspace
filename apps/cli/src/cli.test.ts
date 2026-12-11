@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -183,7 +184,17 @@ test("login signs in with a device code, keeps the tokens for its owner alone, a
   assert.match(out.at(-1)!, /^Signed in to http:\/\/workspace\.test, in Acme, to read, write\.$/);
   // It waited as the server asked: the interval, and five seconds more once told to slow down.
   assert.deepEqual(slept, [1000, 1000, 6000]);
-  assert.equal(statSync(file).mode & 0o777, 0o600);
+  if (process.platform === "win32") {
+    const powershell = join(process.env.SystemRoot!, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+    const privateFile = execFileSync(powershell, ["-NoProfile", "-NonInteractive", "-Command", `
+      $acl = [IO.File]::GetAccessControl($env:OW_SESSION_FILE)
+      $rules = $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
+      $acl.AreAccessRulesProtected -and $rules.Count -eq 1 -and
+        $rules[0].IdentityReference -eq [Security.Principal.WindowsIdentity]::GetCurrent().User -and
+        $rules[0].AccessControlType -eq 'Allow' -and $rules[0].FileSystemRights -eq 'FullControl'
+    `], { windowsHide: true, encoding: "utf8", env: { ...process.env, OW_SESSION_FILE: file } });
+    assert.equal(privateFile.trim(), "True");
+  } else assert.equal(statSync(file).mode & 0o777, 0o600);
 
   assert.equal(await run("files"), 0);
   assert.equal(out.at(-1), "f1  sheet    Budget");

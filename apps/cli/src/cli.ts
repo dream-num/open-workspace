@@ -1,6 +1,8 @@
+import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { chmod, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
-import { basename, extname, join, relative, sep } from "node:path";
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { basename, dirname, extname, join, relative, sep } from "node:path";
+import { promisify } from "node:util";
 import { CONTENT_KIND, routes } from "@open-workspace/core/api";
 import { hintFor, type ErrorBody, type ErrorCode } from "@open-workspace/core/errors";
 import { accountRoutes } from "@open-workspace/core/accounts";
@@ -202,25 +204,31 @@ async function loadSetup(terminal: Terminal): Promise<SetupSession | undefined> 
   const text = await readFile(setupWhere(terminal), "utf8").catch(() => undefined);
   return text ? JSON.parse(text) as SetupSession : undefined;
 }
-async function saveSetup(terminal: Terminal, session: SetupSession) {
-  const file = setupWhere(terminal);
-  await mkdir(join(terminal.configDirectory, "open-workspace"), { recursive: true, mode: 0o700 });
-  // The cookie is the administrator's session: nobody else on the machine reads it.
-  await writeFile(file, JSON.stringify(session, null, 2), { mode: 0o600 });
-  await chmod(file, 0o600);
-}
 
 async function load(terminal: Terminal): Promise<Stored | undefined> {
   const text = await readFile(where(terminal), "utf8").catch(() => undefined);
   return text ? JSON.parse(text) as Stored : undefined;
 }
 
-async function save(terminal: Terminal, stored: Stored) {
-  const file = where(terminal);
-  await mkdir(join(terminal.configDirectory, "open-workspace"), { recursive: true, mode: 0o700 });
-  // The tokens are the person's: nobody else on the machine reads them.
-  await writeFile(file, JSON.stringify(stored, null, 2), { mode: 0o600 });
-  await chmod(file, 0o600);
+async function saveSession(file: string, session: Stored | SetupSession) {
+  await mkdir(dirname(file), { recursive: true, mode: 0o700 });
+  const temporary = `${file}.${randomUUID()}`;
+  try {
+    // Windows ignores POSIX mode bits. Create a private file before writing any cookie or token to it.
+    if (process.platform === "win32") {
+      const powershell = join(process.env.SystemRoot!, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+      await promisify(execFile)(powershell, ["-NoProfile", "-NonInteractive", "-Command", `
+        $ErrorActionPreference = 'Stop'
+        $user = [Security.Principal.WindowsIdentity]::GetCurrent().User
+        $acl = [Security.AccessControl.FileSecurity]::new()
+        $acl.SetAccessRuleProtection($true, $false)
+        $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($user, 'FullControl', 'Allow'))
+        [IO.FileStream]::new($env:OW_SESSION_FILE, 'CreateNew', 'Write', 'None', 4096, 'None', $acl).Dispose()
+      `], { windowsHide: true, env: { ...process.env, OW_SESSION_FILE: temporary } });
+    }
+    await writeFile(temporary, JSON.stringify(session, null, 2), { mode: 0o600, flag: process.platform === "win32" ? "r+" : "wx" });
+    await rename(temporary, file);
+  } finally { await rm(temporary, { force: true }); }
 }
 
 const form = (values: Record<string, string>) => ({
@@ -305,7 +313,7 @@ async function login(terminal: Terminal, args: string[], defaultServer: string) 
       };
       const organization = await call(terminal, { server, stored }, routes.capability("organization.organization.get"), {}).catch(() => undefined);
       if (organization?.ok) stored.organization = String((organization.body as { name?: string }).name ?? "");
-      await save(terminal, stored);
+      await saveSession(where(terminal), stored);
       terminal.out(`Signed in to ${server}${stored.organization ? `, in ${stored.organization}` : ""}, to ${stored.scope.split(" ").join(", ")}.`);
       const connection = await connectionOf(terminal, { server, stored });
       if (connection?.trustedUntil) terminal.out(trustLine(connection.trustedUntil));
@@ -337,7 +345,7 @@ async function refresh(terminal: Terminal, stored: Stored) {
   stored.accessToken = String(answer.access_token);
   stored.refreshToken = String(answer.refresh_token);
   stored.expiresAt = terminal.now() + Number(answer.expires_in ?? 3600) * 1000;
-  await save(terminal, stored);
+  await saveSession(where(terminal), stored);
 }
 
 /**
@@ -453,7 +461,7 @@ async function setup(terminal: Terminal, args: string[], server: string, json: b
   if (!cookie) throw new CliError("failed: The server started no session for the set-up.", exitCodes.failed);
   const session: Session = { server: origin, setup: { server: origin, cookie } };
   // Kept at once, so that the set-up goes on from this terminal whatever refuses next: the link works only once.
-  await saveSetup(terminal, session.setup!);
+  await saveSession(setupWhere(terminal), session.setup!);
   const made = await run(terminal, session, setupCapabilities.administrator.id, {
     name, email, organization,
     ...Object.fromEntries((["uiLocale", "formatLocale", "timeZone"] as const).map((field) => [field, argument(args, `--${field.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}`)]).filter(([, value]) => value)),

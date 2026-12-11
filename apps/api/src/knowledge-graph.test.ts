@@ -197,6 +197,14 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": the graph
 
   const searched = await told<KnowledgeSearchPage>("knowledge_search", { query: "Apollo" }, agent);
   assert.deepEqual(searched.passages.map(passage => passage.resource.id).sort(), ["a1", "apollo", "d1"]);
+  assert.equal(searched.relatedClues, undefined);
+  const expanded = await told<KnowledgeSearchPage>("knowledge_search", { query: "launch", expandEntities: true }, agent);
+  assert.deepEqual(expanded.passages.map(passage => passage.resource.id), ["apollo"]);
+  assert.deepEqual(expanded.relatedClues?.map(clue => clue.passage.resource.id).sort(), ["a1", "d1"]);
+  assert.ok(expanded.relatedClues?.every(clue => clue.relation === "partOf" && clue.passage.anchor.kind === "file"));
+  assert.doesNotMatch(JSON.stringify(expanded), /budget|pricing/);
+  const decisions = await call("knowledge.search", { query: "Apollo", entityType: "Decision" }, bob);
+  assert.deepEqual(decisions.passages.map((p: { resource: ResourceRef }) => p.resource.id), ["d1"]);
   const found = await told<EntitySearchResult>("knowledge_entity_search", { query: "Apollo launch", type: "Project" }, agent);
   assert.deepEqual(found.entities.map(each => [each.type, each.name, each.resource]), [["Project", "Apollo launch", apollo.resource]]);
   const project = found.entities[0];

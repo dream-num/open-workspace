@@ -235,7 +235,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "mail_ai_crm_context", "mail_external_policy_get", "mail_external_sync",
     // The graph beside the index (KG2) and bitemporal facts & conflict review (BP68 Requirement U). Answers are offered only where the organization chose a model for them.
     "knowledge_search", "knowledge_source_list", "knowledge_passage_get", "knowledge_ontology_describe", "knowledge_ontology_apply", "knowledge_entity_get", "knowledge_entity_search", "knowledge_entity_related",
-    "knowledge_expertise_search", "knowledge_expertise_mine", "knowledge_expertise_correct", "knowledge_searchbackend_status", "knowledge_searchbackend_test",
+    "knowledge_expertise_search", "knowledge_expertise_mine", "knowledge_expertise_correct", "knowledge_searchbackend_status", "knowledge_searchbackend_test", "knowledge_search_rebuild",
     "knowledge_ontology_suggestions", "knowledge_ontology_propose",
     "knowledge_fact_record", "knowledge_facts_list", "knowledge_fact_history", "knowledge_conflict_list", "knowledge_conflict_resolve",
     // BP92: Forward-only decision evidence extraction (`ai.extraction`, default OFF under BP93) is omitted until enabled.

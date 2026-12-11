@@ -4,6 +4,8 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { RegionPolicyService } from "@open-workspace/server-core/region";
+import type { Authorization, CallerSearchTokens } from "@open-workspace/server-core/authorization";
+import { hydrate, projection } from "./ranker.ts";
 import type { IndexCandidate, IndexQuery, KnowledgeRepository, SearchCheckpoint } from "./repository.ts";
 
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -11,7 +13,7 @@ const unavailable = () => new WorkspaceError("unavailable", "The configured Open
 interface Binding { termKey: Buffer; address: string; target: string; stamp: string; requireEnabled: boolean; index: string; region?: string; user?: string }
 type Hit = { _id: string; _source: { revision: string }; sort: [number, string] };
 
-export function openSearch(store: KnowledgeRepository, configuration: ConfigurationService, key: () => Buffer, active: (workspace: string) => Promise<boolean>, policy?: RegionPolicyService) {
+export function openSearch(store: KnowledgeRepository, configuration: ConfigurationService, key: () => Buffer, active: (workspace: string) => Promise<boolean>, policy?: RegionPolicyService, authorization?: Authorization) {
   async function binding(workspace: string, requireEnabled: boolean): Promise<Binding | undefined> {
     const at = { organization: workspace };
     if (requireEnabled && !await configuration.value<boolean>(backendKeys.enabled, at)) return;
@@ -29,7 +31,7 @@ export function openSearch(store: KnowledgeRepository, configuration: Configurat
     if (hasCredential && url.protocol !== "https:" && !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) return;
     const versions = await Promise.all(Object.values(backendKeys).map(async name => (await settings.stored(name, "organization", at)).version));
     const signingKey = key();
-    const index = "ows-knowledge-" + createHmac("sha256", signingKey).update(workspace).digest("hex").slice(0, 32);
+    const index = "ows-knowledge-v2-" + createHmac("sha256", signingKey).update(workspace).digest("hex").slice(0, 32);
     const termKey = createHmac("sha256", signingKey).update("knowledge:words:" + workspace).digest();
     return { termKey, address, target: digest(JSON.stringify([address, index, region, user])), stamp: versions.join(","), requireEnabled, index, region, user };
   }
@@ -61,6 +63,7 @@ export function openSearch(store: KnowledgeRepository, configuration: Configurat
     catch { throw unavailable(); }
   }
   const word = (b: Binding, value: string) => createHmac("sha256", b.termKey).update(value).digest("hex");
+  const tokens = (b: Binding, field: string, values: readonly string[]) => values.map(value => word(b, field + "\0" + value));
   async function ensure(b: Binding, ctx: ExecutionContext) {
     const location = "/" + b.index;
     const existing = await request(b, ctx, "HEAD", location);
@@ -69,6 +72,7 @@ export function openSearch(store: KnowledgeRepository, configuration: Configurat
     const created = await request(b, ctx, "PUT", location, JSON.stringify({ mappings: { dynamic: "strict", properties: {
       words: { type: "text", analyzer: "whitespace" }, pid: { type: "keyword" }, resource: { type: "keyword" }, revision: { type: "keyword" },
       module: { type: "keyword" }, type: { type: "keyword" }, version: { type: "long" },
+      acl_tokens: { type: "keyword" }, labels: { type: "keyword" }, entity_ids: { type: "keyword" }, entity_types: { type: "keyword" },
     } } }));
     if (!created.ok && !(await request(b, ctx, "HEAD", location)).ok) throw unavailable();
   }
@@ -115,13 +119,16 @@ export function openSearch(store: KnowledgeRepository, configuration: Configurat
     await current(); await ensure(b, ctx);
     for (const change of changes) {
       let after = "";
-      const resource = digest(change.key);
+      const resource = word(b, "resource\0" + change.key);
       for (;;) {
         const entries = await store.searchExport(ctx.workspace, change.key, after, 64);
         if (!entries.length) break;
+        const { allow, labels } = await projection(authorization, entries[0].resource);
         const body = entries.flatMap(entry => [
           JSON.stringify({ index: { _id: entry.id, version: change.version, version_type: "external_gte" } }),
-          JSON.stringify({ pid: entry.id, resource, revision: entry.revision, version: change.version, module: entry.module, type: entry.type,
+          JSON.stringify({ pid: entry.id, resource, revision: word(b, "revision\0" + entry.revision), version: change.version, module: entry.module, type: entry.type,
+            acl_tokens: tokens(b, "acl", allow), labels: tokens(b, "labels", labels),
+            entity_ids: tokens(b, "entity", entry.entityIds), entity_types: tokens(b, "type", entry.entityTypes),
             words: entry.words.split(" ").filter(Boolean).map(value => word(b, value)).join(" ") }),
         ]).join("\n") + "\n";
         await current();
@@ -142,7 +149,7 @@ export function openSearch(store: KnowledgeRepository, configuration: Configurat
       previous = change;
     }
   }
-  async function ranker(ctx: ExecutionContext) {
+  async function ranker(ctx: ExecutionContext, acl?: CallerSearchTokens) {
     const b = await binding(ctx.workspace, true);
     if (!b) return;
     const checkpoint = await store.searchCheckpoint(ctx.workspace, b.target);
@@ -152,28 +159,29 @@ export function openSearch(store: KnowledgeRepository, configuration: Configurat
       let after = query.after;
       for (;;) {
         if ((await binding(ctx.workspace, true))?.target !== b.target) throw unavailable();
-        const filters = [...(query.type ? [{ term: { type: query.type } }] : []), ...(query.module ? [{ term: { module: query.module } }] : [])];
+        const filters = [...(query.type ? [{ term: { type: query.type } }] : []), ...(query.module ? [{ term: { module: query.module } }] : []),
+          ...(acl ? [{ terms: { acl_tokens: tokens(b, "acl", acl.allow) } }] : []),
+          ...(query.about ? [{ terms: { entity_ids: tokens(b, "entity", [query.about]) } }] : []),
+          ...(query.entityType ? [{ terms: { entity_types: tokens(b, "type", [query.entityType]) } }] : [])];
+        const excluded = acl?.blockedLabels.length ? [{ terms: { labels: tokens(b, "labels", acl.blockedLabels) } }] : [];
         const response = await request(b, ctx, "POST", "/" + b.index + "/_search", JSON.stringify({ size: query.limit, _source: ["revision"],
           sort: [{ _score: "desc" }, { pid: "asc" }], ...(after && { search_after: [after.score, after.id] }),
-          query: { bool: { must: [{ match: { words: query.words.map(value => word(b, value)).join(" ") } }], filter: filters } },
+          query: { bool: { must: query.words.length ? [{ match: { words: query.words.map(value => word(b, value)).join(" ") } }] : [], filter: filters, must_not: excluded } },
         }));
         if (!response.ok) throw unavailable();
         const page = (await response.json() as { hits: { hits: Hit[] } }).hits?.hits;
         if (!Array.isArray(page) || page.length > query.limit) throw unavailable();
-        const byId = new Map((await store.searchPassages(ctx.workspace, page.map(hit => hit._id))).map(row => [row.passage.id, row]));
         for (const hit of page) {
           const [score, id] = hit.sort;
           if (id !== hit._id || !Number.isFinite(score) || after && (score > after.score || score === after.score && id <= after.id)) throw unavailable();
           after = { score, id };
-          const row = byId.get(id);
-          if (row && row.passage.field !== "formula" && row.passage.revision === hit._source.revision && (!query.type || row.passage.resource.type === query.type) &&
-            (!query.module || row.module === query.module) && row.words.split(" ").some(term => query.words.includes(term))) candidates.push({ cursor: after, passage: row.passage });
-          if (candidates.length === query.limit) break;
         }
-        if (page.length < query.limit || candidates.length === query.limit) break;
+        candidates.push(...await hydrate(store, query, page.map(hit => ({ pid: hit._id, score: hit.sort[0], revision: hit._source.revision })),
+          revision => word(b, "revision\0" + revision)));
+        if (page.length < query.limit || candidates.length >= query.limit) break;
       }
       if ((await binding(ctx.workspace, true))?.stamp !== b.stamp || (await store.searchChanges(ctx.workspace, checkpoint, 1)).length) throw unavailable();
-      return candidates;
+      return candidates.slice(0, query.limit);
     };
     return { id: b.target, rank };
   }

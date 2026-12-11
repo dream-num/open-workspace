@@ -1,0 +1,177 @@
+import { randomUUID } from "node:crypto";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import type { LocalSearchStatus } from "@open-workspace/core/knowledge";
+import { isSearchCorruption, type SearchBatch, type SearchDocument, type SearchEngine } from "@open-workspace/engine-search";
+import type { Authorization, CallerSearchTokens } from "@open-workspace/server-core/authorization";
+import type { IndexCandidate, IndexQuery, KnowledgeRepository, SearchCheckpoint } from "./repository.ts";
+import { hydrate, placeKey, projection } from "./ranker.ts";
+
+const target = "local:tantivy:v1";
+const start = { version: 0, key: "" };
+const same = (a: SearchCheckpoint, b: SearchCheckpoint) => a.version === b.version && a.key === b.key;
+const fallback: LocalSearchStatus = { state: "fallback_database", docs: 0, lag: 0, diskBytes: 0 };
+
+export function tantivy(store: KnowledgeRepository, engine: SearchEngine | undefined, authorization: Authorization | undefined,
+  enqueue: (workspace: string, key: string) => Promise<void>) {
+  const observed = new Map<string, LocalSearchStatus>();
+  const generation = randomUUID();
+
+  async function position(workspace: string) {
+    const [saved, disk] = await Promise.all([store.searchCheckpoint(workspace, target), engine!.checkpoint(workspace)]);
+    return { saved, disk, consistent: same(saved, disk ?? start) };
+  }
+
+  async function status(workspace: string): Promise<LocalSearchStatus> {
+    if (!engine) return fallback;
+    try {
+      const { disk, consistent } = await position(workspace);
+      const lag = await store.searchLag(workspace, disk ?? start);
+      const { docs, diskBytes } = disk ? await engine.stats(workspace) : fallback;
+      const state = consistent && lag === 0 ? "active" : "catching_up";
+      const value: LocalSearchStatus = { state, docs, diskBytes, lag };
+      observed.set(workspace, value);
+      return value;
+    } catch {
+      observed.set(workspace, fallback);
+      return fallback;
+    }
+  }
+
+  function summary(): LocalSearchStatus {
+    if (!engine) return fallback;
+    const total: LocalSearchStatus = { ...fallback, state: "active" };
+    for (const value of observed.values()) {
+      total.docs += value.docs;
+      total.lag += value.lag;
+      total.diskBytes += value.diskBytes;
+      if (value.state === "fallback_database" || total.state === "active") total.state = value.state;
+    }
+    return total;
+  }
+
+  async function schedule(workspace: string) {
+    if (!engine) return;
+    const previous = await store.searchCheckpoint(workspace, target);
+    const [change] = await store.searchChanges(workspace, previous, 1);
+    if (change) {
+      observed.set(workspace, { ...observed.get(workspace) ?? fallback, state: "catching_up", lag: 1 });
+      await enqueue(workspace, JSON.stringify([generation, change.version, change.key]));
+    }
+  }
+
+  async function recover(workspace: string) {
+    if (!engine) return;
+    // A restore, an interrupted checkpoint write or a damaged directory invalidates just this derived copy.
+    await engine.dropWorkspace(workspace);
+    await store.resetSearchCheckpoint(workspace, target);
+    observed.set(workspace, { ...fallback, state: "catching_up" });
+    await enqueue(workspace, randomUUID());
+  }
+
+  async function ensure(workspace: string) {
+    if (!engine) return;
+    try {
+      if (!(await position(workspace)).consistent) return await recover(workspace);
+      await schedule(workspace);
+      await status(workspace);
+    } catch (error) {
+      if (isSearchCorruption(error)) return recover(workspace);
+      observed.set(workspace, fallback);
+    }
+  }
+
+  async function sync(workspace: string, signal: AbortSignal) {
+    if (!engine) return;
+    try {
+      const { saved, disk, consistent } = await position(workspace);
+      if (!consistent) return await recover(workspace);
+      const changes = await store.searchChanges(workspace, saved, 32);
+      if (!changes.length) { await status(workspace); return; }
+      const documents: SearchDocument[] = [];
+      const resources: string[] = [];
+      const acls: Array<NonNullable<SearchBatch["acls"]>[number]> = [];
+      let checkpoint = saved, purge = false;
+      for (const change of changes) {
+        signal.throwIfAborted();
+        checkpoint = { version: change.version, key: change.key };
+        if (change.aclOnly && change.resource) {
+          const { allow, labels } = await projection(authorization, change.resource);
+          acls.push({ resource: change.key, aclTokens: allow, labels });
+          continue;
+        }
+        resources.push(change.key);
+        let after = "";
+        for (;;) {
+          const entries = await store.searchExport(workspace, change.key, after, 256);
+          if (!entries.length) { if (!after && disk) purge = true; break; }
+          const { allow, labels } = await projection(authorization, entries[0].resource);
+          for (const entry of entries) {
+            documents.push({ pid: entry.id, revision: entry.revision, resource: change.key, version: change.version,
+              type: entry.type, module: entry.module, places: entry.places.map(placeKey), field: entry.field,
+              updatedAt: entry.updatedAt, persons: entry.persons, words: entry.words, aclTokens: allow, labels,
+              entityIds: entry.entityIds, entityTypes: entry.entityTypes });
+          }
+          if (entries.length < 256) break;
+          after = entries.at(-1)!.id;
+          signal.throwIfAborted();
+        }
+        if (documents.length >= 4096) break;
+      }
+      signal.throwIfAborted();
+      await engine.applyBatch(workspace, { resources, documents, acls, previous: disk, checkpoint, purge });
+      await store.saveSearchCheckpoint(workspace, target, saved, checkpoint);
+      await status(workspace);
+      await schedule(workspace);
+    } catch (error) {
+      if (isSearchCorruption(error)) return recover(workspace);
+      observed.set(workspace, fallback);
+      throw error;
+    }
+  }
+
+  async function ranker({ workspace }: ExecutionContext, tokens?: CallerSearchTokens) {
+    if (!engine) return;
+    try {
+      const { consistent, saved } = await position(workspace);
+      if (!consistent) { await enqueue(workspace, randomUUID()); return; }
+      if (!saved.version || (await store.searchChanges(workspace, saved, 1)).length) return;
+      return { id: target, async rank(query: IndexQuery) {
+        const filter = {
+          modules: query.module ? [query.module] : undefined, types: query.type ? [query.type] : undefined,
+          places: query.place ? [placeKey(query.place)] : undefined, field: query.field,
+          persons: query.person ? [query.person.trim().toLowerCase()] : undefined,
+          updatedFrom: query.from, updatedTo: query.to, entityIds: query.about ? [query.about] : undefined,
+          entityTypes: query.entityType ? [query.entityType] : undefined,
+          aclTokens: tokens?.allow, blockedLabels: tokens?.blockedLabels,
+        };
+        const found: IndexCandidate[] = [];
+        let after = query.after && { pid: query.after.id, score: query.after.score };
+        try {
+          while (found.length < query.limit) {
+            const hits = await engine.search(workspace, query.words, filter, query.limit, after);
+            found.push(...await hydrate(store, query, hits));
+            if (hits.length < query.limit) break;
+            after = hits.at(-1);
+          }
+        } catch (error) {
+          if (isSearchCorruption(error)) await enqueue(workspace, randomUUID());
+          throw error;
+        }
+        if ((await store.searchChanges(workspace, saved, 1)).length) throw new Error("The local index changed during the search.");
+        return found.slice(0, query.limit);
+      } };
+    } catch (error) {
+      if (isSearchCorruption(error)) await enqueue(workspace, randomUUID());
+      return;
+    }
+  }
+
+  async function erase(workspace: string, ids: string[]) {
+    if (!engine || !ids.length) return;
+    await engine.deleteByPids(workspace, ids);
+    await engine.commit(workspace);
+    await schedule(workspace);
+  }
+
+  return { ranker, status, summary, schedule, ensure, sync, erase, rebuild: recover, available: !!engine };
+}

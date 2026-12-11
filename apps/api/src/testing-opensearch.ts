@@ -2,7 +2,8 @@ import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { createServer as httpServer } from "node:http";
 
-interface Entry { pid: string; words: string; resource?: string; version?: number; revision?: string; module?: string; type?: string }
+interface Entry { pid: string; words: string; resource?: string; version?: number; revision?: string; module?: string; type?: string;
+  acl_tokens?: string[]; labels?: string[]; entity_ids?: string[]; entity_types?: string[] }
 
 /** An isolated OpenSearch HTTP protocol fixture. It records requests without retaining credentials. */
 export async function searchCluster(credential = "fixture-search-key") {
@@ -47,10 +48,12 @@ export async function searchCluster(credential = "fixture-search-key") {
       if (query.term) return send(200, { hits: { hits: docs.has(query.term.pid) ? [{ _id: query.term.pid }] : [] } });
       if (pause?.step === "rank") await pause.wait();
       const { size, search_after: after } = JSON.parse(body);
-      const words = String(query.bool.must[0].match.words).split(" ");
-      const selections = [...docs.values()].filter(entry => query.bool.filter.every((filter: { term: Partial<Entry> }) =>
-        Object.entries(filter.term).every(([name, value]) => entry[name as keyof Entry] === value)));
-      const hits = selections.map(entry => ({ _id: entry.pid, _source: { revision: entry.revision }, sort: [entry.words.split(" ").filter(w => words.includes(w)).length, entry.pid] as [number, string] }))
+      const words = query.bool.must[0]?.match.words.split(" ");
+      const matches = (entry: Entry) => (filter: { term?: Partial<Entry>; terms?: Record<string, string[]> }) =>
+        Object.entries(filter.term ?? {}).every(([name, value]) => entry[name as keyof Entry] === value) &&
+        Object.entries(filter.terms ?? {}).every(([name, values]) => values.some(value => (entry[name as keyof Entry] as string[])?.includes(value)));
+      const selections = [...docs.values()].filter(entry => query.bool.filter.every(matches(entry)) && !query.bool.must_not.some(matches(entry)));
+      const hits = selections.map(entry => ({ _id: entry.pid, _source: { revision: entry.revision }, sort: [words ? entry.words.split(" ").filter(w => words.includes(w)).length : 1, entry.pid] as [number, string] }))
         .filter(hit => hit.sort[0] && (!after || hit.sort[0] < after[0] || hit.sort[0] === after[0] && hit._id > after[1]))
         .sort((a, b) => b.sort[0] - a.sort[0] || a._id.localeCompare(b._id)).slice(0, size);
       return send(200, { hits: { hits } });

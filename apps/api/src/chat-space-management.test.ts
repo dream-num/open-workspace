@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
+import type { ActivityTask } from "@open-workspace/core/agent-activity";
 import { toolName } from "@open-workspace/core/capability";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { homeserver, knowledgeStandIn, MATRIX_KEY, spaceAgentFixture } from "./chat-space-agent.testing.ts";
@@ -22,9 +23,6 @@ interface RequestView {
   resource?: { type: string; id: string };
   shown?: { advice?: { agent: string; summary: string; fit: string } };
 }
-interface ActivityStep { operation: string; capability: string; outcome: string; undo?: { available: boolean; capability?: string } }
-interface ActivityTask { id: string; steps: ActivityStep[] }
-
 for (const engine of ["sqlite", "postgres"] as const) {
   test(`${engine}: space management — welcomes, join requests with advice, duplicates/routing, private flags, pins with activity undo, and inactive proposals (HAT-79 to HAT-83, AGH-226)`, { skip: engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL }, async (t) => {
     const pg = engine === "postgres" ? await startTestPostgres() : undefined;
@@ -235,10 +233,11 @@ for (const engine of ["sqlite", "postgres"] as const) {
       }, "direct agent pin");
 
       // Verify identity.activity.list records the agent's pin and identity.activity.undo unpins it (HAT-83)!
-      const activity = await httpOk<{ tasks: ActivityTask[] }>("identity.activity.list", { limit: 50 }, ada);
-      const allSteps = activity.tasks.flatMap((task) => task.steps);
-      const pinRecord = allSteps.find((step) => step.capability === "chat.message.pin" && step.outcome === "done" && step.undo?.available);
-      assert.ok(pinRecord, `expected undoable chat.message.pin activity step in ${JSON.stringify(allSteps.slice(0, 10))}`);
+      const pinRecord = await until(async () => {
+        const activity = await httpOk<{ tasks: ActivityTask[] }>("identity.activity.list", { limit: 50 }, ada);
+        return activity.tasks.flatMap(task => task.steps).find(step =>
+          step.capability === "chat.message.pin" && step.resource?.id === dec2.id && step.outcome === "done" && step.undo?.available);
+      }, "undoable activity for the second pinned message");
       assert.equal(pinRecord.undo?.capability, "chat.message.unpin");
       await httpOk("identity.activity.undo", { operation: pinRecord.operation }, ada);
       const pinsAfterUndo = await ok<{ pins: PinView[] }>("chat.pin.list", { conversation: space }, ada);

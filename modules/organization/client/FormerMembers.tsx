@@ -261,6 +261,7 @@ export function FormerMembersPanel({ onRestored, onCountChange }: {
                       name: displayName,
                       picture: !erased && showAvatar ? member.picture : undefined,
                     }}
+                    avatarStyle={!erased && showAvatar ? undefined : "initials"}
                     size={32}
                   />
                 </span>

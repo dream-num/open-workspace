@@ -130,14 +130,18 @@ test("group collage sizing, stable order, cover upload/restore, manager inherita
   await expect(headerAvatar).toHaveAttribute("data-mode", "collage");
   await expect(headerAvatar).toHaveAttribute("data-collage-count", "4");
   await expect(headerAvatar).toHaveAttribute("data-avatar-size", "32");
-  const adaInitials = await headerAvatar.locator(".ch-collage-initial").allTextContents();
+  const adaPortraits = headerAvatar.locator("img.ch-collage-cell");
+  await expect(adaPortraits).toHaveCount(4);
+  const portraitOrder = await adaPortraits.evaluateAll((tiles) => tiles.map((tile) => tile.getAttribute("src")));
 
   // Verify Grace sees the exact same join-order member tiles in the collage.
   await openConversation(grace, fourGroup.id);
   const graceHeaderAvatar = grace.locator(".ch-conversation > header [data-testid='conversation-avatar']");
   await expect(graceHeaderAvatar).toHaveAttribute("data-mode", "collage");
   await expect(graceHeaderAvatar).toHaveAttribute("data-collage-count", "4");
-  expect(await graceHeaderAvatar.locator(".ch-collage-initial").allTextContents()).toEqual(adaInitials);
+  const gracePortraits = graceHeaderAvatar.locator("img.ch-collage-cell");
+  await expect(gracePortraits).toHaveCount(4);
+  expect(await gracePortraits.evaluateAll((tiles) => tiles.map((tile) => tile.getAttribute("src")))).toEqual(portraitOrder);
 
   // Verify Home row renders 40px collage with 4 members.
   await visit(ada, "#/chat");

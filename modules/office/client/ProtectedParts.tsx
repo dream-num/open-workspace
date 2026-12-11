@@ -39,18 +39,18 @@ export function ProtectedPartsDialog({ file, flush, onClose }: EditorDialogProps
   // What was protected a moment ago is on the server first.
   useEffect(() => { void flush().catch(() => undefined).then(load).catch((cause) => setError(messageOf(cause))); }, [flush, load]);
 
-  async function change(capability: string, part: PartView, input: object = {}) {
+  async function change(make: () => Promise<unknown>) {
     if (busy) return;
     setBusy(true);
     setError("");
-    try { await callCapability(capability, { file: file.id, part: part.id, ...input }); await load(); } catch (cause) { setError(messageOf(cause)); } finally { setBusy(false); }
+    try { await make(); await load(); } catch (cause) { setError(messageOf(cause)); } finally { setBusy(false); }
   }
   const people = (part: PartView) => {
     if (!part.people) return null;
     if (part.line.edit === "all") return <p className="parts-hint">{t("office.parts.reach.all")}</p>;
     return <PartPeople named={part.people} disabled={busy}
-      onAdd={part.you.manage ? ({ subject }) => void change("office.part.grant", part, { subject }) : undefined}
-      onRemove={part.you.manage ? ({ subject }: { subject: Subject }) => void change("office.part.revoke", part, { subject }) : undefined}/>;
+      onAdd={part.you.manage ? ({ subject }) => void change(() => callCapability("office.part.grant", { file: file.id, part: part.id, subject })) : undefined}
+      onRemove={part.you.manage ? ({ subject }: { subject: Subject }) => void change(() => callCapability("office.part.revoke", { file: file.id, part: part.id, subject })) : undefined}/>;
   };
 
   return <Dialog title={t("office.parts.title")} className="office-settings office-parts" onClose={onClose}>
@@ -66,8 +66,8 @@ export function ProtectedPartsDialog({ file, flush, onClose }: EditorDialogProps
           <span className="parts-hint">{t("office.parts.by")} <PersonChip id={part.createdBy} size={20}/></span>
         </div>
         {part.you.edit ? <span className="part-mark open">{t("office.parts.youEdit")}</span> : <span className="part-mark">{t("office.parts.youDoNot")}</span>}
-        {!part.you.passes && can(file, "canEdit") && <AskForPart file={file.id} part={part} ask="office.part.request"/>}
-        {part.you.manage && <button type="button" className="text-button" disabled={busy} aria-label={t("office.parts.removeNamed", { name })} onClick={() => void change("office.part.unprotect", part)}>{t("office.parts.remove")}</button>}
+        {!part.you.passes && can(file, "canEdit") && <AskForPart file={file.id} part={part} ask={(input) => callCapability("office.part.request", input)}/>}
+        {part.you.manage && <button type="button" className="text-button" disabled={busy} aria-label={t("office.parts.removeNamed", { name })} onClick={() => void change(() => callCapability("office.part.unprotect", { file: file.id, part: part.id }))}>{t("office.parts.remove")}</button>}
         {people(part)}
       </li>;
     })}</ul>}

@@ -14,7 +14,7 @@ import "./parts.css";
  */
 
 /** "Ask for access" to one part, and what became of it. */
-export function AskForPart({ file, part, ask }: { file: string; part: { id: string }; ask: string }) {
+export function AskForPart({ file, part, ask }: { file: string; part: { id: string }; ask: (input: { file: string; part: string }) => Promise<{ request?: WorkspaceRequest | null }> }) {
   const t = useT();
   const [state, setState] = useState<"idle" | "busy" | "asked" | "passes">("idle");
   const [request, setRequest] = useState<WorkspaceRequest>();
@@ -24,7 +24,7 @@ export function AskForPart({ file, part, ask }: { file: string; part: { id: stri
     setState("busy");
     setError("");
     try {
-      const { request: made } = await callCapability<{ request?: WorkspaceRequest | null }>(ask, { file, part: part.id });
+      const { request: made } = await ask({ file, part: part.id });
       setRequest(made ?? undefined);
       setState(made ? "asked" : "passes");
     } catch (cause) {
@@ -47,7 +47,7 @@ export default function PartsRefused({ refusal, onClose }: { refusal: PartsRefus
   return <Dialog title={t("workspace.parts.refusedTitle")} className="parts-refused" onClose={onClose}>
     <p>{t("workspace.parts.refused")}</p>
     <ul className="parts-list" aria-label={t("workspace.parts.list")}>
-      {refusal.parts.map((part) => <li key={part.id}><span className="parts-name">{part.name || t("workspace.parts.unnamed")}</span><AskForPart file={part.parent} part={part} ask={refusal.ask}/></li>)}
+      {refusal.parts.map((part) => <li key={part.id}><span className="parts-name">{part.name || t("workspace.parts.unnamed")}</span><AskForPart file={part.parent} part={part} ask={(input) => callCapability(refusal.ask, input)}/></li>)}
     </ul>
     <div className="dialog-actions"><button type="button" onClick={onClose}>{t("workspace.close")}</button></div>
   </Dialog>;

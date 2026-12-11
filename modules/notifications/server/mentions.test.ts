@@ -357,6 +357,26 @@ test("Chat: a telling tried again after it told tells nobody twice, and leaves t
   assert.deepEqual((await second.holds.pending(as("ada"))).mentions, []);
 });
 
+test("Chat: what a held mention tells does not depend on which of its two events is handed on first", async () => {
+  const { handle, clock, work, titles, silent } = await setUp();
+  // Carol muted the conversation; Bob did not. Each is picked by name in two messages, whose alert and mention event
+  // are handed on in either order.
+  silent.add("carol:m3");
+  silent.add("carol:m4");
+  await handle(chatAlert("bob", "m1", { requestid: "send-m1" }));
+  await handle(chatMention("bob", "m1", { requestid: "send-m1" }));
+  await handle(chatMention("bob", "m2", { requestid: "send-m2" }));
+  await handle(chatAlert("bob", "m2", { requestid: "send-m2" }));
+  await handle(chatAlert("carol", "m3", { requestid: "send-m3" }));
+  await handle(envelope("chat", "chat.mention.created", { mention: { kind: "person", id: "carol", resource: { workspace: "default", type: "chat.conversation", id: "room" }, anchor: { kind: "message", id: "m3" } }, author: { id: "ada", kind: "person" }, readable: true }, { subject: "room", requestid: "send-m3" }));
+  await handle(envelope("chat", "chat.mention.created", { mention: { kind: "person", id: "carol", resource: { workspace: "default", type: "chat.conversation", id: "room" }, anchor: { kind: "message", id: "m4" } }, author: { id: "ada", kind: "person" }, readable: true }, { subject: "room", requestid: "send-m4" }));
+  await handle(chatAlert("carol", "m4", { requestid: "send-m4" }));
+  clock.now += 5000;
+  await work();
+  assert.deepEqual(await titles("bob"), ["Ada Lovelace mentioned you in Chat", "Ada Lovelace mentioned you in Chat"]);
+  assert.deepEqual(await titles("carol"), ["Ada Lovelace mentioned you in a message", "Ada Lovelace mentioned you in a message"]);
+});
+
 test("Chat: an alert carries nothing of its person's choices; asked when due, one that tells nothing raises the marks alone, is undone like any other, and gives way to the mention's own event", async () => {
   const { holds, handle, clock, work, published, titles, silent, alertsAsked, down } = await setUp();
   const alert = (user: string, message: string) => chatAlert(user, message, { requestid: `send-${message}` });

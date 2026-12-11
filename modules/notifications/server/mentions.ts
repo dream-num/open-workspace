@@ -299,10 +299,17 @@ export function createMentionHolds(options: MentionHoldOptions): MentionHolds {
         if (!kept) return undefined;
         // The mention's own event of the same request, while its alert is held: what it asks is told in the alert's place
         // where the alert turns out to tell nothing (Chat's mention event of a member who muted the conversation is still
-        // told on the bell, as before MN1). Whether it does is asked only when it is due.
-        if (kept.state === "held" && kept.claimedAt === undefined && asks(kept.origin) && !kept.origin.otherwise && !mention.alert && kept.origin.requestId === context.requestId) {
-          await store.putMention({ ...kept, origin: { ...kept.origin, otherwise: pending.request }, order: Math.max(order, kept.order) });
-          return "kept" as const;
+        // told on the bell, as before MN1). Whether it does is asked only when it is due. Handled the other way round, the
+        // row becomes the alert with the same fallback, so what is told does not depend on which event came first.
+        if (kept.state === "held" && kept.claimedAt === undefined && kept.origin.requestId === context.requestId && !kept.origin.otherwise) {
+          if (asks(kept.origin) && !mention.alert) {
+            await store.putMention({ ...kept, origin: { ...kept.origin, otherwise: pending.request }, order: Math.max(order, kept.order) });
+            return "kept" as const;
+          }
+          if (!asks(kept.origin) && mention.alert && kept.request) {
+            await store.putMention({ ...kept, request: pending.request, origin: { ...kept.origin, alert: true, otherwise: kept.request }, order: Math.max(order, kept.order) });
+            return "kept" as const;
+          }
         }
         // Held or told already: once is enough. Handed on again, or older than the removal handled before it: nothing.
         if (kept.state !== "dropped" || order <= kept.order) return "kept" as const;

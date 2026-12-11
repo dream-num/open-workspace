@@ -230,7 +230,7 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
       if (!view) return undefined;
       if (view.protected && !await access.reaches(caller, id, "collaborate")) return undefined;
       const locked = await uploads.approvals?.lockSummary(caller.workspace, id);
-      return locked?.locked ? { ...view.capabilities, canEdit: false } : view.capabilities;
+      return locked?.locked ? { ...view.capabilities, canEdit: false, canProtect: false } : view.capabilities;
     },
     lockState: async (workspace, id) => uploads.approvals?.lockSummary(workspace, id),
     onExternalEdit: async (caller, id, collabRevision, contentHash) => {

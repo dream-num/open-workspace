@@ -258,3 +258,17 @@ The Arabic Copy control had computed direction RTL and a width of 59.33 px. The 
 The same build mounted a German, Brazilian Portuguese and Arabic document in three new contexts. Each loaded the selected native toolbar and exactly one off-language file, the English structured-field dictionary. The toolbar returned each package’s localized Bold label. The structured-field control returned Content Control in all three.
 
 Run `node --disable-warning=ExperimentalWarning tests/verification/office-locales/qualify.mts` on Node 24 with installed Chrome. The script compiles only the real Sheets and Docs entries. The application translation and release evidence is recorded in the [workspace language inventory](../parity/release-languages.md).
+
+## Protected parts (PP1)
+
+Compared with Google Sheets' **Data › Protect sheets and ranges** from its public help page ([Protect, hide, and edit sheets](https://support.google.com/docs/answer/1218656?hl=en)), not on screen: the on-screen comparison, with measured sizes, is not done in this package and is left to its reviewer.
+
+| Google Sheets | Here |
+| --- | --- |
+| A panel on the right, **Add a sheet or range**, tabs **Range** and **Sheet** | The SDK's own protection panel, from Data › Protect sheets and ranges and from Show › Protected ranges, with range and sheet; documents, presentations, smart tables and whiteboards open their SDK panels for sections, slides, elements, tables and records |
+| **Restrict who can edit this range**: Only you, Custom, Only domain, Copy permissions from another range | Only the people the protection names, or every editor of the file (`edit: named` or `all`); the people are the file's editors as the directory names them. "Only domain" and copying another range's permissions are not offered |
+| **Show a warning when editing this range** | Not offered: the SDK's panel has no warning mode |
+| The owner can always edit; editors cannot take permissions away from owners | The file's owner passes every protection. A manager of the file changes a protection and whom it names, and is limited by it until named (the owner's decision of 2026-12-11) |
+| "This shouldn't be used as a security measure": protected content can still be copied, printed and exported | The same holds for reading; changing is refused on the server for every way in. A whole copy of a file is refused to who does not pass every protection, who may ask its author for access |
+| No "only me can view" | No "no one else can view" either: every reader receives the whole document |
+

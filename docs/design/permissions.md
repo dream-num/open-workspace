@@ -211,7 +211,7 @@ decide(context, resource, action)
 
 This is stage 5 of the execution pipeline ([architecture.md, section 7](../architecture.md#7-capabilities-and-the-execution-pipeline)), behind the authorization service's four questions: one check, many checks, capabilities, explanation.
 
-**Capabilities** (AUTH-11) travel with every file a client receives: `canRead`, `canComment`, `canEdit`, `canCreateChild`, `canMove`, `canTrash`, `canDelete`, `canSeeAccess`, `canShare`, `canManageAccess`, `canCopy`, `canDuplicate`, `canPrint`, `canDownload`, `canExport`, `canReadHistory`, `canReadActivity`. A client shows and hides by them and never works out a role itself.
+**Capabilities** (AUTH-11) travel with every file a client receives: `canRead`, `canComment`, `canEdit`, `canCreateChild`, `canMove`, `canTrash`, `canDelete`, `canSeeAccess`, `canShare`, `canManageAccess`, `canCopy`, `canDuplicate`, `canPrint`, `canDownload`, `canExport`, `canReadHistory`, `canReadActivity`, `canProtect`. A client shows and hides by them and never works out a role itself.
 
 **Explanation** (AUTH-04) says where the answer comes from:
 
@@ -221,7 +221,7 @@ interface AccessExplanation {
   sources: { via: "direct" | "group" | "folder" | "drive" | "members" | "link"; on: ResourceRef; role: Role }[];
   actions: Record<Action, {
     allowed: boolean;
-    limitedBy?: { kind: "role" | "setting" | "policy" | "source" | "delegation"; where?: ResourceRef; needs?: Role };
+    limitedBy?: { kind: "role" | "setting" | "policy" | "source" | "delegation" | "part"; where?: ResourceRef; needs?: Role };
   }>;
 }
 ```
@@ -262,7 +262,7 @@ Every way in checks (AUTH-07). A hidden button is not a check.
 - In the browser the editors use the collaboration client's `IAuthzIoService`, which asks the server's authorization routes (`/universer-api/authz/…/batch_allowed`). The server answers each `UnitAction` with the workspace's action for that file and that person, so the SDK's own menus, shortcuts and context menus follow the same answer as the application's. For PDFs the application passes the file’s edit capability to the SDK when mounting its UI and registers its print plugin only where the file permits printing.
 - On the server every step of the collaboration service asks the workspace: `readUnitData` and joining a room need `read`, `submitChangeset` needs `edit`, or `comment` for a change made only of comments (`isCommentOnlyChangeset`). It refuses with `PERMISSION_DENIED`. Each participant is checked as themselves (DOC-05).
 - People in an open document are checked again every two seconds. When anyone's rights there changed, the service sends the room `update_permission_obj` and every editor asks again; someone who may no longer read is put out of the session, and the page, which asks for the file every three seconds, closes the document (AUTH-08).
-- **Protected parts** are permissions on something inside a document: a range, a sheet, a section, a slide. They narrow what an editor of the document may change and never widen what a viewer may do. The SDK keeps which part is protected, as an object of the document that moves with its content. The grants, to people, groups, departments and organization roles, live in the one authorization service as a narrowing under the file, like every other grant; the SDK asks it for each protected object, in the page and before the collaboration service accepts a change, and the people come from the directory ([decision 0095](../decisions/0095-protected-parts-in-the-authorization-service.md), which amends this paragraph: it said the SDK stored and evaluated them). Not built: package PP1.
+- **Protected parts** are permissions on something inside a document: a range, a sheet, a section, a slide. They narrow what an editor of the document may change and never widen what a viewer may do. The SDK keeps which part is protected, as an object of the document that moves with its content. The grants, to people, groups, departments and organization roles, live in the one authorization service as a narrowing under the file, like every other grant; the SDK asks it for each protected object, in the page and before the collaboration service accepts a change, and the people come from the directory ([decision 0095](../decisions/0095-protected-parts-in-the-authorization-service.md), which amends this paragraph: it said the SDK stored and evaluated them). How it works (PP1, in progress): a part is `office.part` under its `drive.file`, kept by the authorization service's parts of a resource ([its design](../../modules/authorization/DESIGN.md#parts-of-a-resource-pp1)). Making one is `protect`, an editor's action. Viewing a part is reading the file; changing it needs `edit` on the file and then being its owner, being named on it, or a line open to every editor; changing its protection needs `edit` and then being its owner, a manager of the file or a manager named on it. Only the file's owner passes every part; a manager is limited until named. In the page the editors ask every route of the SDK's authorization client, each object answered as itself; on the server the collaboration service's permission analysis names the parts each change touches, from every way in, and binding, unbinding, deleting a sheet and restoring a version are checked by hand ([Office's design](../../modules/office/DESIGN.md#protected-parts-pp1)). A whole copy (`duplicate`) is refused to whoever does not pass every part in effect, who may ask the part's author or the file's owner for access to it. There is no "no one else can view": every reader receives the whole content.
 
 ## 8. Data
 
@@ -296,6 +296,10 @@ Defined once and served to the page, MCP and the CLI alike:
 | `drive.admin.files.list`, `drive.admin.files.get` | The organization's action to see files in Admin: administrators, Drive administrators, auditors |
 | `drive.admin.settings.update`, with lock and unlock; `drive.admin.access.grant`, `drive.admin.access.revoke`; `drive.admin.owner.transfer` | The organization's action to administer files: administrators, Drive administrators |
 | `drive.admin.takeover` | Its own action, and the organization's policy |
+| `office.part.list`, `office.part.explain` | `read` on the file; who a part names for those who may see who has access or manage the part |
+| `office.part.protect` | `protect` on the file |
+| `office.part.update`, `office.part.unprotect`, `office.part.grant`, `office.part.revoke` | Managing the part: the file's owner and managers and the part's managers; anyone takes themselves off |
+| `office.part.request` | `read` on the file; decided with `workspace.request.decide` by the part's maker or the file's owner |
 
 Through MCP the writing ones are off until an organization's administrator turns them on. An assistant led astray by what a document says must not be able to share it. The `drive.admin` ones are not offered to MCP.
 

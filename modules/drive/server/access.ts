@@ -7,6 +7,7 @@ import type { ResourceRef } from "@open-workspace/core/resource";
 import type { ContentUse } from "@open-workspace/core/protection";
 import { normalizeTeamDriveGovernance, type TeamDriveRole } from "@open-workspace/core/team-drives";
 import type { AddressBookDirectoryPort, AddressBookPort } from "@open-workspace/server-core/address-book";
+import type { PartsRefusal } from "@open-workspace/core/parts";
 import type { AccessBoundary, AudienceGain, Authorization, Placement, Reach } from "@open-workspace/server-core/authorization";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { Caller } from "@open-workspace/server-core/documents";
@@ -405,6 +406,22 @@ export function filesAccess(repository: FilesRepository, authorization: Authoriz
     const context = caller.context ?? { workspace: caller.workspace, actor: { id: caller.user, name: caller.user, kind: "system" as const }, scopes: [], channel: "page" as const, requestId: "" };
     await authorization.protect(context, fileRef(caller.workspace, id), use);
   }
+  /**
+   * Refuses a whole copy of a file with protected parts the caller does not pass (PP1, the owner's decision 4 of
+   * 2026-12-11): strict wins over the file's own `duplicate`. The refusal names the parts, and the caller may ask each
+   * part's author or a manager of the file for access to it (office.part.request). The owner, and whoever passes every
+   * part, copies as before.
+   */
+  async function partsPassed(caller: Caller, id: string) {
+    if (!authorization?.unpassedParts || !caller.context) return;
+    const unpassed = await authorization.unpassedParts(caller.context, fileRef(caller.workspace, id));
+    if (!unpassed.length) return;
+    const names = unpassed.map((part) => part.name ? `"${part.name}"` : "a protected part").join(", ");
+    const detail: PartsRefusal = { parts: unpassed.map((part) => ({ type: part.type, id: part.id, name: part.name, kind: part.kind })) };
+    throw new WorkspaceError("forbidden", `A copy would take protected parts you may not change out of their protection: ${names}. Ask the part's author or a manager of the file for access to it.`, {
+      detail: detail as unknown as Record<string, never>, hint: "Ask for access to each part with office.part.request, then copy again.", hintCapabilities: ["office.part.request"],
+    });
+  }
   /** Which files of a catalog are under a protected place, whoever asks: one read of the protections for all of them. */
   async function protectedIds(workspace: string, catalog: OwnedFile[]) {
     return authorization?.protectedAmong ? authorization.protectedAmong(workspace, FILE, placementsOf(catalog)) : new Set<string>();
@@ -418,6 +435,7 @@ export function filesAccess(repository: FilesRepository, authorization: Authoriz
     reach,
     check,
     guard,
+    partsPassed,
     isProtected,
     protectedIds,
     /** Whether the content reaches the caller: `guard` as an answer. */

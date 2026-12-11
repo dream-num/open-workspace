@@ -145,6 +145,8 @@ export function draftsOf(options: DraftsOptions) {
     await readable(caller, id);
     const original = await allowed(caller, id, "duplicate");
     await unprotected(caller, id);
+    // A draft kept as a copy is a whole copy: protected parts the caller does not pass keep it from them (PP1).
+    await access.partsPassed(caller, id);
     const draft = await repository.draft(caller.workspace, id, caller.user);
     if (!draft) throw new WorkspaceError("not_found", "You have no draft of this file.");
     const parentId = await besides(caller, original);

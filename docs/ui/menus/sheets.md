@@ -45,7 +45,7 @@ Compared with Google Sheets, whose menu structure was read from the live product
 | Google's entry | Verdict | How, or why not | Verified |
 | --- | --- | --- | --- |
 | Show › Gridlines | Available | `ToggleGridlinesCommand` | Verified |
-| Show › Protected ranges | Available | `sheet-permission.operation.openPanel` | The protection panel opens |
+| Show › Protected ranges | Available | `sheet-permission.operation.openPanel` | The protection panel opens and lists the sheet's protected ranges, answered by the workspace (PP1) |
 | Show › Crosshair highlight | Added | `sheet.operation.toggle-crosshair-highlight`. Not at Google; follows the reading mode of WPS | `getCrosshairHighlightEnabled()` is true |
 | Show › Formula bar, Formulas | Disabled | The SDK has no switch at run time | |
 | Freeze | Available | Facade `setFrozenRows`, `setFrozenColumns`, and `SetSelectionFrozenCommand` | Verified |
@@ -97,7 +97,7 @@ Compared with Google Sheets, whose menu structure was read from the live product
 | Sort range › Advanced range sorting options | Available | `sheet.command.sort-range-custom` | The custom sort dialog ⚠ Only the command's success was confirmed |
 | Create a filter | Available | `sheet.command.smart-toggle-filter`. With a filter in place the label reads "Remove filter" | The filter's range is `A1:C5`, and it is removed when run again |
 | Add a slicer | Available | `sheet.operation.open-slicer-insert-dialog`. The SDK refuses when the selection is not inside a table or a pivot table, and the application says that the selection cannot be used | ⚠ Only the refusal was verified |
-| Protect sheets and ranges | Available | `sheet-permission.operation.openPanel` | The protection panel opens |
+| Protect sheets and ranges | Available | `sheet-permission.operation.openPanel` | The protection panel opens; a protection made there is kept by the workspace and holds for every way in (PP1; [compared with Google Sheets](../editor.md#protected-parts-pp1)) |
 | Named ranges | Available | `sidebar.operation.defined-name` | The defined names panel opens |
 | Data validation | Available | `data-validation.operation.open-validation-panel` | The rule list panel opens |
 | Split text to columns | Available | The application's own: detects comma, semicolon, tab, bar or space and writes to the cells on the right. The SDK's `splitTextToColumns` loses the last row when the range does not start in row 1 | All four rows split into two columns |

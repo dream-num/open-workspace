@@ -30,6 +30,9 @@ import { translateSettings, type ConfigDefinition } from "@open-workspace/core/c
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { fileLockRefusalMessage } from "@open-workspace/core/drive-approvals";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
+import { randomUUID } from "node:crypto";
+import { AUDIT_LOG } from "@open-workspace/server-core/audit";
+import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { agentCall } from "@open-workspace/server-core/agents";
 import { AI_DISCLOSURE_PORT, inspectAiProvenance, MAX_AI_INSPECT_BYTES } from "@open-workspace/server-core/ai-disclosure";
 import { BUS } from "@open-workspace/server-core/bus";
@@ -96,7 +99,7 @@ const settings: ConfigDefinition[] = [officeLicenseSetting, {
  */
 export const exchange: ServerModule = {
   manifest: {
-    id: "exchange", version: "0.1.0", platform: 1, requires: [COLLABORATION_STORAGE, CONFIGURATION], optional: [DOCUMENTS, MEMBERSHIPS, SERVICE_ACCOUNTS, TASKS, EVENTS, PASSAGE_SOURCES, BUS, OFFICE_REPOSITORY, CAPABILITIES, SERVER_SKILLS, { ...CALL_PRESENTATIONS, lookup: "on-use" }, { ...PENDING_CHANGES_PORT, lookup: "on-use" }, { ...BASE_RECORD_LOCKS, lookup: "on-use" }, { ...APPROVAL_BASE_RECORD_LOCKS, lookup: "on-use" }, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }],
+    id: "exchange", version: "0.1.0", platform: 1, requires: [COLLABORATION_STORAGE, CONFIGURATION], optional: [DOCUMENTS, MEMBERSHIPS, SERVICE_ACCOUNTS, TASKS, EVENTS, PASSAGE_SOURCES, BUS, OFFICE_REPOSITORY, CAPABILITIES, SERVER_SKILLS, { ...CALL_PRESENTATIONS, lookup: "on-use" }, { ...PENDING_CHANGES_PORT, lookup: "on-use" }, { ...BASE_RECORD_LOCKS, lookup: "on-use" }, { ...APPROVAL_BASE_RECORD_LOCKS, lookup: "on-use" }, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }, AUTHORIZATION, AUDIT_LOG],
     provides: [COLLABORATION, DOCUMENT_EXPORT, EDITOR_SNAPSHOTS, WORKTREE_ENGINE, PDF_PASSAGES, PRESENTATION_COLLAB, EMBEDDED_FILES], configuration: translateSettings(settings, { "zh-CN": settingsZhCN }),
     privileges: [
       {
@@ -154,7 +157,10 @@ export const exchange: ServerModule = {
       refused = await configureExchange({ license, licenseKey }).then(() => false, () => true);
     }
     if (refused) await configureExchange({});
-    const service = new UniverCollabService({ dbAdapter: checklistCommitDatabase(storage.database, storage.commitChecklist), runtime, ...(refused ? {} : { license, licenseKey }) });
+    // The service names the protected parts each change touches, for the checks of protected parts (PP1, parts.ts).
+    const service = new UniverCollabService({
+      dbAdapter: checklistCommitDatabase(storage.database, storage.commitChecklist), runtime, enableUnitPermissionAnalysis: true, ...(refused ? {} : { license, licenseKey }),
+    });
     const fileDirectory = resolve(config.data, "files");
     const fileService = new UniverFileService({
       database: storage.files,
@@ -274,6 +280,7 @@ export const exchange: ServerModule = {
       baseRecordLocks: () => services.find(BASE_RECORD_LOCKS),
       approvalRecordLocks: () => services.find(APPROVAL_BASE_RECORD_LOCKS),
       aiDisclosure: () => services.find(AI_DISCLOSURE_PORT),
+      authorization: services.find(AUTHORIZATION),
       brandedBlank: async (workspace, kind, id, name) => {
         const defaults = await readBrandingDefaults(configuration, workspace);
         return brandedBlankSnapshot(kind, id, name, defaults.effective);
@@ -554,6 +561,56 @@ export const exchange: ServerModule = {
       const answer = await collaborating.allowed(asked(request), [{ ...request.body, objectID: request.params.objectID }], true);
       return { error: answer.error, actions: answer.objectActions[0]?.actions ?? [] };
     });
+    /*
+     * Protected parts (PP1, decision 0095; parts.ts): the rest of what the SDK's authorization client asks, answered
+     * from the authorization service. Making and changing a part is the page's: a program calls office.part.* instead.
+     * Each change is recorded in the audit as the capability it stands for, as a program's call of it is.
+     */
+    const parts = collaborating.collaboration.parts;
+    const audit = services.find(AUDIT_LOG);
+    const partRoute = <T>(capability: string, work: (context: ExecutionContext, request: { body?: unknown; params?: unknown; query?: unknown }) => Promise<T>) =>
+      async (request: Parameters<typeof asked>[0] & { body?: unknown; params?: unknown; query?: unknown }, reply: { code(status: number): { send(body: unknown): unknown } }) => {
+        const context = asked(request);
+        const record = (outcome: "done" | WorkspaceError["code"], target?: string) => capability.endsWith(".list") ? undefined : audit?.add({
+          id: randomUUID(), workspace: context.workspace, at: Date.now(), actor: context.actor, channel: context.channel, capability, outcome, requestId: context.requestId,
+          operation: { service: "office", resource: { workspace: context.workspace, type: "office.part", id: target ?? "" } },
+        }).catch(() => undefined);
+        if (!parts) return reply.code(501).send({ error: { code: 501, message: "Protected parts need the authorization service." } });
+        try {
+          const answer = await work(context, request);
+          await record("done", (answer as { objectID?: string })?.objectID ?? (request.params as { objectID?: string } | undefined)?.objectID ?? (request.body as { objectID?: string } | undefined)?.objectID);
+          return answer;
+        } catch (error) {
+          if (!isWorkspaceError(error)) throw error;
+          await record(error.code, (request.params as { objectID?: string } | undefined)?.objectID ?? (request.body as { objectID?: string } | undefined)?.objectID);
+          const status = error.code === "not_found" ? 404 : error.code === "forbidden" ? 403 : error.code === "invalid_input" ? 400 : error.code === "conflict" ? 409 : 400;
+          return reply.code(status).send({ error: { code: status, message: error.message }, ...error.toBody() });
+        }
+      };
+    const page = { schema: { hide: true } } as const;
+    for (const [prefix, viewing] of [["/universer-api/authz", false], ["/universer-api/authz/view", true]] as const) {
+      // A document only shown changes no protection, whoever looks at it.
+      const shown = <T>(work: T) => viewing ? async () => { throw new WorkspaceError("forbidden", "This document is only shown here: nothing in it is changed."); } : work;
+      app.post<{ Params: { objectType: string }; Body: Record<string, unknown> }>(`${prefix}/:objectType/object`, { ...page, preHandler: allow("write", { instead: "office.part.protect" }) },
+        partRoute("office.part.protect", shown(async (context, request) => parts!.create(context, Number((request.params as { objectType: string }).objectType), (request.body ?? {}) as Record<string, unknown>))));
+      app.put<{ Params: { objectType: string; objectID: string }; Body: Record<string, unknown> }>(`${prefix}/:objectType/object/:objectID`, { ...page, preHandler: allow("write", { instead: "office.part.update" }) },
+        partRoute("office.part.update", shown(async (context, request) => parts!.update(context, (request.params as { objectID: string }).objectID, (request.body ?? {}) as Record<string, unknown>))));
+      app.post<{ Body: { unitID?: string; objectIDs?: string[]; actions?: UnitAction[] } }>(`${prefix}/-/object/list`, { ...page, preHandler: allow("read", { instead: "office.part.list" }) },
+        partRoute("office.part.list", async (context, request) => parts!.list(context, (request.body ?? {}) as { unitID?: string; objectIDs?: string[] })));
+      app.post(`${prefix}/:objectType/role`, { ...page, preHandler: allow("read", { instead: "office.part.list" }) }, async () => parts ? parts.roles() : { error: { code: 501, message: "" }, roles: [], actions: [], defaultStrategies: [] });
+      app.get<{ Querystring: { objectID?: string; unitID?: string } }>(`${prefix}/collaborator`, { ...page, preHandler: allow("read", { instead: "office.part.list" }) },
+        partRoute("office.part.list", async (context, request) => {
+          const { objectID = "", unitID = "" } = (request.query ?? {}) as { objectID?: string; unitID?: string };
+          return parts!.collaborators(context, objectID, unitID);
+        }));
+      for (const [method, how] of [["POST", "create"], ["PUT", "put"], ["PATCH", "update"], ["DELETE", "delete"]] as const) {
+        app.route<{ Body: Record<string, unknown>; Querystring: Record<string, string> }>({
+          method, url: `${prefix}/collaborator`, ...page, preHandler: allow("write", { instead: how === "delete" ? "office.part.revoke" : "office.part.grant" }),
+          handler: partRoute(how === "delete" ? "office.part.revoke" : "office.part.grant", shown(async (context, request) =>
+            parts!.changeCollaborators(context, how, { ...(request.query as Record<string, unknown> ?? {}), ...(request.body as Record<string, unknown> ?? {}) }))) as never,
+        });
+      }
+    }
     // The people named beside comments, as their organization shows them.
     app.get<{ Querystring: { userIDs?: string | string[] } }>("/universer-api/user/list", { preHandler: allow("read"), schema: { hide: true } }, async (request) => {
       const ids = [request.query.userIDs ?? []].flat().flatMap((value) => value.split(",")).filter(Boolean);

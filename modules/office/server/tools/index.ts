@@ -59,6 +59,9 @@ import { keepResources, withUniver } from "./headless.ts";
 import type { ToolKit } from "./kit.ts";
 import { ofUnit, onLatest, recorded, unitSessions, type UnitKind } from "./session.ts";
 import { rangeTools } from "./range.tools.ts";
+import { partRequests, partTools } from "./parts.tools.ts";
+import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
+import { REQUESTS } from "@open-workspace/server-core/requests";
 import { newSlides, slideTools } from "./slide.tools.ts";
 import type { NewSlide } from "./slides.ts";
 import { LOCALIZATION } from "@open-workspace/server-core/localization";
@@ -141,7 +144,7 @@ const documentRange = {
 };
 
 export const office: ServerModule = {
-  manifest: { id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS], provides: [PENDING_CHANGE_WORKTREE_PORT, OFFICE_FORMS_PORT, BASE_REPORTING_PORT], optional: [MINUTES_DOCUMENTS, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...BASE_RECORD_LOCKS, lookup: "on-use" }, { ...APPROVAL_BASE_RECORD_LOCKS, lookup: "on-use" }, FIRST_DAY_FILES, SETUP, { ...IDENTITY, lookup: "on-use" }, COLLABORATION, EMBEDDED_FILES, DOCUMENT_EXPORT, EVENTS, CAPABILITIES, TASKS, OFFICE_REPOSITORY, LOCALIZATION, WORKTREE_ENGINE, AUDIT_LOG, CONFIGURATION, MODELS, BLOB_STORAGE, REGION_POLICY, RESOURCE_LINKS, NOTIFICATIONS, STORAGE_QUOTA_PORT, { ...PENDING_CHANGES_PORT, lookup: "on-use" }, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }, { ...AI_FEEDBACK_PORT, lookup: "on-use" }], resourceLinks: [officeResourceLinks], configuration: translateSettings([...generationSettings, ...brandingSettings, ...worktreeStalenessSettings], { "zh-CN": settingsZhCN }), models: generationUses, aiFeatures: translateFeatures(generationFeatures, { "zh-CN": featuresZhCN }), events: [...Object.values(officeEvents), ...Object.values(localeEvents), ...reviewEventDefinitions, ...Object.values(officeBrandingEvents), ...Object.values(officeTemplateEvents)], privileges: [{
+  manifest: { id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS], provides: [PENDING_CHANGE_WORKTREE_PORT, OFFICE_FORMS_PORT, BASE_REPORTING_PORT], optional: [MINUTES_DOCUMENTS, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...BASE_RECORD_LOCKS, lookup: "on-use" }, { ...APPROVAL_BASE_RECORD_LOCKS, lookup: "on-use" }, FIRST_DAY_FILES, SETUP, { ...IDENTITY, lookup: "on-use" }, COLLABORATION, EMBEDDED_FILES, DOCUMENT_EXPORT, EVENTS, CAPABILITIES, TASKS, OFFICE_REPOSITORY, LOCALIZATION, WORKTREE_ENGINE, AUDIT_LOG, CONFIGURATION, MODELS, BLOB_STORAGE, REGION_POLICY, RESOURCE_LINKS, NOTIFICATIONS, STORAGE_QUOTA_PORT, { ...PENDING_CHANGES_PORT, lookup: "on-use" }, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }, { ...AI_FEEDBACK_PORT, lookup: "on-use" }, AUTHORIZATION, REQUESTS], resourceLinks: [officeResourceLinks], configuration: translateSettings([...generationSettings, ...brandingSettings, ...worktreeStalenessSettings], { "zh-CN": settingsZhCN }), models: generationUses, aiFeatures: translateFeatures(generationFeatures, { "zh-CN": featuresZhCN }), events: [...Object.values(officeEvents), ...Object.values(localeEvents), ...reviewEventDefinitions, ...Object.values(officeBrandingEvents), ...Object.values(officeTemplateEvents)], privileges: [{
     id: "office.templates.manage",
     name: "Office templates & branding",
     description: "Publishes, edits, and removes organization Office templates and sets Office branding defaults.",
@@ -166,6 +169,14 @@ export const office: ServerModule = {
         { role: "manager", coreRole: "manager", description: "Manages document worktrees and review settings." },
       ],
       notes: "Smart-table record and field permissions restrict editing only; read access is governed by the file grant.",
+    },
+    {
+      resourceKind: "office.part", label: "Protected part of a document",
+      roles: [
+        { role: "editor", coreRole: "editor", description: "Changes the protected range, sheet, section, slide or element, within what the file allows." },
+        { role: "manager", coreRole: "manager", description: "Also changes the protection and whom it names." },
+      ],
+      notes: "A narrowing under its Drive file (decision 0095): it never gives more than the file does, and only the file's owner passes every part.",
     },
     { resourceKind: "office.input", label: "Caller-supplied Office input", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }] },
     { resourceKind: "office.export", label: "Office file export", roles: [{ role: "viewer", coreRole: "viewer" }] },
@@ -703,6 +714,10 @@ export const office: ServerModule = {
 
     const getAiDisclosure = () => services.find(AI_DISCLOSURE_PORT);
     const getAiFeedback = () => services.find(AI_FEEDBACK_PORT);
+    // Protected parts (PP1): the authorization service keeps them; requests for access reach the part's author and the file's owner.
+    const partOptions = { authorization: () => services.find(AUTHORIZATION), collaboration: () => main, documents, requests: () => services.find(REQUESTS) };
+    services.find(AUTHORIZATION)?.registerParts?.({ type: "office.part", parent: "drive.file" });
+    services.find(REQUESTS)?.registerAccess(partRequests(partOptions));
     const tools = [...capabilities, ...rangeTools(kit), ...slideTools(kit, embedded, getAiDisclosure), ...baseTools(kit, getBaseRecordLocks), ...boardTools(kit), ...exportTools({
       documents, collaboration, convert: services.find(DOCUMENT_EXPORT)?.convert, fileOf, events, repository, locales, tasks: services.find(TASKS),
     })];
@@ -793,7 +808,8 @@ export const office: ServerModule = {
       staleTimer.unref?.();
     }
     return {
-      capabilities: [...queued, ...generated, ...own, ...review, ...samples, ...meetingDocuments, ...branding, ...templates],
+      // Protected parts need no headless editor: they read and submit through collaboration, outside the queue.
+      capabilities: [...queued, ...partTools(partOptions), ...generated, ...own, ...review, ...samples, ...meetingDocuments, ...branding, ...templates],
       close: async () => { if (staleTimer) clearInterval(staleTimer); },
     };
   },

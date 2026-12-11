@@ -134,6 +134,21 @@ Needs: T1, AP5; the models module's A1, A2, A6 and V5. Requirements GEN-001 to G
 | GEN-AT-10 | Ada describes a picture in Slides and in Docs, sees the preview before anything changes, and inserts it on her click at the saved revision; permissions, protected files, MIME/magic-byte validation and agent-review holds are enforced | GEN-009, GEN-010, GEN-011, GEN-012, GEN-014 | `apps/api/src/office-illustrations.test.ts` on SQLite and PostgreSQL over HTTP and MCP, `server/generate/illustration.test.ts`, `tests/bp19-illustrations.spec.ts` |
 | GEN-AT-11 | With an allowance of one, the second request of the month is refused with the allowance's name, its number and the day it starts again, in the page and over HTTP and MCP | GEN-013, GEN-014 | `apps/api/src/bp19-allowances.test.ts` on SQLite and PostgreSQL over HTTP and MCP, `modules/models/server/allowances.test.ts`, `tests/bp19-allowances.spec.ts` |
 
+## PP1: Protected parts in the one authorization service (in progress)
+
+Needs: W5, W8, the authorization service's parts (modules/authorization, PP1). [Decision 0095](../../docs/decisions/0095-protected-parts-in-the-authorization-service.md) and the owner's decisions of 2026-12-11 on issue #1294.
+
+- [x] Answer every route of the SDK's authorization client from the service (`server/parts.ts`, `server/exchange.ts`): create, update, list, roles, collaborators and their changes, `allowed` and `batch_allowed` per object; under `/authz/view` only reading.
+- [x] Check every change against the parts it touches: the service's permission analysis in a `commitChangeset` middleware, and binding, rebinding, unbinding, deleting a sheet and restoring a version by hand in `submitChangeset`; after a change, which parts the content holds.
+- [x] Content new to a file, a copy's, an import's or a browser-only document's, brings parts of its own before its unit is made.
+- [x] Programs: `office.part.list`, `.protect`, `.update`, `.unprotect`, `.grant`, `.revoke`, `.explain`, `.request`, on HTTP, MCP, the command line and flows; requests for access to a part reach its maker and the file's owner or a shared drive's managers.
+- [x] Copies: Drive's copy paths ask the service which parts a caller does not pass.
+- [x] Every editor's object permissions turned on in the page (`objectPermissionTypes`).
+- [ ] The people picker in the panels' slot for whom a part names (decision 0095, point 5): the SDK's own dialog is fed from the directory today.
+- [ ] The editor's panels for documents, presentations, smart tables and whiteboards checked in the page; a spec for Sheets and one other editor.
+
+Proves: `apps/api/src/protected-parts.test.ts` on SQLite and PostgreSQL.
+
 ## Every step
 
 The committed Office event scenarios exercise direct SDK and MCP writes, sheet regions after an OT merge, draft isolation, document/slide/chart changes, and replay after an outbox outage on SQLite and PostgreSQL. [Commit projection tests](server/commit-events.test.ts), [SDK and MCP scenarios](../../apps/api/src/agent-review.test.ts), [recovery tests](../../apps/api/src/office-tool-recovery.test.ts).

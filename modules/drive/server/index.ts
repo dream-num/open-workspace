@@ -663,6 +663,8 @@ export const files: ServerModule = {
       await checkCreation(caller, createdKind);
       // A copy of protected content takes it out of where it is protected: it needs what an export needs (EN2).
       await access.guard(caller, source, "export");
+      // A copy keeps nobody's protected parts from them: who does not pass one may not take it out whole (PP1).
+      await access.partsPassed(caller, source);
       const parentId = await besides(caller, original);
       const stored = await repository.content(workspace, source);
       if (bytesOnly && stored?.kind !== "bytes") throw new CatalogError("The uploaded file is unavailable.");

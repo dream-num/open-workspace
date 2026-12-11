@@ -1075,7 +1075,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
         )}
         {/* Calls not installed are not offered; turned off by the organization, the button stays, disabled with the reason (R8). */}
         {view.kind !== "ephemeral" && (view.may.call.allowed || view.may.call.why === "callsOff") && meetReady && <button type="button" className="ch-icon-button" aria-label={t("chat.call.start")}
-          title={refused(view.may.call) ?? t("chat.call.start")} disabled={calling || !view.may.call.allowed} onClick={() => void startCall()}><Phone size={20}/></button>}
+          aria-description={refused(view.may.call)} title={refused(view.may.call) ?? t("chat.call.start")} disabled={calling || !view.may.call.allowed} onClick={() => void startCall()}><Phone size={20}/></button>}
         {view.kind !== "ephemeral" && <a className="ch-icon-button" href={`#/chat/search?conversation=${encodeURIComponent(id)}`} aria-label={t("chat.searchConversation")} title={t("chat.searchConversation")}><Search size={20}/></a>}
         {view.kind !== "ephemeral" && !view.encrypted && (() => {
           const summaryReady = summaryAvail?.state === "ready";

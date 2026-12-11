@@ -755,7 +755,7 @@ test("RAT-01: where the organization turned calls off, a conversation's call but
     await openConversation(ada, room.id);
     const start = ada.getByRole("button", { name: "Start a call" });
     await expect(start).toBeDisabled();
-    await expect(start).toHaveAttribute("title", "Your organization has turned calls off. An administrator can turn Calls on in Admin › Apps.");
+    await expect(start).toHaveAccessibleDescription("Your organization has turned calls off. An administrator can turn Calls on in Admin › Apps.");
     const text = `Calls are off ${Date.now()}`;
     await send(ada, text);
     await expect(message(timeline(ada), text)).toBeVisible();

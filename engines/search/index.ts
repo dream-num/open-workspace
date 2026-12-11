@@ -54,6 +54,18 @@ export interface SearchEngineOptions {
   writerHeapBytes?: number;
 }
 
+/** SRC-013. Structural subset of the deployment's blob store for a future shared segment cache. */
+export interface SearchSnapshotStorage {
+  begin(key: string): Promise<{
+    write(bytes: AsyncIterable<Uint8Array>, options: { final: true }): Promise<unknown>;
+    commit(): Promise<{ size: number; sha256: string }>;
+    abort(): Promise<void>;
+  }>;
+  read(key: string): Promise<AsyncIterable<Uint8Array>>;
+}
+
+export interface SearchSnapshot { key: string; sha256: string; checkpoint: SearchCheckpoint }
+
 export interface SearchEngine {
   /** Atomically replace all passages of these resources and advance the disk checkpoint. */
   applyBatch(workspace: string, batch: SearchBatch): Promise<void>;
@@ -66,6 +78,8 @@ export interface SearchEngine {
   search(workspace: string, words: readonly string[], filter: SearchFilter, limit: number, after?: SearchCursor): Promise<SearchHit[]>;
   dropWorkspace(workspace: string): Promise<void>;
   stats(workspace: string): Promise<{ docs: number; segments: number; diskBytes: number; checkpoint?: SearchCheckpoint }>;
+  snapshotTo?(workspace: string, storage: SearchSnapshotStorage): Promise<SearchSnapshot>;
+  hydrateFrom?(workspace: string, storage: SearchSnapshotStorage, snapshot: SearchSnapshot): Promise<void>;
   close(): Promise<void>;
 }
 

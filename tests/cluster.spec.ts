@@ -53,7 +53,7 @@ test("an administrator sees the cluster, makes a token for a media machine that 
   await dialog.getByRole("textbox", { name: "Note" }).fill("The media machine");
   await dialog.getByRole("button", { name: "Make token" }).click();
   const command = dialog.getByRole("textbox", { name: "Command to join" });
-  await expect(command).toHaveValue(new RegExp(`^openworkspace join \\S+ --token owj_${cluster.id}\\.[A-Za-z0-9_-]+\\.${cluster.fingerprint} --roles media$`));
+  await expect(command).toHaveValue(new RegExp(`^ows join \\S+ --token owj_${cluster.id}\\.[A-Za-z0-9_-]+\\.${cluster.fingerprint} --roles media$`));
   await dialog.getByRole("button", { name: "Done" }).click();
   await expect(dialog).toBeHidden();
 

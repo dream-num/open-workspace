@@ -63,7 +63,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const off = await ok<{ mode: string; configured: boolean; testCommand: string; domains: string[] }>("mail.admin.overview.get");
     assert.equal(off.mode, "off");
     assert.equal(off.configured, false);
-    assert.equal(off.testCommand, "openworkspace add mail --test");
+    assert.equal(off.testCommand, "ows add mail --test");
     assert.equal((await ok<{ mode: string; reason: string }>("mail.status.get", {}, grace)).mode, "off");
     for (const id of ["mail.admin.overview.get", "mail.admin.connection.test"]) {
       const refused = await capability(id, {}, grace);

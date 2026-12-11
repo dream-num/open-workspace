@@ -49,6 +49,17 @@ export async function workIn(page: Page, workspace = "default") {
   expect((await page.request.put(api("session/workspace"), { data: { workspace } })).ok()).toBe(true);
 }
 
+/** Give two signed-in people an organization with its own directory, settings and incidents. */
+export async function workTogetherInNewOrganization(admin: Page, member: Page, name: string) {
+  const { id } = await call<{ id: string }>(admin, "organization.organization.create", { name });
+  await workIn(admin, id);
+  const { principal } = await (await member.request.get(api("session"))).json();
+  const invite = await call<{ id: string }>(admin, "organization.invitation.create", { email: principal.user.email, role: "member" });
+  expect((await member.request.post(api(`invitations/${invite.id}`))).ok()).toBe(true);
+  await workIn(member, id);
+  return id;
+}
+
 /** Restores open admission, then signs each fixture member in to the first organization. */
 export async function prepareAccounts(browser: Browser, ...people: string[]): Promise<[Page, ...Page[]]> {
   const adaName = "Ada Lovelace";

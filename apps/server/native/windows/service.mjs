@@ -18,7 +18,7 @@ function service() {
   return output && JSON.parse(output);
 }
 const executable = dir => join(dir, wrapper);
-const cli = dir => join(dir, "node_modules/@open-workspace/server/bin/open-workspace.mjs");
+const cli = dir => join(dir, "node_modules/@universpace/ows/bin/open-workspace.mjs");
 const samePath = (a, b) => resolve(a).toLowerCase() === resolve(b).toLowerCase();
 function xmlText(value) { return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;"); }
 function definition(dir) {

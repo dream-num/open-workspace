@@ -2,7 +2,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { expandSeries, type EventOccurrence } from "@open-workspace/intl/recurrence";
 import { epochMilliseconds, instant, type ITimeService } from "@open-workspace/intl/time";
-import type { OriginEvent, OriginEvents } from "@open-workspace/server-core/calls";
+import type { MeetAttendeeSync, OriginEvent, OriginEvents } from "@open-workspace/server-core/calls";
 import type { Events } from "@open-workspace/server-core/events";
 import { calendarEvents } from "./definitions.ts";
 import type { CalendarRepository, EventRecord } from "./repository.ts";
@@ -125,4 +125,14 @@ export function originEvents(options: { repository: CalendarRepository; events: 
       return result;
     },
   };
+}
+
+
+export async function syncAttachedMeetings(port: MeetAttendeeSync | undefined, context: ExecutionContext, record: EventRecord, cancelled = false) {
+  if (!port?.applySchedule) return;
+  const attendees = record.attendees.filter(id => !id.startsWith("google-guest:"));
+  for (const link of record.attachments) {
+    if (link.type !== "meet.meeting") continue;
+    await port.applySchedule(context, link.id, { event: record.id, organizer: record.createdBy, title: record.title, series: record.series, attendees, cancelled });
+  }
 }

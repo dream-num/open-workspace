@@ -36,7 +36,7 @@ export async function verifyLinuxPackage(packages) {
   await assert.rejects(access(override), { code: "ENOENT" });
   const env = { ...process.env, XDG_CONFIG_HOME: client, WORKSPACE_SERVER: origin };
   const install = file => packages.install(file, run);
-  const cli = (args, input) => run("/usr/bin/openworkspace", args, { env, input });
+  const cli = (args, input) => run("/usr/bin/ows", args, { env, input });
   const release = () => readlink(current);
   const running = async (enabled = "enabled") => {
     assert.equal(control("is-active", unit), "active");
@@ -88,7 +88,7 @@ export async function verifyLinuxPackage(packages) {
     assert.match(cli(["office", "doc", "read", "--input", "-"], JSON.stringify({ id: doc.id })), /Kept through upgrade/u);
     const credentials = { email: "native@example.com", password: "installed lantern orchard river" };
     const readDocument = await enrollServiceHttps({
-      data, port, credentials, cli: args => run("runuser", ["-u", "open-workspace", "--", "/usr/bin/openworkspace", ...args]),
+      data, port, credentials, cli: args => run("runuser", ["-u", "open-workspace", "--", "/usr/bin/ows", ...args]),
     });
     await writeFile(envFile, config);
     const retained = async (enabled = "enabled") => {

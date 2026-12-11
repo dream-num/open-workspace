@@ -20,7 +20,7 @@ const script = `const form = document.querySelector("form");
 const output = document.querySelector("p[role]");
 const token = location.hash.slice(1);
 history.replaceState(null, "", location.pathname);
-if (!token) { form.hidden = true; output.textContent = "Open the link printed by openworkspace start --login-link on this machine."; }
+if (!token) { form.hidden = true; output.textContent = "Open the link printed by ows start --login-link on this machine."; }
 form.addEventListener("submit", async event => {
   event.preventDefault();
   form.querySelector("button").disabled = true;

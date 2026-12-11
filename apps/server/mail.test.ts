@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, type SpawnOptions } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,10 +11,10 @@ import { fileURLToPath } from "node:url";
 import { addMailTest, releaseUrl, startMailTest, STALWART, waitForMailTest, waitForOwnedMail } from "./mail.testing.mjs";
 
 /*
- * `openworkspace add mail --test` (E1, MAIL-011, MAT-01) end to end on this machine, with the JMAP stand-in of
+ * `ows add mail --test` (E1, MAIL-011, MAT-01) end to end on this machine, with the JMAP stand-in of
  * tests/support packed as a release archive in Stalwart's place: fetched, checked by its checksum, unpacked, set to
  * listen on the loopback address only and to refuse other domains, Alice and Bob made and writing to each other, run
- * again without losing anything, and run by `openworkspace start` with the mail still there. The same acceptance runs
+ * again without losing anything, and run by `ows start` with the mail still there. The same acceptance runs
  * on the checksummed upstream release when WORKSPACE_TEST_STALWART=1 is selected.
  */
 
@@ -23,8 +23,8 @@ const loadClient = () => import("@open-workspace/mail-server/stalwart");
 
 async function fakeRelease(root: string) {
   const program = join(root, "program");
-  execFileSync("mkdir", ["-p", program]);
-  await writeFile(join(program, "stalwart"), `#!/bin/sh\nexec "${process.execPath}" "${standIn}" "$@"\n`, { mode: 0o755 });
+  await mkdir(program, { recursive: true });
+  await copyFile(standIn, join(program, "stalwart"));
   const archive = join(root, "stalwart-test.tar.gz");
   execFileSync("tar", ["-czf", archive, "-C", program, "stalwart"]);
   const bytes = await readFile(archive);
@@ -36,7 +36,8 @@ async function fakeRelease(root: string) {
     if (address === url) { fetched.push(address); return new Response(bytes); }
     return fetch(input, init);
   }) as typeof fetch;
-  return { release, fetcher, fetched };
+  const launch = (binary: string, args: string[], options: SpawnOptions) => spawn(process.execPath, [binary, ...args], options);
+  return { release, fetcher, fetched, launch };
 }
 
 test("the pinned release names upstream's macOS ARM64 archive with its checksum", () => {
@@ -50,13 +51,24 @@ for (const backend of ["stand-in", "upstream"] as const) test(`${backend}: add m
   timeout: 120_000, skip: backend === "upstream" && process.env.WORKSPACE_TEST_STALWART !== "1" && "set WORKSPACE_TEST_STALWART=1 to fetch and run the pinned release",
 }, async (t) => {
   const root = await mkdtemp(join(tmpdir(), "workspace-mail-test-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  let child: ReturnType<typeof spawn> | undefined;
+  t.after(async () => {
+    try {
+      if (child && child.exitCode === null && child.signalCode === null) {
+        const closed = once(child, "close");
+        child.kill("SIGTERM");
+        await closed;
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true, maxRetries: 3 });
+    }
+  });
   const stand = backend === "stand-in" ? await fakeRelease(root) : undefined;
   const cached = process.env.WORKSPACE_TEST_STALWART_ARCHIVE;
   const asset = STALWART.assets[`${process.platform}-${process.arch}` as keyof typeof STALWART.assets];
   const upstreamFetch = cached && asset ? async (input: Parameters<typeof fetch>[0], init?: RequestInit) =>
     String(input) === releaseUrl(STALWART.version, asset.file) ? new Response(await readFile(cached)) : fetch(input, init) : undefined;
-  const options = stand ? { platform: "test-os", release: stand.release, fetch: stand.fetcher } : { fetch: upstreamFetch };
+  const options = stand ? { platform: "test-os", release: stand.release, fetch: stand.fetcher, launch: stand.launch } : { fetch: upstreamFetch };
   const data = join(root, "data");
   const lines: string[] = [];
   const log = (line: string) => { lines.push(line); };
@@ -78,11 +90,10 @@ for (const backend of ["stand-in", "upstream"] as const) test(`${backend}: add m
   assert.equal(second.port, first.port);
   assert.ok(!lines.some((line) => line.startsWith("Made")), lines.join("\n"));
 
-  // `openworkspace start`: the instance runs beside the server, which is told where it is; the mail is still there.
+  // `ows start`: the instance runs beside the server, which is told where it is; the mail is still there.
   const env: Record<string, string | undefined> = {};
-  const child = await startMailTest(data, env);
+  child = await startMailTest(data, env, stand?.launch);
   assert.ok(child);
-  t.after(async () => { if (child.exitCode === null && child.signalCode === null) { const exited = once(child, "exit"); child.kill("SIGTERM"); await exited; } });
   assert.deepEqual({ ...env, WORKSPACE_MAIL_STALWART_SECRET: env.WORKSPACE_MAIL_STALWART_SECRET === first.secret }, {
     WORKSPACE_MAIL_STALWART_MODE: "test", WORKSPACE_MAIL_STALWART_URL: `http://127.0.0.1:${first.port}`, WORKSPACE_MAIL_STALWART_USER: "admin", WORKSPACE_MAIL_STALWART_SECRET: true,
   });
@@ -94,7 +105,7 @@ for (const backend of ["stand-in", "upstream"] as const) test(`${backend}: add m
   assert.deepEqual((await client.accounts()).map((account) => account.address).sort(), ["alice@openworkspace.test", "bob@openworkspace.test"]);
 
   // A deployment that names its own mail server keeps it, and nothing is started.
-  assert.equal(await startMailTest(data, { WORKSPACE_MAIL_STALWART_URL: "https://mail.example.com" }), undefined);
+  assert.equal(await startMailTest(data, { WORKSPACE_MAIL_STALWART_URL: "https://mail.example.com" }, stand?.launch), undefined);
 });
 
 test("mail readiness requires a domain list and detects a process exit during a pending request", { timeout: 5000 }, async (t) => {

@@ -8,11 +8,11 @@ import { promisify } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
 
 /*
- * `openworkspace add mail --test` (E1, MAIL-011; decision 0027): a Stalwart instance on this machine for the
+ * `ows add mail --test` (E1, MAIL-011; decision 0027): a Stalwart instance on this machine for the
  * demonstration domain openworkspace.test, with Alice and Bob. The command fetches upstream's official release,
  * pinned by version and checked by its checksum, keeps it under the data directory with SQLite, sets it to listen on
  * the loopback address only and to refuse every domain but the demonstration one, and makes Alice and Bob unless they
- * exist. Run again, it keeps the accounts, the mail and the secrets it made. `openworkspace start` then runs the
+ * exist. Run again, it keeps the accounts, the mail and the secrets it made. `ows start` then runs the
  * instance beside the workspace and gives the workspace its address (startMailTest). The workspace's packages never
  * contain Stalwart: the deployer's own command takes it from upstream (decision 0027, item 2).
  */
@@ -112,12 +112,12 @@ export function recoveryAdmin({ user, secret }) {
 }
 
 /** Runs the instance. In recovery mode it serves only its management on the loopback port; otherwise its listeners. */
-function run(binary, data, connection, recovery, childEnv) {
+function run(binary, data, connection, recovery, childEnv, launch = spawn) {
   const env = {
     ...process.env, ...childEnv, STALWART_RECOVERY_ADMIN: recoveryAdmin(connection), STALWART_HOSTNAME: "localhost", STALWART_PUBLIC_URL: `http://127.0.0.1:${connection.port}`,
     ...(recovery ? { STALWART_RECOVERY_MODE: "true", STALWART_RECOVERY_MODE_BIND: "127.0.0.1", STALWART_RECOVERY_MODE_PORT: String(connection.port) } : {}),
   };
-  return spawn(binary, ["--config", join(directory(data), "config.json")], { cwd: directory(data), env, stdio: ["ignore", "ignore", "pipe"] });
+  return launch(binary, ["--config", join(directory(data), "config.json")], { cwd: directory(data), env, stdio: ["ignore", "ignore", "pipe"] });
 }
 
 async function stop(child) {
@@ -155,6 +155,15 @@ const runTool = promisify(execFile);
 /** A backup and its source have the same port and credentials. Only this newly started process may answer. */
 async function ownsListener(pid, port) {
   if (!pid) return false;
+  if (process.platform === "win32") {
+    const { stdout } = await runTool(join(process.env.SystemRoot, "System32", "netstat.exe"), ["-ano", "-p", "tcp"],
+      { timeout: 2000, encoding: "utf8", windowsHide: true });
+    // With -a (without -q), a TCP row with no peer is a listener. State names can be localized.
+    return stdout.split(/\r?\n/).some(line => {
+      const [protocol, local, peer, , owner] = line.trim().split(/\s+/);
+      return protocol === "TCP" && local === `127.0.0.1:${port}` && peer === "0.0.0.0:0" && owner === String(pid);
+    });
+  }
   if (process.platform === "darwin") {
     try {
       const { stdout } = await runTool("/usr/sbin/lsof", ["-nP", "-a", "-p", String(pid), "-iTCP@127.0.0.1:" + port, "-sTCP:LISTEN", "-Fp"],
@@ -315,14 +324,14 @@ export async function addMailTest(options) {
   await prepareConfiguration(data);
   const request = admin(connection, fetcher);
 
-  const recovery = run(binary, data, connection, true, options.childEnv);
+  const recovery = run(binary, data, connection, true, options.childEnv, options.launch);
   try {
     await waitForOwnedMail(recovery, connection, fetcher);
     await provision(request, connection, log);
   } finally {
     await stop(recovery);
   }
-  const instance = run(binary, data, connection, false, options.childEnv);
+  const instance = run(binary, data, connection, false, options.childEnv, options.launch);
   try {
     await waitForOwnedMail(instance, connection, fetcher);
     await exchange(connection, fetcher, options.loadClient ?? installedClient);
@@ -331,25 +340,25 @@ export async function addMailTest(options) {
   }
   log(`Mail for ${TEST_DOMAIN} is ready on http://127.0.0.1:${connection.port}, on this machine only.`);
   log(`Alice (alice@${TEST_DOMAIN}) and Bob (bob@${TEST_DOMAIN}) exchanged a message; mail to other domains is refused.`);
-  log("Start the workspace again (openworkspace start) to run it beside the workspace. Admin › Apps › Mail shows it.");
+  log("Start the workspace again (ows start) to run it beside the workspace. Admin › Apps › Mail shows it.");
   return connection;
 }
 
 /**
- * Called by `openworkspace start`: where the local test was set up, gives the workspace its address and credential
+ * Called by `ows start`: where the local test was set up, gives the workspace its address and credential
  * as the deployment's settings and runs the instance beside the server, which stops it when it stops. A deployment
  * that names a mail server of its own keeps it.
  */
-export async function startMailTest(data, env = process.env, childEnv = {}) {
+export async function startMailTest(data, env = process.env, childEnv = {}, launch = spawn) {
   if (env.WORKSPACE_MAIL_STALWART_URL || !await exists(connectionFile(data))) return undefined;
   const connection = JSON.parse(await readFile(connectionFile(data), "utf8"));
   const binary = binaryOf(data, connection.version);
-  if (!await exists(binary)) throw new Error("The installed mail executable is missing. Repair it with openworkspace add mail --test.");
+  if (!await exists(binary)) throw new Error("The installed mail executable is missing. Repair it with ows add mail --test.");
   await prepareConfiguration(data);
   await freePort(connection.port);
   const admin = recoveryAdmin(connection);
   const logFile = await open(join(directory(data), "stalwart.log"), "a", 0o600);
-  const child = spawn(binary, ["--config", join(directory(data), "config.json")], {
+  const child = launch(binary, ["--config", join(directory(data), "config.json")], {
     env: { ...process.env, ...childEnv, STALWART_RECOVERY_ADMIN: admin, STALWART_HOSTNAME: "localhost", STALWART_PUBLIC_URL: `http://127.0.0.1:${connection.port}` },
     cwd: directory(data), stdio: ["ignore", logFile.fd, logFile.fd],
   });

@@ -119,7 +119,7 @@ test("a machine's turn to be upgraded waits until every other is heard from, ser
   await repository.serve("a", "pa", [{ role: "api", address: "10.0.0.1:3010" }], "ready", clock, 0);
   const silent = await upgradeTurn(repository, "a");
   assert.deepEqual([silent.ok, silent.away.map((away) => away.name)], [false, ["worker"]]);
-  assert.match(silent.away[0].reason, /not been heard from for 31 s.*openworkspace node remove w/);
+  assert.match(silent.away[0].reason, /not been heard from for 31 s.*ows node remove w/);
   await repository.setNodeState("w", "removed", clock);
   assert.equal((await upgradeTurn(repository, "a")).ok, true, "a removed machine waits for nothing");
   await repository.setNodeState("b", "draining", clock);
@@ -333,7 +333,7 @@ test("postgres: CL-05: every machine upgraded one at a time while people send co
   })();
   await wait(500);
 
-  // One machine at a time, as `openworkspace upgrade` does on each: its turn, its drain, the next release, back in the
+  // One machine at a time, as `ows upgrade` does on each: its turn, its drain, the next release, back in the
   // roster. While one is away, the other is refused its turn and nothing is installed on it.
   let machines = { first, second };
   const said: string[] = [];

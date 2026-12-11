@@ -36,7 +36,7 @@ A refusal has a `code`, a `message`, and often `detail`, `hint`, `retryable` and
 - `not_enabled`: the organization turned the service off. Tell the person; an administrator turns it on.
 - `conflict`: what you change changed, or the idempotency key was used for another call. Read again, or use a new key.
 - `retryable: true`: wait `retryAfter` seconds when it says, then send the same call again, unchanged.
-- Signing in again: a connection that ran out answers 401 over MCP; the client signs in again. On the command line, run `openworkspace login`.
+- Signing in again: a connection that ran out answers 401 over MCP; the client signs in again. On the command line, run `ows login`.
 
 ## Sending a change again
 

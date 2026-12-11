@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { capabilityLabel } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { UserText } from "@open-workspace/client-core/text";
 import { CalendarDays, ClipboardList, ExternalLink, FileText, KeyRound, Mail } from "@open-workspace/client-core/ui/icons";
@@ -74,7 +75,9 @@ function PlanActs({ request }: { request: WorkspaceRequest }) {
   const t = useT();
   if (!request.plan) return null;
   return <ol className="rq-plan">{request.plan.acts.map((act, index) => <li key={index} data-capability={act.capability}>
-    <strong><UserText>{act.description}</UserText></strong> <code>{act.capability}</code>
+    <details><summary><strong><UserText>{capabilityLabel(t, act.capability, act)}</UserText></strong></summary>
+      <code>{act.capability}</code>
+    </details>
     {act.target && <div><UserText>{t("identity.request.plan.on", { type: act.target.type, id: act.target.id })}</UserText></div>}
     <pre><UserText>{JSON.stringify(act.input, null, 2)}</UserText></pre>
     {act.why && <div><UserText>{t("identity.request.plan.why", { why: act.why })}</UserText></div>}
@@ -87,6 +90,8 @@ export function RequestPreview({ request, mail, reviewingMail }: {
   const t = useT();
   const { resource, shown } = request;
   const action = calendarAction(request);
+  const description = request.capability && (!request.description || request.description === request.capability)
+    ? capabilityLabel(t, request.capability, { input: request.input }) : request.description;
   const access = request.kind === "access";
   const calendar = /^calendar\.event\./.test(request.capability ?? "");
   const publication = shown?.site;
@@ -124,7 +129,7 @@ export function RequestPreview({ request, mail, reviewingMail }: {
         : <h2>{t(label)}</h2>}
     </div>{access && resource && request.mayDecide && <a className="rq-file-link" href={`/d/${encodeURIComponent(resource.id)}`}>
       {t("identity.request.openFile")}<ExternalLink size={15}/></a>}</div>}
-    {request.description && !access && !mail && !action && <p><UserText>{request.description}</UserText></p>}
+    {description && !access && !mail && !action && <p><UserText>{description}</UserText></p>}
     <FactList rows={rows}/>
     {request.message && !request.systemMessage && <section className="rq-prose"><h3>{t("identity.request.message")}</h3><p><UserText>{request.message}</UserText></p></section>}
     {reviewingMail && !mail && <p role="alert">{t("identity.request.mail.unavailable")}</p>}

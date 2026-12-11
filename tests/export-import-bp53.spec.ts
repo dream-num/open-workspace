@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { expect, test } from "@playwright/test";
-import { api, call, closeAccounts, PAGE, prepareAccounts, visit, workIn } from "./support/accounts";
+import { api, call, closeAccounts, PAGE, prepareAccounts, sessionUserId, visit, workIn } from "./support/accounts";
 import { createZipArchive } from "../platform/server-core/src/data-export.ts";
 
 /*
@@ -82,6 +82,7 @@ test("BP53: member self-service Google Takeout & admin-for-member Feishu imports
   const [hedy] = pages;
   const memberContext = await browser.newContext();
   const grace = await memberContext.newPage();
+  let memberId: string | undefined;
 
   try {
     const stamp = Date.now();
@@ -104,6 +105,7 @@ test("BP53: member self-service Google Takeout & admin-for-member Feishu imports
       headers: { origin: PAGE },
     });
     expect(made.ok(), await made.text()).toBe(true);
+    memberId = await sessionUserId(grace);
     await workIn(grace, org.id);
 
     // -------------------------------------------------------------------------
@@ -265,6 +267,11 @@ test("BP53: member self-service Google Takeout & admin-for-member Feishu imports
       }
     }
   } finally {
+    // Open admission also adds the imported account to the shared directory alongside the test directory's Grace.
+    if (memberId) {
+      await workIn(hedy);
+      await call(hedy, "organization.member.remove", { userId: memberId });
+    }
     await memberContext.close().catch(() => undefined);
     await closeAccounts(pages);
   }

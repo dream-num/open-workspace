@@ -211,7 +211,7 @@ export const clusterCapabilities = {
   createToken: {
     ...base, id: "workspace.cluster.token.create", kind: "command", effect: "write", idempotent: false, oneTimeResult: true, requires: { scopes: ["write"] },
     acts: [{ act: "create", resource: "workspace.token", undo: "workspace.cluster.token.revoke" }],
-    description: "Makes a token a new machine joins the cluster with, for the roles named: openworkspace join <address> --token <token>. The token is shown once; it lives an hour and is used once unless said otherwise. For the deployment's administrators.",
+    description: "Makes a token a new machine joins the cluster with, for the roles named: ows join <address> --token <token>. The token is shown once; it lives an hour and is used once unless said otherwise. For the deployment's administrators.",
     input: {
       type: "object", additionalProperties: false, required: ["roles"],
       properties: {
@@ -247,7 +247,7 @@ export const clusterCapabilities = {
   enable: {
     ...base, id: "workspace.cluster.enable", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
     acts: [{ act: "enable", resource: "workspace.cluster" }],
-    description: "Turns this one-machine installation into the first machine of a cluster (openworkspace cluster enable). It checks that the PostgreSQL database, the S3-compatible object store and the bus named answer, that the database holds no other workspace, that nothing kept here cannot move, and that this machine's environment does not set other stores; with check it stops there and answers the checks. Otherwise the server moves the data, the files and the settings to those stores the next time it starts, and becomes the cluster's first machine, ready for tokens; on the command line, with the server stopped, the move is made at once. Answers the checks, what happens next and, once moved, the cluster and this machine. For the deployment's administrators.",
+    description: "Turns this one-machine installation into the first machine of a cluster (ows cluster enable). It checks that the PostgreSQL database, the S3-compatible object store and the bus named answer, that the database holds no other workspace, that nothing kept here cannot move, and that this machine's environment does not set other stores; with check it stops there and answers the checks. Otherwise the server moves the data, the files and the settings to those stores the next time it starts, and becomes the cluster's first machine, ready for tokens; on the command line, with the server stopped, the move is made at once. Answers the checks, what happens next and, once moved, the cluster and this machine. For the deployment's administrators.",
     input: {
       type: "object", additionalProperties: false,
       properties: {

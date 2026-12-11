@@ -1,9 +1,10 @@
 import { after } from "node:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { keptConnectionsContract } from "@open-workspace/server-core/kept-connections/testing";
 import { databaseKinds, openWorkspaceDatabase } from "./open.ts";
+import { removeTestDirectory } from "./testing/directory.ts";
 import { startTestPostgres } from "./testing/postgres.ts";
 
 /*
@@ -18,7 +19,7 @@ for (const engine of databaseKinds) {
     const directory = await mkdtemp(join(tmpdir(), "workspace-kept-"));
     const postgres = engine === "postgres" ? await startTestPostgres() : undefined;
     const db = await openWorkspaceDatabase(engine, { directory, url: await postgres?.database() });
-    closing.push(async () => { await db.close(); await postgres?.stop(); await rm(directory, { recursive: true, force: true }); });
+    closing.push(async () => { await db.close(); await postgres?.stop(); removeTestDirectory(directory); });
     return db.cluster;
   });
 }

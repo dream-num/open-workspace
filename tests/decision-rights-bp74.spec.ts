@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { api, call, closeAccounts, PAGE, prepareAccounts, visit, workIn } from "./support/accounts";
+import { api, call, closeAccounts, PAGE, prepareAccounts, sessionUserId, visit } from "./support/accounts";
 
 /*
  * BP74 — Admin › Decision rights matrix CRUD, CSV export/import, "Who decides this?" live tester,
@@ -14,7 +14,7 @@ const DEVICE = "urn:ietf:params:oauth:grant-type:device_code";
 
 let accounts: Page[];
 test.beforeAll(async ({ browser }) => {
-  accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
+  accounts = await prepareAccounts(browser);
 });
 test.afterAll(async () => {
   if (accounts?.[0]) {
@@ -56,15 +56,9 @@ test("BP74: Admin Decision rights matrix CRUD, CSV export/import, Who decides te
   const [hedy] = accounts;
   const stamp = Date.now();
   await hedy.setViewportSize({ width: 1440, height: 900 });
-  await workIn(hedy, "default");
   // BP93: Enable `decisions.governance` (default OFF) before testing BP74 decision rights matrix & without_review.
   await call(hedy, "admin.featureSuites.set", { suiteId: "decisions.governance", enabled: true });
-  await hedy.reload({ waitUntil: "networkidle" });
-
-  const hedySession = (await (await hedy.request.get(api("session"))).json()) as {
-    principal: { user: { id: string; name: string } };
-  };
-  const hedyId = hedySession.principal.user.id;
+  const hedyId = await sessionUserId(hedy);
   const ruleType = `expense-exception-${stamp}`;
   const csvRuleType = `travel-policy-${stamp}`;
 
@@ -200,10 +194,24 @@ test("BP74: Admin Decision rights matrix CRUD, CSV export/import, Who decides te
   });
   expect(autoRes.ok(), await autoRes.text()).toBe(true);
 
-  await visit(hedy, `#/decisions/${encodeURIComponent(autoDec.id)}`);
-  await expect(hedy.getByTestId("decision-state-badge")).toHaveText("Decided");
-  await expect(hedy.getByTestId("agent-without-review-pill")).toContainText("Decided by an agent without review");
-  await hedy.getByTestId("agent-reopen-btn").click();
-  await expect(hedy.getByTestId("decision-state-badge")).toHaveText("Ready");
-  await expect(hedy.getByTestId("decision-detail")).toContainText("Reopened 1×");
+  // An urgent notification must leave Reopen reachable even outside working hours.
+  const { allowP0OutsideHours } = await call<{ allowP0OutsideHours: boolean }>(hedy, "notifications.attention.preferences.get");
+  let ids: string[] = [];
+  try {
+    await call(hedy, "notifications.attention.preferences.update", { allowP0OutsideHours: true });
+    const notice = await call<{ ids: string[] }>(hedy, "notifications.attention.create", {
+      kind: "admin.incident.open", title: "Delivery incident", level: "P0", levelReason: "Delivery is blocked", decision: false,
+    });
+    ids = notice.ids;
+    await visit(hedy, `#/decisions/${encodeURIComponent(autoDec.id)}`);
+    await expect(hedy.getByTestId("decision-state-badge")).toHaveText("Decided");
+    await expect(hedy.getByTestId("agent-without-review-pill")).toContainText("Decided by an agent without review");
+    await expect(hedy.getByTestId("who-decides-section").getByTestId("attention-card")).toBeVisible();
+    await hedy.getByTestId("agent-reopen-btn").click();
+    await expect(hedy.getByTestId("decision-state-badge")).toHaveText("Ready");
+    await expect(hedy.getByTestId("decision-detail")).toContainText("Reopened 1×");
+  } finally {
+    if (ids.length) await call(hedy, "notifications.notification.remove", { ids });
+    await call(hedy, "notifications.attention.preferences.update", { allowP0OutsideHours });
+  }
 });

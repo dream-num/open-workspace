@@ -1,8 +1,9 @@
-import { callCardState, chatRoute, DEFAULT_QUICK_REACTIONS, describeHistory, type CallNotice, type ChatApprovalCard, type ChatAuthor, type ChatMessage, type ChatPerson, type ConversationView, type FileCard, type Notice, type TakeBackPolicy, type TodoReminderCard } from "@open-workspace/chat-contracts";
+import { callCardState, chatRoute, DEFAULT_QUICK_REACTIONS, TODO_REMINDER_EVENT, TODO_REMINDER_MESSAGE_PREFIX, describeHistory, type CallNotice, type ChatApprovalCard, type ChatAuthor, type ChatMessage, type ChatPerson, type ConversationView, type FileCard, type Notice, type TakeBackPolicy, type TodoReminderCard } from "@open-workspace/chat-contracts";
 import { Quote } from "./Quote";
 import type { TranslatedMention } from "@open-workspace/core/translation";
 import { routes } from "@open-workspace/core/api";
 import type { ResolvedCard, ResolvedCardKind, ResolvedCardOk, ResourceLinkTarget } from "@open-workspace/core/resource-links";
+import { useLiveEvents } from "@open-workspace/client-core/live";
 import { displayDate } from "@open-workspace/client-core/model";
 import { withReturn } from "@open-workspace/core/navigation";
 import type { AgentFace, AgentOwnerBadge, FaceState } from "@open-workspace/core/agent-face";
@@ -17,7 +18,7 @@ import { DRIVE_FILE_TYPE, DRIVE_FOLDER_TYPE, isDriveFileCardType } from "@open-w
 import { errorText, ProductIcon } from "@open-workspace/client-core/shell";
 import { Bookmark, Check, CircleCheck, CirclePause, Clock3, EllipsisVertical, File, Globe, Link as LinkIcon, ListChecks, Mail, MessageCircleReply, MoveToInbox, Pencil, Pin, Play, Reply, SmilePlus, Star, StarFilled, Trash2, Undo2, Users, Video } from "@open-workspace/client-core/ui/icons";
 import { uploadIcon, viewerFor } from "@open-workspace/client-core/uploads";
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { chatApi } from "./api";
 import { EmojiPicker } from "./Emoji";
 import { FileCardAccess } from "./FileCardAccess";
@@ -358,6 +359,28 @@ export function VoiceMessage({ message }: { message: ChatMessage }) {
   </div>;
 }
 
+/** A public post can reach the thread before the worker has recorded its reminder. */
+function PendingTodoReminder({ conversation, message }: { conversation: string; message: string }) {
+  const [card, setCard] = useState<TodoReminderCard>();
+  const version = useRef(0);
+  const refresh = useCallback(async () => {
+    const reading = ++version.current;
+    const fresh = await chatApi.message(conversation, message).catch(() => undefined);
+    if (reading === version.current) setCard(fresh?.todoReminder);
+  }, [conversation, message]);
+
+  useLiveEvents([TODO_REMINDER_EVENT], (event) => {
+    const data = event.data as { conversation?: string; message?: string };
+    if (data.conversation === conversation && data.message === message) void refresh();
+  }, () => { setCard(undefined); void refresh(); });
+  useEffect(() => {
+    // The event may already have arrived while the thread's first page was in flight.
+    void refresh();
+    return () => { ++version.current; };
+  }, [refresh]);
+  return card ? <TodoReminderCardView card={card}/> : null;
+}
+
 /** Live card under a space agent's to-do reminder: the owner marks it done right from the card (AGH-234). */
 function TodoReminderCardView({ card }: { card: TodoReminderCard }) {
   const t = useT();
@@ -606,6 +629,8 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
   const [original, setOriginal] = useState(false);
   // A voice message's words are behind "View transcript"; a translation beside words not shown would stand alone.
   const app = message.sender.kind === "app";
+  const pendingTodoReminder = !message.todoReminder && conversation.kind === "space" && message.sender.kind === "app"
+    && (message.sender.personalAgent || message.sender.organizationAgent) && message.id.startsWith(TODO_REMINDER_MESSAGE_PREFIX);
   const mine = !app && message.sender.id === me;
   const readable = Boolean(message.text && !message.voice && !message.unavailable && !message.removed && !message.notice);
   const canTranslate = Boolean(actions.translate && readable && !translation);
@@ -947,6 +972,7 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
         )}
         {message.agentAnswer && <AnswerFeedback message={message} conversation={conversation}/>}
         {message.todoReminder && <TodoReminderCardView card={message.todoReminder}/>}
+        {pendingTodoReminder && <PendingTodoReminder key={message.id} conversation={conversation.id} message={message.id}/>}
         {message.approvalCard && <ApprovalCardView card={message.approvalCard} conversationId={conversation.id} messageId={message.id}/>}
         {message.meetingProposal && <MeetingProposalCard proposal={message.meetingProposal} conversation={conversation} me={me} people={people} meetReady={meetReady}/>}
         {message.poll && <PollCard poll={message.poll} conversation={conversation} me={me} people={people}/>}

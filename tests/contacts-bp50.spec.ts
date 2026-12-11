@@ -27,7 +27,7 @@ test("BP50: Contacts tabs, Other contacts, shared external, browsable Directory,
 
     // 1. Admin › Apps › Contacts: create an organization-wide Shared external contact.
     await page.goto(server.origin + "/#/admin/p/contacts.external");
-    await expect(page.getByRole("heading", { name: "Shared external contacts" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Shared external contacts", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Add external contact" }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByLabel("Full name").fill("Acme Support Desk");
@@ -39,7 +39,7 @@ test("BP50: Contacts tabs, Other contacts, shared external, browsable Directory,
 
     // 2. Open Contacts app & create a personal Label + Contact assigned to it.
     await page.goto(server.origin + "/#/contacts");
-    await expect(page.getByRole("heading", { name: "My contacts" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "My contacts", exact: true })).toBeVisible();
 
     await page.getByRole("button", { name: "Create label" }).click();
     await dialog.getByLabel("Label name").fill("Clients");
@@ -78,7 +78,7 @@ test("BP50: Contacts tabs, Other contacts, shared external, browsable Directory,
 
     // 4. Other contacts tab: promote Alex Other -> My contacts, dismiss Dismiss Me.
     await page.getByRole("button", { name: "Other contacts" }).click();
-    await expect(page.getByRole("heading", { name: "Other contacts" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Other contacts", exact: true })).toBeVisible();
     await expect(page.getByText("alex.other@partner.example")).toBeVisible();
     await page.getByRole("button", { name: "Add to contacts" }).first().click();
     await expect(page.locator(".ct-notice")).toContainText("Added to your contacts.");
@@ -87,7 +87,7 @@ test("BP50: Contacts tabs, Other contacts, shared external, browsable Directory,
 
     // 5. Shared external tab: verify admin-created Acme Support Desk appears.
     await page.getByRole("button", { name: "Shared external" }).click();
-    await expect(page.getByRole("heading", { name: "Shared external contacts" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Shared external contacts", exact: true })).toBeVisible();
     await expect(page.getByText("Acme Support Desk")).toBeVisible();
     await expect(page.getByText("support@acme.example")).toBeVisible();
 

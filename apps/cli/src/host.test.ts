@@ -142,7 +142,7 @@ test("service definitions quote paths with spaces and shell/PowerShell/systemd m
   const win = renderServiceDefinition({ platform: "win32", data: trickyData, port: 3443, lanHttps: true });
   // Must use single-quoted PowerShell literals (doubling single quotes) so $(calc) is never evaluated.
   assert.match(win.content, /\$dataDir = 'C:\\Program Files\\OWS''s \$\(calc\) "dir"'/);
-  assert.match(win.content, /\$binaryPath = 'openworkspace\.cmd start --service --data "C:\\Program Files\\OWS''s \$\(calc\) \\"dir\\"" --port 3443 --lan-https'/);
+  assert.match(win.content, /\$binaryPath = 'ows\.cmd start --service --data "C:\\Program Files\\OWS''s \$\(calc\) \\"dir\\"" --port 3443 --lan-https'/);
   assert.doesNotMatch(win.content, /\$binaryPath = "/);
 
   const linux = renderServiceDefinition({

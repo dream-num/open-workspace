@@ -150,7 +150,7 @@ function MakeToken({ shared, url, onClose }: { shared: boolean; url: string; onC
       setFailure("");
     } catch (error) { setFailure(errorText(error)); } finally { setBusy(false); }
   };
-  const command = made && `openworkspace join ${url} --token ${made} --roles ${roles.join(",")}`;
+  const command = made && `ows join ${url} --token ${made} --roles ${roles.join(",")}`;
 
   return <Dialog title={t("admin.cluster.makeToken")} onClose={() => { if (!busy) onClose(); }}>
     {!made ? <>

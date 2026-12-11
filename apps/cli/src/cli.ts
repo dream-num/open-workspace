@@ -1,6 +1,8 @@
+import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { chmod, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
-import { basename, extname, join, relative, sep } from "node:path";
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { basename, dirname, extname, join, relative, sep } from "node:path";
+import { promisify } from "node:util";
 import { CONTENT_KIND, routes } from "@open-workspace/core/api";
 import { hintFor, type ErrorBody, type ErrorCode } from "@open-workspace/core/errors";
 import { accountRoutes } from "@open-workspace/core/accounts";
@@ -119,7 +121,7 @@ const usageError = (message: string) => new CliError(message, exitCodes.usage);
 const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 const SCOPES = new Set(["read", "write", "administer"]);
 const NOT_SIGNED_IN = "unauthenticated: Not signed in.";
-const SIGN_IN = "Run openworkspace login first; a workspace of one's own needs none.";
+const SIGN_IN = "Run ows login first; a workspace of one's own needs none.";
 
 export const usage = `Open Workspace from a terminal.
 
@@ -202,25 +204,31 @@ async function loadSetup(terminal: Terminal): Promise<SetupSession | undefined> 
   const text = await readFile(setupWhere(terminal), "utf8").catch(() => undefined);
   return text ? JSON.parse(text) as SetupSession : undefined;
 }
-async function saveSetup(terminal: Terminal, session: SetupSession) {
-  const file = setupWhere(terminal);
-  await mkdir(join(terminal.configDirectory, "open-workspace"), { recursive: true, mode: 0o700 });
-  // The cookie is the administrator's session: nobody else on the machine reads it.
-  await writeFile(file, JSON.stringify(session, null, 2), { mode: 0o600 });
-  await chmod(file, 0o600);
-}
 
 async function load(terminal: Terminal): Promise<Stored | undefined> {
   const text = await readFile(where(terminal), "utf8").catch(() => undefined);
   return text ? JSON.parse(text) as Stored : undefined;
 }
 
-async function save(terminal: Terminal, stored: Stored) {
-  const file = where(terminal);
-  await mkdir(join(terminal.configDirectory, "open-workspace"), { recursive: true, mode: 0o700 });
-  // The tokens are the person's: nobody else on the machine reads them.
-  await writeFile(file, JSON.stringify(stored, null, 2), { mode: 0o600 });
-  await chmod(file, 0o600);
+async function saveSession(file: string, session: Stored | SetupSession) {
+  await mkdir(dirname(file), { recursive: true, mode: 0o700 });
+  const temporary = `${file}.${randomUUID()}`;
+  try {
+    // Windows ignores POSIX mode bits. Create a private file before writing any cookie or token to it.
+    if (process.platform === "win32") {
+      const powershell = join(process.env.SystemRoot!, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+      await promisify(execFile)(powershell, ["-NoProfile", "-NonInteractive", "-Command", `
+        $ErrorActionPreference = 'Stop'
+        $user = [Security.Principal.WindowsIdentity]::GetCurrent().User
+        $acl = [Security.AccessControl.FileSecurity]::new()
+        $acl.SetAccessRuleProtection($true, $false)
+        $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($user, 'FullControl', 'Allow'))
+        [IO.FileStream]::new($env:OW_SESSION_FILE, 'CreateNew', 'Write', 'None', 4096, 'None', $acl).Dispose()
+      `], { windowsHide: true, env: { ...process.env, OW_SESSION_FILE: temporary } });
+    }
+    await writeFile(temporary, JSON.stringify(session, null, 2), { mode: 0o600, flag: process.platform === "win32" ? "r+" : "wx" });
+    await rename(temporary, file);
+  } finally { await rm(temporary, { force: true }); }
 }
 
 const form = (values: Record<string, string>) => ({
@@ -305,7 +313,7 @@ async function login(terminal: Terminal, args: string[], defaultServer: string) 
       };
       const organization = await call(terminal, { server, stored }, routes.capability("organization.organization.get"), {}).catch(() => undefined);
       if (organization?.ok) stored.organization = String((organization.body as { name?: string }).name ?? "");
-      await save(terminal, stored);
+      await saveSession(where(terminal), stored);
       terminal.out(`Signed in to ${server}${stored.organization ? `, in ${stored.organization}` : ""}, to ${stored.scope.split(" ").join(", ")}.`);
       const connection = await connectionOf(terminal, { server, stored });
       if (connection?.trustedUntil) terminal.out(trustLine(connection.trustedUntil));
@@ -329,7 +337,7 @@ async function refresh(terminal: Terminal, stored: Stored) {
   const renewed = await terminal.fetch(metadata.token_endpoint, form({ grant_type: "refresh_token", client_id: stored.clientId, refresh_token: stored.refreshToken }));
   const answer = await json(renewed) as Record<string, unknown>;
   if (!renewed.ok) {
-    const hint = "Run openworkspace login to sign in again.";
+    const hint = "Run ows login to sign in again.";
     throw new CliError("unauthenticated: This terminal's access ran out or was taken back.", exitCodes.unauthenticated, {
       hint, body: { code: "unauthenticated", message: "This terminal's access ran out or was taken back.", hint, retryable: false },
     });
@@ -337,7 +345,7 @@ async function refresh(terminal: Terminal, stored: Stored) {
   stored.accessToken = String(answer.access_token);
   stored.refreshToken = String(answer.refresh_token);
   stored.expiresAt = terminal.now() + Number(answer.expires_in ?? 3600) * 1000;
-  await save(terminal, stored);
+  await saveSession(where(terminal), stored);
 }
 
 /**
@@ -390,7 +398,7 @@ const trustLine = (until: number) => `This terminal is trusted until ${new Date(
 async function status(terminal: Terminal, session: Session, json: boolean) {
   if (!session.stored) {
     if (json) terminal.out(JSON.stringify({ server: session.server, signedIn: false }));
-    else terminal.out(`Not signed in to ${session.server}: commands act as the person of a workspace of one's own, or run openworkspace login.`);
+    else terminal.out(`Not signed in to ${session.server}: commands act as the person of a workspace of one's own, or run ows login.`);
     return exitCodes.ok;
   }
   const connection = await run(terminal, session, "identity.connection.get", {}) as Connection;
@@ -424,7 +432,7 @@ async function setup(terminal: Terminal, args: string[], server: string, json: b
     const kept = await loadSetup(terminal);
     if (!kept) throw usageError("No set-up is kept in this terminal. Give the link the server printed: setup <link> …");
     await choosePassword(terminal, { server: kept.server, setup: kept }, (await terminal.stdin?.() ?? "").replace(/\r?\n$/, ""));
-    terminal.out(`The administrator's password is chosen. This terminal works as them at ${kept.server} until openworkspace login or logout.`);
+    terminal.out(`The administrator's password is chosen. This terminal works as them at ${kept.server} until ows login or logout.`);
     return exitCodes.ok;
   }
   if (!link) {
@@ -453,14 +461,14 @@ async function setup(terminal: Terminal, args: string[], server: string, json: b
   if (!cookie) throw new CliError("failed: The server started no session for the set-up.", exitCodes.failed);
   const session: Session = { server: origin, setup: { server: origin, cookie } };
   // Kept at once, so that the set-up goes on from this terminal whatever refuses next: the link works only once.
-  await saveSetup(terminal, session.setup!);
+  await saveSession(setupWhere(terminal), session.setup!);
   const made = await run(terminal, session, setupCapabilities.administrator.id, {
     name, email, organization,
     ...Object.fromEntries((["uiLocale", "formatLocale", "timeZone"] as const).map((field) => [field, argument(args, `--${field.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}`)]).filter(([, value]) => value)),
   });
   await choosePassword(terminal, session, password);
   if (json) terminal.out(JSON.stringify(made, null, 2));
-  else terminal.out(`${email} administers ${(made as { organization: { name: string } }).organization.name} at ${origin}. This terminal works as them until openworkspace login or logout; openworkspace setup lists what is left.`);
+  else terminal.out(`${email} administers ${(made as { organization: { name: string } }).organization.name} at ${origin}. This terminal works as them until ows login or logout; ows setup lists what is left.`);
   return exitCodes.ok;
 }
 const json_ = (response: Response) => response.json().catch(() => ({}));
@@ -471,7 +479,7 @@ async function choosePassword(terminal: Terminal, session: Session, password: st
   if (chosen.ok) return;
   const body = await json_(chosen) as { message?: string };
   throw new CliError(`invalid_input: ${body.message ?? "The password was not taken."}`, exitCodes.invalid_input,
-    { hint: "The account is made and kept in this terminal: choose another password with openworkspace setup --password-stdin." });
+    { hint: "The account is made and kept in this terminal: choose another password with ows setup --password-stdin." });
 }
 
 /**
@@ -486,8 +494,8 @@ function refused(what: string, status: number, body: unknown) {
   const exitCode = code ? exitCodes[code] : exitCodes.failed;
   const message = given.message ?? `${what} was refused with ${status}.`;
   const scopes = typeof given.detail === "object" && Array.isArray(given.detail.scopes) ? given.detail.scopes.map(String) : [];
-  const hint = scopes.length ? `Run openworkspace login --scope "${[...new Set(["read", "write", ...scopes])].join(" ")}" to sign in again with ${scopes.join(" and ")}.`
-    : code === "unauthenticated" ? "Run openworkspace login to sign in again."
+  const hint = scopes.length ? `Run ows login --scope "${[...new Set(["read", "write", ...scopes])].join(" ")}" to sign in again with ${scopes.join(" and ")}.`
+    : code === "unauthenticated" ? "Run ows login to sign in again."
     : given.hint ? hintFor(given.hint, "cli", given.hintCapabilities) : undefined;
   return new CliError(`${code ?? "failed"}: ${message}`, exitCode, { ...(hint ? { hint } : {}), body: { ...given, code: code ?? "internal", message, ...(hint ? { hint } : {}) } as ErrorBody });
 }

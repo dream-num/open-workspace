@@ -312,7 +312,7 @@ export function createFlowAgents(options: FlowAgentsOptions) {
     leftOut: {
       http: "It is a step of a flow, run as the flow's owner. A program hands its own agent work with copilot.agent.wake, or asks it in copilot.run.start.",
       mcp: "It is a step of a flow, run as the flow's owner. An assistant hands the agent work with copilot_agent_wake, or asks it with copilot_run_start.",
-      cli: "It is a step of a flow, run as the flow's owner. Hand the agent work with openworkspace copilot agent wake.",
+      cli: "It is a step of a flow, run as the flow's owner. Hand the agent work with ows copilot agent wake.",
     },
   };
 

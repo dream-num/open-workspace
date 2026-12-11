@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -112,7 +113,7 @@ function fakeServer() {
         if (url.pathname === "/workspace-api/capabilities/workspace.skills.get") {
           const { name } = JSON.parse(String(init.body)) as { name: string };
           if (name !== "core") return answer(404, { code: "not_found", message: `There is no skill ${name}.`, hintCapabilities: ["workspace.skills.list"], hint: "List the skills with `workspace.skills.list`.", retryable: false });
-          return answer(200, { name, description: "How to work here.", version: "4.5.6", uri: "skill://open-workspace/core/SKILL.md", text: "---\nname: core\n---\n\nThis is Open Workspace 4.5.6. Find before you write: `openworkspace drive file list`.\n" });
+          return answer(200, { name, description: "How to work here.", version: "4.5.6", uri: "skill://open-workspace/core/SKILL.md", text: "---\nname: core\n---\n\nThis is Open Workspace 4.5.6. Find before you write: `ows drive file list`.\n" });
         }
         if (url.pathname === "/workspace-api/capabilities") return answer(200, catalog);
         return answer(404, { code: "not_found", message: "No such capability." });
@@ -183,7 +184,17 @@ test("login signs in with a device code, keeps the tokens for its owner alone, a
   assert.match(out.at(-1)!, /^Signed in to http:\/\/workspace\.test, in Acme, to read, write\.$/);
   // It waited as the server asked: the interval, and five seconds more once told to slow down.
   assert.deepEqual(slept, [1000, 1000, 6000]);
-  assert.equal(statSync(file).mode & 0o777, 0o600);
+  if (process.platform === "win32") {
+    const powershell = join(process.env.SystemRoot!, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+    const privateFile = execFileSync(powershell, ["-NoProfile", "-NonInteractive", "-Command", `
+      $acl = [IO.File]::GetAccessControl($env:OW_SESSION_FILE)
+      $rules = $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
+      $acl.AreAccessRulesProtected -and $rules.Count -eq 1 -and
+        $rules[0].IdentityReference -eq [Security.Principal.WindowsIdentity]::GetCurrent().User -and
+        $rules[0].AccessControlType -eq 'Allow' -and $rules[0].FileSystemRights -eq 'FullControl'
+    `], { windowsHide: true, encoding: "utf8", env: { ...process.env, OW_SESSION_FILE: file } });
+    assert.equal(privateFile.trim(), "True");
+  } else assert.equal(statSync(file).mode & 0o777, 0o600);
 
   assert.equal(await run("files"), 0);
   assert.equal(out.at(-1), "f1  sheet    Budget");
@@ -434,26 +445,26 @@ test("skills come from the server, written for its version, with capabilities na
   assert.equal(await run("skills", "get", "core"), 0);
   const text = out.splice(0).join("\n");
   assert.match(text, /This is Open Workspace 4\.5\.6\./);
-  assert.match(text, /`openworkspace drive file list`/);
+  assert.match(text, /`ows drive file list`/);
   assert.equal(await run("skills", "get", "core", "--json"), 0);
   assert.deepEqual(JSON.parse(out.splice(0).join("\n")).version, "4.5.6");
   assert.equal(await run("skills", "get", "nope"), exitCodes.not_found);
-  assert.equal(err.pop(), "not_found: There is no skill nope.\nhint: List the skills with `openworkspace workspace skills list`.");
+  assert.equal(err.pop(), "not_found: There is no skill nope.\nhint: List the skills with `ows workspace skills list`.");
   assert.equal(await run("skills", "get"), exitCodes.usage);
 });
 
 test("a refusal is code and message with a hint in the command line's terms, or JSON with --json (AGF-019, AGT-14)", async (context) => {
   const { run, err } = await signedIn(context);
   assert.equal(await run("office", "sheet", "reshape", "f1", "insert_rows", "--sheet", "Costs"), exitCodes.invalid_input);
-  assert.equal(err.pop(), 'invalid_input: There is no sheet named "Costs". The sheets are: Sheet1.\nhint: Read the workbook with `openworkspace office sheet read` first.');
+  assert.equal(err.pop(), 'invalid_input: There is no sheet named "Costs". The sheets are: Sheet1.\nhint: Read the workbook with `ows office sheet read` first.');
   assert.equal(await run("office", "sheet", "reshape", "f1", "insert_rows", "--sheet", "Costs", "--json"), exitCodes.invalid_input);
   assert.deepEqual(JSON.parse(err.pop()!), {
     code: "invalid_input", message: 'There is no sheet named "Costs". The sheets are: Sheet1.', detail: { fields: ["sheet"], allowed: { sheet: ["Sheet1"] } },
-    hintCapabilities: ["office.sheet.read"], hint: "Read the workbook with `openworkspace office sheet read` first.", retryable: false,
+    hintCapabilities: ["office.sheet.read"], hint: "Read the workbook with `ows office sheet read` first.", retryable: false,
   });
   // A scope the sign-in lacks is put right by signing in again with it.
   assert.equal(await run("admin", "event", "purge"), exitCodes.forbidden);
-  assert.equal(err.pop(), 'forbidden: admin.event.purge needs permission to administer.\nhint: Run openworkspace login --scope "read write administer" to sign in again with administer.');
+  assert.equal(err.pop(), 'forbidden: admin.event.purge needs permission to administer.\nhint: Run ows login --scope "read write administer" to sign in again with administer.');
 });
 
 test("an access that ran out and cannot be renewed exits 3 and says to log in (AGT-15)", async (context) => {
@@ -465,7 +476,7 @@ test("an access that ran out and cannot be renewed exits 3 and says to log in (A
   server.expire();
   server.revoke();
   assert.equal(await run("drive", "file", "list"), exitCodes.unauthenticated);
-  assert.equal(err.pop(), "unauthenticated: This terminal's access ran out or was taken back.\nhint: Run openworkspace login to sign in again.");
+  assert.equal(err.pop(), "unauthenticated: This terminal's access ran out or was taken back.\nhint: Run ows login to sign in again.");
 });
 
 test("a change that got no answer says its result is unknown and names the key to run it again with (AGF-019)", async (context) => {

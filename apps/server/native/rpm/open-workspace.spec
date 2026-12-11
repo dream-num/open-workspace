@@ -44,7 +44,7 @@ fi
 
 %files
 %dir /etc/open-workspace
-/usr/bin/openworkspace
+/usr/bin/ows
 /usr/lib/open-workspace-server
 /usr/lib/sysusers.d/open-workspace.conf
 /usr/lib/tmpfiles.d/open-workspace.conf

@@ -3,6 +3,24 @@ import { routes } from "@open-workspace/core/api";
 import type { CatalogEntry } from "@open-workspace/core/capability";
 import type { PartsRefusal } from "@open-workspace/core/parts";
 
+/** Keep only the label variant, never a tool's full input, in the conversation history. */
+export function capabilityLabelKey(capability: string, input?: unknown) {
+  const key = `workspace.capability.${capability}`;
+  if (capability === "drive.folder.create" && input && typeof input === "object" && "name" in input) {
+    return "project" in input && input.project === true ? `${key}.sharedDrive` : `${key}.folder`;
+  }
+  return key;
+}
+
+/** Older runs and extensions may have a public description before they have a translated label. */
+export function capabilityLabel(t: (key: string) => string, id: string, options: { description?: string; input?: unknown; key?: string } = {}) {
+  const { description, input, key = capabilityLabelKey(id, input) } = options;
+  const label = t(key);
+  if (label !== key) return label;
+  if (description && description !== id) return description;
+  return id.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[._-]+/g, " ");
+}
+
 /*
  * Calling a capability from the page: the same definition and implementation programs reach over HTTP and MCP
  * (platform/server-core/src/capabilities.ts), answered with its output or refused with a code and a reason.

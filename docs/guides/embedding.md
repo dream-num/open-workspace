@@ -13,7 +13,7 @@ Sign the person in to the workspace from the portal using the existing [OAuth in
 The following function uses the public TypeScript client. The portal's authenticated request handler supplies the current person's workspace token and the file IDs from that person's business record. Return the grant to the same portal session with `Cache-Control: no-store`.
 
 ```ts
-import { createWorkspaceClient } from "@open-workspace/client";
+import { createWorkspaceClient } from "@universpace/ows-client";
 
 async function pickerGrant(accessToken: string, documentIds: string[]) {
   const workspace = createWorkspaceClient({

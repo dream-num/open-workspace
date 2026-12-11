@@ -1,6 +1,6 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { LLM_STUB_KEY, startLlmStub } from "./support/llm-stub.mjs";
-import { SERVER } from "./support/workspace";
+import { clearAttention, SERVER } from "./support/workspace";
 
 /*
  * Package A4 (Private models, AI-08) in Chrome against the production build and the real services/llm
@@ -16,7 +16,10 @@ import { SERVER } from "./support/workspace";
 let llm: Awaited<ReturnType<typeof startLlmStub>>;
 test.beforeAll(async () => { llm = await startLlmStub(); });
 test.afterAll(async ({ request }) => { await clean(request); await llm.close(); });
-test.beforeEach(async ({ request }) => { await clean(request); });
+test.beforeEach(async ({ request }) => {
+  await clean(request);
+  await clearAttention(request);
+});
 
 async function capability(request: APIRequestContext, id: string, input: object = {}) {
   const response = await request.post(`${SERVER}/workspace-api/capabilities/${id}`, { data: input });

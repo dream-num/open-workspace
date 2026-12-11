@@ -12,6 +12,6 @@ export function addMailTest(options) {
   return provision({ ...options, childEnv: nativeMailTestEnv });
 }
 
-export function startMailTest(data, env) {
-  return start(data, env, nativeMailTestEnv);
+export function startMailTest(data, env, launch) {
+  return start(data, env, nativeMailTestEnv, launch);
 }

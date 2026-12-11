@@ -1,3 +1,4 @@
+import { googleMeetingTransport } from "./google-meetings.ts";
 import type { CalendarProviderAbilities, ExternalBusyKind } from "@open-workspace/calendar-contracts/coexistence";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import {
@@ -142,7 +143,7 @@ export function googleCalendarProvider(
     if (!response.ok) {
       await response.body?.cancel().catch(() => undefined);
       throw new WorkspaceError("unavailable", `Google Calendar answered ${response.status}.`, {
-        retryable: response.status >= 500 || response.status === 429,
+        retryable: response.status >= 500 || response.status === 429, detail: { status: response.status },
       });
     }
     if (response.status === 204) return {} as T;
@@ -151,6 +152,7 @@ export function googleCalendarProvider(
 
   const provider: CalendarProvider = {
     kind: "google",
+    googleMeetings: googleMeetingTransport(eventsPath, request),
     abilities: () => ({ ...googleCalendarAbilities }),
 
     async testConnection(ctx: CalendarProviderContext): Promise<CalendarProviderTestResult> {

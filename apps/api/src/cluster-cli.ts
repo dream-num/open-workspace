@@ -33,13 +33,13 @@ import { version } from "./server.ts";
 /*
  * The cluster from a terminal on its machines (N2; design, section 8):
  *
- *   openworkspace cluster enable --database postgres://… --objects s3://… --bus redis://… [--check]
- *   openworkspace init --url https://work.example.com --address 10.0.0.1:3011
- *   openworkspace token create --roles worker --expires 1h
- *   openworkspace join https://work.example.com --token owj_… --roles worker --address 10.0.0.2:3011
- *   openworkspace status | leave | node remove <id> | token list | token revoke <id>
- *   openworkspace lb nginx|haproxy [--listen 80] [--out FILE [--watch] [--reload COMMAND]]
- *   openworkspace upgrade check
+ *   ows cluster enable --database postgres://… --objects s3://… --bus redis://… [--check]
+ *   ows init --url https://work.example.com --address 10.0.0.1:3011
+ *   ows token create --roles worker --expires 1h
+ *   ows join https://work.example.com --token owj_… --roles worker --address 10.0.0.2:3011
+ *   ows status | leave | node remove <id> | token list | token revoke <id>
+ *   ows lb nginx|haproxy [--listen 80] [--out FILE [--watch] [--reload COMMAND]]
+ *   ows upgrade check
  *
  * `cluster enable` turns a one-machine installation, stopped, into the first machine of a cluster (enable.ts).
  * `init`, `token`, `status` and `node remove` run on a machine that holds the stores: they open the cluster's database
@@ -123,7 +123,7 @@ export async function joinCluster(input: JoinInput, terminal: Pick<Terminal, "fe
 
 async function joinWith(input: JoinInput, exchange: (request: JoinRequest) => Promise<JoinAnswer>) {
   const token = parseJoinToken(input.token);
-  if (!token) throw new Usage("That is not a join token: it starts with owj_. Make one in Admin › Cluster, or with openworkspace token create.");
+  if (!token) throw new Usage("That is not a join token: it starts with owj_. Make one in Admin › Cluster, or with ows token create.");
   const made = makeJoinRequest(token, { name: input.name, roles: input.roles, address: input.address, version: input.version, features: input.features });
   const body = await exchange(made.request);
   const given = openJoinAnswer(body, token, made.request.claims, made.exchangeKey);
@@ -144,7 +144,7 @@ function localInstance(data: string, role: LocalRole, organization?: string) {
 
 /** Each optional service beside a one-machine workspace joins under its own one-use token. */
 export async function enrollLocalService(config: Config, role: LocalRole, port: number, organization?: string) {
-  if (config.node) throw new Usage("For a cluster, join the " + role + " machine with openworkspace join.");
+  if (config.node) throw new Usage("For a cluster, join the " + role + " machine with ows join.");
   if (port === config.port) throw new Usage("Choose a " + role + " port different from the workspace API port.");
   const opened = await openCluster(config);
   const holder = randomUUID();
@@ -261,14 +261,14 @@ export async function runCluster(args: string[], env: NodeJS.ProcessEnv = proces
       token: { type: "string" }, roles: { type: "string" }, name: { type: "string" }, address: { type: "string" }, data: { type: "string" },
     } });
     const [url] = positionals;
-    if (!url || !values.token) throw new Usage("openworkspace join <address of the cluster> --token owj_… --roles worker [--name NAME] [--address HOST:PORT]");
+    if (!url || !values.token) throw new Usage("ows join <address of the cluster> --token owj_… --roles worker [--name NAME] [--address HOST:PORT]");
     const data = resolve(values.data ?? env.WORKSPACE_DATA ?? ".data");
-    if (readNodeFile(data)) throw new Usage(`This machine is in a cluster already (${nodeFilePath(data)}). Leave it first with openworkspace leave.`);
+    if (readNodeFile(data)) throw new Usage(`This machine is in a cluster already (${nodeFilePath(data)}). Leave it first with ows leave.`);
     const name = values.name ?? hostname();
     const joined = await joinCluster({ url, token: values.token, roles: roles(values.roles), name, address: address(values.address), data, version, features: features() }, terminal);
     terminal.out(`Joined cluster ${joined.cluster} as ${name} (${joined.node}).`);
     terminal.out(holdsStores(roles(values.roles))
-      ? "Start it with openworkspace start, or at boot with openworkspace service install."
+      ? "Start it with ows start, or at boot with ows service install."
       : "Its configuration is in the node file; start the service of its role with it.");
     return 0;
   }
@@ -332,7 +332,7 @@ export async function runCluster(args: string[], env: NodeJS.ProcessEnv = proces
         throw new Usage("A cluster's machines share PostgreSQL and an S3-compatible object store: start this machine with WORKSPACE_DATABASE=postgres and WORKSPACE_STORAGE=s3 first. One machine needs no init.");
       }
       const url = values.url ?? settings.url;
-      if (!url) throw new Usage("openworkspace init --url <the address people open the workspace at> [--address HOST:PORT]");
+      if (!url) throw new Usage("ows init --url <the address people open the workspace at> [--address HOST:PORT]");
       const keys = makeNodeKeys();
       const name = values.name ?? hostname();
       const first = await cluster.registerFirst({ name, roles: ["api", "collab", "worker"], address: address(values.address), publicKey: keys.publicKey }, operator().actor);
@@ -341,7 +341,7 @@ export async function runCluster(args: string[], env: NodeJS.ProcessEnv = proces
         privateKey: keys.privateKey, authority: first.authority, control: [], url, environment: {}, joinedAt: new Date().toISOString(),
       });
       terminal.out(`Cluster ${first.cluster.id}, version ${first.cluster.version}; this machine is ${name} (${first.node.id}).`);
-      terminal.out(`Its authority's fingerprint is ${first.cluster.fingerprint}. Make tokens for the next machines in ${new URL("/#/admin/p/console.cluster", url)} or with openworkspace token create.`);
+      terminal.out(`Its authority's fingerprint is ${first.cluster.fingerprint}. Make tokens for the next machines in ${new URL("/#/admin/p/console.cluster", url)} or with ows token create.`);
       return 0;
     });
   }
@@ -357,7 +357,7 @@ export async function runCluster(args: string[], env: NodeJS.ProcessEnv = proces
   if (command === "token" && (rest[0] === "list" || rest[0] === "revoke")) {
     return await local(async (cluster) => {
       if (rest[0] === "revoke") {
-        if (!rest[1]) throw new Usage("openworkspace token revoke <id>");
+        if (!rest[1]) throw new Usage("ows token revoke <id>");
         const revoked = await cluster.revokeToken(operator(), rest[1]);
         terminal.out(`Token ${revoked.id} is revoked.`);
         return 0;
@@ -367,7 +367,7 @@ export async function runCluster(args: string[], env: NodeJS.ProcessEnv = proces
     });
   }
   if (command === "node" && rest[0] === "remove") {
-    if (!rest[1]) throw new Usage("openworkspace node remove <id>");
+    if (!rest[1]) throw new Usage("ows node remove <id>");
     return await local(async (cluster) => {
       const removed = await cluster.remove(operator(), rest[1]);
       terminal.out(`${removed.name} (${removed.id}) is removed: the others refuse it, and what it held went back to the queues.`);
@@ -388,7 +388,7 @@ export async function runCluster(args: string[], env: NodeJS.ProcessEnv = proces
   }
   if (command === "upgrade" && rest[0] === "check") {
     const settings = config();
-    if (!settings.node) throw new Usage("This machine is not in a cluster: openworkspace upgrade upgrades it alone.");
+    if (!settings.node) throw new Usage("This machine is not in a cluster: ows upgrade upgrades it alone.");
     const opened = await openCluster(settings);
     try {
       const turn = await upgradeTurn(opened.database.cluster, settings.node.node);
@@ -408,7 +408,7 @@ export async function runCluster(args: string[], env: NodeJS.ProcessEnv = proces
       listen: { type: "string" }, out: { type: "string" }, watch: { type: "boolean" }, reload: { type: "string" }, every: { type: "string" },
     } });
     const kind = positionals[0] as Balancer;
-    if (!balancers.includes(kind)) throw new Usage(`openworkspace lb ${balancers.join("|")} [--listen 80] [--out FILE [--watch] [--reload COMMAND]]`);
+    if (!balancers.includes(kind)) throw new Usage(`ows lb ${balancers.join("|")} [--listen 80] [--out FILE [--watch] [--reload COMMAND]]`);
     if (values.watch && !values.out) throw new Usage("--watch keeps a file current: name it with --out.");
     const settings = config();
     const opened = await openCluster(settings, { bus: values.watch });
@@ -447,7 +447,7 @@ function run(command: string) {
   });
 }
 
-/** The commands as the installed `openworkspace` runs them; answers the exit code. */
+/** The commands as the installed `ows` runs them; answers the exit code. */
 export async function main(args: string[]) {
   try {
     return await runCluster(args);
@@ -459,7 +459,7 @@ export async function main(args: string[]) {
 }
 
 /**
- * `openworkspace upgrade` on a machine of a cluster (N7): it waits its turn, so that only one machine is away at a
+ * `ows upgrade` on a machine of a cluster (N7): it waits its turn, so that only one machine is away at a
  * time, has `install` put the new release in place and restart the service, whose process drains first (N5), then
  * waits until the machine is back in the roster with that release and serving. `install` answers the release it put
  * in place. `force` upgrades without waiting for the others, for a machine that must be upgraded now.
@@ -511,7 +511,7 @@ export async function upgradeMember(install: () => Promise<string>, options: {
   } finally { await opened.close(); }
 }
 
-/** The commands the cluster adds to `openworkspace`. */
+/** The commands the cluster adds to `ows`. */
 export const clusterCommands = ["cluster", "init", "token", "join", "leave", "node", "status", "lb"];
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = await main(process.argv.slice(2));

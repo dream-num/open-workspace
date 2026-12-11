@@ -346,7 +346,7 @@ export function createApprovalFlowEngine(options: ApprovalFlowEngineOptions): {
     leftOut: {
       http: "Approval step waits execute inside approval template flows run by the Flows engine. Use approvals.request.create and approvals.request.decide over HTTP.",
       mcp: "Approval step waits execute inside approval template flows run by the Flows engine. Use approvals_request_create and approvals_request_decide over MCP.",
-      cli: "Approval step waits execute inside approval template flows run by the Flows engine. Use openworkspace approvals commands from the CLI.",
+      cli: "Approval step waits execute inside approval template flows run by the Flows engine. Use ows approvals commands from the CLI.",
     },
     acts: [{ act: "edit", resource: "automation.run" }],
     description: "Pauses an approval template flow run at a human approval step until the step is decided, returned, auto-passed, withdrawn, or expired, then resumes the run with the outcome.",

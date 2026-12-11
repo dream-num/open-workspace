@@ -138,6 +138,7 @@ export async function accountHome(user, host) {
 // Stage the distribution before switching the service. Its path survives cleanup of the npx cache.
 export async function manageService(action, options, host = hostService()) {
   const { directory } = host;
+  const switchRelease = host.point ?? point;
   if (options.port !== undefined && (!/^\d+$/u.test(options.port) || Number(options.port) < 1 || Number(options.port) > 65535)) {
     throw new Error("Port must be between 1 and 65535.");
   }
@@ -167,7 +168,7 @@ export async function manageService(action, options, host = hostService()) {
     }
     // The operating-system account must be able to traverse the root-owned release directory.
     await chmod(release, 0o755);
-    const bin = "node_modules/@open-workspace/server/bin/open-workspace.mjs";
+    const bin = "node_modules/@universpace/ows/bin/open-workspace.mjs";
     if (host.inspect) await host.inspect(join(release, bin));
     if (action === "install") {
       const user = options.user ?? host.user;
@@ -180,7 +181,7 @@ export async function manageService(action, options, host = hostService()) {
       written = true;
     }
     data ??= saved.data;
-    await point(directory, release);
+    await switchRelease(directory, release);
     switched = true;
     if (action === "upgrade") await restart(host);
     else if (host.platform === "linux") {
@@ -200,7 +201,7 @@ export async function manageService(action, options, host = hostService()) {
   } catch (error) {
     if (switched && !old && host.platform === "linux") await host.run("systemctl", ["disable", "--now", "open-workspace.service"]);
     if (candidateLoaded) await host.run("launchctl", ["bootout", "system/" + name]);
-    if (switched && old) await point(directory, old);
+    if (switched && old) await switchRelease(directory, old);
     if (written) {
       if (priorDefinition) await writeDefinition(host, priorDefinition);
       else await rm(host.definition, { force: true });

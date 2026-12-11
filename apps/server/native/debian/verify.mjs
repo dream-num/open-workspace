@@ -29,7 +29,7 @@ await verifyLinuxPackage({
       return path;
     };
     const good = await candidate(2);
-    await writeFile(join(unpacked, "usr/lib/open-workspace-server/payload/node_modules/@open-workspace/server/bin/open-workspace.mjs"), "#!/usr/bin/env node\nprocess.exit(19);\n");
+    await writeFile(join(unpacked, "usr/lib/open-workspace-server/payload/node_modules/@universpace/ows/bin/open-workspace.mjs"), "#!/usr/bin/env node\nprocess.exit(19);\n");
     const bad = await candidate(3);
     return { good, bad };
   },

@@ -56,7 +56,7 @@ export { mailMessageRevision, resolveMailPartAnchor, type MailAnchorReader } fro
 /*
  * Company mail (E1, E2; modules/mail/README.md): the contract and its first provider, Stalwart over JMAP, one instance
  * per organization (decision 0027). The instance is run apart and reached by URL (decision 0016): the local test by
- * `openworkspace add mail --test` (apps/server/bin/mail.mjs), a company's own by the address its administrators
+ * `ows add mail --test` (apps/server/bin/mail.mjs), a company's own by the address its administrators
  * set. Without one, Mail says so and nothing else changes. E2 adds Web Mail's capabilities, people's and shared
  * mailboxes, and sends kept until their outcome is known, in Mail's own tables (MAIL_REPOSITORY). E3 adds the
  * mailboxes people connect themselves at Gmail, Microsoft 365 or by IMAP and SMTP, with their credentials sealed

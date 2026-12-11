@@ -2,7 +2,7 @@
 
 For the IT team that runs a workspace server for its company, on one machine or as a cluster of several (ENT-040 to ENT-045, NFR-04, NFR-06, NFR-08, [decision 0045](../decisions/0045-restore-keeps-revocations.md), [cluster design](../design/cluster.md)). Each section is a list of steps to follow on the server's machines, with what you should see after each. For the complete single-machine administrator handbook (including `/healthz`, `/readyz`, `admin.monitoring.health.get`, Prometheus alert rules, Grafana dashboard import and troubleshooting runbook), start with [administrator.md](administrator.md). Installing is in [installation.md](installation.md), single-machine hardware sizing and 300-seat benchmark tuning in [performance.md](performance.md), signing in with the company's provider in [accounts.md](accounts.md). Sections 1 to 5 hold for any deployment; sections 6 to 10 are what Prometheus, a log collector and a cluster add.
 
-`openworkspace` is the installed command ([apps/server](../../apps/server/README.md)); in a copy of the repository the same commands are `pnpm cli <command>`. The backup and restore commands read the deployment's settings from the environment, as the server does: run them as the service's account, with the same `WORKSPACE_DATA`, `WORKSPACE_DATABASE`, `WORKSPACE_DATABASE_URL`, `WORKSPACE_STORAGE`, `WORKSPACE_S3_*`, `WORKSPACE_SECRET_KEY`, `WORKSPACE_JOURNAL` and (when backing up an external mail archive) `WORKSPACE_MAIL_BACKUP_DIR` (for example with `set -a; . /etc/workspace/production.env; set +a`).
+`ows` is the installed command ([apps/server](../../apps/server/README.md)); in a copy of the repository the same commands are `pnpm cli <command>`. The backup and restore commands read the deployment's settings from the environment, as the server does: run them as the service's account, with the same `WORKSPACE_DATA`, `WORKSPACE_DATABASE`, `WORKSPACE_DATABASE_URL`, `WORKSPACE_STORAGE`, `WORKSPACE_S3_*`, `WORKSPACE_SECRET_KEY`, `WORKSPACE_JOURNAL` and (when backing up an external mail archive) `WORKSPACE_MAIL_BACKUP_DIR` (for example with `set -a; . /etc/workspace/production.env; set +a`).
 
 Every step here was written for SQLite and PostgreSQL alike; where the two differ, it says so. The tests that follow these steps are `apps/cli/src/operations.test.ts` (the commands, on SQLite), `apps/cli/src/upgrade.test.ts` (checkpointed upgrades, automatic rollback and `--rollback`, on both databases), `platform/database/src/operations.test.ts` and `apps/api/src/operations.test.ts` (backup, restore and the hold, on both databases), `apps/api/src/backup-restore-drill.test.ts` (the automated CI backup-wipe-restore-compare and upgrade-rollback drill, on both databases), `tests/operations.spec.ts` (the Admin pages), `tests/enterprise-release.spec.ts` (EAT-01: installing with the company's sign-in, people working, a lost browser revoked, a leaver handed over, the backup restored apart, in one run), `apps/api/src/observability.test.ts` (metrics and logs, on both databases), `apps/api/src/upgrade.test.ts` (upgrading a cluster one machine at a time, CL-05, and adding machines under load, CL-09) and `apps/api/src/drill.test.ts` (a cluster's backup of PostgreSQL and the object store together, restored apart).
 
@@ -15,7 +15,7 @@ A backup holds the state of its moment. A share taken back an hour later is not 
    - your syslog collector: `WORKSPACE_JOURNAL=syslog://logs.example.com:514` over UDP, or `syslog+tcp://logs.example.com:601`. Entries are RFC 5424 messages of the `authpriv` facility from `open-workspace`, tagged `journal`; keep them where the collector keeps security logs;
    - an S3-compatible bucket: `WORKSPACE_JOURNAL=s3://audit-bucket/workspace`. The bucket is reached with the object store's settings (`WORKSPACE_STORAGE=s3` and its `WORKSPACE_S3_*`), one object per entry under `<prefix>/journal/`. Turn the bucket's object lock or versioning on, so that nobody can take an entry away.
 2. Restart the server.
-3. Check it: take a share away from someone, then open **Admin › Reporting › Backup and restore**, or run `openworkspace workspace journal check` signed in as one of the deployment's administrators. You should see the entries counted, the last one's number and time, and "Every entry is there". With syslog, look for the message at the collector instead.
+3. Check it: take a share away from someone, then open **Admin › Reporting › Backup and restore**, or run `ows workspace journal check` signed in as one of the deployment's administrators. You should see the entries counted, the last one's number and time, and "Every entry is there". With syslog, look for the message at the collector instead.
 
 Entries are numbered 1, 2, 3, … and each is signed with a key derived from the deployment's secret key and names the signature of the entry before it. A missing number, an entry changed or one from another deployment is reported by the check and by a restore. Keep `WORKSPACE_SECRET_KEY` (or the data directory's `secret.key`) with your other secrets: without it the journal cannot be checked.
 
@@ -35,7 +35,7 @@ A deployment without a journal can still be restored; it is told that revocation
 2. Run, while the server runs:
 
    ```sh
-   openworkspace backup --to /mnt/backups/workspace-$(date +%Y%m%d-%H%M) --key-file /etc/workspace/backup.key [--mail-dir /var/lib/stalwart-archive]
+   ows backup --to /mnt/backups/workspace-$(date +%Y%m%d-%H%M) --key-file /etc/workspace/backup.key [--mail-dir /var/lib/stalwart-archive]
    ```
 
    It prints the set's id, the time it was taken, how many parts it holds, whether it is encrypted, whether an external mail archive was included and the journal's last entry, then notes about what it left out. The set is one directory:
@@ -47,7 +47,7 @@ A deployment without a journal can still be restored; it is told that revocation
    - `manifest.json`, written last: each part's size and SHA-256. A directory without it is a backup that did not finish.
 
    With `--key-file`, every part is encrypted with AES-256-GCM under a key derived from yours, and the manifest is sealed. Without it the set is not encrypted and holds no secret key: then keep the secret key apart, and give it to the restore.
-   A workspace with `openworkspace add mail --test` requires `--key-file`. The set seals the local mail credentials and the installed executable, and includes a consistent SQLite snapshot of the running mail server on either workspace database. Incoming mail, attachments and mailbox accounts live in this snapshot. To capture the workspace permissions and mail at the same cut, pause mail traffic and administrative changes during the backup. A keyless set that contains managed Mail is refused during restore. Take a new encrypted set from the running installation. An independently operated mail server needs its own provider backup.
+   A workspace with `ows add mail --test` requires `--key-file`. The set seals the local mail credentials and the installed executable, and includes a consistent SQLite snapshot of the running mail server on either workspace database. Incoming mail, attachments and mailbox accounts live in this snapshot. To capture the workspace permissions and mail at the same cut, pause mail traffic and administrative changes during the backup. A keyless set that contains managed Mail is refused during restore. Take a new encrypted set from the running installation. An independently operated mail server needs its own provider backup.
 
    **Connected Stalwart on PostgreSQL.** Give the workspace and Stalwart separate PostgreSQL databases and non-superuser accounts. Each account should own its database. Remove public CONNECT from those databases and grant access only to the corresponding service and authorized operators. For one recovery point, stop mail admission, finish active deliveries and pause changes to mail and workspace permissions. Stop both services before taking the workspace set and the provider snapshot. Store them together under the same recovery time. When PostgreSQL holds all the provider's data and blobs, run the following with the provider's PostgreSQL client credentials supplied by your secret manager:
 
@@ -60,7 +60,7 @@ A deployment without a journal can still be restored; it is told that revocation
 3. Check the set, here or wherever you copied it:
 
    ```sh
-   openworkspace backup verify /mnt/backups/workspace-20261125-0200 --key-file /etc/workspace/backup.key
+   ows backup verify /mnt/backups/workspace-20261125-0200 --key-file /etc/workspace/backup.key
    ```
 
    It answers `"ok": true` and `"opened": true` with every part's hash and, with the key, every part opened. A part changed or missing is named, and the command exits with 1.
@@ -77,7 +77,7 @@ Restore into an empty data directory and, for PostgreSQL, an empty database, so 
 3. Restore:
 
    ```sh
-   openworkspace restore /mnt/backups/workspace-20261125-0200 --key-file /etc/workspace/backup.key [--mail-dir /var/lib/stalwart-archive]
+   ows restore /mnt/backups/workspace-20261125-0200 --key-file /etc/workspace/backup.key [--mail-dir /var/lib/stalwart-archive]
    ```
 
    - The journal is read from `WORKSPACE_JOURNAL` when it is a directory or a bucket. When it is syslog, export the collector's messages of `open-workspace` to a file and add `--journal /tmp/journal.log`.
@@ -90,7 +90,7 @@ Restore into an empty data directory and, for PostgreSQL, an empty database, so 
    - no browser is approved for protected files any more: each asks again from the file, with its security key, and an approver approves it again, so that a browser revoked after the backup stays out;
    - nothing changes: every command but the release is refused with "held";
    - outside deliveries, mail and flows wait in their queues.
-5. Sign in as one of the deployment's administrators and open **Admin › Reporting › Backup and restore**. Read what was applied again and what was passed over. A step passed over with "This version does not know how to apply it" is for you to check by hand. Then choose **Release the hold**, or run `openworkspace workspace restore release --id <the restore's id>`. People may sign in again, and what waited is delivered.
+5. Sign in as one of the deployment's administrators and open **Admin › Reporting › Backup and restore**. Read what was applied again and what was passed over. A step passed over with "This version does not know how to apply it" is for you to check by hand. Then choose **Release the hold**, or run `ows workspace restore release --id <the restore's id>`. People may sign in again, and what waited is delivered.
 
 What the restore cannot undo: a copy of a file already downloaded or printed stays where it went (ENT-013), and a share taken back and given again after the backup is taken back again; give it again after the release.
 
@@ -102,7 +102,7 @@ A drill restores the latest backup into a separate environment, under another ad
 2. Restore with `--apart`:
 
    ```sh
-   openworkspace restore /mnt/backups/workspace-20261125-0200 --key-file /etc/workspace/backup.key --journal /mnt/journal --apart --address https://drill.workspace.example.com
+   ows restore /mnt/backups/workspace-20261125-0200 --key-file /etc/workspace/backup.key --journal /mnt/journal --apart --address https://drill.workspace.example.com
    ```
 
 3. Start the server. Besides being held, a copy restored apart pauses every outside subscription (their owners would have to resume each one), and never writes the production journal, even with `WORKSPACE_JOURNAL` set.
@@ -133,10 +133,10 @@ CI runs this drill automatically in the `Verify` workflow on every code change w
 2. Choose the person and paste the file's link or id, then choose **Explain**.
 3. For each of open, change, download and share you see whether it is allowed and every reason: whether they are an active member and as what; their role on the file and where it comes from (owner, shared directly, through a group, with everyone in the organization, from a folder or the shared drive); the setting of the file or the organization's policy that draws the line, and where it is set; the file's protection, each protected place above it with who approves browsers, how often a browser verifies again and how long an approval lasts, and the person's browsers approved for it, waiting, or none, where the deployment has accounts; and every time access to the file was taken away, by whom. Protection holds back open, change and download from a person with no approved browser; who may share stays the sharing's.
 
-From the command line, signed in with `openworkspace login --scope "read write administer"`:
+From the command line, signed in with `ows login --scope "read write administer"`:
 
 ```sh
-openworkspace admin access explain --user grace --file 5Kp2…
+ows admin access explain --user grace --file 5Kp2…
 ```
 
 It answers the same, as JSON. Nothing of the file's content is read for it.
@@ -188,7 +188,7 @@ What each process reports, in Prometheus' text format 0.0.4:
 
 A label is never a person, an organization, a file or an address that was asked for, and no metric carries a secret or anything a person wrote.
 
-A gateway's listener (`openworkspace start --roles gateway` with `WORKSPACE_METRICS` set) reports `workspace_info` with `roles="gateway"`, `workspace_ready` (0 while it stops or has no `api` process to send to), the process's own, and what it sends on:
+A gateway's listener (`ows start --roles gateway` with `WORKSPACE_METRICS` set) reports `workspace_info` with `roles="gateway"`, `workspace_ready` (0 while it stops or has no `api` process to send to), the process's own, and what it sends on:
 
 | Metric | Type | Labels | Tells |
 | --- | --- | --- | --- |
@@ -236,36 +236,36 @@ What a line never holds: a request's query or body, its headers or cookies, the 
 
 ### Single-machine checkpointed upgrade and rollback (BP44)
 
-Before applying an upgrade on a single-machine installation, `openworkspace upgrade` captures and verifies a pre-upgrade backup checkpoint outside `WORKSPACE_DATA`, persists an atomic upgrade state manifest (`upgrade-state.json`, containing versions, backup path, timestamps and status with zero secrets), runs migrations and optional post-upgrade health checks, and automatically rolls back to the verified checkpoint if any step fails.
+Before applying an upgrade on a single-machine installation, `ows upgrade` captures and verifies a pre-upgrade backup checkpoint outside `WORKSPACE_DATA`, persists an atomic upgrade state manifest (`upgrade-state.json`, containing versions, backup path, timestamps and status with zero secrets), runs migrations and optional post-upgrade health checks, and automatically rolls back to the verified checkpoint if any step fails.
 
 1. Check readiness or plan a dry run:
 
    ```sh
-   openworkspace upgrade --check --data /srv/workspace
-   openworkspace upgrade --dry-run --data /srv/workspace --backup-dir /mnt/backups/upgrades
+   ows upgrade --check --data /srv/workspace
+   ows upgrade --dry-run --data /srv/workspace --backup-dir /mnt/backups/upgrades
    ```
 
 2. Run a checkpointed upgrade (encrypted with `--key-file`, and optional `--mail-dir` and `--health-url`):
 
    ```sh
-   openworkspace upgrade --data /srv/workspace \
+   ows upgrade --data /srv/workspace \
      --backup-dir /mnt/backups/upgrades \
      --key-file /etc/workspace/backup.key \
      --health-url https://workspace.example.com/workspace-api/health/ready
    ```
 
-   If the upgrade command, database migration, or post-upgrade health check fails, `openworkspace upgrade` automatically verifies the pre-upgrade checkpoint, restores the database, files, and mail archive, verifies every restored file's SHA-256 and database health, updates `upgrade-state.json` to `rolled_back`, and exits non-zero.
+   If the upgrade command, database migration, or post-upgrade health check fails, `ows upgrade` automatically verifies the pre-upgrade checkpoint, restores the database, files, and mail archive, verifies every restored file's SHA-256 and database health, updates `upgrade-state.json` to `rolled_back`, and exits non-zero.
 
 3. Inspect upgrade status or trigger a manual rollback at any time:
 
    ```sh
-   openworkspace upgrade status --data /srv/workspace --backup-dir /mnt/backups/upgrades
-   openworkspace upgrade --rollback --data /srv/workspace \
+   ows upgrade status --data /srv/workspace --backup-dir /mnt/backups/upgrades
+   ows upgrade --rollback --data /srv/workspace \
      --backup-dir /mnt/backups/upgrades \
      --key-file /etc/workspace/backup.key
    ```
 
-   A rollback refuses a tampered or unreadable checkpoint before touching live files, preserves revocation journal replay, and starts the restored workspace held until an administrator releases the hold with `openworkspace workspace restore release --id <restore-id>`.
+   A rollback refuses a tampered or unreadable checkpoint before touching live files, preserves revocation journal replay, and starts the restored workspace held until an administrator releases the hold with `ows workspace restore release --id <restore-id>`.
 
 For post-v1.0 schema migration immutability, dual-database forward-upgrade checks, HTTP/MCP/CLI/event breaking-change gates, and the v1.0 release cutover playbook (`pnpm stability:freeze`), see [stability.md](stability.md).
 
@@ -278,22 +278,22 @@ The machines of a cluster are upgraded one after the other while people work and
 3. On the first machine, as root, with the deployment's settings where they come from the environment (the cluster's first machine, which `init` made):
 
    ```sh
-   sudo sh -c 'set -a; . /etc/workspace/production.env; set +a; openworkspace upgrade'
+   sudo sh -c 'set -a; . /etc/workspace/production.env; set +a; ows upgrade'
    ```
 
-   It checks that it is this machine's turn: every other machine of the cluster heard from within 30 seconds, none leaving, none with a process stopping, and each that serves `api` or `collab` serving. Otherwise it stops and names what it waits for, and changes nothing. Then it takes the upgrade's turn, a lease in the cluster's database that one machine holds at a time and renews every 2 seconds until it is back: an upgrade started on another machine at the same moment prints `<machine> is being upgraded: <this machine> waits for its turn.` and waits, 10 minutes at most, then checks again. If the machine holding the turn stops renewing it (its terminal was closed, its upgrade stopped half way), the turn lapses 15 seconds later and the one waiting takes it over; those are Kubernetes' figures for its own leases. `openworkspace upgrade check` asks the same without upgrading. Then it installs the new release beside the old one, restarts the service, whose process stops taking new requests, lets those under way and the tasks in hand finish within `WORKSPACE_DRAIN_SECONDS` and gives back the rest, then starts with the new release, and waits until the machine is back in the roster with it and serving. It prints `<machine> is back in the cluster with <release>, serving from 1 process. Upgrade the next machine.` A new release that does not become ready is replaced by the old one.
-4. Run the same on the next machine, and so on. `openworkspace status` lists each machine's release.
+   It checks that it is this machine's turn: every other machine of the cluster heard from within 30 seconds, none leaving, none with a process stopping, and each that serves `api` or `collab` serving. Otherwise it stops and names what it waits for, and changes nothing. Then it takes the upgrade's turn, a lease in the cluster's database that one machine holds at a time and renews every 2 seconds until it is back: an upgrade started on another machine at the same moment prints `<machine> is being upgraded: <this machine> waits for its turn.` and waits, 10 minutes at most, then checks again. If the machine holding the turn stops renewing it (its terminal was closed, its upgrade stopped half way), the turn lapses 15 seconds later and the one waiting takes it over; those are Kubernetes' figures for its own leases. `ows upgrade check` asks the same without upgrading. Then it installs the new release beside the old one, restarts the service, whose process stops taking new requests, lets those under way and the tasks in hand finish within `WORKSPACE_DRAIN_SECONDS` and gives back the rest, then starts with the new release, and waits until the machine is back in the roster with it and serving. It prints `<machine> is back in the cluster with <release>, serving from 1 process. Upgrade the next machine.` A new release that does not become ready is replaced by the old one.
+4. Run the same on the next machine, and so on. `ows status` lists each machine's release.
 5. When the last machine that holds the stores (`api`, `collab`, `worker`) runs the new release, the cluster's own release becomes it: Admin › Account › Cluster says so, and a machine that joins from then on runs it. A gateway or an optional service is upgraded the same way and does not hold the cluster's release back.
 
-People notice at most a retry: a request in flight on a machine that stops is finished there, a new one goes to another machine, and a client that sends a command again with the same idempotency key has it done once. A machine started with a third release is refused with the machines to upgrade first. `--force` upgrades a machine without waiting for its turn, nor for another machine's upgrade: for a machine that must be fixed now, knowing that two may be away at once. `openworkspace upgrade check` also says which machine holds the turn, if one does.
+People notice at most a retry: a request in flight on a machine that stops is finished there, a new one goes to another machine, and a client that sends a command again with the same idempotency key has it done once. A machine started with a third release is refused with the machines to upgrade first. `--force` upgrades a machine without waiting for its turn, nor for another machine's upgrade: for a machine that must be fixed now, knowing that two may be away at once. `ows upgrade check` also says which machine holds the turn, if one does.
 
 ## 9. Adding and removing machines under load
 
-1. Make a token for the role on a machine of the cluster: `openworkspace token create --roles api --expires 1h`.
-2. On the new machine: `npm install -g @open-workspace/server`, `openworkspace join https://work.example.com --token owj_… --roles api --address 10.0.0.8:3011`, `openworkspace service install`.
-3. Within ten seconds the gateway sends it requests, or `openworkspace lb nginx --out … --watch` writes it into your balancer's configuration. People stay signed in: sessions are in the database, and every machine reads them.
+1. Make a token for the role on a machine of the cluster: `ows token create --roles api --expires 1h`.
+2. On the new machine: `npm install -g @universpace/ows`, `ows join https://work.example.com --token owj_… --roles api --address 10.0.0.8:3011`, `ows service install`.
+3. Within ten seconds the gateway sends it requests, or `ows lb nginx --out … --watch` writes it into your balancer's configuration. People stay signed in: sessions are in the database, and every machine reads them.
 4. Watch `sum(rate(workspace_http_requests_total[1m]))` rise with the machines, and the latency fall.
-5. To take a machine away: `openworkspace leave` on it, which drains it first, or remove it from Admin › Account › Cluster.
+5. To take a machine away: `ows leave` on it, which drains it first, or remove it from Admin › Account › Cluster.
 
 To check pending approvals during a node outage, start with one API member behind the gateway and a test mailbox. Have the organization agent propose a message to that mailbox and let the named reviewer inspect its recipient. Join a second API and worker, wait until the gateway lists both API members, then stop the first. From the same gateway address and reviewer session, open the pending request and approve it. Check the delivered message and the recorded reviewer. Repeating the approval should leave one message in the mailbox. The PostgreSQL regression for this drill is in [the cluster tests](../../apps/api/src/upgrade.test.ts).
 
@@ -301,7 +301,7 @@ To check pending approvals during a node outage, start with one API member behin
 
 A cluster keeps its data in PostgreSQL and the bytes of files in the object store, and the two are backed up together, so that every file the database names has its bytes.
 
-1. On any machine that holds the stores, with the deployment's settings (`WORKSPACE_DATABASE=postgres`, `WORKSPACE_STORAGE=s3` and the rest): `openworkspace backup --to … --key-file …`, as in section 2. The set holds `database/workspace.dump`, made by `pg_dump` from one snapshot, and then `objects/`, the originals and the collaboration files of the bucket, copied after it. The bus holds nothing to back up.
+1. On any machine that holds the stores, with the deployment's settings (`WORKSPACE_DATABASE=postgres`, `WORKSPACE_STORAGE=s3` and the rest): `ows backup --to … --key-file …`, as in section 2. The set holds `database/workspace.dump`, made by `pg_dump` from one snapshot, and then `objects/`, the originals and the collaboration files of the bucket, copied after it. The bus holds nothing to back up.
 2. For recovery to a point in time besides these sets, keep PostgreSQL's continuous archiving (a managed database's point-in-time recovery, or pgBackRest or WAL-G with Patroni) and turn on versioning of the bucket; to restore that way, restore the database to the time and the bucket's versions to the same time, then start the servers held, as section 3 says.
 3. Rehearse it, as section 4 says, into an empty database and an empty place in the object store (another bucket, or another `WORKSPACE_S3_PREFIX`), at least every quarter: open a few files, check who may read them, and time it.
 
@@ -312,15 +312,15 @@ A cluster keeps its data in PostgreSQL and the bytes of files in the object stor
 | `backup` stops with "pg_dump could not be started" or a version mismatch | Install PostgreSQL's client tools of the server's version or newer on the machine that runs the backup |
 | `backup verify` says a part does not match its SHA-256 | The set was changed or damaged after it was written: use another set, and check the storage it was copied to |
 | `restore` says the directory or database is not empty | Restore into a new, empty one; a restore never mixes with an installation that is there |
-| `restore` says the journal goes to syslog | Export the collector's `openworkspace` messages to a file and give it with `--journal` |
+| `restore` says the journal goes to syslog | Export the collector's `ows` messages to a file and give it with `--journal` |
 | The report lists a gap or a bad signature in the journal | Entries are missing or were changed where the journal is kept. Check that place; what is missing cannot be applied again, so check those shares by hand before releasing |
 | People cannot sign in after a restore | The server is held: release it in Admin › Reporting › Backup and restore |
 | No deliveries after the release on a deployment whose worker runs apart | Each process looks again every 15 seconds; a worker started with `WORKSPACE_WORKER=only` starts its work then |
 | Someone cannot open a file they should | Ask **Why can or cannot**: it names the rule that refuses |
-| `openworkspace upgrade` says a machine is away | Another machine is restarting, leaving or silent. Wait for it, or remove a machine that is gone for good with `openworkspace node remove <id>`; `--force` upgrades anyway |
+| `ows upgrade` says a machine is away | Another machine is restarting, leaving or silent. Wait for it, or remove a machine that is gone for good with `ows node remove <id>`; `--force` upgrades anyway |
 | A machine does not start after an upgrade, saying three releases would run | Bring the machines of the oldest release named to one of the others first |
-| `openworkspace upgrade` waits for another machine's turn that nobody is upgrading | The upgrade on that machine stopped without letting the turn go: it lapses within 15 seconds of its last renewal, and the one waiting takes it over |
-| `upgrade` says the machine is not back in the cluster | Look at its log (`journalctl -u open-workspace`), then `openworkspace status` |
+| `ows upgrade` waits for another machine's turn that nobody is upgrading | The upgrade on that machine stopped without letting the turn go: it lapses within 15 seconds of its last renewal, and the one waiting takes it over |
+| `upgrade` says the machine is not back in the cluster | Look at its log (`journalctl -u open-workspace`), then `ows status` |
 | Prometheus reads 401 | Its token is not `WORKSPACE_METRICS_TOKEN` |
 | No metrics listener | `WORKSPACE_METRICS` is not set for that process, or its port is taken: the process says so as it stops |
 | Meet calls fail to connect behind a corporate firewall or 443-only proxy | Configure the [optional TURN relay](../../services/turn/README.md) with `turns:<host>:443?transport=tcp` and `WORKSPACE_RTC_TURN_SECRET`, run **Test TURN relays** in **Admin › Apps › Calls** (`rtc.turn.test`) to verify TLS 443 allocations, and have participants run **Check network** (`rtc.network.check`) or toggle **Use relay only** in the Meet lobby |

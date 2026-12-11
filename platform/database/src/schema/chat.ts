@@ -922,7 +922,7 @@ const invitationRow = (row: Row): StoredChatInvitation => ({
   createdAt: Number(row.created_at), ...(row.responded_at !== null && row.responded_at !== undefined ? { respondedAt: Number(row.responded_at) } : {}),
 });
 
-const providerEventRow = (row: Row): StoredProviderEvent => ({
+export const providerEventRow = (row: Row): StoredProviderEvent => ({
   workspace: String(row.workspace_id),
   seq: Number(row.seq),
   room: String(row.room_id),
@@ -1595,6 +1595,16 @@ export const chatStatements: ChatStatements = {
     const rows = yield q(`SELECT user_id FROM chat_members WHERE workspace_id = ? AND conversation_id = ? AND state = 'active'${order}`, workspace, conversation);
     return rows.map(row => String(row.user_id));
   },
+  *readerRoles(workspace, conversation, users) {
+    const roles = new Map<string, StoredMember["role"]>();
+    for (let i = 0; i < users.length; i += 500) {
+      const batch = users.slice(i, i + 500);
+      const rows = yield q(`SELECT user_id, role FROM chat_members WHERE workspace_id = ? AND conversation_id = ?
+        AND state = 'active' AND user_id IN (${list(batch)})`, workspace, conversation, ...batch);
+      for (const row of rows) roles.set(String(row.user_id), row.role as StoredMember["role"]);
+    }
+    return roles;
+  },
   *projectionMembers(workspace, conversation, selected) {
     const wanted = selected && new Set(selected);
     // Large follower/mention lists use the room scan, keeping SQL parameters and cached statement shapes bounded.
@@ -1990,6 +2000,14 @@ export const chatStatements: ChatStatements = {
     const [conversations] = yield q("SELECT COUNT(*) AS n FROM chat_conversations WHERE workspace_id = ? AND deleted_at IS NULL", workspace);
     const [messages] = yield q("SELECT COUNT(*) AS n FROM chat_messages WHERE workspace_id = ? AND notice IS NULL AND removed_at IS NULL", workspace);
     return { conversations: Number(conversations.n), messages: Number(messages.n) };
+  },
+  *appendProviderMessage(entry) {
+    const existing = yield* chatStatements.providerEventByTx(entry.workspace, entry.txKey);
+    if (existing) return existing;
+    const seq = yield* chatStatements.nextProviderSeq(entry.workspace);
+    const row = { ...entry, type: "message" as const, seq };
+    yield* chatStatements.putProviderEvent(row);
+    return row;
   },
   *nextProviderSeq(workspace) {
     const [row] = yield q(`INSERT INTO chat_provider_counters (workspace_id, value) VALUES (?, 1)

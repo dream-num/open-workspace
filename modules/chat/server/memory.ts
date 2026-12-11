@@ -473,6 +473,14 @@ export function memoryChat(): ChatRepository {
         if (inJoinOrder) active.sort((left, right) => left.addedAt - right.addedAt || (left.user < right.user ? -1 : 1));
         return active.map(entry => entry.user);
       },
+      readerRoles: async (workspace, conversation, users) => {
+        const roles = new Map<string, StoredMember["role"]>();
+        for (const user of users) {
+          const member = t().members.get(key(workspace, conversation, user));
+          if (member?.state === "active") roles.set(user, member.role);
+        }
+        return roles;
+      },
       projectionMembers: async (workspace, conversation, selected) => {
         const users = selected && new Set(selected);
         return [...t().members.values()]
@@ -765,6 +773,13 @@ export function memoryChat(): ChatRepository {
           conversations: [...t().conversations.values()].filter((entry) => entry.workspace === workspace && !entry.deletedAt).length,
           messages: messagesOf(workspace).filter((entry) => !entry.notice && !entry.removedAt).length,
         };
+      },
+      async appendProviderMessage(entry) {
+        const existing = await repository.providerEventByTx(entry.workspace, entry.txKey);
+        if (existing) return existing;
+        const row = { ...entry, type: "message" as const, seq: await repository.nextProviderSeq(entry.workspace) };
+        await repository.putProviderEvent(row);
+        return row;
       },
       async nextProviderSeq(workspace) {
         const next = (t().providerCounters.get(workspace) ?? 0) + 1;

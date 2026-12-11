@@ -135,10 +135,10 @@ export function collaborationNodes(service: UniverCollabService, bus: Bus | unde
       const limit = service.license.nodesLimit;
       if (mode === "refused") {
         if (limit !== 1) return ["The Univer SDK refused shared collaboration on this machine. Check the shared bus and the SDK license report in Admin › Apps › Office import and export."];
-        return [`Collaboration on several machines needs a Univer license for several nodes; the one in use is for one, so the free tier's limits apply: each document is edited on one collab machine, and changes made on another reach open editors late. Set one in Admin › Apps › Office import and export or with \`openworkspace license set\` and start the machines again.`];
+        return [`Collaboration on several machines needs a Univer license for several nodes; the one in use is for one, so the free tier's limits apply: each document is edited on one collab machine, and changes made on another reach open editors late. Set one in Admin › Apps › Office import and export or with \`ows license set\` and start the machines again.`];
       }
       if (mode === "several" && endpoint.license.nodes.status !== "normal") {
-        return [`This collab machine is beyond the ${limit ?? ""} nodes the Univer license allows (${endpoint.license.nodes.status}): new collaboration sessions will be refused once it goes offline. Set a license for more nodes with \`openworkspace license set\`.`];
+        return [`This collab machine is beyond the ${limit ?? ""} nodes the Univer license allows (${endpoint.license.nodes.status}): new collaboration sessions will be refused once it goes offline. Set a license for more nodes with \`ows license set\`.`];
       }
       return [];
     },

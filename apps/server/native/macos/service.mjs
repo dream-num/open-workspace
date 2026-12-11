@@ -1,21 +1,21 @@
 import { constants } from "node:fs";
 import { chmod, chown, lstat, mkdir, open, readFile, readlink, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { hostService, manageService, serviceDefinition } from "./payload/node_modules/@open-workspace/server/bin/service.mjs";
+import { hostService, manageService, serviceDefinition } from "./payload/node_modules/@universpace/ows/bin/service.mjs";
 
 const base = "/Library/Application Support/Open Workspace Server";
 const user = "_openworkspace", record = "/Users/" + user, domain = "system/org.open-workspace.server";
 const files = join(base, "Package"), data = join(base, "Data"), envFile = join(base, "server.env"), logFile = join(base, "service.log");
 const host = { ...hostService(), directory: join(base, "Service") };
 const current = join(host.directory, "current");
-const cli = "/usr/local/bin/openworkspace";
+const cli = "/usr/local/bin/ows";
 if (process.getuid() !== 0) throw new Error("Run the native service installer or removal as an administrator.");
 
 const missing = error => { if (error.code !== "ENOENT") throw error; };
 const previous = await readlink(current).catch(missing);
 const definition = await readFile(host.definition, "utf8").catch(missing);
 const expected = serviceDefinition("darwin", [join(current, "bin/node"), "--env-file=" + envFile,
-  join(current, "node_modules/@open-workspace/server/bin/open-workspace.mjs"), "start", "--service", "--data", data], user, logFile);
+  join(current, "node_modules/@universpace/ows/bin/open-workspace.mjs"), "start", "--service", "--data", data], user, logFile);
 if (definition !== undefined && (!previous || definition !== expected)) throw new Error("Another installation or a local change owns the launch daemon definition.");
 if (previous && process.argv[2] === "install" && !definition) throw new Error("The installed launch daemon definition is missing.");
 const ds = async (...args) => (await host.run("/usr/bin/dscl", [".", ...args])).stdout.trim();
@@ -64,7 +64,7 @@ if (process.argv[2] === "install") {
   }
   await manageService(previous ? "upgrade" : "install", { bundle: join(files, "payload"), user, data, envFile, logFile }, host);
 } else if (process.argv[2] === "remove") {
-  if (await readlink(cli).catch(missing) !== join(files, "openworkspace")) throw new Error("A different command already owns " + cli + ".");
+  if (await readlink(cli).catch(missing) !== join(files, "ows")) throw new Error("A different command already owns " + cli + ".");
   if (definition) {
     // The operator may already have booted out this job before removing the package.
     const loaded = await host.run("/bin/launchctl", ["print", domain]).then(() => true, error => {

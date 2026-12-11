@@ -193,7 +193,7 @@ test("CL-01: two collab machines share session tickets, three people edit one sh
   if (issued.UNIVER_LICENSE || issued.UNIVER_LICENSE_KEY) assert.equal(several, true, "the supplied qualification license must enable SDK pub/sub on both machines");
   assert.ok(several || state.body.mode === "refused", JSON.stringify(state.body));
   const notes = await first.server.notes();
-  assert.equal(notes.some((note) => note.includes("needs a Univer license for several nodes") && note.includes("openworkspace license set")), !several);
+  assert.equal(notes.some((note) => note.includes("needs a Univer license for several nodes") && note.includes("ows license set")), !several);
 
   // A ticket handed out by one machine opens a session on the other, once.
   const handed = await ticket(first, grace, id);

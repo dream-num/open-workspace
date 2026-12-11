@@ -1144,7 +1144,7 @@ export function accounts(config: Config, repository: AccountsRepository, members
           // A database N0's installation console set up has its local administrator, who has no account here.
           const fromConsole = (await repository.administrators()).some((entry) => entry.email === INSTALLATION_ADMINISTRATOR);
           return [
-          ...(fromConsole ? ["This workspace was set up with the installation console and has no accounts of its own. Start it as it was: WORKSPACE_AUTH=local openworkspace start --login-link."] : []),
+          ...(fromConsole ? ["This workspace was set up with the installation console and has no accounts of its own. Start it as it was: WORKSPACE_AUTH=local ows start --login-link."] : []),
           ...(link ? [`Set up the workspace: ${link}`, "The link works once, within 24 hours. Starting the server again prints a new one until the administrator can sign in."]
             : own && !(await repository.administrators()).length ? ["People sign in with accounts of the workspace's own, made from invitation links. Name the first administrator with `pnpm admin:first <address>` on this machine: it prints the link that makes their account."] : []),
           ...(providers.length ? [`People sign in with ${providers.map((entry) => entry.name).join(", ")}. The provider must allow the redirect address ${page.origin}${routes.signInReturn(providers[0].id)}`] : []),

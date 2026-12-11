@@ -13,9 +13,9 @@ import { CliError, exitCodes, type Terminal } from "./cli.ts";
 /*
  * The commands the customer's IT runs on the server's machine (EN3; ENT-041, ENT-043, ENT-044, decision 0045):
  *
- *   openworkspace backup [--to <directory>] [--key-file <file>]
- *   openworkspace backup verify <directory> [--key-file <file>]
- *   openworkspace restore <directory> [--key-file <file>] [--journal <file or directory>] [--secret-key-file <file>]
+ *   ows backup [--to <directory>] [--key-file <file>]
+ *   ows backup verify <directory> [--key-file <file>]
+ *   ows restore <directory> [--key-file <file>] [--journal <file or directory>] [--secret-key-file <file>]
  *                          [--apart [--address <url>]]
  *
  * Unlike the other commands they do not call the server: they read the deployment's settings (WORKSPACE_DATA,
@@ -42,7 +42,7 @@ function flag(args: string[], name: string): boolean {
   return true;
 }
 function nothingElse(args: string[]) {
-  if (args.length) throw usageError(`${args.join(" ")} is not understood here. openworkspace help lists the commands.`);
+  if (args.length) throw usageError(`${args.join(" ")} is not understood here. ows help lists the commands.`);
 }
 
 /** A key the customer keeps in a file: the file's first line. */
@@ -95,7 +95,7 @@ export async function operations(command: "backup" | "restore", args: string[], 
     args.shift();
     const directory = args.shift();
     const passphrase = await keyAt(option(args, "--key-file"));
-    if (!directory) throw usageError("Name the backup set to verify: openworkspace backup verify <directory>.");
+    if (!directory) throw usageError("Name the backup set to verify: ows backup verify <directory>.");
     nothingElse(args);
     const check = await verifySet(at(directory), passphrase);
     terminal.out(JSON.stringify(check, null, 2));
@@ -128,7 +128,7 @@ export async function operations(command: "backup" | "restore", args: string[], 
     }
   }
   const from = args.shift();
-  if (!from || from.startsWith("--")) throw usageError("Name the backup set to restore: openworkspace restore <directory>.");
+  if (!from || from.startsWith("--")) throw usageError("Name the backup set to restore: ows restore <directory>.");
   const passphrase = await keyAt(option(args, "--key-file"));
   const exported = option(args, "--journal");
   const secretFile = option(args, "--secret-key-file");
@@ -169,7 +169,7 @@ export async function operations(command: "backup" | "restore", args: string[], 
       } } : {}),
     });
     terminal.out(JSON.stringify(report, null, 2));
-    terminal.err(`Restored and held. Start the server; one of the deployment's administrators checks what was applied in Admin › Reporting › Backup and restore and releases the hold, or runs: openworkspace workspace restore release --id ${report.id}`);
+    terminal.err(`Restored and held. Start the server; one of the deployment's administrators checks what was applied in Admin › Reporting › Backup and restore and releases the hold, or runs: ows workspace restore release --id ${report.id}`);
     return exitCodes.ok;
   } catch (error) {
     if (error instanceof CliError) throw error;

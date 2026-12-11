@@ -170,7 +170,7 @@ export interface BackupOptions {
   progress?(line: string): void;
 }
 
-/** Takes one backup set while the server runs (`openworkspace backup`). */
+/** Takes one backup set while the server runs (`ows backup`). */
 export async function backUp(options: BackupOptions): Promise<BackupManifest> {
   const { config } = options;
   const now = options.now ?? Date.now;
@@ -322,7 +322,7 @@ async function isEmptyDirectory(directory: string) {
   }
 }
 
-/** Restores a set into an empty place, held, and answers what it did (`openworkspace restore`). */
+/** Restores a set into an empty place, held, and answers what it did (`ows restore`). */
 export async function restore(options: RestoreOptions): Promise<RestoreReport> {
   const now = options.now ?? Date.now;
   const manifest = await readManifest(options.from);

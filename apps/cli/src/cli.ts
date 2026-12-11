@@ -119,7 +119,7 @@ const usageError = (message: string) => new CliError(message, exitCodes.usage);
 const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 const SCOPES = new Set(["read", "write", "administer"]);
 const NOT_SIGNED_IN = "unauthenticated: Not signed in.";
-const SIGN_IN = "Run openworkspace login first; a workspace of one's own needs none.";
+const SIGN_IN = "Run ows login first; a workspace of one's own needs none.";
 
 export const usage = `Open Workspace from a terminal.
 
@@ -329,7 +329,7 @@ async function refresh(terminal: Terminal, stored: Stored) {
   const renewed = await terminal.fetch(metadata.token_endpoint, form({ grant_type: "refresh_token", client_id: stored.clientId, refresh_token: stored.refreshToken }));
   const answer = await json(renewed) as Record<string, unknown>;
   if (!renewed.ok) {
-    const hint = "Run openworkspace login to sign in again.";
+    const hint = "Run ows login to sign in again.";
     throw new CliError("unauthenticated: This terminal's access ran out or was taken back.", exitCodes.unauthenticated, {
       hint, body: { code: "unauthenticated", message: "This terminal's access ran out or was taken back.", hint, retryable: false },
     });
@@ -390,7 +390,7 @@ const trustLine = (until: number) => `This terminal is trusted until ${new Date(
 async function status(terminal: Terminal, session: Session, json: boolean) {
   if (!session.stored) {
     if (json) terminal.out(JSON.stringify({ server: session.server, signedIn: false }));
-    else terminal.out(`Not signed in to ${session.server}: commands act as the person of a workspace of one's own, or run openworkspace login.`);
+    else terminal.out(`Not signed in to ${session.server}: commands act as the person of a workspace of one's own, or run ows login.`);
     return exitCodes.ok;
   }
   const connection = await run(terminal, session, "identity.connection.get", {}) as Connection;
@@ -424,7 +424,7 @@ async function setup(terminal: Terminal, args: string[], server: string, json: b
     const kept = await loadSetup(terminal);
     if (!kept) throw usageError("No set-up is kept in this terminal. Give the link the server printed: setup <link> …");
     await choosePassword(terminal, { server: kept.server, setup: kept }, (await terminal.stdin?.() ?? "").replace(/\r?\n$/, ""));
-    terminal.out(`The administrator's password is chosen. This terminal works as them at ${kept.server} until openworkspace login or logout.`);
+    terminal.out(`The administrator's password is chosen. This terminal works as them at ${kept.server} until ows login or logout.`);
     return exitCodes.ok;
   }
   if (!link) {
@@ -460,7 +460,7 @@ async function setup(terminal: Terminal, args: string[], server: string, json: b
   });
   await choosePassword(terminal, session, password);
   if (json) terminal.out(JSON.stringify(made, null, 2));
-  else terminal.out(`${email} administers ${(made as { organization: { name: string } }).organization.name} at ${origin}. This terminal works as them until openworkspace login or logout; openworkspace setup lists what is left.`);
+  else terminal.out(`${email} administers ${(made as { organization: { name: string } }).organization.name} at ${origin}. This terminal works as them until ows login or logout; ows setup lists what is left.`);
   return exitCodes.ok;
 }
 const json_ = (response: Response) => response.json().catch(() => ({}));
@@ -471,7 +471,7 @@ async function choosePassword(terminal: Terminal, session: Session, password: st
   if (chosen.ok) return;
   const body = await json_(chosen) as { message?: string };
   throw new CliError(`invalid_input: ${body.message ?? "The password was not taken."}`, exitCodes.invalid_input,
-    { hint: "The account is made and kept in this terminal: choose another password with openworkspace setup --password-stdin." });
+    { hint: "The account is made and kept in this terminal: choose another password with ows setup --password-stdin." });
 }
 
 /**
@@ -486,8 +486,8 @@ function refused(what: string, status: number, body: unknown) {
   const exitCode = code ? exitCodes[code] : exitCodes.failed;
   const message = given.message ?? `${what} was refused with ${status}.`;
   const scopes = typeof given.detail === "object" && Array.isArray(given.detail.scopes) ? given.detail.scopes.map(String) : [];
-  const hint = scopes.length ? `Run openworkspace login --scope "${[...new Set(["read", "write", ...scopes])].join(" ")}" to sign in again with ${scopes.join(" and ")}.`
-    : code === "unauthenticated" ? "Run openworkspace login to sign in again."
+  const hint = scopes.length ? `Run ows login --scope "${[...new Set(["read", "write", ...scopes])].join(" ")}" to sign in again with ${scopes.join(" and ")}.`
+    : code === "unauthenticated" ? "Run ows login to sign in again."
     : given.hint ? hintFor(given.hint, "cli", given.hintCapabilities) : undefined;
   return new CliError(`${code ?? "failed"}: ${message}`, exitCode, { ...(hint ? { hint } : {}), body: { ...given, code: code ?? "internal", message, ...(hint ? { hint } : {}) } as ErrorBody });
 }

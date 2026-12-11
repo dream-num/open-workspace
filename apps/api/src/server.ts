@@ -1442,7 +1442,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   return {
     app,
     notes: async () => [...setup?.note ? [setup.note] : [],
-      ...hold.held() ? ["This server was restored from a backup and is held: only the deployment's administrators sign in, nothing changes and nothing is delivered until one of them releases it in Admin › Reporting › Backup and restore, or with `openworkspace workspace restore release`."] : [],
+      ...hold.held() ? ["This server was restored from a backup and is held: only the deployment's administrators sign in, nothing changes and nothing is delivered until one of them releases it in Admin › Reporting › Backup and restore, or with `ows workspace restore release`."] : [],
       ...hold.apart() && config.journal ? ["Restored apart for a drill: the journal of revocations is not written here."] : [],
       ...scraped ? [`Metrics for Prometheus at http://${config.metrics!.host.includes(":") ? `[${config.metrics!.host}]` : config.metrics!.host}:${scraped.port}/metrics.`] : [], ...configuration.unknownVariables(), ...(await Promise.all(host.started.map(({ running }) => running.notes?.() ?? []))).flat()],
     close: () => stopping ??= (async () => {

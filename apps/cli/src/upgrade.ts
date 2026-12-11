@@ -848,7 +848,7 @@ export async function runSafeUpgrade(options: SafeUpgradeOptions): Promise<SafeU
   }
 }
 
-/** CLI handler for `openworkspace upgrade` (apply, `--rollback`, `--dry-run`, `status`). */
+/** CLI handler for `ows upgrade` (apply, `--rollback`, `--dry-run`, `status`). */
 export async function executeUpgradeCommand(options: {
   sub?: string;
   rollback: boolean;
@@ -908,7 +908,7 @@ export async function executeUpgradeCommand(options: {
     } else {
       options.terminal.out(`Rolled back ${options.data} from verified checkpoint ${result.backupPath}.`);
       options.terminal.out(`  Verified backup parts: ${result.verifiedParts}; restored files verified: ${result.verifiedRestoredFiles}`);
-      if (result.restoreId) options.terminal.out(`  Restored and held: release with openworkspace workspace restore release --id ${result.restoreId}`);
+      if (result.restoreId) options.terminal.out(`  Restored and held: release with ows workspace restore release --id ${result.restoreId}`);
     }
     return exitCodes.ok;
   }
@@ -947,7 +947,7 @@ export async function executeUpgradeCommand(options: {
     options.terminal.err(`Upgrade failed: ${result.error}`);
     options.terminal.out(`Automatic rollback succeeded from ${result.rollback?.backupPath}.`);
     if (result.rollback?.restoreId) {
-      options.terminal.out(`  Restored and held: release with openworkspace workspace restore release --id ${result.rollback.restoreId}`);
+      options.terminal.out(`  Restored and held: release with ows workspace restore release --id ${result.rollback.restoreId}`);
     }
   } else {
     options.terminal.err(`Upgrade failed: ${result.error}`);

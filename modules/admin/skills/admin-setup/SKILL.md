@@ -24,7 +24,7 @@ Open Workspace {{version}}. Use this when a workspace was just installed, or whe
 
 ## Steps
 
-1. **Do a step** with the capabilities it names, as its own runbook says: the models' steps are in the skill `admin-models`; the administrator's step is done by the administrator on the set-up page or with `openworkspace setup` in their terminal.
+1. **Do a step** with the capabilities it names, as its own runbook says: the models' steps are in the skill `admin-models`; the administrator's step is done by the administrator on the set-up page or with `ows setup` in their terminal.
 2. **Leave one for later**: `capability:admin.setup.step.defer` with the `step`. It stays listed, and what depends on it says it waits. The administrator's step cannot wait.
 3. **Take one off the list** without doing it: `capability:admin.setup.step.dismiss`. Nothing it would have set changes. `capability:admin.setup.step.reopen` puts a step left for later or dismissed back as to do.
 4. **Tell the administrator** what is left and what each waiting step keeps absent, from `meanwhile`.

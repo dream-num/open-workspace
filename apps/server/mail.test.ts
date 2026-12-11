@@ -11,10 +11,10 @@ import { fileURLToPath } from "node:url";
 import { addMailTest, releaseUrl, startMailTest, STALWART, waitForMailTest, waitForOwnedMail } from "./mail.testing.mjs";
 
 /*
- * `openworkspace add mail --test` (E1, MAIL-011, MAT-01) end to end on this machine, with the JMAP stand-in of
+ * `ows add mail --test` (E1, MAIL-011, MAT-01) end to end on this machine, with the JMAP stand-in of
  * tests/support packed as a release archive in Stalwart's place: fetched, checked by its checksum, unpacked, set to
  * listen on the loopback address only and to refuse other domains, Alice and Bob made and writing to each other, run
- * again without losing anything, and run by `openworkspace start` with the mail still there. The same acceptance runs
+ * again without losing anything, and run by `ows start` with the mail still there. The same acceptance runs
  * on the checksummed upstream release when WORKSPACE_TEST_STALWART=1 is selected.
  */
 
@@ -78,7 +78,7 @@ for (const backend of ["stand-in", "upstream"] as const) test(`${backend}: add m
   assert.equal(second.port, first.port);
   assert.ok(!lines.some((line) => line.startsWith("Made")), lines.join("\n"));
 
-  // `openworkspace start`: the instance runs beside the server, which is told where it is; the mail is still there.
+  // `ows start`: the instance runs beside the server, which is told where it is; the mail is still there.
   const env: Record<string, string | undefined> = {};
   const child = await startMailTest(data, env);
   assert.ok(child);

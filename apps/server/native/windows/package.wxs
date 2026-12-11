@@ -14,7 +14,7 @@
           <Component Id="Bootstrap" Guid="70BE542F-2D91-4689-8EB7-2CD38FF3BE55" Win64="yes">
             <File Id="Node" Name="node.exe" Source="node.exe" KeyPath="yes" />
             <File Id="Service" Name="service.mjs" Source="$(var.Scripts)\service.mjs" />
-            <File Id="Command" Name="openworkspace.cmd" Source="$(var.Scripts)\openworkspace.cmd" />
+            <File Id="Command" Name="ows.cmd" Source="$(var.Scripts)\ows.cmd" />
             <File Id="Payload" Name="application.zip" Source="application.zip" />
           </Component>
         </Directory>

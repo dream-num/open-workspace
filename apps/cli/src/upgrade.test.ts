@@ -179,7 +179,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       await afterAuto.close();
     }
 
-    // 4. Manual `openworkspace upgrade --rollback` restores the last verified checkpoint on demand.
+    // 4. Manual `ows upgrade --rollback` restores the last verified checkpoint on demand.
     writeFileSync(join(dataDir, "blobs", "plan-1"), "DRIFTED-AFTER-UPGRADE");
     writeFileSync(join(mailDir, "attachments", "receipt.bin"), "DRIFTED-MAIL");
     const manualRollback = terminal(work);

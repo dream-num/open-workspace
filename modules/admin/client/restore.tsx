@@ -6,7 +6,7 @@ import type { JournalCheck, RestoreReport, RestoreStep } from "@open-workspace/c
 
 /*
  * Reporting › Backup and restore (EN3; ENT-042, ENT-043, ENT-044), for the deployment's administrators. Backing up and
- * restoring are commands on the server's machine (`openworkspace backup`, `openworkspace restore`); the page shows
+ * restoring are commands on the server's machine (`ows backup`, `ows restore`); the page shows
  * what the last restore did and whether the server is still held, with the release, and reads the journal of
  * revocations back. It follows the Admin console's layout already recorded (docs/ui/admin.md, "Operations"); Google's
  * console has no page for restoring a deployment of one's own, so there is nothing of Google's to measure it against.
@@ -66,7 +66,7 @@ export default function BackupAndRestore() {
     {report === null && <section className="ad-section" aria-labelledby="rs-last">
       <h2 id="rs-last">{t("admin.restore.last")}</h2>
       <p className="ad-message">{t("admin.restore.never")}</p>
-      <p className="ad-hint">{t("admin.restore.howToBackUp")} <code className="ad-code">openworkspace backup --to /backups/nightly --key-file /etc/workspace/backup.key</code></p>
+      <p className="ad-hint">{t("admin.restore.howToBackUp")} <code className="ad-code">ows backup --to /backups/nightly --key-file /etc/workspace/backup.key</code></p>
     </section>}
 
     {report && <section className="ad-section" aria-labelledby="rs-last">

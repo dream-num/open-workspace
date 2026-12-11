@@ -9,7 +9,7 @@ import { SettingError } from "@open-workspace/server-core/module";
 import { createMetrics, gatewayMetrics, processMetrics, serveMetrics } from "./metrics.ts";
 
 /*
- * A process that runs the `gateway` role (N5; docs/design/cluster.md, section 9): `openworkspace start --roles gateway`
+ * A process that runs the `gateway` role (N5; docs/design/cluster.md, section 9): `ows start --roles gateway`
  * on a machine that joined for it. It has no database: it keeps its row in the roster through a control listener of the
  * machines that hold the stores, as the optional services do, reads the routes from the same listeners every few
  * seconds and at once when they tell it the roster changed, and sends people's requests on
@@ -47,7 +47,7 @@ export function rosterRoutes(identity: NodeIdentity, control: () => string[]) {
 export async function startGatewayProcess(config: Config, log: { error(error: unknown): void; warn(message: string): void } = console): Promise<{ gateway: Gateway; port: number; metricsPort?: number; close(): Promise<void> }> {
   const node = config.node;
   if (!node || !node.roles.includes("gateway")) {
-    throw new SettingError("The gateway sends requests where its cluster's roster says: join this machine with a token for the gateway role first (openworkspace join <address> --token owj_… --roles gateway).");
+    throw new SettingError("The gateway sends requests where its cluster's roster says: join this machine with a token for the gateway role first (ows join <address> --token owj_… --roles gateway).");
   }
   if (!node.control.length) throw new SettingError("This machine's node file names no control listener of its cluster to read the roster from. Join it again.");
   const at = node.address.lastIndexOf(":");

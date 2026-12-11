@@ -28,7 +28,7 @@ const probe = () => powershell("Get-CimInstance Win32_Service -Filter \"Name='Op
 const query = () => JSON.parse(probe());
 // The installed command resolves its versioned Node and releases the MSI-owned bootstrap before an upgrade.
 const cli = (args, input) => run(join(system, "cmd.exe"), ["/d", "/s", "/c",
-  '"' + [join(app, "openworkspace.cmd"), ...args].map(arg => '"' + arg + '"').join(" ") + '"'], {
+  '"' + [join(app, "ows.cmd"), ...args].map(arg => '"' + arg + '"').join(" ") + '"'], {
   windowsVerbatimArguments: true, timeout: 270_000,
   env: { ...process.env, WORKSPACE_SERVER: "http://localhost:3010", XDG_CONFIG_HOME: join(work, "profile") }, input,
 });
@@ -74,7 +74,7 @@ try {
   assert.equal(query().PathName.toLowerCase(), other.toLowerCase());
   await assert.rejects(access(root), { code: "ENOENT" });
   run(sc, ["delete", "OpenWorkspace"]);
-  run(process.execPath, [join(stage, "runtime/node_modules/@open-workspace/server/bin/open-workspace.mjs"), "service", "install", "--msi", first], { timeout: 270_000 });
+  run(process.execPath, [join(stage, "runtime/node_modules/@universpace/ows/bin/open-workspace.mjs"), "service", "install", "--msi", first], { timeout: 270_000 });
   const original = await running();
   const logName = (await readdir(join(root, "Logs"))).find(file => file.endsWith(".out.log"));
   assert.ok(logName);
@@ -122,7 +122,7 @@ try {
   const good = await packWindows(stage, output, version, "2");
   cli(["upgrade", "--msi", good]);
   const approvedPath = offline("Disabled");
-  await writeFile(join(stage, "runtime/node_modules/@open-workspace/server/bin/open-workspace.mjs"), "process.exit(19);\n");
+  await writeFile(join(stage, "runtime/node_modules/@universpace/ows/bin/open-workspace.mjs"), "process.exit(19);\n");
   await archiveWindows(stage);
   const broken = await packWindows(stage, output, version, "3");
   await msi("/i", broken, false);

@@ -6,7 +6,7 @@ import { createInterface } from "node:readline/promises";
 import { installerLanguage, installerMessages } from "./installer-messages.ts";
 
 /*
- * The installer's choices (FR1, SET-001; ../DESIGN.md, "The installer's choices"). `openworkspace start` on a data
+ * The installer's choices (FR1, SET-001; ../DESIGN.md, "The installer's choices"). `ows start` on a data
  * directory it has not set up asks where data is kept and which features to install, as `pnpm install` asks in a
  * checkout (scripts/features.mjs); the same choices are flags and a file, and then nothing is asked. What was chosen is
  * kept beside the data, so a later start asks nothing, and the server starts with accounts of the workspace's own at

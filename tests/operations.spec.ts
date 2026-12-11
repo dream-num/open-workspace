@@ -26,7 +26,7 @@ test("Backup and restore says the deployment was never restored, how to back it 
   await nav.getByRole("link", { name: "Backup and restore", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Backup and restore", exact: true, level: 1 })).toBeVisible();
   await expect(page.getByText("This deployment was never restored from a backup.")).toBeVisible();
-  await expect(page.getByText("openworkspace backup --to /backups/nightly --key-file /etc/workspace/backup.key")).toBeVisible();
+  await expect(page.getByText("ows backup --to /backups/nightly --key-file /etc/workspace/backup.key")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Journal of revocations", level: 2 })).toBeVisible();
   await expect(page.getByText(/This deployment writes no journal \(WORKSPACE_JOURNAL\)/)).toBeVisible();
   // Nothing to release on a server that was never restored.

@@ -23,11 +23,11 @@ import { accountsServer, suiteDirectories, type Headers } from "./testing.ts";
  * Self-contained and deterministic on BOTH SQLite and PostgreSQL without external cloud secrets:
  *   1. Populates a live workspace (users, Drive files/blobs, mail metadata & external mail archive/attachments,
  *      organization settings, and post-backup revocations).
- *   2. Takes an online encrypted backup via `openworkspace backup` while running and verifies it with `backup verify`.
+ *   2. Takes an online encrypted backup via `ows backup` while running and verifies it with `backup verify`.
  *   3. Wipes the database, data directory, and mail archive directory completely.
  *   4. Restores from the encrypted backup (replaying external revocation journal entries per decision 0045).
  *   5. Compares every user, file content hash, mail record/attachment hash, setting, and revocation byte-for-byte.
- *   6. Runs `openworkspace upgrade` with a simulated failed post-upgrade health check and verifies automatic rollback
+ *   6. Runs `ows upgrade` with a simulated failed post-upgrade health check and verifies automatic rollback
  *      restores all pre-upgrade state intact.
  */
 
@@ -361,7 +361,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
     await restored.server.close();
 
-    // 7. Exercise `openworkspace upgrade` with a simulated DB + blob + mail mutation + failed post-upgrade health check -> automatic rollback!
+    // 7. Exercise `ows upgrade` with a simulated DB + blob + mail mutation + failed post-upgrade health check -> automatic rollback!
     const badHealthUrl = await failingHealthServer(context);
     const corruptScript = join(work, "mutate-on-upgrade.mjs");
     writeFileSync(

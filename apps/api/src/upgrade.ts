@@ -6,7 +6,7 @@ import type { ClusterRepository, LeaseRecord, NodeRecord } from "@open-workspace
 /*
  * Upgrading a cluster one machine at a time (N7; docs/design/cluster.md, section 11; docs/guides/operations.md): before
  * a machine is upgraded, every other machine is back and serving, so that only one is ever away; after, the machine
- * is in the roster again with the new release, heard from and serving. Between the two, `openworkspace upgrade`
+ * is in the roster again with the new release, heard from and serving. Between the two, `ows upgrade`
  * installs the release and restarts the service, whose process drains on the way out (N5) and says which release it
  * runs on the way in (`Cluster.arrive`). Both read the roster alone and change nothing in it.
  *
@@ -34,7 +34,7 @@ export async function upgradeTurn(repository: Pick<ClusterRepository, "nodes" | 
     const routes = served.filter((entry) => entry.node === node.id);
     if (node.state === "draining") away.push({ node: node.id, name: node.name, reason: `${node.name} is leaving the cluster: wait until it has left.` });
     else if (heard <= at - UNREACHABLE_MS) {
-      away.push({ node: node.id, name: node.name, reason: `${node.name} has not been heard from for ${Math.round((at - heard) / 1000)} s: it may be being upgraded or stopped. Wait until it is back, or remove it with openworkspace node remove ${node.id}.` });
+      away.push({ node: node.id, name: node.name, reason: `${node.name} has not been heard from for ${Math.round((at - heard) / 1000)} s: it may be being upgraded or stopped. Wait until it is back, or remove it with ows node remove ${node.id}.` });
     } else if (routes.some((entry) => entry.state === "draining")) {
       away.push({ node: node.id, name: node.name, reason: `A process of ${node.name} is stopping: wait until it serves again.` });
     } else if (node.roles.some((role) => role === "api" || role === "collab") && !routes.some((entry) => entry.state === "ready")) {
@@ -65,7 +65,7 @@ export async function waitUntilBack(repository: Pick<ClusterRepository, "node" |
     else if ((node.heartbeatAt ?? 0) < options.since) missing = "it has not been heard from since it restarted";
     else if (served.some((entry) => entry.state !== "ready")) missing = "a process of it is not ready yet";
     else return { node, ready: new Set(served.map((entry) => entry.process)).size };
-    if (Date.now() >= until) throw new Error(`This machine is not back in its cluster: ${missing}. Look at its log, then run openworkspace status.`);
+    if (Date.now() >= until) throw new Error(`This machine is not back in its cluster: ${missing}. Look at its log, then run ows status.`);
     await new Promise((resolve) => setTimeout(resolve, options.everyMs ?? 1_000));
   }
 }

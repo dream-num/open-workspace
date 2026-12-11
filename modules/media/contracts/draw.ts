@@ -58,6 +58,15 @@ export function drawnSize(transform: ImageTransform, width?: number): ImageSize 
   return scale === 1 ? whole : { width: Math.max(1, Math.round(whole.width * scale)), height: Math.max(1, Math.round(whole.height * scale)) };
 }
 
+/** A rectangle of a picture, in its pixels, from its top left. */
+export interface ImageArea extends ImageSize { x: number; y: number }
+
+/** Where a picture lies on a canvas when it is scaled to fit it, whole and centred. */
+export function placed(size: ImageSize, canvas: ImageSize): ImageArea {
+  const scale = Math.min(canvas.width / size.width, canvas.height / size.height), width = size.width * scale, height = size.height * scale;
+  return { x: (canvas.width - width) / 2, y: (canvas.height - height) / 2, width, height };
+}
+
 /** Draws the whole canvas of an export: on white for a type without transparency, the result scaled to `size`. */
 export function drawExport<Picture>(context: DrawContext<Picture>, picture: Picture, source: ImageSize, transform: ImageTransform, size: ImageSize, opaque: boolean) {
   if (opaque) {

@@ -8,6 +8,7 @@
   "exports": {
     "./image": "./image.ts",
     "./draw": "./draw.ts",
+    "./asks": "./asks.ts",
     "./pictures": "./pictures.ts"
   },
   "dependencies": {

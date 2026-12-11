@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import {
-  MAX_PIXELS, MAX_SIDE, PICTURE_ORDER, PICTURE_SOURCE_SIZE, pictureRoutes, sniffed,
+  MAX_LAYERS, MAX_PIXELS, MAX_SIDE, PICTURE_ORDER, PICTURE_SOURCE_SIZE, pictureRoutes, sniffed,
   type PictureOrder, type PictureRefusal, type PictureServiceRefusal, type PictureServiceStatus,
 } from "@open-workspace/media-contracts/pictures";
 import { heicAsPng, type HeicDecoder } from "./heic.ts";
@@ -70,6 +70,8 @@ export async function drawPicture(bytes: Uint8Array, order: PictureOrder, option
   const { heic, maxSide, maxPixels, maxMemoryBytes } = options, until = Date.now() + options.timeoutMs;
   let given = bytes;
   if (sniffed(bytes) === "image/heic") {
+    // A HEIC is read once, when its image file is made, and nothing is laid over it then.
+    if (order.over) throw new PictureRefused("type");
     if (!heic) throw new PictureRefused("heic");
     const read = await heicAsPng(bytes, heic, options, until, signal);
     if (typeof read === "string") throw new PictureRefused(read);
@@ -97,10 +99,17 @@ export async function drawPicture(bytes: Uint8Array, order: PictureOrder, option
 
 const side = { type: "number", minimum: 1 }, centre = { type: "number" };
 const size = { type: "object", required: ["width", "height"], additionalProperties: false, properties: { width: side, height: side } };
+const whole = { type: "integer", minimum: 1 };
+const place = { type: "object", required: ["x", "y", "width", "height"], additionalProperties: false, properties: { x: centre, y: centre, width: { type: "number", exclusiveMinimum: 0 }, height: { type: "number", exclusiveMinimum: 0 } } };
 const orderSchema = {
   type: "object", required: ["type"], additionalProperties: false,
   properties: {
-    type: { enum: ["image/png", "image/jpeg", "image/webp"] }, source: size, width: { type: "integer", minimum: 1 },
+    type: { enum: ["image/png", "image/jpeg", "image/webp"] }, source: size, width: whole,
+    canvas: { type: "object", required: ["width", "height"], additionalProperties: false, properties: { width: whole, height: whole } },
+    over: {
+      type: "array", minItems: 1, maxItems: MAX_LAYERS,
+      items: { type: "object", required: ["bytes", "to"], additionalProperties: false, properties: { bytes: whole, from: place, to: place, replaces: { type: "boolean" }, soft: { type: "number", minimum: 0 } } },
+    },
     transform: {
       type: "object", required: ["turns", "angle", "frame"], additionalProperties: false,
       properties: {
@@ -125,6 +134,7 @@ export function servePictures(app: FastifyInstance, limits: PictureOptions = def
     const valid = request.compileValidationSchema(orderSchema);
     if (!valid(order)) return reply.code(400).send({ message: "The order is not one this renderer takes." });
     if (!Buffer.isBuffer(request.body) || !request.body.length) return reply.code(400).send({ message: "Send the picture's bytes as application/octet-stream." });
+    if ((order.over ?? []).reduce((sum, layer) => sum + layer.bytes, 0) >= request.body.length) return reply.code(400).send({ message: "The body holds the source's bytes and then those of each layer, as the order counts them." });
     // Whoever asked has gone, as a cancelled task has: the picture is not drawn for nobody.
     const gone = new AbortController();
     reply.raw.once("close", () => { if (!reply.raw.writableFinished) gone.abort(new Error("The caller has gone.")); });

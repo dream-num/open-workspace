@@ -1,6 +1,6 @@
 import { inflateSync } from "node:zlib";
 import type { Canvas, Image, SKRSContext2D } from "@napi-rs/canvas";
-import { drawExport, drawnSize, JPEG_QUALITY, THUMBNAIL_QUALITY } from "@open-workspace/media-contracts/draw";
+import { drawExport, drawnSize, drawResult, JPEG_QUALITY, placed, THUMBNAIL_QUALITY } from "@open-workspace/media-contracts/draw";
 import { animated, pictureHeader, sniffed, upright, type PictureOrder, type PictureRefusal } from "@open-workspace/media-contracts/pictures";
 
 /*
@@ -69,11 +69,84 @@ function withoutWebpExif(bytes: Buffer) {
   return plain;
 }
 
-async function draw(bytes: Buffer, { order, maxSide, maxPixels, turned }: Job) {
-  const { createCanvas, ImageData, loadImage } = await import("@napi-rs/canvas");
+async function draw(body: Buffer, job: Job) {
+  const { order, maxSide, maxPixels } = job, layers = order.over ?? [];
+  const { createCanvas } = await import("@napi-rs/canvas");
   const within = ({ width, height }: { width: number; height: number }) => {
     if (width > maxSide || height > maxSide || width * height > maxPixels) throw new Refused("large");
   };
+  // The layers' bytes follow the source's, so the last one's end the body.
+  let next = body.length - layers.reduce((sum, layer) => sum + layer.bytes, 0);
+  const picture = await open(body.subarray(0, next), within, job.turned);
+  const pieces = layers.map((layer) => body.subarray(next, next += layer.bytes));
+  const own = { width: picture.width, height: picture.height };
+  // As in the editor, which draws the picture at the size its content states.
+  const source = order.source ?? own;
+  within(source);
+  const transform = order.transform ?? { turns: 0 as const, angle: 0, frame: { cx: source.width / 2, cy: source.height / 2, ...source } };
+  within(transform.frame);
+  const size = order.canvas ?? drawnSize(transform, order.width);
+  within(size);
+  const canvas = createCanvas(size.width, size.height), context = canvas.getContext("2d");
+  if (order.canvas) {
+    const { x, y, width } = placed(transform.frame, size);
+    context.imageSmoothingQuality = "high";
+    context.translate(x, y);
+    const scale = width / transform.frame.width;
+    // What the frame leaves out is not drawn beside it: the model is sent what the person sees and no more.
+    context.beginPath();
+    context.rect(0, 0, transform.frame.width * scale, transform.frame.height * scale);
+    context.clip();
+    drawResult(context as never, picture as never, source, transform, scale);
+  } else {
+    drawExport(context as never, picture as never, source, transform, size, order.type === "image/jpeg");
+  }
+  context.resetTransform();
+  for (const [index, layer] of layers.entries()) {
+    const over = await open(pieces[index], within);
+    const from = layer.from ?? { x: 0, y: 0, width: over.width, height: over.height }, { to, soft = 0 } = layer;
+    if (!layer.replaces) {
+      context.imageSmoothingQuality = "high";
+      context.drawImage(over, from.x, from.y, from.width, from.height, to.x, to.y, to.width, to.height);
+      continue;
+    }
+    // Drawn apart, on whole pixels: where it goes and how much of it, and the picture by that. The result gives up
+    // exactly what the picture brings, so that what became see-through is, and a faded edge lies between the two.
+    const left = Math.floor(to.x), top = Math.floor(to.y), across = Math.ceil(to.x + to.width) - left, down = Math.ceil(to.y + to.height) - top;
+    within({ width: across, height: down });
+    const share = createCanvas(across, down), sharing = share.getContext("2d"), piece = createCanvas(across, down), drawing = piece.getContext("2d");
+    sharing.fillRect(0, 0, across, down);
+    sharing.globalCompositeOperation = "destination-out";
+    const fade = (x0: number, y0: number, x1: number, y1: number) => {
+      const gradient = sharing.createLinearGradient(x0, y0, x1, y1);
+      gradient.addColorStop(0, "rgba(0, 0, 0, 1)");
+      gradient.addColorStop(1, "rgba(0, 0, 0, 0)");
+      sharing.fillStyle = gradient;
+      sharing.fillRect(0, 0, across, down);
+    };
+    if (soft && left > 0) fade(0, 0, soft, 0);
+    if (soft && top > 0) fade(0, 0, 0, soft);
+    if (soft && left + across < size.width) fade(across, 0, across - soft, 0);
+    if (soft && top + down < size.height) fade(0, down, 0, down - soft);
+    drawing.imageSmoothingQuality = "high";
+    // To the whole pixels around its place: a share of a pixel at the edge would let a line of the old picture through.
+    drawing.drawImage(over, from.x, from.y, from.width, from.height, 0, 0, across, down);
+    drawing.globalCompositeOperation = "destination-in";
+    drawing.drawImage(share, 0, 0);
+    context.globalCompositeOperation = "destination-out";
+    context.drawImage(share, left, top);
+    context.globalCompositeOperation = "lighter";
+    context.drawImage(piece, left, top);
+    context.globalCompositeOperation = "source-over";
+  }
+  const result = order.type === "image/png" ? await canvas.encode("png")
+    : order.type === "image/jpeg" ? await canvas.encode("jpeg", Math.round(JPEG_QUALITY * 100)) : await canvas.encode("webp", Math.round(THUMBNAIL_QUALITY * 100));
+  return { own, result };
+}
+
+/** A picture decoded and upright, once its header has been held to the limits. */
+async function open(bytes: Buffer, within: (size: { width: number; height: number }) => void, turned?: boolean): Promise<Canvas | Image> {
+  const { createCanvas, ImageData, loadImage } = await import("@napi-rs/canvas");
   const type = sniffed(bytes);
   if (type === "image/heic") throw new Refused("heic");
   if (!type || type === "image/gif" || type === "image/svg+xml") throw new Refused("type");
@@ -83,7 +156,6 @@ async function draw(bytes: Buffer, { order, maxSide, maxPixels, turned }: Job) {
   // Before a single pixel is decoded: what the header promises is what a decoder sets memory aside for.
   within(header.size);
 
-  let picture: Canvas | Image;
   /** What was decoded as it is coded, turned upright by the orientation the file states. */
   const righted = (orientation: number, size: { width: number; height: number }, paint: (context: SKRSContext2D) => void) => {
     const canvas = orientation >= 5 ? createCanvas(size.height, size.width) : createCanvas(size.width, size.height), context = canvas.getContext("2d");
@@ -95,24 +167,12 @@ async function draw(bytes: Buffer, { order, maxSide, maxPixels, turned }: Job) {
     const { width, height, data } = await tiffPixels(bytes, within);
     const coded = createCanvas(width, height);
     coded.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(data.buffer, data.byteOffset, data.byteLength), width, height), 0, 0);
-    picture = header.orientation === 1 ? coded : righted(header.orientation, coded, (context) => context.drawImage(coded, 0, 0));
-  } else {
-    const decoded = await loadImage(type === "image/webp" ? withoutWebpExif(bytes) : bytes);
-    within(decoded);
-    // The orientation of a JPEG and an AVIF is applied by the decoder; a PNG's is not, and a browser applies it.
-    picture = type === "image/png" && header.orientation !== 1 && !turned ? righted(header.orientation, decoded, (context) => context.drawImage(decoded, 0, 0)) : decoded;
+    return header.orientation === 1 ? coded : righted(header.orientation, coded, (context) => context.drawImage(coded, 0, 0));
   }
-  const own = { width: picture.width, height: picture.height };
-  // As in the editor, which draws the picture at the size its content states.
-  const source = order.source ?? own;
-  within(source);
-  const transform = order.transform ?? { turns: 0 as const, angle: 0, frame: { cx: source.width / 2, cy: source.height / 2, ...source } };
-  within(transform.frame);
-  const size = drawnSize(transform, order.width), canvas = createCanvas(size.width, size.height);
-  drawExport(canvas.getContext("2d") as never, picture as never, source, transform, size, order.type === "image/jpeg");
-  const result = order.type === "image/png" ? await canvas.encode("png")
-    : order.type === "image/jpeg" ? await canvas.encode("jpeg", Math.round(JPEG_QUALITY * 100)) : await canvas.encode("webp", Math.round(THUMBNAIL_QUALITY * 100));
-  return { own, result };
+  const decoded = await loadImage(type === "image/webp" ? withoutWebpExif(bytes) : bytes);
+  within(decoded);
+  // The orientation of a JPEG and an AVIF is applied by the decoder; a PNG's is not, and a browser applies it.
+  return type === "image/png" && header.orientation !== 1 && !turned ? righted(header.orientation, decoded, (context) => context.drawImage(decoded, 0, 0)) : decoded;
 }
 
 const told = (data: Uint8Array | string) => new Promise<void>((resolve) => process.stdout.write(data, () => resolve()));

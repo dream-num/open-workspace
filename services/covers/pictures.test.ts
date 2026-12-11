@@ -238,6 +238,64 @@ test("a HEIC taken on its side is turned once, whether its reader turns it or le
   assert.deepEqual(await seen((await drawPicture(picture, { type: "image/png" }, limits({ heic: sips.heic }))).bytes), shown);
 });
 
+/** The color at a point of a drawn picture, with how opaque it is. */
+async function at(bytes: Uint8Array, ...points: [number, number][]) {
+  const image = await loadImage(Buffer.from(bytes)), canvas = createCanvas(image.width, image.height), context = canvas.getContext("2d");
+  context.drawImage(image, 0, 0);
+  return points.map(([x, y]) => [...context.getImageData(x, y, 1, 1).data]);
+}
+function plain(width: number, height: number, color: string) {
+  const canvas = createCanvas(width, height), context = canvas.getContext("2d");
+  context.fillStyle = color;
+  context.fillRect(0, 0, width, height);
+  return canvas.encode("png");
+}
+
+test("a result is laid whole on a canvas for a model, with nothing of what its frame leaves out", async () => {
+  const picture = await quarters(80, 40).encode("png"), empty = [0, 0, 0, 0];
+  // The right half alone, 40 by 40, on a wide canvas: centred, and the red and blue beside it are not there.
+  const { bytes } = await drawPicture(picture, {
+    type: "image/png", transform: { turns: 0, angle: 0, frame: { cx: 60, cy: 20, width: 40, height: 40 } }, canvas: { width: 300, height: 200 },
+  }, limits());
+  assert.deepEqual(await at(bytes, [40, 20], [150, 20], [150, 180], [260, 180]), [empty, COLORS.green, COLORS.yellow, empty]);
+  const tilted = await drawPicture(picture, {
+    type: "image/png", transform: { turns: 0, angle: 45, frame: { cx: 40, cy: 20, width: 10, height: 10 } }, canvas: { width: 300, height: 100 },
+  }, limits());
+  assert.deepEqual(await at(tilted.bytes, [98, 50], [202, 50]), [empty, empty]);
+  await assert.rejects(drawPicture(picture, { type: "image/png", canvas: { width: 20_000, height: 10 } }, limits()), refusedAs("large"));
+});
+
+test("pictures are laid over a result, fading into it except where it ends, and the rest keeps its pixels", async () => {
+  const picture = await quarters(80, 40).encode("png"), white = await plain(60, 60, "#fff"), black = await plain(8, 8, "#000");
+  const body = Buffer.concat([picture, white, black]);
+  const { bytes } = await drawPicture(body, {
+    type: "image/png", over: [
+      // A third of the white picture over the top left, up to the edges there.
+      { bytes: white.length, from: { x: 20, y: 20, width: 20, height: 20 }, to: { x: 0, y: 0, width: 20, height: 20 }, replaces: true, soft: 4 },
+      { bytes: black.length, to: { x: 70, y: 30, width: 10, height: 10 } },
+    ],
+  }, limits());
+  const [corner, middle, edge, beside, over, rest] = await at(bytes, [0, 0], [10, 10], [19, 10], [21, 10], [75, 35], [65, 35]);
+  assert.deepEqual([corner, middle, beside, over, rest], [[255, 255, 255, 255], [255, 255, 255, 255], COLORS.red, [0, 0, 0, 255], COLORS.yellow]);
+  assert.ok(edge[1] > 0 && edge[1] < 120 && edge[3] === 255, `the edge fades: ${edge}`);
+  // What became see-through is see-through, down to the edge it fades at.
+  const clear = await createCanvas(10, 10).encode("png");
+  const cleared = await drawPicture(Buffer.concat([picture, clear]), { type: "image/png", over: [{ bytes: clear.length, to: { x: 10, y: 10, width: 10, height: 10 }, replaces: true, soft: 2 }] }, limits());
+  assert.deepEqual(await at(cleared.bytes, [15, 15], [9, 15], [21, 15]), [[0, 0, 0, 0], COLORS.red, COLORS.red]);
+  // A layer that is no picture, or a larger one than the limits, is refused like a source.
+  const broken = Buffer.concat([picture, Buffer.from("not a picture")]);
+  await assert.rejects(drawPicture(broken, { type: "image/png", over: [{ bytes: 13, to: { x: 0, y: 0, width: 9, height: 9 } }] }, limits()), PictureRefused);
+  await assert.rejects(drawPicture(Buffer.concat([picture, white]), { type: "image/png", over: [{ bytes: white.length, to: { x: 0, y: 0, width: 9, height: 9 } }] }, limits({ maxPixels: 3400 })), refusedAs("large"));
+});
+
+test("an order whose layers hold more bytes than the body is refused", async (context) => {
+  const { draw } = started(context, limits());
+  const picture = await quarters(80, 40).encode("png");
+  for (const over of [[{ bytes: picture.length, to: { x: 0, y: 0, width: 5, height: 5 } }], [], [{ bytes: 5 }], [{ bytes: 5, to: { x: 0, y: 0, width: 0, height: 5 } }]]) {
+    assert.equal((await draw(picture, { type: "image/png", over } as PictureOrder)).statusCode, 400, JSON.stringify(over));
+  }
+});
+
 test("a HEIC larger than the limits, broken or moving is refused before its reader is started", async (context) => {
   const { directory, heic: named } = await reader(context, 'fs.writeFileSync(__dirname + "/called", "");');
   const draw = (bytes: Buffer, change: Partial<PictureOptions> = {}) => drawPicture(bytes, { type: "image/png" }, limits({ heic: named, ...change }));

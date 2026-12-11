@@ -7,6 +7,7 @@
  * It also says what is sent to that renderer and what it answers. Nothing here imports more than its neighbour in this
  * folder, so the renderer, which is installed apart from the workspace, loads it as it is.
  */
+import type { ImageArea } from "./draw.ts";
 import type { ImageSize, ImageTransform } from "./image.ts";
 
 /** The longest side and the most pixels a picture has in the editor: what a canvas holds in every supported browser. */
@@ -277,7 +278,26 @@ export interface PictureOrder {
   transform?: ImageTransform;
   /** The widest the result may be, for a small picture. Left out: its own size. */
   width?: number;
+  /** The result is laid whole and centred on an empty canvas of this size, scaled to fit it: what a model is sent (./asks.ts). */
+  canvas?: ImageSize;
+  /** Pictures laid over the result, in this order. */
+  over?: PictureLayer[];
 }
+/** A picture laid over a result. Its bytes follow the source's in the body, and those of the layers before it. */
+export interface PictureLayer {
+  /** How many bytes of the body are its own. */
+  bytes: number;
+  /** The part of it that is drawn, in its own pixels. Left out: the whole. */
+  from?: ImageArea;
+  /** Where on the drawn result it lies, in the result's pixels as drawn. */
+  to: ImageArea;
+  /** It takes the place of what is there, see-through pixels too. Left out: it is laid over it. */
+  replaces?: boolean;
+  /** With `replaces`: how far in from each edge the one turns into the other, in pixels of the result. At an edge of the result itself nothing does. */
+  soft?: number;
+}
+/** The most pictures laid over one result. */
+export const MAX_LAYERS = 4;
 
 /** What `GET picture/ready` answers. `sources` are the media types it decodes, HEIC among them where its operator added a reader. */
 export interface PictureServiceStatus { ready: boolean; sources: string[] }

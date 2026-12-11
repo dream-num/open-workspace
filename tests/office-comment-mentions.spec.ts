@@ -39,7 +39,7 @@ async function openComments(page: Page) {
   await expect(title).toBeVisible();
 }
 /** Puts the caret in the reply field of a card. */
-const reply = (thread: Locator) => thread.locator('[data-u-comp="editor"], [data-u-comp="rich-text-editor"]').last().click();
+const reply = (thread: Locator) => thread.locator("canvas").last().click();
 
 let accounts: Page[];
 let ada: string, grace: string;
@@ -84,6 +84,20 @@ test("Docs: someone who may only comment mentions a person in a new thread; the 
   await gracePage.keyboard.press("ArrowUp");
   await gracePage.keyboard.press("Enter");
   await expect(panel(gracePage)).toHaveCount(0);
+  await expect(send, "picking a person sends nothing").toBeVisible();
+  // Backspace takes the space after the mention, then the mention whole.
+  for (const _ of ["the space", "the mention"]) await gracePage.keyboard.press("Backspace");
+  // Enter while a word is composed is the input method's: it picks nobody. What it composed is searched for then.
+  await gracePage.keyboard.type("@ad");
+  await expect(person(gracePage, /Ada Lovelace/)).toBeVisible({ timeout: 15_000 });
+  const keys = await gracePage.context().newCDPSession(gracePage);
+  await keys.send("Input.imeSetComposition", { text: "a", selectionStart: 1, selectionEnd: 1 });
+  await keys.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 229 });
+  await expect(person(gracePage, /Ada Lovelace/), "the panel is still open").toBeVisible();
+  await keys.send("Input.insertText", { text: "a" });
+  await expect(person(gracePage, /Ada Lovelace/)).toBeVisible({ timeout: 15_000 });
+  await gracePage.keyboard.press("Enter");
+  await expect(panel(gracePage)).toHaveCount(0);
   await gracePage.keyboard.type("first");
   // A draft: nobody is mentioned yet.
   await gracePage.waitForTimeout(1500);
@@ -110,7 +124,7 @@ test("Docs: someone who may only comment mentions a person in a new thread; the 
   await expect.poll(() => kept(adaPage, doc.id), { timeout: 20_000 }).toEqual([]);
 });
 
-test("Sheets: a person picked with the mouse in a new thread is taken back by Undo and not told; one picked in a reply and in an edited comment is told once", async () => {
+test("Sheets: a person picked with the mouse in a new thread is taken back by Undo and not told; one picked in a reply is told once", async () => {
   test.setTimeout(240_000);
   const [, adaPage, gracePage] = accounts;
   await clear(gracePage);
@@ -168,6 +182,17 @@ test("an edited comment tells only whom it newly names; the SDK's own Reply butt
   await adaPage.getByRole("button", { name: "Save", exact: true }).click();
   await expect.poll(() => kept(adaPage, book.id), { timeout: 20_000 }).toEqual([[{ text: "Who owns this? @Grace Hopper", mentions: [grace] }]]);
   await expect.poll(() => told(gracePage), { timeout: 40_000 }).toEqual(["Ada Lovelace mentioned you in a comment"]);
+  // Edited again, the comment keeps its mention, and Grace is not told a second time.
+  const mentioning = card(adaPage, "Who owns this?");
+  await mentioning.hover();
+  await mentioning.getByRole("button", { name: "More options", exact: true }).first().click();
+  await adaPage.getByRole("button", { name: "Edit", exact: true }).filter({ visible: true }).first().click();
+  await adaPage.keyboard.press(process.platform === "darwin" ? "Meta+ArrowRight" : "End");
+  await adaPage.keyboard.type("today");
+  await adaPage.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(() => kept(adaPage, book.id), { timeout: 20_000 }).toEqual([[{ text: "Who owns this? @Grace Hopper today", mentions: [grace] }]]);
+  await pastTheDelay(adaPage);
+  expect(await told(gracePage)).toHaveLength(1);
 
   await visit(gracePage, `#/file/${book.id}`);
   await saved(gracePage, 60_000);

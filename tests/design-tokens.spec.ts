@@ -90,14 +90,16 @@ test("Chat opens a monochrome Flows panel and the launcher opens the colored pro
   const panel = page.getByRole("complementary", { name: "Flows", exact: true });
   await button.hover();
   await expect(page.getByRole("tooltip")).toHaveText("Flows");
-  await page.mouse.move(0, 0);
   for (const colorScheme of ["light", "dark"] as const) {
-    await page.emulateMedia({ colorScheme });
+    await page.mouse.move(0, 0);
+    await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
     await expect(button.locator("use")).toHaveAttribute("href", /#panel-flows$/);
     await expect(button).toHaveCSS("width", "40px");
     await expect(button).toHaveCSS("height", "40px");
     await expect(button.locator("svg")).toHaveAttribute("width", "24");
-    await expect(button).toHaveCSS("color", await page.getByRole("button", { name: "Apps", exact: true }).evaluate(el => getComputedStyle(el).color));
+    const toolbarColor = colorScheme === "light" ? "rgb(68, 71, 70)" : "rgb(196, 199, 197)";
+    await expect(page.getByRole("button", { name: "Apps", exact: true })).toHaveCSS("color", toolbarColor);
+    await expect(button).toHaveCSS("color", toolbarColor);
     await button.click();
     await expect(panel.getByRole("heading", { name: "Flows" })).toBeVisible();
     await expect(page).toHaveURL(/#\/chat$/);

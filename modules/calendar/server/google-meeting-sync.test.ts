@@ -66,6 +66,28 @@ test("a missing local row alone cannot cancel a Google meeting, and revocation s
   assert.deepEqual(f.removed, [series.id]);
 });
 
+test("revocation while preparing a master edit or invitation prevents the Google write", async () => {
+  let enabled = true;
+  const permitted = async () => { if (!enabled) throw Error("revoked"); };
+  const f = await fixture(async ids => {
+    if (!ids.includes("invitee")) return [];
+    enabled = false;
+    return [{ id: "invitee", email: "invitee@example.test" }];
+  });
+  await f.sync([series]);
+  const [record] = await f.records();
+  await f.calendars.putEvent({ ...record, title: "Changed", version: record.version + 1 });
+  let read = false;
+  f.transport.get = async () => { read = true; enabled = false; return series; };
+  await assert.rejects(f.sync([], permitted), /revoked/);
+  assert.equal(read, true);
+
+  enabled = true;
+  await f.calendars.putEvent(record);
+  await f.calendars.putEvent({ ...record, id: "local-invitation", attendees: ["invitee"], googleMeeting: undefined });
+  await assert.rejects(f.sync([], permitted), /revoked/);
+});
+
 test("all-day recurrence includes added and excluded dates across a Google round trip", () => {
   const when = { kind: "allDay", start: "2026-12-01", end: "2026-12-02" } as const;
   const recurrence = ["RRULE:FREQ=WEEKLY;COUNT=4", "EXDATE;VALUE=DATE:20261208", "RDATE;VALUE=DATE:20261209"];

@@ -231,10 +231,15 @@ export async function syncGoogleMeetings(options: SyncOptions) {
       } else if (fields.attendees?.[0]?.responseStatus === ownGuest?.response) {
         delete fields.attendees; delete fields.attendeesOmitted;
       }
-      remote = Object.keys(fields).length ? await transport.patch(provider, link.googleId, link.etag, fields) : current;
+      remote = current;
+      if (Object.keys(fields).length) {
+        await permitted();
+        remote = await transport.patch(provider, link.googleId, link.etag, fields);
+      }
     }
     else {
       const id = digest(record.id);
+      await permitted();
       try { remote = await transport.create(provider, { id, ...fields }); }
       catch (error) { if (statusOf(error) !== 409) throw error; remote = await transport.get(provider, id); }
     }

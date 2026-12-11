@@ -89,7 +89,7 @@ Whom a call reaches is checked against an item's audience in `server/audience.ts
 
 ## Live readers (RT1)
 
-A resolver can supply placements for one resource and many contexts. The service shares only resource facts within that call. It applies subjects, policy, ceilings and agent limits with the ordinary decision function for each reader. A missing or hidden placement denies the event. Transactional reads stay on the original path. See [decision 0100](../../docs/decisions/0100-chat-live-delivery.md).
+A resolver can supply placements for one resource and many contexts. The service shares only resource facts within that call. It applies subjects, policy, ceilings and agent limits with the ordinary decision function for each reader. A missing or hidden placement denies the event. Transactional reads stay on the original path. See [decision 0101](../../docs/decisions/0101-chat-live-delivery.md).
 
 ## Open
 

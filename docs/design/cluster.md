@@ -2,7 +2,7 @@
 
 Status: design, accepted as the target on 2026-11-21 ([decision 0017](../decisions/0017-several-machines.md)). Nothing of it is built: today the workspace is one process on one machine. Answers ARC-01, DI-04, DOC-06, NFR-03, NFR-04, NFR-06 and NFR-08 of the [requirements](../requirements.md), and the deployment side of [decision 0016](../decisions/0016-heavy-work-optional-and-queued.md).
 
-The workspace runs on one machine or on many, from the same code and the same npm packages. On many, each machine runs one or more roles, a load balancer sits in front, and the machines share a PostgreSQL, an S3-compatible object store and a bus that speaks the Redis protocol, operator-provided Redis for new deployments ([decision 0100](../decisions/0100-chat-live-delivery.md)). A new machine joins with a token. The design follows what the Univer Server SDK does for collaboration on several nodes, and applies the same rules to the rest of the workspace.
+The workspace runs on one machine or on many, from the same code and the same npm packages. On many, each machine runs one or more roles, a load balancer sits in front, and the machines share a PostgreSQL, an S3-compatible object store and a bus that speaks the Redis protocol, operator-provided Redis for new deployments ([decision 0101](../decisions/0101-chat-live-delivery.md)). A new machine joins with a token. The design follows what the Univer Server SDK does for collaboration on several nodes, and applies the same rules to the rest of the workspace.
 
 ## 1. Tiers
 

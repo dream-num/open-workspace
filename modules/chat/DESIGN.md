@@ -59,7 +59,7 @@ In the workspace database, in both of its forms, every row with its workspace (m
 
 ## Live delivery at scale
 
-[Decision 0100](../../docs/decisions/0100-chat-live-delivery.md) covers CHAT-120 to CHAT-122, AUTH-08, AUTH-09 and CL-06. The same CloudEvent goes through `open-workspace.live.v1` on one machine and on several.
+[Decision 0101](../../docs/decisions/0101-chat-live-delivery.md) covers CHAT-120 to CHAT-122, AUTH-08, AUTH-09 and CL-06. The same CloudEvent goes through `open-workspace.live.v1` on one machine and on several.
 
 1. **Write.** PostgreSQL admits a bounded number of local writers per store and organization before they borrow connections. Other organizations and ordinary reads retain capacity. All machines still take the locks of [0068](../../docs/decisions/0068-chat-locks-per-organization-taken-at-start.md) in the original order. One SQL statement looks up the provider transaction key and, on a miss, advances the counter and appends the event. A rollback publishes neither. SQLite uses the same contract with its single writer.
 2. **Project.** The consumer reads a batch of already committed message ids before entering the writer. It skips only matching message and provider event ids. A race still meets the duplicate check in the transaction. The cursor advances with the remaining changes. Edits and removals always visit the projector.

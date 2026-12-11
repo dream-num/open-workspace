@@ -27,7 +27,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Media and speech | Evaluated in [decision 0015](../docs/decisions/0015-calls-meetings-and-minutes.md): mediasoup and sherpa-onnx come from npm with prebuilt binaries and run in the optional services `services/media` and `services/speech` ([decision 0016](../docs/decisions/0016-heavy-work-optional-and-queued.md)), not here. A Rust provider of media may come later, as an optional service too | done |
 | Search | Shared Cargo workspace, per-platform Node bindings and native tests | done for Phase 1 |
 | RT1 | [Build and test](PLAN.md#rt1-portable-live-routing) one portable subscription index | done |
-| Later | Engines for transcoding, and the isolated runtime for Workspace Script, each when its module asks for it | planned |
+| Later | Engines for transcoding and the isolated runtime for Workspace Script, each when its module asks for it | planned |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
 

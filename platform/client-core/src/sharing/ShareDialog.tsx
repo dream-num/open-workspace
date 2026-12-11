@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { atLeast, ORGANIZATION_ROLE_SUBJECT, roles, type AccessSetting, type Role, type SettingInEffect, type Subject } from "@open-workspace/core/access";
+import { Avatar } from "../PersonAvatar";
 import { TARGET_AUDIENCE_SUBJECT, type TargetAudience } from "@open-workspace/core/groups";
 import type { OrganizationRole } from "@open-workspace/core/org-roles";
 import { administers } from "@open-workspace/core/organization";
@@ -128,6 +129,12 @@ export default function ShareDialog({ file, files, initialRole = "editor", onClo
     return { name: organization, group: true };
   };
   const folderName = (id: string) => files.find((entry) => entry.id === id)?.name ?? t("workspace.share.aFolder");
+
+  function memberAvatar(id: string, name: string, small = false) {
+    const member = members.find(entry => entry.userId === id);
+    return <Avatar user={{ id: member?.state === "active" ? id : undefined, name, picture: member?.picture }}
+      className={small ? "sh-avatar small" : "sh-avatar"} size={small ? 24 : 32}/>;
+  }
 
   async function act(change: () => Promise<AccessList>) {
     setBusy(true);
@@ -333,7 +340,7 @@ export default function ShareDialog({ file, files, initialRole = "editor", onClo
     {view !== "settings" && <div className={`sh-add ${view === "adding" ? "adding" : ""}`}>
       <div className="sh-field">
         {picked.map((entry) => <span key={keyOf(entry)} className="sh-chip">
-          <span className="sh-avatar small" aria-hidden>{entry.kind === ORGANIZATION_ROLE_SUBJECT ? <ShieldCheck size={14}/> : entry.kind === "group" ? <Users size={14}/> : initial(entry.name)}</span>{entry.name}
+          {entry.kind === "user" ? memberAvatar(entry.id, entry.name, true) : <span className="sh-avatar small" aria-hidden>{entry.kind === ORGANIZATION_ROLE_SUBJECT ? <ShieldCheck size={14}/> : <Users size={14}/>}</span>}{entry.name}
           <button type="button" aria-label={t("workspace.share.removeName", { name: entry.name })} onClick={() => setPicked(picked.filter((other) => other !== entry))}><X size={16}/></button>
         </span>)}
         <input ref={field} value={query} onChange={(event) => { setQuery(event.target.value); setGuidance(""); }} onKeyDown={keys} disabled={!canShare}
@@ -343,7 +350,7 @@ export default function ShareDialog({ file, files, initialRole = "editor", onClo
       {view === "adding" && roleSelect(role, (next) => setRole(next as Role), t("workspace.share.roleForNew"))}
       {suggestions.length > 0 && <ul className="sh-suggestions" role="listbox">
         {suggestions.map((entry) => <li key={`${entry.source ?? entry.kind}:${entry.id}`} role="option" aria-selected={false} onMouseDown={(event) => { event.preventDefault(); add(entry); }}>
-          <span className="sh-avatar" aria-hidden>{entry.source === "label" ? <Tag size={16}/> : entry.kind === ORGANIZATION_ROLE_SUBJECT ? <ShieldCheck size={18}/> : entry.kind === "group" ? <Users size={18}/> : initial(entry.name)}</span>
+          {entry.kind === "user" && entry.source !== "label" ? memberAvatar(entry.id, entry.name) : <span className="sh-avatar" aria-hidden>{entry.source === "label" ? <Tag size={16}/> : entry.kind === ORGANIZATION_ROLE_SUBJECT ? <ShieldCheck size={18}/> : <Users size={18}/>}</span>}
           <span className="sh-who">
             <span className="pp-name-row"><strong>{entry.name}</strong>{entry.source && <span className={`pp-badge source-${entry.source}`}>{t(`workspace.people.source.${entry.source}`)}</span>}</span>
             {entry.email && <small>{entry.email}</small>}
@@ -417,14 +424,14 @@ export default function ShareDialog({ file, files, initialRole = "editor", onClo
       {hidden ? <p className="sh-note">{hidden}</p> : <ul className="sh-people">
         {access && (() => {
           const owner = file.driveId ? { name: file.owner?.name || t("workspace.share.teamDrive"), email: undefined } : person({ kind: "user", id: access.owner });
-          return <li key="owner"><span className="sh-avatar" aria-hidden>{initial(owner.name)}</span>
+          return <li key="owner">{file.driveId ? <span className="sh-avatar" aria-hidden>{initial(owner.name)}</span> : memberAvatar(access.owner, owner.name)}
             <span className="sh-who"><strong>{owner.name}{!file.driveId && access.owner === me ? ` ${t("workspace.share.you")}` : ""}</strong>{owner.email && <small>{owner.email}</small>}</span>
             <span className="sh-fixed">{t("workspace.share.owner")}</span></li>;
         })()}
         {people.map((entry) => {
           const shown = person(entry.subject);
           const self = entry.subject.kind === "user" && entry.subject.id === me;
-          return <li key={keyOf(entry.subject)}><span className="sh-avatar" aria-hidden>{entry.subject.kind === ORGANIZATION_ROLE_SUBJECT ? <ShieldCheck size={18}/> : shown.group ? <Users size={18}/> : initial(shown.name)}</span>
+          return <li key={keyOf(entry.subject)}>{entry.subject.kind === "user" ? memberAvatar(entry.subject.id, shown.name) : <span className="sh-avatar" aria-hidden>{entry.subject.kind === ORGANIZATION_ROLE_SUBJECT ? <ShieldCheck size={18}/> : <Users size={18}/>}</span>}
             {/* A person's or a group's name shows their card, as everywhere one is named (PEO-002, PEO-009). */}
             <span className="sh-who"><strong>{entry.subject.kind === "group" || entry.subject.kind === "user"
               ? <PersonName id={entry.subject.id} entry={shown}>{shown.name}</PersonName> : shown.name}{self ? ` ${t("workspace.share.you")}` : ""}</strong>

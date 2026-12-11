@@ -1,8 +1,7 @@
-import { Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   accountCapabilities,
   PROFILE_BIO_MAX,
-  type AvatarView,
   type ProfileView,
   type UpdateProfileInput,
 } from "@open-workspace/core/accounts";
@@ -19,13 +18,14 @@ import { refreshSession } from "../account";
 import { Avatar } from "../AccountMenu";
 import { apps, personalOnboardingSteps as contributedOnboardingSteps, turnedOff } from "../apps";
 import { AuroraStage, BlurTitle, LazyHairlineStage, SpotlightSurface } from "../atmosphere";
-import { AVATAR_ACCEPT, cropAndEncodeAvatar, fetchSelfProfile, type ProfileState } from "../avatar";
+import { fetchSelfProfile, type ProfileState } from "../avatar";
+import { ProfileAvatarControls } from "../ProfileAvatarControls";
 import { callCapability } from "../capabilities";
 import { useT } from "../i18n";
 import { forgetCards } from "../people/directory";
 import { errorText, WorkspaceMark } from "../shell";
 import { stillness } from "../setup/Typed";
-import { Building, ImagePlus, Info, Lock, Trash2 } from "../ui/icons";
+import { Building, Info, Lock } from "../ui/icons";
 import "../setup/setup.css";
 import "./onboarding.css";
 
@@ -72,7 +72,6 @@ export default function PersonalOnboarding({
   const nameFieldId = useId();
   const bioFieldId = useId();
   const titleFieldId = useId();
-  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const user: User = who.principal!.user;
   const isGuest = workspace.role === "guest";
@@ -210,65 +209,6 @@ export default function PersonalOnboarding({
     ).catch(() => null);
     if (updated) setOnboarding(updated);
   }, []);
-
-  async function handleFileSelected(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (!file || !canEditAvatar) return;
-    setSavingAvatar(true);
-    setProfileError("");
-    setProfileSaved(false);
-    try {
-      const encoded = await cropAndEncodeAvatar(file);
-      const updated = await callCapability<AvatarView>(accountCapabilities.setAvatar.id, encoded);
-      setProfile((prev) => ({
-        id: prev?.id ?? user.id,
-        name: prev?.name ?? user.name,
-        email: prev?.email ?? user.email,
-        picture: updated.picture,
-        bio: prev?.bio,
-        nameCustomized: prev?.nameCustomized ?? false,
-        avatarCustomized: updated.avatarCustomized,
-        canEditName: prev?.canEditName ?? true,
-        canEditAvatar: prev?.canEditAvatar ?? true,
-      }));
-      forgetCards();
-      setProfileSaved(true);
-      await refreshSession();
-    } catch (error) {
-      setProfileError(errorText(error));
-    } finally {
-      setSavingAvatar(false);
-    }
-  }
-
-  async function handleRemoveAvatar() {
-    if (!canEditAvatar) return;
-    setSavingAvatar(true);
-    setProfileError("");
-    setProfileSaved(false);
-    try {
-      await callCapability<AvatarView>(accountCapabilities.removeAvatar.id, {});
-      setProfile((prev) => ({
-        id: prev?.id ?? user.id,
-        name: prev?.name ?? user.name,
-        email: prev?.email ?? user.email,
-        picture: undefined,
-        bio: prev?.bio,
-        nameCustomized: prev?.nameCustomized ?? false,
-        avatarCustomized: false,
-        canEditName: prev?.canEditName ?? true,
-        canEditAvatar: prev?.canEditAvatar ?? true,
-      }));
-      forgetCards();
-      setProfileSaved(true);
-      await refreshSession();
-    } catch (error) {
-      setProfileError(errorText(error));
-    } finally {
-      setSavingAvatar(false);
-    }
-  }
 
   async function persistProfileEdits(): Promise<boolean> {
     setProfileError("");
@@ -454,44 +394,10 @@ export default function PersonalOnboarding({
                 <Avatar user={previewUser} name={draftName || liveDisplayName} size={88}/>
               </div>
               <div className="ob-avatar-actions">
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept={AVATAR_ACCEPT}
-                  aria-label={t("workspace.profile.uploadPhoto")}
-                  hidden
-                  onChange={(event) => void handleFileSelected(event)}
-                />
-                <div>
-                  {canEditAvatar ? (
-                    <>
-                      <button
-                        type="button"
-                        className="ob-button"
-                        disabled={savingAvatar || busy || exiting}
-                        onClick={() => fileInputRef.current?.click()}
-                      >
-                        <ImagePlus size={16} aria-hidden="true"/>
-                        {savingAvatar ? t("workspace.profile.saving") : t("workspace.profile.uploadPhoto")}
-                      </button>
-                      {previewUser.picture && (
-                        <button
-                          type="button"
-                          className="ob-button ob-button-danger"
-                          disabled={savingAvatar || busy || exiting}
-                          onClick={() => void handleRemoveAvatar()}
-                        >
-                          <Trash2 size={16} aria-hidden="true"/>
-                          {t("workspace.profile.removePhoto")}
-                        </button>
-                      )}
-                    </>
-                  ) : (
-                    <span className="ob-lock-badge">
-                      <Lock size={14} aria-hidden="true"/>{t("workspace.profile.managedByOrg")}
-                    </span>
-                  )}
-                </div>
+                {canEditAvatar ? (
+                  <ProfileAvatarControls picture={previewUser.picture} disabled={busy || exiting} onBusyChange={setSavingAvatar}
+                    onChanged={avatar => setProfile(prev => prev && ({ ...prev, picture: avatar.picture, avatarCustomized: avatar.avatarCustomized }))}/>
+                ) : <span className="ob-lock-badge"><Lock size={14} aria-hidden="true"/>{t("workspace.profile.managedByOrg")}</span>}
                 {canEditAvatar && <p className="setup-note">{t("workspace.onboarding.photoHint")}</p>}
               </div>
             </div>

@@ -22,6 +22,7 @@
     "./agent-face": "./src/agent-face.ts",
     "./grant": "./src/grant.ts",
     "./accounts": "./src/accounts.ts",
+    "./member-portraits": "./src/member-portraits.ts",
     "./api": "./src/api.ts",
     "./calendar-occurrence": "./src/calendar-occurrence.ts",
     "./call": "./src/call.ts",

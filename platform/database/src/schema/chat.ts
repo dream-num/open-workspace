@@ -1,4 +1,4 @@
-import type { HistoryGrant, MeetingCard, Notice, OutsideLinkPreview, SpaceSettings } from "@open-workspace/chat-contracts";
+import type { HistoryGrant, MeetingCard, MessageClip, Notice, OutsideLinkPreview, SpaceSettings } from "@open-workspace/chat-contracts";
 import type {
   ChatRepository, StoredForwardRule, Follow, ReadPosition, StoredConversation, StoredEphemeralConfig, StoredMember, StoredMessage, StoredNotification, StoredReaction, StoredSpaceAgent, StoredVoice,
   UnpromptedMessage, ThreadResolution, StoredFaq, AnswerFeedback, DigestSubscriber, StoredDecision, StoredDigest,
@@ -183,6 +183,9 @@ const orderIndex = "CREATE INDEX chat_messages_order ON chat_messages (workspace
 // A voice message's recording (V3): how long it is, its waveform, where the provider keeps it and where its transcript
 // stands, as JSON like the other small records of a message. The transcript's text stays with the provider.
 const voice = "ALTER TABLE chat_messages ADD COLUMN voice TEXT;";
+// A video message's description (VM1, CHAT-166): its kind, length and size, as JSON like the voice column; the
+// recording itself is the message's one Drive file. Forward only; no existing row changes.
+const clip = "ALTER TABLE chat_messages ADD COLUMN clip TEXT;";
 const appMessages = `
   ALTER TABLE chat_messages ADD COLUMN app TEXT;
   ALTER TABLE chat_conversations ADD COLUMN encrypted INTEGER;
@@ -746,6 +749,7 @@ export const chatMigrations: Migration[] = [
   { id: 800, name: "chat_lifecycle_and_ephemeral", sqlite: chatLifecycleAndEphemeral, postgres: chatLifecycleAndEphemeral },
   { id: 828, name: "chat: personal custom sidebar sections and conversation assignments", sqlite: chatCustomSections("INTEGER"), postgres: chatCustomSections("BIGINT") },
   { id: 830, name: "chat: marks of a mention held back until its person is told (MN1)", sqlite: mentionHolds("INTEGER"), postgres: mentionHolds("BIGINT") },
+  { id: 832, name: "chat: a video message's description with its message (VM1)", sqlite: clip, postgres: clip },
 ];
 
 /** The tables, in an order that keeps their references, for moving an installation between databases. */
@@ -827,6 +831,7 @@ const messageRow = (row: Row): StoredMessage => {
   if (row.meeting != null) message.meeting = JSON.parse(String(row.meeting)) as MeetingCard;
   if (row.notice != null) message.notice = JSON.parse(String(row.notice)) as Notice;
   if (row.voice != null) message.voice = JSON.parse(String(row.voice)) as StoredVoice;
+  if (row.clip != null) message.clip = JSON.parse(String(row.clip)) as MessageClip;
   if (row.preview_json != null) message.linkPreview = JSON.parse(String(row.preview_json)) as OutsideLinkPreview;
   return message;
 };
@@ -1644,20 +1649,20 @@ export const chatStatements: ChatStatements = {
   *putMessage(entry) {
     yield q(`INSERT INTO chat_messages (workspace_id, id, conversation_id, event_id, position, thread_id, sender, sent_at, edited_at, edit_event, removed_at, removed_by,
         removed_kind, removed_mode, history_enabled, expires_at, unread_expires_at, read_triggered_at, has_image, has_video, has_link, has_file, classified_at,
-        mentions, everyone, files, links, shared, meeting, notice, voice, app, state_sequence, preview_json)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        mentions, everyone, files, links, shared, meeting, notice, voice, clip, app, state_sequence, preview_json)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (workspace_id, id) DO UPDATE SET conversation_id = excluded.conversation_id, event_id = excluded.event_id, position = excluded.position,
         thread_id = excluded.thread_id, sender = excluded.sender, sent_at = excluded.sent_at, edited_at = excluded.edited_at, edit_event = excluded.edit_event,
         removed_at = excluded.removed_at, removed_by = excluded.removed_by, removed_kind = excluded.removed_kind, removed_mode = excluded.removed_mode,
         history_enabled = excluded.history_enabled, expires_at = excluded.expires_at, unread_expires_at = excluded.unread_expires_at, read_triggered_at = excluded.read_triggered_at,
         has_image = excluded.has_image, has_video = excluded.has_video, has_link = excluded.has_link, has_file = excluded.has_file, classified_at = excluded.classified_at,
         mentions = excluded.mentions, everyone = excluded.everyone, files = excluded.files, links = excluded.links, shared = excluded.shared,
-        meeting = excluded.meeting, notice = excluded.notice, voice = excluded.voice, app = excluded.app, state_sequence = excluded.state_sequence, preview_json = excluded.preview_json`,
+        meeting = excluded.meeting, notice = excluded.notice, voice = excluded.voice, clip = excluded.clip, app = excluded.app, state_sequence = excluded.state_sequence, preview_json = excluded.preview_json`,
     entry.workspace, entry.id, entry.conversation, entry.eventId, entry.position, entry.thread, entry.sender, entry.sentAt, entry.editedAt, entry.editEvent,
     entry.removedAt, entry.removedBy, entry.removedKind, entry.removedMode,
     entry.historyEnabled, entry.expiresAt, entry.unreadExpiresAt, entry.readTriggeredAt,
     Boolean(entry.hasImage), Boolean(entry.hasVideo), Boolean(entry.hasLink), Boolean(entry.hasFile), entry.classifiedAt,
-    JSON.stringify(entry.mentions), entry.everyone, JSON.stringify(entry.files), json(entry.links), json(entry.shared), json(entry.meeting), json(entry.notice), json(entry.voice), json(entry.app), entry.stateSequence, json(entry.linkPreview));
+    JSON.stringify(entry.mentions), entry.everyone, JSON.stringify(entry.files), json(entry.links), json(entry.shared), json(entry.meeting), json(entry.notice), json(entry.voice), json(entry.clip), json(entry.app), entry.stateSequence, json(entry.linkPreview));
     yield q("DELETE FROM chat_mentions WHERE workspace_id = ? AND message_id = ?", entry.workspace, entry.id);
     for (const user of new Set(entry.mentions)) {
       yield q("INSERT INTO chat_mentions (workspace_id, message_id, user_id, conversation_id, position) VALUES (?, ?, ?, ?, ?)", entry.workspace, entry.id, user, entry.conversation, entry.position);

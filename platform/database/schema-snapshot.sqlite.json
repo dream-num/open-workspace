@@ -1,7 +1,7 @@
 {
   "engine": "sqlite",
-  "lastMigrationId": 831,
-  "migrationCount": 331,
+  "lastMigrationId": 832,
+  "migrationCount": 332,
   "migrations": {
     "1": {
       "name": "files",
@@ -1326,9 +1326,13 @@
     "831": {
       "name": "the parts a file's content uses",
       "sha256": "c7f8a9d0787bc62028ca6a248dc13da056ae163f639a1ef82c8accd2d4c763ce"
+    },
+    "832": {
+      "name": "chat: a video message's description with its message (VM1)",
+      "sha256": "e575ee436943bdd0fd61828c22115f1514b30ccbfa637f0a973407a444fd0f6d"
     }
   },
-  "migrationsHash": "bc41d2e09b98d60f3a50d00f1525bef23901125bc28b69fee1b2171483b01690",
+  "migrationsHash": "f4adc5c2257c596fd0ef353a34acfcc6eb1a4dfc6ad47a1411553a379790b213",
   "schemaVersion": 1,
   "tables": {
     "account_links": {
@@ -11872,6 +11876,13 @@
           "notNull": false,
           "primaryKey": 0,
           "type": "BIGINT"
+        },
+        "clip": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
         },
         "conversation_id": {
           "default": null,

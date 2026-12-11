@@ -110,6 +110,15 @@ export function createArtifactPermissions(rtc: RtcPermissions, auth: Authorizati
     register(type, source) {
       if (!artifactTypes.includes(type) || authorities.has(type)) throw new Error("Unknown or duplicate artifact permission authority.");
       authorities.set(type, source);
+      auth.registerSearchTokens?.(type, async ({ workspace, id }) => {
+        const item = await source.get(workspace, id);
+        if (!item || item.source.workspace !== workspace) return;
+        if (item.file && documents) return auth.indexTokensFor?.(fileRef(workspace, item.file));
+        // Access to a recording alone grants no access to its transcript or minutes. Inherit only label exclusions.
+        const parent = type === minutes && item.source.type === transcript || type === transcript && item.source.type === recording
+          ? await auth.indexTokensFor?.(item.source) : undefined;
+        return { allow: ["user:" + item.owner], labels: parent?.labels ?? [] };
+      });
       auth.register({ type, async resolve(workspace, ids) {
         const found = new Map<string, { owner: string; parents: string[] }>();
         for (const id of ids) {

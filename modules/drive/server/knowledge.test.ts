@@ -3,6 +3,7 @@ import { test } from "node:test";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { fileRef, type WorkspaceFile } from "@open-workspace/core/files";
 import type { SourcePassage } from "@open-workspace/core/knowledge";
+import type { Authorization, SearchTokenResolver } from "@open-workspace/server-core/authorization";
 import type { CanonicalPassages } from "@open-workspace/server-core/knowledge";
 import { filesAccess } from "./access.ts";
 import { drivePassages } from "./knowledge.ts";
@@ -11,6 +12,38 @@ import { memoryFiles } from "./memory.ts";
 const context = (id: string, workspace = "studio"): ExecutionContext => ({
   workspace, actor: { id, name: id, kind: "person" }, role: "admin", channel: "http", requestId: "read", scopes: ["read"],
 });
+test("search keeps shared Drive membership out of the file projection and indexes both label keys", async () => {
+  const store = memoryFiles();
+  let project: SearchTokenResolver | undefined;
+  let memberships: ((context: ExecutionContext) => Promise<string[]>) | undefined;
+  const authorization: Pick<Authorization, "register" | "registerSearchTokens" | "registerSearchMemberships"> = {
+    register() {},
+    registerSearchTokens(_type, resolver) { project = resolver; },
+    registerSearchMemberships(provider) { memberships = provider; },
+  };
+  filesAccess(store, authorization as Authorization);
+  assert.ok(project && memberships);
+  const { workspace } = context("ada");
+  const root: WorkspaceFile = { id: "team", name: "Team", kind: "project", parentId: null, createdAt: 1, modifiedAt: 1 };
+  const ref = fileRef(workspace, "memo");
+  await store.put(workspace, "ada", root);
+  await store.createTeamDrive(workspace, root.id, "ada");
+  await store.put(workspace, "ada", { ...root, id: ref.id, name: "Memo", kind: "doc", parentId: root.id });
+  await store.createLabelDefinition(workspace, {
+    id: "L1", name: "Confidential", description: "", fields: [], state: "active", version: 1,
+    createdAt: 1, createdBy: "ada", updatedAt: 1, updatedBy: "ada",
+  });
+  await store.putFileLabel(workspace, { fileId: ref.id, labelId: "L1", values: {}, updatedAt: 1, updatedBy: "ada" });
+  const initial = await project(ref);
+  assert.deepEqual(initial, { allow: ["drive:team", "user:ada"], labels: ["label:l1", "label:confidential"], parents: ["team"] });
+  assert.deepEqual(await memberships(context("bob")), []);
+  await store.putTeamDriveMember(workspace, root.id, "bob", "viewer");
+  assert.deepEqual(await memberships(context("bob")), ["drive:team"]);
+  assert.deepEqual(await project(ref), initial);
+  await store.putTeamDriveMember(workspace, root.id, "bob", null);
+  assert.deepEqual(await memberships(context("bob")), []);
+});
+
 test("Drive rechecks live ownership, source namespace, ancestors, trash and current revision", async () => {
   const store = memoryFiles();
   const source = drivePassages(store, filesAccess(store, undefined), { register() {}, registerQuery() {}, registerProjection() {}, project() { return []; } });

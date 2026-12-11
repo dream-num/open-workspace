@@ -6,7 +6,7 @@ import { after, before, test } from "node:test";
 import type { ChatMessage, ConversationView } from "@open-workspace/chat-contracts";
 import { peopleCapabilities } from "@open-workspace/core/people";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import type { ResourceResolver } from "@open-workspace/server-core/authorization";
+import type { ResourceResolver, SearchTokenResolver } from "@open-workspace/server-core/authorization";
 import { registerChatAccess } from "./access.ts";
 import { as, chatFor, startHomeserver } from "./testing-setup.ts";
 import { raiseMentionAlert, systemContext } from "./projection.ts";
@@ -128,14 +128,17 @@ test("the member can still owe a follow-up after reading and clears it by answer
 test("thread placement follows the root's conversation, membership and visible history", async () => {
   const setup = chatFor(homeserver.url);
   let threads: ResourceResolver | undefined;
-  registerChatAccess({ ...setup.drive.authorization, register(resolver) {
+  let project: SearchTokenResolver | undefined;
+  registerChatAccess({ ...setup.drive.authorization, registerSearchTokens(_type, resolver) { project = resolver; }, register(resolver) {
     if (resolver.type === "chat.thread") threads = resolver;
   } }, setup.repository, setup.settings, setup.chat.rolesOf);
-  assert.ok(threads);
+  assert.ok(threads && project);
   const conversation = (await space(setup, ["grace"])).id;
   const send = (text: string, thread?: string) => setup.call<ChatMessage>("chat.message.send", { conversation, text, thread }, as("ada"));
   const root = await send("Review the plan");
   const reply = await send("Ready", root.id);
+  const message = { workspace: "acme", type: "chat.message", id: root.id };
+  assert.deepEqual(await project(message), { allow: ["space:" + conversation], labels: [] });
   const resolve = (user: string) => threads!.resolve("acme", [root.id, reply.id], as(user));
   const placed = await resolve("grace");
   assert.deepEqual([...placed.keys()], [root.id]);
@@ -145,6 +148,7 @@ test("thread placement follows the root's conversation, membership and visible h
   await setup.repository.putMember({ ...member, firstPosition: reply.position });
   assert.equal((await resolve("grace")).size, 0);
   await setup.call("chat.message.remove", { conversation, message: root.id }, as("ada"));
+  assert.equal(await project(message), undefined);
   assert.equal((await resolve("ada")).size, 0);
 });
 

@@ -95,6 +95,10 @@ export function registerChatAccess(authorization: Authorization | undefined, rep
     },
   });
 
+  authorization.registerSearchTokens?.(MESSAGE, async ({ workspace, id }) => {
+    const message = await repository.message(workspace, id);
+    if (message && !message.removedAt && !message.notice) return { allow: ["space:" + message.conversation], labels: [] };
+  });
   authorization.registerSubjects?.({
     kind: CONVERSATION_SUBJECT,
     async of(workspace, user) {

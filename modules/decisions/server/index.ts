@@ -1002,6 +1002,24 @@ export const decisions: ServerModule = {
     services.provide(DECISION_EXTRACTION_INTAKE_PORT, extractionIntake.intakePort);
     services.find(PASSAGE_SOURCES)?.register(DECISION_RESOURCE, decisionPassageSource);
     services.find(PASSAGE_SOURCES)?.register(POLICY_RESOURCE, policyService.createPolicyPassageSource());
+    authorization?.registerSearchTokens?.(DECISION_RESOURCE, async ({ workspace, id }) => {
+      const decision = await decisionsRepository.getDecision(workspace, id);
+      if (!decision) return;
+      const participants = [decision.ownerId, ...decision.deciderIds, ...decision.consultedIds, ...decision.informedIds];
+      const allow = participants.map(person => "user:" + person);
+      // A matching decision-rights rule may name a current role holder outside the recorded participants.
+      const dynamic = Boolean(decision.typeId && getDecisionRights());
+      if (dynamic) allow.push("org:" + workspace);
+      const labels = decision.sensitivityLabelId ? ["label:" + decision.sensitivityLabelId.toLowerCase()] : [];
+      return { allow, labels, dynamic };
+    });
+    authorization?.registerSearchTokens?.(POLICY_RESOURCE, async ({ workspace, id }) => {
+      const policy = await policiesRepository.getPolicy(workspace, id);
+      if (!policy) return;
+      if (policy.driveFileId) return authorization.indexTokensFor?.({ workspace, type: "drive.file", id: policy.driveFileId });
+      // The policy service checks department membership, administrative privileges and effective dates live.
+      return { allow: ["org:" + workspace], labels: [], dynamic: Boolean(policy.departmentIds.length) };
+    });
 
     if (server.app) {
       registerDecisionGovernanceRoutes({

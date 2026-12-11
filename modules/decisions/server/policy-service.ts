@@ -1474,7 +1474,7 @@ export function createPoliciesService(options: PolicyServiceOptions) {
     return {
       module: "decisions",
       events: [POLICY_EVENTS.policyApproved],
-      async readableRevisions(context, resources) {
+      async readableRevisions(context, resources, _mode, entityType) {
         if (context.role === "guest" || context.actor.kind === "service") {
           return resources.map(() => undefined);
         }
@@ -1487,7 +1487,7 @@ export function createPoliciesService(options: PolicyServiceOptions) {
             continue;
           }
           const policy = await policiesRepository.getPolicy(context.workspace, res.id);
-          if (policy && (await canReadPolicy(context, policy, userDepts, isAdmin))) {
+          if (policy && (entityType !== "Policy" || isPolicyInForceAt(policy, now())) && (await canReadPolicy(context, policy, userDepts, isAdmin))) {
             out.push(String(policy.versionNumber));
           } else {
             out.push(undefined);
@@ -1513,7 +1513,7 @@ export function createPoliciesService(options: PolicyServiceOptions) {
           resource,
           revision: String(policy.versionNumber),
           updatedAt: policy.updatedAt,
-          places: [],
+          places: policy.driveFileId ? [{ workspace: resource.workspace, type: "drive.file", id: policy.driveFileId }] : [],
           passages: [
             {
               key: `policy:${policy.id}:rules`,

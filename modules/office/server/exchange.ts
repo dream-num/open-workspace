@@ -59,10 +59,11 @@ import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import type { UnitAction } from "@univerjs/protocol";
 import { checklistCommitDatabase, checklistSubmission } from "./checklist-commit.ts";
 import { brandedBlankSnapshot, readBrandingDefaults } from "./branding.ts";
-import { COLLABORATION, createMeetingHistoryWrapper, setUpCollaboration } from "./collaboration.ts";
+import { COLLABORATION, createMeetingHistoryWrapper, isFileUnit, setUpCollaboration } from "./collaboration.ts";
 import { EMBEDDED_FILES } from "./embedded-files.ts";
 import { partsFileStore, UNIT_HINT } from "./embedded-parts.ts";
 import { inlinePicturesToParts } from "./pictures.ts";
+import { movePictures } from "./pictures-move.ts";
 import { CALL_PRESENTATIONS, PRESENTATION_COLLAB } from "@open-workspace/server-core/call-presentations";
 import { PENDING_CHANGES_PORT } from "@open-workspace/server-core/pending-changes";
 import { APPROVAL_BASE_RECORD_LOCKS, BASE_RECORD_LOCKS } from "@open-workspace/server-core/office-tables";
@@ -407,6 +408,20 @@ export const exchange: ServerModule = {
       registerCommentDelivery(commentService, canonical, events, tasks);
     }
     services.provide(WORKTREE_ENGINE, sdkWorktrees({ worktrees: worktreeService, main: collaborating.collaboration, dataOf: collaborating.dataOf }));
+
+    const trusted = { userID: "workspace", customData: { trusted: true } };
+    // The pictures the SDK kept before parts move onto parts of their documents' files, where the worker runs, in the
+    // background, each time the server starts; a picture moved already is passed over (pictures-move.ts).
+    const moving = new AbortController();
+    const moved = parts && config.worker !== "off" ? movePictures({
+      legacy: sdkFiles, documents: parts.documents, signal: moving.signal, gapMs: 200,
+      async workspaceOf(unitID) {
+        const unit = await service.dbAdapter.getUnit({ ...trusted, request: {} }, unitID);
+        return unit && isFileUnit(unit.metadata) ? unit.metadata.workspace : undefined;
+      },
+      onError: (error, record) => app.log.warn({ err: error, file: record.fileID, unit: record.assign }, "A picture of a document was left for the next start."),
+    }).then((done) => { if (done.moved || done.failed) app.log.info(done, "Pictures of documents were moved onto their files' parts."); })
+      .catch((error: unknown) => app.log.warn({ err: error }, "The move of documents' pictures onto parts did not finish; it goes on at the next start.")) : undefined;
     services.provide(EDITOR_SNAPSHOTS, {
       async download(caller, id) {
         if (await isOn(caller.workspace)) return collaborating.download(caller, id);
@@ -744,6 +759,8 @@ export const exchange: ServerModule = {
           : `The Univer license in UNIVER_LICENSE and UNIVER_LICENSE_KEY is ${state}, so exports run on the free tier.`];
       },
       async close() {
+        moving.abort();
+        await moved;
         stopLicenseWatch?.();
         await licenseReload.catch(() => undefined);
         // Disposed in reverse order of assembly, as the Server SDK asks. The storage is the server entry's, and

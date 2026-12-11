@@ -11,6 +11,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Caller, NewFilePart, StoredFilePart } from "@open-workspace/server-core/documents";
 import { partsFileStore, UNIT_HINT } from "./embedded-parts.ts";
 import { inlinePicturesToParts } from "./pictures.ts";
+import { movePictures } from "./pictures-move.ts";
 
 /*
  * The Univer SDK's file service answered from Drive's parts (OD2), with the SDK's own service and fakes of Drive's port
@@ -164,6 +165,32 @@ test("OD2: a conversion's files stay with the SDK, which sweeps them, and a pict
   const swept = await files.cleanupExpiredFiles({ retentionMs: 0 }, { userID: "system" });
   assert.equal(swept.deleted, 2);
   assert.deepEqual([...sdk.records.keys()], [old.fileID]);
+});
+
+test("OD2: the move puts each picture the SDK kept onto a part of its document's file under the same name, once, without reading it again", async () => {
+  const { sdk, fake, files } = await service();
+  const as = { userID: "ada", customData: { context: context() } };
+  const sdkOnly = new UniverFileService({ ...sdk, cleanup: false });
+  const first = await sdkOnly.createFile({ name: "a.png", contentType: "image/png", source: FileSource.UnitEmbedded, assign: "doc", content: Readable.from([Buffer.from("aaa")]) }, as);
+  const second = await sdkOnly.createFile({ name: "b.png", contentType: "image/png", source: FileSource.UnitEmbedded, assign: "copy", content: Readable.from([Buffer.from("bbb")]) }, as);
+  const orphan = await sdkOnly.createFile({ name: "c.png", contentType: "image/png", source: FileSource.UnitEmbedded, assign: "gone", content: Readable.from([Buffer.from("ccc")]) }, as);
+  await sdkOnly.createFile({ name: "r.xlsx", contentType: "application/octet-stream", source: FileSource.HttpExport, assign: "ada", content: Readable.from([Buffer.from("r")]) }, as);
+  const workspaceOf = async (unit: string) => unit === "gone" ? undefined : "default";
+  const opened: string[] = [];
+  const legacy = { database: sdk.database, blobStore: { ...sdk.blobStore, open: async (key: string, ctx: Parameters<IFileBlobStore["open"]>[1]) => { opened.push(key); return sdk.blobStore.open(key, ctx); } } };
+
+  assert.deepEqual(await movePictures({ legacy, documents: fake.documents, workspaceOf, pageSize: 2 }), { scanned: 3, moved: 2, present: 0, orphans: 1, failed: 0 });
+  const moved = fake.parts.get(`default/doc/${first.fileID}`);
+  assert.deepEqual(moved && { name: moved.name, fileName: moved.fileName, mediaType: moved.mediaType, createdAt: moved.createdAt }, { name: first.fileID, fileName: "a.png", mediaType: "image/png", createdAt: first.createdAt });
+  assert.ok(fake.parts.get(`default/copy/${second.fileID}`));
+  // Now answered from the part, the document named.
+  const signed = await files.signUrl({ fileID: first.fileID }, { userID: "ada", customData: { ...as.customData, [UNIT_HINT]: "doc" } });
+  assert.match(signed.direct!.url, new RegExp(`/file/${first.fileID}/download\\?${UNIT_HINT}=doc$`));
+  // Run again: nothing is read or written; the SDK's records stay, read-only, for copies made before parts.
+  opened.length = 0;
+  assert.deepEqual(await movePictures({ legacy, documents: fake.documents, workspaceOf }), { scanned: 3, moved: 0, present: 2, orphans: 1, failed: 0 });
+  assert.deepEqual(opened, []);
+  assert.ok(sdk.records.has(first.fileID) && sdk.records.has(orphan.fileID));
 });
 
 test("OD2: the pictures a content carries inline, as an import makes them, become parts, wherever each kind keeps them", async () => {

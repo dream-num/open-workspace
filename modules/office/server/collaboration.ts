@@ -61,7 +61,7 @@ export const unitTypes: Record<string, UniverType> = {
 
 /** What a unit made for a Drive file records about it. */
 interface FileUnit { file: true; workspace: string; kind: string }
-const isFileUnit = (metadata: Record<string, unknown> | undefined): metadata is Record<string, unknown> & FileUnit =>
+export const isFileUnit = (metadata: Record<string, unknown> | undefined): metadata is Record<string, unknown> & FileUnit =>
   metadata?.file === true && typeof metadata.workspace === "string";
 
 /** What other modules do with the documents through collaboration. */

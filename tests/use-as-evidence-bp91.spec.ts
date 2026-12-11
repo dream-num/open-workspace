@@ -271,18 +271,14 @@ test("DEC-AT-109 (BP91): Chat, Mail, and Office (cell, comment, paragraph, base 
     await grid.click({ position: { x: 76, y: 35 }, timeout: 15_000 });
     await menu(ada, "Insert", "Comment");
     await ada.keyboard.type(commentText);
-    await ada.getByRole("button", { name: "Add comment", exact: true }).click({ timeout: 15_000 });
+    await ada.getByRole("button", { name: "Comment", exact: true }).click({ timeout: 15_000 });
     await saved(ada, 20_000);
-    // Click the saved comment thread in the comment panel (or open View › Comments if closed) so it is active.
-    const commentBtn = ada.getByTestId("office-comment-use-as-evidence");
-    if (!(await commentBtn.isVisible({ timeout: 3_000 }).catch(() => false))) {
-      const commentNode = ada.getByText(commentText, { exact: true }).first();
-      if (!(await commentNode.isVisible({ timeout: 3_000 }).catch(() => false))) {
-        await menu(ada, "View", "Comments");
-      }
-      await ada.getByText(commentText, { exact: true }).first().click({ timeout: 15_000 });
-    }
-    await expect(commentBtn).toBeVisible({ timeout: 15_000 });
+    // The entry is in the comment's More menu. Open the thread in the comment panel when it is not open already.
+    const thread = ada.locator('[id^="PANEL-"], [id^="CELL-"]').filter({ hasText: commentText, visible: true }).first();
+    if (!(await thread.isVisible({ timeout: 3_000 }).catch(() => false))) await menu(ada, "View", "Comments");
+    await thread.getByText(commentText, { exact: true }).click({ timeout: 15_000 });
+    await thread.getByRole("button", { name: "More options" }).first().click({ timeout: 15_000 });
+    const commentBtn = ada.getByTestId("office-comment-use-as-evidence").filter({ visible: true });
     await commentBtn.click({ timeout: 15_000 });
 
     await expect(dialog).toBeVisible();

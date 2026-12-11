@@ -83,8 +83,27 @@ A "Download snapshot" button used to sit where Google has Share. The Univer snap
 
 ## Not there yet
 
-- The history panel and the comment panel are the SDK's own, in its look, not Google's.
+- The history panel is the SDK's own, in its look, not Google's.
 - When someone who may only view types into a sheet, Univer shows its alert that they have no edit permission; Google ignores the keys.
+
+## Comments
+
+The threads, their editor and their commands are the SDK's; their look is the workspace's, in every Office editor (`modules/office/client/comment-look.tsx` and `comments.css`). It follows Google's comments as its public documentation and Material 3 describe them; it has **not been measured** against Google Docs, Sheets or Slides yet.
+
+| Part | Here |
+| --- | --- |
+| Panel | Titled "Comments" in 16px/500; a 40px round close button; the filters are outlined chips 32px high, radius 8px, and on a phone the SDK's row of segments |
+| Thread | Radius 12px, padding 16px, 8px apart. At rest on the tonal surface; the one being read, or written, on white with a shadow, in the dark on a lighter surface |
+| Beside a cell | The same card, 320px wide, which scrolls as a whole beyond 480px or 70% of the window |
+| What it is on | One 12px line above the first comment: the quoted words, the cell and its sheet, the object and its slide |
+| Comment | The account's picture at 32px, the name in 14px/500, under it the time in 12px: "7:55 PM Today", then "Dec 10, 7:55 PM", with the year once it differs |
+| Actions | Round, 32px. Resolve and More in the first comment's row; deleting a thread is in More, and beside Re-open once it is resolved |
+| Writing | An outlined pill; with a 2px primary outline and radius 12px while writing, then Cancel as a text button and Comment or Reply filled, both 36px high |
+| For decisions | "Use as evidence…" waits in the comment's More menu, as on a chat message; the card itself says nothing of decisions until one follows the comment, and then shows its stances at the foot |
+
+Most comments are people working together and concern no decision, so nothing asks about one on the card. Where an organization turns on Evidence Extraction, new comments are read for evidence by a model and proposed to the decision's owner in one batch, without anyone pressing anything ([decision 0089](../decisions/0089-decision-evidence-anchors-provenance-stances.md)).
+
+The texts are Google's in English and Chinese; other languages keep the SDK's until the step that finalizes them. The styles name the markup of the pinned SDK version, so a new version is compared with `comments.css` before it is taken.
 
 ## Viewing and commenting
 

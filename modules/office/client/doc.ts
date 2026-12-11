@@ -6,6 +6,7 @@ import { UnitAction } from "@univerjs/protocol";
 import { getStyleInTextRange, SetDocZoomRatioCommand } from "@univerjs/docs-ui";
 import { ExchangeDocType } from "@univerjs-pro/exchange-client";
 import { createUniver } from "@univerjs/presets";
+import { dressComments } from "./comment-look";
 import { localTemplate } from "./templates";
 import { commandBridge, packLanguage, univerLocale, watermarkControl } from "./commands";
 import { editorLocale, markContentLanguage } from "./locale";
@@ -66,6 +67,7 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
   });
 
   const stopTheme = syncEditorTheme(univerAPI);
+  dressComments(univer, container, locale);
 
   try {
     if (together) await together.prepare(univer, kind, options, file, container);

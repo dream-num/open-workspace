@@ -64,6 +64,18 @@ export function commandBridge(univer: Univer): CommandBridge {
         unsubscribe?.();
       };
     },
+    async commentOf(card) {
+      const { ThreadCommentModel } = await import("@univerjs/thread-comment");
+      for (const { unitId, threads } of injector.get(ThreadCommentModel).getAll()) {
+        if (!card.startsWith(`${unitId}-`)) continue;
+        for (const { root } of threads) {
+          if (card !== `${unitId}-${root.subUnitId}-${root.id}`) continue;
+          const text = root.text?.dataStream?.trim();
+          return { unitId, subUnitId: root.subUnitId, threadId: root.threadId || root.id, commentId: root.id, ...(text ? { text } : {}) };
+        }
+      }
+      return null;
+    },
     setContext: (key, value) => injector.get(IContextService).setContextValue(key, value),
   };
 }

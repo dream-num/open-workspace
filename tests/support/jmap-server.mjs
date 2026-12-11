@@ -281,6 +281,7 @@ function shown(email, args) {
     inReplyTo: email.inReplyTo ?? null, references: email.references ?? null, from: email.from, to: email.to, cc: email.cc ?? [], bcc: email.bcc ?? [], replyTo: email.replyTo ?? null,
     subject: email.subject, receivedAt: email.receivedAt, sentAt: email.sentAt ?? email.receivedAt, preview: email.preview, size: text.length,
     hasAttachment: Boolean(email.attachments?.some((file) => !file.cid || file.disposition !== "inline")), attachments: (email.attachments ?? []).map((file) => ({ ...file, disposition: file.disposition ?? "attachment" })),
+    ...Object.fromEntries((args.properties ?? []).filter(key => key.startsWith("header:")).map(key => [key, email.headers?.[key.split(":")[1]] ?? null])),
     textBody: plain, htmlBody: parts,
     ...(args.fetchTextBodyValues || args.fetchHTMLBodyValues || args.fetchAllBodyValues ? { bodyValues: values } : {}),
   };

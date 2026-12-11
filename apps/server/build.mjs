@@ -3,7 +3,8 @@ import { existsSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import ts from "typescript";
+import { ModuleKind, ScriptTarget } from "tsrs/proto";
+import { API } from "tsrs/sync";
 import { readManifest, workspacePackages } from "../../scripts/workspace.mjs";
 import { engines, platforms } from "../../scripts/engines.mjs";
 
@@ -12,6 +13,7 @@ const root = resolve(here, "../..");
 const main = readManifest(root, ".");
 const source = readManifest(root, "apps/server");
 const output = join(here, "dist");
+using compiler = new API({ cwd: root });
 const temp = await mkdtemp(join(here, ".pack-"));
 const internals = new Map();
 // The QR encoder is loaded only by the installed enrollment command, outside the compiled API graph.
@@ -42,12 +44,13 @@ async function compile(path) {
     await cp(path, destination);
     return;
   }
-  const text = await readFile(path, "utf8");
-  const options = { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext };
-  let code = ts.transpileModule(text, { fileName: path, compilerOptions: options }).outputText;
+  const compilerOptions = { target: ScriptTarget.ES2022, module: ModuleKind.ESNext };
+  let code = compiler.transpileModuleFromFile(path, { compilerOptions }).outputText;
+  using parsed = compiler.createSourceFile(destination, code);
+  const sourceFile = parsed.sourceFile;
   // Follow emitted imports so type-only or client-only dependencies stay out of the server package.
-  for (const imported of ts.preProcessFile(code, true, true).importedFiles.reverse()) {
-    const spec = imported.fileName;
+  for (const imported of [...sourceFile.imports].reverse()) {
+    const spec = imported.text;
     const target = spec.startsWith(".") ? resolve(dirname(path), spec) : internals.get(spec);
     if (!target) {
       if (builtins.has(spec) || spec.startsWith("node:")) continue;
@@ -59,7 +62,7 @@ async function compile(path) {
     }
     const next = unix(asJavaScript(relative(dirname(path), target)));
     const replacement = next.startsWith(".") ? next : "./" + next;
-    code = code.slice(0, imported.pos + 1) + replacement + code.slice(imported.end + 1);
+    code = code.slice(0, imported.getStart(sourceFile)) + JSON.stringify(replacement) + code.slice(imported.end);
     await compile(target);
   }
   await writeFile(destination, code);

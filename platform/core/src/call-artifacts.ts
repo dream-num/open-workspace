@@ -55,13 +55,13 @@ export interface TranscriptSegment {
   text: string;
   language: string;
 }
-export interface TranscriptPassageSearch {
+export type TranscriptPassageSearch = {
   transcript: string;
   revision: number;
   query: string;
   cursor?: string;
   limit?: number;
-}
+};
 export interface TranscriptMatches {
   revision: number;
   segments: TranscriptSegment[];

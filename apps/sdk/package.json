@@ -7,7 +7,7 @@
   "files": ["dist", "example", "README.md"],
   "exports": { ".": { "types": "./dist/extensions.d.ts", "import": "./dist/extensions.js" } },
   "scripts": {
-    "build": "tsc ../../platform/core/src/extensions.ts --skipLibCheck --target ES2022 --module ES2022 --declaration --outDir dist",
+    "build": "tsrs --ignoreConfig ../../platform/core/src/extensions.ts --skipLibCheck --target ES2022 --module ES2022 --declaration --outDir dist",
     "prepack": "pnpm run build"
   }
 }

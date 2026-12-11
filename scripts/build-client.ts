@@ -36,6 +36,6 @@ if (input.length > 1) throw new Error("Usage: pnpm build:client [openapi.json]")
 const document = input.length ? JSON.parse(await readFile(input[0], "utf8")) : await releaseDocument();
 const schema = astToString(await openapiTS(document, { alphabetize: true }));
 await writeFile(join(client, "src/schema.ts"), schema);
-execFileSync(process.execPath, [fileURLToPath(import.meta.resolve("typescript/bin/tsc")), "-p", join(client, "tsconfig.json")], { stdio: "inherit" });
+execFileSync(process.execPath, [fileURLToPath(new URL("bin/tsrs", import.meta.resolve("tsrs/package.json"))), "-p", join(client, "tsconfig.json")], { stdio: "inherit" });
 await mkdir(join(client, "dist"), { recursive: true });
 await writeFile(join(client, "dist/openapi.json"), JSON.stringify(document, null, 2) + "\n");

@@ -495,7 +495,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile --prefer-offline
       - if: matrix.directory == 'dist'
-        # The required static job already runs tsc --noEmit. Keep the size and license checks here.
+        # The required static job already runs tsrs --noEmit. Keep the size and license checks here.
         run: node scripts/modules.mjs && pnpm build:bundle
       - if: matrix.directory == 'dist-render'
         run: pnpm build:render

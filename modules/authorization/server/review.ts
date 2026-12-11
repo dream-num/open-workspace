@@ -8,6 +8,7 @@ import {
   type AccessReviewByPersonResult,
   type AccessReviewBySubjectResult,
   type AccessReviewExportResult,
+  type AccessReviewResource,
   type AccessReviewResourceEntry,
   type AccessReviewSource,
   type AccessReviewSubjectGrant,
@@ -18,6 +19,7 @@ import { SUPER_ADMIN_ROLE_ID } from "@open-workspace/core/admin-roles";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { TARGET_AUDIENCE_SUBJECT } from "@open-workspace/core/groups";
+import type { PartKind } from "@open-workspace/core/parts";
 import { isUnrestrictedOrgAdmin, type AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import { noteAudit } from "@open-workspace/server-core/audit";
 import type { Capability } from "@open-workspace/server-core/capabilities";
@@ -43,11 +45,13 @@ export interface AccessReviewOptions {
   orgRoles: () => OrganizationRolesPort | undefined;
   adminPrivileges: () => AdminPrivilegeService | undefined;
   manifests: readonly ModuleManifest[];
+  /** The kinds of parts modules keep in other resources (decision 0095). */
+  partKinds: () => readonly PartKind[];
   now?: () => number;
 }
 
 export function createAccessReview(options: AccessReviewOptions) {
-  const { repository, memberships, orgRoles, adminPrivileges, manifests } = options;
+  const { repository, memberships, orgRoles, adminPrivileges, manifests, partKinds } = options;
   const clock = options.now ?? Date.now;
   const normalizedMappings = normalizeResourceRoleMappings(manifests);
   const mappingsByKind = new Map(normalizedMappings.map((m) => [m.resourceKind, m]));
@@ -60,6 +64,21 @@ export function createAccessReview(options: AccessReviewOptions) {
       if (scope?.mode === "organization") return;
     }
     throw new WorkspaceError("forbidden", "Access Review requires the authorization.review.read or organization-wide audit.read privilege.");
+  }
+
+  /** Sets on what is a part which part it is and what it is inside: the id of a part says nothing to who reads a review. */
+  async function nameParts(workspace: string, listed: readonly { resource: AccessReviewResource }[]): Promise<void> {
+    const byType = new Map<string, Set<string>>();
+    for (const { resource } of listed) byType.set(resource.type, (byType.get(resource.type) ?? new Set()).add(resource.id));
+    for (const { type, parent } of partKinds()) {
+      const ids = byType.get(type);
+      if (!ids) continue;
+      const parts = new Map((await repository.parts(workspace, type, [...ids])).map((part) => [part.id, part]));
+      for (const { resource } of listed) {
+        const part = resource.type === type ? parts.get(resource.id) : undefined;
+        if (part) resource.part = { name: part.name, parent: { type: parent, id: part.parent } };
+      }
+    }
   }
 
   function sanitizeFilenamePart(raw: string): string {
@@ -315,6 +334,7 @@ export function createAccessReview(options: AccessReviewOptions) {
       appRoles: appRolesForCoreRole(mappingsByKind, item.type, item.role),
       sources: item.sources,
     }));
+    await nameParts(workspace, entries);
 
     // 6. Admin roles & scoped assignments (BP57 Step A)
     const adminRoles: AccessReviewAdminRoleEntry[] = [];
@@ -578,12 +598,14 @@ export function createAccessReview(options: AccessReviewOptions) {
 
     grants.sort((a, b) => a.resource.type.localeCompare(b.resource.type) || a.resource.id.localeCompare(b.resource.id));
     people.sort((a, b) => a.name.localeCompare(b.name) || a.userId.localeCompare(b.userId));
+    const shown = grants.slice(0, limit);
+    await nameParts(workspace, shown);
 
     return {
       workspace,
       generatedAt,
       subject: subjectInfo,
-      grants: grants.slice(0, limit),
+      grants: shown,
       people,
       totalGrants: grants.length,
       totalPeople: people.length,

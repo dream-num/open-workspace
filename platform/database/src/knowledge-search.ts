@@ -3,13 +3,14 @@ import type { KnowledgeRepository, SearchEntities } from "@open-workspace/knowle
 import { currentPassage, resourceJoin, resourceKey, resourceRevision, tick, type IndexSql } from "./knowledge.ts";
 
 // Search and ACL publications share the workspace clock, but only a content publication changes the source projection.
-// Read the latest of the two with one range scan per index. A lagging target still needs the full document.
+// Keep a pending full projection at its original position. Moving it to the ACL clock could put the content
+// behind the next page's cursor, leaving an ACL-only update for a document that was never exported.
 const pending = `
   SELECT resource_key,search_version AS version,0 AS acl_only FROM knowledge_resources
-    WHERE workspace_id=$1 AND search_version>0 AND search_version>=acl_version AND (search_version,resource_key)>($2,$3)
+    WHERE workspace_id=$1 AND search_version>0 AND (search_version,resource_key)>($2,$3)
   UNION ALL
-  SELECT resource_key,acl_version AS version,CASE WHEN (search_version,resource_key)<=($2,$3) THEN 1 ELSE 0 END AS acl_only
-    FROM knowledge_resources WHERE workspace_id=$1 AND acl_version>search_version AND (acl_version,resource_key)>($2,$3)`;
+  SELECT resource_key,acl_version AS version,1 AS acl_only
+    FROM knowledge_resources WHERE workspace_id=$1 AND acl_version>search_version AND (search_version,resource_key)<=($2,$3) AND (acl_version,resource_key)>($2,$3)`;
 
 type SearchStore = Pick<KnowledgeRepository, "searchCheckpoint" | "saveSearchCheckpoint" | "resetSearchCheckpoint" |
   "searchChanges" | "searchLag" | "refreshSearchAcl" | "resourcesInPlace" | "searchExport" | "searchEntities">;

@@ -331,6 +331,10 @@ export interface KnowledgeFilters {
   place?: ResourceRef;
   /** Only passages of an entity of the graph: of the resource it is, and of the sources that state a fact about it. */
   entity?: string;
+  /** An ontology type, including a published organization type. */
+  entityType?: string;
+  /** Request up to ten additional sources connected by one visible relation. */
+  expandEntities?: boolean;
   field?: PassageField;
   person?: string;
   /** Source time, in epoch milliseconds: inclusive start and exclusive end. */
@@ -500,8 +504,15 @@ export interface KnowledgeSearchInput extends KnowledgeFilters {
   limit?: number;
 }
 
+export interface OntologyRelatedClue {
+  passage: KnowledgePassage;
+  viaEntity: { id: string; type: string; name?: string };
+  relation: string;
+}
+
 export interface KnowledgeSearchPage {
   passages: KnowledgePassage[];
+  relatedClues?: OntologyRelatedClue[];
   nextCursor?: string;
   /** A transiently unavailable installed product can be retried. Private or unconfigured sources are never listed. */
   unavailableModules?: string[];
@@ -604,6 +615,8 @@ const filters = {
   module: nonempty, type: nonempty, place: resource, field: { enum: passageFields }, ranking: { enum: ["keyword", "hybrid"] },
   person: { ...nonempty, description: "Source-confirmed user ID or email address." }, from: offset, to: offset,
   entity: { ...nonempty, description: "An entity ID from knowledge.entity.get. Limits results to its resource and supporting sources." },
+  entityType: { ...nonempty, maxLength: 128, description: "Limit passages to a visible ontology type, such as Policy or org.contract." },
+  expandEntities: { type: "boolean", description: "Include relatedClues from one visible graph hop on the first page. Off by default." },
   asOf: { ...temporalPoint, description: "Optional valid-time query point (ISO-8601 date/time or epoch ms): return passages and facts true at this time." },
   knownAt: { ...temporalPoint, description: "Optional record-time query point (ISO-8601 date/time or epoch ms): return only facts and passages known to the workspace at this time." },
 };
@@ -621,10 +634,12 @@ export const knowledgeCapabilities = {
       { act: "search", resource: "knowledge.source", reaches: ["outside"] },
       { act: "spend", resource: "models.use" },
     ],
-    description: "Searches the caller’s organization for currently readable passages (optionally at a valid-time `asOf` and record-time `knownAt`) and returns their source revisions, locations, and any conflicting facts.",
+    description: "Search currently readable passages with revisions and locations. Use entityType for a type or expandEntities for related evidence. Historical asOf and knownAt searches check current access.",
     input: object({ query: { ...nonempty, maxLength: 2000 }, ...filters,
       limit: { type: "integer", minimum: 1, maximum: 100 }, cursor: nonempty }, ["query"]),
     output: object({ passages: { type: "array", items: knowledgePassageSchema }, nextCursor: nonempty,
+      relatedClues: { type: "array", maxItems: 10, items: object({ passage: knowledgePassageSchema,
+        viaEntity: object({ id: nonempty, type: nonempty, name: nonempty }, ["id", "type"]), relation: nonempty }) },
       unavailableModules: { type: "array", items: nonempty },
       facts: { type: "array", items: bitemporalFactSchema },
       conflicts: { type: "array", items: knowledgeConflictSchema },
@@ -1165,11 +1180,22 @@ export const knowledgeOcrTest = { ...query, id: "knowledge.ocr.test", kind: "que
 } satisfies CapabilityDefinition;
 export const searchBackendSettings = { enabled: "knowledge.openSearchEnabled", address: "knowledge.openSearchUrl", region: "knowledge.openSearchRegion",
   user: "knowledge.openSearchUser", password: "knowledge.openSearchCredential" };
-export interface KnowledgeSearchBackend { enabled: boolean; configured: boolean; current: boolean }
+export interface LocalSearchStatus {
+  state: "active" | "catching_up" | "fallback_database";
+  docs: number;
+  lag: number;
+  diskBytes: number;
+}
+export interface KnowledgeSearchBackend { enabled: boolean; configured: boolean; current: boolean; local?: LocalSearchStatus }
 export const knowledgeBackendCapabilities = {
   status: { ...query, id: "knowledge.searchbackend.status", openWorld: false, acts: [{ act: "read", resource: "knowledge.source" }],
     description: "Show an organization administrator whether the approved optional OpenSearch ranking service is configured and synchronized. Returns no endpoint or credential.",
-    input: object({}), output: object({ enabled: { type: "boolean" }, configured: { type: "boolean" }, current: { type: "boolean" } }) },
+    input: object({}), output: object({ enabled: { type: "boolean" }, configured: { type: "boolean" }, current: { type: "boolean" },
+      local: object({ state: { enum: ["active", "catching_up", "fallback_database"] }, docs: offset, lag: offset, diskBytes: offset }) }, ["enabled", "configured", "current"]) },
+  rebuild: { ...query, id: "knowledge.search.rebuild", kind: "command", effect: "write", openWorld: false, audited: true,
+    idempotent: false, requires: { scopes: ["write"] }, acts: [{ act: "edit", resource: "knowledge.source" }],
+    description: "Rebuild the local keyword index for the administrator's organization. Searches continue from the database or a current OpenSearch index.",
+    input: object({}), output: object({ queued: { type: "boolean" } }) },
   test: { ...query, id: "knowledge.searchbackend.test", kind: "command", effect: "external", openWorld: true, requires: { scopes: ["write"] },
     channels: ["http", "mcp", "cli"], leftOut: { automation: "A deployment administrator explicitly tests the configured service." },
     acts: [{ act: "test_connection", resource: "knowledge.source", reaches: ["outside"] }],

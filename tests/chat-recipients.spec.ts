@@ -57,7 +57,7 @@ test("BRG-012: a person writes to themselves, finds it first in the list, replie
   await call(ada, "chat.message.send", { conversation: space.id, text: "Activity after the note" });
   await visit(ada, "#/chat");
   // Listed first among direct messages once it holds anything.
-  await expect(chatNav(ada).locator(".ch-nav-item").first()).toContainText("Ada Lovelace (you)");
+  await expect(chatNav(ada).getByRole("region", { name: "Direct messages" }).locator(".ch-nav-item").first()).toContainText("Ada Lovelace (you)");
 
   // Replying works as in any conversation.
   const sent = (await call<{ messages: Message[] }>(ada, "chat.message.list", { conversation: own })).messages.find((entry) => entry.text.includes(word))!;

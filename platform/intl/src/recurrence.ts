@@ -469,7 +469,7 @@ const durationMs = (time: EventTime): number => time.kind === "allDay" ? 0
   : time.kind === "instant" ? epochMilliseconds(time.end) - epochMilliseconds(time.start) : localMilliseconds(time.end) - localMilliseconds(time.start);
 
 /** The time of one occurrence of a series that starts at `recurrenceId`: the series' own time moved there, its length kept on the wall clock. */
-function timeAt(series: EventSeries, recurrenceId: string): EventTime {
+export function occurrenceTimeAt(series: EventSeries, recurrenceId: string): EventTime {
   const time = series.time;
   if (time.kind === "allDay") { const days = Math.round((localMilliseconds(time.end + NOON) - localMilliseconds(time.start + NOON)) / DAY); return { kind: "allDay", start: recurrenceId, end: addDays(recurrenceId, days) }; }
   if (time.kind === "instant") return { kind: "instant", start: recurrenceId, end: instant(epochMilliseconds(recurrenceId) + durationMs(time)) };
@@ -524,7 +524,7 @@ export function expandSeries(time: ITimeService, series: EventSeries, range: { f
     if (seen.has(recurrenceId)) return;
     seen.add(recurrenceId);
     if (override?.cancelled) return;
-    const at = override?.time ?? timeAt(series, recurrenceId);
+    const at = override?.time ?? occurrenceTimeAt(series, recurrenceId);
     const span = bounds(at);
     if (!span || span.end <= from && !(span.end === span.start && span.start >= from) || span.start >= to) return;
     found.push({
@@ -537,7 +537,7 @@ export function expandSeries(time: ITimeService, series: EventSeries, range: { f
   let walked = 0;
   for (const recurrenceId of ids) {
     if (++walked > 100_000 || found.length >= limit) break;
-    const span = bounds(timeAt(series, recurrenceId));
+    const span = bounds(occurrenceTimeAt(series, recurrenceId));
     // A day past the range allows for the widest difference between two zones before the walk stops.
     if (span && span.start >= to + DAY) break;
     consider(recurrenceId, overrides.get(recurrenceId));
@@ -575,6 +575,6 @@ export function splitSeries(series: EventSeries, at: string, uid: string): { bef
   });
   return {
     before: { ...series, recurrence: formatRecurrence({ ...rule, until }), ...part(earlier) },
-    following: { ...series, uid, time: timeAt(series, at), recurrence: formatRecurrence(rule), ...part((id) => !earlier(id)) },
+    following: { ...series, uid, time: occurrenceTimeAt(series, at), recurrence: formatRecurrence(rule), ...part((id) => !earlier(id)) },
   };
 }

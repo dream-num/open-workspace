@@ -20,7 +20,8 @@ import type { MentionAnchor } from "./mention.ts";
  *
  * A person is told only of a mention someone newly picked for them (MN2, decided for the package): the panel writes
  * the document's unit into the field as `pickedIn`, and a field that arrives from another document, by a copy, a
- * template, an import or a paste, keeps the unit it was picked in and tells nobody.
+ * template, an import or a paste, keeps the unit it was picked in and tells nobody. A field without `pickedIn` was
+ * written where it stands, by a program or an import, and is taken as picked there (decision 0094, point 6).
  *
  * Mentions are off inside a formula: a field there is refused by the server, and the page does not offer the panel.
  */

@@ -5,7 +5,7 @@ import { mentionCreatedEvent, mentionRemovedEvent, type MentionCreated, type Men
 import {
   OFFICE_MENTION_BODY, OFFICE_MENTION_FIELD, OFFICE_MENTION_ID, OFFICE_MENTION_PICKED_IN, officeMentionAnchor, officeMentionPerson, type OfficeMention, type OfficeMentionAnchor,
 } from "@open-workspace/core/office-mention";
-import { peopleCapabilities } from "@open-workspace/core/people";
+import { GET_LIMIT, peopleCapabilities } from "@open-workspace/core/people";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
@@ -191,8 +191,13 @@ async function findable(telling: MentionTelling, author: Omit<ExecutionContext, 
     const role = (await telling.memberships?.roles?.(author.workspace, [author.actor.id]))?.get(author.actor.id);
     if (!role) return new Set();
     try {
-      const { people: cards } = await registry.execute(PEOPLE_GET, { ids: people.slice(0, 100) }, { ...author, role, scopes: ["read"], channel: "automation" }) as { people: { id: string; kind?: string }[] };
-      return new Set(cards.filter((card) => card.kind === undefined || card.kind === "person").map((card) => card.id));
+      // The directory answers a limited number of cards at a time.
+      const found = new Set<string>();
+      for (let at = 0; at < people.length; at += GET_LIMIT) {
+        const { people: cards } = await registry.execute(PEOPLE_GET, { ids: people.slice(at, at + GET_LIMIT) }, { ...author, role, scopes: ["read"], channel: "automation" }) as { people: { id: string; kind?: string }[] };
+        for (const card of cards) if (card.kind === undefined || card.kind === "person") found.add(card.id);
+      }
+      return found;
     } catch (error) {
       // The author's own reach refused the directory: nobody they name can be told.
       if (error instanceof WorkspaceError && (error.code === "forbidden" || error.code === "not_found")) return new Set();
@@ -221,7 +226,9 @@ async function findable(telling: MentionTelling, author: Omit<ExecutionContext, 
 export async function publishMentionChanges(telling: MentionTelling, actor: Omit<ExecutionContext, "scopes">, file: string, revision: number,
   change: ReturnType<typeof compareMentions>, eventId: (type: string, key: string, revision: number) => string) {
   const { workspace } = actor;
-  const told = change.created.filter((mention) => mention.pickedIn === file);
+  // A field that names no document it was picked in was written by a program or an import here: its author picked it
+  // (decision 0094, point 6). One that names another document was copied from there.
+  const told = change.created.filter((mention) => (mention.pickedIn ?? file) === file);
   // Only who is told depends on the author's view of the directory. A removal reveals nothing the text and the mention's
   // own event did not, and must not wait on the remover's view: whoever takes a mention out, it tells nobody.
   const named = await findable(telling, actor, [...new Set(told.map((mention) => mention.person))]);
@@ -249,15 +256,19 @@ export function cellAddress(row: number, column: number) {
  * may not find keeps the name the text shows.
  */
 export async function namesFor(registry: CapabilityRegistry | undefined, memberships: Memberships | undefined, reader: ExecutionContext, people: string[]): Promise<Map<string, string>> {
-  const ids = [...new Set(people)].slice(0, 100);
+  const ids = [...new Set(people)];
   if (!ids.length) return new Map();
   if (registry && registry.definitions().some((definition) => definition.id === PEOPLE_GET)) {
+    const names = new Map<string, string>();
     try {
-      const { people: cards } = await registry.execute(PEOPLE_GET, { ids }, { ...reader, scopes: ["read"] }) as { people: { id: string; name: string }[] };
-      return new Map(cards.map((card) => [card.id, card.name]));
+      for (let at = 0; at < ids.length; at += GET_LIMIT) {
+        const { people: cards } = await registry.execute(PEOPLE_GET, { ids: ids.slice(at, at + GET_LIMIT) }, { ...reader, scopes: ["read"] }) as { people: { id: string; name: string }[] };
+        for (const card of cards) names.set(card.id, card.name);
+      }
     } catch {
-      return new Map();
+      // Not asked now: the names the text shows stand.
     }
+    return names;
   }
   return memberships ? new Map((await memberships.people(reader.workspace, ids)).map((person) => [person.id, person.name])) : new Map();
 }

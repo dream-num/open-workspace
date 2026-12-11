@@ -293,4 +293,18 @@ test(database + ": a mention taken out is never told, whoever takes it out and w
   await pastTheDelay(3);
   assert.deepEqual((await list(bob)).notifications.filter((entry) => entry.app === "office"), []);
 });
+
+test(database + ": a field written without saying where it was picked, as a program writes it, is told like a person's", async (context) => {
+  const { ok, ada, bob, submit, list } = await workspace(context, database, 1);
+  const doc = await ok<{ id: string }>("office.document.create", { kind: "doc", name: "Written by a program" }, ada);
+  await ok("drive.access.grant", { id: doc.id, subject: { kind: "user", id: "bob" }, role: "viewer" }, ada);
+  const written = field("bob", "bob", "r-program", doc.id);
+  for (const range of written.customRanges) {
+    const properties = range.properties as Record<string, unknown>;
+    delete properties.pickedIn;
+    delete properties.mentionId;
+  }
+  await submit(doc.id, [bodyEdit(doc.id, [{ t: "i", body: written, len: 6 }])]);
+  await until(() => list(bob), (page) => page.notifications.filter((entry) => entry.app === "office").length === 1);
+});
 }

@@ -1,0 +1,158 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { isWorkspaceError } from "@open-workspace/core/errors";
+import type { KnowledgePassage } from "@open-workspace/core/knowledge";
+import type { ResourceRef } from "@open-workspace/core/resource";
+import { createEvents } from "@open-workspace/server-core/events";
+import { memoryOutbox } from "@open-workspace/server-core/events/repository";
+import { createTasks } from "@open-workspace/server-core/tasks";
+import { memoryTasks } from "@open-workspace/server-core/tasks/memory";
+import { createBitemporalKnowledge } from "./bitemporal.ts";
+import { knowledgeGraph } from "./graph.ts";
+import { ontologyOf } from "./ontology.ts";
+import type { IndexQuery, KnowledgeRepository, StoredBitemporalFact } from "./repository.ts";
+import { knowledgeService } from "./service.ts";
+import { passageSources } from "./sources.ts";
+
+const reader: ExecutionContext = {
+  workspace: "acme", actor: { id: "ada", name: "Ada", kind: "person" }, role: "member", scopes: ["read"], channel: "http", requestId: "search",
+};
+const agent: ExecutionContext = { ...reader, delegation: {
+  client: "report", grant: "limited", name: "Report", rules: { blockedSensitivityLabels: [" Confidential "] },
+} };
+const file = (id: string, type = "drive.file"): ResourceRef => ({ workspace: reader.workspace, type, id });
+const passage = (resource: ResourceRef): KnowledgePassage => ({
+  id: resource.id, revision: "live", resource, language: "en", text: "Revenue", anchor: { kind: "file" }, updatedAt: 1,
+});
+const missing = (error: unknown) => isWorkspaceError(error) && error.code === "not_found";
+
+function fixture(resources: ResourceRef[], withLabels = true) {
+  const now = () => 100;
+  const { types, port } = passageSources();
+  const calls: { ref: string; type?: string; mode?: string }[] = [];
+  const queries: IndexQuery[] = [];
+  const hits = resources.map(passage);
+  for (const type of ["drive.file", "decisions.policy"]) {
+    port.register(type, {
+      module: type.split(".")[0], events: [], async affected() { return []; }, async existing() { return { resources: [] }; },
+      async read() { return undefined; },
+      async readableRevisions(_context, refs, mode, entityType) {
+        return refs.map(ref => {
+          calls.push({ ref: ref.id, type: entityType, mode });
+          if (ref.id === "protected") return "live:protected";
+          if (ref.id === "expired" && entityType === "Policy") return undefined;
+          return "live";
+        });
+      },
+    });
+  }
+  const authorization = withLabels ? { async indexTokensFor(ref: ResourceRef) {
+    return { allow: ["org:acme"], labels: ref.id.startsWith("secret") ? ["label:confidential"] : [] };
+  } } : undefined;
+  const facts = resources.map((ref): StoredBitemporalFact => ({
+    id: ref.id, workspace: reader.workspace, factKey: "revenue", subjectId: "sales", subjectType: "Project", predicate: "revenue",
+    sourceResource: ref, sourceModule: "drive", origin: "module", validFrom: 1, validTo: null, recordedAt: 1, supersededAt: null,
+    valueText: ref.id, extracted: false, conflictGroupId: "disputed", inConflict: true,
+  }));
+  const store: Partial<KnowledgeRepository> = {
+    async search(query) { queries.push(query); return hits.map(passage => ({ passage, cursor: { id: passage.id, score: 1 } })); },
+    async passage(_workspace, id) { return hits.find(hit => hit.id === id); },
+    async searchPassageVersions(query) {
+      queries.push(query);
+      return {
+        passages: hits.map(hit => ({ ...hit, revision: "archived" })),
+        purgedResources: [file("secret-purged"), file("protected"), file("public-purged")],
+      };
+    },
+    async listFacts(_workspace, where) { return facts.filter(f => !where?.sourceResource || f.sourceResource.id === where.sourceResource.id); },
+    async getFact(_workspace, id) { return facts.find(fact => fact.id === id); },
+    async getConflict() {
+      return { id: "disputed", workspace: reader.workspace, factKey: "revenue", entityId: "sales", entityType: "Project",
+        predicate: "revenue", status: "open", factIds: facts.map(fact => fact.id), overlapStart: 1, overlapEnd: null, createdAt: 1, updatedAt: 1 };
+    },
+    async publishedMappings() {
+      return { version: 2, mappings: [
+        { id: "org.Travel", kind: "type", source: "Policy", description: "Travel rules" },
+        { id: "org.Sales", kind: "type", source: "Topic", topic: "Sales", description: "Sales" },
+      ] };
+    },
+    async searchEntities(_workspace, refs) { return refs.map(resource => ({ resource, entityIds: [resource.id], entityTypes: ["Topic"] })); },
+    async entities(_workspace, ids) { return ids.map(id => ({ id, type: "Topic", resource: file(id), passage: id, quote: id === "tax" ? "Tax" : "Sales" })); },
+    async relationsOf(_workspace, ids) {
+      return ids.includes("no-witness") ? [] : [{ id: "edge", from: "sales", to: ids[0], type: "about",
+        sources: [{ origin: "module", resource: file(ids[0]), module: "drive" }] }];
+    },
+  };
+  const repository = store as KnowledgeRepository;
+  const off = async () => ({ has: (_module: string): boolean => false }) as ReadonlySet<string>;
+  const bitemporal = createBitemporalKnowledge({
+    store: repository, sources: types, off, now, authorization,
+    events: createEvents({ outbox: memoryOutbox(), tasks: createTasks({ repository: memoryTasks() }) }),
+  });
+  const index = knowledgeService(repository, types, () => Buffer.from("secret"), undefined,
+    (id, context) => graph.require(id, context), undefined, now, () => bitemporal, authorization);
+  const graph = knowledgeGraph({ store: repository, sources: types, visiblePassages: index.visible, ontology: ontologyOf([]), off, extractionTypes: off });
+  return { index, bitemporal, calls, queries, authorization };
+}
+
+test("delegated searches check live labels on current, archived and missing versions and their facts", async () => {
+  const { index, bitemporal, calls } = fixture([file("public"), file("secret")]);
+  const input = { query: "revenue", ranking: "keyword" as const };
+  const current = await index.search(input, agent);
+  assert.deepEqual(current.passages.map(hit => hit.id), ["public"]);
+  assert.equal(current.conflicts, undefined);
+  await assert.rejects(index.get("secret", agent), missing);
+  const history = await index.search({ ...input, asOf: 10 }, agent);
+  assert.deepEqual(history.passages.map(hit => hit.id), ["public"]);
+  assert.deepEqual(history.missingHistoricalVersions?.map(item => item.resource.id), ["public-purged"]);
+  assert.deepEqual(history.facts?.map(fact => [fact.id, fact.inConflict, fact.conflictGroupId]), [["public", false, undefined]]);
+  assert.equal(history.conflicts, undefined);
+  assert.deepEqual((await bitemporal.listFacts({}, agent)).facts.map(fact => fact.id), ["public"]);
+  assert.deepEqual(await bitemporal.factHistory({ factId: "secret" }, agent), { factKey: "", versions: [] });
+  assert.ok(calls.every(call => !call.ref.startsWith("secret")));
+  assert.equal((await index.get("secret", reader)).id, "secret");
+});
+
+test("a label added after candidate selection blocks final admission on both search paths", async t => {
+  for (const query of [{ query: "revenue" }, { query: "revenue", knownAt: 20 }]) {
+    const { index, calls, authorization } = fixture([file("public")]);
+    let checked = false;
+    t.mock.method(authorization!, "indexTokensFor", async (ref: ResourceRef) => {
+      const labels = checked || ref.id !== "public" ? ["label:confidential"] : [];
+      checked = true;
+      return { allow: ["org:acme"], labels };
+    });
+    assert.deepEqual(await index.search(query, agent), { passages: [] });
+    assert.deepEqual(calls.map(call => call.mode), ["candidate"]);
+  }
+});
+
+test("a label-restricted caller gets no search disclosure when label policy is unavailable", async () => {
+  const { index, calls } = fixture([file("public")], false);
+  assert.deepEqual(await index.search({ query: "revenue", knownAt: 20 }, agent), { passages: [] });
+  assert.deepEqual(calls, []);
+});
+
+test("mapped Policy filters reach historical queries, both admission checks, and the scope of competing facts", async () => {
+  const { index, queries, calls } = fixture([file("current", "decisions.policy"), file("expired", "decisions.policy"), file("mention")]);
+  const result = await index.search({ query: "revenue", knownAt: 20, entityType: "org.Travel" }, agent);
+  assert.equal(queries[0].entityType, "Policy");
+  assert.equal(queries[0].type, "decisions.policy");
+  assert.deepEqual(calls.filter(call => call.ref === "current" && call.type === "Policy").map(call => call.mode), ["candidate", undefined]);
+  assert.deepEqual(result.passages.map(hit => hit.id), ["current"]);
+  assert.deepEqual(result.facts?.map(fact => [fact.id, fact.inConflict]), [["current", false]]);
+  assert.equal(result.conflicts, undefined);
+  assert.equal(result.missingHistoricalVersions, undefined);
+});
+
+test("organization types require published mappings, exact topics and a readable graph witness", async () => {
+  const { index, queries } = fixture([file("sales"), file("tax"), file("no-witness")]);
+  const input = { query: "revenue", ranking: "keyword" as const, entityType: "org.Sales" };
+  for (const query of [input, { ...input, asOf: 10 }]) {
+    const page = await index.search(query, reader);
+    assert.deepEqual(page.passages.map(hit => hit.id), ["sales"]);
+    assert.equal(queries.at(-1)?.entityType, "Topic");
+  }
+  await assert.rejects(index.search({ ...input, entityType: "org.Unpublished" }, reader), missing);
+});

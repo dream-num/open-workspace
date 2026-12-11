@@ -63,6 +63,8 @@
     "./surface": "./src/surface.ts",
     "./text": "./src/text.ts",
     "./theme": "./src/theme.ts",
+    "./ui/MaterialButton": "./src/ui/MaterialButton.tsx",
+    "./ui/Checkbox": "./src/ui/Checkbox.tsx",
     "./ui/Toolbar": "./src/ui/Toolbar.tsx",
     "./ui/icons": "./src/ui/icons/index.ts",
     "./ui/menu": "./src/ui/menu.ts",

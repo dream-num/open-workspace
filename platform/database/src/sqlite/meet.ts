@@ -18,7 +18,7 @@ import {
 } from "../schema/meet.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
-const insert = `INSERT INTO meet_meetings (${meetingColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+const insert = `INSERT INTO meet_meetings (${meetingColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 
 export function sqliteMeet(database: SqliteDatabase): MeetRepository {
   const sql = (text: string) => database.prepare(text);
@@ -26,7 +26,7 @@ export function sqliteMeet(database: SqliteDatabase): MeetRepository {
   const byCode = sql("SELECT * FROM meet_meetings WHERE code = ?");
   const reserve = sql(`${insert} ON CONFLICT DO NOTHING`);
   const putMeeting = sql(`${insert} ON CONFLICT (id) DO UPDATE SET ${meetingUpdate}`);
-  const meetingsOf = sql(`SELECT * FROM meet_meetings WHERE workspace_id = ? AND (host = ? OR EXISTS (SELECT 1 FROM json_each(cohosts) WHERE value = ?)
+  const meetingsOf = sql(`SELECT * FROM meet_meetings WHERE workspace_id = ? AND COALESCE(json_extract(calendar_schedule, '$.cancelled'), 0) = 0 AND (host = ? OR EXISTS (SELECT 1 FROM json_each(cohosts) WHERE value = ?)
     OR EXISTS (SELECT 1 FROM json_each(invitees) WHERE value = ?)) ORDER BY created_at DESC, id DESC LIMIT ?`);
   const messages = sql("SELECT * FROM (SELECT * FROM meet_messages WHERE workspace_id = ? AND call_id = ? ORDER BY at DESC, id DESC LIMIT ?) ORDER BY at, id");
   const putMessage = sql(`INSERT INTO meet_messages (${messageColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
@@ -116,6 +116,12 @@ export function sqliteMeet(database: SqliteDatabase): MeetRepository {
     agentActs: (workspace, call, limit) => (acts.all(workspace, call, limit) as AgentActRow[]).map(agentActRow),
     meeting: (workspace, id) => { const row = meeting.get(workspace, id) as MeetingRow | undefined; return row && meetingRow(row); },
     meetingByCode: (code) => { const row = byCode.get(code) as MeetingRow | undefined; return row && meetingRow(row); },
+    projectSchedule(workspace, id, change) {
+      const row = meeting.get(workspace, id) as MeetingRow | undefined;
+      const next = row && change(meetingRow(row));
+      if (next) putMeeting.run(...meetingValues(next));
+      return next;
+    },
     insertMeeting: entry => reserve.run(...meetingValues(entry)).changes > 0,
     putMeeting: (entry) => void putMeeting.run(...meetingValues(entry)),
     meetingsOf: (workspace, user, limit) => (meetingsOf.all(workspace, user, user, user, limit) as MeetingRow[]).map(meetingRow),
@@ -209,5 +215,5 @@ export function sqliteMeet(database: SqliteDatabase): MeetRepository {
       return row && userPreferencesRow(row);
     },
     putUserPreferences: (entry) => void putUserPreferences.run(...userPreferencesValues(entry)),
-  }, { readJoins: ["meeting", "meetingByCode", "breakoutByRoom", "externalInviteByEmail"], joinMethods: ["insertMeeting"] });
+  }, { readJoins: ["meeting", "meetingByCode", "breakoutByRoom", "externalInviteByEmail"], joinMethods: ["insertMeeting", "projectSchedule"] });
 }

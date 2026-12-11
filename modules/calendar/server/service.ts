@@ -276,7 +276,12 @@ export function eventCapabilities(options: {
   /* ---- Events as they are shown. ---- */
   async function eventView(context: ExecutionContext, record: EventRecord, reach: { level?: AccessLevel; invited: boolean }): Promise<EventView> {
     const hidden = hidesDetails(record, reach, context.actor.id);
-    const known = await names(context.workspace, inviteesOf(record));
+    const people = hidden ? [] : await memberships?.people(context.workspace, inviteesOf(record)) ?? [];
+    const known = new Map(people.map(person => [person.id, person]));
+    const guest = (id: string) => {
+      const person = known.get(id);
+      return { id, ...(person?.name ? { name: person.name } : {}), ...(person?.picture ? { picture: person.picture } : {}) };
+    };
     const { series } = record;
     const linkedMeeting = !hidden ? record.attachments.find((item) => item.type === "meet.meeting") : undefined;
     const meetingAllowance = linkedMeeting && options.meetAttendeeSync?.()
@@ -285,7 +290,7 @@ export function eventCapabilities(options: {
     const resources = !hidden ? await eventResourceViews(repository, context.workspace, record.resources) : undefined;
     const view: EventView = {
       id: record.id, calendar: record.calendar, uid: series.uid, time: series.time, title: hidden ? "" : record.title,
-      attendees: hidden ? [] : record.attendees.map((id) => ({ id, ...(known.get(id) ? { name: known.get(id) } : {}) })), attachments: hidden ? [] : record.attachments,
+      attendees: hidden ? [] : record.attendees.map(guest), attachments: hidden ? [] : record.attachments,
       busy: record.busy, visibility: record.visibility, version: record.version, createdBy: record.createdBy, createdAt: instant(record.createdAt), updatedAt: instant(record.updatedAt),
       canEdit: atLeast(reach.level, "write"),
       ...(!hidden && record.eventKind ? { eventKind: record.eventKind } : {}),
@@ -300,11 +305,11 @@ export function eventCapabilities(options: {
       ...(!hidden && record.agenda ? { agenda: record.agenda } : {}),
       ...(record.defaults?.length ? { defaults: record.defaults } : {}), ...(reach.invited ? { invited: true as const } : {}), ...(hidden ? { hidden: true as const } : {}),
       ...(!hidden && record.occurrences?.length ? {
-        occurrences: record.occurrences.map((entry) => ({ recurrenceId: entry.recurrenceId, attendees: entry.attendees.map((id) => ({ id, ...(known.get(id) ? { name: known.get(id) } : {}) })) })),
+        occurrences: record.occurrences.map((entry) => ({ recurrenceId: entry.recurrenceId, attendees: entry.attendees.map(guest) })),
       } : {}),
       ...(!hidden && record.responses?.length ? {
         responses: record.responses.map((entry) => {
-          const personName = known.get(entry.person) ?? entry.person;
+          const personName = known.get(entry.person)?.name ?? entry.person;
           return {
             person: entry.person,
             ...(entry.recurrenceId ? { recurrenceId: entry.recurrenceId } : {}),
@@ -384,6 +389,20 @@ export function eventCapabilities(options: {
   function occurrenceTime(series: EventSeries, recurrenceId: string): EventTime {
     const around = roughly(recurrenceId);
     return expandSeries(time, series, { from: instant(around - SLACK), to: instant(around + SLACK), viewerZone: "UTC" }).find((occurrence) => occurrence.recurrenceId === recurrenceId)?.time ?? series.time;
+  }
+  async function checkEventVersion(store: CalendarRepository, record: EventRecord) {
+    if ((await store.event(record.workspace, record.id, "update"))?.version !== record.version) {
+      throw new WorkspaceError("conflict", "The event changed while saving. Read it again and retry.");
+    }
+  }
+  async function syncMeeting(context: ExecutionContext, record: EventRecord, cancelled = false) {
+    const sync = options.meetAttendeeSync?.();
+    if (!sync?.applySchedule) return;
+    for (const link of record.attachments) {
+      if (link.type === "meet.meeting") await sync.applySchedule(context, link.id, {
+        event: record.id, organizer: record.createdBy, title: record.title, series: record.series, attendees: record.attendees, cancelled,
+      });
+    }
   }
   const reviewTime = ({ kind, start, end, ...rest }: EventTime) => ({ kind, start, end, ...("timeZone" in rest ? { timeZone: rest.timeZone } : {}) });
   async function reviewCalendar(context: ExecutionContext, id: string) {
@@ -566,6 +585,7 @@ export function eventCapabilities(options: {
       }
       record = await applyAutoDeclinesForAttendees(store, time, context.workspace, record);
       await store.putEvent(record);
+      await syncMeeting(context, record);
       await saveReminder(store, context, record.id, input.reminderMinutes);
       await publish(context, calendarEvents.eventCreated.type, record, { event: record.id, version: 1 });
       await declineExistingOnOoo(store, events, time, context, record);
@@ -887,6 +907,7 @@ export function eventCapabilities(options: {
         const changed = changedTime ? await tell(context, "changed", next, [...before.attendees, ...previous.filter((person) => extras.includes(person))], when, rid) : async () => {};
         const invite = await tell(context, "new", next, extras.filter((person) => !previous.includes(person)), when, rid);
         await repository.atomically(async (store) => {
+          await checkEventVersion(store, before);
           if (changedTime && next.resources?.length) {
             const activeIds = new Set((await store.resources(context.workspace)).filter((r) => r.active).map((r) => r.id));
             const existingIds = next.resources.map((r) => r.resourceId).filter((id) => activeIds.has(id));
@@ -901,6 +922,7 @@ export function eventCapabilities(options: {
             next = await applyAutoDeclinesForAttendees(store, time, context.workspace, next, Boolean(changedTime));
           }
           await store.putEvent(next);
+          await syncMeeting(context, next);
           await saveReminder(store, context, next.id, input.reminderMinutes);
           await publish(context, calendarEvents.eventUpdated.type, next, { event: next.id, version: next.version, scope, recurrenceId, fields: [...changedTime ? ["time"] : [], ...attendees ? ["attendees"] : []] });
           await declineExistingOnOoo(store, events, time, context, next);
@@ -927,8 +949,10 @@ export function eventCapabilities(options: {
         const moved = changedTime || recurrence !== undefined ? await tell(context, "changed", later, both(later.attendees, before.attendees)) : async () => {};
         const invite = await tell(context, "new", later, without(later.attendees, before.attendees));
         await repository.atomically(async (store) => {
+          await checkEventVersion(store, before);
           if (target) await kept(store, target);
           await store.putEvent(earlier);
+          await syncMeeting(context, earlier);
           if (input.resources !== undefined || (moves && later.resources?.length)) {
             let requestedIds: string[];
             if (input.resources !== undefined) {
@@ -947,7 +971,19 @@ export function eventCapabilities(options: {
           if (attendees || moves) {
             later = await applyAutoDeclinesForAttendees(store, time, context.workspace, later, Boolean(moves));
           }
+          const rooms = options.meetAttendeeSync?.();
+          if (rooms?.splitSchedule) {
+            const attachments = [];
+            for (const link of later.attachments) {
+              if (link.type !== "meet.meeting") { attachments.push(link); continue; }
+              const split = () => rooms.splitSchedule!(context, link.id, earlier.id, later.id);
+              const newRoom = await (memberships?.withTransactionReads ? memberships.withTransactionReads(split) : split());
+              attachments.push(newRoom ? { ...link, id: newRoom } : link);
+            }
+            later = { ...later, attachments };
+          }
           await store.putEvent(later);
+          await syncMeeting(context, later);
           for (const pref of await store.reminders(context.workspace, earlier.id)) await store.saveReminder(context.workspace, later.id, { ...pref, selection: randomUUID() });
           await saveReminder(store, context, later.id, input.reminderMinutes);
           await publish(context, calendarEvents.eventUpdated.type, earlier, { event: earlier.id, version: earlier.version, scope, recurrenceId, fields: ["recurrence"] });
@@ -972,6 +1008,7 @@ export function eventCapabilities(options: {
       const moved = retimedNow ? await tell(context, "changed", after, both(after.attendees, before.attendees)) : async () => {};
       const invite = await tell(context, "new", after, without(after.attendees, before.attendees));
       await repository.atomically(async (store) => {
+        await checkEventVersion(store, before);
         if (target) await kept(store, target);
         if (input.resources !== undefined || (retimedNow && after.resources?.length)) {
           let requestedIds: string[];
@@ -992,6 +1029,11 @@ export function eventCapabilities(options: {
           after = await applyAutoDeclinesForAttendees(store, time, context.workspace, after, retimedNow);
         }
         await store.putEvent(after);
+        if (input.attachments) {
+          const removed = before.attachments.filter(old => old.type === "meet.meeting" && !after.attachments.some(link => link.type === old.type && link.id === old.id));
+          await syncMeeting(context, { ...before, attachments: removed }, true);
+        }
+        await syncMeeting(context, after);
         await saveReminder(store, context, after.id, input.reminderMinutes);
         await publish(context, calendarEvents.eventUpdated.type, after, { event: after.id, version: after.version, scope: "all", fields });
         if (target) await publish(context, calendarEvents.eventDeleted.type, before, { event: before.id, version: after.version });
@@ -1024,7 +1066,9 @@ export function eventCapabilities(options: {
           alone.push(await tell(context, "cancelled", record, entry.attendees.filter((person) => !record.attendees.includes(person)), occurrenceTime(series, entry.recurrenceId), entry.recurrenceId));
         }
         await repository.atomically(async (store) => {
+          await checkEventVersion(store, record);
           await store.removeEvent(context.workspace, record.id);
+          await syncMeeting(context, record, true);
           await publish(context, calendarEvents.eventDeleted.type, record, { event: record.id, scope: "all" });
           // An invitation nobody read yet is taken back; the cancellation is told instead.
           if (invitations && record.attendees.length) await invitations.withdraw(context, record.id);
@@ -1046,7 +1090,9 @@ export function eventCapabilities(options: {
       // One occurrence cancelled: everyone invited to it hears of that occurrence alone, with a CANCEL that names it (RFC 5546).
       const cancelled = scope === "this" ? await tell(context, "cancelled", { ...record, version: after.version }, invitedTo(record, rid), occurrenceTime(series, rid), rid) : async () => {};
       await repository.atomically(async (store) => {
+        await checkEventVersion(store, record);
         await store.putEvent(after);
+        await syncMeeting(context, after);
         await publish(context, calendarEvents.eventDeleted.type, after, { event: after.id, version: after.version, scope, recurrenceId });
         if (scope === "this" && extrasOf(record, rid).length) await invitations?.withdraw(context, record.id, rid);
         await cancelled();

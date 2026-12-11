@@ -21,7 +21,7 @@ import { BindingDialog, BindingsPanel } from "./Bindings";
 import { getProject, readFile, readPart, updateDraft, type Project } from "./api";
 import { DriveMediaDialog, EmbedDialog, NewPageDialog, PublishDialog, SettingsDialog, ShareSiteDialog } from "./Dialogs";
 import { HistoryPanel, ProposalsPanel } from "./History";
-import { MaterialButton } from "./MaterialButton";
+import { MaterialButton } from "@open-workspace/client-core/ui/MaterialButton";
 import { SiteFrame } from "./SiteFrame";
 import "./sites.css";
 

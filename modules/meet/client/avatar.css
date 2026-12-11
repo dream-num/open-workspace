@@ -1,0 +1,1 @@
+.m-avatar { display: inline-grid; place-items: center; flex: 0 0 auto; border-radius: var(--ow-radius-circle); color: var(--ow-color-on-avatar); font-family: var(--ow-font-family-display); object-fit: cover; }

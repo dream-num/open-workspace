@@ -1,5 +1,5 @@
 import { useT } from "@open-workspace/client-core/i18n";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 
 /*
  * A small set of emoji for reactions and the composer, as Google Chat offers its frequently used ones first. The set is
@@ -12,17 +12,26 @@ export const emoji = [
   "\u{1F680}", "\u{2B50}", "\u{1F4A1}", "\u{1F4CC}", "\u{1F4C8}", "\u{1F4C5}", "\u{2615}", "\u{1F370}",
 ];
 
-export function EmojiPicker({ onPick, onClose }: { onPick: (emoji: string) => void; onClose: () => void }) {
+export function EmojiPicker({ trigger, onPick, onClose }: { trigger: RefObject<HTMLButtonElement | null>; onPick: (emoji: string) => void; onClose: () => void }) {
   const t = useT();
   const panel = useRef<HTMLDivElement>(null);
   useEffect(() => {
     panel.current?.querySelector("button")?.focus();
-    const away = (event: MouseEvent) => { if (!panel.current?.contains(event.target as Node)) onClose(); };
-    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
+  }, []);
+  useEffect(() => {
+    const away = (event: MouseEvent) => {
+      const target = event.target as Node;
+      if (!panel.current?.contains(target) && !trigger.current?.contains(target)) onClose();
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      onClose();
+      trigger.current?.focus();
+    };
     document.addEventListener("mousedown", away);
     document.addEventListener("keydown", escape);
     return () => { document.removeEventListener("mousedown", away); document.removeEventListener("keydown", escape); };
-  }, [onClose]);
+  }, [onClose, trigger]);
   return <div ref={panel} className="ch-emoji" role="dialog" aria-label={t("chat.emoji")}>
     {emoji.map((each) => <button key={each} type="button" aria-label={each} onClick={() => onPick(each)}>{each}</button>)}
   </div>;

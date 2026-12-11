@@ -119,6 +119,7 @@ export interface SummaryItem {
   evidence: { transcriptRevision: number; segmentId: string; startMs: number; endMs: number }[];
 }
 export interface MeetingSummary {
+  modelAccessDenied?: true;
   id: string;
   transcriptRef: ResourceRef;
   sourceRevision: number;
@@ -197,6 +198,7 @@ export const transcriptSchema: JsonSchema = {
   anyOf: [{ required: ["recordingRef"] }, { required: ["liveSource"] }],
 };
 export const summarySchema = object({
+  modelAccessDenied: { const: true },
   id, transcriptRef: resource, sourceRevision: number, state: { enum: processingStates }, revision: number, documentRef: resource, you: object({ edit: { type: "boolean" }, export: { type: "boolean" }, createDocument: { type: "boolean" }, proposeTodos: { type: "boolean" }, shareEvidence: { type: "boolean" } }, ["edit", "export"]),
   structuredResult: array(object({
     kind: { enum: ["topic", "decision", "disagreement", "action"] }, text, assigneeId: id, dueDate: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" },

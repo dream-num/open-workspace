@@ -1,5 +1,6 @@
 import type { ResolvedCard, ResolvedCardOk } from "@open-workspace/core/resource-links";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { appById } from "./apps";
 import { callCapability } from "./capabilities";
 import { useCover } from "./covers";
 import { useT } from "./i18n";
@@ -261,6 +262,7 @@ export function ResourceCard({
 
   const ownerInitial = [...(card.owner.name.trim() || "?")][0]!.toUpperCase();
 
+  const AppIcon = !isDriveFileCardType(card.ref.type) && appById(card.ref.type.split(".")[0])?.icon;
   const defaultBody = (
     <>
       {card.cover && (
@@ -322,7 +324,7 @@ export function ResourceCard({
     >
       <div className="ow-rc-head">
         <span className="ow-rc-icon" aria-hidden="true">
-          {card.kind === "upload" ? <File size={20}/> : <ProductIcon kind={card.kind} size={20}/>}
+          {AppIcon ? <AppIcon size={20}/> : card.kind === "upload" ? <File size={20}/> : <ProductIcon kind={card.kind} size={20}/>}
         </span>
         <a
           className="ow-rc-title"

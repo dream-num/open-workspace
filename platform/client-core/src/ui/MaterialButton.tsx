@@ -1,12 +1,14 @@
 import "@material/web/button/filled-tonal-button.js";
 import "@material/web/button/outlined-button.js";
 import "@material/web/button/text-button.js";
+import "./material-button.css";
 import { createElement, type Ref } from "react";
-import type { IconComponent } from "@open-workspace/client-core/ui/symbol";
+import type { IconComponent } from "./symbol";
 
 interface Props {
   variant?: "filled-tonal" | "outlined" | "text";
-  icon: IconComponent;
+  icon?: IconComponent;
+  type?: "button" | "submit";
   children: string;
   onClick?: () => void;
   href?: string;
@@ -19,8 +21,8 @@ interface Props {
 /** React passes the workspace icon to Material Web's named icon slot. */
 export function MaterialButton({ variant = "text", icon: Icon, children, expanded, active, ...props }: Props) {
   return createElement(`md-${variant}-button`, {
-    type: "button", ...props,
+    className: "ow-material-button", type: "button", ...props,
     "aria-expanded": expanded === undefined ? undefined : String(expanded),
     "data-active": active ? "" : undefined,
-  }, <Icon slot="icon" size={18} filled={active}/>, children);
+  }, Icon && <Icon slot="icon" size={18} filled={active}/>, children);
 }

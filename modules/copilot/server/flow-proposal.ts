@@ -13,8 +13,10 @@ export function savedFlow(id: string, output: unknown, workspace: string): Resou
 /** An explicit request to build a personal Flow, spoken in Meet or typed to the private secretary. */
 export function flowProposal(prompt: string) {
   const workflow = /\b(?:workflows?|flows?|automations?)\b|工作流|工作流程|自[动動]化/iu;
-  const build = /\b(?:build|create|draft|make|design|set up)\b|建[立设設]?|创[建设]|創[建設]|起草|[设設][计計置]|生成|编排|編排|(?:做|搭|写|寫)(?:一?[个個]|一[套条條])/iu;
-  if (!(workflow.test(prompt) && build.test(prompt))) return;
+  const build = /\b(?:build|create|draft|make|design|set up)\b|建[立设設]?|创[建设]|創[建設]|起草|[设設][计計置]|生成|编排|編排/iu;
+  // Conversational verbs can also request a document or message about automation.
+  const makeFlow = /[做搭写寫](?:一?[个個]|一[套条條])(?:[^，。！？、,!?\n]{1,32}的)?(?:工作流程?|自[动動]化(?:流程)?|flow|workflow)(?=$|[，。！？、,!?\s])/iu;
+  if (!(workflow.test(prompt) && (build.test(prompt) || makeFlow.test(prompt)))) return;
 
   let definition: object | undefined;
   let saved: string | undefined;

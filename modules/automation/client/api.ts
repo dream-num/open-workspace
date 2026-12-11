@@ -196,7 +196,7 @@ export function useAutomationAdminPrivileges() {
 export function useLoaded<T>(load: (signal: AbortSignal) => Promise<T>, keys: unknown[]) {
   const [value, setValue] = useState<T>();
   const [error, setError] = useState<unknown>();
-  const controller = useRef<AbortController>();
+  const controller = useRef<AbortController | undefined>(undefined);
   const reload = useCallback(() => {
     controller.current?.abort();
     const request = new AbortController();

@@ -579,18 +579,20 @@ export function createSubscriptions(options: SubscriptionOptions): Subscriptions
       let scanned = 0;
       const [onlyType] = narrowing.types;
       const exactType = narrowing.types.length === 1 && !onlyType.includes("*") ? onlyType : undefined;
+      let batchSize = input.newestFirst ? limit : 200;
       reading: for (;;) {
         const batch = input.newestFirst
-          ? await outbox.list({ workspace: context.workspace, type: exactType, before: cursor, since, limit: 200, reader: context.actor })
+          ? await outbox.list({ workspace: context.workspace, type: exactType, before: cursor, since, limit: batchSize, reader: context.actor })
           : await outbox.following({ workspace: context.workspace, after: cursor, since, limit: 200 });
         for (const [index, event] of batch.entries()) {
           cursor = event.id;
           scanned++;
           const wanted = allowed && takes(narrowing, event) && (!besides || besides.some((pattern) => takesType(pattern, event.type)));
           if (wanted && !turnedOff.has(event.module) && eventForActor(event, context.actor.id, context.actor.kind) && await reads(context, aboutOf(event))) found.push(event);
-          if (found.length >= limit) { more = index < batch.length - 1 || batch.length === 200; break reading; }
+          if (found.length >= limit) { more = index < batch.length - 1 || batch.length === batchSize; break reading; }
         }
-        if (batch.length < 200) break;
+        if (batch.length < batchSize) break;
+        if (input.newestFirst) batchSize = Math.min(200, batchSize * 2);
         // A reader is answered in good time: what is left is read with the cursor.
         if (scanned >= 2000) { more = true; break; }
       }

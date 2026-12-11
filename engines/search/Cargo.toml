@@ -1,0 +1,18 @@
+[package]
+name = "ow-engine-search"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+napi.workspace = true
+napi-derive.workspace = true
+tantivy = { version = "0.27.0", default-features = false, features = ["mmap", "lz4-compression"] }
+
+[build-dependencies]
+napi-build.workspace = true

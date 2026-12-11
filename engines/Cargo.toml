@@ -1,0 +1,18 @@
+[workspace]
+members = ["search"]
+resolver = "2"
+
+[workspace.package]
+edition = "2021"
+rust-version = "1.90"
+license = "Apache-2.0"
+
+[workspace.dependencies]
+napi = { version = "3.17.0", features = ["napi8"] }
+napi-build = "2.7.0"
+napi-derive = "3.8.0"
+
+[profile.release]
+lto = "thin"
+strip = "symbols"
+codegen-units = 1

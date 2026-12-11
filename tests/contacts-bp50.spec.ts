@@ -44,7 +44,8 @@ test("BP50: Contacts tabs, Other contacts, shared external, browsable Directory,
     await page.getByRole("button", { name: "Create label" }).click();
     await dialog.getByLabel("Label name").fill("Clients");
     await dialog.getByRole("button", { name: "Save", exact: true }).click();
-    await expect(page.getByRole("button", { name: /Clients/ })).toBeVisible();
+    const clientsLabel = page.getByRole("navigation", { name: "My contacts", exact: true }).getByRole("button", { name: /^Clients\b/ });
+    await expect(clientsLabel).toBeVisible();
 
     await page.getByRole("button", { name: "Create contact", exact: true }).first().click();
     await dialog.getByLabel("Full name").fill("Clara Client");
@@ -56,7 +57,7 @@ test("BP50: Contacts tabs, Other contacts, shared external, browsable Directory,
     await page.getByRole("button", { name: "Back to contacts" }).click();
 
     // Filter by label "Clients"
-    await page.getByRole("button", { name: /Clients/ }).click();
+    await clientsLabel.click();
     await expect(page.getByRole("heading", { name: "Clients" })).toBeVisible();
     await expect(page.getByRole("button", { name: /Clara Client/ })).toBeVisible();
 

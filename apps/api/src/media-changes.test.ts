@@ -16,7 +16,7 @@ import { turnOnWithDefaults, type Headers } from "./testing.ts";
  * (services/covers/pictures.test.ts), and the two together in a browser (tests/image-changes.spec.ts).
  */
 
-const BACKGROUND = "media.image.background.remove", EDIT = "media.image.edit";
+const BACKGROUND = "media.image.background.remove", EDIT = "media.image.edit", TEXT = "media.image.text.set";
 let stub: { port: number; url: string; stop(): void };
 before(async () => {
   const child = spawn(process.execPath, [fileURLToPath(new URL("../../../tests/support/model-stub.mjs", import.meta.url))], { stdio: ["ignore", "pipe", "inherit"] });
@@ -227,6 +227,29 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.equal(refused.status === 200 ? (await ended(refused.body.id, ada)).error.code : refused.body.code, "invalid_input", JSON.stringify(input));
     }
     assert.equal((await asked()).length, 2);
+  });
+
+  test(`${engine}: text in a picture is replaced, removed and added, in a part or anywhere (P1.4-6)`, async (context) => {
+    const { app, run, ada, turnOn, picture, told } = await studio(context, engine);
+    await turnOn("media.imageEditing");
+    const { id } = await picture();
+    const asks = [
+      [{ find: "SALE", text: 'OPEN "now"' }, /Replace the text "SALE" with "OPEN 'now'"/],
+      [{ find: "SALE", text: "" }, /^Remove the text "SALE" and fill its place/],
+      [{ text: "", area: { x: 0, y: 0, width: 100, height: 100 } }, /^Remove the text in the part the mask leaves open/],
+      [{ text: "Hello" }, /^Write "Hello" where it suits the picture/],
+    ] as const;
+    for (const [input, says] of asks) {
+      // Each is asked of the picture as it was: the stand-in's answers are too small to name a part of.
+      const reset = await app.capability("media.image.reset", { id }, ada);
+      assert.equal(reset.status, 200);
+      const done = await run(TEXT, { id, ...input }, ada);
+      assert.equal(done.state, "done", JSON.stringify(done));
+      assert.match((await asked()).at(-1)!.prompt, says);
+    }
+    const nothing = await app.capability(TEXT, { id, text: " " }, ada);
+    assert.equal(nothing.status === 200 ? (await run(TEXT, { id, text: " " }, ada)).error.code : nothing.body.code, "invalid_input");
+    assert.deepEqual((await told("media.image.edited")).map((entry) => `${entry.change} ${entry.part ? "in a part" : "anywhere"}`).sort(), ["text anywhere", "text anywhere", "text anywhere", "text in a part"]);
   });
 
   test(`${engine}: without a model or without the renderer there is no such capability for anyone (P1.4-4)`, async (context) => {

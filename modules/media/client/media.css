@@ -64,6 +64,11 @@
 .mi-ask :is(textarea, input):focus { outline: none; }
 .mi-ask button { display: grid; place-items: center; flex: 0 0 auto; width: 40px; padding: 0; height: var(--ow-control-height-40); border: 0; border-radius: var(--ow-radius-pill); }
 
+.mi-text { display: flex; align-items: flex-end; gap: 12px; width: min(658px, 100%); }
+.mi-text label { flex: 1; min-width: 0; display: grid; gap: 4px; font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); color: var(--ow-color-on-preview-stage-variant); }
+.mi-text input { min-width: 0; height: var(--ow-control-height-40); padding: 0 12px; border: 1px solid var(--ow-color-preview-outline); border-radius: var(--ow-radius-8); background: transparent; color: var(--ow-color-on-preview-stage); font-size: var(--ow-font-size-14); }
+.mi-text input::placeholder { color: var(--ow-color-on-preview-stage-variant); }
+
 /* On a phone the proportions wrap and the ruler keeps the full width under the quarter turn and Reset. */
 @media (max-width: 599px) {
   .mi-turning { flex-wrap: wrap; justify-content: space-between; gap: 12px; }

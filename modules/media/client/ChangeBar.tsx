@@ -5,17 +5,19 @@ import { MAX_PROMPT } from "@open-workspace/media-contracts/asks";
 import { middle } from "./AreaFrame";
 import { change, type Change } from "./changes";
 import type { ImageStore } from "./store";
+import { NO_WORDS, TextForm } from "./TextForm";
 
 /*
  * What a model can do to the picture, under it, as Google Pics has its prompt there (docs/ui/media.md): shown only where
  * the workspace has a model for it. While the model works it says what is being done, and offers to stop it.
  */
 
-const WORKING: Record<Change, string> = { prompt: "images.change.prompt.working", background: "images.change.background.working" };
+const WORKING: Record<Change, string> = { prompt: "images.change.prompt.working", text: "images.change.text.working", background: "images.change.background.working" };
 
 export function ChangeBar({ store }: { store: ImageStore }) {
   const t = useT();
   const [prompt, setPrompt] = useState("");
+  const [writing, setWriting] = useState(false), [words, setWords] = useState(NO_WORDS);
   const { working, problem, offers, area, transform } = store;
   if (!offers.size && !problem) return null;
   const ask = async (event: FormEvent) => {
@@ -37,9 +39,10 @@ export function ChangeBar({ store }: { store: ImageStore }) {
       <div className="mi-ratios" role="group" aria-label={t("images.change.title")}>
         {offers.has("prompt") && <button type="button" className="mi-chip mi-marked" aria-pressed={Boolean(area)} disabled={store.locked}
           onClick={() => store.setArea(area || !transform ? undefined : middle(transform.frame))}><Crop size={18}/>{t("images.change.area")}</button>}
+        {offers.has("text") && <button type="button" className="mi-chip" aria-pressed={writing} disabled={store.locked} onClick={() => setWriting(!writing)}>{t("images.change.text")}</button>}
         {offers.has("background") && <button type="button" className="mi-chip" disabled={store.locked} onClick={() => void change(store, "background")}>{t("images.change.background")}</button>}
       </div>
-      {offers.has("prompt") && <form className="mi-ask" onSubmit={(event) => void ask(event)}>
+      {writing && offers.has("text") ? <TextForm store={store} words={words} onWords={setWords} onDone={() => { setWriting(false); setWords(NO_WORDS); }}/> : offers.has("prompt") && <form className="mi-ask" onSubmit={(event) => void ask(event)}>
         <textarea rows={1} maxLength={MAX_PROMPT} value={prompt} aria-label={t(area ? "images.change.prompt.area" : "images.change.prompt")} placeholder={t(area ? "images.change.prompt.area" : "images.change.prompt")}
           onChange={(event) => setPrompt(event.currentTarget.value)} onKeyDown={send}/>
         <button type="submit" className="mi-done" disabled={!prompt.trim() || store.locked} aria-label={t("images.change.send")} title={t("images.change.send")}><Send size={20}/></button>

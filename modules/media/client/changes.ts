@@ -12,7 +12,7 @@ import type { ImageStore } from "./store";
  */
 
 /** What can be asked for, by the capability that does it. */
-const capabilities = { prompt: "media.image.edit", background: "media.image.background.remove" } as const;
+const capabilities = { prompt: "media.image.edit", text: "media.image.text.set", background: "media.image.background.remove" } as const;
 export type Change = keyof typeof capabilities;
 
 const POLL_MS = 700;

@@ -12,6 +12,7 @@ import { saved, startEmpty, SERVER } from "./support/workspace";
  *     to the original picture" go between the two.
  *  2. An area is drawn with the mouse, or put in the middle and moved by the keyboard, and changed as described; every
  *     pixel outside it stays. Without one the whole picture is changed. On a phone too.
+ *  3. Text is replaced, removed and added by the two fields of "Text".
  * The model is the stand-in of tests/support, which answers a small picture of one colour. The drawing needs the
  * optional covers service, as tests/image-server.spec.ts does. Without a model nothing of this is in the editor.
  */
@@ -185,6 +186,34 @@ test.describe("a change that is described", () => {
       await expect(bar.getByRole("alert")).toHaveCount(0);
       expect((await asked()).at(-1)!.mask).toBeFalsy();
       await saved(page);
+    } finally {
+      await stop();
+    }
+  });
+
+  test("text in the picture is replaced, and removed from an area", async ({ page }) => {
+    test.setTimeout(180_000);
+    const { asked, open, stop } = await studio(page, ["media.imageEditing"]);
+    try {
+      await open(picture(600, 400));
+      const bar = page.getByTestId("image-change"), form = page.getByTestId("image-text"), canvas = page.getByTestId("image-canvas");
+      const text = bar.getByRole("button", { name: "Text" });
+      await text.click();
+      await expect(form.getByRole("button", { name: "Apply" })).toBeDisabled();
+      await form.getByLabel("Text in the picture").fill("SALE");
+      await form.getByLabel("New text").fill("OPEN");
+      await form.getByRole("button", { name: "Apply" }).click();
+      await expect(form).toHaveCount(0, { timeout: 30_000 });
+      await expect(text).toBeEnabled({ timeout: 30_000 });
+      expect((await asked()).at(-1)!.prompt).toContain('Replace the text "SALE" with "OPEN"');
+      await menuItem(page, "Reset to the original picture");
+      await expect.poll(() => size(canvas)).toBe("600 400");
+
+      await bar.getByRole("button", { name: "Select an area" }).click();
+      await text.click();
+      await form.getByRole("button", { name: "Apply" }).click();
+      await expect.poll(() => colours(canvas, [0.4, 0.5]), { timeout: 30_000 }).toEqual([MADE]);
+      expect((await asked()).at(-1)!.prompt).toMatch(/^Remove the text in the part the mask leaves open/);
     } finally {
       await stop();
     }

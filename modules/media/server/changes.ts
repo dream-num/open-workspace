@@ -1,5 +1,5 @@
 import { WorkspaceError } from "@open-workspace/core/errors";
-import { MAX_PROMPT } from "@open-workspace/media-contracts/asks";
+import { MAX_PROMPT, MAX_TEXT } from "@open-workspace/media-contracts/asks";
 import type { ImageArea } from "@open-workspace/media-contracts/draw";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { translateFeatures, type ModelUseDeclaration } from "@open-workspace/server-core/models";
@@ -39,6 +39,17 @@ const line = (value: string | undefined) => (value ?? "").replace(/[\u0000-\u001
 const asked = (words: string, part: boolean) => part
   ? `Change only the part of this picture that the mask leaves open, so that it fits the picture around it in light, perspective and style. The change: ${words}`
   : `Change this picture as described and keep everything else in it as it is. The change: ${words}`;
+
+/** Words for a model to write or find, in quotation marks that nothing in them can end. */
+const quoted = (text: string) => JSON.stringify(text.replace(/["\\]/gu, "'"));
+/** What is asked about the text in a picture: what it says now, if one is named, and what it is to say. */
+function textPrompt(find: string, text: string, part: boolean) {
+  const where = part ? " in the part the mask leaves open" : "", rest = "Keep everything else in the picture exactly as it is.";
+  if (!text) return `Remove ${find ? `the text ${quoted(find)}` : "the text"}${where} and fill its place with what is behind it. ${rest}`;
+  const exact = "Spell it exactly like this, letter by letter, and write nothing else.";
+  return find ? `Replace the text ${quoted(find)}${where} with ${quoted(text)}, in the same lettering, colour, size and perspective. ${exact} ${rest}`
+    : `Write ${quoted(text)}${part ? where : " where it suits the picture"}, in lettering that fits the picture and can be read easily. ${exact} ${rest}`;
+}
 
 const AFTER = "The picture as it arrived stays in the file: media.image.reset returns to it, and the file's earlier versions stay in Drive. The new picture is recorded as made with AI and marked as the organization set it. What was cropped away is not sent. Refuses a protected file and one its settings let you take no copy of. Counts as one image of the person's monthly allowance. Returns a task, which workspace.task.cancel stops; nothing changes unless it finishes. Its output is the new state.";
 const base = { type: "integer", minimum: 0, description: "The revision you read with media.image.get. When the file was saved since, the call fails with conflict before a model is asked. Without it the file is changed as it is, and a save while the model works still fails the task." } as const;
@@ -86,5 +97,24 @@ export function changeCapabilities(asks: ImageAsks): Capability[] {
     if (words.length > MAX_PROMPT) throw new WorkspaceError("invalid_input", `A change is described in at most ${MAX_PROMPT} characters.`);
     return { change: "prompt", area, prompt: asked(words, Boolean(area)) };
   });
-  return [background, edit] as Capability[];
+
+  const words = { type: "string", maxLength: MAX_TEXT } as const;
+  const text = change<{ id: string; text: string; find?: string; area?: ImageArea; base?: number }>(EDIT_USE, {
+    id: "media.image.text.set",
+    description: `Replaces, removes or adds text in an image file's picture, with the organization's image model. A model draws the letters, so read the new picture before you rely on them. ${AFTER}`,
+    input: {
+      type: "object", required: ["id", "text"], additionalProperties: false,
+      properties: {
+        id: idInput, text: { ...words, description: "What the picture is to say. Empty removes the text that find or area names." },
+        find: { ...words, description: "The text in the picture to replace or remove, as it is written there. Left out: text is added, in area where one is given." },
+        area: areaSchema, base,
+      },
+    },
+  }, ({ text: given, find: named, area }) => {
+    const text = line(given), find = line(named);
+    if (text.length > MAX_TEXT || find.length > MAX_TEXT) throw new WorkspaceError("invalid_input", `Text in a picture is at most ${MAX_TEXT} characters.`);
+    if (!text && !find && !area) throw new WorkspaceError("invalid_input", "Give the text to write, or name the text to remove.");
+    return { change: "text", area, prompt: textPrompt(find, text, Boolean(area)) };
+  });
+  return [background, edit, text] as Capability[];
 }

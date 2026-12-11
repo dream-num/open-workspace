@@ -125,6 +125,30 @@ test("the member can still owe a follow-up after reading and clears it by answer
   assert.deepEqual(await pending(), []);
 });
 
+test("live reader placements match single checks and forget a removed member on the next event", async () => {
+  const setup = chatFor(homeserver.url);
+  let rooms: ResourceResolver | undefined;
+  let calls = 0;
+  registerChatAccess({ ...setup.drive.authorization, register(resolver) {
+    if (resolver.type === "chat.conversation") rooms = resolver;
+  } }, setup.repository, setup.settings, async (workspace, users) => {
+    calls++;
+    return setup.chat.rolesOf(workspace, users);
+  });
+  assert.ok(rooms?.resolveReaders);
+  const room = await space(setup, ["grace"]);
+  const readers = ["ada", "grace", "bob", "hedy"].map(user => as(user));
+  const placements = await rooms.resolveReaders("acme", room.id, readers);
+  assert.equal(calls, 1);
+  for (const context of readers) {
+    assert.deepEqual(placements.get(context), (await rooms.resolve("acme", [room.id], context)).get(room.id));
+  }
+  await setup.call("chat.member.remove", { conversation: room.id, user: "grace" }, as("ada"));
+  const next = await rooms.resolveReaders("acme", room.id, readers);
+  assert.equal(next.get(readers[1])?.boundary?.hidden, true);
+  assert.equal(next.get(readers[0])?.boundary?.role, "manager");
+});
+
 test("thread placement follows the root's conversation, membership and visible history", async () => {
   const setup = chatFor(homeserver.url);
   let threads: ResourceResolver | undefined;

@@ -330,6 +330,20 @@ test("OD2: bytes a module kept for a file before parts move onto a part under th
   assert.equal(await parts.port.partEntry("default", "trashed", "../x"), undefined);
 });
 
+test("OD2: an agent's part for content kept in a worktree is taken although agent changes need review, and nothing else is waived", async () => {
+  const { parts, state } = await setup();
+  state.held = true;
+  const picture = randomBytes(30);
+  assert.equal((await refused(parts.put(ada, "doc", { bytes: picture, mediaType: "image/png" }))).code, "conflict", "held for review, as before");
+  const kept = await parts.put(ada, "doc", { bytes: picture, mediaType: "image/png", forDraft: true });
+  assert.equal(kept.added, true);
+  state.locked = true;
+  assert.equal((await refused(parts.put(ada, "doc", { bytes: randomBytes(30), mediaType: "image/png", forDraft: true }))).code, "conflict", "a lock still holds");
+  state.locked = false;
+  state.quota = 0;
+  assert.equal((await refused(parts.put(ada, "doc", { bytes: randomBytes(30), mediaType: "image/png", forDraft: true }))).code, "forbidden", "the quota still holds");
+});
+
 test("OD2: which parts a file's content uses is asked of the reader of its kind, and nothing answers for a kind nobody reads", async () => {
   const { base } = await setup();
   await base.put("default", "ada", entry("sheet", { kind: "sheet" }));

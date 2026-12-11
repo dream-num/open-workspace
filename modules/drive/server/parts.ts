@@ -224,7 +224,8 @@ export function partsOf(options: PartsOptions) {
      */
     const stillTaken = async () => {
       await access.guard(caller, id, "collaborate");
-      await options.heldForReview?.(caller, id);
+      // A part for content kept in a worktree is reviewed with that content, which is where the hold applies.
+      if (!input.forDraft) await options.heldForReview?.(caller, id);
     };
     await stillTaken();
     await options.approvals?.assertUnlocked(workspace, id);

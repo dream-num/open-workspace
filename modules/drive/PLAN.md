@@ -143,6 +143,7 @@ Office's step ([Office's plan](../office/PLAN.md#od2-step-3-pictures-as-parts-of
 - [x] `partEntry` on the documents port: a part whoever may see it, for a module whose own guard asks the caller.
 - [x] `adoptPart` on the documents port: bytes a module kept before parts become a part under their name, without access, lock, Trash, quota or limit, and without an event; run again, it answers the part there is.
 - [x] `PARTS_IN_USE`: the registry of the readers of which parts a file's content uses, one per kind.
+- [x] `forDraft` on a part a server module adds: an agent's part for content kept in a worktree is taken although the document's agent changes need review; nothing else is waived.
 
 Proves: `server/parts.test.ts` (adopted bytes, the entry, the registry); through Office, OD2-AT-11 to OD2-AT-16 in `apps/api/src/office-pictures.test.ts` on SQLite and PostgreSQL. No table changes.
 

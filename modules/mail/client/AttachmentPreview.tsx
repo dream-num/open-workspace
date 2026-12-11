@@ -11,7 +11,7 @@ import { MessagePreview } from "./Reading";
 
 const TEXT_PREVIEW_BYTES = 2 * 1024 * 1024;
 
-export type AttachmentTarget = { mailbox: string; message: string; file: MailAttachment; read?: () => Promise<Blob> };
+export type AttachmentTarget = { mailbox: string; message: string; file: MailAttachment; opener?: HTMLElement; read?: () => Promise<Blob> };
 
 function OfficeAttachment({ file, blob, kind }: { file: WorkspaceFile; blob: Blob; kind: Kind }) {
   const t = useT();
@@ -90,7 +90,11 @@ function FileDialog({ target, close }: { target: AttachmentTarget; close(): void
 
 export default function AttachmentPreview({ target, close }: { target: AttachmentTarget; close(): void }) {
   const { file, mailbox, message } = target;
+  const dismiss = () => {
+    close();
+    requestAnimationFrame(() => { if (target.opener?.isConnected) target.opener.focus({ preventScroll: true }); });
+  };
   if (["message/rfc822", "application/vnd.ms-outlook"].includes(file.type.toLowerCase()) || /\.(eml|msg)$/i.test(file.name))
-    return <MessagePreview mailbox={mailbox} message={message} attachment={file.blobId} name={file.name} onClose={close}/>;
-  return <FileDialog target={target} close={close}/>;
+    return <MessagePreview mailbox={mailbox} message={message} attachment={file.blobId} name={file.name} onClose={dismiss}/>;
+  return <FileDialog target={target} close={dismiss}/>;
 }

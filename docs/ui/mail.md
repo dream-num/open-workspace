@@ -187,6 +187,6 @@ Mail settings › Undo Send opens a compact dialog using the same header, action
 
 ## Files and actions in the message list
 
-In the Gmail reference the file chips start at the subject’s left edge on a second line. The date gives way to a horizontal set of round buttons on hover. Web Mail uses the same subject column for the chips. A plain desktop row is 40 CSS px high. A file chip is 30 px high with a 16 px type icon, 8 px between the icon and the name and between adjacent chips. Long names use an ellipsis. Two files are initially visible. A count reveals the rest in place.
+In the Gmail reference the file chips start at the subject’s left edge on a second line. The date gives way to a horizontal set of round buttons on hover. Web Mail uses the same subject column for the chips. A plain desktop row is 40 CSS px high. A file chip is 30 px high with a 20 px type icon, 8 px between the icon and the name and between adjacent chips. Long names use an ellipsis. Two files are initially visible. A count reveals the rest in place.
 
 Hover or keyboard focus reveals a cover when one is available. Activating an attachment opens a preview and returns focus to the file on close. A workspace file opens its editor in a new tab. Archive, Delete, and the appropriate read or unread action use 20 px Material Symbols centered in 40 px buttons. Trash offers Move to Inbox. On a phone the sender and date sit above the subject, file chips wrap, and a 44 px overflow button opens a touch menu with 44 px actions. Snooze requires a mailbox scheduling capability.

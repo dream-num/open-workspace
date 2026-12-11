@@ -5,6 +5,7 @@ import { Cover, hasCover } from "@open-workspace/client-core/covers";
 import { useT } from "@open-workspace/client-core/i18n";
 import type { WorkspaceFile } from "@open-workspace/client-core/model";
 import { fileAsNow } from "@open-workspace/client-core/storage";
+import { FileType } from "@open-workspace/client-core/ui/icons";
 import { uploadIcon, uploadTone, viewerFor } from "@open-workspace/client-core/uploads";
 import type { MailAttachment, MailCard, MailSummary } from "@open-workspace/mail-contracts";
 import { attachmentBlob, useAttachment, type AttachmentTarget } from "./AttachmentPreview";
@@ -76,15 +77,16 @@ export function ListFiles({ message, mailbox, onPreview }: { message: MailSummar
     {(expanded ? items : items.slice(0, 2)).map(item => {
       const name = item.kind === "attachment" ? item.file.name : item.card.name ?? "";
       const upload = { name, mediaType: item.kind === "attachment" ? item.file.type : undefined };
-      const Icon = item.kind === "attachment" ? uploadIcon(upload) : kindIcon(item.card.kind);
-      const icon = <Icon size={16} aria-hidden="true" style={item.kind === "card" && item.card.kind ? { color: describe(item.card.kind).color } : undefined}/>;
+      const tone = uploadTone(upload);
+      const Icon = item.kind === "card" ? kindIcon(item.card.kind) : tone === "pdf" ? FileType : uploadIcon(upload);
+      const icon = <Icon size={20} aria-hidden="true" style={item.kind === "card" && item.card.kind ? { color: describe(item.card.kind).color } : undefined}/>;
       const attrs = { className: "ml-file-pill", title: name,
         onPointerEnter: (event: PointerEvent<HTMLElement>) => show(event, item), onPointerLeave: stop,
         onFocus: (event: FocusEvent<HTMLElement>) => show(event, item), onBlur: stop };
       return item.kind === "card"
         ? <a key={keyOf(item)} {...attrs} href={item.card.link} target="_blank" rel="noopener noreferrer" onClick={stop}>{icon}<span>{name}</span></a>
-        : <button key={keyOf(item)} {...attrs} type="button" data-tone={uploadTone(upload)}
-            onClick={() => { stop(); onPreview({ mailbox, message: message.id, file: item.file, read: hover && keyOf(hover.item) === keyOf(item) ? hover.read : undefined }); }}>{icon}<span>{name}</span></button>;
+        : <button key={keyOf(item)} {...attrs} type="button" data-tone={tone}
+            onClick={event => { stop(); onPreview({ opener: event.currentTarget, mailbox, message: message.id, file: item.file, read: hover && keyOf(hover.item) === keyOf(item) ? hover.read : undefined }); }}>{icon}<span>{name}</span></button>;
     })}
     {items.length > 2 && <button className="ml-file-more" type="button" aria-expanded={expanded} aria-label={t(expanded ? "mail.files.fewer" : "mail.files.more", { count: items.length - 2 })}
       onClick={() => { stop(); setExpanded(value => !value); }}>{expanded ? t("mail.files.less") : "+" + (items.length - 2)}</button>}

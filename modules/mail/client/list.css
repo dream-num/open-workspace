@@ -38,7 +38,7 @@
   display: inline-flex; align-items: center; justify-content: center; gap: 8px; max-width: min(180px, 100%);
   height: 30px; min-width: 0; padding: 0 11px; margin: 0; box-sizing: border-box;
   background: transparent; border: 1px solid var(--ow-color-outline-variant); border-radius: 18px;
-  color: var(--ow-color-on-surface-variant); text-decoration: none; cursor: pointer; font: 500 13px/18px var(--ow-font-family-body);
+  color: var(--ow-color-on-surface-variant); text-decoration: none; cursor: pointer; font: 400 14px/20px var(--ow-font-family-body);
 }
 .ml-file-pill span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ml-file-pill svg { flex: none; }
@@ -46,6 +46,7 @@
 .ml-file-pill[data-tone="doc"] svg { color: var(--ow-color-file-icon-document); }
 .ml-file-pill[data-tone="sheet"] svg { color: var(--ow-color-file-icon-sheet); }
 .ml-file-pill[data-tone="slide"] svg { color: var(--ow-color-file-icon-slide); }
+.ml-file-pill[data-tone="archive"] svg { color: var(--ow-color-file-icon-archive); }
 .ml-file-pill[data-tone="media"] svg { color: var(--ow-color-file-icon-media); }
 .ml-file-pill:is(:hover, :focus-visible), .ml-file-more:is(:hover, :focus-visible) { background: var(--ow-color-state-hover-variant); border-color: var(--ow-color-outline); }
 .ml-file-pill:focus-visible, .ml-file-more:focus-visible { outline: 2px solid var(--ow-color-primary); outline-offset: 1px; }

@@ -35,12 +35,22 @@ export function startConsumer(options: {
 
   async function round(workspace: string, timeoutMs = 0) {
     const since = await repository.stream(workspace);
-    const { events, next } = await provider.sync(workspace, since, since ? timeoutMs : 0, stopping.signal);
+    const { events: incoming, next } = await provider.sync(workspace, since, since ? timeoutMs : 0, stopping.signal);
     if (!since) {
       // The first round only finds where the stream is: what was sent until now was recorded as it was sent.
       await repository.putStream(workspace, next, now());
       return 0;
     }
+    if (!incoming.length && since === next) return 0;
+    // Most provider echoes were committed by the synchronous send. One bulk read outside
+    // the writer avoids fetching the whole room and rechecking each echo under the lock.
+    // A concurrent send can still win after this read, so project() keeps its duplicate guard.
+    const ids = incoming.flatMap(event => event.type === "message" ? [event.message.id] : []);
+    const projected = new Map<string, string>();
+    for (let i = 0; i < ids.length; i += 200) {
+      for (const row of await repository.messagesById(workspace, ids.slice(i, i + 200))) projected.set(row.id, row.eventId);
+    }
+    const events = incoming.filter(event => event.type !== "message" || projected.get(event.message.id) !== event.eventId);
     // Who is told of a message depends on the organization's roles, read before the transaction.
     const rooms = [...new Set(events.filter((event) => event.type === "message").map((event) => event.room))];
     const resolvedConversations = (await Promise.all(rooms.map((room) => repository.conversationByRoom(workspace, room)))).flatMap((found) => found ? [found] : []);

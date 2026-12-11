@@ -1,9 +1,10 @@
 import { CONVERSATION, CONVERSATION_SUBJECT, INBOX, MESSAGE } from "@open-workspace/chat-contracts";
 import { rank, roles, type Role } from "@open-workspace/core/access";
+import type { ExecutionContext } from "@open-workspace/core/context";
 import type { WorkspaceRole } from "@open-workspace/core/organization";
 import type { Authorization, Placement } from "@open-workspace/server-core/authorization";
 import { readableFloor } from "./lifecycle.ts";
-import type { ChatRepository } from "./repository.ts";
+import type { ChatRepository, StoredConversation, StoredMember } from "./repository.ts";
 import { admitsGuests, permissionsOf } from "./rules.ts";
 import type { ChatSettings } from "./settings.ts";
 
@@ -22,6 +23,10 @@ export function registerChatAccess(authorization: Authorization | undefined, rep
   rolesOf: (workspace: string, users: string[]) => Promise<Map<string, WorkspaceRole>>) {
   if (!authorization) return;
   const hidden = (id: string): Placement => ({ owner: "", parents: [], boundary: { id, hidden: true } });
+  function inConversation(room: StoredConversation, role?: WorkspaceRole, member?: StoredMember["role"]): Placement {
+    if (!member || !role || (role === "guest" && !admitsGuests(room))) return hidden(room.id);
+    return { owner: room.createdBy, parents: [], boundary: { id: room.id, role: member === "manager" ? "manager" : "editor" } };
+  }
 
   authorization.register({
     type: CONVERSATION,
@@ -33,10 +38,19 @@ export function registerChatAccess(authorization: Authorization | undefined, rep
         const conversation = await repository.conversation(workspace, id);
         if (!conversation || conversation.deletedAt) continue;
         const member = await repository.member(workspace, id, user);
-        const reads = member?.state === "active" && role !== undefined && (role !== "guest" || admitsGuests(conversation));
-        placements.set(id, reads
-          ? { owner: conversation.createdBy, parents: [], boundary: { id, role: member!.role === "manager" ? "manager" : "editor" } }
-          : hidden(id));
+        placements.set(id, inConversation(conversation, role, member?.state === "active" ? member.role : undefined));
+      }
+      return placements;
+    },
+    async resolveReaders(workspace, id, readers) {
+      const placements = new Map<ExecutionContext, Placement>();
+      const users = [...new Set(readers.map(context => context.actor.id))];
+      const [room, members] = await Promise.all([repository.conversation(workspace, id), repository.readerRoles(workspace, id, users)]);
+      if (!room || room.deletedAt || !members.size) return placements;
+      const roles = await rolesOf(workspace, [...members.keys()]);
+      for (const context of readers) {
+        const user = context.actor.id;
+        placements.set(context, inConversation(room, roles.get(user), members.get(user)));
       }
       return placements;
     },

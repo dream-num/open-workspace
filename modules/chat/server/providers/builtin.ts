@@ -155,39 +155,19 @@ export function builtinChatProvider(options: BuiltinProviderOptions): ChatProvid
       if (authorize) await authorize();
       const subject = message.app ? "__service__" : sender;
       const txKey = msgTxKey(room, subject, transaction);
-      const written = await repository.atomically(workspace, async (store) => {
-        const existing = await store.providerEventByTx(workspace, txKey);
-        if (existing) {
-          const parsed = toProviderEvent(existing);
-          if (parsed?.type !== "message" || parsed.room !== room) {
-            throw new WorkspaceError("conflict", "The sent message is no longer available.");
-          }
-          return parsed;
-        }
-        const seq = await store.nextProviderSeq(workspace);
-        const eventId = `$ow_${randomUUID()}`;
-        const at = now();
-        const storedMessage = cloneMessage(message, true);
-        const eventSender = storedMessage.app ? storedMessage.app.connector : sender;
-        const row: StoredProviderEvent = {
-          workspace,
-          seq,
-          room,
-          eventId,
-          txKey,
-          type: "message",
-          sender: eventSender,
-          at,
-          payload: { message: storedMessage },
-          // Voice messages are found by their transcript event, never their placeholder body.
-          // Ephemeral rooms are never indexed for search (CHAT-161); outside link preview titles are searchable on ordinary messages (CHAT-133).
-          ...(!storedMessage.voice && !room.startsWith(`${BUILTIN_ROOM_PREFIX}eph:`) && searchTextOf(storedMessage.text, storedMessage.linkPreview?.title)
-            ? { searchText: searchTextOf(storedMessage.text, storedMessage.linkPreview?.title) }
-            : {}),
-        };
-        await store.putProviderEvent(row);
-        return toProviderEvent(row) as Extract<ProviderEvent, { type: "message" }>;
-      });
+      const stored = cloneMessage(message, true);
+      // Voice uses its transcript. Ephemeral rooms never enter search (CHAT-161).
+      const searchText = stored.voice || room.startsWith(`${BUILTIN_ROOM_PREFIX}eph:`)
+        ? undefined : searchTextOf(stored.text, stored.linkPreview?.title);
+      const eventId = `$ow_${randomUUID()}`;
+      const row = await repository.atomically(workspace, store => store.appendProviderMessage({
+        workspace, room, eventId, txKey, sender: stored.app ? stored.app.connector : sender,
+        at: now(), payload: { message: stored }, ...(searchText ? { searchText } : {}),
+      }));
+      const written = toProviderEvent(row);
+      if (written?.type !== "message" || written.room !== room) {
+        throw new WorkspaceError("conflict", "The sent message is no longer available.");
+      }
       notify(workspace);
       return written;
     },

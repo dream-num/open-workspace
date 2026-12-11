@@ -448,7 +448,8 @@ export function passageFilters(query: IndexQuery, bind: (value: Argument) => str
   if (query.person) filters.push(`EXISTS (SELECT 1 FROM knowledge_passage_people person WHERE person.workspace_id=p.workspace_id AND person.passage_id=p.id AND person.person=${bind(personKey(query.person))})`);
   if (query.from !== undefined || query.to !== undefined) {
     const from = query.from !== undefined ? bind(query.from) : undefined, to = query.to !== undefined ? bind(query.to) : undefined;
-    const between = (date: string) => [from && `${date}>=${from}`, to && `${date}<${to}`].filter(Boolean).join(" AND ");
+    // Zero marks an unknown source timestamp. Such a passage cannot satisfy even an open-ended date filter.
+    const between = (date: string) => [`${date}<>0`, from && `${date}>=${from}`, to && `${date}<${to}`].filter(Boolean).join(" AND ");
     const oldDate = engine === "sqlite" ? "json_extract(p.passage,'$.updatedAt')" : "(p.passage::jsonb->>'updatedAt')::bigint";
     // An older worker publishes its complete rows and advances search_version without setting projection_version.
     filters.push(`(p.resource_key IN (SELECT m.resource_key FROM knowledge_resources m WHERE m.workspace_id=${workspace}

@@ -4,8 +4,8 @@ import { test } from "node:test";
 import { Ajv } from "ajv";
 import { routes } from "./api.ts";
 import {
-  FILE_PART_FILE_NAME_LENGTH, FILE_PART_NAME, FILE_PART_SHA256, FILE_PARTS_USED_FIELD, filePartAddedEvent, filePartFileName, filePartMediaType, filePartNames,
-  filePartOperations, filePartSchema, filePartsRemovedEvent, UNKNOWN_PART_TYPE, type FilePart,
+  FILE_PART_FILE_NAME_LENGTH, FILE_PART_NAME, FILE_PART_SHA256, filePartAddedEvent, filePartFileName, filePartMediaType, filePartOperations, filePartSchema,
+  UNKNOWN_PART_TYPE, type FilePart,
 } from "./file-parts.ts";
 
 const sha256 = createHash("sha256").update("a part").digest("hex");
@@ -33,30 +33,11 @@ test("a part's schema takes a part and refuses what is not one", () => {
   assert.ok(!valid(untyped));
 });
 
-test("the capabilities and the events of parts are Drive's, and one capability removes the parts nothing uses", () => {
-  assert.deepEqual(filePartOperations, { list: "drive.file.part.list", get: "drive.file.part.get", put: "drive.file.part.put", clean: "drive.file.part.clean" });
+test("the capabilities and the event of parts are Drive's, and nothing removes a part", () => {
+  assert.deepEqual(filePartOperations, { list: "drive.file.part.list", get: "drive.file.part.get", put: "drive.file.part.put" });
   assert.equal(filePartAddedEvent.type, "files.file.part.added");
   assert.equal(filePartAddedEvent.resource, "drive.file");
   assert.deepEqual(filePartAddedEvent.data.required, ["id", "kind", "name", "sha256", "size", "mediaType"]);
-  assert.equal(filePartsRemovedEvent.type, "files.file.part.removed");
-  assert.equal(filePartsRemovedEvent.resource, "drive.file");
-  assert.deepEqual(filePartsRemovedEvent.data.required, ["id", "kind", "reason", "names", "bytes"]);
-  assert.deepEqual(filePartsRemovedEvent.data.properties.reason.enum, ["expired", "cleaned"]);
-});
-
-test("a part that is unused says since when, and a part in use does not", () => {
-  const valid = new Ajv({ strict: false }).compile(filePartSchema);
-  const part: FilePart = { name: sha256, sha256, size: 6, mediaType: "image/png", createdAt: 1767225600000 };
-  assert.ok(valid(part));
-  assert.ok(valid({ ...part, unusedSince: 1767225600001 }));
-  assert.ok(!valid({ ...part, unusedSince: "yesterday" }));
-});
-
-test("the names a save declares are kept once each, and a list with a name no part could have is no list", () => {
-  assert.equal(FILE_PARTS_USED_FIELD, "parts");
-  assert.deepEqual(filePartNames([]), []);
-  assert.deepEqual(filePartNames([sha256, "source", sha256]), [sha256, "source"]);
-  for (const given of [undefined, null, "source", { 0: "source" }, [sha256, "a/b"], [".."], [1], [sha256, null]]) assert.equal(filePartNames(given), undefined, JSON.stringify(given));
 });
 
 test("a part keeps a plain media type and a bare file name", () => {

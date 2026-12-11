@@ -6,8 +6,7 @@ import type { FilePatch, Kind, WorkspaceFile } from "./model";
 import { routes, serverStatus } from "./server";
 import { copyCover, dropCovers, local } from "./storage/local";
 import { moveIn, remote, remoteUpload, type NewIds } from "./storage/remote";
-import type { NewPartOptions, SaveOptions } from "./storage/parts";
-export type { SaveOptions } from "./storage/parts";
+import type { NewPartOptions } from "./storage/parts";
 import type { FileStore } from "./storage/store";
 
 export { readCover, saveCover, setStarterFiles, type Cover } from "./storage/local";
@@ -188,14 +187,8 @@ export async function updateFile(id: string, patch: FilePatch) {
   notify();
 }
 
-/**
- * Saves an editor's content. `options.parts` names the parts of the file the content uses, for the automatic removal
- * of unused parts that the owner dropped on 2026-12-11 (issue #1287): parts are removed only with their file, so an
- * editor leaves it out, and the save then says nothing of parts. Its code reached main and is kept until the owner
- * settles whether it stays.
- */
-export async function saveContent(id: string, snapshot: unknown, preview: string, options?: SaveOptions) {
-  await (await store()).save(id, snapshot, preview, options);
+export async function saveContent(id: string, snapshot: unknown, preview: string) {
+  await (await store()).save(id, snapshot, preview);
   notify();
 }
 

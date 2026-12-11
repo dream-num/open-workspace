@@ -38,32 +38,7 @@ export interface StoredFilePart {
   blob: string;
   createdBy: string;
   createdAt: number;
-  /** Since when no kept version of the file's content names it (OD2); absent on a part in use or never judged. */
-  unusedSince?: number;
 }
-
-/**
- * What a file's content has declared of the parts it uses (OD2): one per file whose content ever said so. The names
- * themselves are `partUses`. A file without one has never declared, and none of its parts is ever removed for being
- * unused.
- */
-export interface StoredPartDeclaration {
-  fileId: string;
-  /**
-   * The content revision the latest declaration was made for. The file's content may have been saved since without
-   * one; -1 when content was written since without moving the revision (`UNKNOWN_REVISION`, unused-parts.ts).
-   */
-  revision: number;
-  /** The oldest content revision whose names are still kept: `revision` itself when no earlier version is kept. */
-  keptFrom: number;
-  /** Whether the module that owns the content keeps earlier versions it can restore, as it said with its last save. */
-  keepsVersions: boolean;
-  declaredBy: string;
-  declaredAt: number;
-}
-
-/** A name a kept version of a file's content uses, with the latest declared revision that names it (OD2). */
-export interface StoredPartUse { name: string; revision: number }
 
 /** An entry of an organization's catalog with whose it is. */
 export type OwnedFile = WorkspaceFile & { owner: string; ownerName?: string };
@@ -298,36 +273,11 @@ export interface FilesRepository {
   partTotals(workspace: string, fileId: string): Promise<{ count: number; bytes: number }>;
   /** The bytes of each file's parts in the organization, by file, for the storage each file counts in (OD1, BP26). */
   partSizes(workspace: string): Promise<Record<string, number>>;
-  /** What a file of the organization has declared of the parts its content uses, when it ever did (OD2). */
-  partDeclaration(workspace: string, fileId: string): Promise<StoredPartDeclaration | undefined>;
-  /** Keeps a file's declaration, replacing the one it had. A file of another organization, or none, keeps nothing. */
-  putPartDeclaration(workspace: string, declaration: StoredPartDeclaration): Promise<void>;
-  /** The names the kept versions of a file's content use, by name. */
-  partUses(workspace: string, fileId: string): Promise<StoredPartUse[]>;
-  /** Records that the version of `revision` uses these names: each is kept with the latest revision that names it. */
-  usePartNames(workspace: string, fileId: string, revision: number, names: readonly string[]): Promise<void>;
-  /** Forgets the names last used by a version saved before `before`: those versions are no longer kept. */
-  releasePartUses(workspace: string, fileId: string, before: number): Promise<void>;
   /**
-   * Brings the marks of a file's parts in line with what its kept versions name: a part some version names loses its
-   * mark, and a part none names is marked as unused since `at` unless it is marked already. `again` marks since
-   * `at` what is marked already: `true` every unused part, for when any could have been in use until now without
-   * Drive knowing; a list of names those parts, for when their bytes were just handed in again.
-   */
-  markUnusedParts(workspace: string, fileId: string, at: number, again?: boolean | readonly string[]): Promise<void>;
-  /**
-   * Removes these parts of a file of the organization and answers the ones that were there. Their bytes are released
-   * by the repository the module works with (blobs.ts, `releasing`).
+   * Removes these parts of a file of the organization and answers the ones that were there, the oldest first. Their
+   * bytes are released by the repository the module works with (blobs.ts, `releasing`), once the removal committed.
    */
   removeParts(workspace: string, fileId: string, names: readonly string[]): Promise<StoredFilePart[]>;
-  /** The organizations that have a part marked as unused, for the removal after the period of grace. */
-  workspacesWithUnusedParts(): Promise<string[]>;
-  /**
-   * The files of the organization with a part marked as unused at or before `before` that can be judged now, at most
-   * `limit`, by id after `after`: declared for their current content, not in Trash themselves, with no draft kept and
-   * not locked. The removal asks all of it again, and what only it can ask (a folder in Trash, a legal hold).
-   */
-  filesWithUnusedParts(workspace: string, before: number, limit: number, after?: string): Promise<string[]>;
   /** Records a new resumable upload (K4). */
   putUpload(upload: StoredUpload): Promise<void>;
   /** An upload of the organization, finished or not, expired or not. */
@@ -352,8 +302,6 @@ export interface FilesRepository {
   drafts(workspace: string, owner: string): Promise<StoredDraft[]>;
   /** Removes a person's draft of a file; answers whether there was one. */
   removeDraft(workspace: string, fileId: string, owner: string): Promise<boolean>;
-  /** Whether anyone keeps a draft of a file of the organization: its content, which may name any of the file's parts (OD2). */
-  draftKept(workspace: string, fileId: string): Promise<boolean>;
   /** Every person's draft of a file of the organization, the oldest first: what the file's content module reads the parts they use in (OD2). */
   fileDrafts(workspace: string, fileId: string): Promise<StoredDraft[]>;
   /** Organization classification label definitions (BP30, DOCM-002). */

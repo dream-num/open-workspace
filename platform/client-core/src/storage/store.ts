@@ -1,5 +1,5 @@
 import type { FilePatch, Kind, NewFile, WorkspaceFile } from "../model";
-import type { FilePartsStore, SaveOptions } from "./parts";
+import type { FilePartsStore } from "./parts";
 
 /**
  * Where the file catalog and the content are kept. There are two answers: the workspace server
@@ -13,8 +13,7 @@ export interface FileStore {
   /** Adds an entry; with `bytes`, they become its content. */
   create(file: Omit<NewFile, "id">, bytes?: Blob): Promise<WorkspaceFile>;
   update(id: string, patch: FilePatch): Promise<void>;
-  /** Saves an editor's content; `options.parts` names the parts it uses, which only the workspace server keeps (OD2). */
-  save(id: string, content: unknown, preview: string, options?: SaveOptions): Promise<void>;
+  save(id: string, content: unknown, preview: string): Promise<void>;
   copy(id: string, name: string): Promise<WorkspaceFile>;
   /** Makes an editor file of `kind` from an uploaded one. */
   convert(id: string, kind: Kind): Promise<WorkspaceFile>;

@@ -1,5 +1,5 @@
 import type { FileSource, WorkspaceFile } from "@open-workspace/core/files";
-import type { StoredContent, StoredDraft, StoredFilePart, StoredPartDeclaration, StoredUpload } from "@open-workspace/drive-server/repository";
+import type { StoredContent, StoredDraft, StoredFilePart, StoredUpload } from "@open-workspace/drive-server/repository";
 import type { Migration } from "./migration.ts";
 
 // Text ids, integer milliseconds and plain columns. PostgreSQL keeps the milliseconds as BIGINT, which the
@@ -78,13 +78,12 @@ const partsTable = (integer: string) => `
   CREATE INDEX file_parts_blob ON file_parts (blob_key);
 `;
 
-// OD2 (the owner's decision of 2026-12-10 on issue #1287, dropped on 2026-12-11: parts are removed only with their
-// file): what a file's content declares of the parts it uses. No content declares, so no row is written here.
-// `file_part_declarations` holds one row per file whose content ever said which parts it uses: the revision the
-// latest declaration was made for and the oldest revision whose names are still kept. `file_part_uses` holds the
-// names the kept versions use, each with the latest revision that names it; a name needs no part, so it does not
-// refer to `file_parts`. `file_parts.unused_since` marks a part no kept version names. Nothing existing is marked
-// and no file has a declaration, so no part of today is removed until its file's content declares its parts.
+// OD2, step 1 (the owner's decision of 2026-12-10 on issue #1287, dropped on 2026-12-11): what a file's content would
+// have declared of the parts it uses. `file_part_declarations` held one row per file whose content said which parts it
+// uses, `file_part_uses` the names the kept versions use, and `file_parts.unused_since` marked a part no kept version
+// names. Nothing ever declared, so the tables are empty and the column null in every store, and since OD2's fourth
+// step, which frees a file's space by a person's choice, nothing reads or writes them. They stay until a migration
+// drops them, which is a destructive change of its own (Drive's design, under "Open").
 const partUsesTables = (integer: string) => `
   CREATE TABLE file_part_declarations (
     workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
@@ -294,7 +293,7 @@ export const storedDraft = (row: DraftRow): StoredDraft => ({
 /** A row of `file_parts`, as both databases hand it back. */
 export interface PartRow {
   file_id: string; name: string; sha256: string; size: number | string; media_type: string; file_name: string | null; blob_key: string;
-  created_by: string; created_at: number | string; unused_since?: number | string | null;
+  created_by: string; created_at: number | string;
 }
 export const partColumns = ["workspace_id", "file_id", "name", "sha256", "size", "media_type", "file_name", "blob_key", "created_by", "created_at"];
 export const partValues = (workspace: string, part: StoredFilePart) =>
@@ -302,19 +301,6 @@ export const partValues = (workspace: string, part: StoredFilePart) =>
 export const storedPart = (row: PartRow): StoredFilePart => ({
   fileId: row.file_id, name: row.name, sha256: row.sha256, size: Number(row.size), mediaType: row.media_type,
   ...(row.file_name !== null ? { fileName: row.file_name } : {}), blob: row.blob_key, createdBy: row.created_by, createdAt: Number(row.created_at),
-  ...(row.unused_since !== null && row.unused_since !== undefined ? { unusedSince: Number(row.unused_since) } : {}),
-});
-
-/** A row of `file_part_declarations`, as both databases hand it back. */
-export interface PartDeclarationRow {
-  file_id: string; revision: number | string; kept_from: number | string; keeps_versions: number; declared_by: string; declared_at: number | string;
-}
-export const partDeclarationColumns = ["workspace_id", "file_id", "revision", "kept_from", "keeps_versions", "declared_by", "declared_at"];
-export const partDeclarationValues = (workspace: string, declaration: StoredPartDeclaration) =>
-  [workspace, declaration.fileId, declaration.revision, declaration.keptFrom, declaration.keepsVersions ? 1 : 0, declaration.declaredBy, declaration.declaredAt];
-export const storedPartDeclaration = (row: PartDeclarationRow): StoredPartDeclaration => ({
-  fileId: row.file_id, revision: Number(row.revision), keptFrom: Number(row.kept_from), keepsVersions: Number(row.keeps_versions) === 1,
-  declaredBy: row.declared_by, declaredAt: Number(row.declared_at),
 });
 
 /** A row of `files`, as both databases hand it back. */

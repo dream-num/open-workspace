@@ -28,8 +28,7 @@ import type { FilesRepository, OwnedFile, StoredFilePart } from "./repository.ts
  *
  * - A part is written once. Its name is the SHA-256 of its bytes for the page and for programs, or an id a server
  *   module gave through the documents port. The same bytes again answer the part there is; other bytes under a name
- *   the file has are refused. Nothing rewrites a part. A part goes with its file, or when no kept version of the
- *   file's content names it any more (OD2, unused-parts.ts).
+ *   the file has are refused. Nothing rewrites a part and nothing removes one but the removal of its file.
  * - The bytes are an object of Drive's area of the store of bytes under a key that is this part's alone, written and
  *   verified before the row that names it is, in the transaction that tells of it (blobs.ts). A copy of a file
  *   copies its parts' bytes to keys of the copy's own, so no two rows ever name one object and a removal never has
@@ -65,11 +64,6 @@ export interface PartsOptions {
   approvals?: Pick<FileApprovalService, "assertUnlocked">;
   /** Refuses an agent's part for a document whose agent changes need review (AGP-053). */
   heldForReview?(caller: Caller, id: string): Promise<void>;
-  /**
-   * Told in the transaction when a part was added or its bytes were handed in again (OD2, unused-parts.ts): a part
-   * no kept version of the content names is unused from that moment, and has the period of grace to be named.
-   */
-  arrived?(store: FilesRepository, workspace: string, fileId: string, name: string): Promise<void>;
   now?: () => number;
 }
 
@@ -94,8 +88,8 @@ const misnamed = (name: string | undefined, sha256: string) => name !== undefine
 const notItsHash = () => invalid("A part named by 64 hexadecimal digits is named by the SHA-256 of its bytes.", { reason: "name_not_hash" });
 
 /** A part as it is told: without the key of its bytes, the file it is in and who wrote it. */
-export const partOf = ({ name, sha256, size, mediaType, fileName, createdAt, unusedSince }: StoredFilePart): FilePart =>
-  ({ name, sha256, size, mediaType, ...(fileName !== undefined ? { fileName } : {}), createdAt, ...(unusedSince !== undefined ? { unusedSince } : {}) });
+export const partOf = ({ name, sha256, size, mediaType, fileName, createdAt }: StoredFilePart): FilePart =>
+  ({ name, sha256, size, mediaType, ...(fileName !== undefined ? { fileName } : {}), createdAt });
 
 /** The parts of one file copied for another: their bytes under keys of the copy's own, and the rows to write in the copy's transaction. */
 export interface StagedParts {
@@ -182,28 +176,6 @@ export function partsOf(options: PartsOptions) {
   };
 
   /**
-   * Bytes handed in again for a part that is marked as unused are on their way back into the content, as a picture
-   * pasted again is: the part is unused from now, not from when it was first left out (OD2), so the save that names
-   * it has the whole period of grace to arrive. The part is found and marked anew in one transaction, under the lock
-   * its removal is written in: answers `undefined` when it was removed since it was read, and the bytes are then
-   * added again, never answered as a part the file no longer has.
-   */
-  async function again(workspace: string, answer: { part: StoredFilePart; added: boolean }, inside?: FilesRepository): Promise<{ part: StoredFilePart; added: boolean } | undefined> {
-    const { arrived } = options;
-    if (answer.part.unusedSince === undefined || !arrived) return answer;
-    const { fileId, name, sha256 } = answer.part;
-    const mark = async (store: FilesRepository) => {
-      const there = await store.part(workspace, fileId, name);
-      if (!there) return undefined;
-      // Removed and added again under its name meanwhile: a module's name may stand for other bytes.
-      if (there.sha256 !== sha256) throw otherBytes();
-      await arrived(store, workspace, fileId, name);
-      return { part: await store.part(workspace, fileId, name) ?? there, added: false };
-    };
-    return inside ? mark(inside) : repository.atomically(mark);
-  }
-
-  /**
    * Adds a part to a file, once. Answers the part and whether it was added: bytes the file already has under the
    * name answer the part there is, cost nothing and tell nobody.
    */
@@ -244,8 +216,7 @@ export function partsOf(options: PartsOptions) {
       const sha256 = createHash("sha256").update(whole).digest("hex");
       if (misnamed(input.name, sha256)) throw notItsHash();
       const existing = await repository.part(workspace, id, input.name ?? sha256);
-      const kept = existing && await again(workspace, same(existing, sha256));
-      if (kept) return kept;
+      if (existing) return same(existing, sha256);
       if ((await repository.partTotals(workspace, id)).count >= maxCount) throw tooMany(maxCount);
     }
     if (announced) {
@@ -259,8 +230,7 @@ export function partsOf(options: PartsOptions) {
         for await (const _chunk of capped(input.bytes as AsyncIterable<Uint8Array>, maxBytes, counted)) { /* unkept */ }
         const sha256 = counted.hash.digest("hex");
         const existing = counted.bytes <= maxBytes ? await repository.part(workspace, id, input.name ?? sha256) : undefined;
-        const kept = existing?.sha256 === sha256 ? await again(workspace, { part: existing, added: false }) : undefined;
-        if (kept) return kept;
+        if (existing?.sha256 === sha256) return { part: existing, added: false };
         throw error;
       }
     }
@@ -281,12 +251,11 @@ export function partsOf(options: PartsOptions) {
       if (misnamed(input.name, facts.sha256)) throw notItsHash();
       const name = input.name ?? facts.sha256;
       const before = await repository.part(workspace, id, name);
-      // The file has these bytes: those just written are not needed, unless the part was removed meanwhile.
-      const kept = before && await again(workspace, same(before, facts.sha256));
-      if (kept) {
+      if (before) {
+        const answer = same(before, facts.sha256);
         await release([key]);
         state = "named";
-        return kept;
+        return answer;
       }
       // Bytes that were not announced are asked of the quota now that they are counted.
       if (announced === undefined && facts.size > 0) await options.checkQuota?.(caller, quotaTarget, facts.size, "upload");
@@ -302,14 +271,11 @@ export function partsOf(options: PartsOptions) {
         if (isContainer(current.file.kind)) throw invalid("A folder or a shared drive owns no parts: name a file.");
         if (current.file.source) throw mounted();
         const there = await store.part(workspace, id, name);
-        // Read in this transaction, the part is there until it ends: `again` answers it.
-        if (there) return (await again(workspace, same(there, facts.sha256), store))!;
+        if (there) return same(there, facts.sha256);
         if ((await store.partTotals(workspace, id)).count >= maxCount) throw tooMany(maxCount);
         if (!await store.putPart(workspace, row)) throw noFile();
-        // In a file whose content declares its parts, a part is unused until a save names it (OD2).
-        await options.arrived?.(store, workspace, id, name);
         await announce(caller, filePartAddedEvent.type, { id, kind: current.file.kind, name, sha256: row.sha256, size: row.size, mediaType }, id);
-        return { part: await store.part(workspace, id, name) ?? row, added: true };
+        return { part: row, added: true };
       });
       // Another request named the same bytes first: these are not needed.
       if (!outcome.added) await release([key]);
@@ -590,7 +556,7 @@ export function partCapabilities(parts: Parts, repository: FilesRepository, blob
   const list: CapabilityDefinition = {
     ...base, id: filePartOperations.list, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
     acts: [{ act: "read", resource: "drive.file", target: "id" }],
-    description: `Lists the parts a file owns: named bytes beside its content, such as the pictures placed in a document or the source of an image file. Each has a name, which is the SHA-256 of its bytes unless a server module named it, its size, its media type and when it was written, the oldest first. A part no kept version of the content names any more, in a file whose content declared which parts it uses, carries unusedSince: it is removed after the organization's period of grace, or at once by ${filePartOperations.clean}; no editor declares, so none carries it today, and parts are removed only with their file. For whoever may read the file; a file in Trash shows none.`,
+    description: "Lists the parts a file owns: named bytes beside its content, such as the pictures placed in a document or the source of an image file. Each has a name, which is the SHA-256 of its bytes unless a server module named it, its size, its media type and when it was written, the oldest first. For whoever may read the file; a file in Trash shows none.",
     input: { type: "object", additionalProperties: false, required: ["id"], properties: { id } },
     output: { type: "array", items: filePartSchema },
   };
@@ -614,7 +580,7 @@ export function partCapabilities(parts: Parts, repository: FilesRepository, blob
   const put: CapabilityDefinition = {
     ...base, id: filePartOperations.put, kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
     acts: [{ act: "edit", resource: "drive.file", target: "id" }],
-    description: `Adds a part to a file: bytes the file owns beside its content, such as a picture a document shows. The part is named by the SHA-256 of its bytes and is written once: the same bytes again answer the part there is, and nothing changes a part. A part stays with the file until the file is deleted for good; only in a file whose content declared which parts it uses, which no editor does, is a part no saved version names removed after the organization's period of grace. It counts in the file's storage. Give the bytes in base64; bytes too large for one call are sent over HTTP instead, with POST to the file's parts address as application/octet-stream. For whoever may edit the file, which must be outside Trash and not locked. Answers the part.`,
+    description: `Adds a part to a file: bytes the file owns beside its content, such as a picture a document shows. The part is named by the SHA-256 of its bytes and is written once: the same bytes again answer the part there is, and nothing changes or removes a part but the removal of its file. It counts in the file's storage. Give the bytes in base64; bytes too large for one call are sent over HTTP instead, with POST to the file's parts address as application/octet-stream. For whoever may edit the file, which must be outside Trash and not locked. Answers the part.`,
     input: {
       type: "object", additionalProperties: false, required: ["id", "data", "mediaType"],
       properties: {

@@ -5,6 +5,7 @@ import type { Action, FileCapabilities } from "@open-workspace/core/access";
 import type { FileLockSummary } from "@open-workspace/core/drive-approvals";
 import type { FirstDaySamples } from "@open-workspace/core/setup";
 import type { FilePart } from "@open-workspace/core/file-parts";
+import type { SentPlace, UploadFolder, UploadPlace } from "@open-workspace/core/file-sending";
 import type { WorkspaceFile } from "@open-workspace/core/files";
 import type { ContentUse } from "@open-workspace/core/protection";
 import { token } from "./module.ts";
@@ -131,6 +132,22 @@ export interface Documents {
    * as it is. Like `mirror`, this is the content's owner speaking of what it keeps, not a person's change.
    */
   releasePartVersions?(workspace: string, id: string, before: number): Promise<void>;
+  /**
+   * The folder of the caller's own Drive that uploads from an app's place go to (OD3, decision 0093, point 6):
+   * `App/Place`, as Chat's `Chat/<conversation>` (decision 0026). Drive makes both folders the first time they are
+   * needed, under the names given, and makes one again where the one it made is in Trash or gone; it finds them by the
+   * app and the place, so a person may rename or move them. The calling module decides first that the caller may
+   * upload to that place: Drive only asks that they may keep files in their Drive. Calls at the same moment answer
+   * the same folders.
+   */
+  uploadFolder?(caller: Caller, place: UploadPlace): Promise<UploadFolder>;
+  /**
+   * Records on each file that the caller sent it in an app's place (OD3, decision 0093, point 7), once the app has
+   * sent it: the first time with when, then each time again with when and how often. A file the caller may not read
+   * is passed over. Each recorded file is told as `files.file.sent`. The calling module decides that the place is
+   * one the caller sent to; Drive reads the record back to whoever may read the file.
+   */
+  sent?(caller: Caller, files: readonly string[], place: SentPlace): Promise<void>;
 }
 
 /**

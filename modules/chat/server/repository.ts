@@ -1,6 +1,6 @@
 import type { AgentFace } from "@open-workspace/core/agent-face";
 import type { PrivateChannelAddress } from "@open-workspace/server-core/chat-targets";
-import type { DigestDelivery, DigestFrequency, DigestItem, SharedRole, ForwardRuleView, AnswerKept, ChatTaskState, ConversationKind, ConversationRole, HistoryGrant, MeetingCard, Notice, NotificationReason, NotifyLevel, OutsideLinkPreview, SearchMessageType, SpaceSettings, VoiceClip } from "@open-workspace/chat-contracts";
+import type { DigestDelivery, DigestFrequency, DigestItem, SharedRole, ForwardRuleView, AnswerKept, ChatTaskState, ConversationKind, ConversationRole, HistoryGrant, MeetingCard, MessageClip, Notice, NotificationReason, NotifyLevel, OutsideLinkPreview, SearchMessageType, SpaceSettings, VoiceClip } from "@open-workspace/chat-contracts";
 import type { DelegatedAgent, DelegationEnd } from "@open-workspace/core/agent-delegation";
 import type { SpaceAgentContact, SpaceAgentDuty, SpaceAgentMode, SpaceAgentRoute, SpaceAgentSource, SpaceAgentWelcome } from "@open-workspace/core/space-agent";
 import type { StoredResourceLink } from "@open-workspace/core/resource-links";
@@ -182,6 +182,8 @@ export interface StoredMessage {
   notice?: Notice;
   /** A voice message's recording. */
   voice?: StoredVoice;
+  /** A video message: its one file is the sender's camera recording (CHAT-166). */
+  clip?: MessageClip;
   /** Accepted outside https link preview stored on this message (CHAT-131). */
   linkPreview?: OutsideLinkPreview;
 }

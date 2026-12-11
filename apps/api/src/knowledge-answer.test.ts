@@ -131,6 +131,12 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an answer
   for (let i = 0; i < 21; i++) await call("contacts.contact.create", { contact: { name: { full: "Tamarack supplier " + i } } });
   const scope = { module: "contacts", person: "ada", place: { workspace: "default", type: "contacts.list", id: "ada" } };
   const query = { ...scope, query: "Tamarack", limit: 20 };
+  const contactsReady = () => t.waitFor(async () => {
+    const all: KnowledgeSearchPage = await call("knowledge.search", { ...query, limit: 21 });
+    assert.equal(all.passages.length, 21);
+    assert.notEqual((await call("knowledge.searchbackend.status", {})).local.state, "catching_up");
+  }, { timeout: 20_000 });
+  await contactsReady();
   const firstPage: KnowledgeSearchPage = await call("knowledge.search", query);
   assert.equal(firstPage.passages.length, 20);
   assert.ok(firstPage.nextCursor);
@@ -151,7 +157,9 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an answer
   assert.equal((await capability("knowledge.answer", { ...exact, from: selected.updatedAt + 1 }, ada)).status, 412);
   assert.equal((await capability("knowledge.answer", { ...exact, person: "bob" }, ada)).status, 412);
   assert.equal((await capability("knowledge.answer", exact, bob)).status, 412);
-  // Migration 324 leaves existing address-book rows with a NULL timestamp until their next edit.
+  // Migration 324 left contacts with NULL timestamps. Backfill those rows as they would appear on upgrade.
+  const indexing = { module: "contacts", expectedWorkspace: "default" };
+  const disabled = await call("admin.indexing.change", { ...indexing, enabled: false, expectedVersion: 0 });
   const sql = "UPDATE personal_contacts SET modified_at=NULL WHERE workspace_id='default' AND owner_id='ada' AND id=";
   if (config.databaseUrl) {
     const old = await openPostgres(config.databaseUrl, []);
@@ -160,6 +168,8 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an answer
     const old = openDatabase(data, []);
     try { old.prepare(sql + "?").run(selected.resource.id); } finally { old.close(); }
   }
+  await call("admin.indexing.change", { ...indexing, enabled: true, expectedVersion: disabled.version });
+  await contactsReady();
   assert.equal((await call("knowledge.passage.get", { id: selected.id })).updatedAt, 0);
   const dated: KnowledgeSearchPage = await call("knowledge.search", { ...query, from: 0 });
   assert.equal(dated.passages.length, 20);

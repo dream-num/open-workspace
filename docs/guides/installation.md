@@ -201,7 +201,7 @@ A set names its family, the scripts it covers by their ISO 15924 codes (`Hans`, 
 
 ## Running it in a container
 
-File cards show their product icon by default. To add a renderer on the private compose network, set `WORKSPACE_COVERS_URL=http://covers:3020` and enable `--profile covers`. Its Chromium and render page are installed in the optional service image. The same service draws image files for programs and reads TIFF pictures, which needs neither of the two; its limits for one picture are settings of the service. See the [cover service setup](../../services/covers/README.md).
+File cards show their product icon by default. To add a renderer on the private compose network, set `WORKSPACE_COVERS_URL=http://covers:3020` and enable `--profile covers`. Its Chromium and render page are installed in the optional service image. The same service draws image files for programs and reads TIFF pictures, which needs neither of the two; its limits for one picture are settings of the service, and so is a [reader for HEIC](../../services/covers/README.md#heic), which you may add and ours does not contain. See the [cover service setup](../../services/covers/README.md).
 
 Calls carry audio and video only where a media service is set: `WORKSPACE_RTC_MEDIA_URL`, its private address, and `WORKSPACE_RTC_MEDIA_SECRET`, a secret of at least 32 bytes that both sides have, beside `WORKSPACE_RTC_GRANT_KEY`. The project's own is the optional [media service](../../services/media/README.md), on mediasoup, with its own install and image; its media ports must be open to the people in calls. Without one, people join calls and see who is there, and the page says that audio and video are unavailable.
 

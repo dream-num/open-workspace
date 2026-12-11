@@ -59,7 +59,7 @@ The service also decodes pictures and draws them for the image editor's programs
 
 | Request | Response |
 | --- | --- |
-| `GET /picture/ready` | 200 with `{"ready":true,"sources":[...]}`, the media types it decodes: PNG, JPEG, WebP, BMP, AVIF and TIFF |
+| `GET /picture/ready` | 200 with `{"ready":true,"sources":[...]}`, the media types it decodes: PNG, JPEG, WebP, BMP, AVIF and TIFF, and HEIC with a [reader of yours](#heic) |
 | `POST /picture/draw` with the picture's bytes as `application/octet-stream` and the order as JSON in `x-picture-order` | 200 with the drawn picture, and its source's upright size in `x-picture-source-size` as `width,height` |
 | A picture it will not draw | 422 with `{"reason":...}`: `type`, `heic`, `animated`, `pages`, `large`, `decode`, `time` or `memory`. Trying again gives the same |
 | More pictures than may wait | 429 with `Retry-After: 2` |
@@ -76,5 +76,22 @@ Each picture is decoded in a process of its own that is given its bytes and noth
 | `WORKSPACE_PICTURES_TIMEOUT_SECONDS` | 120 | How long one picture may take |
 | `WORKSPACE_PICTURES_MAX_MEMORY_MEGABYTES` | 2048 | The memory of one picture's process, where the system says what it holds (Linux and macOS) |
 | `WORKSPACE_PICTURES_CONCURRENCY` | 2 | Pictures drawn at once; eight more wait |
+| `WORKSPACE_PICTURES_HEIC_DECODER` | none | Not a limit: the program that reads [HEIC](#heic) |
 
 Where the numbers come from is in the decision. A container for this service needs the memory of as many pictures as are drawn at once, beside Chromium's.
+
+### HEIC
+
+Phones save pictures as HEIC. This service contains no decoder for them and installs none, so a workspace says that it has no reader for HEIC until you add one. The programs that read HEIC come under licenses of their own, some of them copyleft, and HEVC, the coding inside a HEIC, is covered by patents; whether you may use one, and under which terms, is yours to check before you set this.
+
+Install a program on the machine the service runs on, or in an image of your own built from ours, and name it by its absolute path:
+
+| Where | Program | Setting |
+| --- | --- | --- |
+| Linux, with libheif's tools (`libheif-examples` on Debian and Ubuntu, `libheif-tools` on Fedora) | `heif-dec`, or `heif-convert` in older releases | `WORKSPACE_PICTURES_HEIC_DECODER=/usr/bin/heif-dec` |
+| Linux or macOS, with an ImageMagick built with HEIC | `magick` | `WORKSPACE_PICTURES_HEIC_DECODER=/usr/bin/magick`, or where your system puts it |
+| macOS | `sips`, which is part of it | `WORKSPACE_PICTURES_HEIC_DECODER=/usr/bin/sips` |
+
+The value is a path alone, without arguments, and the service does not start when no program is there. The program is called as `<program> <picture.heic> <picture.png>` and has to write that PNG with its pixels upright; one named `sips` is called in its own way. For any other program, name a script that takes these two arguments. It runs as the service's user, without a shell, with no environment variables, so also without a `PATH`, in a directory of its own that is removed afterwards. The limits above hold for it and everything it starts. When it ends with an error, the service writes its exit code to its output.
+
+`sips` was tried on macOS 26 with pictures in four orientations. The others follow their own documentation and were not run here. `GET /picture/ready` lists `image/heic` once a reader is set. The workspace itself needs no setting and no restart.

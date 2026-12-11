@@ -94,7 +94,7 @@ export interface DeliveryView {
   test?: boolean;
 }
 
-/** A page of events read from a cursor: oldest first, and the cursor to read on from. */
+/** A page in the requested event order, with the cursor to continue in that order. */
 export interface EventPage {
   events: EventEnvelope[];
   /** The last event read, whether or not it was given: pass it as `after` to read on. Absent when nothing was read. */
@@ -262,13 +262,13 @@ export const subscriptionCapabilities = {
   },
   events: {
     ...query, id: "workspace.event.list", acts: [{ act: "read", resource: "workspace.event" }],
-    description: "Reads the organization's events from a cursor, oldest first, as the caller may read them: after the event named, or from the start of what the organization keeps (7 days unless its administrators set otherwise, at most 15). Narrow it to a subscription's kinds and resource, or to kinds of event. When more is true, keep the filters and send the response's cursor as after, even if events is empty. An expired cursor returns precondition_failed. Omit after to read again from the beginning of retained events.",
+    description: "Reads the organization's events from a cursor, oldest first by default or newest first when requested, as the caller may read them: after the event named, or from the start of what the organization keeps (7 days unless its administrators set otherwise, at most 15). Narrow it to a subscription's kinds and resource, or to kinds of event. When more is true, keep the order and filters and send the response's cursor as after, even if events is empty. An expired cursor returns precondition_failed. Omit after to read again from the beginning of retained events.",
     input: {
       type: "object", additionalProperties: false,
       properties: {
         after: { ...id, description: "The id of the last event the caller has: the page starts after it." },
         subscription: { ...id, description: "Only the events this subscription takes." },
-        types: typesSchema, limit,
+        types: typesSchema, limit, newestFirst: { type: "boolean", description: "Start with the newest events. Keep the same order when continuing with after." },
       },
       examples: [{ limit: 1 }, { limit: 1, after: "event-1" }],
     },

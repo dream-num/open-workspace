@@ -465,6 +465,7 @@ export default {
   "mail.compose.cardFiles": "此邮件中的云端硬盘文件",
   "mail.compose.removeCard": "移除 {name}",
   "mail.compose.cannotOpenFile": "{addresses} 无法打开此文件。",
+  "mail.compose.unknownAccess": "无法确定 {addresses} 能否打开此文件。",
   "mail.compose.outside": "{addresses} 不在您的组织内：适用组织对外共享的规则。",
   "mail.compose.shareInDrive": "在云端硬盘中共享",
   "mail.admin.delivery.title": "投递",

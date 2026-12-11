@@ -203,7 +203,7 @@ By keyboard (the workspace's own, after the ARIA patterns for tabs and list boxe
 
 **Not compared.** The picker has not been put beside Google's on screen: that needs the owner's signed-in browser in the Business Plus test organization (references.md, rule 7), which the machine it was built on did not have. Only the sizes above come from published material; heights, spacing, colors and type of Google's picker are still to be measured and recorded here, with what differs.
 
-The dialog of who cannot open a file, `platform/client-core/src/files/FileAccessDialog.tsx`, follows the shape of Google Drive's question after sharing a link with people without access ("Share with them?"): who cannot open which file, the choice of giving access with a role or not, and the button that shares and goes on, or goes on without sharing. It was not measured either; it is drawn with the pack's tokens, 512px wide with a 28px radius, as Material's basic dialog.
+The dialog of who cannot open a file, `platform/client-core/src/files/FileAccessDialog.tsx`, follows the shape of Google Drive's question after sharing a link with people without access ("Share with them?"): who cannot open which file, the choice of giving access with a role or not, and the button that shares and goes on, or goes on without sharing. Where it is not known whether someone can open a file, as with an address no mailbox here has, it says that and not that they cannot; and where there is nothing to share, the title says that some people can't, or may not be able to, open the files instead of asking. It was not measured either; it is drawn with the pack's tokens, 512px wide with a 28px radius, as Material's basic dialog.
 
 ## Embedded picker
 

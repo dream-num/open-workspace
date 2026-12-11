@@ -11,8 +11,9 @@ export const kindIcon = (kind: string | undefined) => (kind ? kindById(kind)?.ic
 
 /**
  * What Mail found of who may open each card (MAIL-050), as the workspace's dialog of who cannot open a file reads it
- * (OD3): a person of the organization who may not can be given access through Drive; an address the workspace cannot
- * tell, or one outside the organization, cannot be from here, and outside ones are people from outside.
+ * (OD3): a person of the organization who may not can be given access through Drive where the file permits it. Whose an
+ * address is that no mailbox here has, the workspace does not know: it says so, and offers them nothing. Those outside
+ * the organization are people from outside as well.
  */
 export function cardAccessOf(checks: readonly MailCardCheck[]): FileAccessCheck {
   let external = false;
@@ -24,8 +25,8 @@ export function cardAccessOf(checks: readonly MailCardCheck[]): FileAccessCheck 
       if (recipient.access === "open") return [];
       if (recipient.access === "outside") external = true;
       return recipient.access === "no_access" && recipient.user
-        ? [{ kind: "user", id: recipient.user, name: recipient.address, shareable: true }]
-        : [{ kind: "address", id: recipient.address, name: recipient.address, shareable: false }];
+        ? [{ kind: "user", id: recipient.user, name: recipient.address, shareable: recipient.shareable ?? check.share }]
+        : [{ kind: "address", id: recipient.address, name: recipient.address, shareable: false, unknown: true }];
     }),
   }));
   return { files, ...(external ? { external: true } : {}) };

@@ -463,7 +463,9 @@ test("MAT-03, MAT-04, MAT-09, MAT-10: a sheet card, a message forwarded whole, e
     const cards = composer.getByRole("list", { name: "Drive files in this message" });
     await expect(cards).toContainText("Budget 2027");
     // The composer says who cannot open it, and that sending outside follows the organization's rules.
-    await expect(cards).toContainText(`${BOB}, defer@openworkspace.test, nobody@openworkspace.test can't open this file.`);
+    await expect(cards).toContainText(`${BOB} can't open this file.`);
+    // Whose an address is that no mailbox here has is not known, and it is said so.
+    await expect(cards).toContainText("We can't tell whether defer@openworkspace.test, nobody@openworkspace.test can open this file.");
     await expect(cards).toContainText("carol@outside.example is outside your organization");
     await expect(cards.getByRole("button", { name: "Share in Drive" })).toBeVisible();
     await composer.getByRole("button", { name: "Save & close" }).click();

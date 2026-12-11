@@ -7,7 +7,7 @@ import { useT } from "../i18n";
 import { errorText, Modal } from "../shell";
 import { UserText } from "../text";
 import { CircleAlert } from "../ui/icons";
-import { accessChoices, grantsOf } from "./access-logic";
+import { accessChoices, accessTitle, grantsOf, lackingOf } from "./access-logic";
 import "./file-picker.css";
 
 /*
@@ -38,7 +38,7 @@ export interface FileAccessDialogProps {
   targets?: ShareTarget[];
   /** Shares as the app does it. Left out, each file is shared through Drive with each recipient who cannot open it. */
   share?(input: { target: string; role: SendingRole; check: FileAccessCheck }): Promise<void>;
-  /** The title, or how to make it from the check. "Share with them?" by default. */
+  /** The title, or how to make it from the check. By default "Share with them?", or who cannot or may not open the files where there is nothing to share. */
   title?: string | ((check: FileAccessCheck | undefined) => string);
   /**
    * The app's own words, where it has its own, for what the dialog says by default: the warning when people from outside
@@ -72,6 +72,8 @@ export async function driveAccessCheck(files: readonly string[], recipients: rea
 export async function shareThroughDrive(check: FileAccessCheck, role: SendingRole) {
   for (const { file, subject } of grantsOf(check)) await callCapability("drive.access.grant", { id: file, subject, role });
 }
+
+const titles = { external: "workspace.fileAccess.externalTitle", share: "workspace.fileAccess.title", cannot: "workspace.fileAccess.cannotTitle", unknown: "workspace.fileAccess.unknownTitle" } as const;
 
 export function FileAccessDialog({ check: given, targets, share, title, texts = {}, shareLabel, proceedLabel, note, onDone, onCancel }: FileAccessDialogProps) {
   const t = useT();
@@ -107,15 +109,24 @@ export function FileAccessDialog({ check: given, targets, share, title, texts = 
   }
 
   const name = (recipient: FileRecipient) => recipient.name ?? recipient.id;
+  const lines = (entry: FileAccessEntry) => {
+    if (texts.describe) return [texts.describe(entry)];
+    const { cannot, unknown } = lackingOf(entry);
+    const file = entry.file.name ?? entry.file.id;
+    return [...(cannot.length ? [t("workspace.fileAccess.cannotOpen", { name: file, people: cannot.map(name).join(", ") })] : []),
+      ...(unknown.length ? [t("workspace.fileAccess.unknown", { name: file, people: unknown.map(name).join(", ") })] : [])];
+  };
+  // Whom access cannot be given to from here. Those it is not known of are named too where sharing is offered, which leaves them out.
+  const kept = (entry: FileAccessEntry) => entry.cannotOpen.filter((recipient) => recipient.shareable === false && (canShare || !recipient.unknown));
   return <Modal labelledBy={titleId} className="fp-access" onClose={onCancel}>
-    <h2 id={titleId}>{typeof title === "function" ? title(check) : title ?? (check?.external ? t("workspace.fileAccess.externalTitle") : t("workspace.fileAccess.title"))}</h2>
+    <h2 id={titleId}>{typeof title === "function" ? title(check) : title ?? t(titles[accessTitle(check)])}</h2>
     {!check && !error && <p role="status">{t("workspace.picker.loading")}</p>}
     {check?.external && <p className="fp-warning" role="alert"><CircleAlert size={18} aria-hidden/>{texts.external ?? t("workspace.fileAccess.external")}</p>}
     {lacking.length > 0 && <ul className="fp-lacking" aria-label={t("workspace.fileAccess.whoCannot")}>
       {lacking.map((entry) => <li key={entry.file.id} data-file={entry.file.id}>
-        <UserText>{texts.describe?.(entry) ?? t("workspace.fileAccess.cannotOpen", { name: entry.file.name ?? entry.file.id, people: entry.cannotOpen.map(name).join(", ") })}</UserText>
+        {lines(entry).map((line) => <UserText key={line}>{line}</UserText>)}
         {!entry.canShare && <small>{t("workspace.fileAccess.cannotShare")}</small>}
-        {entry.canShare && entry.cannotOpen.some((recipient) => recipient.shareable === false) && <small>{t("workspace.fileAccess.notFromHere", { people: entry.cannotOpen.filter((recipient) => recipient.shareable === false).map(name).join(", ") })}</small>}
+        {entry.canShare && kept(entry).length > 0 && <small>{t("workspace.fileAccess.notFromHere", { people: kept(entry).map(name).join(", ") })}</small>}
       </li>)}
     </ul>}
     {lacking.length > 0 && (canShare ? <fieldset className="fp-choices">

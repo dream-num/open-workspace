@@ -442,11 +442,12 @@ test("BP22: Web Mail delivers an ad-free inbox with calendar invite RSVP, person
     await expect(composer.getByText("The message you reply to is quoted under your text.")).toHaveCount(0);
     await mergeBox.getByRole("textbox", { name: "Recipient company" }).nth(1).press("Enter");
     await send.click();
-    // Neither recipient can open the document: the platform's dialog asks before it goes (OD3). Neither has an account
-    // here, so there is no access to offer, and Hedy, whose document it is, is not sent to its owner.
-    const access = hedy.getByRole("dialog", { name: "Share with them?" });
-    await expect(access).toContainText("can't open");
-    await expect(access).toContainText("can't be given access from here");
+    // Whose the two addresses are the workspace does not know here: the platform's dialog says so before it goes (OD3),
+    // offers no access there is no one to give to, and does not send Hedy, whose document it is, to its owner.
+    const access = hedy.getByRole("dialog", { name: "Some people may not be able to open the files" });
+    await expect(access).toContainText(`We can't tell whether ${BOB}, ${ALICE} can open`);
+    await expect(access).not.toContainText("can't open");
+    await expect(access).not.toContainText("can't be given access from here");
     await expect(access).not.toContainText("Ask their owner");
     await expect(access.getByRole("radio")).toHaveCount(0);
     await access.getByRole("button", { name: "Send anyway" }).click();

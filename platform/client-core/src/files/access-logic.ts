@@ -7,6 +7,17 @@ import { SENDING_ROLES, type FileAccessCheck, type FileAccessEntry, type Sending
 /** Whether a check found anyone who cannot open a file, or people from outside, which is what the dialog is for. */
 export const needsAccessDialog = (check: FileAccessCheck) => Boolean(check.external || check.files.some((entry) => entry.cannotOpen.length));
 
+/** Those who cannot open a file, and those for whom it cannot be told. */
+export const lackingOf = (entry: FileAccessEntry) => ({ cannot: entry.cannotOpen.filter((each) => !each.unknown), unknown: entry.cannotOpen.filter((each) => each.unknown) });
+
+/** What the dialog asks: to share, or, where there is nothing to share, whether to go on knowing who cannot or may not open the files. */
+export function accessTitle(check: FileAccessCheck | undefined): "external" | "share" | "cannot" | "unknown" {
+  if (check?.external) return "external";
+  const { lacking, roles } = accessChoices(check);
+  if (!check || roles.length) return "share";
+  return lacking.some((entry) => lackingOf(entry).cannot.length) ? "cannot" : "unknown";
+}
+
 export interface AccessChoices {
   /** The files someone cannot open. */
   lacking: FileAccessEntry[];

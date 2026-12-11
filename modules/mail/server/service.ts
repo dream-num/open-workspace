@@ -1719,7 +1719,9 @@ export function createMail(deps: {
         if (users.length) {
           let open: string | undefined;
           for (const user of users) if (!open && await documents.allowed({ workspace: context.workspace, user }, file.id, "read")) open = user;
-          answer.push(open ? { address, access: "open", user: open } : { address, access: "no_access", user: users[0] });
+          // Offered only where the file takes a grant to them: its shared drive or label may keep them out (OD3).
+          answer.push(open ? { address, access: "open", user: open } : { address, access: "no_access", user: users[0],
+            ...(documents.grantable ? { shareable: (await documents.grantable(caller, file.id, users[0])).length > 0 } : {}) });
         } else answer.push({ address, access: domains.has(domainOf(address)) ? "unknown" : "outside" });
       }
       return { mailbox: mailbox.address, file: file.id, name: file.name, share: await documents.allowed(caller, file.id, "share"), ...(documents.grantable ? { grantable: await documents.grantable(caller, file.id) } : {}), recipients: answer };

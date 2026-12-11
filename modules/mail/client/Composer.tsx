@@ -432,7 +432,8 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
       {cards.length > 0 && <ul className="ml-compose-cards" aria-label={t("mail.compose.cardFiles")}>
         {cards.map((card) => {
           const check = checks[card.file];
-          const blocked = typeof check === "object" ? check.recipients.filter((recipient) => recipient.access === "no_access" || recipient.access === "unknown") : [];
+          const blocked = typeof check === "object" ? check.recipients.filter((recipient) => recipient.access === "no_access") : [];
+          const unknown = typeof check === "object" ? check.recipients.filter((recipient) => recipient.access === "unknown") : [];
           const outside = typeof check === "object" ? check.recipients.filter((recipient) => recipient.access === "outside") : [];
           const Icon = kindIcon(card.kind);
           return <li key={card.file}>
@@ -441,8 +442,9 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
                 onClick={() => set({ cards: cards.filter((other) => other.file !== card.file) })}><X size={16}/></button></div>
             {typeof check === "string" && <p className="ml-why">{check}</p>}
             {blocked.length > 0 && <p className="ml-card-warning" role="status"><CircleAlert size={16} aria-hidden="true"/>{t("mail.compose.cannotOpenFile", { addresses: blocked.map((recipient) => recipient.address).join(", ") })}</p>}
+            {unknown.length > 0 && <p className="ml-card-warning" role="status"><CircleAlert size={16} aria-hidden="true"/>{t("mail.compose.unknownAccess", { addresses: unknown.map((recipient) => recipient.address).join(", ") })}</p>}
             {outside.length > 0 && <p className="ml-card-warning" role="status"><CircleAlert size={16} aria-hidden="true"/>{t("mail.compose.outside", { addresses: outside.map((recipient) => recipient.address).join(", ") })}</p>}
-            {typeof check === "object" && check.share && (blocked.length > 0 || outside.length > 0) && <button type="button" className="ml-text-button" onClick={() => void share(card.file)}>{t("mail.compose.shareInDrive")}</button>}
+            {typeof check === "object" && check.share && (blocked.some((recipient) => recipient.shareable !== false) || unknown.length > 0 || outside.length > 0) && <button type="button" className="ml-text-button" onClick={() => void share(card.file)}>{t("mail.compose.shareInDrive")}</button>}
           </li>;
         })}
       </ul>}

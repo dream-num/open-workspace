@@ -312,6 +312,15 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal((await capability("chat.file.grant", { conversation: room.id, files: [notes.id], to: "members", role: "viewer" }, grace)).status, 200);
     assert.equal((await capability(fileSendingOperations.accessCheck, { files: [plan.id], recipients: [{ kind: "user", id: "lee" }] }, await person("mei", "member"))).status, 200, "everyone in the organization may open it now");
     // To a guest the check names nobody: the directory is closed to them.
+    // Whether a group opens it is not told to someone who may not see who has access: it is said to be unknown.
+    const closed = await file(ada, "Closed");
+    assert.equal((await capability("drive.access.grant", { id: closed.id, subject: { kind: "user", id: "grace" }, role: "viewer" }, ada)).status, 200);
+    assert.equal((await capability("drive.access.settings.update", { id: closed.id, key: "collaborators.view", value: "editor", expectedVersion: 0 }, ada)).status, 200);
+    const unseen = (await capability(fileSendingOperations.accessCheck, { files: [closed.id], recipients: [{ kind: "user", id: "lee" }, { kind: "group", id: "team" }] }, grace)).body as FileAccessCheck;
+    assert.deepEqual(unseen.files[0].cannotOpen.map((entry) => [entry.id, entry.unknown]), [["lee", undefined], ["team", true]]);
+    // A group no one made opens nothing, so it is listed like one without a grant.
+    const noGroup = (await capability(fileSendingOperations.accessCheck, { files: [notes.id], recipients: [{ kind: "group", id: "no-such-group" }] }, ada)).body as FileAccessCheck;
+    assert.deepEqual(noGroup.files[0].cannotOpen.map((entry) => [entry.id, entry.unknown]), [["no-such-group", undefined]]);
     const gus = await person("gus", "guest");
     assert.equal((await capability("drive.access.grant", { id: notes.id, subject: { kind: "user", id: "gus" }, role: "viewer" }, ada)).status, 200);
     const toGuest = await capability(fileSendingOperations.accessCheck, { files: [notes.id], recipients: [{ kind: "user", id: "mei" }, { kind: "user", id: "nobody" }] }, gus);

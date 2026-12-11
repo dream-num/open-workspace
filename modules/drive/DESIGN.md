@@ -241,7 +241,7 @@ This design covers the missing samples in SUT-10. The welcome mail and partner a
 ## Open
 
 - OD3. "Sent in" in a file's details, the Source filter and `source:` in the query line are OD4's ([issue #1288](https://github.com/dream-num/open-workspace/issues/1288) leaves them out); until then where a file was sent is read with `drive.file.sent.list`.
-- OD3. A group's access in `drive.file.access.check` is judged from the grants the caller may see; where the caller may not see who has access, a group is not named. Expanding a group to its members is not done.
+- OD3. A group's access in `drive.file.access.check` is judged from the grants the caller may see; where the caller may not see who has access, a group is named as one it is unknown of (`unknown`). A group that does not exist opens nothing and is listed like one without a grant. Expanding a group to its members is not done.
 - OD3. Whoever may read a file may ask which of the people they name can open it, as `chat.file.check` and `mail.card.check` answer already, even where the file hides who has access (`collaborators.view`). Without that a sender cannot be warned; whether such a file should answer only "cannot say" is not settled.
 - OD3. Whose records a person's agent reads follows the agent's own reach: only those of places its rules let it read, not all of its person's.
 - OD3. Mail's place is the mailbox, so a file sent in several mails from one mailbox is one record with how many times; whether each mail should be a place of its own is not settled.

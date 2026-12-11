@@ -59,9 +59,13 @@ function checkPlace(place: { app: string; place: string }) {
   if (typeof place.place !== "string" || !SENDING_PLACE.test(place.place)) throw invalid("A place is named by the app's own id of it.");
 }
 
-/** The roles someone may give on a file before they send it: none above their own, none where they may not share it. */
-export async function grantableOn(access: FilesAccess, caller: Caller, id: string, role?: Role): Promise<SendingRole[]> {
+/**
+ * The roles someone may give on a file before they send it: none above their own, none where they may not share it, and
+ * none for a `user` the file's shared drive or label keeps out.
+ */
+export async function grantableOn(access: FilesAccess, caller: Caller, id: string, role?: Role, user?: string): Promise<SendingRole[]> {
   if (!await access.may(caller, id, "share")) return [];
+  if (user !== undefined && !await access.permitsGrant(caller, id, { kind: "user", id: user })) return [];
   return grantableBy(role ?? (await access.view(caller, id, true))?.role);
 }
 
@@ -166,7 +170,7 @@ export function sendingCapabilities(options: {
   const check: CapabilityDefinition = {
     ...base, id: fileSendingOperations.accessCheck,
     acts: [{ act: "read", resource: "drive.file" }],
-    description: "Before sending Drive files to people or groups: says for each file which of them cannot open it, whether the caller may share it, and which roles the caller may give (viewer, commenter, editor, never above their own), and whether a guest is among them. Share with drive.access.grant. Every file must be one the caller may open.",
+    description: "Before sending Drive files to people or groups: says for each file which of them cannot open it, or may not be able to where it cannot be told (unknown), whether the caller may share it, and which roles the caller may give (viewer, commenter, editor, never above their own), and whether a guest is among them. A person who is not of the organization opens nothing here. A group opens a file through a grant to it or to everyone in the organization, so a group that does not exist is listed too; where the caller may not see who has access to the file, a group is listed as unknown. Share with drive.access.grant. Every file must be one the caller may open.",
     input: {
       type: "object", additionalProperties: false, required: ["files", "recipients"],
       properties: {
@@ -259,8 +263,9 @@ export function sendingCapabilities(options: {
           cannotOpen.push({ kind: "user", id: user, ...(people.has(user) ? { name: people.get(user) } : {}), shareable });
         }
         for (const group of groups) {
-          if (await groupOpens(context, id, group) !== false) continue;
-          cannotOpen.push({ kind: "group", id: group, shareable: Boolean(canShare && await access.permitsGrant(caller, id, { kind: "group", id: group })) });
+          const opens = await groupOpens(context, id, group);
+          if (opens) continue;
+          cannotOpen.push({ kind: "group", id: group, ...(opens === undefined ? { unknown: true } : {}), shareable: Boolean(canShare && await access.permitsGrant(caller, id, { kind: "group", id: group })) });
         }
         out.push({ file: { id, name: view.name, kind: view.kind }, cannotOpen, canShare, grantable });
       }

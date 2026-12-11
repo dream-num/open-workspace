@@ -170,9 +170,10 @@ export interface Documents {
   /**
    * The roles the caller may give on a file from the dialog that asks who cannot open it (OD3): none above their own,
    * never the manager's, and none at all where they may not share it or have no role on it. For a module that asks who
-   * cannot open a file of a set of people it keeps itself, as Chat does of a conversation.
+   * cannot open a file of a set of people it keeps itself, as Chat does of a conversation. With `user`, the roles that
+   * person would be given: none where the file's shared drive or label keeps them out.
    */
-  grantable?(caller: Caller, id: string): Promise<SendingRole[]>;
+  grantable?(caller: Caller, id: string, user?: string): Promise<SendingRole[]>;
 }
 
 /**

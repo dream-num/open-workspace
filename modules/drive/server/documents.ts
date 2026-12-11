@@ -420,5 +420,5 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
   };
   // Upload folders and the records of sending (OD3, sending.ts), made with the same create as any file.
   const sending = sendingOf({ repository, announce, find, whose: (caller, id) => documents.metadata!(caller, id), create: documents.create as unknown as CreateInTransaction });
-  return { ...documents, uploadFolder: sending.uploadFolder, sent: sending.sent, grantable: (caller, id) => grantableOn(access, caller, id) };
+  return { ...documents, uploadFolder: sending.uploadFolder, sent: sending.sent, grantable: (caller, id, user) => grantableOn(access, caller, id, undefined, user) };
 }

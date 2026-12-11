@@ -462,6 +462,7 @@ export default {
   "mail.compose.cardFiles": "Drive files in this message",
   "mail.compose.removeCard": "Remove {name}",
   "mail.compose.cannotOpenFile": "{addresses} can't open this file.",
+  "mail.compose.unknownAccess": "We can't tell whether {addresses} can open this file.",
   "mail.compose.outside": "{addresses} is outside your organization: the organization's rules for sharing outside apply.",
   "mail.compose.shareInDrive": "Share in Drive",
   "mail.admin.delivery.title": "Delivery",

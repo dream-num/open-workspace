@@ -678,6 +678,7 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
           grantable: { type: "array", items: { type: "string", enum: [...SENDING_ROLES] }, description: "The roles the caller may give on it: none above their own." },
           recipients: { type: "array", items: { type: "object", required: ["address", "access"], properties: {
             address: { type: "string" }, access: { type: "string", enum: ["open", "no_access", "unknown", "outside"] }, user: { type: "string", description: "The person of the organization the address is theirs." },
+            shareable: { type: "boolean", description: "For no_access: whether the caller can give the person access. False where they may not share the file, or its shared drive or label keeps the person out." },
           } } },
         } },
       },

@@ -112,11 +112,19 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const link = `${PAGE}/#/file/${sheet}`;
 
     // The composer's check: Grace's mailbox cannot open it, an outside address is outside; Ada may share it.
-    const check = await ok<{ share: boolean; grantable?: string[]; recipients: { address: string; access: string }[] }>("mail.card.check", { mailbox: ALICE, file: sheet, recipients: [BOB, "carol@outside.example"] }, ada);
+    const check = await ok<{ share: boolean; grantable?: string[]; recipients: { address: string; access: string; shareable?: boolean }[] }>("mail.card.check", { mailbox: ALICE, file: sheet, recipients: [BOB, "carol@outside.example"] }, ada);
     assert.equal(check.share, true);
     assert.deepEqual(check.grantable, ["viewer", "commenter", "editor"], "the roles the composer's dialog offers (OD3)");
     assert.deepEqual(check.recipients.map((recipient) => `${recipient.address} ${recipient.access}`), [`${BOB} no_access`, "carol@outside.example outside"]);
-    assert.deepEqual((await tool<typeof check>("mail_card_check", { mailbox: ALICE, file: sheet, recipients: [BOB] }, ada)).recipients.map((recipient) => recipient.access), ["no_access"]);
+    assert.deepEqual((await tool<typeof check>("mail_card_check", { mailbox: ALICE, file: sheet, recipients: [BOB] }, ada)).recipients.map((recipient) => [recipient.access, recipient.shareable]), [["no_access", true]]);
+    // In a shared drive that keeps its files to its members, Ada may share and Grace may not be let in from here.
+    const board = await ok<{ id: string; settingsVersion: number }>("drive.drive.create", { name: "Board" }, ada);
+    const minutes = (await call("POST", routes.files, { kind: "doc", name: "Minutes", parentId: board.id }, ada)).body as { id: string };
+    const { settingsVersion } = await ok<{ settingsVersion: number }>("drive.drive.get", { id: board.id }, ada);
+    await ok("drive.drive.update", { id: board.id, settings: { allowNonMembers: false }, expectedVersion: settingsVersion }, ada);
+    const within = { mailbox: ALICE, file: minutes.id, recipients: [BOB] };
+    assert.deepEqual((await ok<typeof check>("mail.card.check", within, ada)).recipients.map((recipient) => [recipient.access, recipient.shareable]), [["no_access", false]]);
+    assert.deepEqual((await tool<typeof check>("mail_card_check", within, ada)).recipients.map((recipient) => [recipient.access, recipient.shareable]), [["no_access", false]]);
     assert.equal((await capability("mail.card.check", { mailbox: BOB, file: sheet, recipients: [ALICE] }, grace)).status, 404);
     // A task's bearer for Ada holds the sheet and no mailbox. The check answers for a mailbox, which is outside its reach (AGP-084).
     await app("Mail task", ada, almostNothing);

@@ -144,10 +144,12 @@ export interface FileRecipient {
   name?: string;
 }
 
-/** A recipient who cannot open a file, and whether sharing from here can let them in. */
+/** A recipient who cannot open a file, or for whom it cannot be told, and whether sharing from here can let them in. */
 export type FileRecipientWithout = FileRecipient & {
   /** False for whom the caller cannot give a role from here: an address outside, one the workspace does not know, or one the file's Drive or label keeps out. */
   shareable?: boolean;
+  /** True when it cannot be told whether they open it: the sender is told that, not that they cannot. */
+  unknown?: boolean;
 };
 
 /** The roles a sender may give from the dialog: never the manager's, as Chat never gave it (CHAT-041). */
@@ -157,7 +159,7 @@ export type SendingRole = typeof SENDING_ROLES[number];
 /** One file, as the check found it. */
 export interface FileAccessEntry {
   file: { id: string; name?: string; kind?: Kind };
-  /** Who among the recipients cannot open it. */
+  /** Who among the recipients cannot open it, or may not be able to: those marked `unknown`. */
   cannotOpen: FileRecipientWithout[];
   /** Whether the caller may share it at all. */
   canShare: boolean;
@@ -179,6 +181,7 @@ const recipientSchema = {
     id: { type: "string", description: "The person's or the group's id." },
     name: { type: "string", description: "Their name, when the directory knows it." },
     shareable: { type: "boolean", description: "Whether the caller can give them a role on the file from here." },
+    unknown: { type: "boolean", description: "True when it cannot be told whether they open it: a group, where the caller may not see who has access to the file." },
   },
 } as const;
 
@@ -194,7 +197,7 @@ export const fileAccessCheckSchema = {
             type: "object", required: ["id"], additionalProperties: false, description: "The file; its name and kind only for a caller who may read it.",
             properties: { id: { type: "string", description: "The file's id." }, name: { type: "string", description: "Its name." }, kind: { type: "string", description: "Its kind." } },
           },
-          cannotOpen: { type: "array", items: recipientSchema, description: "Who among the recipients cannot open it." },
+          cannotOpen: { type: "array", items: recipientSchema, description: "Who among the recipients cannot open it, or may not be able to where unknown is true. Everyone left out can open it. A group is listed unless the file is shared with it or with everyone in the organization, so one that does not exist is listed as well." },
           canShare: { type: "boolean", description: "Whether the caller may share it." },
           grantable: { type: "array", items: { type: "string", enum: [...SENDING_ROLES] }, description: "The roles the caller may give on it: none above their own, never manager." },
         },

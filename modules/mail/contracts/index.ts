@@ -250,7 +250,8 @@ export interface MailCardCheck {
   share: boolean;
   /** The roles the sender may give on it: none above their own (OD3). */
   grantable?: SendingRole[];
-  recipients: { address: string; access: "open" | "no_access" | "outside" | "unknown"; user?: string }[];
+  /** `shareable` for a person who may not open it: whether the sender can give them access from here (OD3). */
+  recipients: { address: string; access: "open" | "no_access" | "outside" | "unknown"; user?: string; shareable?: boolean }[];
 }
 
 /** A conversation: its messages, oldest first. */

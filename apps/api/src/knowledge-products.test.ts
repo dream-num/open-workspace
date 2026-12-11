@@ -185,11 +185,19 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": search op
   const disabled = await ok("admin.indexing.change", { ...indexing, enabled: false, expectedVersion: 0 }, admin);
   assert.deepEqual(await find("Arbor", { module: "contacts" }), []);
   assert.equal(await api.database.knowledge.passage("default", contactHit.id), undefined);
+  // Two CardDAV address books can contain the same client-selected UID.
+  await api.database.contacts.save("default", "bob", { ...contact, name: { full: "Cypress contact" }, emails: [] });
   await ok("admin.indexing.change", { ...indexing, enabled: true, expectedVersion: disabled.version }, admin);
   assert.equal((await indexed("Arbor", { module: "contacts" })).id, contactHit.id);
+  const otherBook = await indexed("Cypress", { module: "contacts" }, bob);
+  assert.notEqual(otherBook.id, contactHit.id);
+  await denied(otherBook, ada);
+  await denied(contactHit, bob);
+  assert.deepEqual(await find("Cypress", { module: "contacts" }), []);
   await ok("contacts.contact.delete", { id: contact.id, expectedVersion: contact.version });
   await denied(contactHit, ada);
   await t.waitFor(async () => assert.equal(await api.database.knowledge.passage("default", contactHit.id), undefined), { timeout: 20_000 });
+  assert.equal((await find("Cypress", { module: "contacts" }, bob))[0]?.id, otherBook.id);
   const todo = await ok("todos.item.create", { title: "Arbor deliverable" });
   const task = await indexed("deliverable", { module: "todos", person: "ada" });
   assert.equal(task.anchor.kind, "task");

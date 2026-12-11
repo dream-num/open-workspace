@@ -128,3 +128,6 @@ body.panel-open .nt-at-card { inset-inline-end: calc(var(--side-panel-width, 360
 @media (prefers-reduced-motion: reduce) {
   .nt-at-card { transition: none; animation: none; }
 }
+
+.nt-muted-chips:has(.nt-kind-toggle) { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr)); gap: 8px 16px; }
+.nt-kind-toggle { display: flex; align-items: center; gap: 10px; min-height: 40px; }

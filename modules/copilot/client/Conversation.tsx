@@ -143,6 +143,7 @@ function ContextChip({ resolved, selection }: ReturnType<typeof useActiveContext
     : resolved.providerId === providerId("drive", "file") ? (fileName ? t("copilot.sight.driveDocument", { name: fileName }) : fallbackSight())
     : resolved.providerId === providerId("chat", "unread") && resolved.sight === "content" ? t("copilot.sight.unreadChat")
     : resolved.providerId === providerId("chat", "conversation") && resolved.sight === "content" ? t("copilot.sight.chat")
+    : resolved.providerId === providerId("decisions", "detail") && resolved.sight === "content" ? t("copilot.sight.decision")
     : resolved.providerId === providerId("mail", "thread") && resolved.sight === "content" ? t("copilot.sight.mail")
     : resolved.sight === "content"
       ? (name ? (selection ? t("copilot.sight.selection", { name, range: selection }) : t("copilot.sight.content", { name })) : fallbackSight())
@@ -160,6 +161,8 @@ const outcomeIcon = (outcome: RunStep["outcome"]) => outcome === "done" ? <Circl
 function Step({ step, scoped = false }: { step: RunStep; scoped?: boolean }) {
   const t = useT();
   const title = step.capability === "sites.part.read" ? t("copilot.sitePart.read")
+    : step.capability === "decisions.decision.get" ? t("copilot.step.readDecision")
+    : step.capability === "decisions.policy.listPins" ? t("copilot.step.readPinnedPolicies")
     : step.capability === "sites.part.replace" ? t("copilot.sitePart.replace")
     : scoped && (step.capability === "automation.connection.read" ? t("copilot.source.read")
     : step.capability === knowledgeCapabilities.search.id ? t("copilot.source.search") : undefined);

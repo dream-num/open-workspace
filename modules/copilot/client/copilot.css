@@ -1014,3 +1014,5 @@ a.cp-turn-att-card:focus-visible { outline: 2px solid var(--ow-color-focus-ring)
   .cp-att-thumb .cp-att-remove, .cp-att-remove, .cp-turn-att-image, .cp-turn-att-card, .cp-drive-picker-row { transition: none; }
   .cp-chip:hover:not(:disabled), .cp-turn-att-image:hover { transform: none; }
 }
+
+.cp-related-changes summary { cursor: pointer; color: var(--ow-color-primary); padding-block: 8px; }

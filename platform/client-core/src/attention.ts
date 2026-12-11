@@ -123,3 +123,21 @@ export function findAttentionDetailRenderer(item: AttentionItemView): AttentionD
   }
   return undefined;
 }
+
+/** Modules can declare additional kinds with a description before a translation is installed. */
+export function attentionKindName(t: (id: string) => string, id: string, description?: string): string {
+  const key = `workspace.attention.kindName.${id}`;
+  const label = t(key);
+  return label === key ? description || id : label;
+}
+
+/** These exact defaults are also present in older stored notifications. Preserve custom labels and summaries. */
+const attentionDefaults: Record<string, string> = {
+  "Action: drive.file.update": "updateFile",
+  "Action: approvals.request.decide": "decideApproval",
+  Approve: "approve", Decline: "decline", Confirm: "confirm", Discard: "discard", "Open request": "openRequest",
+};
+export function attentionDefaultText(t: (id: string) => string, text: string): string {
+  const key = Object.hasOwn(attentionDefaults, text) ? attentionDefaults[text] : undefined;
+  return key ? t(`workspace.attention.defaultText.${key}`) : text;
+}

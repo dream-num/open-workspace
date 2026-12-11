@@ -221,6 +221,7 @@ export interface DecisionBriefsRepository {
     generatedForUserId: string,
   ): Promise<StoredDecisionBrief | undefined>;
   nextBriefVersion(workspaceId: string, decisionId: string, generatedForUserId: string): Promise<number>;
+  listBriefedDecisionIds(workspaceId: string): Promise<string[]>;
   listBriefsForUser(
     workspaceId: string,
     decisionId: string,
@@ -364,6 +365,9 @@ export function memoryDecisionBriefsRepository(): DecisionBriefsRepository {
         }
       }
       return max + 1;
+    },
+    async listBriefedDecisionIds(workspaceId) {
+      return [...new Set([...briefs.values()].filter((brief) => brief.workspaceId === workspaceId).map((brief) => brief.decisionId))];
     },
     async listBriefsForUser(workspaceId, decisionId, generatedForUserId, limit = 50) {
       return [...briefs.values()]

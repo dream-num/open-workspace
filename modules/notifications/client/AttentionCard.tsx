@@ -1,3 +1,4 @@
+import { attentionDefaultText } from "@open-workspace/client-core/attention";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSession } from "@open-workspace/client-core/account";
 import { AgentAvatar } from "@open-workspace/client-core/AgentAvatar";
@@ -119,7 +120,7 @@ export default function AttentionCard() {
       const undoTodo = res.item.canUndo && action.capability === "todos.item.complete" && typeof action.input?.item === "string";
       const undoPending = res.item.canUndo && action.capability === pendingChangeCapabilities.confirm && typeof action.input?.id === "string";
       showAttentionSnackbar({
-        text: t("notifications.attention.actionDone", { action: action.label }),
+        text: t("notifications.attention.actionDone", { action: attentionDefaultText(t, action.label) }),
         ...(undoTodo
           ? {
             undoLabel: t("notifications.attention.undo"),
@@ -247,7 +248,7 @@ export default function AttentionCard() {
         disabled={busy !== ""}
         onClick={() => void onPrimary(primaryAction)}
       >
-        {primaryAction.label}
+        {attentionDefaultText(t, primaryAction.label)}
       </button>}
       <button
         type="button"
@@ -289,7 +290,7 @@ export default function AttentionCard() {
 
 function formatFacts(item: AttentionItemView, t: ReturnType<typeof useT>): string {
   const parts: string[] = [];
-  if (item.facts?.summaryLines?.length) parts.push(...item.facts.summaryLines);
+  if (item.facts?.summaryLines?.length) parts.push(...item.facts.summaryLines.map((line) => attentionDefaultText(t, line)));
   if (typeof item.facts?.cellsRemoved === "number" && item.facts.cellsRemoved > 0) {
     parts.push(t("notifications.attention.factsCellsDeleted", { count: item.facts.cellsRemoved }));
   }

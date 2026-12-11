@@ -1,5 +1,6 @@
 // Copilot's messages in English, their source (ICU MessageFormat).
 export default {
+  "copilot.pending.relatedChanges": "More actions for requests listed above ({count})",
   "copilot.work.checkInterval": "Scheduled checks every {interval}",
   "copilot.work.nextCheck": "Next check at {time} ({zone})",
   "copilot.daily.title": "Daily report in Chat",
@@ -202,6 +203,9 @@ export default {
   "copilot.workingOn": "Still working on {name}",
   "copilot.sight.driveDocument": "Can read {name} when you ask",
   "copilot.sight.chat": "Can read the open Chat conversation when you ask",
+  "copilot.sight.decision": "Can read the open decision when you ask",
+  "copilot.step.readDecision": "Read the decision",
+  "copilot.step.readPinnedPolicies": "Check pinned policy versions",
   "copilot.sight.driveDocuments": "Can read {count} selected documents when you ask",
   "copilot.sight.chooseDocuments": "To ask about several files, select 2 to 20 readable Docs or Smart Docs.",
   "copilot.suggest.referenceDocuments": "Compare the selected documents",

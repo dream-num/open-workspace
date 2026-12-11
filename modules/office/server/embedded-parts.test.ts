@@ -10,7 +10,8 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Caller, NewFilePart, StoredFilePart } from "@open-workspace/server-core/documents";
 import { EXPORT_READS, exportReadsGuarded, partsFileStore, UNIT_HINT } from "./embedded-parts.ts";
-import { inlinePicturesToParts, partNamesIn, partsToInline } from "./pictures.ts";
+import { inlinePicturesToParts, namedInHistory, partNamesIn, partsToInline } from "./pictures.ts";
+import { REMOVED_PICTURE } from "./removed-picture.ts";
 import { forgetPicturesMoved, movePictures, MOVE_DONE } from "./pictures-move.ts";
 
 /*
@@ -131,6 +132,45 @@ test("OD2: a picture the editors upload is a part of its document's file, named 
   // A part goes only with its file: the SDK's delete takes nothing.
   assert.equal(await files.deleteFile(record.fileID, as), false);
   assert.ok(fake.parts.get(`default/doc/${record.fileID}`));
+});
+
+test("OD2: a picture someone freed is shown as removed, whatever the SDK still keeps of it, and an attachment is not found", async () => {
+  const { sdk, fake, files } = await service();
+  const as = { userID: "ada", customData: { context: context(), [UNIT_HINT]: "doc" } };
+  const freed = new Map([["picture", "image/jpeg"], ["notes", "text/plain"]]);
+  Object.assign(fake.documents, {
+    freedPart: async (_workspace: string, id: string, name: string) => id === "doc" && freed.has(name)
+      ? { name, sha256: "0".repeat(64), size: 300, mediaType: freed.get(name)!, createdAt: 5, freedAt: 9 } : undefined,
+  });
+  // The SDK's own record of before parts is still there: it does not bring the picture back.
+  const old = { name: "old.jpg", size: 300, contentType: "image/jpeg", source: FileSource.UnitEmbedded, assign: "doc", createdAt: 5 };
+  for (const fileID of freed.keys()) {
+    await sdk.database.create({ ...old, fileID, blobKey: `sdk/${fileID}` }, { ...as, request: { fileID } } as never);
+    sdk.blobs.set(`sdk/${fileID}`, randomBytes(300));
+  }
+  const shown = await files.openDownload({ fileID: "picture" }, as);
+  assert.deepEqual(await buffer(Readable.from(shown.content)), REMOVED_PICTURE);
+  assert.deepEqual([shown.record.contentType, shown.record.size], ["image/png", REMOVED_PICTURE.length]);
+  assert.deepEqual((await files.signUrl({ fileID: "picture" }, as)).direct?.url, `/universer-api/file/picture/download?${UNIT_HINT}=doc`);
+  await assert.rejects(files.openDownload({ fileID: "notes" }, as), { code: "FILE_NOT_FOUND" });
+});
+
+test("OD2: the newest changes of a document say which of the parts that came lately its content has named", async () => {
+  const name = (digit: string) => digit.repeat(64);
+  const asked: [number, number][] = [];
+  const changes = new Map([[3, name("a")], [700, name("b")], [701, "short"]]);
+  const database = { async getChangesets(_context: unknown, unit: string, { from, to }: { from: number; to: number }) {
+    assert.equal(unit, "doc");
+    asked.push([from, to]);
+    return [...changes].filter(([revision]) => revision > from && revision <= to).map(([, data]) => ({ mutations: [{ id: "m", data: JSON.stringify({ source: data }) }] }));
+  } } as unknown as Parameters<typeof namedInHistory>[0];
+  assert.deepEqual((await namedInHistory(database, "doc", 720, [name("a"), name("b"), name("c"), "short"])).sort(), [name("a"), name("b")], "a short name may stand in a change by chance");
+  assert.deepEqual(asked, [[470, 720], [220, 470], [0, 220]], "the newest first, down to the first");
+  asked.length = 0;
+  assert.deepEqual(await namedInHistory(database, "doc", 720, [name("b")]), [name("b")]);
+  assert.equal(asked.length, 1, "no more than it takes");
+  assert.deepEqual(await namedInHistory(database, "doc", 90_000, [name("a")]), [], "nor farther back than some days of edits");
+  assert.equal(asked.length, 21);
 });
 
 test("OD2: Drive's refusals reach the editors as the SDK's: too large is 413, no right to edit is 403, and nothing is left behind", async () => {

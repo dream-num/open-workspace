@@ -1,3 +1,4 @@
+import type { IDatabaseAdapter } from "@univerjs-pro/collaboration-service";
 import { FILE_PART_NAME } from "@open-workspace/core/file-parts";
 
 /*
@@ -76,6 +77,35 @@ export async function partNamesIn(snapshot: unknown): Promise<string[]> {
     return false;
   });
   return [...names];
+}
+
+/** The most revisions looked through for a name, the newest first: some days of steady editing. */
+const HISTORY_REVISIONS = 5_000;
+/** The revisions read at once. */
+const HISTORY_SLICE = 250;
+
+/**
+ * Which of `arrived`, parts whose bytes came lately and once, some committed change of a document names (OD2). Bytes come
+ * before the content that names them, so a part a change names has arrived, and one the document no longer shows was
+ * taken out by an edit; a part no change names may still be on its way. The changes are searched as text, the newest
+ * first; a name not found within `HISTORY_REVISIONS` is not said, which only leaves the part alone for longer.
+ */
+export async function namedInHistory(database: Pick<IDatabaseAdapter, "getChangesets">, unit: string, head: number, arrived: readonly string[]): Promise<string[]> {
+  // A short name a module gave could stand in a change by chance; the SDK's ids and hashes cannot.
+  const open = new Set(arrived.filter((name) => name.length >= 16));
+  const found: string[] = [];
+  for (let to = head; to > 0 && open.size && head - to < HISTORY_REVISIONS; to -= HISTORY_SLICE) {
+    const records = await database.getChangesets({ userID: "workspace", customData: {}, request: {} }, unit, { from: Math.max(0, to - HISTORY_SLICE), to });
+    if (!records) break;
+    for (const { mutations } of records) {
+      for (const name of open) {
+        if (!mutations.some((mutation) => mutation.data.includes(name))) continue;
+        open.delete(name);
+        found.push(name);
+      }
+    }
+  }
+  return found;
 }
 
 const DATA_URL = /^data:([^;,]*)(?:;[^,]*)?;base64,([\s\S]*)$/i;

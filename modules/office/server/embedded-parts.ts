@@ -1,3 +1,4 @@
+import { Readable } from "node:stream";
 import {
   FileError, FileSource, type DirectUrl, type FileContent, type FileContext, type FileRecord, type IFileBlobStore, type IFileDatabaseAdapter,
   type PutBlobInput, type PutBlobResult,
@@ -7,6 +8,7 @@ import { isWorkspaceError } from "@open-workspace/core/errors";
 import { STORAGE_QUOTA_EXCEEDED } from "@open-workspace/core/storage-quota";
 import { callerOf, type Documents, type StoredFilePart } from "@open-workspace/server-core/documents";
 import type { BlobStorage } from "@open-workspace/server-core/storage";
+import { REMOVED_PICTURE, REMOVED_PICTURE_TYPE } from "./removed-picture.ts";
 
 /*
  * Office's pictures as parts of their document's Drive file (OD2, decision 0093): the Univer SDK's file service keeps
@@ -24,7 +26,9 @@ import type { BlobStorage } from "@open-workspace/server-core/storage";
  * - A part is read and written under its file's own access: Drive asks it when a part is written; the SDK's middleware
  *   asks it before a record found here is signed or read (exchange.ts, `authorizeEmbeddedUnit`), which is also where a
  *   call presentation's followers may see a shown document's pictures.
- * - A part goes only with its file (the owner's decision of 2026-12-11): the SDK's `delete` of a part takes nothing.
+ * - A part goes only with its file, or when a person frees the file's space and nothing in use names it (the owner's
+ *   decision of 2026-12-11): the SDK's `delete` of a part takes nothing. An older version that names a freed picture
+ *   shows `REMOVED_PICTURE` in its place, also where the SDK's own store still has the picture from before parts.
  * - Records the SDK kept before parts stay readable through its adapters until they are moved (pictures-move.ts), so
  *   existing documents keep their pictures before, during and after the move.
  */
@@ -41,6 +45,9 @@ const fromKey = (key: string) => {
   const slash = rest.indexOf("/");
   return slash > 0 ? { unit: rest.slice(0, slash), name: rest.slice(slash + 1) } : undefined;
 };
+
+/** The locator of what is shown for a picture someone freed. */
+const FREED = "freed:";
 
 const contextOf = (customData: Record<string, unknown> | undefined) => customData?.context as ExecutionContext | undefined;
 /** The unit a call names, when it names one in a form a file id can have. */
@@ -112,7 +119,7 @@ export function exportReadsGuarded(database: IFileDatabaseAdapter, mayExport: (c
 export interface PartsFileStoreOptions {
   /** The SDK's own adapters, which keep conversion files and the records of pictures from before parts. */
   legacy: { database: IFileDatabaseAdapter; blobStore: IFileBlobStore };
-  documents: Pick<Documents, "partEntry" | "putPart">;
+  documents: Pick<Documents, "partEntry" | "putPart" | "freedPart">;
   /** Drive's area of the store of bytes, where a part's bytes are (`blobs`). */
   blobs: Pick<BlobStorage, "read">;
   /** The prefix of the SDK's routes, for the address of a part's bytes. */
@@ -145,6 +152,13 @@ export function partsFileStore(options: PartsFileStoreOptions): { database: IFil
       const unit = unitOf(context.customData);
       const part = unit ? await partFor(context.customData, unit, fileID) : undefined;
       if (unit && part) return recordOf(unit, part);
+      const workspace = contextOf(context.customData)?.workspace;
+      const freed = unit && workspace ? await documents.freedPart?.(workspace, unit, fileID) : undefined;
+      if (unit && freed) {
+        // An attachment of another kind has nothing to show: it is not found, as Drive answers for its part.
+        if (!freed.mediaType.startsWith("image/")) return null;
+        return { ...recordOf(unit, { ...freed, size: REMOVED_PICTURE.length, mediaType: REMOVED_PICTURE_TYPE }), blobKey: `${FREED}${partKey(unit, fileID)}` };
+      }
       // A picture of before parts, or a conversion's file.
       return legacy.database.get(fileID, context);
     },
@@ -172,6 +186,7 @@ export function partsFileStore(options: PartsFileStoreOptions): { database: IFil
       } catch (error) { throw fileErrorOf(error); }
     },
     async open(blobKey, context): Promise<FileContent> {
+      if (blobKey.startsWith(FREED)) return Readable.from([REMOVED_PICTURE]) as FileContent;
       const at = fromKey(blobKey);
       if (!at) return legacy.blobStore.open(blobKey, context);
       const part = await partFor(context.customData, at.unit, at.name);
@@ -184,7 +199,7 @@ export function partsFileStore(options: PartsFileStoreOptions): { database: IFil
     },
     // The download names its unit, so that the record it reads is the one that was signed (a copy owns the same names).
     async signUrl(input, context): Promise<DirectUrl | null> {
-      const at = fromKey(input.blobKey);
+      const at = fromKey(input.blobKey.startsWith(FREED) ? input.blobKey.slice(FREED.length) : input.blobKey);
       if (!at) return legacy.blobStore.signUrl ? legacy.blobStore.signUrl(input, context) : null;
       return {
         url: `${prefix}/file/${encodeURIComponent(input.record.fileID)}/download?${UNIT_HINT}=${encodeURIComponent(at.unit)}`,

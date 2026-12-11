@@ -76,8 +76,8 @@
   .ml-row { grid-template-columns: 28px 28px minmax(0, 1fr); padding-inline-start: 4px; }
   .ml-list-toolbar { padding-inline-start: 4px; }
   .ml-row > .ml-select-hit, .ml-row > .ml-star { align-self: start; }
-  .ml-row > .ml-select-hit { width: 28px; }
-  .ml-row > .ml-message-link { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; min-height: 56px; padding: 7px 44px 7px 8px; }
+  .ml-row > .ml-select-hit, .ml-row > .ml-star { width: 28px; height: 40px; }
+  .ml-row > .ml-message-link { grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: 24px 20px; gap: 0 8px; min-height: 56px; padding: 8px 44px 4px 8px; }
   .ml-row-who { grid-column: 1; grid-row: 1; padding: 0; }
   .ml-row-when { grid-column: 2; min-width: 0; }
   .ml-row-what { grid-column: 1 / -1; grid-row: 2; }
@@ -98,4 +98,8 @@
 }
 @media (min-width: 721px) and (hover: none) {
   .ml-row > .ml-message-link { padding-inline-end: 44px; }
+}
+
+@media (max-width: 720px) {
+  .ml-quick .ml-quick-toggle { padding-bottom: 4px; }
 }

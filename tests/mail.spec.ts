@@ -1114,6 +1114,11 @@ test("MAT-03, MAT-15: preview attachments and act on the same inbox row with a m
     await more.click();
     const card = row.getByRole("link", { name: "Quarterly forecast" });
     await expect(card).toHaveAttribute("href", PAGE + "/#/file/" + sheet);
+    // The optional first-page renderer supplies this file's stored cover.
+    await owner.route("**/workspace-api/files/" + sheet + "/cover", route => route.fulfill({ contentType: "image/png", body: Buffer.from(png, "base64") }));
+    await card.focus();
+    await expect(owner.locator(".ml-file-cover img.file-cover")).toBeVisible({ timeout: 15_000 });
+    await owner.keyboard.press("Escape");
     const sent = await call<{ messages: { subject: string; cards?: unknown[] }[] }>(sender, "mail.message.search", { mailbox: BOB, folder: "sent", subject });
     expect(sent.messages.find(message => message.subject === subject)?.cards ?? []).toEqual([]);
     await row.hover();
@@ -1136,6 +1141,9 @@ test("MAT-03, MAT-15: preview attachments and act on the same inbox row with a m
       await expect(image).toBeInViewport();
       expect(await row.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
       await expect(row.getByRole("button", { name: "Message actions" })).toBeVisible();
+      const centers = await row.locator(".ml-select-hit input, .ml-star svg, .ml-quick-toggle svg").evaluateAll(elements =>
+        elements.map(element => { const { y, height } = element.getBoundingClientRect(); return y + height / 2; }));
+      expect(Math.max(...centers) - Math.min(...centers)).toBeLessThan(1);
     }
     await testInfo.attach("Phone inbox files", { body: await row.screenshot(), contentType: "image/png" });
     await notes.click();

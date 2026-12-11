@@ -154,6 +154,7 @@ Needs: OD1 (Drive's parts), W8. [Decision 0093](../../docs/decisions/0093-one-dr
 | OD2-AT-15 | Pictures the SDK kept before render and export before the move, with or without the document named; the server's next start moves them onto parts of their files under the same names, without rewriting the content; they render and export after, under the document's access; the SDK's record stays | `apps/api/src/office-pictures.test.ts` on both databases; a run again in `server/embedded-parts.test.ts` |
 | OD2-AT-16 | Office answers which parts a presentation's content, its open worktrees and the drafts Drive keeps of it use: a picture only an open worktree names is in use until the worktree is discarded, and one only a kept draft names is in use while the draft is kept; the answer says when its reading began; a document never opened is read from Drive; another organization's file and a folder have no answer | `apps/api/src/office-pictures.test.ts` on both databases |
 | OD2-AT-18 | A document made from an organization template owns the pictures its source had as parts once opened, also after the source went to Trash, and they are refused to someone without access | `apps/api/src/office-pictures.test.ts` on SQLite and PostgreSQL |
+| OD2-AT-27 | A template carries the picture that fills a shape, and a document made from it owns it as a part its fill names; an upload into a full storage is refused with 413 and Drive's words | The same |
 | OD2-AT-19 | A translated copy owns copies of its source's parts and shows the picture under its own access | The same |
 | OD2-AT-17 | In the page: a picture inserted in a Doc and a Sheet is a part of the file and renders after a reload; a copy made in Drive renders it; a viewer sees it; someone without access cannot read it by its address | `tests/office-pictures.spec.ts` in Chrome, on the server with accounts |
 
@@ -162,11 +163,13 @@ Needs: OD1 (Drive's parts), W8. [Decision 0093](../../docs/decisions/0093-one-dr
 Needs: step 3. The step is Drive's ([plan and scenarios](../drive/PLAN.md#od2-step-4-freeing-a-files-space)); Office's share, with the follow-ups of step 3's second review:
 
 - [x] The open worktrees read before and after the document; which of the parts that came lately the document has named (`exchange.ts`, `namedInHistory` in `server/pictures.ts`).
+- [x] Every part whose name stands in the content as text is in use, such as the picture that fills a shape (`partNamesInText` in the core).
+- [x] The picture that fills a shape, a media element's poster and a list's picture bullet carried into templates, and the fills of an import made parts (`server/pictures.ts`).
 - [x] A freed picture drawn as removed in older versions (`server/removed-picture.ts`, `server/embedded-parts.ts`).
 - [x] The list of organization templates without their content; the pictures of one template bounded at publishing (`office.template.maxPictureMegabytes`).
 - [x] The move of stored pictures goes on from its last page at later starts (`server/pictures-move.ts`).
 
-Proves: OD2-AT-20 to OD2-AT-25 in `apps/api/src/file-space.test.ts`; OD2-AT-18 in `apps/api/src/office-pictures.test.ts` for the template's bound and list; the rules alone in `server/embedded-parts.test.ts`.
+Proves: OD2-AT-20 to OD2-AT-26 in `apps/api/src/file-space.test.ts`; OD2-AT-18 in `apps/api/src/office-pictures.test.ts` for the template's bound and list, OD2-AT-27 for a shape's fill; the rules alone in `server/embedded-parts.test.ts`.
 
 ## Every step
 

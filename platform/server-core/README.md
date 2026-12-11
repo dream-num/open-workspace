@@ -84,7 +84,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | BP26 | `STORAGE_QUOTA_PORT` and `STORAGE_QUOTA_REPOSITORY` (`src/storage-quota/`): organization pooled storage (5 TB per active licensed seat + expansion), cross-app usage contributors (Drive, Mail, Chat, Meet), per-user and per-shared-drive quota enforcement that always permits deletions, and threshold/limit events (STG-001 to STG-004) | done: `src/storage-quota/service.test.ts` |
 | OD1 | The documents port's `parts`, `part` and `putPart`, with `StoredFilePart` and `NewFilePart`: how a server module reads and adds the named bytes a file owns, never through Drive's tables ([decision 0093](../../docs/decisions/0093-one-drive-file-parts-and-one-picker.md), point 2) | done: answered by `modules/drive/server/parts.ts`, tested through the composed server in `apps/api/src/file-parts.test.ts` |
 | OD2, step 1 | How a save told Drive which parts its content uses | dropped by the owner on 2026-12-11 ([on #1287](https://github.com/dream-num/open-workspace/issues/1287#issuecomment-7602535788)) after it was built, and taken out by step 4 |
-| OD2, step 4 | `PartsInUseReader` asked about the parts that came lately, `PartsInUse.named`, `Documents.freedPart` | done: answered by `modules/drive/server/{parts,space}.ts`, OD2-AT-20 to OD2-AT-25 in `apps/api/src/file-space.test.ts` |
+| OD2, step 4 | `PartsInUseReader` asked about the parts that came lately, `PartsInUse.named`, `Documents.freedPart` | done: answered by `modules/drive/server/{parts,space}.ts`, OD2-AT-20 to OD2-AT-26 in `apps/api/src/file-space.test.ts` |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
 

@@ -145,8 +145,9 @@ The acceptance scenarios, each a test through HTTP and MCP on SQLite and Postgre
 - **OD2-AT-23.** The current content is the same before and after, and an older version shows the picture as removed. (Page too.)
 - **OD2-AT-24.** A viewer, or an editor who is not a manager, sees no action and is refused both capabilities, and so is an app that may only read; in a shared drive a manager frees and a contributor does not. A locked file, one under a legal hold, a protected one and one in Trash are refused. (Page too.)
 - **OD2-AT-25.** A file whose content nobody can read, of a kind without a reader or of a content the module does not know, keeps everything.
+- **OD2-AT-26.** The picture that fills a shape is in use while the presentation shows the shape, and while an open draft does after the presentation lost it; it is freed once neither does.
 
-Proves: the scenarios above; `server/space.test.ts`, with a set clock and the moment each other change happens: an undo, a pasted picture, an upload, a merged worktree and a kept draft before the first reading, between it and the taking, and between the taking and the second reading; a module that fails at the second reading; a process that ended in between; Trash, a lock, a legal hold. The repository's contract in `server/testing.ts`, in memory and on both databases.
+Proves: the scenarios above; `server/space.test.ts`, with a set clock and the moment each other change happens: an undo, a pasted picture, an upload, a merged worktree and a kept draft before the first reading, between it and the taking, and between the taking and the second reading; an undo after the second reading, which shows the picture as removed until it is placed again; a name in a place the module does not know; a module that fails at the second reading; a process that ended in between; Trash, a lock, a legal hold. The repository's contract in `server/testing.ts`, in memory and on both databases.
 
 ## FR3: The first-day files
 

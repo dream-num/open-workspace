@@ -155,9 +155,9 @@ Leaves for OD2: Office and the image editor as the port's first users.
 
 Needs: OD1's port methods and step 3's `PARTS_IN_USE`. It takes out what the dropped first step had added, which no module used ([on #1287](https://github.com/dream-num/open-workspace/issues/1287#issuecomment-7602535788)).
 
-1. `PartsInUseReader` gets the names of the parts whose bytes came lately and answers in `named` which of them the content has named since; `PartNamesReader` reads the content Drive has saved and the drafts it keeps; `Documents.freedPart`. Done
+1. `PartsInUseReader` gets the names of the parts that are judged, and answers each that stands anywhere in the content, and of those whose bytes came lately, and answers in `named` which of them the content has named since; `PartNamesReader` reads the content Drive has saved and the drafts it keeps; `Documents.freedPart`. Done
 
-Proves: with `modules/drive` and `modules/office`, OD2-AT-20 to OD2-AT-25 in `apps/api/src/file-space.test.ts`.
+Proves: with `modules/drive` and `modules/office`, OD2-AT-20 to OD2-AT-26 in `apps/api/src/file-space.test.ts`.
 
 ## Every step
 

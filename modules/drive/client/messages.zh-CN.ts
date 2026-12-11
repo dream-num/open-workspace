@@ -433,7 +433,7 @@ export default {
   "drive.space.nothing": "没有释放任何空间：文件现在使用着它的所有图片。",
   "drive.space.confirmTitle": "释放 {size}？",
   "drive.space.confirmCurrent": "当前内容完全不变。",
-  "drive.space.confirmVersions": "此文件的旧版本会将这些图片显示为已移除以释放空间；撤消对图片的删除时也是如此。",
+  "drive.space.confirmVersions": "旧版本会将这些图片显示为已移除；恢复旧版本、撤消对图片的删除或粘贴之前剪切的图片时也是如此。",
   "drive.space.confirmForGood": "此操作无法撤消。",
   "drive.approvals.heading": "审批与版本历史",
   "drive.approvals.requestAction": "发起审批",

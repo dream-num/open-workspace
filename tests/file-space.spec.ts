@@ -72,7 +72,7 @@ test("OD2-AT-20, OD2-AT-23 and OD2-AT-24: the owner frees the pictures only olde
     await dialog.getByRole("button", { name: "Free up space" }).click();
     const confirm = hedy.getByRole("dialog").filter({ has: hedy.getByRole("heading", { name: "Free up 1.0 MB?" }) });
     await expect(confirm.getByText("The current content stays exactly as it is.")).toBeVisible();
-    await expect(confirm.getByText("Older versions of this file will show those pictures as removed to free space, and so will undoing their removal.")).toBeVisible();
+    await expect(confirm.getByText("Those pictures will show as removed in older versions, also when you restore one, undo their removal or paste a picture you cut earlier.")).toBeVisible();
     await expect(confirm.getByText("This can't be undone.")).toBeVisible();
     // Cancelled, nothing changes.
     await confirm.getByRole("button", { name: "Cancel" }).click();

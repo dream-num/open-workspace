@@ -425,7 +425,7 @@ export default {
   "drive.space.nothing": "Nothing was freed: the file uses all its pictures now.",
   "drive.space.confirmTitle": "Free up {size}?",
   "drive.space.confirmCurrent": "The current content stays exactly as it is.",
-  "drive.space.confirmVersions": "Older versions of this file will show those pictures as removed to free space, and so will undoing their removal.",
+  "drive.space.confirmVersions": "Those pictures will show as removed in older versions, also when you restore one, undo their removal or paste a picture you cut earlier.",
   "drive.space.confirmForGood": "This can't be undone.",
   "drive.approvals.heading": "Approvals & version history",
   "drive.approvals.requestAction": "Request approval",

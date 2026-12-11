@@ -2,13 +2,13 @@ import { routes } from "@open-workspace/core/api";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { filePartOperations } from "@open-workspace/core/file-parts";
-import { CatalogError } from "@open-workspace/core/files";
+import { CatalogError, contentRevision } from "@open-workspace/core/files";
 import {
   ANGLE_LIMIT, checkedTransform, identity, IMAGE_KIND, imageDocument, isInline, largest, outputSize, shrunk, turned, turnedSize, upgraded,
   type ImageContent, type ImageFrame, type ImageTransform,
 } from "@open-workspace/media-contracts/image";
 import type { Capability } from "@open-workspace/server-core/capabilities";
-import { callerOf, DOCUMENTS, type Caller, type Documents } from "@open-workspace/server-core/documents";
+import { callerOf, DOCUMENTS, PARTS_IN_USE, type Caller, type Documents } from "@open-workspace/server-core/documents";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 
 /*
@@ -200,8 +200,19 @@ function capabilities(documents: Documents, log: Log): Capability<any, State>[] 
 }
 
 export const media: ServerModule = {
-  manifest: { id: "media", version: "0.1.0", platform: PLATFORM_API, requires: [DOCUMENTS] },
+  manifest: { id: "media", version: "0.1.0", platform: PLATFORM_API, requires: [DOCUMENTS], optional: [PARTS_IN_USE] },
   start(context, services) {
-    return { capabilities: capabilities(services.get(DOCUMENTS), context.app.log) };
+    const documents = services.get(DOCUMENTS);
+    // Which parts an image file uses, asked when someone frees its space (OD2): its source, which its content names. The
+    // content is Drive's alone, so Drive reads it and every draft of it through the second function; a content this
+    // module cannot read, as that of a file no browser has opened yet, says nothing, and then nothing is freed.
+    services.find(PARTS_IN_USE)?.register([IMAGE_KIND], async (workspace, id) => {
+      const entry = await documents.entry(workspace, id);
+      return entry && { names: [], revision: contentRevision(entry), drafts: [] };
+    }, async (_kind, content) => {
+      const document = imageDocument(content);
+      return document && (isInline(document) ? [] : [document.source.part]);
+    });
+    return { capabilities: capabilities(documents, context.app.log) };
   },
 };

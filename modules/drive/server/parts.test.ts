@@ -334,6 +334,28 @@ test("OD2: bytes a module kept for a file before parts move onto a part under th
   assert.equal(await parts.port.partEntry("default", "trashed", "../x"), undefined);
 });
 
+test("OD2: two moves of the same stored bytes at once leave one part, and both answer it", async () => {
+  const { base, memory, release, keys } = await setup();
+  const picture = randomBytes(40), name = "6f9619ff-8b86-d011-b42d-00cf4fc964ff";
+  // PostgreSQL lets two transactions look before either writes: the other move's row is there only as this one writes.
+  let others: Parameters<typeof base.putPart>[1] | undefined;
+  const repository: typeof base = { ...base, atomically: (change) => base.atomically((store) => change({ ...store, async putPart(workspace, row) {
+    if (others) await store.putPart(workspace, others);
+    return store.putPart(workspace, row);
+  } })) };
+  const parts = partsOf({ repository, access: filesAccess(repository, undefined), blobs: memory, release, limits: async () => ({ maxBytes: 1024, maxCount: 3 }), announce: async () => undefined });
+  const move = (bytes: Buffer) => parts.port.adoptPart("default", "doc", { bytes: chunked(bytes), mediaType: "image/png", name, by: "workspace", createdAt: 77 });
+  const first = await move(picture);
+  others = (await base.part("default", "doc", name))!;
+  await base.remove("default", ["doc"]);
+  await base.put("default", "ada", entry("doc"));
+  assert.deepEqual(await move(picture), first, "the part the other move wrote, not a file that is gone");
+  assert.deepEqual(await keys(), [others.blob], "the bytes written in vain are gone");
+  await base.remove("default", ["doc"]);
+  await base.put("default", "ada", entry("doc"));
+  assert.equal((await refused(move(randomBytes(40)))).code, "conflict", "other bytes under the name are refused as ever");
+});
+
 test("OD2: an agent's part for content kept in a worktree is taken although agent changes need review, and nothing else is waived", async () => {
   const { parts, state } = await setup();
   state.held = true;

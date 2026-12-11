@@ -146,7 +146,7 @@ export const knowledge: ServerModule = {
       } } },
     { type: "knowledge.search.rebuilding", version: 1,
       description: "An administrator requested a rebuild of the organization's derived local search index.",
-      data: { type: "object", properties: {}, additionalProperties: false } },
+      data: { type: "object", required: ["workspaceId"], properties: { workspaceId: { type: "string" } }, additionalProperties: false } },
     { type: "knowledge.person.erased", version: 1,
       description: "Every bitemporal version of knowledge facts about or attributed to a person was physically erased without retaining erased content.",
       data: { type: "object", required: ["userId", "factsDeleted", "relationsDeleted", "conflictsCleaned", "exclusionsDeleted"], properties: {
@@ -769,7 +769,7 @@ export const knowledge: ServerModule = {
         if (!context.scopes.includes("admin") && !administers(context.role)) throw new WorkspaceError("forbidden", "Only organization administrators rebuild their index.");
         if (!local.available) throw new WorkspaceError("not_enabled", "The embedded search engine is unavailable.");
         await local.rebuild(context.workspace);
-        await services.get(EVENTS).publish(context, "knowledge.search.rebuilding", {});
+        await services.get(EVENTS).publish(context, "knowledge.search.rebuilding", { workspaceId: context.workspace });
         return { queued: true };
       } },
       { definition: knowledgeBackendCapabilities.test, async run(_input, context) {

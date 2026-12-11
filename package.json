@@ -15,6 +15,9 @@
     "dev": "node scripts/dev.mjs",
     "dev:web": "node scripts/modules.mjs --web --development && vite",
     "build:client": "node --experimental-strip-types scripts/build-client.ts",
+    "build:engines": "node scripts/build-engines.mjs",
+    "engines:fetch": "node scripts/engines-fetch.mjs",
+    "test:engines": "node --experimental-strip-types --test \"engines/*/index.test.ts\"",
     "build": "node scripts/modules.mjs && tsc --noEmit && node --max-old-space-size=8192 node_modules/vite/bin/vite.js build && node scripts/budget.mjs && node scripts/licenses.mjs --notices dist/third-party-licenses.txt",
     "build:render": "node --max-old-space-size=8192 node_modules/vite/bin/vite.js build -c vite.render.config.ts",
     "covers": "node scripts/covers.mjs",
@@ -45,7 +48,7 @@
     "modules": "node scripts/modules.mjs",
     "features": "node scripts/features.mjs",
     "new:module": "node scripts/new-module.mjs",
-    "postinstall": "node scripts/features.mjs --install"
+    "postinstall": "node scripts/features.mjs --install && node scripts/engines-fetch.mjs --optional"
   },
   "dependencies": {
     "@ag-ui/core": "1.0.5",

@@ -485,8 +485,9 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: an agent 
       // The appointer is suspended: the appointment ends with their membership, whoever would have asked.
       const fifth = await ok<AgentDelegation>("standin.room.appoint", { room });
       assert.equal((await api.capability("organization.member.update", { userId: adaId, state: "suspended" }, admin)).status, 200);
-      await until(async () => (await api.database.apps.delegations!.get(fifth.id))?.ended === "appointer_left");
-      assert.equal(place.heard.some((each) => each.id === fifth.id && each.ended === "appointer_left"), true);
+      // Suspension ends the appointment asynchronously. The database can be visible just before the listener runs.
+      await until(async () => (await api.database.apps.delegations!.get(fifth.id))?.ended === "appointer_left"
+        && place.heard.some((each) => each.id === fifth.id && each.ended === "appointer_left"));
       assert.equal((await api.capability("organization.member.update", { userId: adaId, state: "active" }, admin)).status, 200);
       assert.equal((await run(fifth.id, "standin.voice.say", { room })).refused?.detail?.appointment?.ended, "appointer_left");
       // Removed from the organization, in another run: the same.

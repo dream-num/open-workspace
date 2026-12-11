@@ -387,14 +387,25 @@ export function knowledgeGraph({ store, sources, ontology, visiblePassages, peop
     const view = await viewOf(context);
     const relations = await store.relationsOf(context.workspace, ids, { limit: PAGE });
     const visible = await view.seen(relations);
+    // A hit can name an entity owned by a different resource. First prove the association through
+    // a readable witness. A second readable edge can then lead to another document about that entity.
+    const admitted = new Set<string>();
+    for (const edge of relations) {
+      const witnesses = visible.get(edge.id);
+      if (!witnesses) continue;
+      for (const id of [edge.from, edge.to]) {
+        const entity = view.entities.get(id);
+        if (!entity || entity.principal || !ids.includes(id)) continue;
+        if (entity.resource && keys.has(keyOf(entity.resource)) || witnesses.some(source => keys.has(keyOf(source.resource)))) admitted.add(id);
+      }
+    }
     const targets = new Map<string, { id: string; type: string; relation: string; resources: Set<string> }>();
     for (const edge of relations) {
       const sources = visible.get(edge.id);
       if (!sources) continue;
       for (const [from, to] of [[edge.from, edge.to], [edge.to, edge.from]]) {
-        const seed = view.entities.get(from), other = view.entities.get(to);
-        if (!ids.includes(from) || !seed || !other || other.principal) continue;
-        if (!(seed.resource && keys.has(keyOf(seed.resource))) && !sources.some(source => keys.has(keyOf(source.resource)))) continue;
+        const other = view.entities.get(to);
+        if (!admitted.has(from) || !other || other.principal || other.resource && keys.has(keyOf(other.resource))) continue;
         if (!targets.has(to) && targets.size === 10) continue;
         const target = targets.get(to) ?? { id: to, type: other.type, relation: edge.type, resources: new Set<string>() };
         if (other.resource) target.resources.add(keyOf(other.resource));

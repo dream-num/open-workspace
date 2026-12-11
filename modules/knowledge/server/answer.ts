@@ -60,6 +60,7 @@ export interface AnswerBitemporalHooks {
     context: ExecutionContext,
     window: BitemporalWindow,
     relatedResources?: readonly ResourceRef[],
+    onlyRelated?: boolean,
   ): Promise<{ facts: BitemporalFact[]; conflicts: { facts: BitemporalFact[] }[] }>;
   readableResourceKeys(context: ExecutionContext, resources: readonly ResourceRef[]): Promise<Set<string>>;
 }
@@ -160,7 +161,7 @@ export function knowledgeAnswers(
       }
 
       if (!shared && !requested && !facts.length && options?.bitemporal?.()) {
-        const factData = await options.bitemporal()!.factsForQuery(question, context, window, passages.map(p => p.resource));
+        const factData = await options.bitemporal()!.factsForQuery(question, context, window, passages.map(p => p.resource), !!input.entityType);
         facts = factData.facts;
         if (factData.conflicts.length) {
           const byId = new Map<string, BitemporalFact>();

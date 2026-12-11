@@ -264,6 +264,7 @@ export const knowledge: ServerModule = {
       },
     });
     const bitemporal = createBitemporalKnowledge({
+      authorization,
       async eraseIndexedPassages(workspace, ids) {
         await local.erase(workspace, ids);
         await scheduleSearch(workspace);
@@ -412,11 +413,13 @@ export const knowledge: ServerModule = {
       async (ids, { entity, ...filters }, context, shared) => {
         if (!ids.length) return [];
         if (entity) await graph.require(entity, context);
-        const rows = await store.searchPassages(context.workspace, ids, { ...filters, about: entity });
+        const filter = await index.entityFilter(filters.entityType, context);
+        const rows = await store.searchPassages(context.workspace, ids, { ...filters, entityType: filter.type, about: entity });
         const passages = rows.map(row => row.passage);
-        const allowed = await index.visible(context, passages, shared?.passages, undefined, filters.entityType);
+        const allowed = await index.visible(context, passages, shared?.passages, undefined, filter.type);
+        const matches = await filter.matches(passages.filter(p => allowed.has(p.id)).map(p => p.resource));
         const result = [];
-        for (const hit of passages) if (allowed.has(hit.id) && (!shared || await sharedRead(shared, hit.resource))) result.push(hit);
+        for (const hit of passages) if (allowed.has(hit.id) && matches(hit.resource, hit.id) && (!shared || await sharedRead(shared, hit.resource))) result.push(hit);
         return result;
       });
     const searchSources = { ...federated, async search(...args: Parameters<typeof federated.search>) {

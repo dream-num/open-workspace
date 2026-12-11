@@ -203,6 +203,10 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": the graph
   assert.deepEqual(expanded.relatedClues?.map(clue => clue.passage.resource.id).sort(), ["a1", "d1"]);
   assert.ok(expanded.relatedClues?.every(clue => clue.relation === "partOf" && clue.passage.anchor.kind === "file"));
   assert.doesNotMatch(JSON.stringify(expanded), /budget|pricing/);
+  const siblings = await told<KnowledgeSearchPage>("knowledge_search", { query: "announcement", expandEntities: true }, agent);
+  assert.deepEqual(siblings.passages.map(passage => passage.resource.id), ["a1"]);
+  assert.ok(siblings.relatedClues?.some(clue => clue.passage.resource.id === "d1"));
+  assert.doesNotMatch(JSON.stringify(siblings), /budget|pricing/);
   const decisions = await call("knowledge.search", { query: "Apollo", entityType: "Decision" }, bob);
   assert.deepEqual(decisions.passages.map((p: { resource: ResourceRef }) => p.resource.id), ["d1"]);
   const found = await told<EntitySearchResult>("knowledge_entity_search", { query: "Apollo launch", type: "Project" }, agent);

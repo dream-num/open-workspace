@@ -46,9 +46,9 @@ export function ownerInitialOf(name?: string | null): string {
   return ([...trimmed][0] ?? "?").toUpperCase();
 }
 
-/** Corner badge box size (px): roughly 46% of the main avatar diameter, floor 14px. */
+/** Corner badge diameter (px): half the main avatar diameter, floor 14px, so the face in it stays legible. */
 export function badgeSizeFor(size: number): number {
-  return Math.max(14, Math.round(size * 0.46));
+  return Math.max(14, Math.round(size * 0.5));
 }
 
 /** Resolves whether to render the composite owner-circle + AgentFace corner badge or standalone AgentFace. */
@@ -71,7 +71,8 @@ export function resolveAgentAvatarModel(input: AgentAvatarModelInput): AgentAvat
   }
 
   const badgeSize = badgeSizeFor(input.size);
-  const badgeFaceSize = Math.max(12, badgeSize - 4);
+  // The round badge has no border: its white ring is drawn outside it, so the face fills the whole badge.
+  const badgeFaceSize = badgeSize;
   return {
     composite: wantComposite,
     resolvedFace,

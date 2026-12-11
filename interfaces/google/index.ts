@@ -47,6 +47,7 @@ export const google: InterfacePack = {
     opticalSizes: [20, 24, 48],
     products: {
       sprite: productSprite,
+      panelSymbols: { flows: "panel-flows" },
       colors: {
         company: "#5069ca", mail: "#f56858", meet: "#097f96", chat: "#1aab73",
         contacts: "#4f89fa", groups: "#7746c0", drive: "#22a2b2", calendar: "#3267da",

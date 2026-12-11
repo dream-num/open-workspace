@@ -79,20 +79,37 @@ test("Decisions, Forms and Sites show their own product marks on their home page
   }
 });
 
-test("the Drive panel button, panel title and launcher share the Flows mark", async ({ page }) => {
-  await page.goto("/#/files");
+test("Chat opens a monochrome Flows panel and the launcher opens the colored product", async ({ page }) => {
   const button = page.getByRole("button", { name: "Flows", exact: true });
-  const mark = button.locator("use");
-  await expect(mark).toHaveAttribute("href", /#app-flows$/);
-  const artwork = (await mark.getAttribute("href"))!;
-  await expect(button.locator("svg")).toHaveAttribute("width", "24");
-  await button.click();
+  for (const route of ["/files", "/mail", "/flows"]) {
+    await page.goto(`/#${route}`);
+    await expect(page.getByRole("button", { name: "Apps", exact: true })).toBeVisible();
+    await expect(button).toHaveCount(0);
+  }
+  await page.goto("/#/chat");
   const panel = page.getByRole("complementary", { name: "Flows", exact: true });
-  await expect(panel.getByRole("heading", { name: "Flows" })).toBeVisible();
-  await expect(panel.locator("header use")).toHaveAttribute("href", artwork);
-  await page.keyboard.press("Escape");
+  await button.hover();
+  await expect(page.getByRole("tooltip")).toHaveText("Flows");
+  await page.mouse.move(0, 0);
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme });
+    await expect(button.locator("use")).toHaveAttribute("href", /#panel-flows$/);
+    await expect(button).toHaveCSS("width", "40px");
+    await expect(button).toHaveCSS("height", "40px");
+    await expect(button.locator("svg")).toHaveAttribute("width", "24");
+    await expect(button).toHaveCSS("color", await page.getByRole("button", { name: "Apps", exact: true }).evaluate(el => getComputedStyle(el).color));
+    await button.click();
+    await expect(panel.getByRole("heading", { name: "Flows" })).toBeVisible();
+    await expect(page).toHaveURL(/#\/chat$/);
+    await page.keyboard.press("Escape");
+    await expect(panel).toHaveCount(0);
+  }
   await page.getByRole("button", { name: "Apps", exact: true }).click();
-  await expect(page.locator(".apps-card").getByRole("link", { name: "Flows", exact: true }).locator("use")).toHaveAttribute("href", artwork);
+  const app = page.locator(".apps-card").getByRole("link", { name: "Flows", exact: true });
+  await expect(app.locator("use")).toHaveAttribute("href", /#app-flows$/);
+  await app.click();
+  await expect(page.locator(".ph-logo use")).toHaveAttribute("href", /#app-flows$/);
+  await expect(button).toHaveCount(0);
 });
 
 test("My agents and the header's assistant button use the same star artwork", async ({ page }) => {

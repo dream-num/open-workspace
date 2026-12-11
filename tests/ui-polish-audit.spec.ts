@@ -192,20 +192,8 @@ test.describe("UI polish, layout & interactive health audit", () => {
       await page.keyboard.press("Escape");
       await expect(page.getByRole("menu")).toHaveCount(0);
 
-      // MD3 header icon buttons: uniform 40x40 circular targets, crisp 24px Flows icon, and MD3 plain tooltip on hover
-      const flowsBtn = page.getByRole("button", { name: /^Flows$/ });
-      await expect(flowsBtn).toHaveCSS("width", "40px");
-      await expect(flowsBtn).toHaveCSS("height", "40px");
-      const flowsSvgBox = (await flowsBtn.locator("svg").boundingBox())!;
-      expect(Math.round(flowsSvgBox.width)).toBe(24);
-      expect(Math.round(flowsSvgBox.height)).toBe(24);
-      await flowsBtn.hover();
-      const tooltip = page.getByRole("tooltip");
-      await expect(tooltip).toBeVisible();
-      await expect(tooltip).toHaveText("Flows");
-      const tipBox = (await tooltip.boundingBox())!;
-      expect(tipBox.x).toBeGreaterThanOrEqual(8);
-      expect(tipBox.x + tipBox.width).toBeLessThanOrEqual(1440 - 8);
+      // Drive offers Flows through the launcher. Its quick action belongs to Chat.
+      await expect(page.getByRole("button", { name: /^Flows$/ })).toHaveCount(0);
 
       // Tasks is in the Apps menu by default (not top-right) and can be pinned to the top bar as a 40x40 target
       await expect(page.locator('button[data-panel="calendar"]')).toHaveCount(0);

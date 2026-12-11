@@ -1,11 +1,13 @@
 # Open Workspace supplementary requirements: Flows
 
-Version: 1.2
-Date: 2026-11-23
+Version: 1.3
+Date: 2026-12-11
 Main document: [Open Workspace architecture requirements](requirements.md) v1.2
 For: product, the automation module and its interface, every module that offers starters and steps, the Workspace Agent, Admin, testing
 
 Written in English from the owner's statement of 2026-11-21, which was in Chinese: the workspace's automation needs a place in the menu and a design of its own; it follows Google, is shown as a flowchart, and is a verified process underneath; where Google gives no reference, the most widely used workflow engines do. Google's reference is Workspace Studio, formerly Workspace Flows: flows made of a starter and steps, built by describing them to Gemini, from a template or by hand, with AI steps such as Ask Gemini and Decide and a Check if condition, reached from an icon beside Gemini in every app and at its own address, with Discover, My agents and Activity. Version 1.1, of the same day, aligns a flow's format with the open standard for workflows, as the owner asked (FLW-015). Version 1.2, of 2026-11-23, adds FLW-016 with FAT-13 to FAT-15: after Workspace Studio's steps were read one by one ([ui/flows.md](ui/flows.md#what-studio-can-do-read-on-2026-11-23)), the owner asked for three things it has and this document did not name, an AI step that applies the person's skills, an answer shaped as a list for a loop, and making a document, a presentation or a research report as a step. The choices are in [decision 0034](decisions/0034-flows.md) and [decision 0036](decisions/0036-flows-in-open-workflow.md); [design/automation.md](design/automation.md) is the design.
+
+Version 1.3 restricts the Flows header action to Chat and keeps manual execution in the quick panel (FLW-001, FLW-002, FAT-01).
 
 What follows are requirements to implement and accept, not a description of code. Ids, names and protocols are proposals and may change as long as their meaning is kept.
 
@@ -26,11 +28,11 @@ A person automates their work in **Flows**: they say what should happen, see it 
 
 ### 2.1 Where it lives
 
-**FLW-001 P0 An app of its own, and a way in from every app**
-Flows is an app in the launcher, with its own address, and every app's header has a Flows button beside Copilot's that opens the same panel, as Workspace Studio's icon sits beside Gemini. Its pages are **Discover** (templates, by goal), **My flows** (mine and those shared with me, on or off, with their last runs) and **Activity** (runs, newest first). Flows is installed with the automation module and turned on and off per organization like any service (decision 0024).
+**FLW-001 P0 An app of its own and a quick panel in Chat**
+Flows is an app in the launcher, with its own address, and Chat offers a monochrome header action that opens a quick panel alongside the conversation. Its pages are **Discover** (templates, by goal), **My flows** (mine and those shared with me, on or off, with their last runs) and **Activity** (runs, newest first). Flows is installed with the automation module and turned on and off per organization like any service (decision 0024).
 
 **FLW-002 P0 Starting a flow from where one works**
-A flow with a manual starter can be run from the Flows panel of any app, from Copilot by typing @ and its name, with the values it asks for, and from a button a flow adds to a document's or a space's menu where its starter allows it.
+A flow with a manual starter can be run from the Flows panel in Chat, from Copilot by typing @ and its name, with the values it asks for, and from a button a flow adds to a document's or a space's menu where its starter allows it.
 
 ### 2.2 Making a flow
 
@@ -109,7 +111,7 @@ Flows use the same lowercase capability ids as other modules (AGF-001). Under `a
 
 | Id | Scenario | What must be observed |
 | --- | --- | --- |
-| FAT-01 | From the launcher and from the Flows button in Docs | The same Flows app opens on Discover, My flows and Activity |
+| FAT-01 | From the launcher and from the Flows button in Chat | The launcher opens the Flows app. The Chat button opens Discover, My flows and Activity in a side panel and manual execution keeps the conversation open |
 | FAT-02 | Ada describes "when a mail with an invoice arrives, extract the amount and due date, add a row to the Invoices sheet, and tell me in Chat if it is over 1,000" | A flowchart appears: the mail starter, an Extract step, an Add row step, a Check if with two paths, a Chat message on one; nothing has run |
 | FAT-03 | Ada removes the sheet's column the Add row step writes to, then tries to turn the flow on | The check fails on that card, saying which input no longer fits and how to fix it; the flow stays off |
 | FAT-04 | Ada adds a step at the + inside the "over 1,000" path and drags another step to the end | The chart redraws; no step is left unconnected; variables that are no longer available on a path are flagged |

@@ -132,7 +132,7 @@ The app is compared on the light theme at 1440px, and that is all Workspace Stud
 | My flows and Activity | A pair of library links above the active view, 72 px flow rows on tonal surfaces, state badges and switches | Studio's My agents and Activity lists |
 | The flowchart | In the desktop editor, a top-level action measures 600 × 64 px, with 12 px corners and a 40 px icon tile. Inside a branch, cards use up to 320 px each. Run history uses its own 320 px chart cards and 32 px icon tiles. The editor keeps its 24 px insertion points, parallel paths and framed loops | Studio's steps as cards, drawn as a flowchart as the owner asked (decision 0034) |
 | The step's panel | A 576 px sheet beside the desktop editor with 16 px corners and 48 px fields. On a narrow phone the sheet is below the canvas. The run details sheet uses the separate 380 px desktop layout | Studio's panel to configure the selected step |
-| The panel in every app | A 40 px round button by the apps launcher; a sheet 400 px wide from 64 px below the top to 8 px above the bottom, 16 px corners, the menu elevation | Gemini's and Studio's panels beside an app |
+| The quick panel in Chat | A 24 px monochrome outline in a 40 px button immediately before the apps launcher. Its title is text only. A successful manual submission shows Activity beside Chat; a 320 px panel below the Chat header with an 8 px bottom inset, 16 px corners, the menu elevation | Gemini's and Studio's panels beside an app |
 
 When Skills is available, the create menu opens the new skill form or creates a flow. Otherwise it opens a blank flow directly.
 

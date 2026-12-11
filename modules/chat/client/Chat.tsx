@@ -6,6 +6,7 @@ import { appById, appName, turnedOff, type AppIdentity, type AppPageProps } from
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useSession } from "@open-workspace/client-core/account";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { AppPanels } from "@open-workspace/client-core/panels";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { AppDisplayName, AppsLauncher, appPath, errorText, Popover, ProductIcon } from "@open-workspace/client-core/shell";
 import { ArrowDown, ArrowUp, AtSign, BellOff, Check, CirclePause, ChevronDown, ChevronRight, Clock3, EllipsisVertical, FolderInput, House, Menu, MessageSquarePlus, Pencil, Pin, Plus, Search, Settings, Star, Trash2, X } from "@open-workspace/client-core/ui/icons";
@@ -269,7 +270,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
         {permission === "default" && <button type="button" onClick={() => void Notification.requestPermission().then(setPermission)}>{t("chat.allowBrowserNotifications")}</button>}
       </Popover>}
       {offered && <button type="button" className="ch-icon-button" aria-label={t("chat.settings.title")} title={t("chat.settings.title")} onClick={() => setSettingsOpen(true)}><Settings size={24}/></button>}
-      <AppsLauncher current={app.id}/>
+      <AppsLauncher current={app.id} beforeLauncher={<AppPanels current={app.id}/>}/>
       <AccountMenu/>
     </div>
   </header>;

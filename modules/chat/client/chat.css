@@ -12,6 +12,15 @@
 .ch h1, .ch h2, .ch p { margin: 0; }
 .ch :focus-visible { outline: 2px solid var(--ow-color-primary); outline-offset: 2px; }
 
+/* The quick panel follows the actual header height, including its second row on phones. */
+.ch:has(.ow-panel) { --ch-quick-width: min(320px, calc(100vw - 16px)); }
+.ch-bar:has(.ow-panel) { position: relative; }
+.ch-bar .ow-panel-button { color: var(--ow-color-on-surface-variant); }
+.ch-bar .ow-panel { position: absolute; top: 100%; bottom: auto; height: calc(100dvh - 100% - 8px); width: var(--ch-quick-width); background: var(--ow-color-surface); }
+@media (min-width: 1024px) {
+  .ch-bar:has(.ow-panel) + .ch-layout { margin-inline-end: calc(var(--ch-quick-width) + 8px); }
+}
+
 /* Bar */
 .ch-bar { flex: 0 0 auto; height: var(--ow-control-height-64); padding: 8px; display: grid; grid-template-columns: minmax(max-content, 280px) minmax(0, 722px) 1fr; align-items: center; column-gap: 24px; }
 .ch-bar-start, .ch-bar-end { display: flex; align-items: center; gap: 4px; }

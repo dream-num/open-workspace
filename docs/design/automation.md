@@ -144,7 +144,7 @@ A flow is data that runs the same way every time; an agent judges. They meet whe
 
 [requirements-flows.md](../requirements-flows.md) and [decision 0034](../decisions/0034-flows.md) give the app its place and its rules; this is how it is put together.
 
-**Where.** An app in the launcher, and a panel beside Copilot's in every app's header, as Workspace Studio sits beside Gemini. Discover lists templates by goal, My flows the person's flows and those shared with them, Activity the runs.
+**Where.** An app in the launcher, and a quick panel that opens from the Chat header. Discover lists templates by goal, My flows the person's flows and those shared with them, Activity the runs.
 
 **The definition is an Open Workflow document, and a tree** ([decision 0036](../decisions/0036-flows-in-open-workflow.md)). Its `schedule` is the starter and its `do` the sequence; a `switch`, a `for` or a `fork` holds sequences of its own. A step is a `call` of a function in the catalog the registry publishes, one per capability and version, with its inputs filled from literals, variable chips or the DSL's runtime expressions over earlier outputs; waits, approvals and callbacks are `wait` and `listen`, failure paths `try`. Nothing in the document is a position on a screen.
 

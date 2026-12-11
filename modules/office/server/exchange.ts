@@ -36,7 +36,7 @@ import { BUS } from "@open-workspace/server-core/bus";
 import { CAPABILITIES, contextFor } from "@open-workspace/server-core/capabilities";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import { reviewHeld } from "@open-workspace/server-core/document-review";
-import { callerOf, DOCUMENTS, EDITOR_SNAPSHOTS } from "@open-workspace/server-core/documents";
+import { callerOf, DOCUMENTS, EDITOR_SNAPSHOTS, PARTS_IN_USE } from "@open-workspace/server-core/documents";
 import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { toolChanges } from "./tool-changes.ts";
@@ -59,10 +59,10 @@ import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import type { UnitAction } from "@univerjs/protocol";
 import { checklistCommitDatabase, checklistSubmission } from "./checklist-commit.ts";
 import { brandedBlankSnapshot, readBrandingDefaults } from "./branding.ts";
-import { COLLABORATION, createMeetingHistoryWrapper, isFileUnit, setUpCollaboration } from "./collaboration.ts";
+import { COLLABORATION, createMeetingHistoryWrapper, isFileUnit, setUpCollaboration, unitTypes } from "./collaboration.ts";
 import { EMBEDDED_FILES } from "./embedded-files.ts";
 import { partsFileStore, UNIT_HINT } from "./embedded-parts.ts";
-import { inlinePicturesToParts } from "./pictures.ts";
+import { inlinePicturesToParts, partNamesIn } from "./pictures.ts";
 import { movePictures } from "./pictures-move.ts";
 import { CALL_PRESENTATIONS, PRESENTATION_COLLAB } from "@open-workspace/server-core/call-presentations";
 import { PENDING_CHANGES_PORT } from "@open-workspace/server-core/pending-changes";
@@ -100,7 +100,7 @@ const settings: ConfigDefinition[] = [officeLicenseSetting, {
  */
 export const exchange: ServerModule = {
   manifest: {
-    id: "exchange", version: "0.1.0", platform: 1, requires: [COLLABORATION_STORAGE, CONFIGURATION], optional: [DOCUMENTS, BLOB_STORAGE, MEMBERSHIPS, SERVICE_ACCOUNTS, TASKS, EVENTS, PASSAGE_SOURCES, BUS, OFFICE_REPOSITORY, CAPABILITIES, SERVER_SKILLS, { ...CALL_PRESENTATIONS, lookup: "on-use" }, { ...PENDING_CHANGES_PORT, lookup: "on-use" }, { ...BASE_RECORD_LOCKS, lookup: "on-use" }, { ...APPROVAL_BASE_RECORD_LOCKS, lookup: "on-use" }, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }],
+    id: "exchange", version: "0.1.0", platform: 1, requires: [COLLABORATION_STORAGE, CONFIGURATION], optional: [DOCUMENTS, BLOB_STORAGE, PARTS_IN_USE, MEMBERSHIPS, SERVICE_ACCOUNTS, TASKS, EVENTS, PASSAGE_SOURCES, BUS, OFFICE_REPOSITORY, CAPABILITIES, SERVER_SKILLS, { ...CALL_PRESENTATIONS, lookup: "on-use" }, { ...PENDING_CHANGES_PORT, lookup: "on-use" }, { ...BASE_RECORD_LOCKS, lookup: "on-use" }, { ...APPROVAL_BASE_RECORD_LOCKS, lookup: "on-use" }, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }],
     provides: [COLLABORATION, DOCUMENT_EXPORT, EDITOR_SNAPSHOTS, WORKTREE_ENGINE, PDF_PASSAGES, PRESENTATION_COLLAB, EMBEDDED_FILES], configuration: translateSettings(settings, { "zh-CN": settingsZhCN }),
     privileges: [
       {
@@ -409,7 +409,49 @@ export const exchange: ServerModule = {
     }
     services.provide(WORKTREE_ENGINE, sdkWorktrees({ worktrees: worktreeService, main: collaborating.collaboration, dataOf: collaborating.dataOf }));
 
+    /*
+     * Which parts a document's content uses now (OD2): its current content and every worktree still open on it, read
+     * as the workspace, for Drive when a person frees a file's space. A document whose unit is not made yet is read
+     * from what Drive keeps. What only the history names is not in use: an older version then shows it as removed.
+     */
     const trusted = { userID: "workspace", customData: { trusted: true } };
+    services.find(PARTS_IN_USE)?.register(Object.keys(unitTypes), async (workspace, id) => {
+      const unit = await service.dbAdapter.getUnit({ ...trusted, request: {} }, id);
+      const names = new Set<string>();
+      let revision: number;
+      const type = unit?.type;
+      if (unit) {
+        if (!isFileUnit(unit.metadata) || unit.metadata.workspace !== workspace) return undefined;
+        const loaded = await service.getUnitLoadDataWithBlocks({ unitID: id, type: unit.type, revision: 0 }, trusted);
+        for (const name of await partNamesIn(await collaborating.dataOf(unit.type, loaded))) names.add(name);
+        revision = loaded.targetRevision;
+      } else {
+        const source = await documents?.coverSource?.(workspace, id);
+        if (!source) return undefined;
+        for (const name of await partNamesIn(source.snapshot)) names.add(name);
+        revision = source.revision;
+      }
+      const drafts: string[] = [];
+      // A document whose unit is not made yet has no worktree either: one branches from the unit.
+      if (type === undefined) return { names: [...names], revision, drafts };
+      const unitType = type;
+      for (const worktree of await reviews?.worktrees(workspace, id) ?? []) {
+        if (worktree.state !== "written" && worktree.state !== "submitted") continue;
+        const loaded = await worktreeService.getUnitLoadData({ worktreeID: worktree.id, unitID: id, type: unitType, revision: 0 }, trusted);
+        // A sheet's cells, and the pictures in them, are kept in blocks beside the snapshot, which names them.
+        const sheetBlocks = [];
+        for (const { blocks } of Object.values(loaded.snapshot.workbook?.blockMeta ?? {})) {
+          for (const blockID of blocks) {
+            const { block } = await worktreeService.getSheetBlock({ worktreeID: worktree.id, unitID: id, type: unitType, blockID }, trusted);
+            if (block) sheetBlocks.push(block);
+          }
+        }
+        for (const name of await partNamesIn(await collaborating.dataOf(unitType, { ...loaded, sheetBlocks }))) names.add(name);
+        drafts.push(worktree.id);
+      }
+      return { names: [...names], revision, drafts };
+    });
+
     // The pictures the SDK kept before parts move onto parts of their documents' files, where the worker runs, in the
     // background, each time the server starts; a picture moved already is passed over (pictures-move.ts).
     const moving = new AbortController();

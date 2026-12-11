@@ -10,7 +10,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Caller, NewFilePart, StoredFilePart } from "@open-workspace/server-core/documents";
 import { partsFileStore, UNIT_HINT } from "./embedded-parts.ts";
-import { inlinePicturesToParts } from "./pictures.ts";
+import { inlinePicturesToParts, partNamesIn } from "./pictures.ts";
 import { movePictures } from "./pictures-move.ts";
 
 /*
@@ -214,4 +214,16 @@ test("OD2: the pictures a content carries inline, as an import makes them, becom
   const refused = { drawings: { a: { imageSourceType: "BASE64", source: dataUrl } } };
   assert.equal(await inlinePicturesToParts(refused, async () => undefined), 0);
   assert.equal(refused.drawings.a.source, dataUrl);
+});
+
+test("OD2: the parts a content names are found in every kind's place for pictures and attachments", async () => {
+  const sheetDrawings = { sheet1: { data: { d1: { imageSourceType: "UUID", source: "sheet-float" } }, order: ["d1"] } };
+  const snapshot = {
+    drawings: { a: { imageSourceType: "UUID", source: "doc-picture" }, b: { imageSourceType: "URL", source: "https://example.com/x.png" }, c: { imageSourceType: "BASE64", source: "data:image/png;base64,AA==" } },
+    resources: [{ name: "SHEET_DRAWING_PLUGIN", data: JSON.stringify(sheetDrawings) }],
+    slides: { s: { elements: { i: { type: "image", source: "slide-picture" }, m: { type: "media", source: "slide-video" }, t: { type: "text", source: "no-picture" } } } },
+    background: { type: "image", source: "board-background" },
+    attachments: [{ id: "x", sourceType: "UUID", source: "base-attachment" }, { sourceType: "UUID", source: "../not-a-name" }],
+  };
+  assert.deepEqual((await partNamesIn(snapshot)).sort(), ["base-attachment", "board-background", "doc-picture", "sheet-float", "slide-picture", "slide-video"]);
 });

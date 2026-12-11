@@ -1,3 +1,5 @@
+import { FILE_PART_NAME } from "@open-workspace/core/file-parts";
+
 /*
  * The pictures and attachments a document's content names (OD2): every kind of the editors keeps one as an object
  * with its bytes' place in `source` and how to read it beside it, `imageSourceType` for a picture (a drawing in a doc,
@@ -63,6 +65,17 @@ async function walk(value: unknown, visit: (reference: Reference) => boolean | P
     } else if (isObject(child) && await walk(child, visit, seen)) changed = true;
   }
   return changed;
+}
+
+/** The names of the files a document's content names: its pictures' and attachments' parts, each once. */
+export async function partNamesIn(snapshot: unknown): Promise<string[]> {
+  const names = new Set<string>();
+  await walk(snapshot, ({ holder, type }) => {
+    const source = holder.source as string;
+    if (type === "UUID" && FILE_PART_NAME.test(source)) names.add(source);
+    return false;
+  });
+  return [...names];
 }
 
 const DATA_URL = /^data:([^;,]*)(?:;[^,]*)?;base64,([\s\S]*)$/i;

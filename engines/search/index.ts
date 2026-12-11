@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 
 export interface SearchDocument {
@@ -93,9 +94,16 @@ function load() {
     ? ((process.report.getReport() as { header: { glibcVersionRuntime?: string } }).header.glibcVersionRuntime ? "-gnu" : "-musl")
     : process.platform === "win32" ? "-msvc" : "";
   const platform = process.platform + "-" + process.arch + suffix;
-  for (const source of ["./search.node", "@universpace/engine-search-" + platform, "../../.data/engines-cache/search-" + platform + ".node"]) {
+  for (const source of ["./search.node", "@universpace/engine-search-" + platform, "cache"]) {
     try {
-      const binding = require(source) as { createIndex?: (directory: string, writers: number, heap: number) => SearchEngine };
+      let path = source;
+      if (source === "cache") {
+        // Source installations use the same lockfile fingerprint as the release asset.
+        const lock = readFileSync(new URL("../Cargo.lock", import.meta.url), "utf8").replaceAll("\r\n", "\n");
+        const version = createHash("sha256").update(lock).digest("hex").slice(0, 16);
+        path = "../../.data/engines-cache/search-" + platform + "-" + version + ".node";
+      }
+      const binding = require(path) as { createIndex?: (directory: string, writers: number, heap: number) => SearchEngine };
       if (typeof binding.createIndex === "function") return binding.createIndex;
     } catch {
       // An absent package or a binary for another ABI must not prevent startup.

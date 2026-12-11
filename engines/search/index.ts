@@ -43,6 +43,7 @@ export interface SearchBatch {
   documents: readonly SearchDocument[];
   checkpoint: SearchCheckpoint;
   previous?: SearchCheckpoint;
+  acls?: readonly { resource: string; aclTokens: readonly string[]; labels: readonly string[] }[];
   /** Reclaim deleted terms before acknowledging an erasure. */
   purge?: boolean;
 }
@@ -75,7 +76,7 @@ export function isSearchCorruption(error: unknown): boolean {
 function load() {
   const require = createRequire(import.meta.url);
   const suffix = process.platform === "linux"
-    ? ((process.report.getReport().header as { glibcVersionRuntime?: string }).glibcVersionRuntime ? "-gnu" : "-musl")
+    ? ((process.report.getReport() as { header: { glibcVersionRuntime?: string } }).header.glibcVersionRuntime ? "-gnu" : "-musl")
     : process.platform === "win32" ? "-msvc" : "";
   const platform = process.platform + "-" + process.arch + suffix;
   for (const source of ["./search.node", "@universpace/engine-search-" + platform, "../../.data/engines-cache/search-" + platform + ".node"]) {
@@ -93,17 +94,52 @@ export function createSearchEngine(options: SearchEngineOptions): SearchEngine |
   if (!create) return;
   const native = create(options.directory, options.maxOpenWriters ?? 8, options.writerHeapBytes ?? 24 * 1024 * 1024);
   const key = (workspace: string) => createHash("sha256").update(workspace).digest("hex");
+  const idle = new Map<string, NodeJS.Timeout>();
+  const failures = new Map<string, unknown>();
+  function cancel(workspace: string) {
+    clearTimeout(idle.get(workspace));
+    idle.delete(workspace);
+  }
+  function check(workspace: string) {
+    if (!failures.has(workspace)) return;
+    const error = failures.get(workspace);
+    failures.delete(workspace);
+    throw error;
+  }
+  // Background sync commits in one call. Only the explicit staging API can leave a writer idle.
+  async function stage(workspace: string, write: (id: string) => Promise<void>) {
+    check(workspace);
+    cancel(workspace);
+    const id = key(workspace);
+    await write(id);
+    idle.set(workspace, setTimeout(() => {
+      idle.delete(workspace);
+      native.commit(id).catch(error => failures.set(workspace, error));
+    }, 60_000).unref());
+  }
   return {
     applyBatch: (workspace, batch) => native.applyBatch(key(workspace), batch),
-    upsertBatch: (workspace, docs) => native.upsertBatch(key(workspace), docs),
-    deleteByResources: (workspace, resources) => native.deleteByResources(key(workspace), resources),
-    deleteByPids: (workspace, pids) => native.deleteByPids(key(workspace), pids),
-    updateResourceAcl: (workspace, resource, aclTokens, labels) => native.updateResourceAcl(key(workspace), resource, aclTokens, labels),
-    commit: (workspace, checkpoint) => native.commit(key(workspace), checkpoint),
-    checkpoint: workspace => native.checkpoint(key(workspace)),
+    upsertBatch: (workspace, docs) => stage(workspace, id => native.upsertBatch(id, docs)),
+    deleteByResources: (workspace, resources) => stage(workspace, id => native.deleteByResources(id, resources)),
+    deleteByPids: (workspace, pids) => stage(workspace, id => native.deleteByPids(id, pids)),
+    updateResourceAcl: (workspace, resource, aclTokens, labels) => stage(workspace, id => native.updateResourceAcl(id, resource, aclTokens, labels)),
+    async commit(workspace, checkpoint) {
+      check(workspace);
+      cancel(workspace);
+      await native.commit(key(workspace), checkpoint);
+    },
+    checkpoint: async workspace => (await native.checkpoint(key(workspace))) ?? undefined,
     search: (workspace, words, filter, limit, after) => native.search(key(workspace), words, filter, limit, after),
-    dropWorkspace: workspace => native.dropWorkspace(key(workspace)),
+    async dropWorkspace(workspace) {
+      cancel(workspace);
+      failures.delete(workspace);
+      await native.dropWorkspace(key(workspace));
+    },
     stats: workspace => native.stats(key(workspace)),
-    close: () => native.close(),
+    async close() {
+      for (const workspace of idle.keys()) cancel(workspace);
+      await native.close();
+      for (const workspace of failures.keys()) check(workspace);
+    },
   };
 }

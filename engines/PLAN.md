@@ -6,9 +6,11 @@ How the steps of [README.md](README.md) are carried out, by the design in [DESIG
 
 Settled by [decision 0015](../docs/decisions/0015-calls-meetings-and-minutes.md): mediasoup from npm, sherpa-onnx from npm for speech, each in an optional service under `services/` ([decision 0016](../docs/decisions/0016-heavy-work-optional-and-queued.md)). Neither is Rust and neither gets a directory here. A Rust implementation of `RtcProvider` is a later step of its own, evaluated like any engine.
 
-## Later: Engines written here
+## SR: Embedded search (SRC-001 to SRC-014)
 
-1. CI that builds and tests Rust and publishes binaries per platform
+1. Use Tantivy behind an asynchronous TypeScript API. Verify ranking, exact filters, stable cursors, change checkpoints and physical deletion with the native binding.
+2. Build the native modules in the shared Cargo workspace and ship only the matching binary per platform.
+3. Verify the integrated Knowledge provider with both databases and the reference workload (KNO-050).
 
 ## Every step
 

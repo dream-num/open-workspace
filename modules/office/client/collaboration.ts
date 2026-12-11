@@ -1,4 +1,4 @@
-import { ICommandService, LocaleService, UniverInstanceType, UserManagerService, type Plugin, type PluginCtor, type Univer } from "@univerjs/core";
+import { ICommandService, IMentionIOService, LocaleService, UniverInstanceType, UserManagerService, type Plugin, type PluginCtor, type Univer } from "@univerjs/core";
 import type { FUniver } from "@univerjs/core/facade";
 import { UniverCollaborationPlugin } from "@univerjs-pro/collaboration";
 import { CollaborationController, CollaborationStatus, DataLoaderService, getLocalCacheKey, ILocalCacheService, MemberService, UniverCollaborationClientPlugin } from "@univerjs-pro/collaboration-client";
@@ -17,6 +17,7 @@ import { officeReviewCapabilities, type DocumentWorktree } from "@open-workspace
 import type { OfficeKind } from "./kinds";
 import type { OfficeMountOptions } from "./session";
 import { agentApp, onAgentPage, setAgentApp, takeHeldToken } from "./agent-page";
+import { WorkspaceMentionIOService } from "./mention-io";
 import { translateText } from "@open-workspace/client-core/i18n";
 import { type PackLanguage, packLanguage, univerLocale } from "./commands";
 
@@ -176,8 +177,11 @@ export async function collaborationPlugins(
       authzUrl: view || (presentation?.role === "follower" && !(fileCapabilities?.canEdit || fileCapabilities?.canComment))
         ? `${base()}/authz/view`
         : `${base()}/authz`,
+      // The people the SDK asks for come from the workspace's directory: its own source asks a route the workspace
+      // does not serve (MN2, mention-io.ts).
+      override: [[IMentionIOService, { useClass: WorkspaceMentionIOService }], ...view?.override ?? []],
       // Shown from the SDK's own configuration, such as the merge preview's snapshot in memory: no session, no saves.
-      ...(view ? { enableCollaboration: false, ...(view.override ? { override: view.override } : {}) } : {}),
+      ...(view ? { enableCollaboration: false } : {}),
       snapshotServerUrl: view?.snapshotServerUrl ?? branch?.snapshotServerUrl ?? `${base()}/snapshot`,
       collabSubmitChangesetUrl: branch?.collabSubmitChangesetUrl ?? `${base()}/comb`,
       collabWebSocketUrl: `${branch?.collabWebSocketUrl ?? `${base().replace(/^http/, "ws")}/comb/connect`}${forUnit}`,

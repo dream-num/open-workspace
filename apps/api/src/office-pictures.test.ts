@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { Readable } from "node:stream";
-import { test, type TestContext } from "node:test";
+import { after, test, type TestContext } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { deflateRawSync, inflateRawSync } from "node:zlib";
@@ -22,7 +22,7 @@ import type { FileView } from "@open-workspace/core/files";
 import type { PersonalStorageSummary } from "@open-workspace/core/storage-quota";
 import type { DocumentWorktree } from "@open-workspace/core/office-review";
 import { removeTestDirectory } from "@open-workspace/database/testing/directory";
-import { startTestPostgres } from "@open-workspace/database/testing/postgres";
+import { startTestPostgres, type TestPostgres } from "@open-workspace/database/testing/postgres";
 import { PARTS_IN_USE, type PartsInUseReaders } from "@open-workspace/server-core/documents";
 import type { ServerModule } from "@open-workspace/server-core/module";
 import { installed } from "./modules.ts";
@@ -66,14 +66,21 @@ function zipMembers(zip: Buffer, prefix: string): Buffer[] {
 
 interface Stores { data: string; url?: string }
 
+// Every scenario closes its servers as it ends, and what they kept goes once all have: a server whose database or
+// directory went first waits for it.
+let postgres: Promise<TestPostgres> | undefined;
+const directories: string[] = [];
+after(async () => {
+  await (await postgres)?.stop();
+  for (const directory of directories) removeTestDirectory(directory);
+});
+
 /** A database and a data directory, kept for the servers a scenario starts one after another. */
-async function stores(context: TestContext, engine: Engine): Promise<Stores> {
+async function stores(engine: Engine): Promise<Stores> {
   const data = await mkdtemp(join(tmpdir(), "office-pictures-"));
-  context.after(() => removeTestDirectory(data));
+  directories.push(data);
   if (engine === "sqlite") return { data };
-  const pg = await startTestPostgres();
-  context.after(() => pg.stop());
-  return { data, url: await pg.database() };
+  return { data, url: await (await (postgres ??= startTestPostgres())).database() };
 }
 
 async function on(context: TestContext, engine: Engine, where: Stores, settings: Record<string, string> = {}) {
@@ -174,7 +181,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
   const where = engine === "sqlite" ? "SQLite" : "PostgreSQL";
 
   test(`OD2-AT-11, OD2-AT-12 and OD2-AT-13 on ${where}: a picture placed in a document is a part of its file, read under its access, copied with it and exported`, async (context) => {
-    const server = await on(context, engine, await stores(context, engine), { WORKSPACE_FILES_MAX_PART_MEGABYTES: "1" });
+    const server = await on(context, engine, await stores(engine), { WORKSPACE_FILES_MAX_PART_MEGABYTES: "1" });
     const { ok, tool, upload, picture, parts, person, content, exported } = server;
     const ada = await person("ada", "member");
     const grace = await person("grace", "member");
@@ -209,7 +216,10 @@ for (const engine of ["sqlite", "postgres"] as const) {
     // A name is nobody's without its document; a viewer adds none; a picture larger than the largest part is refused.
     assert.equal((await picture(name, ada)).status, 404);
     assert.equal((await upload(doc.id, RED, grace)).status, 403);
-    assert.equal((await upload(doc.id, randomBytes(1024 * 1024 + 1), ada)).status, 413);
+    // The reason arrives although the refusal is known before the bytes are: they are read to their end.
+    const tooLarge = await upload(doc.id, randomBytes(8 * 1024 * 1024), ada);
+    assert.equal(tooLarge.status, 413);
+    assert.equal(tooLarge.body.error?.message, "The part is larger than 1 MB, the largest part a file here takes.");
     assert.deepEqual((await parts(doc.id, ada)).map((part) => part.name), [name], "a refused picture leaves no part");
 
     // A tool's picture is a part too, named by the SHA-256 of its bytes, which the document names.
@@ -240,7 +250,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
   });
 
   test(`OD2-AT-14 on ${where}: an imported file's pictures become parts of the new document, and a conversion's files are no parts`, async (context) => {
-    const server = await on(context, engine, await stores(context, engine));
+    const server = await on(context, engine, await stores(engine));
     const { ok, upload, picture, parts, person, content, exported, address } = server;
     const ada = await person("ada", "member");
 
@@ -298,7 +308,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
   });
 
   test(`OD2-AT-15 on ${where}: pictures the SDK kept before parts render before the move, move onto their file's parts as the server starts, and render after`, async (context) => {
-    const place = await stores(context, engine);
+    const place = await stores(engine);
     const first = await on(context, engine, place);
     const ada = await first.person("ada", "member");
     const lee = await first.person("lee", "member");
@@ -355,7 +365,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
   });
 
   test(`OD2-AT-16 on ${where}: Office answers which parts a presentation's content and its open drafts use, for Drive to free a file's space`, async (context) => {
-    const server = await on(context, engine, await stores(context, engine));
+    const server = await on(context, engine, await stores(engine));
     const { ok, person, readers } = server;
     const ada = await person("ada", "admin");
     await server.database.accounts.addAdministrator("ada@example.com", Date.now());
@@ -411,7 +421,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
   });
 
   test(`OD2-AT-18 and OD2-AT-19 on ${where}: a document made from an organization template, or translated, owns the pictures it shows`, async (context) => {
-    const server = await on(context, engine, await stores(context, engine));
+    const server = await on(context, engine, await stores(engine));
     const { ok, picture, parts, person } = server;
     await server.database.accounts.addAdministrator("ada@example.com", Date.now());
     const ada = await person("ada", "admin");
@@ -472,7 +482,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
   });
 
   test(`OD2-AT-27 on ${where}: a template carries the picture that fills a shape, and a document made from it owns it`, async (context) => {
-    const server = await on(context, engine, await stores(context, engine));
+    const server = await on(context, engine, await stores(engine));
     const { ok, upload, picture, parts, person, content } = server;
     await server.database.accounts.addAdministrator("ada@example.com", Date.now());
     const ada = await person("ada", "admin");
@@ -512,7 +522,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
   });
 
   test(`OD2 on ${where}: an export without a document reads only pictures the caller may read`, async (context) => {
-    const place = await stores(context, engine);
+    const place = await stores(engine);
     const server = await on(context, engine, place);
     const { upload, person, address } = server;
     const ada = await person("ada", "member");

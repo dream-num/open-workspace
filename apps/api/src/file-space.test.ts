@@ -28,11 +28,16 @@ const BLUE = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQV
 
 async function on(context: TestContext, engine: Engine) {
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
-  if (pg) context.after(() => pg.stop());
-  const server = await accountsServer(context, {
-    WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50",
-    ...(pg ? { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database() } : {}),
-  });
+  let server!: Awaited<ReturnType<typeof accountsServer>>;
+  try {
+    server = await accountsServer(context, {
+      WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50",
+      ...(pg ? { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database() } : {}),
+    });
+  } finally {
+    // Registered after the server, so stopped after it: a server whose database went first waits for it.
+    if (pg) context.after(() => pg.stop());
+  }
   const address = await server.server.app.listen({ host: "127.0.0.1", port: 0 });
   const ok = async (id: string, input: object, who: Headers) => {
     const answer = await server.capability(id, input, who);
@@ -121,12 +126,16 @@ async function presentation(server: Server, who: Headers) {
       assert.ok(answer.status === 409 && attempt < 5, JSON.stringify(answer.body));
     }
   };
-  /** Takes a picture out, and waits for the content Drive keeps, which follows the presentation a moment later and is in use too. */
+  /**
+   * Takes a picture out, and waits for the content Drive keeps, which is in use and counts in the storage too. The tool
+   * saves it at once and the editors' copy follows with the revision it was made of: from then on nothing saves it again.
+   */
   const remove = async (element: string) => {
     await server.ok("office.slide.change", { id: deck.id, slide, change: "delete_element", element }, who);
     for (const deadline = Date.now() + 30_000; ; await wait(100)) {
       const { body } = await server.call("GET", routes.fileContent(deck.id), undefined, who);
-      if (!(typeof body === "string" ? body : JSON.stringify(body)).includes(element)) return;
+      const text = typeof body === "string" ? body : JSON.stringify(body);
+      if (!text.includes(element) && (JSON.parse(text) as { rev?: number }).rev === await server.revision(deck.id, who)) return;
       assert.ok(Date.now() < deadline, "Drive's copy of the presentation never followed it");
     }
   };

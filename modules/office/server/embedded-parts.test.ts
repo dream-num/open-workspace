@@ -11,7 +11,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Caller, NewFilePart, StoredFilePart } from "@open-workspace/server-core/documents";
 import { partsFileStore, UNIT_HINT } from "./embedded-parts.ts";
 import { inlinePicturesToParts, partNamesIn, partsToInline } from "./pictures.ts";
-import { movePictures } from "./pictures-move.ts";
+import { forgetPicturesMoved, movePictures, MOVE_DONE } from "./pictures-move.ts";
 
 /*
  * The Univer SDK's file service answered from Drive's parts (OD2), with the SDK's own service and fakes of Drive's port
@@ -190,11 +190,24 @@ test("OD2: the move puts each picture the SDK kept onto a part of its document's
   // Now answered from the part, the document named.
   const signed = await files.signUrl({ fileID: first.fileID }, { userID: "ada", customData: { ...as.customData, [UNIT_HINT]: "doc" } });
   assert.match(signed.direct!.url, new RegExp(`/file/${first.fileID}/download\\?${UNIT_HINT}=doc$`));
-  // Run again: nothing is read or written; the SDK's records stay, read-only, for copies made before parts.
+  // Run again: the pass left its mark, so nothing is read; the SDK's records stay, read-only, for copies made before parts.
   opened.length = 0;
-  assert.deepEqual(await movePictures({ legacy, documents: fake.documents, workspaceOf }), { scanned: 3, moved: 0, present: 2, orphans: 1, failed: 0 });
+  assert.deepEqual(await movePictures({ legacy, documents: fake.documents, workspaceOf }), { scanned: 0, moved: 0, present: 0, orphans: 0, failed: 0, done: true });
   assert.deepEqual(opened, []);
   assert.ok(sdk.records.has(first.fileID) && sdk.records.has(orphan.fileID));
+  // Without the mark, as after a start without parts, the pass reads the records again, and passes over what is moved.
+  await forgetPicturesMoved(sdk.database);
+  assert.deepEqual(await movePictures({ legacy, documents: fake.documents, workspaceOf }), { scanned: 3, moved: 0, present: 2, orphans: 1, failed: 0 });
+  assert.deepEqual(opened, []);
+  // A pass with a failure leaves no mark, so the next start tries again; an empty store gets none either.
+  await forgetPicturesMoved(sdk.database);
+  const failing = { database: sdk.database, blobStore: { ...sdk.blobStore, open: async () => { throw new Error("unreadable"); } } };
+  fake.parts.clear();
+  assert.equal((await movePictures({ legacy: failing, documents: fake.documents, workspaceOf })).failed, 2);
+  assert.equal(await sdk.database.get(MOVE_DONE, { userID: "x", customData: {}, request: {} }), null);
+  const empty = sdkStore();
+  await movePictures({ legacy: empty, documents: fake.documents, workspaceOf });
+  assert.equal(empty.records.size, 0);
 });
 
 test("OD2: the pictures a content carries inline, as an import makes them, become parts, wherever each kind keeps them", async () => {

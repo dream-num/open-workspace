@@ -333,6 +333,10 @@ for (const engine of ["sqlite", "postgres"] as const) {
     // The SDK's record stays, read-only, for a copy made before parts, which names the original's picture.
     const kept = await second.database.collaboration();
     assert.equal((await kept.files.get(record.fileID, { userID: "ada", customData: {}, request: { fileID: record.fileID } }))?.assign, doc.id);
+    // The finished pass left its mark in the SDK's store, so the next start reads the records no more.
+    for (const deadline = Date.now() + 10_000; !await kept.files.get("open-workspace.pictures-moved.v1", { userID: "ada", customData: {}, request: {} }); await wait(100)) {
+      assert.ok(Date.now() < deadline, "the finished move left no mark");
+    }
   });
 
   test(`OD2-AT-16 on ${where}: Office answers which parts a presentation's content and its open drafts use, for Drive to free a file's space`, async (context) => {

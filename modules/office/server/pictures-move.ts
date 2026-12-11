@@ -10,7 +10,10 @@ import type { Documents } from "@open-workspace/server-core/documents";
  *
  * - It runs where the worker runs, in the background, each time the server starts (exchange.ts), and can be run again
  *   at any time: a record whose part is there already is passed over without its bytes being read, and a part written
- *   again from the same bytes answers the part there is.
+ *   again from the same bytes answers the part there is. A pass that moved or found every record leaves a mark in the
+ *   SDK's own store (`MOVE_DONE`, a record of no source, which nothing lists or sweeps), and later starts stop there:
+ *   no picture is written to the SDK's store while parts are on. A server that runs without Drive's parts takes the
+ *   mark away, so the pictures it keeps the old way are moved at the next start with parts.
  * - Until a record is moved, and after, the SDK's own adapters still answer it (embedded-parts.ts): pictures render
  *   before, during and after the move.
  * - The SDK's records and their bytes are left where they are, read-only: a copy of a document made before parts names
@@ -38,6 +41,8 @@ export interface PicturesMoveOptions {
 }
 
 export interface PicturesMoved {
+  /** Whether an earlier pass had moved everything, so nothing was read. */
+  done?: true;
   /** Records read. */
   scanned: number;
   /** Records whose bytes became a part now. */
@@ -53,6 +58,15 @@ export interface PicturesMoved {
 /** The actor a moved part is written by: the workspace itself, as the collaboration service's own reads are. */
 export const MOVED_BY = "workspace";
 
+/** The id of the mark a finished pass leaves in the SDK's store. */
+export const MOVE_DONE = "open-workspace.pictures-moved.v1";
+const markContext = { userID: MOVED_BY, customData: { trusted: true }, request: { fileID: MOVE_DONE } };
+
+/** Takes the mark of a finished pass away: for a server that keeps pictures the old way, without Drive's parts. */
+export async function forgetPicturesMoved(database: IFileDatabaseAdapter): Promise<void> {
+  await database.delete(MOVE_DONE, markContext);
+}
+
 /** Moves every picture the SDK kept before parts onto a part of its document's file, once. */
 export async function movePictures(options: PicturesMoveOptions): Promise<PicturesMoved> {
   const { legacy, documents, workspaceOf, signal } = options;
@@ -60,6 +74,7 @@ export async function movePictures(options: PicturesMoveOptions): Promise<Pictur
   if (!documents.partEntry || !documents.adoptPart) return done;
   const limit = options.pageSize ?? 100;
   const context = { userID: MOVED_BY, customData: { trusted: true }, request: {} };
+  if (await legacy.database.get(MOVE_DONE, markContext)) return { ...done, done: true };
   let cursor: string | undefined;
   for (;;) {
     if (signal?.aborted) return done;
@@ -81,7 +96,17 @@ export async function movePictures(options: PicturesMoveOptions): Promise<Pictur
         options.onError?.(error, record);
       }
     }
-    if (page.nextCursor === null) return done;
+    if (page.nextCursor === null) {
+      // Every record is on parts, or has no file to be on: later starts need not read them again. An installation that
+      // never had such a record gets no mark, so its store stays empty.
+      if (!done.failed && done.scanned && !signal?.aborted) {
+        await legacy.database.create({
+          fileID: MOVE_DONE, name: "Pictures moved onto parts", size: 0, contentType: "application/octet-stream",
+          source: FileSource.Undefined, assign: MOVED_BY, blobKey: "", createdAt: Date.now(),
+        }, markContext).catch((error: unknown) => options.onError?.(error, { fileID: MOVE_DONE } as FileRecord));
+      }
+      return done;
+    }
     cursor = page.nextCursor;
     if (options.gapMs) await wait(options.gapMs, undefined, { signal }).catch(() => undefined);
   }

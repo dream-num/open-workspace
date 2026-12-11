@@ -63,7 +63,7 @@ import { COLLABORATION, createMeetingHistoryWrapper, isFileUnit, setUpCollaborat
 import { EMBEDDED_FILES } from "./embedded-files.ts";
 import { partsFileStore, UNIT_HINT } from "./embedded-parts.ts";
 import { inlinePicturesToParts, partNamesIn } from "./pictures.ts";
-import { movePictures } from "./pictures-move.ts";
+import { forgetPicturesMoved, movePictures } from "./pictures-move.ts";
 import { CALL_PRESENTATIONS, PRESENTATION_COLLAB } from "@open-workspace/server-core/call-presentations";
 import { PENDING_CHANGES_PORT } from "@open-workspace/server-core/pending-changes";
 import { APPROVAL_BASE_RECORD_LOCKS, BASE_RECORD_LOCKS } from "@open-workspace/server-core/office-tables";
@@ -459,6 +459,8 @@ export const exchange: ServerModule = {
 
     // The pictures the SDK kept before parts move onto parts of their documents' files, where the worker runs, in the
     // background, each time the server starts; a picture moved already is passed over (pictures-move.ts).
+    // A server without Drive's parts keeps pictures the old way: the next start with parts must move them again.
+    if (!parts) await forgetPicturesMoved(sdkFiles.database).catch(() => undefined);
     const moving = new AbortController();
     const moved = parts && config.worker !== "off" ? movePictures({
       legacy: sdkFiles, documents: parts.documents, signal: moving.signal, gapMs: 200,

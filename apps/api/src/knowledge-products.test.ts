@@ -37,6 +37,15 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": search op
   };
   const find = async (query: string, filters: Omit<KnowledgeSearchInput, "query"> = {}, who: Headers = ada) =>
     (await ok("knowledge.search", { query, ranking: "keyword", ...filters }, who) as KnowledgeSearchPage).passages;
+  const indexed = async (query: string, filters: Omit<KnowledgeSearchInput, "query">, who: Headers = ada) => {
+    let hits: KnowledgePassage[] = [];
+    await t.waitFor(async () => {
+      hits = await find(query, filters, who);
+      assert.equal(hits.length, 1, "The indexed product and its original reader must not return duplicate passages.");
+      assert.ok(!hits[0].id.startsWith("source."));
+    }, { timeout: 20_000 });
+    return hits[0];
+  };
   const href = (hit: KnowledgePassage) => {
     assert.equal(hit.anchor.kind, "source");
     return hit.anchor.href;
@@ -166,16 +175,23 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": search op
   assert.ok((await find("Alderhandoff", { module: "mail" }, bob)).length);
   assert.deepEqual(await find("Alderhandoff", { module: "mail", person: blind }, bob), [], "the recipient cannot find a blind copy through Knowledge");
   const contact = await ok("contacts.contact.create", { contact: { name: { full: "Arbor contact" }, emails: ["bob@example.com"] } });
-  const [contactHit] = await find("Arbor", { module: "contacts", person: "bob" });
+  const contactHit = await indexed("Arbor", { module: "contacts", person: "bob" });
   assert.equal(href(contactHit), "#/contacts/" + contact.id);
   assert.equal(contactHit.resource.id, contact.id);
   assert.equal((await find("Arbor", { from: contactHit.updatedAt, to: contactHit.updatedAt + 1 })).length, 1);
   await denied(contactHit, bob); await denied(contactHit, restricted.headers);
   assert.deepEqual(await find("Arbor", { module: "contacts" }, restricted.headers), []);
+  const indexing = { module: "contacts", expectedWorkspace: "default" };
+  const disabled = await ok("admin.indexing.change", { ...indexing, enabled: false, expectedVersion: 0 }, admin);
+  assert.deepEqual(await find("Arbor", { module: "contacts" }), []);
+  assert.equal(await api.database.knowledge.passage("default", contactHit.id), undefined);
+  await ok("admin.indexing.change", { ...indexing, enabled: true, expectedVersion: disabled.version }, admin);
+  assert.equal((await indexed("Arbor", { module: "contacts" })).id, contactHit.id);
   await ok("contacts.contact.delete", { id: contact.id, expectedVersion: contact.version });
   await denied(contactHit, ada);
+  await t.waitFor(async () => assert.equal(await api.database.knowledge.passage("default", contactHit.id), undefined), { timeout: 20_000 });
   const todo = await ok("todos.item.create", { title: "Arbor deliverable" });
-  const [task] = await find("deliverable", { module: "todos", person: "ada" });
+  const task = await indexed("deliverable", { module: "todos", person: "ada" });
   assert.equal(task.anchor.kind, "task");
   assert.equal(task.anchor.taskId, todo.id);
   assert.equal(task.anchor.listId, todo.list);
@@ -204,7 +220,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": search op
   assert.deepEqual(await find("Sequoia", { module: "sites" }), []);
   await ok("sites.release.publish", { site: site.id });
   await ok("sites.access.grant", { site: site.id, subject: { kind: "user", id: "bob" }, role: "viewer" });
-  const [release] = await find("Sequoia", { module: "sites" }, bob);
+  const release = await indexed("Sequoia", { module: "sites" }, bob);
   assert.equal(href(release), "#/sites/view/" + site.id + "/terms/renewal.html");
   const siteScope = { module: "sites", place: release.resource };
   assert.equal((await api.capability("sites.project.get", { site: site.id }, restricted.headers)).status, 403);

@@ -39,7 +39,8 @@ import { composing, limited, limitedInput, NAME_LENGTH, UserText } from "@open-w
 import { AppsLauncher, download, errorText, FileDialog, filePath, ProductIcon, ShareDialog, type Action, NewMark } from "@open-workspace/client-core/shell";
 import { AppPanels } from "@open-workspace/client-core/panels";
 import { createFile, deleteFile, duplicateFile, filesChanged, filesPlace, readContent, sharingHere, updateFile } from "@open-workspace/client-core/storage";
-import { convertsOnUpload, editorsFor, editUpload, uploadFormatLabel, uploadIcon, uploadTone, viewerFor } from "@open-workspace/client-core/uploads";
+import { convertsOnUpload, editorsFor, uploadFormatLabel, uploadIcon, uploadTone, viewerFor } from "@open-workspace/client-core/uploads";
+import { editUpload } from "./edit-upload";
 import { RESUMABLE_ABOVE } from "@open-workspace/drive-contracts/uploads";
 import type { MenuEntry, MenuItem, OpenMenu } from "./menus";
 import { FileLabelsEditor } from "./FileLabelsEditor";

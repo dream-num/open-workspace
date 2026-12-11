@@ -134,7 +134,7 @@ export interface FileKind {
   /**
    * Asked before an upload becomes a file of this kind, when a person chooses to edit it: refuses one the editor could
    * not open, with a message for the person, so that no file is left that opens in nothing; or makes the file itself,
-   * where only the server can convert the upload. Answers nothing when Drive's own conversion does (uploads.ts).
+   * where only the server can convert the upload. Answers nothing when Drive's own conversion does.
    */
   fromUpload?: (upload: WorkspaceFile, name: string) => Promise<WorkspaceFile | undefined>;
   /**

@@ -1,8 +1,7 @@
 import type { IconComponent } from "./ui/symbol";
-import { fileKinds, kindById } from "./apps";
+import { fileKinds } from "./apps";
 import type { Kind, WorkspaceFile } from "./model";
 import { attachmentIcons } from "./attachment-icons";
-import { createFromUpload } from "./storage";
 
 /*
  * Uploaded files: what kind of thing the bytes are, how to show them, and which apps can take them in.
@@ -43,10 +42,6 @@ export function viewerFor(file: Named): Viewer {
  */
 export const editorsFor = (file: Named): Kind[] =>
   fileKinds().filter((kind) => kind.converts?.includes(extension(file.name))).map((kind) => kind.id);
-
-/** Makes a file of `kind` from an upload, which stays as it is: by the kind's own means, or with the upload's bytes for its editor to convert. */
-export const editUpload = async (upload: WorkspaceFile, kind: Kind, name: string) =>
-  await kindById(kind)?.fromUpload?.(upload, name) ?? createFromUpload(upload.id, kind, name);
 
 /** The kind an upload becomes as it arrives, when the person has "Convert uploads" on. A PDF or a CSV stays as it is. */
 export const convertsOnUpload = (name: string): Kind | undefined =>

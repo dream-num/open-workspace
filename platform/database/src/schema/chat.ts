@@ -749,7 +749,7 @@ export const chatMigrations: Migration[] = [
   { id: 800, name: "chat_lifecycle_and_ephemeral", sqlite: chatLifecycleAndEphemeral, postgres: chatLifecycleAndEphemeral },
   { id: 828, name: "chat: personal custom sidebar sections and conversation assignments", sqlite: chatCustomSections("INTEGER"), postgres: chatCustomSections("BIGINT") },
   { id: 830, name: "chat: marks of a mention held back until its person is told (MN1)", sqlite: mentionHolds("INTEGER"), postgres: mentionHolds("BIGINT") },
-  { id: 832, name: "chat: a video message's description with its message (VM1)", sqlite: clip, postgres: clip },
+  { id: 833, name: "chat: a video message's description with its message (VM1)", sqlite: clip, postgres: clip },
 ];
 
 /** The tables, in an order that keeps their references, for moving an installation between databases. */

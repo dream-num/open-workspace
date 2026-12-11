@@ -15,8 +15,8 @@ import { callerOf, type Documents } from "@open-workspace/server-core/documents"
 import type { Events } from "@open-workspace/server-core/events";
 import type { BlobStorage } from "@open-workspace/server-core/storage";
 import type { Collaboration } from "./collaboration.ts";
-import { partsToInline } from "./pictures.ts";
-import type { OfficeRepository, OrgTemplateRecord } from "./locale/repository.ts";
+import { inlineBytes, partsToInline } from "./pictures.ts";
+import type { OfficeRepository, OrgTemplateEntry, OrgTemplateRecord } from "./locale/repository.ts";
 import { initialContent } from "./tools/initial-content.ts";
 import { newSlides } from "./tools/slide.tools.ts";
 import type { NewSlide } from "./tools/slides.ts";
@@ -59,7 +59,7 @@ const templateSummarySchema: JsonSchema = {
   },
 };
 
-function summaryOf(record: OrgTemplateRecord): OrgTemplateSummary {
+function summaryOf(record: OrgTemplateEntry & { snapshot?: unknown }): OrgTemplateSummary {
   const { workspace: _w, snapshot: _s, ...summary } = record;
   return summary;
 }

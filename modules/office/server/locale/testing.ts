@@ -137,7 +137,8 @@ export function officeRepositoryContract(name: string, make: () => OfficeReposit
     await store.createOrgTemplate(record);
     assert.deepEqual(await store.orgTemplate("default", "tpl-1"), record);
     assert.equal(await store.orgTemplate("other", "tpl-1"), undefined);
-    assert.equal((await store.orgTemplates("default", { kind: "doc" })).length, 1);
+    const { snapshot: _snapshot, ...listed } = record;
+    assert.deepEqual(await store.orgTemplates("default", { kind: "doc" }), [listed], "a list reads no template's content");
     assert.equal((await store.orgTemplates("default", { kind: "sheet" })).length, 0);
     assert.equal(await store.updateOrgTemplate({ ...record, title: "Updated Memo", status: "archived", version: 2, updatedAt: 200 }, 99), false);
     assert.equal(await store.updateOrgTemplate({ ...record, title: "Updated Memo", status: "archived", version: 2, updatedAt: 200 }, 1), true);

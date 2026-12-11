@@ -11,9 +11,10 @@ import type { Documents } from "@open-workspace/server-core/documents";
  * - It runs where the worker runs, in the background, each time the server starts (exchange.ts), and can be run again
  *   at any time: a record whose part is there already is passed over without its bytes being read, and a part written
  *   again from the same bytes answers the part there is. A pass that moved or found every record leaves a mark in the
- *   SDK's own store (`MOVE_DONE`, a record of no source, which nothing lists or sweeps), and later starts stop there:
- *   no picture is written to the SDK's store while parts are on. A server that runs without Drive's parts takes the
- *   mark away, so the pictures it keeps the old way are moved at the next start with parts.
+ *   SDK's own store (`MOVE_DONE`, a record of no source, which nothing lists or sweeps) that says where its last page
+ *   began, and later starts go on from there: the records come the oldest first, so one page is looked at again, and
+ *   with it whatever a server of an older version kept since, in a rolling upgrade or after a rollback. A server that
+ *   runs without Drive's parts takes the mark away.
  * - Until a record is moved, and after, the SDK's own adapters still answer it (embedded-parts.ts): pictures render
  *   before, during and after the move.
  * - The SDK's records and their bytes are left where they are, read-only: a copy of a document made before parts names
@@ -28,7 +29,7 @@ import type { Documents } from "@open-workspace/server-core/documents";
 export interface PicturesMoveOptions {
   /** The SDK's own adapters, as the deployment binds them (storage.ts). */
   legacy: { database: IFileDatabaseAdapter; blobStore: IFileBlobStore };
-  documents: Pick<Documents, "partEntry" | "adoptPart">;
+  documents: Pick<Documents, "partEntry" | "adoptPart" | "freedPart">;
   /** The organization a unit's file is in, from the unit the SDK keeps; `undefined` for a unit no file has. */
   workspaceOf(unit: string): Promise<string | undefined>;
   /** Records read at once. */
@@ -41,8 +42,8 @@ export interface PicturesMoveOptions {
 }
 
 export interface PicturesMoved {
-  /** Whether an earlier pass had moved everything, so nothing was read. */
-  done?: true;
+  /** Whether an earlier pass had finished, so that only its last page and what came after it were read. */
+  resumed?: true;
   /** Records read. */
   scanned: number;
   /** Records whose bytes became a part now. */
@@ -58,8 +59,8 @@ export interface PicturesMoved {
 /** The actor a moved part is written by: the workspace itself, as the collaboration service's own reads are. */
 export const MOVED_BY = "workspace";
 
-/** The id of the mark a finished pass leaves in the SDK's store. */
-export const MOVE_DONE = "open-workspace.pictures-moved.v1";
+/** The id of the mark a finished pass leaves in the SDK's store; its name is the cursor its last page was read with. */
+export const MOVE_DONE = "open-workspace.pictures-moved.v2";
 const markContext = { userID: MOVED_BY, customData: { trusted: true }, request: { fileID: MOVE_DONE } };
 
 /** Takes the mark of a finished pass away: for a server that keeps pictures the old way, without Drive's parts. */
@@ -74,8 +75,9 @@ export async function movePictures(options: PicturesMoveOptions): Promise<Pictur
   if (!documents.partEntry || !documents.adoptPart) return done;
   const limit = options.pageSize ?? 100;
   const context = { userID: MOVED_BY, customData: { trusted: true }, request: {} };
-  if (await legacy.database.get(MOVE_DONE, markContext)) return { ...done, done: true };
-  let cursor: string | undefined;
+  const mark = await legacy.database.get(MOVE_DONE, markContext);
+  if (mark) done.resumed = true;
+  let cursor = mark?.name || undefined;
   for (;;) {
     if (signal?.aborted) return done;
     const page = await legacy.database.list({ source: FileSource.UnitEmbedded, limit, ...(cursor ? { cursor } : {}) }, { ...context, request: { source: FileSource.UnitEmbedded, limit } });
@@ -85,7 +87,9 @@ export async function movePictures(options: PicturesMoveOptions): Promise<Pictur
       try {
         const workspace = await workspaceOf(record.assign);
         if (!workspace) { done.orphans += 1; continue; }
-        if (await documents.partEntry(workspace, record.assign, record.fileID)) { done.present += 1; continue; }
+        // A part someone freed since (OD2) was moved too, and does not come back from here.
+        if (await documents.partEntry(workspace, record.assign, record.fileID)
+          || await documents.freedPart?.(workspace, record.assign, record.fileID)) { done.present += 1; continue; }
         const content = await legacy.blobStore.open(record.blobKey, { ...context, request: { fileID: record.fileID } });
         const part = await documents.adoptPart(workspace, record.assign, {
           bytes: content, mediaType: record.contentType, name: record.fileID, fileName: record.name, by: MOVED_BY, createdAt: record.createdAt,
@@ -97,11 +101,12 @@ export async function movePictures(options: PicturesMoveOptions): Promise<Pictur
       }
     }
     if (page.nextCursor === null) {
-      // Every record is on parts, or has no file to be on: later starts need not read them again. An installation that
-      // never had such a record gets no mark, so its store stays empty.
-      if (!done.failed && done.scanned && !signal?.aborted) {
+      // Every record is on parts, or has no file to be on: later starts go on from this page. An installation that never
+      // had such a record gets no mark, so its store stays empty.
+      if (!done.failed && done.scanned && !signal?.aborted && !(mark && mark.name === (cursor ?? ""))) {
+        if (mark) await legacy.database.delete(MOVE_DONE, markContext);
         await legacy.database.create({
-          fileID: MOVE_DONE, name: "Pictures moved onto parts", size: 0, contentType: "application/octet-stream",
+          fileID: MOVE_DONE, name: cursor ?? "", size: 0, contentType: "application/octet-stream",
           source: FileSource.Undefined, assign: MOVED_BY, blobKey: "", createdAt: Date.now(),
         }, markContext).catch((error: unknown) => options.onError?.(error, { fileID: MOVE_DONE } as FileRecord));
       }

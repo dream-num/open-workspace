@@ -220,6 +220,9 @@ test("OD2: the move puts each picture the SDK kept onto a part of its document's
   const second = await sdkOnly.createFile({ name: "b.png", contentType: "image/png", source: FileSource.UnitEmbedded, assign: "copy", content: Readable.from([Buffer.from("bbb")]) }, as);
   const orphan = await sdkOnly.createFile({ name: "c.png", contentType: "image/png", source: FileSource.UnitEmbedded, assign: "gone", content: Readable.from([Buffer.from("ccc")]) }, as);
   await sdkOnly.createFile({ name: "r.xlsx", contentType: "application/octet-stream", source: FileSource.HttpExport, assign: "ada", content: Readable.from([Buffer.from("r")]) }, as);
+  // A minute apart, as the SDK lists them: the oldest first.
+  const kept = (fileID: string, createdAt: number) => { sdk.records.set(fileID, { ...sdk.records.get(fileID)!, createdAt }); };
+  [first, second, orphan].forEach((record, index) => kept(record.fileID, first.createdAt + index * 60_000));
   const workspaceOf = async (unit: string) => unit === "gone" ? undefined : "default";
   const opened: string[] = [];
   const legacy = { database: sdk.database, blobStore: { ...sdk.blobStore, open: async (key: string, ctx: Parameters<IFileBlobStore["open"]>[1]) => { opened.push(key); return sdk.blobStore.open(key, ctx); } } };
@@ -231,9 +234,17 @@ test("OD2: the move puts each picture the SDK kept onto a part of its document's
   // Now answered from the part, the document named.
   const signed = await files.signUrl({ fileID: first.fileID }, { userID: "ada", customData: { ...as.customData, [UNIT_HINT]: "doc" } });
   assert.match(signed.direct!.url, new RegExp(`/file/${first.fileID}/download\\?${UNIT_HINT}=doc$`));
-  // Run again: the pass left its mark, so nothing is read; the SDK's records stay, read-only, for copies made before parts.
+  // Run again: it goes on from the last page the mark names, and reads no bytes; the SDK's records stay, read-only, for
+  // copies made before parts.
   opened.length = 0;
-  assert.deepEqual(await movePictures({ legacy, documents: fake.documents, workspaceOf }), { scanned: 0, moved: 0, present: 0, orphans: 0, failed: 0, done: true });
+  assert.deepEqual(await movePictures({ legacy, documents: fake.documents, workspaceOf, pageSize: 2 }), { scanned: 1, moved: 0, present: 0, orphans: 1, failed: 0, resumed: true });
+  // A server of an older version kept a picture after the pass had finished, as in a rolling upgrade: it is moved too.
+  const late = await sdkOnly.createFile({ name: "late.png", contentType: "image/png", source: FileSource.UnitEmbedded, assign: "doc", content: Readable.from([Buffer.from("ddd")]) }, as);
+  kept(late.fileID, first.createdAt + 3 * 60_000);
+  assert.deepEqual(await movePictures({ legacy, documents: fake.documents, workspaceOf, pageSize: 2 }), { scanned: 2, moved: 1, present: 0, orphans: 1, failed: 0, resumed: true });
+  assert.ok(fake.parts.get(`default/doc/${late.fileID}`));
+  await sdk.database.delete(late.fileID, { ...as, request: { fileID: late.fileID } });
+  opened.length = 0;
   assert.deepEqual(opened, []);
   assert.ok(sdk.records.has(first.fileID) && sdk.records.has(orphan.fileID));
   // Without the mark, as after a start without parts, the pass reads the records again, and passes over what is moved.
@@ -305,17 +316,6 @@ test("OD2: a template carries its source's part pictures inline, which become pa
   assert.deepEqual(made.drawings.a, { imageSourceType: "UUID", source: name });
 });
 
-test("OD2: an export without a document reads only pictures the caller may read", async () => {
-  const sdk = sdkStore();
-  const picture = (fileID: string, assign: string, source = FileSource.UnitEmbedded): FileRecord =>
-    ({ fileID, name: `${fileID}.png`, size: 1, contentType: "image/png", source, assign, blobKey: `sdk/${fileID}`, createdAt: 1 });
-  for (const record of [picture("mine", "doc"), picture("theirs", "elsewhere"), picture("upload", "ada", FileSource.HttpImport)]) await sdk.database.create(record, { userID: "x", customData: {}, request: { fileID: record.fileID } });
-  const asked: string[] = [];
-  const database = exportReadsGuarded(sdk.database, async (customData, unit) => {
-    asked.push(unit);
-    return (customData.context as ExecutionContext).workspace === "default" && unit === "doc";
-  });
-  const get = async (fileID: string, customData: Record<string, unknown>) => (await database.get(fileID, { userID: "ada", customData, request: { fileID } }))?.fileID ?? null;
 test("OD2: a tool's picture is for a draft only when an agent's change to the document is held for review", async () => {
   const { fake } = await service();
   const agent: ReturnType<typeof context> = { ...context(), actor: { ...context().actor, kind: "agent" } };
@@ -346,6 +346,17 @@ test("OD2: how much a content's pictures take inline is known from their sizes, 
   assert.deepEqual(content, before);
 });
 
+test("OD2: an export without a document reads only pictures the caller may read", async () => {
+  const sdk = sdkStore();
+  const picture = (fileID: string, assign: string, source = FileSource.UnitEmbedded): FileRecord =>
+    ({ fileID, name: `${fileID}.png`, size: 1, contentType: "image/png", source, assign, blobKey: `sdk/${fileID}`, createdAt: 1 });
+  for (const record of [picture("mine", "doc"), picture("theirs", "elsewhere"), picture("upload", "ada", FileSource.HttpImport)]) await sdk.database.create(record, { userID: "x", customData: {}, request: { fileID: record.fileID } });
+  const asked: string[] = [];
+  const database = exportReadsGuarded(sdk.database, async (customData, unit) => {
+    asked.push(unit);
+    return (customData.context as ExecutionContext).workspace === "default" && unit === "doc";
+  });
+  const get = async (fileID: string, customData: Record<string, unknown>) => (await database.get(fileID, { userID: "ada", customData, request: { fileID } }))?.fileID ?? null;
   const ada = context();
   // Not an export: as before, under the file service's middleware.
   assert.equal(await get("theirs", { context: ada }), "theirs");

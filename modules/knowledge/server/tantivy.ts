@@ -1,4 +1,5 @@
-import { randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
+import { hostname } from "node:os";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { LocalSearchStatus } from "@open-workspace/core/knowledge";
 import { isSearchCorruption, type SearchBatch, type SearchDocument, type SearchEngine } from "@open-workspace/engine-search";
@@ -6,15 +7,50 @@ import type { Authorization, CallerSearchTokens } from "@open-workspace/server-c
 import type { IndexCandidate, IndexQuery, KnowledgeRepository, SearchCheckpoint } from "./repository.ts";
 import { hydrate, placeKey, projection } from "./ranker.ts";
 
-const target = "local:tantivy:v1";
+const backend = "local:tantivy:v1";
 const start = { version: 0, key: "" };
 const same = (a: SearchCheckpoint, b: SearchCheckpoint) => a.version === b.version && a.key === b.key;
 const fallback: LocalSearchStatus = { state: "fallback_database", docs: 0, lag: 0, diskBytes: 0 };
 
 export function tantivy(store: KnowledgeRepository, engine: SearchEngine | undefined, authorization: Authorization | undefined,
-  enqueue: (workspace: string, key: string) => Promise<void>) {
+  sharedDatabaseDirectory?: string) {
   const observed = new Map<string, LocalSearchStatus>();
-  const generation = randomUUID();
+  // A shared queue can give a job to a machine that cannot see this disk. Each process follows the
+  // durable SQL change stream locally. The native writer checks the preceding cursor under its lock.
+  const target = sharedDatabaseDirectory
+    ? backend + ":" + createHash("sha256").update(JSON.stringify([hostname(), sharedDatabaseDirectory])).digest("hex")
+    : backend;
+  const pending = new Set<string>();
+  const stop = new AbortController();
+  let timer: NodeJS.Timeout | undefined;
+  let running: Promise<void> | undefined;
+  let poll: NodeJS.Timeout | undefined;
+
+  function enqueue(workspace: string, delay = 200) {
+    if (!engine || stop.signal.aborted) return;
+    pending.add(workspace);
+    if (timer || running) return;
+    timer = setTimeout(() => {
+      timer = undefined;
+      const next = pending.values().next().value!;
+      pending.delete(next);
+      running = sync(next, stop.signal).catch(() => {
+        observed.set(next, fallback);
+      }).finally(() => {
+        running = undefined;
+        const other = pending.values().next().value;
+        if (other !== undefined) enqueue(other, 0);
+      });
+    }, delay).unref();
+  }
+
+  async function close() {
+    stop.abort();
+    clearTimeout(timer);
+    clearInterval(poll);
+    await running;
+    await engine?.close();
+  }
 
   async function position(workspace: string) {
     const [saved, disk] = await Promise.all([store.searchCheckpoint(workspace, target), engine!.checkpoint(workspace)]);
@@ -51,12 +87,7 @@ export function tantivy(store: KnowledgeRepository, engine: SearchEngine | undef
 
   async function schedule(workspace: string) {
     if (!engine) return;
-    const previous = await store.searchCheckpoint(workspace, target);
-    const [change] = await store.searchChanges(workspace, previous, 1);
-    if (change) {
-      observed.set(workspace, { ...observed.get(workspace) ?? fallback, state: "catching_up", lag: 1 });
-      await enqueue(workspace, JSON.stringify([generation, change.version, change.key]));
-    }
+    enqueue(workspace);
   }
 
   async function recover(workspace: string) {
@@ -65,28 +96,36 @@ export function tantivy(store: KnowledgeRepository, engine: SearchEngine | undef
     await engine.dropWorkspace(workspace);
     await store.resetSearchCheckpoint(workspace, target);
     observed.set(workspace, { ...fallback, state: "catching_up" });
-    await enqueue(workspace, randomUUID());
+    enqueue(workspace);
   }
 
   async function ensure(workspace: string) {
     if (!engine) return;
-    try {
-      if (!(await position(workspace)).consistent) return await recover(workspace);
-      await schedule(workspace);
-      await status(workspace);
-    } catch (error) {
-      if (isSearchCorruption(error)) return recover(workspace);
-      observed.set(workspace, fallback);
-    }
+    // Other nodes may publish changes while this node is idle.
+    poll ??= setInterval(() => {
+      for (const id of observed.keys()) enqueue(id);
+    }, 30_000).unref();
+    const state = await status(workspace);
+    if (state.state !== "active") enqueue(workspace);
   }
 
   async function sync(workspace: string, signal: AbortSignal) {
     if (!engine) return;
     try {
       const { saved, disk, consistent } = await position(workspace);
-      if (!consistent) return await recover(workspace);
+      if (!consistent) {
+        // Another writer may be between its filesystem commit and the SQL compare-and-set.
+        if (!(await position(workspace)).consistent) await recover(workspace);
+        else enqueue(workspace);
+        return;
+      }
       const changes = await store.searchChanges(workspace, saved, 32);
-      if (!changes.length) { await status(workspace); return; }
+      if (!changes.length) {
+        if (observed.get(workspace)?.state !== "active") await status(workspace);
+        return;
+      }
+      const before = observed.get(workspace) ?? fallback;
+      observed.set(workspace, { ...before, state: "catching_up", lag: Math.max(before.lag, changes.length) });
       const documents: SearchDocument[] = [];
       const resources: string[] = [];
       const acls: Array<NonNullable<SearchBatch["acls"]>[number]> = [];
@@ -118,10 +157,9 @@ export function tantivy(store: KnowledgeRepository, engine: SearchEngine | undef
         if (documents.length >= 4096) break;
       }
       signal.throwIfAborted();
-      await engine.applyBatch(workspace, { resources, documents, acls, previous: disk, checkpoint, purge });
+      await engine.applyBatch(workspace, { resources, documents, acls, previous: disk ?? start, checkpoint, purge });
       await store.saveSearchCheckpoint(workspace, target, saved, checkpoint);
-      await status(workspace);
-      await schedule(workspace);
+      enqueue(workspace);
     } catch (error) {
       if (isSearchCorruption(error)) return recover(workspace);
       observed.set(workspace, fallback);
@@ -133,13 +171,14 @@ export function tantivy(store: KnowledgeRepository, engine: SearchEngine | undef
     if (!engine) return;
     try {
       const { consistent, saved } = await position(workspace);
-      if (!consistent) { await enqueue(workspace, randomUUID()); return; }
-      if (!saved.version || (await store.searchChanges(workspace, saved, 1)).length) return;
-      return { id: target, async rank(query: IndexQuery) {
+      if (!consistent) { enqueue(workspace); return; }
+      if ((await store.searchChanges(workspace, saved, 1)).length) { enqueue(workspace); return; }
+      if (!saved.version) return;
+      return { id: backend, async rank(query: IndexQuery) {
         const filter = {
           modules: query.module ? [query.module] : undefined, types: query.type ? [query.type] : undefined,
           places: query.place ? [placeKey(query.place)] : undefined, field: query.field,
-          persons: query.person ? [query.person.trim().toLowerCase()] : undefined,
+          persons: query.person ? [query.person.includes("@") ? query.person.toLowerCase() : query.person] : undefined,
           updatedFrom: query.from, updatedTo: query.to, entityIds: query.about ? [query.about] : undefined,
           entityTypes: query.entityType ? [query.entityType] : undefined,
           aclTokens: tokens?.allow, blockedLabels: tokens?.blockedLabels,
@@ -154,14 +193,14 @@ export function tantivy(store: KnowledgeRepository, engine: SearchEngine | undef
             after = hits.at(-1);
           }
         } catch (error) {
-          if (isSearchCorruption(error)) await enqueue(workspace, randomUUID());
+          if (isSearchCorruption(error)) enqueue(workspace);
           throw error;
         }
         if ((await store.searchChanges(workspace, saved, 1)).length) throw new Error("The local index changed during the search.");
         return found.slice(0, query.limit);
       } };
     } catch (error) {
-      if (isSearchCorruption(error)) await enqueue(workspace, randomUUID());
+      if (isSearchCorruption(error)) enqueue(workspace);
       return;
     }
   }
@@ -173,5 +212,5 @@ export function tantivy(store: KnowledgeRepository, engine: SearchEngine | undef
     await schedule(workspace);
   }
 
-  return { ranker, status, summary, schedule, ensure, sync, erase, rebuild: recover, available: !!engine };
+  return { ranker, status, summary, schedule, ensure, close, erase, rebuild: recover, available: !!engine };
 }

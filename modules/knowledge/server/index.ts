@@ -215,10 +215,7 @@ export const knowledge: ServerModule = {
     const authorization = services.find(AUTHORIZATION);
     const backend = openSearch(store, services.get(CONFIGURATION), key, workspace => host.isOn(workspace, { fresh: true }), services.find(REGION_POLICY), authorization);
     const engine = host.config.searchEngine === "database" ? undefined : createSearchEngine({ directory: join(host.config.data, "search-index") });
-    const local = tantivy(store, engine, authorization, async (workspace, key) => {
-      const task = await tasks.enqueue("knowledge.search.local", {}, syncContext(workspace, key), { idempotencyKey: key, runAfter: now() + 200 });
-      if (task.state === "failed") await tasks.retry(task.id);
-    });
+    const local = tantivy(store, engine, authorization, host.config.database === "postgres" ? host.config.data : undefined);
     const ranking = searchRankers(authorization, backend, local);
     const uploads = uploadText(services.get(CONFIGURATION), services.find(REGION_POLICY), () => services.find(PDF_PASSAGES)?.read, store,
       async (workspace, places) => await host.isOn(workspace, { fresh: true }) && await store.enabled(workspace, "drive", places),
@@ -264,7 +261,10 @@ export const knowledge: ServerModule = {
       },
     });
     const bitemporal = createBitemporalKnowledge({
-      eraseIndexedPassages: local.erase,
+      async eraseIndexedPassages(workspace, ids) {
+        await local.erase(workspace, ids);
+        await scheduleSearch(workspace);
+      },
       store,
       sources: types,
       off,
@@ -458,7 +458,6 @@ export const knowledge: ServerModule = {
     const timings = { index_jobs: 0, index_queue_ms: 0, index_run_ms: 0 };
     tasks.defineQueue({ name: "knowledge.index", concurrency: 2, organizationShare: 1, timeoutMs: 60_000, maxWaiting: 10_000, maxWaitingPerOrganization: 1000 });
     tasks.defineQueue({ name: "knowledge.search-sync", concurrency: 1, organizationShare: 1, timeoutMs: 180_000, maxWaiting: 1000, maxWaitingPerOrganization: 10 });
-    tasks.defineQueue({ name: "knowledge.local-index", concurrency: 1, organizationShare: 1, timeoutMs: 180_000, maxWaiting: 1000, maxWaitingPerOrganization: 20 });
     const syncContext = (workspace: string, requestId: string): ExecutionContext => ({ workspace, actor: SYSTEM_ACTOR, scopes: ["read"], channel: "automation", requestId });
     async function scheduleSearch(workspace: string) {
       await local.schedule(workspace);
@@ -468,11 +467,6 @@ export const knowledge: ServerModule = {
       const task = await tasks.enqueue("knowledge.search.sync", {}, syncContext(workspace, key), { idempotencyKey: key });
       if (task.state === "failed") await tasks.retry(task.id);
     }
-    tasks.define({ kind: "knowledge.search.local", queue: "knowledge.local-index", description: "Update the local keyword index.",
-      async run(_input, { context, signal }) {
-        if (context.actor.kind !== "system") throw new WorkspaceError("forbidden", "Only the knowledge worker updates the search index.");
-        await local.sync(context.workspace, signal);
-      } });
     tasks.define({ kind: "knowledge.acl.refresh", queue: "knowledge.index", description: "Refresh the access filters of one indexed resource.",
       async run(resource: ResourceRef, { context }) {
         if (context.actor.kind !== "system" || context.workspace !== resource.workspace) throw new WorkspaceError("forbidden", "A worker in the source organization is required.");
@@ -489,7 +483,10 @@ export const knowledge: ServerModule = {
     const extract = knowledgeExtraction(store, types, models, extractionEnabled, now);
     tasks.defineQueue({ name: "knowledge.extract", concurrency: 2, organizationShare: 1, timeoutMs: 10 * 60_000, maxWaiting: 1000, maxWaitingPerOrganization: 50 });
     tasks.define({ kind: "knowledge.resource.extract", queue: "knowledge.extract", description: "Index cited observations from the current source revision.",
-      run: (input: ExtractionJob, { context, signal }) => extract(input, context, signal) });
+      async run(input: ExtractionJob, { context, signal }) {
+        await extract(input, context, signal);
+        await scheduleSearch(context.workspace);
+      } });
     async function indexResource(resource: ResourceRef, context: ExecutionContext, signal: AbortSignal, facts: GraphFact[], incremental: boolean) {
       const job = await index.index(resource, context, signal, facts, incremental);
       await scheduleSearch(resource.workspace);
@@ -556,6 +553,7 @@ export const knowledge: ServerModule = {
         const source = extractionSources.find(entry => entry.type === type);
         if (!source) return;
         await store.forgetExtractions(context.workspace, source.module);
+        await scheduleSearch(context.workspace);
         if (await extractionEnabled(context.workspace, type)) await backfill(context.workspace, type, version);
       },
     });
@@ -812,7 +810,7 @@ export const knowledge: ServerModule = {
         capabilities: () => services.find(CAPABILITIES),
       });
     }
-    return { close: () => engine?.close(), measures() {
+    return { close: local.close, measures() {
       const { state, docs, lag, diskBytes } = local.summary();
       return { ...timings, ...index.measures(), search_active: Number(state === "active"), search_catching_up: Number(state === "catching_up"),
         search_fallback_database: Number(state === "fallback_database"), search_documents: docs, search_lag: lag, search_disk_bytes: diskBytes };

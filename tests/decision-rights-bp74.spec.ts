@@ -194,10 +194,24 @@ test("BP74: Admin Decision rights matrix CRUD, CSV export/import, Who decides te
   });
   expect(autoRes.ok(), await autoRes.text()).toBe(true);
 
-  await visit(hedy, `#/decisions/${encodeURIComponent(autoDec.id)}`);
-  await expect(hedy.getByTestId("decision-state-badge")).toHaveText("Decided");
-  await expect(hedy.getByTestId("agent-without-review-pill")).toContainText("Decided by an agent without review");
-  await hedy.getByTestId("agent-reopen-btn").click();
-  await expect(hedy.getByTestId("decision-state-badge")).toHaveText("Ready");
-  await expect(hedy.getByTestId("decision-detail")).toContainText("Reopened 1×");
+  // An urgent notification must leave Reopen reachable even outside working hours.
+  const { allowP0OutsideHours } = await call<{ allowP0OutsideHours: boolean }>(hedy, "notifications.attention.preferences.get");
+  let ids: string[] = [];
+  try {
+    await call(hedy, "notifications.attention.preferences.update", { allowP0OutsideHours: true });
+    const notice = await call<{ ids: string[] }>(hedy, "notifications.attention.create", {
+      kind: "admin.incident.open", title: "Delivery incident", level: "P0", levelReason: "Delivery is blocked", decision: false,
+    });
+    ids = notice.ids;
+    await visit(hedy, `#/decisions/${encodeURIComponent(autoDec.id)}`);
+    await expect(hedy.getByTestId("decision-state-badge")).toHaveText("Decided");
+    await expect(hedy.getByTestId("agent-without-review-pill")).toContainText("Decided by an agent without review");
+    await expect(hedy.getByTestId("who-decides-section").getByTestId("attention-card")).toBeVisible();
+    await hedy.getByTestId("agent-reopen-btn").click();
+    await expect(hedy.getByTestId("decision-state-badge")).toHaveText("Ready");
+    await expect(hedy.getByTestId("decision-detail")).toContainText("Reopened 1×");
+  } finally {
+    if (ids.length) await call(hedy, "notifications.notification.remove", { ids });
+    await call(hedy, "notifications.attention.preferences.update", { allowP0OutsideHours });
+  }
 });

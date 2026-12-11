@@ -5,6 +5,7 @@ import { configureSpeech, finishedRecording } from "../apps/api/src/transcriptio
 import { passageAnchorHref } from "../platform/core/src/anchors.ts";
 import { openWorkspaceDatabase } from "../platform/database/src/open.ts";
 import { CORE, freshServer, makeAdministrator } from "./support/first-run.ts";
+import { indexedPassage } from "./support/knowledge.ts";
 import { startModelStub } from "./support/model-stub.mjs";
 
 test("a recording owner requests a private transcript and jumps to the recorded microphone on its timeline", async ({ page }) => {
@@ -124,11 +125,7 @@ test("a recording owner requests a private transcript and jumps to the recorded 
     await expect(panel.getByText("A short meeting.")).toBeVisible();
     expect(await requests()).toHaveLength(1);
 
-    const found = await page.request.post(server.origin + "/workspace-api/capabilities/knowledge.search", {
-      headers: { origin: server.origin }, data: { query: "resume", module: "transcription", ranking: "keyword" },
-    });
-    expect(found.ok()).toBe(true);
-    const [citation] = (await found.json()).passages;
+    const citation = await indexedPassage(page, server.origin, "transcription", "resume");
     expect(citation.anchor.kind).toBe("transcriptSegment");
     const citationHref = passageAnchorHref(citation.resource, citation.anchor, { passageId: citation.id, revision: citation.revision });
     expect(citationHref).toBeTruthy();

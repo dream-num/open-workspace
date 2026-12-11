@@ -7,6 +7,7 @@ import { calendarEventHref, taskAnchorHref } from "../modules/calendar/client/kn
 import { transcriptSegmentHref } from "../modules/meet/client/knowledge-navigation.ts";
 import { openWorkspaceDatabase } from "../platform/database/src/open.ts";
 import { CORE, freshServer, makeAdministrator } from "./support/first-run.ts";
+import { indexedPassage } from "./support/knowledge.ts";
 import { startModelStub } from "./support/model-stub.mjs";
 
 /*
@@ -126,12 +127,7 @@ test("BP88 Acceptance #5: clicking cited transcriptSegment, calendarEvent, and t
       return state.state;
     }, { timeout: 25_000 }).toBe("ready");
 
-    const transcriptSearch = await ok<KnowledgeSearchPage>("knowledge.search", {
-      query: "eighty-five percent discount",
-      module: "transcription",
-      ranking: "keyword",
-    });
-    const transcriptHit = transcriptSearch.passages[0];
+    const transcriptHit = await indexedPassage(page, server.origin, "transcription", "eighty-five percent discount");
     expect(transcriptHit?.anchor.kind).toBe("transcriptSegment");
     if (!transcriptHit || transcriptHit.anchor.kind !== "transcriptSegment") {
       throw new Error("Expected transcriptSegment anchor from knowledge.search");
@@ -247,12 +243,7 @@ test("BP88 Acceptance #5: clicking cited transcriptSegment, calendarEvent, and t
       notes: "Confirm settled receipt with treasury.",
     });
 
-    const taskSearch = await ok<KnowledgeSearchPage>("knowledge.search", {
-      query: "prepayment wire settlement",
-      module: "todos",
-      ranking: "keyword",
-    });
-    const taskHit = taskSearch.passages[0];
+    const taskHit = await indexedPassage(page, server.origin, "todos", "prepayment wire settlement");
     expect(taskHit?.anchor.kind).toBe("task");
     if (!taskHit || taskHit.anchor.kind !== "task") {
       throw new Error("Expected task anchor from knowledge.search");

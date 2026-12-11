@@ -1,20 +1,21 @@
 import { expect, test, type Page } from "@playwright/test";
 import { api, call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
-import { downloadSnapshot, saved } from "./support/workspace";
+import { downloadSnapshot, menu, saved } from "./support/workspace";
 
 /*
  * @ in the text of the editors (MN2, decision 0094, points 1, 2 and 4), on the server with accounts. Ada types @ in a
  * document's body and in a cell, picks Grace from the workspace's own panel, and the mention is a field with Grace's id;
  * she sees the platform's notice with Undo, and Undo takes the mention out of the text as well as off Grace's list.
  * Left in place, Grace's bell shows it after the organization's delay; the mention survives reopening and is in a second
- * person's editor. In a cell that is a formula, the panel does not open.
+ * person's editor. In a cell that is a formula, the panel does not open. The formula bar and the text of shapes in
+ * Slides, Docs and Sheets take a mention the same way.
  */
 
 interface Listed { notifications: { title: string; app: string; category: string; link?: string }[] }
-interface Mentions { mentions: { person: { id: string; name: string }; place: string; cell?: string }[] }
+interface Mentions { mentions: { person: { id: string; name: string }; place: string; cell?: string; pageId?: string; elementId?: string }[] }
 
 const DELAY_KEY = "notifications.mention.delaySeconds";
-const DELAY_SECONDS = 8;
+const DELAY_SECONDS = 12;
 const notice = (page: Page) => page.getByTestId("mention-notice");
 const panel = (page: Page) => page.getByTestId("office-mention-panel");
 const idOf = async (page: Page): Promise<string> => (await (await page.request.get(api("session"))).json()).principal.user.id;
@@ -25,6 +26,18 @@ const officeMentions = async (page: Page) => (await call<Listed>(page, "notifica
 async function clear(page: Page) {
   const { notifications } = await call<{ notifications: { id: string }[] }>(page, "notifications.notification.list", { limit: 100 });
   if (notifications.length) await call(page, "notifications.notification.remove", { ids: notifications.map((entry) => entry.id) });
+}
+/** The SDK's keys for a line's two ends are the system's: Home and End, or Command with an arrow on a Mac. */
+const lineStart = process.platform === "darwin" ? "Meta+ArrowLeft" : "Home";
+const lineEnd = process.platform === "darwin" ? "Meta+ArrowRight" : "End";
+/** Where the editor draws, once it has its size: the large canvas, not a slide's picture in the list beside it. */
+async function stageOf(page: Page) {
+  const large = async () => {
+    const boxes = await Promise.all((await page.locator(".univer-host canvas:visible").all()).map((canvas) => canvas.boundingBox()));
+    return boxes.find((box) => box && box.width > 800 && box.height > 400);
+  };
+  await expect.poll(async () => Boolean(await large()), { timeout: 30_000 }).toBe(true);
+  return (await large())!;
 }
 const pastTheDelay = (page: Page) => page.waitForTimeout(DELAY_SECONDS * 1000 + 3000);
 /** The people the server reads as mentioned in a file, from its committed content. */
@@ -72,7 +85,7 @@ test("Docs: @ opens the workspace's panel, the pick is a field with the person's
 
   // An address is no question, and text that only looks like a mention is none.
   await ada.locator(".univer-host canvas:visible").last().click({ position: { x: 600, y: 200 } });
-  await ada.keyboard.press("End");
+  await ada.keyboard.press(lineEnd);
   await ada.keyboard.type(" mail ada@example.com and @Grace Hopper by hand");
   await expect(panel(ada)).toHaveCount(0);
 
@@ -169,12 +182,12 @@ test("Docs: the panel's keys, the editor's own Undo and Redo within the delay, a
   await expect.poll(() => fields(gracePage), { timeout: 30_000 }).toBe(1);
 
   // The editor's own Undo takes the pick back within the delay: the mention leaves the text, and the notice goes.
-  await ada.keyboard.press("Control+z");
+  await ada.keyboard.press("ControlOrMeta+z");
   await expect.poll(() => mentioned(ada, doc.id), { timeout: 30_000 }).toEqual([]);
   await expect(notice(ada)).toHaveCount(0, { timeout: 15_000 });
   expect(await officeMentions(gracePage)).toEqual([]);
   // Redo puts it back before the delay ended: it is held again, the notice returns, and Grace is told once.
-  await ada.keyboard.press("Control+y");
+  await ada.keyboard.press("ControlOrMeta+y");
   await expect.poll(() => mentioned(ada, doc.id), { timeout: 30_000 }).toEqual([expect.objectContaining({ person: { id: grace, name: "Grace Hopper" } })]);
   await expect(notice(ada)).toContainText(/^Grace Hopper will be notified/, { timeout: 15_000 });
   await expect.poll(() => officeMentions(gracePage), { timeout: 40_000 }).toHaveLength(1);
@@ -193,11 +206,149 @@ test("Sheets: a cell whose draft became a formula while it holds a mention is no
   await ada.keyboard.type("1+ @gra");
   await expect(panel(ada).getByRole("option", { name: /Grace Hopper/ })).toBeVisible({ timeout: 15_000 });
   await ada.keyboard.press("Enter");
-  await ada.keyboard.press("Home");
+  await ada.keyboard.press(lineStart);
   await ada.keyboard.type("=");
   await ada.keyboard.press("Enter");
   await expect(ada.getByText("A mention cannot be in a formula. Remove the mention, or write the cell as text.")).toBeVisible({ timeout: 15_000 });
   await ada.keyboard.press("Escape");
   await ada.waitForTimeout(1500);
   expect((await call<{ values: unknown[][] }>(ada, "office.sheet.read", { id: book.id })).values).toEqual([]);
+});
+
+test("Sheets: the formula bar is a place to mention someone, and closed for formulas like the cell", async () => {
+  test.setTimeout(150_000);
+  const [, ada, gracePage] = accounts;
+  await clear(gracePage);
+  const book = await call<{ id: string }>(ada, "office.document.create", { kind: "sheet", name: `Bar ${Date.now()}` });
+  await call(ada, "drive.access.grant", { id: book.id, subject: { kind: "user", id: grace }, role: "viewer" });
+  await visit(ada, `#/file/${book.id}`);
+  await saved(ada, 120_000);
+  const canvas = ada.locator('.univer-host canvas[id^="univer-sheet-main-canvas_"]');
+  const bar = ada.locator('[data-u-comp="formula-bar"] canvas').first();
+
+  // A2 is written in the bar: the panel opens under the @ there, not in the cell that mirrors it.
+  await canvas.click({ position: { x: 76, y: 58 } });
+  await bar.click({ position: { x: 100, y: 14 } });
+  await ada.keyboard.type("Owner @gra");
+  await expect(panel(ada).getByRole("option", { name: /Grace Hopper/ })).toBeVisible({ timeout: 15_000 });
+  await expect(panel(ada)).toHaveCount(1);
+  const [under, line] = [await panel(ada).boundingBox(), await bar.boundingBox()];
+  expect(Math.abs(under!.y - (line!.y + line!.height))).toBeLessThan(20);
+  await ada.keyboard.press("Enter");
+  await expect(panel(ada)).toHaveCount(0);
+  await ada.keyboard.press("Enter");
+  await expect.poll(() => mentioned(ada, book.id), { timeout: 20_000 }).toEqual([expect.objectContaining({ person: { id: grace, name: "Grace Hopper" }, place: "cell", cell: "A2" })]);
+  expect((await call<{ values: unknown[][] }>(ada, "office.sheet.read", { id: book.id, range: "A2" })).values).toEqual([["Owner @Grace Hopper "]]);
+  await expect(notice(ada)).toContainText(/^Grace Hopper will be notified/, { timeout: 15_000 });
+  await notice(ada).getByRole("button", { name: "Undo", exact: true }).click();
+  await expect.poll(() => mentioned(ada, book.id), { timeout: 20_000 }).toEqual([]);
+
+  // A3 is a formula written in the bar.
+  await canvas.click({ position: { x: 76, y: 81 } });
+  await bar.click({ position: { x: 100, y: 14 } });
+  await ada.keyboard.type("=1+ @gra");
+  await ada.waitForTimeout(1500);
+  await expect(panel(ada)).toHaveCount(0);
+  await ada.keyboard.press("Escape");
+});
+
+test("Slides: @ in a placeholder mentions someone; Undo takes it out, and left in place the person is told once", async () => {
+  test.setTimeout(180_000);
+  const [, ada, gracePage] = accounts;
+  await clear(gracePage);
+  const deck = await call<{ id: string }>(ada, "office.document.create", { kind: "slide", name: `Deck ${Date.now()}`, slides: [{ layout: "title_and_body", title: "Plan", body: "Ask" }] });
+  await call(ada, "drive.access.grant", { id: deck.id, subject: { kind: "user", id: grace }, role: "viewer" });
+  await visit(ada, `#/file/${deck.id}`);
+  await saved(ada, 120_000);
+  // The slide's own canvas, by its place on the screen: the shape's text editor lays another one over it.
+  const stage = await stageOf(ada);
+  const body = { x: stage.x + 576, y: stage.y + 440 };
+  // Above the slide: the notice, with its Undo, is at the bottom left.
+  const beside = { x: stage.x + 1100, y: stage.y + 60 };
+  const pick = async () => {
+    await ada.mouse.dblclick(body.x, body.y);
+    await ada.waitForTimeout(1000);
+    await ada.keyboard.press(lineEnd);
+    await ada.keyboard.type(" @gra", { delay: 30 });
+    await expect(panel(ada).getByRole("option", { name: /Grace Hopper/ })).toBeVisible({ timeout: 15_000 });
+    await ada.keyboard.press("Enter");
+    await expect(panel(ada)).toHaveCount(0);
+    await expect.poll(() => mentioned(ada, deck.id), { timeout: 20_000 })
+      .toEqual([expect.objectContaining({ person: { id: grace, name: "Grace Hopper" }, place: "shape", pageId: expect.any(String), elementId: expect.any(String) })]);
+    await expect(notice(ada)).toContainText(/^Grace Hopper will be notified/, { timeout: 15_000 });
+  };
+
+  // Undo with the text still open: it leaves the open editor too, so that closing it does not bring the mention back.
+  await pick();
+  await notice(ada).getByRole("button", { name: "Undo", exact: true }).click();
+  await expect.poll(() => mentioned(ada, deck.id), { timeout: 20_000 }).toEqual([]);
+  await ada.mouse.click(beside.x, beside.y);
+  await pastTheDelay(ada);
+  expect(await mentioned(ada, deck.id)).toEqual([]);
+  expect(await officeMentions(gracePage)).toEqual([]);
+
+  // Picked again and left in place.
+  await pick();
+  await ada.mouse.click(beside.x, beside.y);
+  await expect.poll(() => officeMentions(gracePage), { timeout: 40_000 }).toEqual([expect.objectContaining({ title: "Ada Lovelace mentioned you", link: `/d/${deck.id}` })]);
+  expect(await mentioned(ada, deck.id)).toHaveLength(1);
+  await clear(gracePage);
+});
+
+test("Slides: @ in a table's cell mentions someone, and Undo takes it out of the cell", async () => {
+  test.setTimeout(150_000);
+  const [, ada, gracePage] = accounts;
+  await clear(gracePage);
+  const deck = await call<{ id: string }>(ada, "office.document.create", { kind: "slide", name: `Table ${Date.now()}`, slides: [{ layout: "blank" }] });
+  await visit(ada, `#/file/${deck.id}`);
+  await saved(ada, 120_000);
+  const stage = await stageOf(ada);
+  await menu(ada, "Insert", "Table", "2 \u00d7 2");
+  type Deck = { width: number; height: number; slides: { elements: { id: string; type: string; left: number; top: number }[] }[] };
+  const read = () => call<Deck>(ada, "office.slide.read", { id: deck.id });
+  await expect.poll(async () => (await read()).slides[0].elements.length, { timeout: 20_000 }).toBe(1);
+  const { width, height, slides: [{ elements: [table] }] } = await read();
+  // The slide is drawn 960 wide, in the middle of the stage.
+  const scale = 960 / width;
+  await ada.mouse.dblclick(stage.x + (stage.width - 960) / 2 + table.left * scale + 20, stage.y + (stage.height - height * scale) / 2 + table.top * scale + 15);
+  await ada.waitForTimeout(1000);
+  await ada.keyboard.type("see @gra", { delay: 30 });
+  await expect(panel(ada).getByRole("option", { name: /Grace Hopper/ })).toBeVisible({ timeout: 15_000 });
+  await ada.keyboard.press("Enter");
+  await expect(panel(ada)).toHaveCount(0);
+  await ada.mouse.click(stage.x + 1100, stage.y + 60);
+  await expect.poll(() => mentioned(ada, deck.id), { timeout: 20_000 })
+    .toEqual([expect.objectContaining({ person: { id: grace, name: "Grace Hopper" }, place: "shape", elementId: table.id })]);
+  await notice(ada).getByRole("button", { name: "Undo", exact: true }).click({ timeout: 15_000 });
+  await expect.poll(() => mentioned(ada, deck.id), { timeout: 20_000 }).toEqual([]);
+});
+
+for (const kind of ["doc", "sheet"] as const) test(`${kind === "doc" ? "Docs" : "Sheets"}: @ in the text of a shape mentions someone, and Undo takes it out of the shape`, async () => {
+  test.setTimeout(150_000);
+  const [, ada, gracePage] = accounts;
+  await clear(gracePage);
+  const file = await call<{ id: string }>(ada, "office.document.create", { kind, name: `Shape ${Date.now()}` });
+  await call(ada, "drive.access.grant", { id: file.id, subject: { kind: "user", id: grace }, role: "viewer" });
+  await visit(ada, `#/file/${file.id}`);
+  await saved(ada, 120_000);
+  const stage = await stageOf(ada);
+  const shape = kind === "doc" ? { x: 475, y: 157 } : { x: 155, y: 130 };
+  await menu(ada, "Insert", "Drawing", "Rectangle");
+  await ada.waitForTimeout(1000);
+  await ada.mouse.dblclick(stage.x + shape.x, stage.y + shape.y);
+  await ada.waitForTimeout(1000);
+  await ada.keyboard.type("see @gra", { delay: 30 });
+  await expect(panel(ada).getByRole("option", { name: /Grace Hopper/ })).toBeVisible({ timeout: 15_000 });
+  await ada.keyboard.press("Enter");
+  await expect(panel(ada)).toHaveCount(0);
+  await ada.keyboard.type("ok", { delay: 30 });
+  // These editors write a shape's text when its editing ends.
+  await ada.mouse.click(stage.x + 900, stage.y + 620);
+  await expect.poll(() => mentioned(ada, file.id), { timeout: 20_000 })
+    .toEqual([expect.objectContaining({ person: { id: grace, name: "Grace Hopper" }, place: "shape", elementId: expect.any(String) })]);
+  await expect(notice(ada)).toContainText(/^Grace Hopper will be notified/, { timeout: 15_000 });
+  await notice(ada).getByRole("button", { name: "Undo", exact: true }).click();
+  await expect.poll(() => mentioned(ada, file.id), { timeout: 20_000 }).toEqual([]);
+  await pastTheDelay(ada);
+  expect(await officeMentions(gracePage)).toEqual([]);
 });

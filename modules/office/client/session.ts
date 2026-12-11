@@ -4,6 +4,7 @@ import type { IUniverCollaborationClientConfig } from "@univerjs-pro/collaborati
 import type { DocumentReviewSetting } from "@open-workspace/core/office-review";
 import type * as shell from "@open-workspace/client-core/editor/session";
 import type { OfficeLinkTarget } from "./link-target";
+import type { MentionHost } from "./mentions";
 
 /*
  * What the Univer editors add to the platform's editor contract (platform/client-core/src/editor/session.ts): the Facade
@@ -47,6 +48,8 @@ export interface EditorSession extends Omit<shell.EditorSession, "watch"> {
    * workspace did not say, and the actions that are the person's own are disabled.
    */
   agent?: { app: string };
+  /** Where @ asks for a person (MN2, mentions.tsx): set on a document or workbook shared through the workspace server. */
+  mentionHost?: MentionHost;
 }
 
 /**

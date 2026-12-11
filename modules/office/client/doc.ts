@@ -168,6 +168,8 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
         };
       },
       save: () => document.save(), dispose: () => { stopTheme(); univer.dispose(); },
+      // @ in the body, a header or a footer, on a document shared through the workspace server (MN2).
+      ...(together && !options.view && !options.presentation ? { mentionHost: { kind: "doc" as const, injector } } : {}),
       // Typing reaches the document's changes a moment after it is shown; what was typed last goes before a save.
       prepareSave: () => univer.__getInjector().get(DocStateChangeManagerService).flushPendingChanges(file.id),
       exchange: {

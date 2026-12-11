@@ -284,6 +284,7 @@ export default {
   "office.settings.conflict": "有人同时更改了这些设置。请关闭对话框后重新打开，查看他们的设置。",
   "office.agent.banner": "正在以 {app} 的身份工作：在此所做的更改属于该应用，其对需审核文档的更改会等待人员审核。",
   "office.agent.bannerUnnamed": "正在以应用的身份工作：在此所做的更改属于该应用，其对需审核文档的更改会等待人员审核。",
+  "office.mention.inFormula": "公式中不能包含提及。请先移除提及，或将单元格写为文本。",
   "office.review.title": "智能体更改",
   "office.review.loading": "正在加载设置…",
   "office.review.enabled": "智能体的更改需要审核",

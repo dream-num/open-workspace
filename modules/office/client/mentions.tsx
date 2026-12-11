@@ -1,0 +1,237 @@
+import { useEffect, useId, useSyncExternalStore } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import {
+  CommandType, DOCS_FORMULA_BAR_EDITOR_UNIT_ID_KEY, DOCS_NORMAL_EDITOR_UNIT_ID_KEY, generateRandomId, ICommandService, IUniverInstanceService,
+  type DocumentDataModel, type ICellData, type IDisposable, type Injector, type Workbook,
+} from "@univerjs/core";
+import { DocSelectionManagerService, RichTextEditingMutation, SetTextSelectionsOperation, type IRichTextEditingMutationParams } from "@univerjs/docs";
+import { DocCanvasPopManagerService, IEditorService, ReplaceSelectionCommand } from "@univerjs/docs-ui";
+import { ComponentManager, IShortcutService, KeyCode } from "@univerjs/ui";
+import { useT } from "@open-workspace/client-core/i18n";
+import { MentionNotice, mentionMade } from "@open-workspace/client-core/people/MentionNotice";
+import { PeopleList, usePeopleSearch, type PickerEntry } from "@open-workspace/client-core/people/PeoplePicker";
+import { rememberPick } from "@open-workspace/client-core/people/directory";
+import { FILE_RESOURCE_TYPE } from "@open-workspace/core/files";
+import type { PendingMention } from "@open-workspace/core/mention";
+import { OFFICE_MENTION_BODY, officeMentionAnchorOf } from "@open-workspace/core/office-mention";
+import { mentionBody, mentionQuery, mentionSpan, withoutSpan, writableName, type MentionQuery } from "./mention-text";
+import "./mentions.css";
+
+/*
+ * @ in the text of the editors (MN2; decision 0094, points 1 and 4; PEO-003, PEO-004). Typing @ at the start of a word
+ * in a document's body, header or footer, in a cell or in the formula bar opens the workspace's one mention panel, the
+ * people list Chat and To-dos use, filled from the directory; picking a person replaces the @ and what followed it by a
+ * `FIELD` with the person's id in its instruction (mention-text.ts). In a cell that is a formula the panel does not open.
+ *
+ * Nobody is told from here: the server reads the field from the committed content and the notifications module holds
+ * it for the organization's delay. The page shows MN1's notice, and its Undo also takes the field out of the text, so
+ * that what was undone is not left in the document looking like a mention.
+ *
+ * The panel is drawn in the SDK's own popup beside the text, which follows the canvas as it scrolls; its keys are
+ * taken before the editor sees them while it is open, as a list that owns them does.
+ */
+
+/** Where the editors take mentions: the document's own text, or a cell's editor and the formula bar. */
+export interface MentionHost {
+  kind: "doc" | "sheet";
+  injector: Injector;
+}
+
+interface Asking { editorId: string; segmentId: string; query: MentionQuery; sheetCell: boolean }
+interface PanelState { asking?: Asking; active: number; results: PickerEntry[] }
+
+const PANEL = "workspace.office.mention-panel";
+const SHEET_EDITORS = new Set([DOCS_NORMAL_EDITOR_UNIT_ID_KEY, DOCS_FORMULA_BAR_EDITOR_UNIT_ID_KEY]);
+
+/** The panel and the notice for one open document; answers how to stop them. */
+export function watchMentions(container: HTMLElement, host: MentionHost, file: { id: string }): () => void {
+  const { injector } = host;
+  const commands = injector.get(ICommandService);
+  const instances = injector.get(IUniverInstanceService);
+  const selections = injector.get(DocSelectionManagerService);
+  const popups = injector.get(DocCanvasPopManagerService);
+  const editors = injector.has(IEditorService) ? injector.get(IEditorService) : undefined;
+
+  /* ---- what the panel shows, kept here and read by the panel's component ---- */
+  let state: PanelState = { active: 0, results: [] };
+  const listeners = new Set<() => void>();
+  const set = (next: Partial<PanelState>) => { state = { ...state, ...next }; for (const listener of [...listeners]) listener(); };
+  const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
+  /** The @ a person closed the panel on with Escape: it stays closed until they type another. */
+  let dismissed: string | undefined;
+  /** While the panel writes a mention, its own edit asks for nobody. */
+  let writing = false;
+  let popup: IDisposable | undefined;
+  let attachedAt: string | undefined;
+
+  const close = () => {
+    popup?.dispose();
+    popup = undefined;
+    attachedAt = undefined;
+    if (state.asking) set({ asking: undefined, active: 0, results: [] });
+  };
+
+  /** The text an editor holds, and its caret, when it is one collapsed caret in text. */
+  function caretIn(editorId: string) {
+    const ranges = selections.getTextRanges({ unitId: editorId, subUnitId: editorId }) ?? [];
+    const range = ranges.find((entry) => entry.isActive) ?? ranges[0];
+    if (!range || !range.collapsed || ranges.length > 1) return undefined;
+    const unit = instances.getUnit<DocumentDataModel>(editorId);
+    const model = range.segmentId ? unit?.getSelfOrHeaderFooterModel(range.segmentId) : unit;
+    return model ? { body: model.getBody(), caret: range.startOffset, segmentId: range.segmentId ?? "" } : undefined;
+  }
+
+  /** What the editor that took the typing asks for now, if anything. */
+  function askingIn(editorId: string): Asking | undefined {
+    const sheetCell = SHEET_EDITORS.has(editorId);
+    // In Sheets the cell's editor and the formula bar mirror each other: only the one with the focus asks.
+    if (sheetCell && editors && editors.getFocusEditor()?.getEditorId() !== editorId) return undefined;
+    const at = caretIn(editorId);
+    const query = at && mentionQuery(at.body, at.caret, sheetCell);
+    return query ? { editorId, segmentId: at.segmentId, query, sheetCell } : undefined;
+  }
+
+  function look(editorId: string) {
+    const asking = askingIn(editorId);
+    const key = asking && `${asking.editorId}:${asking.segmentId}:${asking.query.start}`;
+    if (!asking || key === dismissed) { if (!asking) dismissed = undefined; close(); return; }
+    set({ asking, ...(state.asking?.query.search !== asking.query.search ? { active: 0 } : {}) });
+    if (attachedAt === key) return;
+    popup?.dispose();
+    attachedAt = key;
+    // Under the @ itself, so that the list stays where the question began as the person types on.
+    popup = popups.attachPopupToRange({ startOffset: asking.query.start, endOffset: asking.query.start + 1, collapsed: false, segmentId: asking.segmentId },
+      { componentKey: PANEL, direction: "vertical", onClickOutside: () => close() }, asking.editorId);
+  }
+
+  /** Writes the picked person in place of the question, if the question is still the one the list was for. */
+  async function pick(entry: PickerEntry) {
+    const asked = state.asking;
+    if (!asked || entry.kind !== "person" || !writableName(entry.name)) return;
+    const now = askingIn(asked.editorId);
+    close();
+    if (!now || now.query.start !== asked.query.start || now.segmentId !== asked.segmentId) return;
+    rememberPick(entry);
+    writing = true;
+    try {
+      const done = await commands.executeCommand(ReplaceSelectionCommand.id, {
+        unitId: now.editorId, segmentId: now.segmentId,
+        selection: { startOffset: now.query.start, endOffset: now.query.caret, collapsed: false },
+        body: mentionBody({ id: entry.id, name: entry.name }, generateRandomId(12)),
+      });
+      // The notice asks the server what it holds for the author: the mention is held once the change is committed.
+      if (done) mentionMade();
+    } finally {
+      writing = false;
+    }
+  }
+
+  /**
+   * The list's keys, before the editor takes them: moving, picking with Enter or Tab, and closing with Escape. They are
+   * the SDK's own shortcuts, of a priority above the editor's, held only while the panel is open: the SDK resolves its
+   * shortcuts before anything else on the page hears the key.
+   */
+  const KEY_COMMAND = "workspace.office.mention-panel.key";
+  const keyed = (key: string) => {
+    if (!state.asking) return false;
+    const { results, active } = state;
+    if (key === "ArrowDown" || key === "ArrowUp") {
+      if (results.length) set({ active: (active + (key === "ArrowDown" ? 1 : results.length - 1)) % results.length });
+    } else if (key === "Escape") {
+      const { editorId, segmentId, query } = state.asking;
+      dismissed = `${editorId}:${segmentId}:${query.start}`;
+      close();
+    } else if (results[active]) void pick(results[active]);
+    return true;
+  };
+  const shortcuts = injector.get(IShortcutService);
+  const keys: IDisposable[] = [commands.registerCommand({ id: KEY_COMMAND, type: CommandType.OPERATION, handler: (_accessor, params?: { key?: string }) => keyed(params?.key ?? "") }),
+    ...([[KeyCode.ENTER, "Enter"], [KeyCode.TAB, "Tab"], [KeyCode.ARROW_UP, "ArrowUp"], [KeyCode.ARROW_DOWN, "ArrowDown"], [KeyCode.ESC, "Escape"]] as const).map(([binding, key]) =>
+      shortcuts.registerShortcut({ id: KEY_COMMAND, binding, priority: 100_000, staticParameters: { key },
+        preconditions: () => Boolean(state.asking) && (key === "Escape" || key.startsWith("Arrow") ? true : Boolean(state.results[state.active])) }))];
+
+  /** The panel, in the SDK's popup: the workspace's own list of people. */
+  function Panel() {
+    const t = useT();
+    const id = useId();
+    const shown = useSyncExternalStore(subscribe, () => state);
+    const found = usePeopleSearch(shown.asking?.query.search, { kinds: ["person"] });
+    const results = found.results.filter((entry) => entry.kind === "person");
+    useEffect(() => { set({ results, active: Math.min(state.active, Math.max(0, results.length - 1)) }); }, [found.results]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!shown.asking) return null;
+    return <div className="pp-popup office-mention-panel" data-testid="office-mention-panel">
+      <PeopleList id={`${id}-people`} label={t("workspace.people.mention")} results={results} active={shown.active} loading={found.loading} failed={found.failed}
+        more={found.more} onPick={(entry) => void pick(entry)} onActive={(index) => set({ active: index })}/>
+    </div>;
+  }
+  const registered = injector.get(ComponentManager).register(PANEL, Panel);
+
+  /* ---- what is typed, wherever the person types it ---- */
+  let pending = 0;
+  const later = (editorId: string) => {
+    // The selection settles after the edit that moved it.
+    window.clearTimeout(pending);
+    pending = window.setTimeout(() => look(editorId), 0);
+  };
+  const typing = commands.onCommandExecuted((command, options) => {
+    if (writing || options?.fromCollab) return;
+    if (command.id === RichTextEditingMutation.id) {
+      const params = command.params as IRichTextEditingMutationParams | undefined;
+      if (!params || params.isSync) return;
+      if (params.unitId === file.id ? host.kind === "doc" : host.kind === "sheet" && SHEET_EDITORS.has(params.unitId)) later(params.unitId);
+    } else if (command.id === SetTextSelectionsOperation.id && state.asking) {
+      const unitId = (command.params as { unitId?: string } | undefined)?.unitId;
+      if (unitId === state.asking.editorId) later(unitId);
+    }
+  });
+
+  /* ---- the notice after a mention, and Undo taking the mention out of the text ---- */
+  async function takeOut(mentions: PendingMention[]) {
+    for (const mention of mentions) {
+      const anchor = officeMentionAnchorOf(mention.anchor);
+      if (!anchor || anchor.unit !== file.id || mention.resource?.id !== file.id) continue;
+      if (anchor.place === "text" && host.kind === "doc") {
+        const unit = instances.getUnit<DocumentDataModel>(file.id);
+        const segmentId = anchor.subUnit === OFFICE_MENTION_BODY ? "" : anchor.subUnit;
+        const span = mentionSpan((segmentId ? unit?.getSelfOrHeaderFooterModel(segmentId) : unit)?.getBody(), anchor.rangeId);
+        if (span) {
+          await commands.executeCommand(ReplaceSelectionCommand.id, {
+            unitId: file.id, segmentId, selection: { startOffset: span.start, endOffset: span.end, collapsed: false }, body: { dataStream: "" },
+          });
+        }
+      } else if (anchor.place === "cell" && host.kind === "sheet") {
+        const sheet = instances.getUnit<Workbook>(file.id)?.getSheetBySheetId(anchor.subUnit);
+        let found: { row: number; column: number; cell: ICellData } | undefined;
+        sheet?.getCellMatrix().forValue((row, column, cell) => {
+          if (cell?.p?.body && mentionSpan(cell.p.body, anchor.rangeId)) { found = { row, column, cell }; return false; }
+          return true;
+        });
+        const body = found?.cell.p?.body;
+        const span = body && mentionSpan(body, anchor.rangeId);
+        if (found && body && span) {
+          await commands.executeCommand("sheet.command.set-range-values", {
+            unitId: file.id, subUnitId: anchor.subUnit,
+            range: { startRow: found.row, endRow: found.row, startColumn: found.column, endColumn: found.column },
+            value: { p: { ...found.cell.p, body: withoutSpan(body, span.start, span.end) } },
+          });
+        }
+      }
+    }
+  }
+  const holder = document.createElement("div");
+  holder.dataset.officeMentions = "1";
+  container.append(holder);
+  let root: Root | undefined = createRoot(holder);
+  root.render(<MentionNotice app="office" resource={{ type: FILE_RESOURCE_TYPE, id: file.id }} onUndone={(mentions) => void takeOut(mentions)}/>);
+
+  return () => {
+    window.clearTimeout(pending);
+    for (const key of keys) key.dispose();
+    typing.dispose();
+    close();
+    registered.dispose();
+    const kept = root;
+    root = undefined;
+    queueMicrotask(() => { kept?.unmount(); holder.remove(); });
+  };
+}

@@ -118,7 +118,12 @@ export async function load(kind: OfficeKind): Promise<EditorModule> {
               )
             : undefined;
           const stopTarget = isInteractive ? watchOfficeLinkTarget(session, file.id) : undefined;
-          return () => { stopTarget?.(); stopCommentStances?.(); stopPassage?.(); stop(); };
+          // @ in the text, for whoever may write in it (MN2). Loaded with its editor's SDK packages, apart from the shell.
+          let stopMentions: (() => void) | undefined, stopped = false;
+          if (isInteractive && session.mentionHost && file.capabilities?.canEdit !== false) {
+            void import("./mentions").then(({ watchMentions }) => { if (!stopped) stopMentions = watchMentions(container, session.mentionHost!, file); });
+          }
+          return () => { stopped = true; stopMentions?.(); stopTarget?.(); stopCommentStances?.(); stopPassage?.(); stop(); };
         },
         // The SDK's own switch for "do not reach for the keyboard". An editor that is still opening claims the
         // focus once, and a claim that fails against the shell's open menu is never made again: it then takes

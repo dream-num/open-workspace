@@ -58,6 +58,7 @@ export default {
   "office.settings.conflict": "Someone changed these settings meanwhile. Close the dialog and open it again to see theirs.",
   "office.agent.banner": "Working as {app}: what is changed here is the app's, and its changes to a reviewed document wait for a person's review.",
   "office.agent.bannerUnnamed": "Working as an app: what is changed here is the app's, and its changes to a reviewed document wait for a person's review.",
+  "office.mention.inFormula": "A mention cannot be in a formula. Remove the mention, or write the cell as text.",
   "office.review.title": "Agent changes",
   "office.review.loading": "Loading the setting…",
   "office.review.enabled": "Agent changes need review",

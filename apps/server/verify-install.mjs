@@ -81,7 +81,11 @@ async function start(fresh = false) {
     while (Date.now() < end) {
       if (child.exitCode !== null || child.signalCode) throw new Error("Installed server exited: " + redacted(log));
       const response = await fetch(address + "/workspace-api/health/ready").catch(() => undefined);
-      if (response?.ok && (await response.json()).ready) {
+      const health = response?.ok && await response.json();
+      if (health?.ready) {
+        assert.ok(health.search, "Knowledge reports the local search backend.");
+        if (health.search.state === "catching_up") { await wait(200); continue; }
+        assert.equal(health.search.state, "active", "The platform binding must load without a local Rust installation.");
         if (sessionCookie) return stop;
         if (fresh) { await signIn(); return stop; }
         if (await setUp(log)) return stop;

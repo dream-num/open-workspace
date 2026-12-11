@@ -3,6 +3,9 @@
 dist
 dist-render
 .data*
+engines/target
+engines/dist
+engines/*/*.node
 .env
 .env.*
 playwright-report

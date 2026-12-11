@@ -32,7 +32,11 @@ permissions:
   contents: read
 
 jobs:
+  engines:
+    uses: ./.github/workflows/rust-engines.yml
+
   release-artifacts:
+    needs: engines
     name: Build, SBOM, checksums, and sign release artifacts
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -124,6 +128,12 @@ jobs:
           RELEASE_VERSION: ${{ steps.meta.outputs.version }}
         run: pnpm sbom --out dist/open-workspace.sbom.cdx.json --version "$RELEASE_VERSION"
 
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: engine-*
+          path: engines/dist
+          merge-multiple: true
+
       - name: Assemble release bundle and SHA-256 checksums
         env:
           SOURCE_DATE_EPOCH: ${{ steps.meta.outputs.source_date_epoch }}
@@ -133,7 +143,10 @@ jobs:
           cp dist/open-workspace.sbom.cdx.json dist/release/open-workspace.sbom.cdx.json
           cp dist/third-party-licenses.txt dist/release/third-party-licenses.txt
           cp packages/client/dist/openapi.json dist/release/openapi.json
-          cp packages/client/dist/*.tgz dist/release/
+          cp packages/client/dist/*.tgz engines/dist/*.node dist/release/
+          for package in engines/dist/*/; do
+            npm pack "./$package" --pack-destination dist/release
+          done
           tar \
             --sort=name \
             --mtime="@${SOURCE_DATE_EPOCH}" \
@@ -146,7 +159,7 @@ jobs:
             LICENSE NOTICE dist
           (
             cd dist/release
-            sha256sum "open-workspace-${RELEASE_TAG}.tar.gz" open-workspace.sbom.cdx.json third-party-licenses.txt openapi.json *.tgz > SHA256SUMS
+            sha256sum "open-workspace-${RELEASE_TAG}.tar.gz" open-workspace.sbom.cdx.json third-party-licenses.txt openapi.json *.tgz *.node > SHA256SUMS
             sha256sum --check SHA256SUMS
           )
 
@@ -175,6 +188,7 @@ jobs:
             dist/release/open-workspace.sbom.cdx.json \
             dist/release/SHA256SUMS \
             dist/release/openapi.json \
+            dist/release/*.node \
             dist/release/*.tgz; do
             cosign sign-blob --yes --new-bundle-format --bundle "${file}.sigstore.json" "$file"
             cosign verify-blob \
@@ -195,6 +209,7 @@ jobs:
             dist/release/SHA256SUMS
             dist/release/openapi.json
             dist/release/*.tgz
+            dist/release/*.node
 
       - name: Attest CycloneDX SBOM for release artifacts
         if: env.DRY_RUN != 'true'
@@ -203,6 +218,7 @@ jobs:
           subject-path: |
             dist/release/open-workspace-*.tar.gz
             dist/release/*.tgz
+            dist/release/*.node
           sbom-path: dist/open-workspace.sbom.cdx.json
 
       - name: Retain release artifacts for inspection
@@ -235,7 +251,7 @@ jobs:
           fi
           gh release upload "$TAG" dist/release/* --clobber
 
-      - name: Publish the typed client to the public registry
+      - name: Publish platform bindings and the typed client to the public registry
         if: env.DRY_RUN != 'true' && github.event_name == 'release'
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
@@ -245,6 +261,9 @@ jobs:
             echo "NPM_TOKEN secret is not configured; skipping npm registry publish."
             exit 0
           fi
+          for package in dist/release/universpace-engine-*.tgz; do
+            npm publish "$package" --access public
+          done
           # Provenance needs a public repository; a private one publishes without it.
           if [ "$IS_PRIVATE" = "false" ]; then
             npm publish packages/client/dist/*.tgz --access public --provenance

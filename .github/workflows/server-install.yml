@@ -12,6 +12,10 @@ on:
     types: [opened, reopened, synchronize, ready_for_review, converted_to_draft, edited]
     paths:
       - "apps/server/**"
+      - "engines/**"
+      - "scripts/*engines*.mjs"
+      - "scripts/engine-licenses.mjs"
+      - ".github/workflows/rust-engines.yml"
       - ".github/workflows/server-install.yml"
       - "!**/*.md"
 
@@ -23,7 +27,12 @@ permissions:
   contents: read
 
 jobs:
+  engines:
+    if: github.event_name != 'pull_request' || (github.base_ref == 'main' && !github.event.pull_request.draft && (github.event.action != 'edited' || github.event.changes.base))
+    uses: ./.github/workflows/rust-engines.yml
+
   package:
+    needs: engines
     if: github.event_name != 'pull_request' || (github.base_ref == 'main' && !github.event.pull_request.draft && (github.event.action != 'edited' || github.event.changes.base))
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -48,6 +57,11 @@ jobs:
             if ! git diff --quiet "$BASE" HEAD -- 'apps/server/bin/*firewall*' 'apps/server/native/*firewall*' '.github/workflows/server-install.yml'; then selected=true; fi
           elif [ "${{ github.event_name }}" = workflow_dispatch ]; then selected=true; fi
           echo "firewall=$selected" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: engine-*
+          path: ${{ runner.temp }}/engines
+          merge-multiple: true
       - name: Build from the committed source archive
         run: |
           mkdir "$RUNNER_TEMP/source" "$RUNNER_TEMP/server-package"
@@ -58,10 +72,48 @@ jobs:
           pnpm --filter @universpace/ows run build
           npm pack ./apps/server/dist --pack-destination "$RUNNER_TEMP/server-package"
           cp apps/server/verify-{install,service}.mjs "$RUNNER_TEMP/server-package"
+          # Offline installers have no registry. Stage only their own platform's bindings.
+          for platform in linux-x64-gnu darwin-arm64 win32-x64-msvc; do
+            destination="$RUNNER_TEMP/server-$platform"
+            mkdir "$destination"
+            node --input-type=module - "$platform" <<'JS'
+          import { copyFileSync } from "node:fs";
+          import { join } from "node:path";
+          import { engines } from "./scripts/engines.mjs";
+          for (const { dir, name } of engines()) {
+            copyFileSync(join(process.env.RUNNER_TEMP, "engines", name + "-" + process.argv[2], name + ".node"),
+              join("apps/server/dist/runtime", dir, name + ".node"));
+          }
+          JS
+            npm pack ./apps/server/dist --pack-destination "$destination"
+            cp apps/server/verify-install.mjs "$destination"
+          done
+          # Exercise the same native API and local fallback against both database adapters.
+          node --input-type=module -e 'import { copyFileSync } from "node:fs"; import { engines } from "./scripts/engines.mjs"; for (const e of engines()) copyFileSync(process.env.RUNNER_TEMP+"/engines/"+e.name+"-linux-x64-gnu/"+e.name+".node",e.dir+"/"+e.name+".node")'
+          node --experimental-strip-types --test --test-concurrency=1 apps/api/src/knowledge-{tantivy,opensearch,graph}.test.ts
       - uses: actions/upload-artifact@v4
         with:
           name: server-install
           path: ${{ runner.temp }}/server-package
+          if-no-files-found: error
+          retention-days: 2
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-linux-x64-gnu
+          path: ${{ runner.temp }}/server-linux-x64-gnu
+          if-no-files-found: error
+          retention-days: 2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-darwin-arm64
+          path: ${{ runner.temp }}/server-darwin-arm64
+          if-no-files-found: error
+          retention-days: 2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-win32-x64-msvc
+          path: ${{ runner.temp }}/server-win32-x64-msvc
           if-no-files-found: error
           retention-days: 2
 
@@ -92,7 +144,7 @@ jobs:
           node-version: 24
       - uses: actions/download-artifact@v4
         with:
-          name: server-install
+          name: server-linux-x64-gnu
           path: ${{ runner.temp }}/server
       - uses: actions/download-artifact@v4
         if: needs.package.outputs.firewall == 'true'
@@ -132,7 +184,7 @@ jobs:
           node-version: 24
       - uses: actions/download-artifact@v4
         with:
-          name: server-install
+          name: server-linux-x64-gnu
           path: ${{ runner.temp }}/server
       - name: Qualify the local RPM on Fedora with systemd and SELinux
         run: .github/scripts/verify-rpm-install.sh "$RUNNER_TEMP"/server/*.tgz "$RUNNER_TEMP/rpms"
@@ -155,7 +207,7 @@ jobs:
           node-version: 24
       - uses: actions/download-artifact@v4
         with:
-          name: server-install
+          name: server-darwin-arm64
           path: ${{ runner.temp }}/server
       - uses: actions/download-artifact@v4
         if: needs.package.outputs.firewall == 'true'
@@ -194,7 +246,7 @@ jobs:
           node-version: 24
       - uses: actions/download-artifact@v4
         with:
-          name: server-install
+          name: server-win32-x64-msvc
           path: ${{ runner.temp }}/server
       - uses: actions/download-artifact@v4
         if: needs.package.outputs.firewall == 'true'
@@ -239,7 +291,7 @@ jobs:
           node-version: 24
       - uses: actions/download-artifact@v4
         with:
-          name: server-install
+          name: server-win32-x64-msvc
       - name: Install the packed server on Windows
         shell: pwsh
         run: |
@@ -265,6 +317,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: server-install
+      - uses: actions/download-artifact@v4
+        with:
+          name: engine-linux-x64-gnu
+          path: ${{ runner.temp }}/bindings
       - name: Start the isolated registry
         run: |
           registry="$RUNNER_TEMP/verdaccio"
@@ -280,6 +336,9 @@ jobs:
             npmjs:
               url: https://registry.npmjs.org/
           packages:
+            '@universpace/engine-*':
+              access: $all
+              publish: $authenticated
             '@universpace/ows':
               access: $all
               publish: $authenticated
@@ -315,6 +374,9 @@ jobs:
           await writeFile(process.env.NPM_CONFIG_USERCONFIG,
             "@universpace:registry=" + registry + "/\n//127.0.0.1:4873/:_authToken=" + token + "\n", { mode: 0o600 });
           JS
+          for binding in "$RUNNER_TEMP"/bindings/*/; do
+            npm publish --ignore-scripts --registry http://127.0.0.1:4873 "$binding"
+          done
           npm publish --ignore-scripts --registry http://127.0.0.1:4873 ./*.tgz
           WORKSPACE_TEST_INSTALLED_CHAT=1 node verify-install.mjs
           installed=$(npm exec --yes --package @universpace/ows -- which ows)

@@ -5,6 +5,7 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { readManifest, workspacePackages } from "../../scripts/workspace.mjs";
+import { engines, platforms } from "../../scripts/engines.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "../..");
@@ -112,8 +113,12 @@ try {
   await cp(join(here, "bin"), join(temp, "bin"), { recursive: true });
   await readFile(join(root, "dist/index.html"));
   await cp(join(root, "dist"), join(temp, "web"), { recursive: true, dereference: true });
+  const optionalDependencies = {};
+  for (const engine of engines()) {
+    for (const platform of platforms) optionalDependencies[engine.npmPrefix + "-" + platform] = engine.version;
+  }
   const manifest = {
-    name: source.name, version: main.version, description: source.description, engines: main.engines,
+    name: source.name, version: main.version, description: source.description, engines: main.engines, optionalDependencies,
     type: "module", bin: source.bin, license: main.license,
     bundledDependencies, dependencies: Object.fromEntries(Object.entries(dependencies).sort(([a], [b]) => a.localeCompare(b))),
   };

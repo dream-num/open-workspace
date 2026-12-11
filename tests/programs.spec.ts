@@ -72,8 +72,10 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "drive_draft_keep", "drive_draft_list", "drive_draft_get", "drive_draft_discard", "drive_draft_copy",
     // Files sent in parts (K4): the bytes themselves go over HTTP.
     "drive_upload_start", "drive_upload_get", "drive_upload_cancel",
-    // The parts a file owns beside its content (OD1): listed, read and added, never removed but with the file.
+    // The parts a file owns beside its content (OD1): listed, read and added.
     "drive_file_part_list", "drive_file_part_get", "drive_file_part_put",
+    // What only older versions of a file use, and freeing it by its owner's or a manager's choice (OD2).
+    "drive_file_space_get", "drive_file_space_free",
     // Personal pooled storage summary and effective quota (BP26).
     "drive_storage_summary",
     // Effective document creation policy and organization classification labels (BP30).

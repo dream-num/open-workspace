@@ -392,6 +392,7 @@ section:first-child > .dr-group { margin-top: 8px; }
 .dr-labels-empty { margin: 0; font-size: var(--ow-font-size-13); color: var(--ow-color-on-surface-variant); }
 .dr-labels-error { margin: 0; font-size: var(--ow-font-size-13); color: var(--ow-color-error); }
 .dr-labels-status { margin: 0; font-size: var(--ow-font-size-13); color: var(--ow-color-primary); }
+.dr-space-used { margin: 0; font-size: var(--ow-font-size-13); color: var(--ow-color-on-surface); }
 .dr-org-templates-list { list-style: none; margin: 12px 0; padding: 0; display: grid; gap: 8px; max-height: 360px; overflow: auto; }
 .dr-org-template-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid var(--ow-color-divider); border-radius: var(--ow-radius-8); }
 .dr-org-template-info { display: flex; align-items: center; gap: 10px; min-width: 0; }

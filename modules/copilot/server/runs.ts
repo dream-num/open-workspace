@@ -111,7 +111,7 @@ function requestsOfficeCopy(prompt: string): boolean {
   return prompt.split(/[,;!?\n\uff0c\u3002\uff1b\uff01\uff1f]|\.\s+|\bbut\b/iu).some(clause => {
     if (declined.test(clause) || declinedChinese.test(clause)) return false;
     return /\b(?:export|download|save as)\b|[\u5bfc\u532f\u5c0e]\u51fa|\u4e0b\u8f7d|\u53e6\u5b58/iu.test(clause)
-      || /(?:^|[^\w.-])\.?(?:docx|xlsx|pptx|csv|tsv)\b/iu.test(clause)
+      || /(?:^|[^\w.-]|(?<![\p{L}\p{N}_-])\.)(?:docx|xlsx|pptx|csv|tsv)\b/iu.test(clause)
       || /(?:word|excel|powerpoint|ppt)\s*(?:copy|\u526f\u672c)|\u8f6c(?:\u6362)?[\u4e3a\u6210]\s*(?:word|excel|powerpoint|ppt)/iu.test(clause);
   });
 }
@@ -936,7 +936,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
             }
             // Only link IDs from authorized file operations, never a job ID or an arbitrary tool result.
             const sourceId = (input as { id?: unknown })?.id;
-            if ((entry.module === "office" || entry.id === "drive.file.read") && typeof sourceId === "string" && !live.officeFiles.has(sourceId)) {
+            const addressesFile = entry.acts?.some(act => act.resource === FILE_RESOURCE && act.target === "id");
+            if (addressesFile && typeof sourceId === "string" && !live.officeFiles.has(sourceId)) {
               live.officeFiles.set(sourceId, null);
             }
             if (entry.id === "drive.file.search" || entry.id === "drive.file.list") {

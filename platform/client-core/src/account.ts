@@ -111,7 +111,7 @@ if (typeof window !== "undefined") {
 
 /** The session, kept current: `undefined` while asking, `null` without a server. */
 export function useSession() {
-  const [who, setWho] = useState<Session | null | undefined>(sessions.current);
+  const [who, setWho] = useState<Session | null>();
   useEffect(() => {
     let live = true;
     const ask = () => void session().then((answer) => { if (live) setWho(answer ?? null); });
@@ -120,6 +120,12 @@ export function useSession() {
     return () => { live = false; listeners.delete(ask); };
   }, []);
   return who;
+}
+
+/** Use the confirmed policy on first paint to avoid fetching portraits in initials-only workspaces. */
+export function useDefaultAvatarStyle() {
+  const who = useSession();
+  return (who === undefined ? sessions.current() : who)?.defaultAvatarStyle;
 }
 
 /** Whether the active organization has at least one configured AI model (false while loading or absent). */

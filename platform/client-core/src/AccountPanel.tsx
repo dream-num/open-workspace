@@ -229,6 +229,7 @@ export default function AccountPanel() {
             className="account-quick-tile"
             onClick={(event) => {
               event.stopPropagation();
+              setLoadingProfile(true);
               setEditing(true);
             }}
           >
@@ -276,7 +277,7 @@ export default function AccountPanel() {
             <p className="account-note" role="status" style={{ margin: 0 }}>{t("workspace.profile.loading")}</p>
           ) : (
             <>
-                <div className="profile-avatar-row">
+              <div className="profile-avatar-row">
                 <Avatar user={previewUser} name={draftName || name} size={56}/>
                 {canEditAvatar ? (
                   <ProfileAvatarControls picture={previewUser.picture} disabled={savingProfile} onBusyChange={setSavingAvatar}

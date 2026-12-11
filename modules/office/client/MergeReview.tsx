@@ -38,7 +38,7 @@ export function MergeReview({ file, worktree, pendingChange, who, onBack, onDone
   const form = useFormFactor();
   const session = useSession();
   const id = useId();
-  const editor = useRef<HTMLDivElement>(null);
+  const [editor, setEditor] = useState<HTMLDivElement | null>(null);
   const [phase, setPhase] = useState<Phase>({ at: "loading" });
   const [revision, setRevision] = useState<number>();
   const [note, setNote] = useState("");
@@ -56,10 +56,10 @@ export function MergeReview({ file, worktree, pendingChange, who, onBack, onDone
   }, [pendingChange?.id]);
 
   useEffect(() => {
-    if (!user || !editor.current) return;
+    if (!user || !editor) return;
     let alive = true;
     let shown: EditorSession | undefined;
-    const container = editor.current;
+    const container = editor;
     setPhase({ at: "loading" });
     (async () => {
       const preview = await callCapability<WorktreePreview>(ids.preview, { id: file.id, worktree: worktree.id });
@@ -86,7 +86,7 @@ export function MergeReview({ file, worktree, pendingChange, who, onBack, onDone
       if (alive) setPhase({ at: "shown", behind: result.behind, ...(differences ? { differences } : {}) });
     })().catch((cause: unknown) => { if (alive) setError(cause instanceof Error ? cause.message : String(cause)); });
     return () => { alive = false; shown?.dispose(); container.replaceChildren(); };
-  }, [file, worktree.id, user?.id, round]);
+  }, [editor, file, worktree.id, user?.id, round]);
 
   async function answer(work: () => Promise<unknown>) {
     if (busy) return;
@@ -147,7 +147,7 @@ export function MergeReview({ file, worktree, pendingChange, who, onBack, onDone
     <div className="office-merge-body">
       <section className="office-merge-result" aria-labelledby={`${id}-result`}>
         <h3 id={`${id}-result`}>{t("office.review.reviewResult")}</h3>
-        <div className="office-merge-editor univer-host" ref={editor} aria-busy={phase.at === "loading"}/>
+        <div className="office-merge-editor univer-host" ref={setEditor} aria-busy={phase.at === "loading"}/>
       </section>
       <section className="office-merge-side" aria-labelledby={`${id}-changes`}>
         <p className="office-settings-help">{t("office.review.reviewWritten", { who })}</p>

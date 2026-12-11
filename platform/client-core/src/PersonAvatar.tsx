@@ -1,6 +1,6 @@
 import type { AvatarStyle } from "@open-workspace/core/accounts";
 import { avatarHash, memberPicture } from "@open-workspace/core/member-portraits";
-import { useSession } from "./account";
+import { useDefaultAvatarStyle } from "./account";
 
 const tones = [
   "var(--ow-palette-avatar-0, #1a73e8)", "var(--ow-palette-avatar-1, #d93025)",
@@ -18,8 +18,8 @@ interface AvatarProps {
 }
 
 export function Avatar({ user, name = user.name, size, className = "avatar", avatarStyle }: AvatarProps) {
-  const who = useSession();
-  const picture = memberPicture(user.id, user.picture, avatarStyle ?? who?.defaultAvatarStyle);
+  const defaultStyle = useDefaultAvatarStyle();
+  const picture = memberPicture(user.id, user.picture, avatarStyle ?? defaultStyle);
   const circle = { width: size, height: size };
   if (picture) return <img className={className} style={circle} src={picture} alt="" referrerPolicy="no-referrer"/>;
   const source = name.trim() || user.email?.trim() || "";

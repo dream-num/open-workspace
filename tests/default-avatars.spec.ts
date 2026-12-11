@@ -29,7 +29,9 @@ test("member portraits follow the directory policy and uploaded photos take prec
     const editProfile = async () => {
       await page.getByRole("button", { name: /^Account: Ada Lovelace/ }).click();
       await page.getByRole("button", { name: "Edit profile", exact: true }).click();
-      return page.getByRole("region", { name: "Edit profile" });
+      const region = page.getByRole("region", { name: "Edit profile" });
+      await expect(region.getByLabel("Display name")).toHaveValue("Ada Lovelace");
+      return region;
     };
     const editor = await editProfile();
     await editor.getByRole("button", { name: "Choose a portrait" }).click();

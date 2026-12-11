@@ -177,4 +177,8 @@ Quick create fades and scales into place from the side of the selected time slot
 
 The sidebar directory uses the shared people result list. The avatar and name identify the suggestion, a single focus ring surrounds the entire input, and selecting a person overlays their permitted availability. The advanced event search uses aligned filled fields and keeps the filters inside the narrow viewport.
 
+![Advanced search in Calendar with the location field focused](screens/calendar-advanced-search.png)
+
+The browser comparison used a 1440 px desktop viewport. At 390 px the advanced search panel measured 374 px wide with an 8 px margin on each side. The directory input uses the enclosing search control's focus outline. Selecting a suggestion adds the member's permitted availability to the calendar grid.
+
 **External calendars → Private meeting sync** lets a member choose a writable Google calendar. The new native calendar holds meeting details and supports invitation responses. In the event editor, select that calendar to invite an external Google guest by email. An imported Google Meet link opens from the event details. The connection dialog also offers a manual refresh.

@@ -6,6 +6,7 @@
   "type": "module",
   "description": "What every client is built from: the shell, the editor shell, storage, the interface components",
   "exports": {
+    "./avatar": "./src/avatar.ts",
     "./PersonAvatar": "./src/PersonAvatar.tsx",
     "./AccountMenu": "./src/AccountMenu.tsx",
     "./AgentAvatar": "./src/AgentAvatar.tsx",

@@ -99,6 +99,8 @@ export interface Config {
    * cluster mode, at the addresses WORKSPACE_BUS gives. They may hold a password: never printed.
    */
   bus: BusSettings;
+  /** Optional path to the trusted Rust subscription index built for WebAssembly. */
+  liveRouter?: string;
   /** The key secrets are sealed with, from WORKSPACE_SECRET_KEY; without it the server keeps one in `data` (config/secrets.ts). */
   secretKey: string | undefined;
   /** A JSON file of settings by key, from WORKSPACE_CONFIG_FILE, which the environment overrides (config/loader.ts). */
@@ -428,6 +430,7 @@ export function readConfig(given: NodeJS.ProcessEnv = process.env): Config {
     databaseFailoverWait: Math.max(0, Number(env.WORKSPACE_DATABASE_FAILOVER_WAIT?.trim() || 60) || 0) * 1000,
     storage: storageOf(env, deploymentFile),
     bus: busOf(env.WORKSPACE_BUS),
+    liveRouter: env.WORKSPACE_LIVE_ROUTER?.trim() || undefined,
     secretKey: env.WORKSPACE_SECRET_KEY?.trim() || undefined,
     configFile, deploymentFile,
     variables: Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[0].startsWith("WORKSPACE_") && entry[1] !== undefined)),

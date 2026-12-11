@@ -41,7 +41,7 @@ export function serveLive(context: ServerContext, options: {
   const { app, http, config, identify, allow } = context;
   const hub = createLiveHub({
     source: options.events, history: options.events, definitions: () => options.events.definitions(), authorization: options.authorization,
-    modulesOff: options.modulesOff, record: config.testing, log: (error) => app.log.error(error),
+    modulesOff: options.modulesOff, router: config.liveRouter, record: config.testing, log: (error) => app.log.error(error),
   });
   const page = config.url && URL.canParse(config.url) ? new URL(config.url).origin : undefined;
   const trustedProxy = parseTrustedProxies(config.trustedProxies ?? []);

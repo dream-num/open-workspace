@@ -9,6 +9,7 @@ import type { ResourceRef } from "@open-workspace/core/resource";
 import type { Authorization } from "../authorization.ts";
 import { contextFor } from "../capabilities.ts";
 import { NO_ORGANIZATION } from "../module.ts";
+import { createLiveRouter } from "./live-router.ts";
 
 /*
  * The live channel's connections (K2; platform/core/src/live.ts): what each subscribed to, which events each may be
@@ -119,6 +120,8 @@ export function createLiveHub(options: {
   authorization?(): Authorization | undefined;
   /** The modules an organization turned off: their events go to nobody there (EXT-11). */
   modulesOff?(workspace: string): Promise<ReadonlySet<string>>;
+  /** Path to the optional portable subscription index. */
+  router?: string;
   /** Keeps what each connection was sent, for the test hook. */
   record?: boolean;
   /** Bytes a connection may leave unread before it is sent `reset` and closed. */
@@ -131,6 +134,14 @@ export function createLiveHub(options: {
   const maxReplay = options.maxReplay ?? 1000;
   const log = options.log ?? (() => {});
   const connections = new Set<Connection>();
+  let router = options.router ? createLiveRouter<Connection>(options.router) : undefined;
+  // An index that trapped may have applied only part of an update. Drop it for the rest
+  // of this hub's lifetime. The connections still own the full subscription state.
+  function indexed<T>(work: (index: NonNullable<typeof router>) => T): T | undefined {
+    if (!router) return;
+    try { return work(router); }
+    catch (error) { router = undefined; log(error); }
+  }
   let stopListening: (() => void) | undefined;
   const idle = Promise.resolve();
 
@@ -149,61 +160,78 @@ export function createLiveHub(options: {
   const definitionOf = (type: string) => options.definitions().find((definition) => definition.type === type);
   /** Principals that are the same to the authorization service are asked about once. */
   const principalKey = ({ principal }: Connection) =>
-    [principal.user.id, principal.workspace?.role ?? "", principal.scopes.join(" "), principal.via?.grant ?? ""].join("\n");
+    [principal.kind, principal.user.id, principal.workspace?.role ?? "", principal.scopes.join(" "), principal.via?.grant ?? ""].join("\n");
 
-  function grouped<Key>(connections: Connection[], by: (connection: Connection) => Key) {
-    const groups = new Map<Key, Connection[]>();
-    for (const connection of connections) {
-      const key = by(connection);
-      const group = groups.get(key);
-      if (group) group.push(connection);
-      else groups.set(key, [connection]);
-    }
-    return groups.values();
+  interface Read {
+    connection: Connection;
+    answer(allowed: boolean): void;
   }
 
-  async function mayRead(authorization: Authorization, context: ExecutionContext, resource: ResourceRef) {
-    try {
-      await authorization.check(context, resource, "read");
-      return true;
-    } catch (error) {
-      // No role, or a line drawn below reading: not sent. Anything else is not sent either, and said.
-      if (!isWorkspaceError(error)) log(error);
-      return false;
+  // Only readers whose earlier work has drained can share a lookup. A replay or a later event
+  // always asks again. Each decision completes independently, even if one reader needs more I/O.
+  async function decide(event: EventEnvelope, requests: Read[]) {
+    if ((await options.modulesOff?.(event.workspace))?.has(event.module)) {
+      for (const request of requests) request.answer(false);
+      return;
     }
-  }
-
-  /** The connections in this organization that may read this particular event, including during replay. */
-  async function readersOf(event: EventEnvelope, candidates: Connection[]): Promise<Set<Connection>> {
-    if ((await options.modulesOff?.(event.workspace))?.has(event.module)) return new Set();
-    if (event.audience) candidates = candidates.filter(connection => eventForActor(event, connection.context.actor.id, connection.context.actor.kind));
     const resource = definitionOf(event.type)?.resource;
-    if (!resource || !event.subject) return new Set(candidates.filter((connection) => administers(connection.principal.workspace?.role)));
     const authorization = options.authorization?.();
-    // Without the service nobody's access to anyone else's resource can be known: only the one who caused it hears it.
-    if (!authorization) return new Set(candidates.filter((connection) => connection.principal.user.id === event.actorid));
-    const ref: ResourceRef = { workspace: event.workspace, type: resource, id: event.subject };
-    const readers = new Set<Connection>();
-    // One question per principal, all at once (AUTH-09).
-    await Promise.all([...grouped(candidates, principalKey)].map(async (group) => {
-      if (await mayRead(authorization, group[0].context, ref)) {
-        for (const connection of group) readers.add(connection);
+    const principals = new Map<string, Read[]>();
+    for (const request of requests) {
+      const { connection, answer } = request;
+      const actor = connection.context.actor;
+      if (connection.closed || !typeMatches(connection.types, event.type) || !eventForActor(event, actor.id, actor.kind)) answer(false);
+      else if (!resource || !event.subject) answer(administers(connection.principal.workspace?.role));
+      else if (!authorization) answer(connection.principal.user.id === event.actorid);
+      else {
+        const key = principalKey(connection);
+        const group = principals.get(key);
+        if (group) group.push(request);
+        else principals.set(key, [request]);
       }
-    }));
-    return readers;
+    }
+    if (!principals.size || !authorization || !resource || !event.subject) return;
+    const ref: ResourceRef = { workspace: event.workspace, type: resource, id: event.subject };
+    const groups = [...principals.entries()];
+    const contexts = groups.map(([, group]) => group[0].connection.context);
+    const checks = groups.length > 1 ? authorization.readChecks?.(ref, contexts) : undefined;
+    for (const [index, [key, group]] of groups.entries()) {
+      const check = checks ? checks[index] : authorization.check(contexts[index], ref, "read").then(() => true);
+      void check.then(allowed => {
+        for (const { connection, answer } of group) answer(allowed && principalKey(connection) === key);
+      }, error => {
+        for (const request of group) request.answer(false);
+        if (!isWorkspaceError(error)) log(error);
+      });
+    }
   }
 
-  function send(connection: Connection, message: LiveServerMessage) {
+  function readsFor(event: EventEnvelope) {
+    let pending: Read[] = [];
+    return (connection: Connection) => new Promise<boolean>(answer => {
+      pending.push({ connection, answer });
+      if (pending.length === 1) queueMicrotask(() => {
+        const ready = pending;
+        pending = [];
+        void decide(event, ready).catch(error => {
+          for (const request of ready) request.answer(false);
+          log(error);
+        });
+      });
+    });
+  }
+
+  function send(connection: Connection, message: LiveServerMessage, encoded?: string) {
     if (connection.closed) return;
     // A reader that does not keep up is told to reload, and closed: what it would be sent piles up in memory.
     if (connection.peer.buffered() > maxBuffered) {
       return close(connection, { type: "reset", reason: "This connection fell too far behind. Reload, and connect again." }, CLOSE.behind);
     }
-    write(connection, message);
+    write(connection, message, encoded);
   }
 
-  function write(connection: Connection, message: LiveServerMessage) {
-    connection.peer.send(JSON.stringify(message));
+  function write(connection: Connection, message: LiveServerMessage, encoded?: string) {
+    connection.peer.send(encoded ?? JSON.stringify(message));
     if (!connection.sent) return;
     connection.sent.push(message.type === "event"
       ? { type: "event", event: { id: message.event.id, type: message.event.type, ...(message.event.subject ? { subject: message.event.subject } : {}) } }
@@ -212,45 +240,48 @@ export function createLiveHub(options: {
   }
 
   /** Sends an event once: one sent already, live and resumed both, is not sent again. */
-  function sendEvent(connection: Connection, event: EventEnvelope) {
+  function sendEvent(connection: Connection, event: EventEnvelope, encoded?: string) {
     // A subscription may have been removed while history, authorization or a previous send was pending.
     if (connection.closed || !typeMatches(connection.types, event.type) || connection.recent.has(event.id)) return;
     connection.recent.add(event.id);
     if (connection.recent.size > REMEMBERED) connection.recent.delete(connection.recent.values().next().value!);
-    send(connection, { type: "event", event });
+    send(connection, { type: "event", event }, encoded);
+  }
+
+  function detach(connection: Connection) {
+    connection.closed = true;
+    indexed(index => index.update(connection, new Set()));
+    connections.delete(connection);
+    listenWhileOpen();
   }
 
   function close(connection: Connection, last: LiveServerMessage | undefined, code: number) {
     if (connection.closed) return;
     if (last) write(connection, last);
-    connection.closed = true;
-    connections.delete(connection);
+    detach(connection);
     connection.peer.close(code, last?.type === "error" ? last.message : last?.type === "reset" ? last.reason : "");
-    listenWhileOpen();
   }
 
-  // Connections with the same outstanding work can share the next read decision. A connection
-  // busy replaying takes its turn afterwards, without holding up a live reader in another tab.
-  function enqueue(group: Connection[], work: () => Promise<void>) {
-    const next = group[0].queue.then(work).catch(log);
-    for (const connection of group) connection.queue = next;
+  // Only this connection waits for its earlier sends and replay.
+  function enqueue(connection: Connection, work: () => Promise<void>) {
+    const next = connection.queue.then(work).catch(log);
+    connection.queue = next;
     void next.then(() => {
-      for (const connection of group) if (connection.queue === next) connection.queue = idle;
+      if (connection.queue === next) connection.queue = idle;
     });
   }
 
   function deliver(event: EventEnvelope) {
-    const interested = [...connections].filter((connection) => connection.workspace === event.workspace && typeMatches(connection.types, event.type));
-    // Each principal progresses as soon as its own read decision is ready.
-    for (const principal of grouped(interested, principalKey)) {
-      for (const group of grouped(principal, (connection) => connection.queue)) {
-        enqueue(group, async () => {
-          const candidates = group.filter((connection) => !connection.closed && typeMatches(connection.types, event.type));
-          if (!candidates.length) return;
-          const readers = await readersOf(event, candidates);
-          for (const connection of readers) sendEvent(connection, event);
-        });
-      }
+    const candidates = indexed(index => index.matching(event.workspace, event.type)) ?? [...connections];
+    const interested = candidates.filter(connection => connection.workspace === event.workspace && typeMatches(connection.types, event.type));
+    const read = readsFor(event);
+    let encoded: string | undefined;
+    for (const connection of interested) {
+      enqueue(connection, async () => {
+        if (connection.closed || !await read(connection)) return;
+        encoded ??= JSON.stringify({ type: "event", event } satisfies LiveServerMessage);
+        sendEvent(connection, event, encoded);
+      });
     }
   }
 
@@ -303,7 +334,7 @@ export function createLiveHub(options: {
     for (const event of missed.reverse()) {
       if (connection.closed) return;
       if (!typeMatches(types, event.type) || !typeMatches(connection.types, event.type)) continue;
-      if ((await readersOf(event, [connection])).has(connection)) sendEvent(connection, event);
+      if (await readsFor(event)(connection)) sendEvent(connection, event);
     }
   }
 
@@ -313,15 +344,19 @@ export function createLiveHub(options: {
     if ("problem" in read) return send(connection, { type: "error", code: "invalid_input", message: read.problem });
     const { message } = read;
     if (message.type === "unsubscribe") {
-      for (const type of message.types) connection.types.delete(type);
+      const remaining = new Set(connection.types);
+      for (const type of message.types) remaining.delete(type);
+      indexed(index => index.update(connection, remaining));
+      connection.types = remaining;
       return;
     }
     const all = new Set([...connection.types, ...message.types]);
     if (all.size > LIVE_LIMITS.types) return send(connection, { type: "error", code: "invalid_input", message: `A connection subscribes to at most ${LIVE_LIMITS.types} types of event.` });
+    indexed(index => index.update(connection, all));
     connection.types = all;
     if (message.after) {
       const { types, after } = message;
-      enqueue([connection], () => resume(connection, types, after).catch((error: unknown) => {
+      enqueue(connection, () => resume(connection, types, after).catch((error: unknown) => {
         log(error);
         send(connection, { type: "reset", reason: "What this client missed could not be read. Reload what it shows." });
       }));
@@ -356,9 +391,7 @@ export function createLiveHub(options: {
         receive: (text) => receive(connection, text),
         end() {
           if (connection.closed) return;
-          connection.closed = true;
-          connections.delete(connection);
-          listenWhileOpen();
+          detach(connection);
         },
       };
     },

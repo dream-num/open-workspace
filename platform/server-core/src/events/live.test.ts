@@ -38,7 +38,12 @@ function peer() {
   };
 }
 
-function workspace({ beforeCheck, ...options }: { maxReplay?: number; beforeCheck?(resource: ResourceRef, context: ExecutionContext): Promise<void> } = {}) {
+function workspace({ beforeCheck, readChecks, ...options }: {
+  maxReplay?: number;
+  beforeCheck?(resource: ResourceRef, context: ExecutionContext): Promise<void>;
+  readChecks?: Authorization["readChecks"];
+  modulesOff?(workspace: string): Promise<ReadonlySet<string>>;
+} = {}) {
   const outbox = memoryOutbox();
   const events: Events = createEvents({ outbox, tasks: createTasks({ repository: memoryTasks() }) });
   const note = { type: "object" as const, properties: { name: { type: "string" } } };
@@ -51,6 +56,7 @@ function workspace({ beforeCheck, ...options }: { maxReplay?: number; beforeChec
   const readable = new Set<string>();
   let questions = 0;
   const authorization = {
+    readChecks,
     async check(context: ExecutionContext, resource: ResourceRef) {
       questions++;
       await beforeCheck?.(resource, context);
@@ -63,7 +69,7 @@ function workspace({ beforeCheck, ...options }: { maxReplay?: number; beforeChec
   const source = { listen: (listener: Parameters<Events["listen"]>[0]) => { listening++; const stop = events.listen(listener); return () => { listening--; stop(); }; } };
   const hub: LiveHub = createLiveHub({
     source, history: events, definitions: () => events.definitions(), authorization: () => authorization,
-    modulesOff: async () => off, record: true, maxBuffered: 1000, ...options,
+    modulesOff: async () => off, router: process.env.WORKSPACE_TEST_LIVE_ROUTER, record: true, maxBuffered: 1000, ...options,
   });
   const publish = (who: string, type: string, name: string, subject?: string) => events.publish(as(who), type, { name }, subject ? { subject } : {});
   /** A connection, opened as someone, that `again` answers for from here on. */
@@ -87,6 +93,49 @@ test("the messages a client sends are read by their schema", () => {
   assert.ok(typeMatches(["files.file.*"], "files.file.changed"));
   assert.ok(!typeMatches(["files.file.*"], "files.folder.changed"));
   assert.ok(!typeMatches(["files.*"], "filesystem.file.changed"));
+});
+
+test("closing the first tab during a module check does not drop the second tab's event", async () => {
+  let start!: () => void;
+  let finish!: (disabled: Set<string>) => void;
+  const started = new Promise<void>(resolve => { start = resolve; });
+  const disabled = new Promise<Set<string>>(resolve => { finish = resolve; });
+  const { connect, publish, readable, questions } = workspace({ modulesOff: async () => { start(); return disabled; } });
+  readable.add("ada:n1");
+  const first = connect(person("ada"));
+  const second = connect(person("ada"));
+  for (const tab of [first, second]) tab.say({ type: "subscribe", types: ["notes.*"] });
+  await publish("ada", "notes.note.added", "Still here", "n1");
+  await started;
+  first.connection!.end();
+  finish(new Set());
+  await settle();
+  assert.deepEqual(first.end.events(), []);
+  assert.deepEqual(second.end.events(), ["Still here"]);
+  assert.equal(questions(), 1);
+});
+
+test("one live batch per event delivers only successful decisions and checks again after a failure", async () => {
+  const batches: string[][] = [];
+  const { publish, connect } = workspace({
+    readChecks(resource, readers) {
+      batches.push(readers.map(context => context.actor.id));
+      return readers.map(async context => {
+        if (resource.id === "n1" && context.actor.id === "grace") throw new Error("read failed");
+        return resource.id === "n1" || context.actor.id === "grace";
+      });
+    },
+  });
+  const ada = connect(person("ada"));
+  const grace = connect(person("grace"));
+  for (const peer of [ada, grace]) peer.say({ type: "subscribe", types: ["*", "notes.*"] });
+  await publish("ada", "notes.note.added", "First", "n1");
+  await settle();
+  await publish("ada", "notes.note.changed", "Second", "n2");
+  await settle();
+  assert.deepEqual(batches, [["ada", "grace"], ["ada", "grace"]]);
+  assert.deepEqual(ada.end.events(), ["First"]);
+  assert.deepEqual(grace.end.events(), ["Second"]);
 });
 
 test("an event goes only to connections that subscribed to its type and may read what it is about", async () => {

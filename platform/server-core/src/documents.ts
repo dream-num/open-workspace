@@ -5,7 +5,7 @@ import type { Action, FileCapabilities } from "@open-workspace/core/access";
 import type { FileLockSummary } from "@open-workspace/core/drive-approvals";
 import type { FirstDaySamples } from "@open-workspace/core/setup";
 import type { FilePart } from "@open-workspace/core/file-parts";
-import type { SentPlace, UploadFolder, UploadPlace } from "@open-workspace/core/file-sending";
+import type { SendingRole, SentPlace, UploadFolder, UploadPlace } from "@open-workspace/core/file-sending";
 import type { WorkspaceFile } from "@open-workspace/core/files";
 import type { ContentUse } from "@open-workspace/core/protection";
 import { token } from "./module.ts";
@@ -151,19 +151,28 @@ export interface Documents {
   /**
    * The folder of the caller's own Drive that uploads from an app's place go to (OD3, decision 0093, point 6):
    * `App/Place`, as Chat's `Chat/<conversation>` (decision 0026). Drive makes both folders the first time they are
-   * needed, under the names given, and makes one again where the one it made is in Trash or gone; it finds them by the
-   * app and the place, so a person may rename or move them. The calling module decides first that the caller may
+   * needed, under the names given, and makes one again where the one it made is in Trash, gone or no longer the
+   * caller's own, as one moved into a shared drive is; it finds them by the app and the place, so a person may rename
+   * them or move them among their files. The calling module decides first that the caller may
    * upload to that place: Drive only asks that they may keep files in their Drive. Calls at the same moment answer
-   * the same folders.
+   * the same folder.
    */
   uploadFolder?(caller: Caller, place: UploadPlace): Promise<UploadFolder>;
   /**
    * Records on each file that the caller sent it in an app's place (OD3, decision 0093, point 7), once the app has
    * sent it: the first time with when, then each time again with when and how often. A file the caller may not read
-   * is passed over. Each recorded file is told as `files.file.sent`. The calling module decides that the place is
-   * one the caller sent to; Drive reads the record back to whoever may read the file.
+   * is passed over. Each recorded file is told to the caller as `files.file.sent`. The calling module decides that the
+   * place is one the caller sent to, and names the type of resource it registered for its places with the
+   * authorization service: Drive reads the record back to the caller, and to whoever may read both the file and the
+   * place, and tells nobody else that there is one.
    */
   sent?(caller: Caller, files: readonly string[], place: SentPlace): Promise<void>;
+  /**
+   * The roles the caller may give on a file from the dialog that asks who cannot open it (OD3): none above their own,
+   * never the manager's, and none at all where they may not share it or have no role on it. For a module that asks who
+   * cannot open a file of a set of people it keeps itself, as Chat does of a conversation.
+   */
+  grantable?(caller: Caller, id: string): Promise<SendingRole[]>;
 }
 
 /**

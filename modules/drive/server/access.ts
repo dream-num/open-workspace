@@ -504,6 +504,16 @@ export function filesAccess(repository: FilesRepository, authorization: Authoriz
     async may(caller: Caller, id: string, action: Action) {
       try { await this.check(caller, id, action); return true; } catch { return false; }
     },
+    /**
+     * Whether the place a file is in lets a subject be given a role on it at all: its shared drive's rule for people who
+     * are not members, and its labels'. The grant itself asks the same again; this spares offering what it would refuse.
+     */
+    async permitsGrant(caller: Caller, id: string, subject: Subject) {
+      const placement = (await placements(caller, await repository.catalog(caller.workspace, [id]))).get(id);
+      if (!placement) return false;
+      for (const line of [placement.restrictions, placement.boundary]) if (line?.permitsGrant && !await line.permitsGrant(subject)) return false;
+      return true;
+    },
     forget: (workspace: string, ids: string[]) => authorization?.forget(workspace, FILE, ids),
   };
 }

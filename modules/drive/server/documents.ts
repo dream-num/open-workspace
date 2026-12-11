@@ -12,7 +12,7 @@ import { blobOf } from "./blobs.ts";
 import { assertSharedDrivePlacementLimits, type SharedDriveLimits } from "./limits.ts";
 import type { PutNewFile } from "./projects.ts";
 import type { FilesRepository } from "./repository.ts";
-import { sendingOf, type CreateInTransaction } from "./sending.ts";
+import { grantableOn, sendingOf, type CreateInTransaction } from "./sending.ts";
 import type { UnusedParts } from "./unused-parts.ts";
 import { stageParts } from "./parts.ts";
 
@@ -419,6 +419,6 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
     },
   };
   // Upload folders and the records of sending (OD3, sending.ts), made with the same create as any file.
-  const sending = sendingOf({ repository, announce, find, create: documents.create as unknown as CreateInTransaction });
-  return { ...documents, uploadFolder: sending.uploadFolder, sent: sending.sent };
+  const sending = sendingOf({ repository, announce, find, whose: (caller, id) => documents.metadata!(caller, id), create: documents.create as unknown as CreateInTransaction });
+  return { ...documents, uploadFolder: sending.uploadFolder, sent: sending.sent, grantable: (caller, id) => grantableOn(access, caller, id) };
 }

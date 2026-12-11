@@ -265,11 +265,11 @@ function catalog(database: PostgresDatabase, reads: string[], bounded = false): 
     // A record belongs to a file of the same organization; a sending again counts once more and keeps the newer name.
     async recordSent(on, workspace, fileId, sent) {
       return ((await on.query(`
-        INSERT INTO file_sent_places (workspace_id, file_id, app, place, sent_by, name, first_at, last_at, times)
-        SELECT $1, $2, $3, $4, $5, $6, $7, $7, 1 WHERE EXISTS (SELECT 1 FROM files WHERE workspace_id = $1 AND id = $2)
-        ON CONFLICT (workspace_id, file_id, app, place, sent_by) DO UPDATE SET name = COALESCE(EXCLUDED.name, file_sent_places.name),
+        INSERT INTO file_sent_places (workspace_id, file_id, app, place, sent_by, resource_type, name, first_at, last_at, times)
+        SELECT $1, $2, $3, $4, $5, $6, $7, $8, $8, 1 WHERE EXISTS (SELECT 1 FROM files WHERE workspace_id = $1 AND id = $2)
+        ON CONFLICT (workspace_id, file_id, app, place, sent_by) DO UPDATE SET resource_type = EXCLUDED.resource_type, name = COALESCE(EXCLUDED.name, file_sent_places.name),
           last_at = GREATEST(file_sent_places.last_at, EXCLUDED.last_at), times = file_sent_places.times + 1
-      `, [workspace, fileId, sent.app, sent.place, sent.by, sent.name ?? null, sent.at])).rowCount ?? 0) > 0;
+      `, [workspace, fileId, sent.app, sent.place, sent.by, sent.resource, sent.name ?? null, sent.at])).rowCount ?? 0) > 0;
     },
     async sentPlaces(on, workspace, fileId) {
       // By code unit, as SQLite orders text, whatever the database's collation is.

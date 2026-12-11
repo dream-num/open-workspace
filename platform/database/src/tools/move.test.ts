@@ -167,7 +167,7 @@ async function seeded() {
   await files.markUnusedParts("default", "sheet", now + 6);
   // OD3: an upload folder by app and place, and where the sheet was sent (migration 840), with a time past 32 bits.
   await files.claimUploadFolder("default", "u-ada", "chat", "conversation-1", "folder");
-  await files.recordSent("default", "sheet", { app: "chat", place: "conversation-1", name: "Studio", by: "u-ada", at: now + 7 });
+  await files.recordSent("default", "sheet", { app: "chat", place: "conversation-1", resource: "chat.conversation", name: "Studio", by: "u-ada", at: now + 7 });
   // BP55 Step 1: Drive file version, approval lock, approval request, step and immutable history (migration 600).
   await files.putFileVersion("default", {
     id: "ver-move-1", fileId: "sheet", versionNumber: 1, contentRevision: now + 2,

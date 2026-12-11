@@ -251,11 +251,11 @@ export function sqliteFiles(database: SqliteDatabase): FilesRepository {
     // A record belongs to a file of the same organization; a sending again counts once more and keeps the newer name.
     recordSent(workspace, fileId, sent) {
       return database.prepare(`
-        INSERT INTO file_sent_places (workspace_id, file_id, app, place, sent_by, name, first_at, last_at, times)
-        SELECT ?, ?, ?, ?, ?, ?, ?, ?, 1 WHERE EXISTS (SELECT 1 FROM files WHERE workspace_id = ? AND id = ?)
-        ON CONFLICT (workspace_id, file_id, app, place, sent_by) DO UPDATE SET name = COALESCE(excluded.name, file_sent_places.name),
+        INSERT INTO file_sent_places (workspace_id, file_id, app, place, sent_by, resource_type, name, first_at, last_at, times)
+        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, 1 WHERE EXISTS (SELECT 1 FROM files WHERE workspace_id = ? AND id = ?)
+        ON CONFLICT (workspace_id, file_id, app, place, sent_by) DO UPDATE SET resource_type = excluded.resource_type, name = COALESCE(excluded.name, file_sent_places.name),
           last_at = MAX(file_sent_places.last_at, excluded.last_at), times = file_sent_places.times + 1
-      `).run(workspace, fileId, sent.app, sent.place, sent.by, sent.name ?? null, sent.at, sent.at, workspace, fileId).changes > 0;
+      `).run(workspace, fileId, sent.app, sent.place, sent.by, sent.resource, sent.name ?? null, sent.at, sent.at, workspace, fileId).changes > 0;
     },
     sentPlaces(workspace, fileId) {
       return (database.prepare("SELECT * FROM file_sent_places WHERE workspace_id = ? AND file_id = ? ORDER BY last_at DESC, app, place, sent_by").all(workspace, fileId) as SentPlaceRow[]).map(storedSentPlace);

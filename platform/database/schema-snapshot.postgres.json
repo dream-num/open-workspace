@@ -1341,10 +1341,10 @@
     },
     "840": {
       "name": "upload folders by app and place, and where files were sent",
-      "sha256": "f8986f5892fd571eaa138a88d3a0f9153aa862e26bb334134e920c439eed746b"
+      "sha256": "dd0713db32ef9a2f5dd7e9844b2689e570613299835ef357f45908ddbe661ae0"
     }
   },
-  "migrationsHash": "32392874381ea7d02cb5de73c848f092e4e33db9ab40a4b478610e23a322adac",
+  "migrationsHash": "c6c0347ba907ca05f998b864e2688230d361cd79070ad52d295963b608125a57",
   "schemaVersion": 1,
   "tables": {
     "account_links": {
@@ -23500,6 +23500,13 @@
           "generated": false,
           "notNull": true,
           "primaryKey": 4,
+          "type": "text"
+        },
+        "resource_type": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
           "type": "text"
         },
         "sent_by": {

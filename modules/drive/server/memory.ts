@@ -362,8 +362,8 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
       const found = kept.find((entry) => entry.app === sent.app && entry.place === sent.place && entry.by === sent.by);
       // A new list each time, so that a change that fails puts back the records as they were (`atomically`).
       const next = found
-        ? kept.map((entry) => entry === found ? { ...entry, ...(sent.name !== undefined ? { name: sent.name } : {}), lastAt: Math.max(entry.lastAt, sent.at), times: entry.times + 1 } : entry)
-        : [...kept, { fileId, app: sent.app, place: sent.place, ...(sent.name !== undefined ? { name: sent.name } : {}), by: sent.by, firstAt: sent.at, lastAt: sent.at, times: 1 }];
+        ? kept.map((entry) => entry === found ? { ...entry, resource: sent.resource, ...(sent.name !== undefined ? { name: sent.name } : {}), lastAt: Math.max(entry.lastAt, sent.at), times: entry.times + 1 } : entry)
+        : [...kept, { fileId, app: sent.app, place: sent.place, resource: sent.resource, ...(sent.name !== undefined ? { name: sent.name } : {}), by: sent.by, firstAt: sent.at, lastAt: sent.at, times: 1 }];
       sentPlaces.set(fileId, next);
       return true;
     },

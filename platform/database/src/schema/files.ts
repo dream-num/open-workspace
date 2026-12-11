@@ -112,7 +112,8 @@ const partUsesTables = (integer: string) => `
 // OD3 (decision 0093, points 6 and 7). Each person's upload folders by app and place, `place` empty for the app's own
 // folder; Chat's folders made before (decision 0026) are copied in as the app `chat`, so they and their files stay
 // where they are and are found by Drive's port. `chat_upload_folders` is left as it was and no longer written.
-// And where each file was sent: one row per app, place and sender, which goes with its file.
+// And where each file was sent: one row per app, place and sender, which goes with its file. `resource_type` is what the place
+// is to the authorization service, which decides who besides the sender may read the row.
 const sendingTables = (integer: string) => `
   CREATE TABLE file_upload_folders (
     workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
@@ -130,6 +131,7 @@ const sendingTables = (integer: string) => `
     file_id TEXT NOT NULL,
     app TEXT NOT NULL,
     place TEXT NOT NULL,
+    resource_type TEXT NOT NULL,
     sent_by TEXT NOT NULL,
     name TEXT,
     first_at ${integer} NOT NULL,
@@ -289,10 +291,10 @@ export const filesMigrations: Migration[] = [{
 
 /** A row of `file_sent_places`, as both databases hand it back. */
 export interface SentPlaceRow {
-  file_id: string; app: string; place: string; sent_by: string; name: string | null; first_at: number | string; last_at: number | string; times: number | string;
+  file_id: string; app: string; place: string; resource_type: string; sent_by: string; name: string | null; first_at: number | string; last_at: number | string; times: number | string;
 }
 export const storedSentPlace = (row: SentPlaceRow): StoredSentPlace => ({
-  fileId: row.file_id, app: row.app, place: row.place, ...(row.name !== null ? { name: row.name } : {}), by: row.sent_by,
+  fileId: row.file_id, app: row.app, place: row.place, resource: row.resource_type, ...(row.name !== null ? { name: row.name } : {}), by: row.sent_by,
   firstAt: Number(row.first_at), lastAt: Number(row.last_at), times: Number(row.times),
 });
 

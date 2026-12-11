@@ -1,13 +1,14 @@
 import { randomUUID } from "node:crypto";
-import type { Subject } from "@open-workspace/core/access";
+import type { Role, Subject } from "@open-workspace/core/access";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { fileRef, type WorkspaceFile } from "@open-workspace/core/files";
 import {
   fileAccessCheckSchema, fileSendingOperations, fileSentEvent, fileSentRecordSchema, grantableBy, SENDING_APP, SENDING_PLACE, SENDING_PLACE_NAME_MAX,
-  type FileAccessCheck, type FileRecipientWithout, type FileSentRecord, type SentPlace, type UploadFolder, type UploadPlace,
+  type FileAccessCheck, type FileRecipientWithout, type FileSentRecord, type SendingRole, type SentPlace, type UploadFolder, type UploadPlace,
 } from "@open-workspace/core/file-sending";
+import { agentCall } from "@open-workspace/server-core/agents";
 import type { AddressBookDirectoryPort } from "@open-workspace/server-core/address-book";
 import type { Authorization } from "@open-workspace/server-core/authorization";
 import type { Capability } from "@open-workspace/server-core/capabilities";
@@ -16,20 +17,24 @@ import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { WorkspaceRole } from "@open-workspace/core/organization";
 import type { FilesAccess } from "./access.ts";
 import type { Announce } from "./documents.ts";
-import type { FilesRepository } from "./repository.ts";
+import type { FilesRepository, StoredSentPlace } from "./repository.ts";
 
 /*
  * Sending files from any app (OD3, decision 0093, points 6 and 7; the contract is platform/core/src/file-sending.ts).
  *
  * - Upload folders. An upload from an app goes to the uploader's own Drive, into `App/Place`: a folder for the app at
  *   the top of their files and one in it for the place, as Chat's `Chat/<conversation>` were (decision 0026). Drive
- *   makes them when first asked, finds them again by the app and the place whatever they are called or wherever they
- *   were moved, and makes one again where the one it made is in Trash or gone. Two calls at once answer the same
- *   folders: the folder is claimed in the transaction that makes it, and the loser's is never made. The calling module
- *   has decided that the caller may upload to the place; Drive asks only that they may keep files.
+ *   makes them when first asked, finds them again by the app and the place whatever they are called and wherever in
+ *   their own files they were moved, and makes one again where the one it made is in Trash, gone, or no longer theirs,
+ *   as one moved into a shared drive is: an upload is never put in front of people the uploader did not choose. Two
+ *   calls at once answer the same folder: it is claimed in the transaction that makes it, and the loser's is never
+ *   made. The calling module has decided that the caller may upload to the place; Drive asks only that they may keep
+ *   files.
  * - Where a file was sent. When an app has sent a file the caller may read, Drive appends one record per app, place
- *   and sender, and tells it as `files.file.sent`. Whoever may read the file reads the records; nobody else learns
- *   that there are any.
+ *   and sender, and tells the sender as `files.file.sent`. Of a file they may read, a person reads the records of
+ *   their own sendings and of the places they may read too, which the authorization service decides by the type of
+ *   resource the app registered for its places; of any other they are not told that it exists, since it would name a
+ *   private conversation or someone's mailbox.
  * - Who cannot open. Before sending, the platform's dialog asks which recipients cannot open each file and which
  *   roles the sender may give them; sharing itself stays with `drive.access.grant`, which is not offered to agents.
  */
@@ -37,6 +42,9 @@ import type { FilesRepository } from "./repository.ts";
 /** What the documents port's create does, with the store of its transaction handed to `initialize`. */
 export type CreateInTransaction = (caller: Caller, file: { id: string; kind: string; name: string; parentId: string | null }, content: undefined,
   initialize: (entry: WorkspaceFile, store: FilesRepository) => Promise<void>) => Promise<WorkspaceFile>;
+
+/** A type of resource, `<module>.<type>`, as modules register them with the authorization service. */
+const RESOURCE_TYPE = /^[a-z][a-z0-9]*\.[A-Za-z][A-Za-z0-9]*$/;
 
 const invalid = (message: string) => new WorkspaceError("invalid_input", message);
 /** A place's name as a folder's or a record's: one line, at most `SENDING_PLACE_NAME_MAX` characters. */
@@ -50,24 +58,40 @@ function checkPlace(place: { app: string; place: string }) {
   if (typeof place.place !== "string" || !SENDING_PLACE.test(place.place)) throw invalid("A place is named by the app's own id of it.");
 }
 
+/** The roles someone may give on a file before they send it: none above their own, none where they may not share it. */
+export async function grantableOn(access: FilesAccess, caller: Caller, id: string, role?: Role): Promise<SendingRole[]> {
+  if (!await access.may(caller, id, "share")) return [];
+  return grantableBy(role ?? (await access.view(caller, id, true))?.role);
+}
+
 /** The upload folders and the records of sending, for the documents port. */
 export function sendingOf(options: {
   repository: FilesRepository;
   announce: Announce;
   find(caller: Caller, id: string): Promise<WorkspaceFile | undefined>;
+  /** Whose a file the caller may read is: theirs, or a shared drive's. */
+  whose(caller: Caller, id: string): Promise<{ mine: boolean; driveId?: string } | undefined>;
   create: CreateInTransaction;
   now?: () => number;
 }) {
-  const { repository, announce, find, create } = options;
+  const { repository, announce, find, whose, create } = options;
   const now = options.now ?? Date.now;
   const claimLost = new Error("Another upload claimed the folder.");
 
-  /** The folder kept for (app, place), made again where the one kept is not a folder the caller still has. */
-  async function ensure(caller: Caller, app: string, place: string, name: string, parentId: string | null): Promise<string> {
+  /** The folder kept for (app, place), and whether uploads may still go there. */
+  async function current(caller: Caller, app: string, place: string): Promise<{ kept?: string; usable: boolean }> {
+    const kept = await repository.uploadFolder(caller.workspace, caller.user, app, place);
+    if (!kept || (await find(caller, kept))?.kind !== "folder") return { kept, usable: false };
+    const owned = await whose(caller, kept);
+    return { kept, usable: Boolean(owned?.mine && !owned.driveId) };
+  }
+
+  /** The folder for (app, place), made where there is none to use; `under` says where, once one has to be made. */
+  async function ensure(caller: Caller, app: string, place: string, name: string, under: () => Promise<string | null>): Promise<string> {
     for (;;) {
-      const kept = await repository.uploadFolder(caller.workspace, caller.user, app, place);
-      const found = kept ? await find(caller, kept) : undefined;
-      if (kept && found?.kind === "folder") return kept;
+      const { kept, usable } = await current(caller, app, place);
+      if (kept && usable) return kept;
+      const parentId = await under();
       try {
         const made = await create(caller, { id: randomUUID(), kind: "folder", name, parentId }, undefined, async (entry, store) => {
           // The folder and its claim are one change: if another call claimed the place first, neither is kept.
@@ -87,20 +111,22 @@ export function sendingOf(options: {
   return {
     async uploadFolder(caller: Caller, place: UploadPlace): Promise<UploadFolder> {
       checkPlace(place);
-      const appFolder = await ensure(caller, place.app, "", named(place.appName, place.app), null);
-      const folder = await ensure(caller, place.app, place.place, named(place.placeName, place.place), appFolder);
-      return { app: place.app, place: place.place, folder, appFolder };
+      // The place's folder first: one that was moved away from the app's does not bring the app's back.
+      const folder = await ensure(caller, place.app, place.place, named(place.placeName, place.place),
+        () => ensure(caller, place.app, "", named(place.appName, place.app), async () => null));
+      return { app: place.app, place: place.place, folder };
     },
 
     async sent(caller: Caller, files: readonly string[], place: SentPlace): Promise<void> {
       checkPlace(place);
+      if (typeof place.resource !== "string" || !RESOURCE_TYPE.test(place.resource)) throw invalid("A place is a resource of the authorization service, named by its type.");
       const name = place.name === undefined ? undefined : named(place.name, place.place);
       for (const id of [...new Set(files)]) {
         const file = await find(caller, id);
         if (!file) continue;
         const at = now();
         await repository.atomically(async (store) => {
-          if (!await store.recordSent(caller.workspace, id, { app: place.app, place: place.place, ...(name !== undefined ? { name } : {}), by: caller.user, at })) return;
+          if (!await store.recordSent(caller.workspace, id, { app: place.app, place: place.place, resource: place.resource, ...(name !== undefined ? { name } : {}), by: caller.user, at })) return;
           await announce(caller, fileSentEvent.type, { id, kind: file.kind, app: place.app, place: place.place }, id);
         });
       }
@@ -130,7 +156,7 @@ export function sendingCapabilities(options: {
   const sentList: CapabilityDefinition = {
     ...base, id: fileSendingOperations.sentList,
     acts: [{ act: "read", resource: "drive.file", target: "id" }],
-    description: "Lists where a file was sent: each app and place it was shared in through the workspace's picker or an app's upload, such as a Chat conversation or a mail, with who sent it there, when first and last, and how often, the most recent first. For whoever may read the file; anyone else is told there is no such file.",
+    description: "Lists where a file was sent: each app and place it was shared in through the workspace's picker or an app's upload, such as a Chat conversation or a mail, with who sent it there, when first and last, and how often, the most recent first. It holds the caller's own sendings and those in places the caller may read; a place they may not read is not mentioned. Someone who may not read the file is told there is no such file.",
     input: { type: "object", additionalProperties: false, required: ["id"], properties: { id: { type: "string", description: "The id of the file, as drive.file.list gives it." } } },
     output: { type: "array", items: fileSentRecordSchema },
   };
@@ -154,6 +180,27 @@ export function sendingCapabilities(options: {
     output: fileAccessCheckSchema,
   };
 
+  /**
+   * Which of a file's records the caller may read: those of their own sendings, and those in a place they may read
+   * themselves, as the authorization service answers for the resource the place is. A person's agent reads its person's
+   * sendings only where its rules let it reach the place.
+   */
+  async function readable(context: ExecutionContext, records: StoredSentPlace[]): Promise<StoredSentPlace[]> {
+    const seen = new Map<string, Promise<boolean>>();
+    const reads = (type: string, id: string) => {
+      const key = JSON.stringify([type, id]);
+      const asked = seen.get(key) ?? (authorization
+        ? authorization.check(context, { workspace: context.workspace, type, id }, "read").then(() => true, () => false) : Promise.resolve(false));
+      seen.set(key, asked);
+      return asked;
+    };
+    const out: StoredSentPlace[] = [];
+    for (const record of records) {
+      if (record.by === context.actor.id && !context.actor.agent || await reads(record.resource, record.place)) out.push(record);
+    }
+    return out;
+  }
+
   /** Whether a group holds a role on the file, as the caller may see who has access; undefined where they may not. */
   async function groupOpens(context: ExecutionContext, file: string, group: string): Promise<boolean | undefined> {
     if (!authorization) return undefined;
@@ -168,16 +215,19 @@ export function sendingCapabilities(options: {
       const { id } = input as { id: string };
       const caller = callerOf(context);
       if (!await access.may(caller, id, "read")) throw unknown(id);
-      const stored = await repository.sentPlaces(context.workspace, id);
+      const stored = await readable(context, await repository.sentPlaces(context.workspace, id));
       const people = await names(context.workspace, stored.map((entry) => entry.by));
       return stored.map((entry): FileSentRecord => ({
-        app: entry.app, place: entry.place, ...(entry.name !== undefined ? { name: entry.name } : {}),
+        app: entry.app, place: entry.place, resource: entry.resource, ...(entry.name !== undefined ? { name: entry.name } : {}),
         by: { id: entry.by, ...(people.has(entry.by) ? { name: people.get(entry.by) } : {}) },
         firstAt: entry.firstAt, lastAt: entry.lastAt, times: entry.times,
       }));
     },
   }, {
     definition: check,
+    // Every file named is one an app's or an agent's call reaches, so its grant must hold each of them.
+    resources: (input, context) => agentCall(context) && Array.isArray(input.files)
+      ? { targets: input.files.filter((id): id is string => typeof id === "string").map((id) => fileRef(context.workspace, id)), uses: [] } : [],
     run: async (input, context): Promise<FileAccessCheck> => {
       const { files, recipients } = input as { files: string[]; recipients: { kind: "user" | "group"; id: string }[] };
       const caller = callerOf(context);
@@ -189,20 +239,24 @@ export function sendingCapabilities(options: {
       for (const id of [...new Set(files)]) {
         const view = await access.view(caller, id, true);
         if (!view) throw unknown(id);
-        const canShare = await access.may(caller, id, "share");
+        const grantable = await grantableOn(access, caller, id, view.role);
+        const canShare = grantable.length > 0;
         const cannotOpen: FileRecipientWithout[] = [];
         for (const user of users) {
           // Asked as that person would be, in their role here: someone who is not a member opens nothing.
           const role = roles.get(user);
           const theirs: ExecutionContext | undefined = role ? { workspace: context.workspace, role, actor: { id: user, name: people.get(user) ?? user, kind: "person" }, scopes: ["read"], channel: context.channel, requestId: context.requestId } : undefined;
-          if (!theirs || !await access.may({ workspace: context.workspace, user, context: theirs }, id, "read")) {
-            cannotOpen.push({ kind: "user", id: user, ...(people.has(user) ? { name: people.get(user) } : {}), shareable: canShare });
-          }
+          if (theirs && await access.may({ workspace: context.workspace, user, context: theirs }, id, "read")) continue;
+          // Offered only what a grant from here would be taken: the caller may share, the person is of this
+          // organization, and the file's shared drive and labels let them in.
+          const shareable = Boolean(canShare && role && await access.permitsGrant(caller, id, { kind: "user", id: user }));
+          cannotOpen.push({ kind: "user", id: user, ...(people.has(user) ? { name: people.get(user) } : {}), shareable });
         }
         for (const group of groups) {
-          if (await groupOpens(context, id, group) === false) cannotOpen.push({ kind: "group", id: group, shareable: canShare });
+          if (await groupOpens(context, id, group) !== false) continue;
+          cannotOpen.push({ kind: "group", id: group, shareable: Boolean(canShare && await access.permitsGrant(caller, id, { kind: "group", id: group })) });
         }
-        out.push({ file: { id, name: view.name, kind: view.kind }, cannotOpen, canShare, grantable: canShare ? grantableBy(view.role) : [] });
+        out.push({ file: { id, name: view.name, kind: view.kind }, cannotOpen, canShare, grantable });
       }
       return { files: out, ...(users.some((user) => roles.get(user) === "guest") ? { external: true } : {}) };
     },

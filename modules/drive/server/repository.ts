@@ -70,6 +70,8 @@ export interface StoredSentPlace {
   fileId: string;
   app: string;
   place: string;
+  /** The type of resource the place is to the authorization service, which says who may read the record. */
+  resource: string;
   name?: string;
   by: string;
   firstAt: number;
@@ -325,7 +327,7 @@ export interface FilesRepository {
    * otherwise the place's name, the last time and one more time. A file of another organization, or none, records
    * nothing; answers whether it recorded. The records go with their file.
    */
-  recordSent(workspace: string, fileId: string, sent: { app: string; place: string; name?: string; by: string; at: number }): Promise<boolean>;
+  recordSent(workspace: string, fileId: string, sent: { app: string; place: string; resource: string; name?: string; by: string; at: number }): Promise<boolean>;
   /** Where a file of the organization was sent, the most recent first. */
   sentPlaces(workspace: string, fileId: string): Promise<StoredSentPlace[]>;
   /** What a file of the organization has declared of the parts its content uses, when it ever did (OD2). */

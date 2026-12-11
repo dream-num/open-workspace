@@ -1,8 +1,15 @@
 import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { routes } from "@open-workspace/core/api";
 import { fileSendingOperations, fileSentEvent, type FileAccessCheck, type FileSentRecord } from "@open-workspace/core/file-sending";
 import type { FileView } from "@open-workspace/core/files";
+import { openPostgres } from "@open-workspace/database/postgres/database";
+import { workspaceMigrations } from "@open-workspace/database/schema";
+import { openDatabase } from "@open-workspace/database/sqlite/database";
+import { removeTestDirectory } from "@open-workspace/database/testing/directory";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { callerOf, DOCUMENTS, type Caller, type Documents } from "@open-workspace/server-core/documents";
 import type { ServerModule } from "@open-workspace/server-core/module";
@@ -12,7 +19,7 @@ import { accountsServer, type Headers } from "./testing.ts";
 /*
  * Sending files from any app (OD3, decision 0093) through the composed server, over HTTP and as MCP tools, on SQLite
  * and PostgreSQL: Drive's upload folders `App/Place` by the documents port, where a file was sent recorded by the port
- * and read by whoever may read the file, and the check of who cannot open files before they are sent.
+ * and read by its sender and by whoever may read the place, and the check of who cannot open files before they are sent.
  */
 
 type Engine = "sqlite" | "postgres";
@@ -41,87 +48,195 @@ async function on(context: TestContext, engine: Engine) {
     return made.body as FileView;
   };
   const list = async (who: Headers) => (await server.call("GET", routes.files, undefined, who)).body as FileView[];
-  const published = async (type: string) => (await server.database.work.outbox.list({ workspace: "default", type, limit: 100 })).map((event) => event.data as Record<string, unknown>);
   /** The caller the port is called as, from a signed-in person's headers. */
   const as = (user: string): Caller => callerOf({ workspace: "default", role: "member", actor: { id: user, name: user, kind: "person" }, scopes: ["read", "write"], channel: "http", requestId: `od3-${user}` });
-  return { ...server, tool, file, list, published, as, documents: () => documents };
+  return { ...server, tool, file, list, as, documents: () => documents };
 }
 
 for (const engine of ["sqlite", "postgres"] as const) {
   const where = engine === "sqlite" ? "SQLite" : "PostgreSQL";
 
-  test(`OD3-AT-03 on ${where}: uploads from an app go to App/Place in the uploader's Drive, made once and again when trashed`, async (context) => {
-    const { as, call, documents, list, person } = await on(context, engine);
+  test(`OD3-AT-03 on ${where}: uploads from an app go to App/Place in the uploader's Drive, made once, found when renamed or moved, and made again when it is no longer there to use`, async (context) => {
+    const { as, call, capability, documents, list, person } = await on(context, engine);
     const ada = await person("ada", "member");
     const port = documents();
-    assert.ok(port.uploadFolder);
     const place = { app: "chat", place: "c1", appName: "Chat", placeName: "Launch" };
-    // Calls at once answer the same folders, and only one of each is made.
-    const answers = await Promise.all(Array.from({ length: 6 }, () => port.uploadFolder!(as("ada"), place)));
-    assert.ok(answers.every((answer) => answer.folder === answers[0].folder && answer.appFolder === answers[0].appFolder));
-    const folders = () => list(ada).then((files) => files.filter((file) => file.kind === "folder" && !file.trashedAt));
-    const made = await folders();
-    assert.deepEqual(made.map((file) => file.name).sort(), ["Chat", "Launch"]);
-    const launch = made.find((file) => file.id === answers[0].folder)!;
-    assert.equal(launch.parentId, answers[0].appFolder);
-    assert.equal(launch.owner.me, true);
-    // Another place of the same app goes beside it; another app gets its own folder.
-    const second = await port.uploadFolder!(as("ada"), { ...place, place: "c2", placeName: "Grace, Lee" });
-    assert.equal(second.appFolder, answers[0].appFolder);
-    const mail = await port.uploadFolder!(as("ada"), { app: "mail", place: "ada@example.com", appName: "Mail", placeName: "ada@example.com" });
-    assert.notEqual(mail.appFolder, answers[0].appFolder);
-    // Found by app and place, not by name: renamed, it is still the folder.
-    assert.equal((await call("PATCH", routes.file(launch.id), { name: "Renamed" }, ada)).status, 200);
-    assert.equal((await port.uploadFolder!(as("ada"), place)).folder, launch.id);
-    // In Trash, it is made again beside the first.
-    assert.equal((await call("PATCH", routes.file(launch.id), { trashedAt: Date.now() }, ada)).status, 200);
-    const again = await port.uploadFolder!(as("ada"), place);
-    assert.notEqual(again.folder, launch.id);
-    assert.equal(again.appFolder, answers[0].appFolder);
+    const folderFor = async (over: Partial<typeof place> = {}) => (await port.uploadFolder!(as("ada"), { ...place, ...over })).folder;
+    const folders = async () => (await list(ada)).filter((file) => file.kind === "folder" && !file.trashedAt);
+    const named = async (id: string) => (await folders()).find((file) => file.id === id)!;
+    const change = async (id: string, to: object) => {
+      const answer = await call("PATCH", routes.file(id), to, ada);
+      assert.equal(answer.status, 200, JSON.stringify(answer.body));
+    };
+    // Calls at once answer the same folder, and only one of each is made.
+    const answers = await Promise.all(Array.from({ length: 6 }, () => folderFor()));
+    assert.equal(new Set(answers).size, 1);
+    assert.deepEqual((await folders()).map((file) => file.name).sort(), ["Chat", "Launch"]);
+    const launch = await named(answers[0]);
+    const chat = launch.parentId!;
+    assert.deepEqual([(await named(chat)).name, (await named(chat)).parentId, launch.owner.me], ["Chat", null, true]);
+    // Another place of the same app goes beside it; another app gets its own folder, and an address is a place.
+    assert.equal((await named(await folderFor({ place: "c2", placeName: "Grace, Lee" }))).parentId, chat);
+    const mail = await named(await folderFor({ app: "mail", place: "o'ada@example.com", appName: "Mail", placeName: "o'ada@example.com" }));
+    assert.equal(mail.name, "o'ada@example.com");
+    assert.notEqual(mail.parentId, chat);
+
+    // Found by app and place: renamed, and moved into a folder of her own, it is still the folder.
+    await change(launch.id, { name: "Renamed" });
+    const projects = (await call("POST", routes.files, { kind: "folder", name: "Projects", parentId: null }, ada)).body.id as string;
+    await change(launch.id, { parentId: projects });
+    assert.equal(await folderFor(), launch.id);
+    // With the app's folder in Trash, the one that was moved away from it still serves, and no second "Chat" is made.
+    await change(chat, { trashedAt: Date.now() });
+    assert.equal(await folderFor(), launch.id);
+    assert.equal((await folders()).filter((file) => file.name === "Chat").length, 0);
+    // In Trash, it is made again, in an app's folder made again.
+    await change(launch.id, { trashedAt: Date.now() });
+    const second = await named(await folderFor());
+    assert.notEqual(second.id, launch.id);
+    assert.equal(second.name, "Launch");
+    assert.notEqual(second.parentId, chat);
+    assert.equal((await named(second.parentId!)).name, "Chat");
+    // Deleted for good, it is made again; two uploads at once make one.
+    await change(second.id, { trashedAt: Date.now() });
+    const gone = await call("DELETE", routes.file(second.id), undefined, ada);
+    assert.ok(gone.status < 300, JSON.stringify(gone.body));
+    const [third, other] = await Promise.all([folderFor(), folderFor()]);
+    assert.equal(third, other);
+    assert.equal((await named(third)).parentId, second.parentId);
+
+    // Moved into a shared drive, the folder is the drive's: an upload from Chat does not land among its members.
+    const drive = await capability("drive.drive.create", { name: "Marketing" }, ada);
+    assert.equal(drive.status, 200, JSON.stringify(drive.body));
+    await change(third, { parentId: drive.body.id });
+    const own = await folderFor();
+    assert.notEqual(own, third);
+    assert.equal((await named(own)).driveId, undefined);
+    assert.equal((await named(third)).driveId, drive.body.id);
+
     // A place that is not one is refused before anything is made.
-    await assert.rejects(port.uploadFolder!(as("ada"), { ...place, place: "a/b" }), /place/);
-    await assert.rejects(port.uploadFolder!(as("ada"), { ...place, app: "Chat" }), /app/);
+    const before = (await folders()).length;
+    await assert.rejects(folderFor({ place: "a b" }), /place/);
+    await assert.rejects(folderFor({ app: "Chat" }), /app/);
+    assert.equal((await folders()).length, before);
   });
 
-  test(`OD3-AT-06 on ${where}: where a file was sent is recorded by the app, read by whoever may read the file over HTTP and MCP, and told`, async (context) => {
-    const { as, capability, documents, file, person, published, tool } = await on(context, engine);
+  test(`OD3-AT-04 on ${where}: Chat's upload folders made before stay where they are with their files, and uploads go on into them, over HTTP and MCP`, async (context) => {
+    const directory = mkdtempSync(join(tmpdir(), "workspace-od3-"));
+    context.after(() => removeTestDirectory(directory));
+    const pg = engine === "postgres" ? await startTestPostgres() : undefined;
+    if (pg) context.after(() => pg.stop());
+    const url = await pg?.database();
+    // What a workspace held before migration 840: a conversation, Chat's two folders, renamed and moved since, and a file.
+    const entry = (id: string, name: string, kind: string, parent: string | null) => `INSERT INTO files (workspace_id, id, owner, kind, name, parent_id, created_at, modified_at)
+      VALUES ('default', '${id}', 'ada', '${kind}', '${name}', ${parent ? `'${parent}'` : "NULL"}, 1000, 1000)`;
+    const seed = [
+      `INSERT INTO chat_conversations (workspace_id, id, kind, name, allows_guests, discoverable, settings, created_by, created_at, changed_at, last_position, last_activity_at, version)
+        VALUES ('default', 'room', 'space', 'Launch', 0, 0, '{"membersMayAdd":true,"everyone":"members"}', 'ada', 1000, 1000, 0, 1000, 1)`,
+      `INSERT INTO chat_members (workspace_id, conversation_id, user_id, role, state, first_position, history, added_at, notify, muted, starred, changed_at)
+        VALUES ('default', 'room', 'ada', 'owner', 'active', 0, '{"mode":"all"}', 1000, 'all', 0, 0, 1000)`,
+      entry("projects", "Projects", "folder", null), entry("chat-top", "Chat files", "folder", null),
+      entry("chat-room", "Launch of the year", "folder", "projects"), entry("brief", "Brief", "doc", "chat-room"),
+      "INSERT INTO chat_upload_folders (workspace_id, user_id, conversation_id, folder_id) VALUES ('default', 'ada', '', 'chat-top')",
+      "INSERT INTO chat_upload_folders (workspace_id, user_id, conversation_id, folder_id) VALUES ('default', 'ada', 'room', 'chat-room')",
+    ];
+    const old = workspaceMigrations.filter((step) => step.id < 840);
+    if (url) {
+      const before = await openPostgres(url, old);
+      try { for (const statement of seed) await before.pool.query(statement); } finally { await before.close(); }
+    } else {
+      const before = openDatabase(directory, old);
+      try { for (const statement of seed) before.exec(statement); } finally { before.close(); }
+    }
+
+    const { capability, person, mcp, call } = await accountsServer(context, {
+      WORKSPACE_DATA: directory, ...(url ? { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: url } : {}),
+    }, installed);
+    const ada = await person("ada", "member");
+    const list = async () => (await call("GET", routes.files, undefined, ada)).body as FileView[];
+    const kept = async () => (await list()).map((file) => [file.id, file.name, file.parentId]).sort((one, two) => String(one[0]).localeCompare(String(two[0])));
+    const before = [["brief", "Brief", "chat-room"], ["chat-room", "Launch of the year", "projects"], ["chat-top", "Chat files", null], ["projects", "Projects", null]];
+    assert.deepEqual(await kept(), before);
+    const prepared = await capability("chat.upload.prepare", { conversation: "room" }, ada);
+    assert.equal(prepared.status, 200, JSON.stringify(prepared.body));
+    assert.equal(prepared.body.folder, "chat-room");
+    const overMcp = (await mcp("tools/call", { name: "chat_upload_prepare", arguments: { conversation: "room" } }, ada)).body.result;
+    assert.equal(JSON.parse(overMcp.content[0].text).folder, "chat-room");
+    assert.deepEqual(await kept(), before, "nothing was made, renamed or moved");
+    // A new conversation goes beside, in the folder Chat had.
+    const space = await capability("chat.conversation.create", { kind: "space", name: "Second", people: [] }, ada);
+    assert.equal(space.status, 200, JSON.stringify(space.body));
+    const second = (await capability("chat.upload.prepare", { conversation: space.body.id }, ada)).body.folder as string;
+    assert.equal((await list()).find((file) => file.id === second)?.parentId, "chat-top");
+  });
+
+  test(`OD3-AT-06 on ${where}: where a file was sent is recorded by the app and read by its sender and whoever may read the place, over HTTP and MCP`, async (context) => {
+    const { as, capability, documents, file, person, tool, database } = await on(context, engine);
     const ada = await person("ada", "member");
     const grace = await person("grace", "member");
+    const lee = await person("lee", "member");
+    const ok = async <T>(id: string, input: object, who: Headers) => {
+      const answer = await capability(id, input, who);
+      assert.equal(answer.status, 200, `${id}: ${JSON.stringify(answer.body)}`);
+      return answer.body as T;
+    };
     const plan = await file(ada, "Plan");
     const secret = await file(grace, "Secret");
+    // Two conversations of Ada's, one with Grace and one with Lee only, and her mailbox.
+    const shared = await ok<{ id: string }>("chat.conversation.create", { kind: "space", name: "Launch", people: ["grace"] }, ada);
+    const other = await ok<{ id: string }>("chat.conversation.create", { kind: "space", name: "Who leaves", people: ["lee"] }, ada);
     const port = documents();
-    await port.sent!(as("ada"), [plan.id, plan.id], { app: "chat", place: "c1", name: "Launch" });
-    await port.sent!(as("ada"), [plan.id], { app: "mail", place: "ada@example.com", name: "Budget for Q3" });
-    await port.sent!(as("ada"), [plan.id], { app: "chat", place: "c1", name: "Launch day" });
+    const chat = (place: { id: string }, name?: string) => ({ app: "chat", place: place.id, resource: "chat.conversation", ...(name ? { name } : {}) });
+    await port.sent!(as("ada"), [plan.id, plan.id], chat(shared, "Launch"));
+    await port.sent!(as("ada"), [plan.id], chat(other, "Who leaves"));
+    await port.sent!(as("ada"), [plan.id], { app: "mail", place: "ada@example.com", resource: "mail.mailbox", name: "ada@example.com" });
+    await port.sent!(as("ada"), [plan.id], { app: "copilot", place: "session-1", resource: "copilot.session" });
+    await port.sent!(as("ada"), [plan.id], chat(shared, "Launch day"));
     // A file the sender cannot read records nothing.
-    await port.sent!(as("ada"), [secret.id], { app: "chat", place: "c1" });
-    const read = await capability(fileSendingOperations.sentList, { id: plan.id }, ada);
-    assert.equal(read.status, 200, JSON.stringify(read.body));
-    const records = read.body as FileSentRecord[];
-    assert.deepEqual(records.map((entry) => [entry.app, entry.place, entry.name, entry.by.id, entry.times]), [
-      ["chat", "c1", "Launch day", "ada", 2], ["mail", "ada@example.com", "Budget for Q3", "ada", 1],
+    await port.sent!(as("ada"), [secret.id], chat(shared));
+    const records = await ok<FileSentRecord[]>(fileSendingOperations.sentList, { id: plan.id }, ada);
+    const seen = (entries: FileSentRecord[]) => entries.map((entry) => [entry.app, entry.place, entry.name, entry.by.id, entry.times]);
+    assert.deepEqual(seen(records), [
+      ["chat", shared.id, "Launch day", "ada", 2], ["copilot", "session-1", undefined, "ada", 1],
+      ["mail", "ada@example.com", "ada@example.com", "ada", 1], ["chat", other.id, "Who leaves", "ada", 1],
     ]);
     assert.ok(records[0].firstAt <= records[0].lastAt);
     const overMcp = await tool(fileSendingOperations.sentList, { id: plan.id }, ada);
     assert.equal(overMcp.refused, false, JSON.stringify(overMcp.body));
     assert.deepEqual(overMcp.body, records);
+
     // Someone who may not read the file is told there is no such file, over HTTP and MCP.
     assert.equal((await capability(fileSendingOperations.sentList, { id: plan.id }, grace)).status, 404);
     assert.equal((await tool(fileSendingOperations.sentList, { id: plan.id }, grace)).refused, true);
-    assert.deepEqual(await capability(fileSendingOperations.sentList, { id: secret.id }, grace).then((answer) => answer.body), []);
-    // Shared, they read it.
-    assert.equal((await capability("drive.access.grant", { id: plan.id, subject: { kind: "user", id: "grace" }, role: "viewer" }, ada)).status, 200);
-    assert.equal(((await capability(fileSendingOperations.sentList, { id: plan.id }, grace)).body as FileSentRecord[]).length, 2);
-    // Each sending is told, naming the place, never the content.
-    assert.deepEqual(await published(fileSentEvent.type), [
-      { id: plan.id, kind: "doc", app: "chat", place: "c1" }, { id: plan.id, kind: "doc", app: "mail", place: "ada@example.com" }, { id: plan.id, kind: "doc", app: "chat", place: "c1" },
-    ]);
-    // An app's place that is not one is refused.
-    await assert.rejects(port.sent!(as("ada"), [plan.id], { app: "chat", place: "" }), /place/);
+    assert.deepEqual(await ok(fileSendingOperations.sentList, { id: secret.id }, grace), []);
+    // Sharing the file shares no conversation: each reads the records of the places they may read, and no word of the rest.
+    for (const user of ["grace", "lee", "mei"]) await ok("drive.access.grant", { id: plan.id, subject: { kind: "user", id: user }, role: "editor" }, user === "mei" ? (await person("mei", "member"), ada) : ada);
+    assert.deepEqual(seen(await ok(fileSendingOperations.sentList, { id: plan.id }, grace)), [["chat", shared.id, "Launch day", "ada", 2]]);
+    assert.deepEqual(seen((await tool(fileSendingOperations.sentList, { id: plan.id }, grace)).body), [["chat", shared.id, "Launch day", "ada", 2]]);
+    assert.deepEqual(seen(await ok(fileSendingOperations.sentList, { id: plan.id }, lee)), [["chat", other.id, "Who leaves", "ada", 1]]);
+    const mei = await person("mei", "member");
+    assert.deepEqual(await ok(fileSendingOperations.sentList, { id: plan.id }, mei), []);
+    assert.deepEqual((await tool(fileSendingOperations.sentList, { id: plan.id }, mei)).body, []);
+    // An administrator of the organization reads no more than anyone else here.
+    const owner = await person("olga", "owner");
+    await ok("drive.access.grant", { id: plan.id, subject: { kind: "user", id: "olga" }, role: "viewer" }, ada);
+    assert.deepEqual(await ok(fileSendingOperations.sentList, { id: plan.id }, owner), []);
+
+    // Each sending is told, to the sender alone: the place, never its name or the content.
+    const told = await database.work.outbox.list({ workspace: "default", type: fileSentEvent.type, limit: 100 });
+    assert.deepEqual(told.map((event) => event.data).reverse(), [
+      ["chat", shared.id], ["chat", other.id], ["mail", "ada@example.com"], ["copilot", "session-1"], ["chat", shared.id],
+    ].map(([app, place]) => ({ id: plan.id, kind: "doc", app, place })));
+    const events = async (who: Headers) => (await ok<{ events: unknown[] }>("workspace.event.list", { types: [fileSentEvent.type], limit: 20 }, who)).events.length;
+    assert.equal(await events(ada), 5);
+    assert.equal(await events(grace), 0);
+    // A place that is not one, or not a resource, is refused.
+    await assert.rejects(port.sent!(as("ada"), [plan.id], { app: "chat", place: "", resource: "chat.conversation" }), /place/);
+    await assert.rejects(port.sent!(as("ada"), [plan.id], { app: "chat", place: "c1", resource: "conversation" }), /resource/);
   });
 
   test(`OD3-AT-07 on ${where}: Drive says who cannot open each file and which roles the sender may give, over HTTP and MCP`, async (context) => {
-    const { capability, file, person, tool } = await on(context, engine);
+    const { call, capability, file, person, tool } = await on(context, engine);
     const ada = await person("ada", "member");
     const grace = await person("grace", "member");
     await person("lee", "member");
@@ -148,6 +263,18 @@ for (const engine of ["sqlite", "postgres"] as const) {
     // A viewer may give no more than viewer; a file the caller cannot open is refused.
     const asViewer = (await capability(fileSendingOperations.accessCheck, { files: [notes.id], recipients: [{ kind: "user", id: "lee" }] }, grace)).body as FileAccessCheck;
     assert.ok(asViewer.files[0].grantable!.every((role) => role === "viewer"));
+    // Someone outside the organization is named, and not offered: a share here would not reach them.
+    const strangers = (await capability(fileSendingOperations.accessCheck, { files: [notes.id], recipients: [{ kind: "user", id: "nobody" }, { kind: "user", id: "lee" }] }, ada)).body as FileAccessCheck;
+    assert.deepEqual(strangers.files[0].cannotOpen.map((entry) => [entry.id, entry.shareable]), [["nobody", false], ["lee", true]]);
+    // A shared drive that keeps its files to its members offers to share with nobody else.
+    const drive = (await capability("drive.drive.create", { name: "Board" }, ada)).body as { id: string };
+    const minutes = await file(ada, "Minutes");
+    assert.equal((await call("PATCH", routes.file(minutes.id), { parentId: drive.id }, ada)).status, 200);
+    const version = (await capability("drive.drive.get", { id: drive.id }, ada)).body.settingsVersion as number;
+    assert.equal((await capability("drive.drive.update", { id: drive.id, settings: { allowNonMembers: false }, expectedVersion: version }, ada)).status, 200);
+    const kept = (await capability(fileSendingOperations.accessCheck, { files: [minutes.id], recipients: [{ kind: "user", id: "lee" }] }, ada)).body as FileAccessCheck;
+    assert.deepEqual(kept.files[0].cannotOpen.map((entry) => [entry.id, entry.shareable]), [["lee", false]]);
+    assert.notEqual((await capability("drive.access.grant", { id: minutes.id, subject: { kind: "user", id: "lee" }, role: "viewer" }, ada)).status, 200);
     assert.equal((await capability(fileSendingOperations.accessCheck, { files: [plan.id], recipients: [{ kind: "user", id: "lee" }] }, await person("mei", "member"))).status, 200, "everyone in the organization may open it now");
     const hidden = await file(grace, "Hidden");
     assert.equal((await capability(fileSendingOperations.accessCheck, { files: [hidden.id], recipients: [{ kind: "user", id: "lee" }] }, ada)).status, 404);

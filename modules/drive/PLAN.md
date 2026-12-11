@@ -165,12 +165,12 @@ Proves: `server/parts.test.ts` (adopted bytes, the entry, the registry); through
 
 Needs: OD1. [decision 0093](../../docs/decisions/0093-one-drive-file-parts-and-one-picker.md), points 5 to 7.
 
-1. Contracts in `platform/core/src/file-sending.ts` and the documents port's `uploadFolder` and `sent`, each a commit of its own. Done
+1. Contracts in `platform/core/src/file-sending.ts` and the documents port's `uploadFolder`, `sent` and `grantable`, each a commit of its own. Done
 2. `file_upload_folders` and `file_sent_places`, migration 840, with Chat's folders copied in. Done
 3. `server/sending.ts`: the port's two methods, `drive.file.sent.list`, `drive.file.access.check`, the event `files.file.sent`. Done
 4. Chat, Mail and Copilot record where they sent files and take their upload folders from the port. Done
 
-Proves: `apps/api/src/file-sending.test.ts` (OD3-AT-03, OD3-AT-06, OD3-AT-07 over HTTP and MCP on SQLite and PostgreSQL), the repository contract on both databases, `platform/database/src/file-sending.test.ts` (OD3-AT-04), `tests/file-picker.spec.ts`.
+Proves: `apps/api/src/file-sending.test.ts` (OD3-AT-03, OD3-AT-04 from a database of before, OD3-AT-06, OD3-AT-07 over HTTP and MCP on SQLite and PostgreSQL), the repository contract on both databases, `platform/database/src/file-sending.test.ts` (OD3-AT-04), `tests/file-picker.spec.ts`.
 
 Leaves for OD4: "Sent in" in a file's details, the Source filter and `source:`.
 

@@ -392,22 +392,22 @@ export function filesRepositoryContract(name: string, make: () => FilesRepositor
     await store.put(one, "ada", entry("s1", { kind: "doc" }));
     await store.put(two, "grace", entry("sg", { kind: "doc" }));
     assert.deepEqual(await store.sentPlaces(one, "s1"), []);
-    assert.equal(await store.recordSent(one, "s1", { app: "chat", place: "c1", name: "Launch", by: "ada", at: 10 }), true);
-    assert.equal(await store.recordSent(one, "s1", { app: "chat", place: "c1", by: "ada", at: 30 }), true);
-    assert.equal(await store.recordSent(one, "s1", { app: "chat", place: "c1", name: "Launch day", by: "ada", at: 20 }), true);
-    assert.equal(await store.recordSent(one, "s1", { app: "mail", place: "ada@example.com", by: "grace", at: 5_000_000_000_000 }), true);
+    assert.equal(await store.recordSent(one, "s1", { app: "chat", place: "c1", resource: "chat.conversation", name: "Launch", by: "ada", at: 10 }), true);
+    assert.equal(await store.recordSent(one, "s1", { app: "chat", place: "c1", resource: "chat.conversation", by: "ada", at: 30 }), true);
+    assert.equal(await store.recordSent(one, "s1", { app: "chat", place: "c1", resource: "chat.conversation", name: "Launch day", by: "ada", at: 20 }), true);
+    assert.equal(await store.recordSent(one, "s1", { app: "mail", place: "ada@example.com", resource: "mail.mailbox", by: "grace", at: 5_000_000_000_000 }), true);
     assert.deepEqual(plain(await store.sentPlaces(one, "s1")), [
-      { fileId: "s1", app: "mail", place: "ada@example.com", by: "grace", firstAt: 5_000_000_000_000, lastAt: 5_000_000_000_000, times: 1 },
-      { fileId: "s1", app: "chat", place: "c1", name: "Launch day", by: "ada", firstAt: 10, lastAt: 30, times: 3 },
+      { fileId: "s1", app: "mail", place: "ada@example.com", resource: "mail.mailbox", by: "grace", firstAt: 5_000_000_000_000, lastAt: 5_000_000_000_000, times: 1 },
+      { fileId: "s1", app: "chat", place: "c1", resource: "chat.conversation", name: "Launch day", by: "ada", firstAt: 10, lastAt: 30, times: 3 },
     ]);
     // Nothing is recorded on a file of another organization, or none, and another organization reads nothing.
-    assert.equal(await store.recordSent(two, "s1", { app: "chat", place: "c9", by: "grace", at: 1 }), false);
-    assert.equal(await store.recordSent(one, "no-such-file", { app: "chat", place: "c9", by: "ada", at: 1 }), false);
+    assert.equal(await store.recordSent(two, "s1", { app: "chat", place: "c9", resource: "chat.conversation", by: "grace", at: 1 }), false);
+    assert.equal(await store.recordSent(one, "no-such-file", { app: "chat", place: "c9", resource: "chat.conversation", by: "ada", at: 1 }), false);
     assert.deepEqual(await store.sentPlaces(two, "s1"), []);
-    assert.equal(await store.recordSent(two, "sg", { app: "chat", place: "c9", by: "grace", at: 1 }), true);
+    assert.equal(await store.recordSent(two, "sg", { app: "chat", place: "c9", resource: "chat.conversation", by: "grace", at: 1 }), true);
     // A record made in a change that fails is not kept.
     await assert.rejects(store.atomically(async (inside) => {
-      assert.equal(await inside.recordSent(one, "s1", { app: "copilot", place: "r1", by: "ada", at: 40 }), true);
+      assert.equal(await inside.recordSent(one, "s1", { app: "copilot", place: "r1", resource: "copilot.session", by: "ada", at: 40 }), true);
       throw new Error("the change failed");
     }), /the change failed/);
     assert.equal((await store.sentPlaces(one, "s1")).length, 2);

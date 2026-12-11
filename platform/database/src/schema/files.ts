@@ -78,7 +78,8 @@ const partsTable = (integer: string) => `
   CREATE INDEX file_parts_blob ON file_parts (blob_key);
 `;
 
-// OD2 (the owner's decision of 2026-12-10 on issue #1287): what a file's content declares of the parts it uses.
+// OD2 (the owner's decision of 2026-12-10 on issue #1287, dropped on 2026-12-11: parts are removed only with their
+// file): what a file's content declares of the parts it uses. No content declares, so no row is written here.
 // `file_part_declarations` holds one row per file whose content ever said which parts it uses: the revision the
 // latest declaration was made for and the oldest revision whose names are still kept. `file_part_uses` holds the
 // names the kept versions use, each with the latest revision that names it; a name needs no part, so it does not

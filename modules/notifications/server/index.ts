@@ -16,7 +16,7 @@ import { IDENTITY } from "@open-workspace/server-core/identity";
 import { LOCALIZATION } from "@open-workspace/server-core/localization";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
-import { ATTENTION_METRICS_PORT, MENTION_DELAY, NOTIFICATIONS } from "@open-workspace/server-core/notifications";
+import { ATTENTION_METRICS_PORT, MENTION_ALERTS, MENTION_DELAY, NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { OUTBOUND_MAIL } from "@open-workspace/server-core/outbound-mail";
 import { MINIMUM_GROUP_SIZE } from "@open-workspace/server-core/privacy";
 import { TASKS } from "@open-workspace/server-core/tasks";
@@ -61,6 +61,7 @@ export const notifications: ServerModule = {
       { ...EMERGENCY_STOP_PORT, lookup: "on-use" },
       { ...ADMIN_PRIVILEGES, lookup: "on-use" },
       { ...MINIMUM_GROUP_SIZE, lookup: "on-use" },
+      MENTION_ALERTS,
     ],
     provides: [NOTIFICATIONS, ATTENTION_METRICS_PORT, MENTION_DELAY], configuration: translateSettings(notificationSettings, { "zh-CN": settingsZhCN }), events: [...notificationEvents, ...mentionHoldEvents, ...noticeEvents, ...attentionEvents],
     privileges: [
@@ -192,7 +193,9 @@ export const notifications: ServerModule = {
     // A mention is held for the organization's delay before its person is told, for every app alike (MN1).
     const holds = createMentionHolds({
       repository: services.get(NOTIFICATIONS_REPOSITORY), tasks: services.get(TASKS), configuration, events, memberships: services.find(MEMBERSHIPS),
-      notify: (context, request) => service.notify(context, request), authorization: () => services.find(AUTHORIZATION), isOn,
+      notify: (context, request, delivery) => service.notify(context, request, delivery), authorization: () => services.find(AUTHORIZATION), isOn,
+      // Whether an alert tells its person anything is asked of the module that asked for it, Chat, when it is due.
+      alerts: () => services.find(MENTION_ALERTS),
       log: (error) => app.log.error(error),
     });
     // A module with marks of its own for a mention asks how long it is held: nothing where notifications are off.

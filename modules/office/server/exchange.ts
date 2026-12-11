@@ -36,7 +36,8 @@ import { BUS } from "@open-workspace/server-core/bus";
 import { CAPABILITIES, contextFor } from "@open-workspace/server-core/capabilities";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import { reviewHeld } from "@open-workspace/server-core/document-review";
-import { callerOf, DOCUMENTS, EDITOR_SNAPSHOTS } from "@open-workspace/server-core/documents";
+import { callerOf, DOCUMENTS, EDITOR_SNAPSHOTS, PARTS_IN_USE } from "@open-workspace/server-core/documents";
+import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { toolChanges } from "./tool-changes.ts";
 import { registerCommentDelivery } from "./knowledge-comment-delivery.ts";
@@ -58,8 +59,11 @@ import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import type { UnitAction } from "@univerjs/protocol";
 import { checklistCommitDatabase, checklistSubmission } from "./checklist-commit.ts";
 import { brandedBlankSnapshot, readBrandingDefaults } from "./branding.ts";
-import { COLLABORATION, createMeetingHistoryWrapper, setUpCollaboration } from "./collaboration.ts";
+import { COLLABORATION, createMeetingHistoryWrapper, isFileUnit, setUpCollaboration, unitTypes } from "./collaboration.ts";
 import { EMBEDDED_FILES } from "./embedded-files.ts";
+import { EXPORT_READS, exportReadsGuarded, partsFileStore, UNIT_HINT } from "./embedded-parts.ts";
+import { inlinePicturesToParts, partNamesIn } from "./pictures.ts";
+import { forgetPicturesMoved, movePictures } from "./pictures-move.ts";
 import { CALL_PRESENTATIONS, PRESENTATION_COLLAB } from "@open-workspace/server-core/call-presentations";
 import { PENDING_CHANGES_PORT } from "@open-workspace/server-core/pending-changes";
 import { APPROVAL_BASE_RECORD_LOCKS, BASE_RECORD_LOCKS } from "@open-workspace/server-core/office-tables";
@@ -96,7 +100,7 @@ const settings: ConfigDefinition[] = [officeLicenseSetting, {
  */
 export const exchange: ServerModule = {
   manifest: {
-    id: "exchange", version: "0.1.0", platform: 1, requires: [COLLABORATION_STORAGE, CONFIGURATION], optional: [DOCUMENTS, MEMBERSHIPS, SERVICE_ACCOUNTS, TASKS, EVENTS, PASSAGE_SOURCES, BUS, OFFICE_REPOSITORY, CAPABILITIES, SERVER_SKILLS, { ...CALL_PRESENTATIONS, lookup: "on-use" }, { ...PENDING_CHANGES_PORT, lookup: "on-use" }, { ...BASE_RECORD_LOCKS, lookup: "on-use" }, { ...APPROVAL_BASE_RECORD_LOCKS, lookup: "on-use" }, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }],
+    id: "exchange", version: "0.1.0", platform: 1, requires: [COLLABORATION_STORAGE, CONFIGURATION], optional: [DOCUMENTS, BLOB_STORAGE, PARTS_IN_USE, MEMBERSHIPS, SERVICE_ACCOUNTS, TASKS, EVENTS, PASSAGE_SOURCES, BUS, OFFICE_REPOSITORY, CAPABILITIES, SERVER_SKILLS, { ...CALL_PRESENTATIONS, lookup: "on-use" }, { ...PENDING_CHANGES_PORT, lookup: "on-use" }, { ...BASE_RECORD_LOCKS, lookup: "on-use" }, { ...APPROVAL_BASE_RECORD_LOCKS, lookup: "on-use" }, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }],
     provides: [COLLABORATION, DOCUMENT_EXPORT, EDITOR_SNAPSHOTS, WORKTREE_ENGINE, PDF_PASSAGES, PRESENTATION_COLLAB, EMBEDDED_FILES], configuration: translateSettings(settings, { "zh-CN": settingsZhCN }),
     privileges: [
       {
@@ -156,21 +160,51 @@ export const exchange: ServerModule = {
     if (refused) await configureExchange({});
     const service = new UniverCollabService({ dbAdapter: checklistCommitDatabase(storage.database, storage.commitChecklist), runtime, ...(refused ? {} : { license, licenseKey }) });
     const fileDirectory = resolve(config.data, "files");
-    const fileService = new UniverFileService({
+    // The SDK's own adapters keep what a conversion reads and writes, which they sweep after two hours, and the
+    // pictures of before parts until they are moved (pictures-move.ts).
+    const sdkFiles = {
       database: storage.files,
       // The deployment's object store when it has one (N1), the data directory's `files` folder otherwise.
       blobStore: storage.fileBlobs?.(fileDirectory) ?? new LocalFileBlobStore({ directory: fileDirectory }),
-    });
-    services.provide(EMBEDDED_FILES, {
-      async save({ unitId, userId, name, contentType, bytes }) {
+    };
+    // A document's pictures are parts of its Drive file (OD2, decision 0093): the SDK's file service is answered from
+    // them for every picture and attachment of a unit (embedded-parts.ts). Without Drive's parts, as in a test that
+    // binds no documents, the SDK keeps them itself, as it did before.
+    const driveBlobs = services.find(BLOB_STORAGE)?.area("blobs");
+    const parts = documents?.partEntry && documents.putPart && driveBlobs ? { documents, blobs: driveBlobs } : undefined;
+    // An export reads only pictures its caller may export (embedded-parts.ts, `exportReadsGuarded`): those of a document
+    // of the caller's organization, or without Drive, of a unit of the caller's organization.
+    const mayExport = async (customData: Record<string, unknown>, unit: string) => {
+      const caller = customData.context as ExecutionContext | undefined;
+      if (!caller) return false;
+      if (!documents) {
+        const held = await service.dbAdapter.getUnit({ userID: caller.actor.id, request: {}, customData: { trusted: true } }, unit).catch(() => undefined);
+        return Boolean(held) && held!.metadata.workspace === caller.workspace;
+      }
+      return Boolean(await documents.entry(caller.workspace, unit)) && await documents.allowed(callerOf(caller), unit, "export");
+    };
+    const stored = parts ? partsFileStore({ legacy: sdkFiles, ...parts }) : sdkFiles;
+    const fileService = new UniverFileService({ ...stored, database: exportReadsGuarded(stored.database, mayExport) });
+    services.provide(EMBEDDED_FILES, parts ? {
+      // Named by the SHA-256 of the bytes: the same picture placed again is the same part, and nothing is to take back.
+      // An agent's change to a document held for review goes to its worktree, which is where it is reviewed, picture and
+      // all: the part is then for that content (`forDraft`), so the hold does not refuse it. Asked of the same hold the
+      // document tools route by, so it is said only of a picture whose change is a worktree's.
+      async save({ unitId, context, name, contentType, bytes }) {
+        const forDraft = agentCall(context) && Boolean(await holds?.(context, unitId).catch(() => false));
+        const part = await parts.documents.putPart!(callerOf(context), unitId, { bytes, mediaType: contentType, fileName: name, ...(forDraft ? { forDraft } : {}) });
+        return { fileId: part.name };
+      },
+    } : {
+      async save({ unitId, context, name, contentType, bytes }) {
         const record = await fileService.createFile({
           name, contentType, source: FileSource.UnitEmbedded, assign: unitId,
           content: (async function* () { yield bytes; })(),
-        }, { userID: userId });
+        }, { userID: context.actor.id });
         return { fileId: record.fileID };
       },
-      async remove(fileId, userId) {
-        await fileService.deleteFile(fileId, { userID: userId }).catch(() => undefined);
+      async remove(fileId, context) {
+        await fileService.deleteFile(fileId, { userID: context.actor.id }).catch(() => undefined);
       },
     });
     // Versions and comments: names and pictures come from the organization the request works in.
@@ -229,6 +263,12 @@ export const exchange: ServerModule = {
       }
       context.userID = principal.user.id;
       context.customData.context = contextFor(principal, "page");
+      // A picture's address names its document, since a copy owns a picture of the same name (embedded-parts.ts).
+      const address = new URL(context.incomingMessage.url ?? "/", "http://localhost");
+      if (address.pathname.startsWith("/universer-api/file/")) {
+        const unit = address.searchParams.get(UNIT_HINT);
+        if (unit) context.customData[UNIT_HINT] = unit;
+      }
       // Snapshots, changesets, history and tickets are kept by no cache, the browser's included (ENT-025).
       context.response.setHeader("Cache-Control", "private, no-store");
       await next();
@@ -278,6 +318,11 @@ export const exchange: ServerModule = {
         const defaults = await readBrandingDefaults(configuration, workspace);
         return brandedBlankSnapshot(kind, id, name, defaults.effective);
       },
+      ...(parts ? {
+        // Each picture as the person who made the document would add it; one refused (too large, over the quota) stays inline.
+        inlinePictures: (caller, id, snapshot) => inlinePicturesToParts(snapshot, async (bytes, mediaType) =>
+          (await parts.documents.putPart!(caller, id, { bytes, mediaType }).catch(() => undefined))?.name),
+      } : {}),
     });
     // Fail-closed authorization for UniverFileService routes: UnitEmbedded assets follow the exact Drive, EN2
     // protected-file, call-presentation, agent-delegation pipeline and AP5 review-hold rules of collaboration.ts.
@@ -379,6 +424,65 @@ export const exchange: ServerModule = {
       registerCommentDelivery(commentService, canonical, events, tasks);
     }
     services.provide(WORKTREE_ENGINE, sdkWorktrees({ worktrees: worktreeService, main: collaborating.collaboration, dataOf: collaborating.dataOf }));
+
+    /*
+     * Which parts a document's content uses now (OD2): its current content and every worktree still open on it, read
+     * as the workspace, for Drive when a person frees a file's space. A document whose unit is not made yet is read
+     * from what Drive keeps. What only the history names is not in use: an older version then shows it as removed.
+     */
+    const trusted = { userID: "workspace", customData: { trusted: true } };
+    services.find(PARTS_IN_USE)?.register(Object.keys(unitTypes), async (workspace, id) => {
+      const unit = await service.dbAdapter.getUnit({ ...trusted, request: {} }, id);
+      const names = new Set<string>();
+      let revision: number;
+      const type = unit?.type;
+      if (unit) {
+        if (!isFileUnit(unit.metadata) || unit.metadata.workspace !== workspace) return undefined;
+        const loaded = await service.getUnitLoadDataWithBlocks({ unitID: id, type: unit.type, revision: 0 }, trusted);
+        for (const name of await partNamesIn(await collaborating.dataOf(unit.type, loaded))) names.add(name);
+        revision = loaded.targetRevision;
+      } else {
+        const source = await documents?.coverSource?.(workspace, id);
+        if (!source) return undefined;
+        for (const name of await partNamesIn(source.snapshot)) names.add(name);
+        revision = source.revision;
+      }
+      const drafts: string[] = [];
+      // A document whose unit is not made yet has no worktree either: one branches from the unit.
+      if (type === undefined) return { names: [...names], revision, drafts };
+      const unitType = type;
+      for (const worktree of await reviews?.worktrees(workspace, id) ?? []) {
+        if (worktree.state !== "written" && worktree.state !== "submitted") continue;
+        const loaded = await worktreeService.getUnitLoadData({ worktreeID: worktree.id, unitID: id, type: unitType, revision: 0 }, trusted);
+        // A sheet's cells, and the pictures in them, are kept in blocks beside the snapshot, which names them.
+        const sheetBlocks = [];
+        for (const { blocks } of Object.values(loaded.snapshot.workbook?.blockMeta ?? {})) {
+          for (const blockID of blocks) {
+            const { block } = await worktreeService.getSheetBlock({ worktreeID: worktree.id, unitID: id, type: unitType, blockID }, trusted);
+            if (block) sheetBlocks.push(block);
+          }
+        }
+        for (const name of await partNamesIn(await collaborating.dataOf(unitType, { ...loaded, sheetBlocks }))) names.add(name);
+        drafts.push(worktree.id);
+      }
+      return { names: [...names], revision, drafts };
+    // A person's draft Drive keeps of a document (EN1) is the editor's content as it was: its pictures are read the same way.
+    }, async (_kind, content) => partNamesIn(content));
+
+    // The pictures the SDK kept before parts move onto parts of their documents' files, where the worker runs, in the
+    // background, each time the server starts; a picture moved already is passed over (pictures-move.ts).
+    // A server without Drive's parts keeps pictures the old way: the next start with parts must move them again.
+    if (!parts) await forgetPicturesMoved(sdkFiles.database).catch(() => undefined);
+    const moving = new AbortController();
+    const moved = parts && config.worker !== "off" ? movePictures({
+      legacy: sdkFiles, documents: parts.documents, signal: moving.signal, gapMs: 200,
+      async workspaceOf(unitID) {
+        const unit = await service.dbAdapter.getUnit({ ...trusted, request: {} }, unitID);
+        return unit && isFileUnit(unit.metadata) ? unit.metadata.workspace : undefined;
+      },
+      onError: (error, record) => app.log.warn({ err: error, file: record.fileID, unit: record.assign }, "A picture of a document was left for the next start."),
+    }).then((done) => { if (done.moved || done.failed) app.log.info(done, "Pictures of documents were moved onto their files' parts."); })
+      .catch((error: unknown) => app.log.warn({ err: error }, "The move of documents' pictures onto parts did not finish; it goes on at the next start.")) : undefined;
     services.provide(EDITOR_SNAPSHOTS, {
       async download(caller, id) {
         if (await isOn(caller.workspace)) return collaborating.download(caller, id);
@@ -407,9 +511,24 @@ export const exchange: ServerModule = {
     exchangeService.use("export", async (context, next) => {
       const unitID = ("unitID" in context.request ? context.request.unitID : undefined) ?? context.snapshot?.snapshot.unitID;
       const caller = context.customData.context as ExecutionContext | undefined;
-      if (unitID && documents && caller && await documents.entry(caller.workspace, unitID)
-        && !await documents.allowed({ workspace: caller.workspace, user: caller.actor.id, context: caller }, unitID, "export")) {
+      const named = Boolean(unitID && documents && caller && await documents.entry(caller.workspace, unitID));
+      if (named && !await documents!.allowed({ workspace: caller!.workspace, user: caller!.actor.id, context: caller }, unitID!, "export")) {
         throw new CollabError("PERMISSION_DENIED", "Exporting this document is not allowed to you by its settings.");
+      }
+      // The pictures it reads are its caller's to export: those of the document checked here, others each by its own
+      // document (embedded-parts.ts, `exportReadsGuarded`).
+      context.customData[EXPORT_READS] = named ? unitID! : "";
+      // The export reads the document's pictures by their names, which are its own parts: it says which document
+      // (embedded-parts.ts). The SDK hands this call's `customData` to the file service that loads them.
+      if (unitID) context.customData[UNIT_HINT] = unitID;
+      await next();
+    });
+    // An import into a unit the SDK makes itself would keep its pictures for a document Drive does not have. The
+    // editors import into a snapshot, which becomes a Drive file's content, and its pictures then become the file's
+    // parts as its unit is made (collaboration.ts).
+    exchangeService.use("import", async (context, next) => {
+      if (context.request.outputType !== 2) {
+        throw new CollabError("PERMISSION_DENIED", "A file is imported into a snapshot here, which then becomes a Drive file's content.");
       }
       await next();
     });
@@ -704,6 +823,8 @@ export const exchange: ServerModule = {
           : `The Univer license in UNIVER_LICENSE and UNIVER_LICENSE_KEY is ${state}, so exports run on the free tier.`];
       },
       async close() {
+        moving.abort();
+        await moved;
         stopLicenseWatch?.();
         await licenseReload.catch(() => undefined);
         // Disposed in reverse order of assembly, as the Server SDK asks. The storage is the server entry's, and

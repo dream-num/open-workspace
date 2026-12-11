@@ -290,7 +290,7 @@ test("Docs and Slides switch between review and editing controls as a phone user
         await host.locator("canvas:visible").last().click({ position: { x: 170, y: 85 } });
         await reader.keyboard.press("ControlOrMeta+a");
         await comment.click();
-        const submit = reader.getByRole("button", { name: "Add comment", exact: true });
+        const submit = reader.getByRole("button", { name: "Comment", exact: true });
         await expect(submit).toBeVisible();
         await reader.keyboard.type("Please review from my phone");
         await submit.click();

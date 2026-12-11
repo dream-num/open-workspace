@@ -1,0 +1,292 @@
+import assert from "node:assert/strict";
+import { createHash, randomBytes } from "node:crypto";
+import { Readable } from "node:stream";
+import { buffer } from "node:stream/consumers";
+import { test } from "node:test";
+import {
+  FileError, FileSource, UniverFileService, type FileRecord, type IFileBlobStore, type IFileDatabaseAdapter,
+} from "@univerjs-pro/collaboration-file-service";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import type { Caller, NewFilePart, StoredFilePart } from "@open-workspace/server-core/documents";
+import { EXPORT_READS, exportReadsGuarded, partsFileStore, UNIT_HINT } from "./embedded-parts.ts";
+import { inlinePicturesToParts, partNamesIn, partsToInline } from "./pictures.ts";
+import { forgetPicturesMoved, movePictures, MOVE_DONE } from "./pictures-move.ts";
+
+/*
+ * The Univer SDK's file service answered from Drive's parts (OD2), with the SDK's own service and fakes of Drive's port
+ * and of the SDK's adapters, so that what the SDK calls, with which context, is seen. Through the composed server, on
+ * both databases, the same is tested in apps/api/src/office-pictures.test.ts.
+ */
+
+const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+const context = (workspace = "default", user = "ada") => ({ workspace, actor: { id: user, name: user, kind: "person" }, scopes: [], channel: "page", requestId: "r" }) as unknown as ExecutionContext;
+
+/** The SDK's own adapters, in memory, as the SQLite and PostgreSQL ones keep records. */
+function sdkStore() {
+  const records = new Map<string, FileRecord>();
+  const blobs = new Map<string, Buffer>();
+  const database: IFileDatabaseAdapter = {
+    async create(record) { if (records.has(record.fileID)) throw new FileError("INVALID_REQUEST", "exists"); records.set(record.fileID, record); },
+    async get(fileID) { return records.get(fileID) ?? null; },
+    async delete(fileID) { const record = records.get(fileID); if (!record) return null; records.delete(fileID); return { record, releasedBlobKey: record.blobKey }; },
+    async list(query) {
+      const all = [...records.values()].filter((record) => record.source === query.source && (query.createdBefore === undefined || record.createdAt < query.createdBefore))
+        .sort((a, b) => a.createdAt - b.createdAt || a.fileID.localeCompare(b.fileID));
+      const from = query.cursor ? Number(query.cursor) : 0;
+      const page = all.slice(from, from + query.limit);
+      return { records: page, nextCursor: from + query.limit < all.length ? String(from + query.limit) : null };
+    },
+    async dispose() {},
+  };
+  const blobStore: IFileBlobStore = {
+    async put(input) { const bytes = await buffer(Readable.from(input.content)); blobs.set(`sdk/${input.fileID}`, bytes); return { blobKey: `sdk/${input.fileID}`, size: bytes.length }; },
+    async open(key) { const bytes = blobs.get(key); if (!bytes) throw new FileError("FILE_NOT_FOUND", key); return Readable.from([bytes]); },
+    async delete(key) { blobs.delete(key); },
+    async dispose() {},
+  };
+  return { records, blobs, database, blobStore };
+}
+
+/** Drive's port, in memory: a part per (workspace, file, name), written under the caller's edit access. */
+function drive(options: { editors?: string[]; maxBytes?: number; full?: boolean } = {}) {
+  const parts = new Map<string, StoredFilePart>();
+  const bytes = new Map<string, Buffer>();
+  const files = new Set(["default/doc", "default/copy"]);
+  const put: { caller: Caller; id: string; part: Omit<NewFilePart, "bytes"> }[] = [];
+  const at = (workspace: string, id: string, name: string) => `${workspace}/${id}/${name}`;
+  const documents = {
+    async partEntry(workspace: string, id: string, name: string) { return parts.get(at(workspace, id, name)); },
+    async putPart(caller: Caller, id: string, part: NewFilePart) {
+      put.push({ caller, id, part: { ...part, bytes: undefined } as Omit<NewFilePart, "bytes"> });
+      if (!files.has(`${caller.workspace}/${id}`)) throw new WorkspaceError("not_found", "There is no such file.");
+      if (!(options.editors ?? ["ada"]).includes(caller.user)) throw new WorkspaceError("forbidden", "You may not edit this file.");
+      if (options.full) throw new WorkspaceError("forbidden", "Storage quota exceeded. Delete unused files or empty Trash to free space.", { detail: { reason: "STORAGE_QUOTA_EXCEEDED", scope: "user" } });
+      if (options.maxBytes !== undefined && (part.size ?? 0) > options.maxBytes) {
+        throw new WorkspaceError("invalid_input", "The part is too large.", { detail: { reason: "too_large", limit: options.maxBytes } });
+      }
+      const all = part.bytes instanceof Uint8Array ? Buffer.from(part.bytes) : await buffer(Readable.from(part.bytes));
+      const name = part.name ?? sha256(all);
+      const stored: StoredFilePart = { name, sha256: sha256(all), size: all.length, mediaType: part.mediaType, ...(part.fileName ? { fileName: part.fileName } : {}), createdAt: 5, key: `blob-${id}-${name}` };
+      parts.set(at(caller.workspace, id, name), stored);
+      bytes.set(stored.key, all);
+      return stored;
+    },
+    async adoptPart(workspace: string, id: string, part: NewFilePart & { name: string; by: string; createdAt?: number }) {
+      if (!files.has(`${workspace}/${id}`)) return undefined;
+      const all = part.bytes instanceof Uint8Array ? Buffer.from(part.bytes) : await buffer(Readable.from(part.bytes));
+      const stored: StoredFilePart = { name: part.name, sha256: sha256(all), size: all.length, mediaType: part.mediaType, ...(part.fileName ? { fileName: part.fileName } : {}), createdAt: part.createdAt ?? 0, key: `blob-${id}-${part.name}` };
+      parts.set(at(workspace, id, part.name), stored);
+      bytes.set(stored.key, all);
+      return stored;
+    },
+  };
+  const blobs = { async read(key: string) { const found = bytes.get(key); if (!found) throw new Error(`no ${key}`); return Readable.from([found]); } };
+  return { parts, bytes, files, put, documents, blobs, copy(from: string, to: string) {
+    for (const [key, part] of [...parts]) if (key.startsWith(`default/${from}/`)) parts.set(`default/${to}/${part.name}`, part);
+  } };
+}
+
+async function service(options: Parameters<typeof drive>[0] = {}) {
+  const sdk = sdkStore();
+  const fake = drive(options);
+  const store = partsFileStore({ legacy: sdk, documents: fake.documents, blobs: fake.blobs, now: () => 1000 });
+  const files = new UniverFileService({ ...store, cleanup: false });
+  return { sdk, fake, files };
+}
+
+const upload = (files: UniverFileService, unit: string, bytes: Buffer, who = context(), size: number | undefined = bytes.length) =>
+  files.upload({ name: "photo.png", contentType: "image/png", source: FileSource.UnitEmbedded, assign: unit, flate: false, ...(size === undefined ? {} : { size }), content: Readable.from([bytes]) },
+    { userID: who.actor.id, customData: { context: who } });
+
+test("OD2: a picture the editors upload is a part of its document's file, named by the SDK's id, and nothing of it is kept by the SDK", async () => {
+  const { sdk, fake, files } = await service();
+  const picture = randomBytes(300);
+  const record = await upload(files, "doc", picture);
+  assert.equal(record.source, FileSource.UnitEmbedded);
+  assert.equal(record.assign, "doc");
+  assert.equal(record.size, 300);
+  const part = fake.parts.get(`default/doc/${record.fileID}`);
+  assert.ok(part, "the part is named by the SDK's own id");
+  assert.equal(part.fileName, "photo.png");
+  assert.deepEqual(fake.put.map(({ caller, id, part: given }) => [caller.workspace, caller.user, id, given.name, given.size, given.mediaType]),
+    [["default", "ada", "doc", record.fileID, 300, "image/png"]], "written as the person who uploads, with the size the page announced");
+  assert.equal(sdk.records.size, 0);
+  assert.equal(sdk.blobs.size, 0);
+
+  // Signed and read with the document named: the address of its bytes names it again.
+  const as = { userID: "ada", customData: { context: context(), [UNIT_HINT]: "doc" } };
+  const signed = await files.signUrl({ fileID: record.fileID }, as);
+  assert.equal(signed.record.assign, "doc");
+  assert.deepEqual(signed.direct, { url: `/universer-api/file/${record.fileID}/download?${UNIT_HINT}=doc`, expiresAt: 1000 + 5 * 60_000 });
+  assert.deepEqual(await buffer(Readable.from((await files.openDownload({ fileID: record.fileID }, as)).content)), picture);
+  // Without the document, or with another, the name is nobody's: a copy owns the same names under its own access.
+  await assert.rejects(files.signUrl({ fileID: record.fileID }, { userID: "ada", customData: { context: context() } }), { code: "FILE_NOT_FOUND" });
+  await assert.rejects(files.signUrl({ fileID: record.fileID }, { userID: "ada", customData: { context: context(), [UNIT_HINT]: "copy" } }), { code: "FILE_NOT_FOUND" });
+  fake.copy("doc", "copy");
+  assert.equal((await files.getFile(record.fileID, { userID: "ada", customData: { context: context(), [UNIT_HINT]: "copy" } }))?.assign, "copy");
+  // Another organization's file of the same id is not this one.
+  await assert.rejects(files.signUrl({ fileID: record.fileID }, { userID: "ada", customData: { context: context("other"), [UNIT_HINT]: "doc" } }), { code: "FILE_NOT_FOUND" });
+
+  // A part goes only with its file: the SDK's delete takes nothing.
+  assert.equal(await files.deleteFile(record.fileID, as), false);
+  assert.ok(fake.parts.get(`default/doc/${record.fileID}`));
+});
+
+test("OD2: Drive's refusals reach the editors as the SDK's: too large is 413, no right to edit is 403, and nothing is left behind", async () => {
+  const { sdk, fake, files } = await service({ maxBytes: 100, editors: ["ada"] });
+  await assert.rejects(upload(files, "doc", randomBytes(200)), (error: FileError) => error.code === "PAYLOAD_TOO_LARGE");
+  await assert.rejects(upload(files, "doc", randomBytes(20), context("default", "lee")), (error: FileError) => error.code === "PERMISSION_DENIED");
+  await assert.rejects(upload(files, "nowhere", randomBytes(20)), (error: FileError) => error.code === "PERMISSION_DENIED");
+  await assert.rejects(files.upload({ name: "p.png", contentType: "image/png", source: FileSource.UnitEmbedded, assign: "doc", flate: false, content: Readable.from([Buffer.from("x")]) }, { userID: "ada" }),
+    (error: FileError) => error.code === "UNAUTHENTICATED");
+  assert.equal(fake.parts.size, 0);
+  assert.equal(sdk.records.size, 0);
+  // A full storage is no matter of access: the editors are told 413, with Drive's words.
+  const full = await service({ full: true });
+  await assert.rejects(upload(full.files, "doc", randomBytes(20)), (error: FileError) => error.code === "PAYLOAD_TOO_LARGE" && /Storage quota exceeded/.test(error.message));
+});
+
+test("OD2: a conversion's files stay with the SDK, which sweeps them, and a picture of before parts is still read from there", async () => {
+  const { sdk, fake, files } = await service();
+  const as = { userID: "ada", customData: { context: context() } };
+  const imported = await files.upload({ name: "a.docx", contentType: "application/octet-stream", source: FileSource.HttpImport, assign: "", flate: false, content: Readable.from([Buffer.from("docx")]) }, as);
+  const result = await files.createFile({ name: "a.json", contentType: "application/json", source: FileSource.HttpExport, assign: "ada", content: Readable.from([Buffer.from("{}")]) }, as);
+  assert.deepEqual([...sdk.records.keys()].sort(), [imported.fileID, result.fileID].sort());
+  assert.equal(fake.parts.size, 0, "a conversion's file is no part");
+  assert.deepEqual(await buffer(Readable.from((await files.openDownload({ fileID: result.fileID }, as)).content)), Buffer.from("{}"));
+
+  // A picture the SDK kept before parts: answered from its record, with or without the document named.
+  const old = await new UniverFileService({ ...sdk, cleanup: false }).createFile({ name: "old.png", contentType: "image/png", source: FileSource.UnitEmbedded, assign: "doc", content: Readable.from([Buffer.from("old")]) }, as);
+  for (const customData of [as.customData, { ...as.customData, [UNIT_HINT]: "doc" }]) {
+    const signed = await files.signUrl({ fileID: old.fileID }, { userID: "ada", customData });
+    assert.equal(signed.record.assign, "doc");
+    assert.equal(signed.direct, undefined, "the SDK's own download address");
+    assert.deepEqual(await buffer(Readable.from((await files.openDownload({ fileID: old.fileID }, { userID: "ada", customData })).content)), Buffer.from("old"));
+  }
+
+  // The sweep reaches what a conversion left, through the adapters answered here, and never a picture.
+  const swept = await files.cleanupExpiredFiles({ retentionMs: 0 }, { userID: "system" });
+  assert.equal(swept.deleted, 2);
+  assert.deepEqual([...sdk.records.keys()], [old.fileID]);
+});
+
+test("OD2: the move puts each picture the SDK kept onto a part of its document's file under the same name, once, without reading it again", async () => {
+  const { sdk, fake, files } = await service();
+  const as = { userID: "ada", customData: { context: context() } };
+  const sdkOnly = new UniverFileService({ ...sdk, cleanup: false });
+  const first = await sdkOnly.createFile({ name: "a.png", contentType: "image/png", source: FileSource.UnitEmbedded, assign: "doc", content: Readable.from([Buffer.from("aaa")]) }, as);
+  const second = await sdkOnly.createFile({ name: "b.png", contentType: "image/png", source: FileSource.UnitEmbedded, assign: "copy", content: Readable.from([Buffer.from("bbb")]) }, as);
+  const orphan = await sdkOnly.createFile({ name: "c.png", contentType: "image/png", source: FileSource.UnitEmbedded, assign: "gone", content: Readable.from([Buffer.from("ccc")]) }, as);
+  await sdkOnly.createFile({ name: "r.xlsx", contentType: "application/octet-stream", source: FileSource.HttpExport, assign: "ada", content: Readable.from([Buffer.from("r")]) }, as);
+  const workspaceOf = async (unit: string) => unit === "gone" ? undefined : "default";
+  const opened: string[] = [];
+  const legacy = { database: sdk.database, blobStore: { ...sdk.blobStore, open: async (key: string, ctx: Parameters<IFileBlobStore["open"]>[1]) => { opened.push(key); return sdk.blobStore.open(key, ctx); } } };
+
+  assert.deepEqual(await movePictures({ legacy, documents: fake.documents, workspaceOf, pageSize: 2 }), { scanned: 3, moved: 2, present: 0, orphans: 1, failed: 0 });
+  const moved = fake.parts.get(`default/doc/${first.fileID}`);
+  assert.deepEqual(moved && { name: moved.name, fileName: moved.fileName, mediaType: moved.mediaType, createdAt: moved.createdAt }, { name: first.fileID, fileName: "a.png", mediaType: "image/png", createdAt: first.createdAt });
+  assert.ok(fake.parts.get(`default/copy/${second.fileID}`));
+  // Now answered from the part, the document named.
+  const signed = await files.signUrl({ fileID: first.fileID }, { userID: "ada", customData: { ...as.customData, [UNIT_HINT]: "doc" } });
+  assert.match(signed.direct!.url, new RegExp(`/file/${first.fileID}/download\\?${UNIT_HINT}=doc$`));
+  // Run again: the pass left its mark, so nothing is read; the SDK's records stay, read-only, for copies made before parts.
+  opened.length = 0;
+  assert.deepEqual(await movePictures({ legacy, documents: fake.documents, workspaceOf }), { scanned: 0, moved: 0, present: 0, orphans: 0, failed: 0, done: true });
+  assert.deepEqual(opened, []);
+  assert.ok(sdk.records.has(first.fileID) && sdk.records.has(orphan.fileID));
+  // Without the mark, as after a start without parts, the pass reads the records again, and passes over what is moved.
+  await forgetPicturesMoved(sdk.database);
+  assert.deepEqual(await movePictures({ legacy, documents: fake.documents, workspaceOf }), { scanned: 3, moved: 0, present: 2, orphans: 1, failed: 0 });
+  assert.deepEqual(opened, []);
+  // A pass with a failure leaves no mark, so the next start tries again; an empty store gets none either.
+  await forgetPicturesMoved(sdk.database);
+  const failing = { database: sdk.database, blobStore: { ...sdk.blobStore, open: async () => { throw new Error("unreadable"); } } };
+  fake.parts.clear();
+  assert.equal((await movePictures({ legacy: failing, documents: fake.documents, workspaceOf })).failed, 2);
+  assert.equal(await sdk.database.get(MOVE_DONE, { userID: "x", customData: {}, request: { fileID: MOVE_DONE } }), null);
+  const empty = sdkStore();
+  await movePictures({ legacy: empty, documents: fake.documents, workspaceOf });
+  assert.equal(empty.records.size, 0);
+});
+
+test("OD2: the pictures a content carries inline, as an import makes them, become parts, wherever each kind keeps them", async () => {
+  const red = Buffer.from("red-bytes");
+  const dataUrl = `data:image/png;base64,${red.toString("base64")}`;
+  const sheetDrawings = { sheet1: { data: { d1: { imageSourceType: "UUID", source: "sheet-float" }, d2: { imageSourceType: "BASE64", source: dataUrl } }, order: ["d1", "d2"] } };
+  const snapshot = {
+    drawings: { a: { imageSourceType: "UUID", source: "doc-picture" }, c: { imageSourceType: "BASE64", source: dataUrl } },
+    resources: [{ name: "SHEET_DRAWING_PLUGIN", data: JSON.stringify(sheetDrawings) }, { name: "OTHER", data: "not json" }],
+    slides: { s: { elements: { m: { type: "media", source: `data:video/mp4;base64,${red.toString("base64")}` } } } },
+  };
+  const put: string[] = [];
+  const moved = await inlinePicturesToParts(snapshot, async (bytes, mediaType) => { put.push(`${mediaType}:${Buffer.from(bytes).toString()}`); return sha256(bytes); });
+  assert.equal(moved, 2, "both inline pictures name the part now");
+  assert.deepEqual(put, ["image/png:red-bytes"], "the same bytes are put once, and a media element's are left as they are");
+  assert.deepEqual(snapshot.drawings.c, { imageSourceType: "UUID", source: sha256(red) });
+  const written = JSON.parse(snapshot.resources[0].data) as typeof sheetDrawings;
+  assert.deepEqual(written.sheet1.data.d2, { imageSourceType: "UUID", source: sha256(red) });
+  assert.equal(snapshot.resources[1].data, "not json");
+  // A picture Drive refuses stays inline.
+  const refused = { drawings: { a: { imageSourceType: "BASE64", source: dataUrl } } };
+  assert.equal(await inlinePicturesToParts(refused, async () => undefined), 0);
+  assert.equal(refused.drawings.a.source, dataUrl);
+});
+
+test("OD2: the parts a content names are found in every kind's place for pictures and attachments", async () => {
+  const sheetDrawings = { sheet1: { data: { d1: { imageSourceType: "UUID", source: "sheet-float" } }, order: ["d1"] } };
+  const snapshot = {
+    drawings: { a: { imageSourceType: "UUID", source: "doc-picture" }, b: { imageSourceType: "URL", source: "https://example.com/x.png" }, c: { imageSourceType: "BASE64", source: "data:image/png;base64,AA==" } },
+    resources: [{ name: "SHEET_DRAWING_PLUGIN", data: JSON.stringify(sheetDrawings) }],
+    slides: { s: { elements: { i: { type: "image", source: "slide-picture" }, m: { type: "media", source: "slide-video" }, t: { type: "text", source: "no-picture" } } } },
+    background: { type: "image", source: "board-background" },
+    attachments: [{ id: "x", sourceType: "UUID", source: "base-attachment" }, { sourceType: "UUID", source: "../not-a-name" }],
+  };
+  assert.deepEqual((await partNamesIn(snapshot)).sort(), ["base-attachment", "board-background", "doc-picture", "sheet-float", "slide-picture", "slide-video"]);
+});
+
+test("OD2: a template carries its source's part pictures inline, which become parts of each document made from it", async () => {
+  const red = Buffer.from("red-bytes");
+  const name = sha256(red);
+  const template = {
+    drawings: { a: { imageSourceType: "UUID", source: name }, b: { imageSourceType: "UUID", source: "kept-by-the-sdk" } },
+    resources: [{ name: "DOC_DRAWING_PLUGIN", data: JSON.stringify({ data: { a: { imageSourceType: "UUID", source: name } } }) }],
+  };
+  const read: string[] = [];
+  const carried = await partsToInline(template, async (part) => { read.push(part); return part === name ? { bytes: red, mediaType: "image/png" } : undefined; });
+  assert.equal(carried, 2, "the drawing and its copy in the resource");
+  assert.deepEqual(read.sort(), ["kept-by-the-sdk", name].sort(), "each name is read once");
+  assert.deepEqual(template.drawings.a, { imageSourceType: "BASE64", source: `data:image/png;base64,${red.toString("base64")}` });
+  assert.deepEqual(template.drawings.b, { imageSourceType: "UUID", source: "kept-by-the-sdk" }, "a picture that is no part of the source stays named");
+  // A document made from it: the picture becomes its own part, under the same name.
+  const made = structuredClone(template);
+  assert.equal(await inlinePicturesToParts(made, async (bytes) => sha256(bytes)), 2);
+  assert.deepEqual(made.drawings.a, { imageSourceType: "UUID", source: name });
+});
+
+test("OD2: an export without a document reads only pictures the caller may read", async () => {
+  const sdk = sdkStore();
+  const picture = (fileID: string, assign: string, source = FileSource.UnitEmbedded): FileRecord =>
+    ({ fileID, name: `${fileID}.png`, size: 1, contentType: "image/png", source, assign, blobKey: `sdk/${fileID}`, createdAt: 1 });
+  for (const record of [picture("mine", "doc"), picture("theirs", "elsewhere"), picture("upload", "ada", FileSource.HttpImport)]) await sdk.database.create(record, { userID: "x", customData: {}, request: { fileID: record.fileID } });
+  const asked: string[] = [];
+  const database = exportReadsGuarded(sdk.database, async (customData, unit) => {
+    asked.push(unit);
+    return (customData.context as ExecutionContext).workspace === "default" && unit === "doc";
+  });
+  const get = async (fileID: string, customData: Record<string, unknown>) => (await database.get(fileID, { userID: "ada", customData, request: { fileID } }))?.fileID ?? null;
+  const ada = context();
+  // Not an export: as before, under the file service's middleware.
+  assert.equal(await get("theirs", { context: ada }), "theirs");
+  // An export that named a document it checked: that document's pictures, as before.
+  assert.equal(await get("mine", { context: ada, [EXPORT_READS]: "doc" }), "mine");
+  assert.deepEqual(asked, []);
+  // An export without one: each picture by its own document, and nothing of one the caller may not export.
+  assert.equal(await get("mine", { context: ada, [EXPORT_READS]: "" }), "mine");
+  assert.equal(await get("theirs", { context: ada, [EXPORT_READS]: "" }), null);
+  assert.equal(await get("theirs", { context: ada, [EXPORT_READS]: "doc" }), null);
+  assert.equal(await get("mine", { context: context("other", "eve"), [EXPORT_READS]: "" }), null);
+  // A conversion's own files are the caller's transfer, checked by the SDK's owner rule.
+  assert.equal(await get("upload", { context: ada, [EXPORT_READS]: "" }), "upload");
+  assert.deepEqual(asked, ["doc", "elsewhere", "elsewhere", "doc"]);
+});

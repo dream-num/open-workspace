@@ -126,7 +126,7 @@ export function slideTools(kit: ToolKit, embedded?: EmbeddedImageStore, aiDisclo
     capability<{ id: string; slideId?: string; expectedRevision: number; data: string; mediaType: AllowedImageType; alt?: string; left?: number; top?: number; width?: number; height?: number }>({
       ...command, id: "office.slide.image.place", idempotent: false,
       acts: [{ act: "edit", resource: "drive.file", target: "id" }],
-      description: "Inserts a reviewed PNG, JPEG or WebP illustration onto a slide as one change at expectedRevision, positioned cleanly inside the slide canvas without overflowing. Validates image bytes, size and media type; external URLs are not accepted. Stores the bytes in the workspace's embedded asset store when collaboration runs. Refuses when the presentation moved on from expectedRevision or is protected. office.slide.illustrate draws such an illustration.",
+      description: "Inserts a reviewed PNG, JPEG or WebP illustration onto a slide as one change at expectedRevision, positioned cleanly inside the slide canvas without overflowing. Validates image bytes, size and media type; external URLs are not accepted. Keeps the bytes as a part of the file when collaboration runs, named by their SHA-256 (drive.file.part.list lists it; fileId is its name). Refuses when the presentation moved on from expectedRevision or is protected. office.slide.illustrate draws such an illustration.",
       input: {
         type: "object", required: ["id", "expectedRevision", "data", "mediaType"], additionalProperties: false,
         properties: {
@@ -176,7 +176,7 @@ export function slideTools(kit: ToolKit, embedded?: EmbeddedImageStore, aiDisclo
           if (embedded) {
             const saved = await embedded.save({
               unitId: file.id,
-              userId: context.actor.id,
+              context,
               name: safeImageFilename(cleanAlt, valid.mediaType, "slide-illustration"),
               contentType: valid.mediaType,
               bytes: valid.bytes,
@@ -209,7 +209,7 @@ export function slideTools(kit: ToolKit, embedded?: EmbeddedImageStore, aiDisclo
           };
         }, expectedRevision);
         for (const stale of storedFileIds) {
-          if (stale !== committedFileId) await embedded?.remove?.(stale, context.actor.id);
+          if (stale !== committedFileId) await embedded?.remove?.(stale, context);
         }
         // BP65 (W.3): if the placed image carries C2PA / GB 45438 AI provenance, record disclosure on the presentation so PDF/PPTX exports preserve it.
         const disclosure = aiDisclosure?.();
@@ -231,7 +231,7 @@ export function slideTools(kit: ToolKit, embedded?: EmbeddedImageStore, aiDisclo
         }
         return outcome;
       } catch (error) {
-        for (const created of storedFileIds) await embedded?.remove?.(created, context.actor.id);
+        for (const created of storedFileIds) await embedded?.remove?.(created, context);
         throw error;
       }
     }),

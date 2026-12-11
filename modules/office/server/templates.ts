@@ -13,7 +13,9 @@ import { administers } from "@open-workspace/core/organization";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import type { Events } from "@open-workspace/server-core/events";
+import type { BlobStorage } from "@open-workspace/server-core/storage";
 import type { Collaboration } from "./collaboration.ts";
+import { partsToInline } from "./pictures.ts";
 import type { OfficeRepository, OrgTemplateRecord } from "./locale/repository.ts";
 import { initialContent } from "./tools/initial-content.ts";
 import { newSlides } from "./tools/slide.tools.ts";
@@ -108,8 +110,10 @@ export function orgTemplateCapabilities(options: {
   collaboration?: Collaboration;
   license: string;
   events?: Events;
+  /** Drive's area of the store of bytes, where a part's bytes are (`blobs`). */
+  blobs?: Pick<BlobStorage, "read">;
 }): Capability[] {
-  const { repository, documents, collaboration, license, events } = options;
+  const { repository, documents, collaboration, license, events, blobs } = options;
 
   const listDef: CapabilityDefinition = {
     ...base,
@@ -269,6 +273,17 @@ export function orgTemplateCapabilities(options: {
           sourceFileId = source.id;
           const loaded = await (collaboration ?? documents).read(caller, source.id);
           snapshot = loaded.snapshot ?? defaultBlankSnapshot(kind, id, title);
+          // The source's pictures are its parts: the template carries them inline, read as the publisher takes a copy
+          // out, so that each document made from it owns its own, made parts when its unit is made (OD2).
+          if (blobs && documents.part) {
+            await partsToInline(snapshot, async (name) => {
+              const part = await documents.part!(caller, source.id, name, "export");
+              if (!part) return undefined;
+              const chunks: Buffer[] = [];
+              for await (const chunk of await blobs.read(part.key)) chunks.push(Buffer.from(chunk as Uint8Array));
+              return { bytes: Buffer.concat(chunks), mediaType: part.mediaType };
+            });
+          }
           preview = source.preview || title;
         } else {
           if (!input.kind || !isOrgTemplateKind(input.kind)) {

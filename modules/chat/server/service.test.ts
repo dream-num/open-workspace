@@ -9,7 +9,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import type { ResourceResolver } from "@open-workspace/server-core/authorization";
 import { registerChatAccess } from "./access.ts";
 import { as, chatFor, startHomeserver } from "./testing-setup.ts";
-import { raiseMentionAlert, systemContext } from "./projection.ts";
+import { alertTells, raiseMentionAlert, systemContext } from "./projection.ts";
 
 /*
  * Chat's service through its capabilities, against the Matrix stand-in (tests/support/matrix-homeserver.mjs): the
@@ -355,13 +355,15 @@ test("MN1: following a thread because one is named, and the marks of one told of
   const counts = async (who: string) => (await setup.call<{ mentions: number }>("chat.unread.get", {}, as(who))).mentions;
   const awaiting = async (who: string) => (await setup.call<ChatMessage[]>("chat.thread.list", { filter: "awaitingReply" }, as(who))).length;
   // At once: Bob, who followed the thread before, is told of the reply as a follower; Grace of nothing, and she does
-  // not follow the thread yet. Nobody's mention is marked, and the muted and paused are asked a quiet alert.
+  // not follow the thread yet. Nobody's mention is marked, and an alert is asked for each of the four alike: the event,
+  // which every member reads, says nothing of who muted the space or paused notifications.
   assert.deepEqual(told(), [["bob", "thread"]]);
   assert.deepEqual([await follows("grace"), await follows("bob"), await follows("mei")], [0, 1, 0]);
   assert.deepEqual(await Promise.all(named.map(counts)), [0, 0, 0, 0]);
   assert.deepEqual([await awaiting("grace"), await awaiting("mei")], [0, 0]);
   assert.deepEqual(setup.of("chat.alert.requested").filter((event) => (event.data as { message: string }).message === reply.id)
-    .map((event) => [(event.data as { person: string }).person, (event.data as { quiet?: boolean }).quiet ?? false]).sort(), [["bob", false], ["grace", false], ["lee", true], ["mei", true]]);
+    .map((event) => [(event.data as { person: string }).person, Object.keys(event.data as object).sort().join(",")]).sort(),
+  named.map((person) => [person, "conversation,message,person,thread"]).sort());
   // The delay ends for Grace and Mei; Lee's mention was undone, so hers is never raised.
   const raise = (who: string) => setup.repository.atomically("acme", (store) => raiseMentionAlert(store, { events: setup.events, now: Date.now }, systemContext("acme"), reply.id, who));
   assert.deepEqual([await raise("grace"), await raise("mei")], [true, true]);
@@ -370,6 +372,16 @@ test("MN1: following a thread because one is named, and the marks of one told of
   assert.deepEqual([await follows("grace"), await follows("mei"), await follows("lee")], [1, 1, 0]);
   assert.deepEqual([await counts("grace"), await counts("mei"), await counts("lee")], [1, 1, 0]);
   assert.deepEqual([await awaiting("mei"), await awaiting("lee")], [0, 0]);
+  // Whether an alert tells anything is Chat's to answer on the server when the delay ends (MENTION_ALERTS), by each
+  // member's own choices as they are then: the muted and the paused are told nothing, until they change their minds.
+  const place = { resource: { type: "chat.conversation", id: room.id }, anchor: { kind: "message", id: reply.id } };
+  const tells = (who: string) => alertTells(setup.repository, Date.now, "acme", who, place);
+  assert.deepEqual(await Promise.all(named.map(tells)), [true, true, false, false]);
+  await setup.call("chat.preference.update", { conversation: room.id, muted: false }, as("mei"));
+  assert.equal(await tells("mei"), true);
+  // Nothing for whoever the message does not name, and nothing to hold back of a place that is not a message of Chat.
+  assert.equal(await tells("ada"), false);
+  assert.equal(await alertTells(setup.repository, Date.now, "acme", "mei", { resource: { type: "drive.file", id: "f1" } }), true);
 });
 
 test("MN1: without a delay a mention alerts with the message, as before", async () => {

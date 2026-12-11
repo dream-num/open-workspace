@@ -189,9 +189,10 @@ export async function updateFile(id: string, patch: FilePatch) {
 }
 
 /**
- * Saves an editor's content. An editor whose content uses parts of the file names them in `options.parts` with every
- * save (OD2): that is how the workspace server knows which parts are still in use, and removes the others after the
- * organization's period of grace. Left out, the save says nothing of parts.
+ * Saves an editor's content. `options.parts` names the parts of the file the content uses, for the automatic removal
+ * of unused parts that the owner dropped on 2026-12-11 (issue #1287): parts are removed only with their file, so an
+ * editor leaves it out, and the save then says nothing of parts. Its code reached main and is kept until the owner
+ * settles whether it stays.
  */
 export async function saveContent(id: string, snapshot: unknown, preview: string, options?: SaveOptions) {
   await (await store()).save(id, snapshot, preview, options);

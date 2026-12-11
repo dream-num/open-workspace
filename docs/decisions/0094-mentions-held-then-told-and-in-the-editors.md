@@ -52,6 +52,8 @@ Point 2 stands for every app: the delay and the undo are one mechanism in the no
 
 Chat does not expand a group into its members: a mention of a group marks and tells nobody there, before MN1 and since, so the rule for a group applies where a module expands one.
 
+Two details the owner settled after the second review of #1302, written in the designs of [notifications](../../modules/notifications/DESIGN.md#how-it-works) and [Chat](../../modules/chat/DESIGN.md): following a thread because one was named there is part of the mention, so that follow is made when the alert is raised and never after an Undo; and the marks of a member who muted the conversation, chose None there or paused notifications are held and dropped on Undo like anyone's, the alert telling them nothing when the delay ends. What such a member chose stays theirs: no event that others may read says it ([#1290](https://github.com/dream-num/open-workspace/issues/1290)).
+
 ## Open
 
 - **Whether a mention is also delivered as a message in Chat.** First it is told by the bell and, where the person chose it, an attention card. Not decided; asked of the owner.

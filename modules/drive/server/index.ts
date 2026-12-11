@@ -47,7 +47,7 @@ import { translateSettings } from "@open-workspace/core/configuration";
 import { WHOLE_FILE, type ProgramRoute, type ServerModule } from "@open-workspace/server-core/module";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { DOCUMENT_REVIEW, reviewHeld } from "@open-workspace/server-core/document-review";
-import { callerOf, DOCUMENTS, FIRST_DAY_FILES, MINUTES_DOCUMENTS, type Caller } from "@open-workspace/server-core/documents";
+import { callerOf, DOCUMENTS, FIRST_DAY_FILES, MINUTES_DOCUMENTS, PARTS_IN_USE, type Caller } from "@open-workspace/server-core/documents";
 import { DRIVE_APPROVALS_PORT } from "@open-workspace/server-core/drive-approvals";
 import { ORGANIZATION_ROLES } from "@open-workspace/server-core/org-roles";
 import { FILE_LABELS } from "@open-workspace/server-core/data-sync";
@@ -83,7 +83,7 @@ import { enrichViewsWithLabels, fileLabelSummarySchema, fileLabelsPort, labelCap
 import { FILES_REPOSITORY, type FilesRepository, type OwnedFile, type StoredContent } from "./repository.ts";
 import { directUpload, sweepUploads, uploadCapabilities, uploadRoutesOf, uploadsOf } from "./uploads.ts";
 import { moveVerification } from "./verify.ts";
-import { partCapabilities, partOf, partRoutesOf, partsOf, stageParts, type StagedParts } from "./parts.ts";
+import { partCapabilities, partOf, partRoutesOf, partsInUseReaders, partsOf, stageParts, type StagedParts } from "./parts.ts";
 import { UNUSED_PARTS_SWEEP, undeclaring, unusedPartCapabilities, unusedPartsOf } from "./unused-parts.ts";
 import { createDriveQuotaCheck, driveStorageContributor, driveStorageSummaryCap } from "./storage-quota.ts";
 import { draftEvents, draftsOf } from "./drafts.ts";
@@ -197,7 +197,7 @@ const settings: ServerConfigDefinition[] = [{
   // The default is how long Google Drive keeps a file in Trash: "Files you move to the Trash are deleted forever after
   // 30 days" (https://support.google.com/drive/answer/2375102, read 2026-12-10).
   key: "files.unusedPartDays", version: 1, type: "integer", label: "Days an unused part of a file is kept",
-  description: "How many days a picture or other part of a file is kept after the file's content stopped using it, before it is removed for good and leaves the storage. 30 by default, as long as Google Drive keeps a file in Trash. A part used again within that time stays.",
+  description: "How many days a picture or other part of a file is kept after the file's content stopped using it, before it is removed for good and leaves the storage, in a file whose content declared which parts it uses. 30 by default, as long as Google Drive keeps a file in Trash. A part used again within that time stays. No editor declares its parts, so nothing is removed today: parts are removed only with their file.",
   default: DEFAULT_UNUSED_PART_DAYS, minimum: 1, maximum: 3650, scopes: ["organization"], effect: "live",
 }, {
   key: "files.allowFileCreation", version: 1, type: "boolean", label: "Allow creating and uploading files",
@@ -212,7 +212,7 @@ const settings: ServerConfigDefinition[] = [{
 
 export const files: ServerModule = {
   manifest: {
-    id: "files", version: "0.1.0", platform: 1, essential: true, requires: [FILES_REPOSITORY, CONFIGURATION, BLOB_STORAGE], optional: [ADDRESS_BOOK, ADDRESS_BOOK_DIRECTORY, EVENTS, AUTHORIZATION, AUDIENCES, MEMBERSHIPS, TRUSTED_DOMAINS, { ...ORGANIZATION_ROLES, lookup: "on-use" }, SERVICE_ACCOUNTS, PASSAGE_SOURCES, UPLOAD_PASSAGES, PDF_PASSAGES, AUDIT_LOG, REQUESTS, RESOURCE_LINKS, DOCUMENT_REVIEW, CAPABILITIES, DATA_EXPORTERS, STORAGE_QUOTA_PORT, RETENTION_PORT, MODELS, REGION_POLICY, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }], provides: [DOCUMENTS, DRIVE_APPROVALS_PORT, FILE_LABELS, FIRST_DAY_FILES, MINUTES_DOCUMENTS, CREATE_TEAM_DRIVE, DRIVE_SOURCES, HANDOVERS, DRIVE_IMPORT_PORT, UNUSED_PARTS_SWEEP],
+    id: "files", version: "0.1.0", platform: 1, essential: true, requires: [FILES_REPOSITORY, CONFIGURATION, BLOB_STORAGE], optional: [ADDRESS_BOOK, ADDRESS_BOOK_DIRECTORY, EVENTS, AUTHORIZATION, AUDIENCES, MEMBERSHIPS, TRUSTED_DOMAINS, { ...ORGANIZATION_ROLES, lookup: "on-use" }, SERVICE_ACCOUNTS, PASSAGE_SOURCES, UPLOAD_PASSAGES, PDF_PASSAGES, AUDIT_LOG, REQUESTS, RESOURCE_LINKS, DOCUMENT_REVIEW, CAPABILITIES, DATA_EXPORTERS, STORAGE_QUOTA_PORT, RETENTION_PORT, MODELS, REGION_POLICY, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }], provides: [DOCUMENTS, DRIVE_APPROVALS_PORT, FILE_LABELS, FIRST_DAY_FILES, MINUTES_DOCUMENTS, CREATE_TEAM_DRIVE, DRIVE_SOURCES, HANDOVERS, DRIVE_IMPORT_PORT, UNUSED_PARTS_SWEEP, PARTS_IN_USE],
     resourceLinks: [driveResourceLinks],
     configuration: translateSettings(settings, { "zh-CN": settingsZhCN }), events: [...fileEvents, ...draftEvents],
     // Who made a file, for the knowledge graph (KNO-020). Taken from the file, so only those who may read it are shown
@@ -479,6 +479,12 @@ export const files: ServerModule = {
     });
     const docsPort = documentStore(repository);
     services.provide(DOCUMENTS, docsPort);
+    // Which parts a file's content uses now, as the module that owns the content reads it (OD2): asked when a person
+    // frees a file's space, since Drive never reads content.
+    services.provide(PARTS_IN_USE, partsInUseReaders(
+      async (workspace, id) => (await repository.catalog(workspace, [id])).find((entry) => entry.id === id)?.kind,
+      (workspace, id) => repository.fileDrafts(workspace, id),
+    ));
     const labelsPort = fileLabelsPort({ repository, access, announce, assertUnlocked: approvals.assertUnlocked });
     services.provide(FILE_LABELS, labelsPort);
     services.find(CAPABILITIES)?.registerFileLabels(labelsPort);
@@ -494,7 +500,8 @@ export const files: ServerModule = {
     const firstSweep = setTimeout(sweep, 60 * 1000);
     sweeping.unref?.();
     firstSweep.unref?.();
-    // Once an hour the worker removes the parts no content has used for the organization's period of grace (OD2):
+    // Once an hour the worker removes the parts no content has used for the organization's period of grace (OD2, a
+    // removal the owner dropped on 2026-12-11; it judges only files whose content declared its parts, which none does):
     // only where the worker runs, as the other periodic work of modules, and on every machine that runs it.
     // A pass that takes longer than the hour, as the first after many periods end at once may, is not overlapped by
     // the next one in this process.
@@ -981,7 +988,7 @@ export const files: ServerModule = {
         } }), bodyLimit: WHOLE_FILE,
         schema: {
           summary: "Save an editor's content", tags, params: idParams,
-          description: `With ${FILE_PARTS_USED_FIELD}, a list of part names, the save says which parts of the file this content uses (OD2): a part no saved content names any more is removed after the organization's period of grace. Left out, the save says nothing of parts.`,
+          description: `With ${FILE_PARTS_USED_FIELD}, a list of part names, the save says which parts of the file this content uses (OD2), for the automatic removal of unused parts, which the owner dropped: parts are removed only with their file, and no editor gives it. Given, a part no saved content names any more is removed after the organization's period of grace. Left out, the save says nothing of parts.`,
           body: { type: "object", required: ["content", "preview"], properties: {
             content: {}, preview: { type: "string" }, base: { type: "number" },
             [FILE_PARTS_USED_FIELD]: { type: "array", items: { type: "string", pattern: FILE_PART_NAME_PATTERN }, description: "The names of the parts of the file this content uses." },

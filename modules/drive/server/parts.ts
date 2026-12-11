@@ -13,7 +13,7 @@ import { CatalogError, isTrashed } from "@open-workspace/core/files";
 import type { ContentUse } from "@open-workspace/core/protection";
 import { recordedFirst } from "@open-workspace/server-core/audit";
 import type { Capability } from "@open-workspace/server-core/capabilities";
-import { callerOf, type Caller, type NewFilePart, type StoredFilePart as PortPart } from "@open-workspace/server-core/documents";
+import { callerOf, type Caller, type NewFilePart, type PartNamesReader, type PartsInUseReader, type PartsInUseReaders, type StoredFilePart as PortPart } from "@open-workspace/server-core/documents";
 import type { ProgramRoute } from "@open-workspace/server-core/module";
 import type { BlobStorage } from "@open-workspace/server-core/storage";
 import { driveIdOf, type FilesAccess } from "./access.ts";
@@ -224,7 +224,8 @@ export function partsOf(options: PartsOptions) {
      */
     const stillTaken = async () => {
       await access.guard(caller, id, "collaborate");
-      await options.heldForReview?.(caller, id);
+      // A part for content kept in a worktree is reviewed with that content, which is where the hold applies.
+      if (!input.forDraft) await options.heldForReview?.(caller, id);
     };
     await stillTaken();
     await options.approvals?.assertUnlocked(workspace, id);
@@ -322,6 +323,57 @@ export function partsOf(options: PartsOptions) {
     }
   }
 
+  /**
+   * Moves bytes a module kept for a file before files had parts onto a part of the file (OD2), as the documents port's
+   * `adoptPart`: nobody's access, no lock, no Trash, no quota and no limit is asked, since the bytes were the file's
+   * already, and nobody is told, since nothing in the file changes for its people. The bytes are written and counted
+   * as `put` writes them, under a key of the file's own, before the row that names them.
+   */
+  async function adopt(workspace: string, id: string, input: NewFilePart & { name: string; by: string; createdAt?: number }): Promise<StoredFilePart | undefined> {
+    if (!FILE_PART_NAME.test(input.name)) throw invalid("A part's name is up to 128 letters, digits, dots, hyphens and underscores, and does not start with a dot.");
+    const entry = await entryOf(workspace, id);
+    if (!entry) return undefined;
+    if (isContainer(entry.file.kind)) throw invalid("A folder or a shared drive owns no parts: name a file.");
+    const mediaType = filePartMediaType(input.mediaType);
+    const fileName = filePartFileName(input.fileName);
+    const key = newBlobKey(id);
+    const pending = await blobs.begin(key);
+    let state: "pending" | "committed" | "named" = "pending";
+    try {
+      const counted = { bytes: 0, hash: createHash("sha256") };
+      const whole = input.bytes instanceof Uint8Array ? input.bytes : undefined;
+      const source: AsyncIterable<Uint8Array> = whole ? (async function* () { yield whole; })() : input.bytes as AsyncIterable<Uint8Array>;
+      // No limit holds bytes that are the file's already; the count is only kept.
+      await pending.write(capped(source, Number.MAX_SAFE_INTEGER, counted), { final: true });
+      if (counted.bytes === 0) throw empty();
+      const facts = await pending.commit({ size: counted.bytes, sha256: counted.hash.digest("hex") });
+      state = "committed";
+      if (misnamed(input.name, facts.sha256)) throw notItsHash();
+      const row: StoredFilePart = {
+        fileId: id, name: input.name, sha256: facts.sha256, size: facts.size, mediaType, ...(fileName !== undefined ? { fileName } : {}),
+        blob: key, createdBy: input.by, createdAt: input.createdAt ?? now(),
+      };
+      const outcome = await repository.atomically(async (store) => {
+        const there = await store.part(workspace, id, input.name);
+        if (there) return same(there, facts.sha256);
+        if (!await store.putPart(workspace, row)) {
+          // Another move wrote the same name meanwhile (the row is kept once), or the file is gone.
+          const written = await store.part(workspace, id, input.name);
+          return written ? same(written, facts.sha256) : undefined;
+        }
+        return { part: await store.part(workspace, id, input.name) ?? row, added: true };
+      });
+      // The file has these bytes already, or is gone: those just written are not needed.
+      if (!outcome?.added) await release([key]);
+      state = "named";
+      return outcome?.part;
+    } catch (error) {
+      if (state === "committed") await release([key]);
+      if (state === "pending") await pending.abort().catch(() => undefined);
+      throw error;
+    }
+  }
+
   return {
     put,
     /** Refuses unless the caller may be shown the file's parts through a route or a capability. */
@@ -350,6 +402,55 @@ export function partsOf(options: PartsOptions) {
         return part && { ...partOf(part), key: part.blob };
       },
       putPart: async (caller: Caller, id: string, part: NewFilePart): Promise<FilePart> => partOf((await put(caller, id, part)).part),
+      /** A part whoever may see it, for a module whose own guard asks the caller afterwards (OD2). */
+      async partEntry(workspace: string, id: string, name: string): Promise<PortPart | undefined> {
+        const part = FILE_PART_NAME.test(name) ? await repository.part(workspace, id, name) : undefined;
+        return part && { ...partOf(part), key: part.blob };
+      },
+      adoptPart: async (workspace: string, id: string, part: NewFilePart & { name: string; by: string; createdAt?: number }): Promise<FilePart | undefined> => {
+        const adopted = await adopt(workspace, id, part);
+        return adopted && partOf(adopted);
+      },
+    },
+  };
+}
+
+/**
+ * The readers of which parts a file's content uses, one per kind of file, which the modules that own content register
+ * (OD2; server-core's `PARTS_IN_USE`). Drive asks the reader of a file's kind, then adds what the drafts it keeps of the
+ * file for people use (EN1), read by the same module from the drafts' content, and the moment the reading began. A kind
+ * nobody reads answers nothing, nor does a file with a kept draft whose module reads no content handed over: nothing of
+ * such a file may then be judged unused.
+ */
+export function partsInUseReaders(
+  kindOf: (workspace: string, id: string) => Promise<string | undefined>,
+  keptDrafts: (workspace: string, id: string) => Promise<{ owner: string; body: string }[]> = async () => [],
+  now: () => number = Date.now,
+): PartsInUseReaders {
+  const readers = new Map<string, { read: PartsInUseReader; namesIn?: PartNamesReader }>();
+  return {
+    register(kinds, reader, namesIn) {
+      const taken = kinds.filter((kind) => readers.has(kind));
+      if (taken.length) throw new Error(`The parts in use of ${taken.join(", ")} files have a reader already.`);
+      for (const kind of kinds) readers.set(kind, { read: reader, ...(namesIn ? { namesIn } : {}) });
+    },
+    async inUse(workspace, id) {
+      const readAt = now();
+      const kind = await kindOf(workspace, id);
+      const reader = kind === undefined ? undefined : readers.get(kind);
+      if (!reader) return undefined;
+      const answer = await reader.read(workspace, id);
+      if (!answer) return undefined;
+      const drafts = await keptDrafts(workspace, id);
+      if (drafts.length && !reader.namesIn) return undefined;
+      const names = new Set(answer.names);
+      for (const draft of drafts) {
+        let content: unknown;
+        // A draft whose content cannot be read cannot be judged: nothing of the file is then unused.
+        try { content = JSON.parse(draft.body); } catch { return undefined; }
+        for (const name of await reader.namesIn!(kind!, content)) names.add(name);
+      }
+      return { ...answer, names: [...names], keptDrafts: drafts.map((draft) => draft.owner), readAt };
     },
   };
 }
@@ -489,7 +590,7 @@ export function partCapabilities(parts: Parts, repository: FilesRepository, blob
   const list: CapabilityDefinition = {
     ...base, id: filePartOperations.list, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
     acts: [{ act: "read", resource: "drive.file", target: "id" }],
-    description: `Lists the parts a file owns: named bytes beside its content, such as the pictures placed in a document or the source of an image file. Each has a name, which is the SHA-256 of its bytes unless a server module named it, its size, its media type and when it was written, the oldest first. A part no kept version of the content names any more carries unusedSince: it is removed after the organization's period of grace, or at once by ${filePartOperations.clean}. For whoever may read the file; a file in Trash shows none.`,
+    description: `Lists the parts a file owns: named bytes beside its content, such as the pictures placed in a document or the source of an image file. Each has a name, which is the SHA-256 of its bytes unless a server module named it, its size, its media type and when it was written, the oldest first. A part no kept version of the content names any more, in a file whose content declared which parts it uses, carries unusedSince: it is removed after the organization's period of grace, or at once by ${filePartOperations.clean}; no editor declares, so none carries it today, and parts are removed only with their file. For whoever may read the file; a file in Trash shows none.`,
     input: { type: "object", additionalProperties: false, required: ["id"], properties: { id } },
     output: { type: "array", items: filePartSchema },
   };
@@ -513,7 +614,7 @@ export function partCapabilities(parts: Parts, repository: FilesRepository, blob
   const put: CapabilityDefinition = {
     ...base, id: filePartOperations.put, kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
     acts: [{ act: "edit", resource: "drive.file", target: "id" }],
-    description: `Adds a part to a file: bytes the file owns beside its content, such as a picture a document shows. The part is named by the SHA-256 of its bytes and is written once: the same bytes again answer the part there is, and nothing changes a part. In a file whose content says which parts it uses, a part no saved version names is unused and is removed after the organization's period of grace, so save the content that names it. It counts in the file's storage. Give the bytes in base64; bytes too large for one call are sent over HTTP instead, with POST to the file's parts address as application/octet-stream. For whoever may edit the file, which must be outside Trash and not locked. Answers the part.`,
+    description: `Adds a part to a file: bytes the file owns beside its content, such as a picture a document shows. The part is named by the SHA-256 of its bytes and is written once: the same bytes again answer the part there is, and nothing changes a part. A part stays with the file until the file is deleted for good; only in a file whose content declared which parts it uses, which no editor does, is a part no saved version names removed after the organization's period of grace. It counts in the file's storage. Give the bytes in base64; bytes too large for one call are sent over HTTP instead, with POST to the file's parts address as application/octet-stream. For whoever may edit the file, which must be outside Trash and not locked. Answers the part.`,
     input: {
       type: "object", additionalProperties: false, required: ["id", "data", "mediaType"],
       properties: {

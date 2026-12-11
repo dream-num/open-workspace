@@ -50,10 +50,10 @@ export function filePartsThrough(call: (path: string, init?: RequestInit) => Pro
 /** What an editor says with a save beside the content itself. */
 export interface SaveOptions {
   /**
-   * The names of the parts this content uses (OD2), each as `put` answered it; none is an empty list. An editor whose
-   * content uses parts gives it with every save: a part no saved content names any more is removed after the
-   * organization's period of grace, and a part put but never named goes the same way. Left out, the save says
-   * nothing of parts and nothing is removed from the file on its account, which is right for content without parts.
+   * The names of the parts this content uses (OD2), each as `put` answered it; none is an empty list. It belongs to
+   * the automatic removal of unused parts, which the owner dropped on 2026-12-11 (issue #1287): parts are removed only
+   * with their file, so no editor gives it. Given, the server would remove after the organization's period of grace a
+   * part no saved content names; left out, the save says nothing of parts and nothing is removed on its account.
    */
   parts?: readonly string[];
 }

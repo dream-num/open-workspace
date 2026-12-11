@@ -366,6 +366,9 @@ function catalog(database: PostgresDatabase, reads: string[], bounded = false): 
     async removeDraft(on, workspace, fileId, owner) {
       return ((await on.query("DELETE FROM file_drafts WHERE workspace_id = $1 AND file_id = $2 AND owner = $3", [workspace, fileId, owner])).rowCount ?? 0) > 0;
     },
+    async fileDrafts(on, workspace, fileId) {
+      return (await on.query<DraftRow>("SELECT * FROM file_drafts WHERE workspace_id = $1 AND file_id = $2 ORDER BY kept_at, owner", [workspace, fileId])).rows.map(storedDraft);
+    },
     async draftKept(on, workspace, fileId) {
       return ((await on.query("SELECT 1 FROM file_drafts WHERE workspace_id = $1 AND file_id = $2 LIMIT 1", [workspace, fileId])).rowCount ?? 0) > 0;
     },

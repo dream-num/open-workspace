@@ -1,6 +1,7 @@
-import { identity, imageDocument, turned, type ImageDocument, type ImageTransform } from "@open-workspace/media-contracts/image";
+import { identity, imageDocument, isInline, turned, upgraded, type ImageContent, type ImageTransform } from "@open-workspace/media-contracts/image";
 import type { EditorEvents } from "@open-workspace/client-core/editor/session";
-import { decoded, exported, thumbnail } from "./render";
+import { readFilePart } from "@open-workspace/client-core/storage";
+import { decoded, exported, sourceBlob, thumbnail } from "./render";
 
 /*
  * One open image file: its content, the steps that can be taken back, and what the interface shows of it. The
@@ -10,7 +11,7 @@ import { decoded, exported, thumbnail } from "./render";
 const same = (one: ImageTransform, other: ImageTransform) => JSON.stringify(one) === JSON.stringify(other);
 
 export class ImageStore {
-  document: ImageDocument | undefined;
+  document: ImageContent | undefined;
   picture: ImageBitmap | undefined;
   mode: "view" | "transform" = "view";
   zoom = 1;
@@ -20,6 +21,10 @@ export class ImageStore {
   private future: ImageTransform[] = [];
   private listeners = new Set<() => void>();
   private changes = 0;
+  /** The part a version 1 file's picture is being put into, while it is on its way. */
+  private arriving: Promise<void> | undefined;
+  /** An edit made while the part was on its way, which the shell has not been told of yet. */
+  private held = false;
 
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
@@ -32,14 +37,51 @@ export class ImageStore {
     for (const listener of this.listeners) listener();
     this.events?.acted();
   }
+  /** An edit, which the shell saves: at once, or once the part a version 1 file's picture goes into has landed. */
+  private edited() {
+    if (this.arriving) this.held = true;
+    else this.events?.edited();
+  }
 
-  /** Takes a saved content. One of another shape leaves the store empty, and the interface says so. */
-  async open(saved: unknown) {
+  /**
+   * Takes a saved content of the file `file`. One of another shape leaves the store empty, and the interface says so.
+   * Version 2's picture is read from the part it names, version 1's from inside the content.
+   */
+  async open(saved: unknown, file: string) {
     const document = imageDocument(saved);
     if (!document) return;
-    this.picture = await decoded(document.source);
+    this.picture = await decoded(isInline(document) ? sourceBlob(document.source) : await readFilePart(file, document.source.part));
     this.document = document;
     this.changed();
+  }
+  /**
+   * Takes the part a version 1 file's picture is being put into (OD2), and saves nothing: what an editor does while a
+   * file opens is not an edit (the editor shell, Editor.tsx). Once the part has landed, `document` names it as version
+   * 2, with the frame shown then, so the person's next save writes version 2. An edit made while the part is on its way
+   * is told to the shell once it has landed or failed, so that its save names the part when it can; failed, the file
+   * stays version 1, which reads as before, and the next opening tries again.
+   */
+  upgrade(part: Promise<string>) {
+    const arriving = part.then((name) => {
+      if (this.document && isInline(this.document)) this.document = upgraded(this.document, name);
+    }, (error: unknown) => {
+      console.warn("The image file keeps its picture inside its content for now.", error);
+    }).finally(() => {
+      if (this.arriving === arriving) this.arriving = undefined;
+      this.release();
+    });
+    this.arriving = arriving;
+  }
+  /** Whether an edit waits for the part to land before the shell is told of it. */
+  get waiting() { return this.held; }
+  /**
+   * Tells the shell now of an edit that waits for the part, as when the person leaves the editor or the page is hidden:
+   * the shell then saves what is there, version 1 with the edit if the part has not landed. Nothing is ever lost to it.
+   */
+  release() {
+    if (!this.held) return;
+    this.held = false;
+    this.events?.edited();
   }
   close() {
     this.picture?.close();
@@ -64,7 +106,7 @@ export class ImageStore {
     this.past.push(before);
     this.future = [];
     this.changed();
-    this.events?.edited();
+    this.edited();
   }
   /** One step at once. */
   apply(transform: ImageTransform) {
@@ -79,7 +121,7 @@ export class ImageStore {
     to.push(this.document.transform);
     this.document = { ...this.document, transform };
     this.changed();
-    this.events?.edited();
+    this.edited();
   }
   undo() { this.step(this.past, this.future); }
   redo() { this.step(this.future, this.past); }

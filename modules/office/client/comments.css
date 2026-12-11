@@ -1,0 +1,260 @@
+/*
+ * The SDK's comments in the workspace's own Material look, after Google Docs, Sheets and Slides (docs/ui/editor.md,
+ * "Comments"). The SDK names its threads `PANEL-…` in the side panel and `CELL-…` beside a cell, and the rest here is
+ * the markup of the pinned version; a new version of the SDK is compared with these selectors before it is taken.
+ * Its dark colours are written with !important, so the surfaces and texts here need it too.
+ */
+
+/* The side panel while it holds comments (comment-look.tsx sets the mark). */
+[data-comments-open] [data-u-comp="sidebar"] > section > header {
+  min-height: 56px;
+  padding: 8px 8px 8px 20px;
+  background: var(--ow-color-surface) !important;
+  color: var(--ow-color-on-surface) !important;
+  font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display);
+}
+[dir="rtl"] [data-comments-open] [data-u-comp="sidebar"] > section > header,
+[data-comments-open] [dir="rtl"] [data-u-comp="sidebar"] > section > header { padding: 8px 20px 8px 8px; }
+[data-comments-open] [data-u-comp="sidebar"] > section > header > button {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  color: var(--ow-color-on-surface-variant) !important;
+}
+[data-comments-open] [data-u-comp="sidebar"] > section > header > button:hover { background: var(--ow-color-state-hover-variant); }
+[data-comments-open] [data-u-comp="sidebar"] > section > header svg { width: 20px; height: 20px; }
+[data-comments-open] [data-u-comp="sidebar"] > section { background: var(--ow-color-surface); border-color: var(--ow-color-outline-variant) !important; }
+[data-comments-open] [data-u-comp="sidebar"] > section > section { padding: 0 12px 16px; }
+
+/* Filters as Material chips. */
+[data-comments-open] [data-u-comp="sidebar"] > section > section > div > div:first-child:has(> [data-u-comp="select"]) {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 8px;
+  margin-top: 4px;
+  padding-inline: 8px;
+}
+[data-comments-open] [data-u-comp="sidebar"] [data-u-comp="select"] {
+  min-width: 0;
+  height: 32px;
+  gap: 4px;
+  padding: 0 8px 0 12px;
+  border: 1px solid var(--ow-color-outline-variant) !important;
+  border-radius: var(--ow-radius-8);
+  background: transparent !important;
+}
+[data-comments-open] [data-u-comp="sidebar"] [data-u-comp="select"]:hover { background: var(--ow-color-state-hover-variant) !important; }
+[data-comments-open] [data-u-comp="sidebar"] [data-u-comp="select"] > span {
+  color: var(--ow-color-on-surface-variant) !important;
+  font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body);
+}
+[data-comments-open] [data-u-comp="sidebar"] [data-u-comp="select"] svg { color: var(--ow-color-on-surface-variant); }
+
+/* A thread: tonal at rest, raised where it is the one being read. */
+:is([id^="PANEL-"], [id^="CELL-"]).univer-box-border {
+  display: flex;
+  flex-direction: column;
+  padding: 16px 16px 12px;
+  border: 0 !important;
+  border-radius: var(--ow-radius-12);
+  background: var(--ow-color-surface-tonal) !important;
+  box-shadow: none;
+  color: var(--ow-color-on-surface) !important;
+  font-family: var(--ow-font-family-body);
+  cursor: pointer;
+  transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), box-shadow var(--ow-motion-duration-short) var(--ow-motion-easing);
+}
+[id^="PANEL-"].univer-box-border:hover { background: var(--ow-color-surface-container) !important; }
+[id^="PANEL-"].univer-box-border:is(:has(> .univer-h-1\.5), :has(button[data-u-comp="button"])),
+[id^="CELL-"].univer-box-border {
+  background: var(--ow-color-surface) !important;
+  box-shadow: var(--ow-elevation-menu);
+  cursor: default;
+}
+:is([id^="PANEL-"], [id^="CELL-"]) > .univer-h-1\.5 { display: none; }
+
+/* In the dark a surface is raised by its tone, since a shadow does not show. */
+[data-theme="dark"] [id^="PANEL-"].univer-box-border:is(:has(> .univer-h-1\.5), :has(button[data-u-comp="button"])),
+[data-theme="dark"] [id^="CELL-"].univer-box-border { background: var(--ow-color-surface-container-high) !important; }
+
+/* What the thread is on: the words, or the cell. A quiet line above its first comment. */
+:is([id^="PANEL-"], [id^="CELL-"]) > .univer-mb-4 {
+  position: static;
+  height: 16px;
+  margin: 0 0 10px;
+  color: var(--ow-color-on-surface-variant);
+  font-size: var(--ow-font-size-12);
+  line-height: var(--ow-font-line-16);
+}
+:is([id^="PANEL-"], [id^="CELL-"]) > .univer-mb-4 .univer-bg-yellow-500 { height: 14px; background: var(--ow-color-outline); }
+
+/* Resolve stands in the first comment's own row, beside its menu, as Google's does. */
+:is([id^="PANEL-"], [id^="CELL-"]) > .univer-mb-4 > .univer-flex-shrink-0 {
+  position: absolute;
+  z-index: 1;
+  inset-block-start: 42px;
+  inset-inline-end: calc(8px + var(--office-comment-more, 0px));
+}
+:is([id^="PANEL-"], [id^="CELL-"]):has(> .univer-max-h-80 > div:first-child button[aria-haspopup]) > .univer-mb-4 > .univer-flex-shrink-0 { inset-inline-end: 40px; }
+/* Deleting the thread is in that menu too. The bin stays only where there is no menu: on a resolved thread. */
+:is([id^="PANEL-"], [id^="CELL-"]):has(> .univer-max-h-80 > div:first-child button[aria-haspopup]) > .univer-mb-4 .univerjs-icon-delete-icon { display: none; }
+:is([id^="PANEL-"], [id^="CELL-"]):has(> .univer-max-h-80 > div:first-child button[aria-haspopup]) > .univer-mb-4 button:has(.univerjs-icon-delete-icon) { display: none; }
+
+/* The panel scrolls, and a card beside a cell scrolls as a whole; a list never scrolls inside a thread. */
+:is([id^="PANEL-"], [id^="CELL-"]) > .univer-max-h-80 { max-height: none; margin-inline: 0; padding-inline: 0; overflow: visible; }
+[id^="CELL-"].univer-box-border { width: 320px; max-height: min(480px, 70vh); overflow-y: auto; }
+.univer-popup:has([id^="CELL-"]) { border-radius: var(--ow-radius-12); box-shadow: none; }
+
+/* One comment: the picture, the name over the time, and the words under both, from the picture's edge. */
+:is([id^="PANEL-"], [id^="CELL-"]) > .univer-max-h-80 > div {
+  min-height: 32px;
+  margin-bottom: 16px;
+  padding-inline-start: 44px !important;
+}
+:is([id^="PANEL-"], [id^="CELL-"]) > .univer-max-h-80 > div > .univer-h-6 {
+  align-items: flex-start;
+  height: auto;
+  min-height: 32px;
+  margin-bottom: 8px;
+  margin-inline-end: -8px;
+}
+:is([id^="PANEL-"], [id^="CELL-"]) > .univer-max-h-80 > div > .univer-h-6 > :first-child { display: grid; flex: 1; min-width: 0; }
+:is([id^="PANEL-"], [id^="CELL-"]) > .univer-max-h-80 > div > .univer-h-6 > :last-child { display: flex; flex: none; }
+/* In the first comment's row Resolve, and the bin of a resolved thread, lie over the space kept for them here: before
+ * the SDK's More, or before the workspace's where the SDK gives none. A long name ends before it. */
+:is([id^="PANEL-"], [id^="CELL-"]) > .univer-max-h-80 > div:first-child > .univer-h-6 > :last-child { --office-comment-kept: 32px; padding-inline-end: calc(var(--office-comment-kept) + var(--office-comment-more, 0px)); }
+:is([id^="PANEL-"], [id^="CELL-"]):has(.univerjs-icon-success-icon) > .univer-max-h-80 > div:first-child > .univer-h-6 > :last-child { --office-comment-kept: 64px; }
+:is([id^="PANEL-"], [id^="CELL-"]) > .univer-max-h-80 > div:first-child > .univer-h-6 > :last-child:has(button[aria-haspopup]) { padding-inline-end: 0; }
+:is([id^="PANEL-"], [id^="CELL-"]) > .univer-max-h-80 > div:first-child > .univer-h-6 > :last-child > button[aria-haspopup].univer-size-6 { margin-inline-start: 32px; }
+.office-comment-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ow-color-on-surface);
+  font: var(--ow-font-weight-medium) var(--ow-font-size-14)/18px var(--ow-font-family-display);
+}
+.office-comment-time { color: var(--ow-color-on-surface-variant); font: var(--ow-font-weight-regular) var(--ow-font-size-12)/14px var(--ow-font-family-body); }
+/* The name's own line says when (comment-look.tsx); the SDK's says it again in digits. */
+:is([id^="PANEL-"], [id^="CELL-"]) time { display: none; }
+:is([id^="PANEL-"], [id^="CELL-"]) > .univer-max-h-80 > div > :last-child:not(.univer-h-6) { margin-inline-start: -44px; }
+:is([id^="PANEL-"], [id^="CELL-"]) .univer-select-text { color: var(--ow-color-on-surface) !important; font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); }
+
+:is([id^="PANEL-"], [id^="CELL-"]) > .univer-max-h-80 > div:last-child { margin-bottom: 4px; }
+:is([id^="PANEL-"], [id^="CELL-"]) > .univer-max-h-80:not(:empty) ~ div:not([data-office-comment-stances], [data-office-comment-more]) { margin-top: 12px; }
+
+/* Round icon buttons with Material's marks in place of the SDK's. */
+:is([id^="PANEL-"], [id^="CELL-"]) button.univer-size-6 {
+  width: 32px;
+  height: 32px;
+  margin: 0;
+  border-radius: 50%;
+  color: var(--ow-color-on-surface-variant) !important;
+}
+:is([id^="PANEL-"], [id^="CELL-"]) button.univer-size-6:hover,
+:is([id^="PANEL-"], [id^="CELL-"]) button.univer-size-6[data-state="open"] { background: var(--ow-color-state-hover-variant) !important; }
+:is([id^="PANEL-"], [id^="CELL-"], [data-comments-open] [data-u-comp="sidebar"]) button:focus-visible { outline: 2px solid var(--ow-color-focus-ring); outline-offset: 1px; box-shadow: none; }
+:is([id^="PANEL-"], [id^="CELL-"]) button.univer-size-6 svg { width: 18px; height: 18px; }
+:is([id^="PANEL-"], [id^="CELL-"]) button.univer-size-6:has(.univerjs-icon-more-horizontal-icon) { transform: rotate(90deg); }
+:is([id^="PANEL-"], [id^="CELL-"]) button.univer-size-6:has(.univerjs-icon-success-outline-icon)::before {
+  width: 20px;
+  height: 20px;
+  background: currentcolor;
+  content: "";
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 -960 960 960'%3E%3Cpath d='M382-240 154-468l57-57 171 171 367-367 57 57-424 424Z'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+:is([id^="PANEL-"], [id^="CELL-"]) button.univer-size-6 .univerjs-icon-success-outline-icon { display: none; }
+:is([id^="PANEL-"], [id^="CELL-"]) button.univer-size-6:has(.univerjs-icon-success-outline-icon),
+:is([id^="PANEL-"], [id^="CELL-"]) button.univer-size-6:has(.univerjs-icon-success-icon) { color: var(--ow-color-primary) !important; }
+
+:is([id^="PANEL-"], [id^="CELL-"]) button.univer-size-6:has(.univerjs-icon-reply-to-comment-icon)::before {
+  width: 18px;
+  height: 18px;
+  background: currentcolor;
+  content: "";
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 -960 960 960'%3E%3Cpath d='M744-210v-144q0-50-35-85t-85-35H282l123 123-51 51-210-210 210-210 51 51-123 123h342q80 0 136 56t56 136v144h-72Z'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+:is([id^="PANEL-"], [id^="CELL-"]) button.univer-size-6 .univerjs-icon-reply-to-comment-icon { display: none; }
+[dir="rtl"] :is([id^="PANEL-"], [id^="CELL-"]) button.univer-size-6:has(.univerjs-icon-reply-to-comment-icon)::before { transform: scaleX(-1); }
+
+:is([id^="PANEL-"], [id^="CELL-"]) button.univer-size-6:has(.univerjs-icon-delete-icon)::before {
+  width: 20px;
+  height: 20px;
+  background: currentcolor;
+  content: "";
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 -960 960 960'%3E%3Cpath d='M312-144q-29.7 0-50.85-21.15Q240-186.3 240-216v-480h-48v-72h192v-48h192v48h192v72h-48v479.57Q720-186 698.85-165T648-144H312Zm336-552H312v480h336v-480ZM384-288h72v-336h-72v336Zm120 0h72v-336h-72v336ZM312-696v480-480Z'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+:is([id^="PANEL-"], [id^="CELL-"]) button.univer-size-6 .univerjs-icon-delete-icon { display: none; }
+
+/* Writing: one outlined field, then a text button and a filled one. */
+:is([id^="PANEL-"], [id^="CELL-"]) .univer-w-full:has(> div > div > canvas) {
+  box-sizing: border-box;
+  padding: 5px 10px 1px;
+  border: 1px solid var(--ow-color-outline);
+  border-radius: 20px;
+  background: var(--ow-color-surface);
+  cursor: text;
+}
+:is([id^="PANEL-"], [id^="CELL-"]) div:has(+ div > button[data-u-comp="button"]) > .univer-w-full:has(canvas),
+:is([id^="PANEL-"], [id^="CELL-"]) .univer-w-full:has(canvas):has(+ div > button[data-u-comp="button"]) { padding: 4px 9px 0; border: 2px solid var(--ow-color-primary); border-radius: var(--ow-radius-12); }
+:is([id^="PANEL-"], [id^="CELL-"]) .univer-w-full > div:has(> div > canvas) { border: 0 !important; background: transparent !important; }
+:is([id^="PANEL-"], [id^="CELL-"]) .univer-w-full > div > .univer-absolute { color: var(--ow-color-on-surface-variant) !important; font-size: var(--ow-font-size-14); }
+:is([id^="PANEL-"], [id^="CELL-"]) div:has(> button[data-u-comp="button"]) { gap: 4px; margin-top: 8px; }
+:is([id^="PANEL-"], [id^="CELL-"], [data-comments-open] [data-u-comp="sidebar"]) button[data-u-comp="button"] {
+  height: 36px;
+  padding: 0 12px;
+  border: 0 !important;
+  border-radius: 18px;
+  background: transparent !important;
+  color: var(--ow-color-primary) !important;
+  font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display);
+}
+:is([id^="PANEL-"], [id^="CELL-"], [data-comments-open] [data-u-comp="sidebar"]) button[data-u-comp="button"]:hover { background: var(--ow-color-primary-hover) !important; }
+:is([id^="PANEL-"], [id^="CELL-"]) button[data-u-comp="button"].univer-bg-primary-600 { padding: 0 16px; background: var(--ow-color-primary) !important; color: var(--ow-color-on-primary) !important; }
+:is([id^="PANEL-"], [id^="CELL-"]) button[data-u-comp="button"].univer-bg-primary-600:hover { box-shadow: var(--ow-elevation-control); }
+:is([id^="PANEL-"], [id^="CELL-"]) button[data-u-comp="button"].univer-bg-primary-600:disabled { background: var(--ow-color-surface-disabled) !important; color: var(--ow-color-on-surface-disabled) !important; opacity: 1; }
+
+/* Between the open threads and the resolved ones, and where there are none. */
+[data-comments-open] [data-u-comp="sidebar"] .univer-gap-3 { gap: 8px; }
+[data-comments-open] [data-u-comp="sidebar"] .univer-gap-3 > .univer-text-xs { margin: 12px 8px 0; color: var(--ow-color-on-surface-variant); font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); }
+[data-comments-open] [data-u-comp="sidebar"] > section > section > div > .univer-flex-1.univer-items-center { min-height: 240px; color: var(--ow-color-on-surface-variant) !important; font-size: var(--ow-font-size-14); }
+[data-comments-open] [data-u-comp="sidebar"] > section > section > div > .univer-flex-1.univer-items-center button[data-u-comp="button"] { padding: 0 20px 0 14px; background: var(--ow-color-secondary-container) !important; color: var(--ow-color-on-secondary-container) !important; }
+
+/* A comment's menu is drawn on the page's body. */
+[data-slot="popover-content"]:has(> div > ul.univer-list-none > li > button) { min-width: 160px; border: 0 !important; border-radius: var(--ow-radius-8); background: var(--ow-color-surface) !important; box-shadow: var(--ow-elevation-popup); }
+[data-slot="popover-content"] > div > ul.univer-list-none { padding: 8px 0; }
+[data-slot="popover-content"] > div > ul.univer-list-none > li > button { min-height: 36px; padding: 0 16px; border-radius: 0; color: var(--ow-color-on-surface); font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
+[data-slot="popover-content"] > div > ul.univer-list-none > li > button:hover { background: var(--ow-color-state-hover) !important; }
+
+/* On a phone it is a sheet from below. */
+[role="dialog"]:not([data-slot="popover-content"]):has(> div > ul.univer-list-none > li > button) { background: var(--ow-color-surface) !important; }
+[role="dialog"]:not([data-slot="popover-content"]) > div > ul.univer-list-none > li > button { min-height: 48px; color: var(--ow-color-on-surface); font: var(--ow-font-weight-regular) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-body); }
+
+/* What the workspace adds (comment-stances.tsx): its entries in the comment's More menu, or in one of its own, drawn in
+ * the same place, where the SDK gives none; and, on a comment a decision follows, the stances at the card's foot. */
+:is([id^="PANEL-"], [id^="CELL-"]):has(> [data-office-comment-more] button) { --office-comment-more: 32px; }
+/* Above the reply field, whose canvas stands at 8, and while open above the next card's button. */
+[data-office-comment-more] { position: absolute; z-index: 9; inset-block-start: 42px; inset-inline-end: 8px; }
+.ow-office-comment-menu .popover-trigger { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border-radius: 50%; color: var(--ow-color-on-surface-variant); }
+.ow-office-comment-menu .popover-trigger:hover,
+.ow-office-comment-menu.open .popover-trigger { background: var(--ow-color-state-hover-variant); }
+[data-office-comment-more]:has(> .popover.open) { z-index: 10; }
+[data-office-comment-stances] { order: 9; }
+.ow-office-comment-stances { margin: 12px -16px -4px; padding: 12px 16px 4px; border-top: 1px solid var(--ow-color-outline-variant); }
+.ow-office-comment-propose { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; color: var(--ow-color-on-surface); font-size: var(--ow-font-size-14); }
+.ow-office-comment-propose label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
+.ow-office-comment-propose select { width: 100%; height: 40px; padding-block: 0; padding-inline: 12px 36px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-8); background-color: var(--ow-color-surface); color: var(--ow-color-on-surface); font-size: var(--ow-font-size-14); }
+.ow-office-comment-propose p { margin: 0; }
+.ow-office-comment-buttons { display: flex; justify-content: flex-end; gap: 4px; }
+.ow-office-comment-buttons > button {
+  min-height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 18px;
+  background: transparent;
+  color: var(--ow-color-primary);
+  font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display);
+  cursor: pointer;
+}
+.ow-office-comment-buttons > button:hover { background: var(--ow-color-primary-hover); }
+.ow-office-comment-buttons > [type="submit"] { padding: 0 16px; background: var(--ow-color-primary); color: var(--ow-color-on-primary); }
+.ow-office-comment-buttons > [type="submit"]:disabled { background: var(--ow-color-surface-disabled); color: var(--ow-color-on-surface-disabled); cursor: default; }

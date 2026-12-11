@@ -153,13 +153,15 @@ Leaves for OD2: Office and the image editor as the port's first users.
 
 ## OD2, step 1: A save declares the parts its content uses
 
+Dropped by the owner on 2026-12-11 ([on #1287](https://github.com/dream-num/open-workspace/issues/1287#issuecomment-7602535788)): parts are removed only with their file. What is below reached main afterwards; no module declares, so nothing is removed, and whether it stays is the owner's to settle.
+
 Needs: OD1's port methods.
 
 1. `SavedContent.parts` (`UsedParts`), carried by `create`, `save` and `mirror`; `Documents.releasePartVersions`. Optional additions: a save without `parts` says nothing of parts. Done
 
 Proves: with `modules/drive`, OD2-AT-03 in `apps/api/src/file-parts-unused.test.ts`, where a module that requires `DOCUMENTS` saves with kept versions, restores one and releases them.
 
-Leaves for OD2's next steps: Office naming its pictures with every `mirror` and `save` and releasing the versions it prunes.
+Leaves for OD2's next steps, as the owner set them on 2026-12-11: Office's pictures on parts, with Office answering which parts its current content and open drafts use when a person frees a file's space (step 4); nothing is declared with every save.
 
 ## Every step
 

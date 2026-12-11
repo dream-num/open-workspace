@@ -182,8 +182,10 @@ export async function collaborationPlugins(
       collabSubmitChangesetUrl: branch?.collabSubmitChangesetUrl ?? `${base()}/comb`,
       collabWebSocketUrl: `${branch?.collabWebSocketUrl ?? `${base().replace(/^http/, "ws")}/comb/connect`}${forUnit}`,
       loginUrlKey: `${window.location.origin}/`,
+      // A picture is uploaded for the unit in focus, which is this document, and kept as a part of its Drive file (OD2).
+      // Its address names the document too: a copy owns pictures of the same names, under its own access.
       uploadFileServerUrl: `${base()}/stream/file/upload`,
-      signUrlServerUrl: `${base()}/file/{fileID}/sign-url`,
+      signUrlServerUrl: `${base()}/file/{fileID}/sign-url${forUnit}`,
       downloadEndpointUrl: `${window.location.origin}/`,
       wsSessionTicketUrl: `${branch?.wsSessionTicketUrl ?? `${base()}/user/session-ticket`}${forUnit}`,
       sendChangesetTimeout: 200,

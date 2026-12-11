@@ -1,3 +1,4 @@
+import type { DecisionBriefsRepository } from "./brief-repository.ts";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { DecisionRecord, DecisionSourcePath } from "@open-workspace/core/decisions";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -146,6 +147,7 @@ export interface DecisionMeasuresInput {
 export interface DecisionMeasuresServiceOptions {
   decisionsRepository: DecisionsRepository;
   governanceRepository: DecisionsGovernanceRepository;
+  briefsRepository?: DecisionBriefsRepository;
   evidenceRepository?: DecisionEvidenceRepository;
   typesService: DecisionTypesService;
   reviewService: DecisionReviewGovernanceService;
@@ -185,6 +187,7 @@ function participantsOfDecision(d: StoredDecision): string[] {
 function computeMetricsForDecisions(
   decisions: readonly StoredDecision[],
   actionsByDecision: ReadonlyMap<string, readonly StoredDecisionAction[]>,
+  briefedDecisionIds: ReadonlySet<string>,
   reviewsByDecision: ReadonlyMap<string, readonly StoredDecisionReview[]>,
 ): DecisionValueMetrics {
   const decisionCount = decisions.length;
@@ -238,7 +241,8 @@ function computeMetricsForDecisions(
     else completeCount += 1;
 
     const hasBrief = Boolean(
-      d.fields?.briefId
+      briefedDecisionIds.has(d.id)
+      || d.fields?.briefId
       || d.fields?.briefSummary
       || d.agentDecision?.briefId
       || d.recommendations.some((r) => Boolean(r.strongestCounterArgument || r.whatWouldChangeIt)),
@@ -531,6 +535,7 @@ export function createDecisionMeasuresService(options: DecisionMeasuresServiceOp
       ? nonDeptFilteredDecisions.filter((d) => d.departmentId && matchingDeptIds.has(d.departmentId))
       : nonDeptFilteredDecisions;
 
+    const briefedDecisionIds = new Set(await options.briefsRepository?.listBriefedDecisionIds(context.workspace));
     const actionsByDecision = new Map<string, StoredDecisionAction[]>();
     await Promise.all(
       nonDeptFilteredDecisions.map(async (d) => {
@@ -609,7 +614,7 @@ export function createDecisionMeasuresService(options: DecisionMeasuresServiceOp
     const fullDirDeptEntries = allDeptList.map((dept) => {
       const userSet = deptDirPoolMap.get(dept.id) ?? new Set<string>();
       const deptDecisions = deptDecisionsMap.get(dept.id) ?? [];
-      const metrics = computeMetricsForDecisions(deptDecisions, actionsByDecision, reviewsByDecision);
+      const metrics = computeMetricsForDecisions(deptDecisions, actionsByDecision, briefedDecisionIds, reviewsByDecision);
       const gated = gateCohort(userSet.size, minSize, metrics);
       return {
         row: {
@@ -644,7 +649,7 @@ export function createDecisionMeasuresService(options: DecisionMeasuresServiceOp
       const filteredDeptEntries = allDeptList.map((dept) => {
         const userSet = deptFilteredPoolMap.get(dept.id) ?? new Set<string>();
         const deptDecisions = deptDecisionsMap.get(dept.id) ?? [];
-        const metrics = computeMetricsForDecisions(deptDecisions, actionsByDecision, reviewsByDecision);
+        const metrics = computeMetricsForDecisions(deptDecisions, actionsByDecision, briefedDecisionIds, reviewsByDecision);
         const gated = gateCohort(userSet.size, minSize, metrics);
         return {
           row: {
@@ -699,7 +704,7 @@ export function createDecisionMeasuresService(options: DecisionMeasuresServiceOp
       input.departmentId && suppressedDeptIds.has(input.departmentId),
     );
 
-    const overallMetrics = computeMetricsForDecisions(filteredDecisions, actionsByDecision, reviewsByDecision);
+    const overallMetrics = computeMetricsForDecisions(filteredDecisions, actionsByDecision, briefedDecisionIds, reviewsByDecision);
     const overall: GatedDecisionCohortRow =
       departmentIsComplementarilySuppressed || violatesNarrowRemainder
         ? {
@@ -746,7 +751,7 @@ export function createDecisionMeasuresService(options: DecisionMeasuresServiceOp
           for (const uid of participantsOfDecision(d)) cohortUsers.add(uid);
         }
         const typeName = typeKey === "untyped" ? "Untyped" : (typeNameMap.get(typeKey) ?? typeKey);
-        const metrics = computeMetricsForDecisions(groupDecisions, actionsByDecision, reviewsByDecision);
+        const metrics = computeMetricsForDecisions(groupDecisions, actionsByDecision, briefedDecisionIds, reviewsByDecision);
         const gated = overall.suppressed
           ? {
               suppressed: true as const,

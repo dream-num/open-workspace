@@ -429,7 +429,7 @@ test("MAT-03, MAT-04, MAT-09, MAT-10: a sheet card, a message forwarded whole, e
     asked.push({ url: request.url ?? "", headers: request.headers });
     response.writeHead(200, { "content-type": "image/png" });
     // A 1×1 PNG.
-    response.end(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64"));
+    response.end(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAGUlEQVR4nGOsNvrAQApgIkn1qIZRDUNKAwAhfAG9746y8gAAAABJRU5ErkJggg==", "base64"));
   });
   await new Promise<void>((resolve) => sender.listen(0, "127.0.0.1", resolve));
   const senderAt = `http://127.0.0.1:${(sender.address() as AddressInfo).port}`;
@@ -1077,11 +1077,19 @@ test("MAT-03, MAT-15: preview attachments and act on the same inbox row with a m
     await setting(admin, "mail.stalwart.secret", SECRET);
     await call(admin, "mail.admin.binding.set", { user: await sessionUserId(owner), address: ALICE, bound: true });
     await call(admin, "mail.admin.binding.set", { user: await sessionUserId(sender), address: BOB, bound: true });
+    const png = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAGUlEQVR4nGOsNvrAQApgIkn1qIZRDUNKAwAhfAG9746y8gAAAABJRU5ErkJggg==";
+    // Exercise the available-cover state even when the optional renderer is absent from CI.
+    await owner.route("**/workspace-api/server", async route => {
+      const response = await route.fetch();
+      const status = await response.json();
+      status.modules.covers = { ready: true };
+      await route.fulfill({ response, json: status });
+    });
+    await owner.route("**/workspace-api/files/*/cover", route => route.fulfill({ contentType: "image/png", body: Buffer.from(png, "base64") }));
     sheet = (await call<{ id: string }>(owner, "office.document.create", { kind: "sheet", name: "Quarterly forecast", rows: [["Quarter", "Total"]] })).id;
     const subject = "April receipts and forecast";
     const text = "Please find the April receipts attached. ".repeat(12) + PAGE + "/#/file/" + sheet;
     const note = "Procurement approved the April total.";
-    const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
     await call(sender, "mail.message.send", { mailbox: BOB, to: [ALICE], subject, text, attachments: [
       { name: "Receipt-April.png", type: "image/png", content: png },
       { name: "Approval-for-the-quarter-ending-April.txt", type: "text/plain", content: Buffer.from(note).toString("base64") },
@@ -1114,8 +1122,6 @@ test("MAT-03, MAT-15: preview attachments and act on the same inbox row with a m
     await more.click();
     const card = row.getByRole("link", { name: "Quarterly forecast" });
     await expect(card).toHaveAttribute("href", PAGE + "/#/file/" + sheet);
-    // The optional first-page renderer supplies this file's stored cover.
-    await owner.route("**/workspace-api/files/" + sheet + "/cover", route => route.fulfill({ contentType: "image/png", body: Buffer.from(png, "base64") }));
     await card.focus();
     await expect(owner.locator(".ml-file-cover img.file-cover")).toBeVisible({ timeout: 15_000 });
     await owner.keyboard.press("Escape");

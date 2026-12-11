@@ -105,11 +105,15 @@ const officeKindsInSpeech: [string, RegExp][] = [
   ["board", /\b(?:whiteboards?|boards?|diagrams?)\b|[\u753b\u767d]\u677f|\u5173\u7cfb\u56fe/iu],
 ];
 function requestsOfficeCopy(prompt: string): boolean {
-  const declined = /\b(?:do not|don't|no|without)\s+(?:an? )?\.?(?:export|download|docx|xlsx|pptx|csv|tsv)/iu;
+  // An input filename is not an export request. A declined format only rules out its own clause.
+  const declined = /\b(?:do not|don't|no|without|never)\s+(?:(?:an?|directly|generate|create|save|as)\s+)*\.?(?:export|download|save as|docx|xlsx|pptx|csv|tsv)/iu;
   const declinedChinese = /(?:\u4e0d[\u8981\u7528]|\u65e0\u9700|\u4e0d\u9700\u8981)\s*(?:\u76f4\u63a5)?(?:\u5bfc\u51fa|\u4e0b\u8f7d|\u53e6\u5b58|(?:\u751f\u6210\s*)?\.?(?:docx|xlsx|pptx|csv|tsv))/iu;
-  if (declined.test(prompt) || declinedChinese.test(prompt)) return false;
-  return /\b(?:export|download|save as|docx|xlsx|pptx|csv|tsv)\b|[\u5bfc\u532f\u5c0e]\u51fa|\u4e0b\u8f7d|\u53e6\u5b58/iu.test(prompt)
-    || /(?:word|excel|powerpoint|ppt)\s*(?:copy|\u526f\u672c)|\u8f6c(?:\u6362)?[\u4e3a\u6210]\s*(?:word|excel|powerpoint|ppt)/iu.test(prompt);
+  return prompt.split(/[,;!?\n\uff0c\u3002\uff1b\uff01\uff1f]|\.\s+|\bbut\b/iu).some(clause => {
+    if (declined.test(clause) || declinedChinese.test(clause)) return false;
+    return /\b(?:export|download|save as)\b|[\u5bfc\u532f\u5c0e]\u51fa|\u4e0b\u8f7d|\u53e6\u5b58/iu.test(clause)
+      || /(?:^|[^\w.-])\.?(?:docx|xlsx|pptx|csv|tsv)\b/iu.test(clause)
+      || /(?:word|excel|powerpoint|ppt)\s*(?:copy|\u526f\u672c)|\u8f6c(?:\u6362)?[\u4e3a\u6210]\s*(?:word|excel|powerpoint|ppt)/iu.test(clause);
+  });
 }
 function mentionsMail(prompt: string): boolean {
   return /\b(?:e-?mails?|mail|mailbox(?:es)?|inbox(?:es)?)\b|\u90ae[\u4ef6\u7bb1]|\u6536\u4ef6\u7bb1/iu.test(prompt)
@@ -224,7 +228,8 @@ interface Live {
   setup?: SetupSettings;
   identityVersion?: number;
   slideParagraphs?: string[][];
-  officeFiles?: Map<string, string>;
+  officeFiles?: Map<string, string | null>;
+  pendingExports?: Set<string>;
   flowProposal?: ReturnType<typeof flowProposal>;
   bounded?: ReturnType<typeof mailConversation> & Pick<ReturnType<typeof chatConversation>, "attachments"> &
     Partial<Pick<ReturnType<typeof referencedDocuments>, "captureDocument"> & Pick<ReturnType<typeof selectedSlide>, "omitReadSummary">>;
@@ -751,6 +756,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       if (finished(task.state)) throw new Error(task.error?.message ?? "The export was cancelled.");
       if (task.state === "waiting") break;
     }
+    (live.pendingExports ??= new Set()).add(id);
     return { task: id, state: task.state };
   }
 
@@ -918,10 +924,28 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           }
           const flow = live.flowProposal ? live.flowProposal.record(entry.id, output, live.record.workspace)
             : live.conversation && !live.shared ? savedFlow(entry.id, output, live.record.workspace) : undefined;
-          const made = flow ?? (entry.kind === "command" ? fileIn(output, live.record.workspace) : undefined);
+          // A later task read can finish an export which was still pending after the bounded wait.
+          const task = entry.id === "workspace.task.get" ? output as TaskView : undefined;
+          const copy = task?.state === "done" && live.pendingExports?.delete(task.id) ? task.output : undefined;
+          const file = copy ?? (entry.kind === "command" ? output : undefined);
+          const made = flow ?? fileIn(file, live.record.workspace);
           if (made && !live.record.artifacts.some((ref) => ref.id === made.id)) live.record.artifacts.push(made);
-          if (made && (entry.id === "office.document.create" || entry.id === "office.document.export")) {
-            live.officeFiles?.set(made.id, (output as { name: string }).name);
+          if (live.officeFiles) {
+            if (made && (copy || entry.id === "office.document.create" || entry.id === "office.document.export")) {
+              live.officeFiles.set(made.id, (file as { name: string }).name);
+            }
+            // Only link IDs from authorized file operations, never a job ID or an arbitrary tool result.
+            const sourceId = (input as { id?: unknown })?.id;
+            if ((entry.module === "office" || entry.id === "drive.file.read") && typeof sourceId === "string" && !live.officeFiles.has(sourceId)) {
+              live.officeFiles.set(sourceId, null);
+            }
+            if (entry.id === "drive.file.search" || entry.id === "drive.file.list") {
+              const candidates = Array.isArray(output) ? output : (output as { files?: unknown[] })?.files;
+              for (const candidate of candidates ?? []) {
+                const ref = fileIn(candidate, live.record.workspace);
+                if (ref && !live.officeFiles.has(ref.id)) live.officeFiles.set(ref.id, null);
+              }
+            }
           }
           // V.4 mid-run DLP tracking: record any Drive file IDs, titles, and text returned by workspace tools
           // so a Confidential/Restricted file read on turn N cannot be exfiltrated via an outside connector on turn N+1.

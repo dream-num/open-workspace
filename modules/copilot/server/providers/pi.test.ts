@@ -63,14 +63,30 @@ test("a guessed Office link is withheld and the model gets one chance to use a t
   const { models, asked } = scriptedModels([
     { text: "[Stock](#/file/guessed)" },
     { toolCalls: [{ id: "create", name: create.name, input: { name: "Stock" } }] },
-    { text: "[Stock](#/file/typo)" },
+    { text: "[Stock](#/file/typo) [Open workbook](#/file/guessed)" },
   ]);
   const run = piProvider(models).start({ system: "S", history: [], prompt: "Make a spreadsheet", officeFiles,
     use: "copilot.chat", maxTurns: 4, context }, [create], hooks);
-  assert.equal((await run.done).answer, "[Stock](#/file/saved)");
+  assert.equal((await run.done).answer, "[Stock](#/file/saved) Open workbook");
   assert.doesNotMatch(JSON.stringify(events), /guessed|typo/);
   assert.deepEqual(after, ["office.document.create:ok"]);
   assert.equal(asked.length, 3);
+});
+
+test("a pending export keeps an earlier file reference but cannot stream its task as a Drive file", async () => {
+  const pending: AgentTool = {
+    ...sheetRead, name: "office_document_export", capability: "office.document.export", effect: "write",
+    async execute() { return { text: JSON.stringify({ task: "job", state: "waiting" }), isError: false }; },
+  };
+  const { hooks, events } = recorder();
+  const { models } = scriptedModels([
+    { toolCalls: [{ id: "export", name: pending.name, input: { id: "book" } }] },
+    { text: "[Original](#/file/book) [Pending](#/file/job)" },
+  ]);
+  const run = piProvider(models).start({ system: "S", history: [{ prompt: "Make a sheet", answer: "[Stock](#/file/book)" }],
+    prompt: "Export a copy", officeFiles: new Map(), use: "copilot.chat", maxTurns: 4, context }, [pending], hooks);
+  assert.equal((await run.done).answer, "[Original](#/file/book) Pending");
+  assert.doesNotMatch(JSON.stringify(events), /#\/file\/job/);
 });
 
 test("a selected-source shortcut withholds guesses, runs the authorized read and fails closed on refusal", async () => {

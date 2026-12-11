@@ -545,7 +545,7 @@ export const knowledge: ServerModule = {
     });
     services.provide(INDEXING_CONTROLS, indexingControls(store, () => [...types.values(), ...queries.values()], services.find(MEMBERSHIPS), async (context, target, enabled, version) => {
       await services.get(EVENTS).publish(context, "knowledge.indexing.changed", { ...target, enabled, version });
-      if (engine) await tasks.enqueue("knowledge.search.local", {}, syncContext(context.workspace, "scope:" + version));
+      await local.schedule(context.workspace);
       if (await services.get(CONFIGURATION).value<boolean>(backendKeys.enabled, { organization: context.workspace })) {
         await tasks.enqueue("knowledge.search.sync", {}, syncContext(context.workspace, "scope:" + version), { idempotencyKey: "scope:" + version });
       }

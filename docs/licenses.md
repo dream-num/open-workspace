@@ -62,6 +62,8 @@ Mail (E4) brought `@kenjiuno/msgreader` 1.29.0 on 2026-11-25 (Apache-2.0, by ken
 
 Knowledge search uses SQLite FTS5 and the native `sqlite-vec@0.1.9` extension (MIT or Apache-2.0). On PostgreSQL it uses built-in full-text search and the pgvector extension (PostgreSQL License) where the deployment enables it.
 
+Embedded Knowledge search (SRC-012, KNO-050) uses Tantivy 0.27.0 (MIT) for BM25 ranking and atomic disk indexes. The Node binding uses napi 3.17.0, napi-derive 3.8.0 and napi-build 2.7.0 (all MIT). The Windows x64 release binding measured 5,516,800 bytes unpacked. It runs in the server process with no JVM or runtime compiler. The [Cargo inventory](../engines/crates.json) records every locked crate, checksum, license expression and supplied notice for the offline check, third-party notices and CycloneDX SBOM. Where a choice is offered the build uses a license allowed by [the engine policy](../engines/deny.toml), including MIT for r-efi. Regenerate it with `node scripts/engine-licenses.mjs` after a lockfile update. CI checks it against Cargo metadata and runs cargo-deny.
+
 The container image is built on `node` (Debian) and run beside the official `postgres` image (PostgreSQL License). Development starts PostgreSQL from `embedded-postgres` (MIT, carrying PostgreSQL's binaries), whose releases all carry "beta" in their version ([decision 0010](decisions/0010-postgresql-in-practice.md)).
 
 The installed server command uses `uqr` 0.1.3 (MIT) to encode a private certificate enrollment URL as a QR code. It is pure JavaScript, has no dependencies and occupies 79,278 unpacked bytes. Node has no QR encoder. The browser entry does not import it. [Upstream implementation and license](https://github.com/unjs/uqr)

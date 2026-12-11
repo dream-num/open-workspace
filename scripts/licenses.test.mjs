@@ -3,7 +3,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { audit, notices, permitted } from "./licenses.mjs";
+import { fileURLToPath } from "node:url";
+import { engineCrates } from "./engine-licenses.mjs";
+import { audit, auditCrates, notices, permitted } from "./licenses.mjs";
 
 /* The license rule of decision 0019 (scripts/licenses.mjs), on listings shaped like pnpm's. */
 
@@ -59,4 +61,17 @@ test("the notices carry each package's own license texts", (context) => {
   assert.equal(text.match(/Copyright A/g).length, 1);
   assert.match(text, /b 2\.0\.0: Apache-2\.0\n/);
   assert.ok(text.indexOf("a 1.0.0") < text.indexOf("b 2.0.0"));
+});
+
+test("SRC-012 checks the locked crates offline and includes their notices", () => {
+  const crates = engineCrates(fileURLToPath(new URL("..", import.meta.url)));
+  assert.deepEqual(auditCrates(crates), []);
+  for (const license of ["GPL-3.0-only", "BUSL-1.1", "MIT AND LGPL-2.1-only", "MPL-2.0", "unknown"]) {
+    assert.deepEqual(auditCrates([{ name: "example", version: "1", license }]), ["cargo:example@1: " + license]);
+  }
+  assert.deepEqual(auditCrates([{ license: "MIT OR LGPL-2.1-only" }]), []);
+  const text = notices({}, crates);
+  assert.match(text, /cargo:tantivy [\d.]+: MIT/);
+  assert.match(text, /cargo:napi [\d.]+: MIT/);
+  assert.ok(crates.every(crate => crate.engine || crate.texts.length && crate.texts.every(body => text.includes(body))));
 });

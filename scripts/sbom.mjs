@@ -10,6 +10,7 @@ import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, posix, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { engineCrates } from "./engine-licenses.mjs";
 import { workspacePackages } from "./workspace.mjs";
 
 const REPOSITORY_URL = "https://github.com/dream-num/open-workspace";
@@ -72,9 +73,11 @@ const KNOWN_SPDX_IDS = new Set([
   "OFL-1.1",
   "PostgreSQL",
   "Python-2.0",
+  "Unicode-3.0",
   "Unlicense",
   "WTFPL",
   "Zlib",
+  "zlib-acknowledgement",
 ]);
 
 const KNOWN_SPDX_EXCEPTIONS = new Set([
@@ -566,6 +569,16 @@ export function generateSbom({ root, version, timestamp, prod = false } = {}) {
     componentsByPurl.set(purl, component);
   }
 
+  const crates = engineCrates(repoRoot);
+  const cargoUrl = key => "pkg:cargo/" + key.replaceAll("+", "%2B");
+  for (const { name, version: crateVersion, license, checksum } of crates) {
+    const purl = cargoUrl(name + "@" + crateVersion);
+    componentsByPurl.set(purl, {
+      type: "library", "bom-ref": purl, name, version: crateVersion, scope: "optional", purl,
+      licenses: toCycloneDxLicenses(license),
+      ...(checksum ? { hashes: [{ alg: "SHA-256", content: checksum }] } : {}),
+    });
+  }
   const components = [...componentsByPurl.values()].sort((a, b) => compareStrings(a.purl, b.purl));
 
   // 3. Deterministic CycloneDX dependency graph with strict referential integrity.
@@ -617,6 +630,12 @@ export function generateSbom({ root, version, timestamp, prod = false } = {}) {
       if (depPurl) depPurls.push(depPurl);
     }
     addEdges(purl, depPurls);
+  }
+
+  for (const crate of crates) {
+    const ref = cargoUrl(crate.name + "@" + crate.version);
+    addEdges(ref, crate.dependencies.map(cargoUrl));
+    if (crate.engine) addEdges(workspaceDirToPurl.get(crate.engine) ?? rootPurl, [ref]);
   }
 
   const dependencies = [...depsByRef.entries()]

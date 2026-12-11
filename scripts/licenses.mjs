@@ -11,6 +11,7 @@ import { execSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { engineCrates } from "./engine-licenses.mjs";
 
 /** Licenses that may come in, by SPDX id, with the kind each is. Add one only with the decision's reasons. */
 export const allowed = new Map([
@@ -44,7 +45,7 @@ export const exceptions = new Map([]);
 export const exempt = (name) => /^@(univerjs|univerjs-pro|univer-cli)\//.test(name);
 
 /** Whether an SPDX expression may come in: OR needs one side allowed, AND both, WITH the license before it. */
-export function permitted(expression) {
+export function permitted(expression, licenses = allowed) {
   if (typeof expression !== "string" || !expression.trim()) return false;
   const tokens = expression.match(/\(|\)|[^\s()]+/g) ?? [];
   let at = 0;
@@ -61,7 +62,7 @@ export function permitted(expression) {
     if (id === undefined) throw new Error(`incomplete: ${expression}`);
     // An exception such as LLVM-exception only loosens the license it follows.
     if (peek() === "WITH") at += 2;
-    return allowed.has(id.replace(/\+$/, ""));
+    return licenses.has(id.replace(/\+$/, ""));
   }
   function and() {
     let value = term();
@@ -93,6 +94,14 @@ export function audit(listing) {
   return refused.sort();
 }
 
+// The embedded engine has a narrower list than npm. CI also checks it with engines/deny.toml.
+const rustLicenses = new Set(["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib", "Unicode-3.0"]);
+
+export function auditCrates(crates) {
+  return crates.filter(crate => !permitted(crate.license, rustLicenses))
+    .map(crate => `cargo:${crate.name}@${crate.version}: ${crate.license}`);
+}
+
 export function list(root, production, standalone = false) {
   // On Windows pnpm is a .cmd file, which Node starts only through a shell; the command is fixed words, given whole.
   const text = execSync(`pnpm${standalone ? " --ignore-workspace" : ""} licenses list --json${production ? " --prod" : ""}`, { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
@@ -102,8 +111,10 @@ export function list(root, production, standalone = false) {
 const noticeFiles = /^(licen[cs]e|copying|notice)(\.[a-z]+)?$/i;
 
 /** The notices of every package a deployment runs with: name, version, license, and the package's own texts. */
-export function notices(listing) {
-  const entries = [];
+export function notices(listing, crates = []) {
+  const entries = crates.filter(crate => !crate.engine).map(({ name, version, license, texts }) => ({
+    title: `cargo:${name} ${version}: ${license}`, texts,
+  }));
   for (const [license, packages] of Object.entries(listing)) {
     for (const { name, versions, paths = [] } of packages) {
       versions.forEach((version, index) => {
@@ -140,7 +151,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     console.log(`Every package ${process.argv[service + 1]} installs has an allowed license.`);
     process.exit(0);
   }
-  const refused = audit(list(root, false));
+  const crates = engineCrates(root);
+  const refused = [...audit(list(root, false)), ...auditCrates(crates)];
   if (refused.length) {
     console.error(`Licenses not allowed by decision 0019 (docs/decisions/0019-licenses.md):\n  ${refused.join("\n  ")}`);
     process.exit(1);
@@ -149,7 +161,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   if (at > 0) {
     const file = resolve(root, process.argv[at + 1] ?? "dist/third-party-licenses.txt");
     mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, notices(list(root, true)));
+    writeFileSync(file, notices(list(root, true), crates));
     console.log(`Third-party notices written to ${file}.`);
   } else {
     console.log("Every installed package's license is allowed.");

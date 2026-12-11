@@ -651,6 +651,77 @@ test("a meeting request keeps the tools to create, fill and verify every request
   }
 });
 
+test("Office requests keep native creation and readback, with a separate path for a requested copy", async () => {
+  const entries = [
+    catalogTool("office.document.create", "office", "command"), catalogTool("office.document.export", "office", "command"),
+    catalogTool("office.doc.read", "office"), catalogTool("office.sheet.read", "office"), catalogTool("office.slide.read", "office"),
+    catalogTool("workspace.task.get", "workspace"), catalogTool("drive.file.search", "drive"),
+  ];
+  const native = [
+    ["写一份文档", "doc"], ["Make a Word report", "doc"], ["写一份周报，不要直接生成 .docx", "doc"],
+    ["做一份 Excel 预算表，不要导出 XLSX", "sheet"], ["Make a PowerPoint", "slide"],
+    ["Use input.csv to create a native workbook", "sheet"], ["Create a document from notes.docx", "doc"],
+    ["请根据预算.xlsx创建一份原生工作簿", "sheet"],
+  ];
+  const copies = ["再导出一份", "Save as DOCX", "请转为 Excel 副本", "Export an XLSX copy, no CSV", "导出 Excel，不要导出 CSV"];
+  for (const size of [0, 150]) {
+    const others = Array.from({ length: size }, (_, i) => catalogTool("app" + i + ".item.list", "app" + i));
+    const choices = await offeredFor([...others, ...entries], [...native.map(([prompt]) => prompt), "整理一下", ...copies]);
+    for (const [index, [, kind]] of native.entries()) {
+      assert.ok(choices[index].includes("office.document.create"));
+      assert.ok(choices[index].includes("office." + kind + ".read"));
+      assert.ok(!choices[index].includes("office.document.export"));
+    }
+    assert.ok(!choices[native.length].includes("office.document.export"));
+    for (const tools of choices.slice(-copies.length)) {
+      for (const id of ["office.document.export", "workspace.task.get", "drive.file.search"]) assert.ok(tools.includes(id), id);
+    }
+  }
+});
+
+test("a later task query records the completed Office copy, never an unrelated task's file", async () => {
+  const catalog = registry([
+    { ...catalogTool("office.document.export", "office", "command"), acts: [{ act: "export", resource: "drive.file", target: "id" }] },
+    { ...catalogTool("office.tool.result", "office"), acts: [{ act: "read", resource: "workspace.task" }] },
+    catalogTool("workspace.task.get", "workspace"),
+  ]);
+  const handle = { id: "job", kind: "workspace.capability.run" };
+  let polls = 0;
+  catalog.execute = async (capability, input) => {
+    if (capability === "office.document.export") return { ...handle, state: "queued" };
+    if (capability === "office.tool.result") return { value: "Ready" };
+    const { id } = input as { id: string };
+    if (!polls++) return { ...handle, state: "waiting" };
+    return { ...handle, id, state: "done", output: { id: id + "-file", kind: "upload", name: "Stock.xlsx", parentId: null } };
+  };
+  const repository = memoryCopilot();
+  const runs = createRuns({
+    repository, registry: catalog, contexts, profiles, settings,
+    provider: {
+      ...scripted(async () => ({ answer: "Done.", state: "done" })),
+      start(task, tools, hooks) {
+        return scripted(async () => {
+          const signal = AbortSignal.timeout(5000);
+          const exportFile = tools.find(t => t.capability === "office.document.export")!;
+          const poll = tools.find(t => t.capability === "workspace.task.get")!;
+          await exportFile.execute("submit", { id: "source", format: "xlsx" }, signal);
+          await tools.find(t => t.capability === "office.tool.result")!.execute("read", { id: "office-job" }, signal);
+          await poll.execute("other", { id: "other" }, signal);
+          await poll.execute("finish", { id: "job" }, signal);
+          return { answer: JSON.stringify([...task.officeFiles!]), state: "done" };
+        }).start(task, tools, hooks);
+      },
+    },
+  });
+  try {
+    const started = await runs.start({ prompt: "Export an XLSX copy." }, ada);
+    for await (const _event of runs.follow(started.id, 0, ada, AbortSignal.timeout(5000))) { /* to its end */ }
+    const kept = await repository.run("default", started.id);
+    assert.equal(kept?.answer, JSON.stringify([["source", null], ["job-file", "Stock.xlsx"]]));
+    assert.deepEqual(kept?.artifacts.map(file => file.id), ["job-file"]);
+  } finally { runs.close(); }
+});
+
 test("a crowded catalog keeps ordinary sheet writes and offers bound-cell tools when a cell is requested", async () => {
   const cells = [catalogTool("office.sheet.cell.get", "office"), catalogTool("office.sheet.cell.set", "office", "command")];
   const entries = [catalogTool("office.sheet.write", "office", "command"), ...cells,

@@ -169,15 +169,19 @@ copilotScenario("WAT-03 and WAT-08: the secretary privately reports personally r
   const proposal = "Which budget figures should I include?";
   const highlight = { id: group.id, revision: group.highlightRevision };
   const retryReply = () => capability("copilot.agent.highlight.reply", highlight, { ...ada, "idempotency-key": "private-chat-reply" });
-  const before = (await requests()).length;
-  await script([{ text: proposal }]);
+  // Other worker requests can use the same model while the highlight is being prepared.
+  const promptIncludes = "Include the budget table";
+  const replyCalls = async () => (await requests()).filter(request => request.messages?.some(message =>
+    message.role === "user" && typeof message.content === "string" && message.content.includes(promptIncludes))).length;
+  const before = await replyCalls();
+  await script([{ promptIncludes, text: proposal }]);
   const reply = await retryReply();
   assert.equal(reply.status, 200, JSON.stringify(reply.body));
   assert.deepEqual(reply.body, { workspace: "default", user: "ada", conversation: room, thread: root.id, text: proposal });
-  const after = (await requests()).length;
-  assert.ok(after > before);
+  const after = await replyCalls();
+  assert.equal(after, before + 1);
   assert.deepEqual((await retryReply()).body, reply.body);
-  assert.equal((await requests()).length, after);
+  assert.equal(await replyCalls(), after);
   assert.notEqual((await capability("copilot.agent.highlight.reply", highlight, grace)).status, 200);
   const timeline = await ok<{ messages: { text: string }[] }>("chat.message.list", { conversation: room, thread: root.id }, grace);
   assert.ok(timeline.messages.every(message => message.text !== proposal));

@@ -1,4 +1,4 @@
-import type { Contact, ContactLabel, ContactsRepository, OtherContactSource, SharedExternalContact, StoredOtherContact } from "@open-workspace/contacts-server/repository";
+import type { ArchivedContact, Contact, ContactLabel, ContactsRepository, OtherContactSource, SharedExternalContact, StoredOtherContact } from "@open-workspace/contacts-server/repository";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
 function mapOther(row: {
@@ -56,6 +56,36 @@ export function sqliteContacts(database: SqliteDatabase): ContactsRepository {
     },
     remove(workspace, owner, id) {
       database.prepare("DELETE FROM personal_contacts WHERE workspace_id=? AND owner_id=? AND id=?").run(workspace, owner, id);
+    },
+
+    archive(workspace, owner, entry) {
+      database.prepare("INSERT INTO contact_trash(workspace_id,owner_id,id,deleted_at,entry) VALUES(?,?,?,?,?)").run(workspace, owner, entry.contact.id, entry.deletedAt, JSON.stringify(entry));
+    },
+    archived(workspace, owner, cutoff) {
+      const rows = database.prepare("SELECT entry FROM contact_trash WHERE workspace_id=? AND owner_id=? AND deleted_at>? ORDER BY deleted_at DESC,id").all(workspace, owner, cutoff) as { entry: string }[];
+      return rows.map(row => JSON.parse(row.entry) as ArchivedContact);
+    },
+    recordFrequency(workspace, owner, id, count) {
+      database.prepare("UPDATE personal_contacts SET interactions=interactions+? WHERE workspace_id=? AND owner_id=? AND id=?").run(count, workspace, owner, id);
+    },
+    frequencies(workspace, owner) {
+      return database.prepare("SELECT id, interactions AS count FROM personal_contacts WHERE workspace_id=? AND owner_id=? AND interactions>0").all(workspace, owner) as { id: string; count: number }[];
+    },
+    sweepTrash(cutoff) {
+      database.prepare("DELETE FROM contact_trash WHERE deleted_at<=?").run(cutoff);
+    },
+    expire(workspace, owner, cutoff) {
+      database.prepare("DELETE FROM contact_trash WHERE workspace_id=? AND owner_id=? AND deleted_at<=?").run(workspace, owner, cutoff);
+    },
+    forget(workspace, owner, id) {
+      database.prepare("DELETE FROM contact_trash WHERE workspace_id=? AND owner_id=? AND id=?").run(workspace, owner, id);
+    },
+    dismissPair(workspace, owner, pair) {
+      database.prepare("INSERT INTO dismissed_contact_pairs(workspace_id,owner_id,pair) VALUES(?,?,?) ON CONFLICT DO NOTHING").run(workspace, owner, pair);
+    },
+    dismissedPairs(workspace, owner) {
+      const rows = database.prepare("SELECT pair FROM dismissed_contact_pairs WHERE workspace_id=? AND owner_id=?").all(workspace, owner) as { pair: string }[];
+      return rows.map(row => row.pair);
     },
 
     /* ---- Labels ---- */

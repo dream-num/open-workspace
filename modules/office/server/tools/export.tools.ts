@@ -3,7 +3,7 @@ import type { Events } from "@open-workspace/server-core/events";
 import { officeEvents } from "./events.ts";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import { fileEntrySchema, type WorkspaceFile } from "@open-workspace/core/files";
+import { fileEntrySchema, UNIVER_RELEASE, type WorkspaceFile } from "@open-workspace/core/files";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import type { DocumentExporter } from "../conversions.ts";
@@ -11,7 +11,7 @@ import type { Collaboration } from "../collaboration.ts";
 import { productDefaults } from "@open-workspace/core/localization";
 import type { Tasks } from "@open-workspace/server-core/tasks";
 import type { OfficeRepository } from "../locale/repository.ts";
-import { UNIVER_RELEASE, type DocumentLocales } from "../locale/settings.ts";
+import type { DocumentLocales } from "../locale/settings.ts";
 import { capability, command, id, present } from "./define.ts";
 import { csvOptions, exportable, formatOf, formats, mediaTypes } from "./export.ts";
 

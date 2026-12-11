@@ -4,7 +4,7 @@ import { cell, downloadSnapshot, firstSheet, menu, openProduct, saved, SERVER, s
 
 /*
  * Google Drive standard Office original preview + Edit-copy confirmation flow:
- *  1. Uploading an Office file (prices.xlsx) keeps the original with an XLSX format badge
+ *  1. Uploading an Office file (prices.xlsx) keeps the original with a spreadsheet icon
  *     and shows a non-blocking quick-action toast (Preview / Edit copy).
  *  2. Double-clicking the original Office file opens an inline read-only Univer preview
  *     without creating a duplicate file or allowing accidental edits.
@@ -19,12 +19,14 @@ test.beforeEach(startEmpty);
 test("uploads Office original, previews read-only without duplicating, confirms copy creation, and opens native copy directly", async ({ page, request }) => {
   test.setTimeout(120_000);
 
-  // 1. Upload prices.xlsx with default settings (Convert uploads off): original kept + format badge + toast.
+  // 1. Upload prices.xlsx with default settings (Convert uploads off).
   await page.goto("/#/files");
   await page.getByLabel("File upload").setInputFiles("tests/fixtures/prices.xlsx");
 
   const originalCard = cell(page, "prices.xlsx");
   await expect(originalCard).toBeVisible();
+  await expect(originalCard.locator(".dr-card-head use")).toHaveAttribute("href", /#file-sheet$/);
+  await expect(originalCard.locator(".dr-card-head strong")).toHaveText("prices");
   await expect(originalCard.getByTestId("drive-format-badge")).toHaveText("XLSX");
 
   const toast = page.locator(".dr-toast");
@@ -41,7 +43,13 @@ test("uploads Office original, previews read-only without duplicating, confirms 
 
   // 2. Double-clicking prices.xlsx opens inline read-only Office preview without creating any duplicate.
   await originalCard.dblclick();
+  await expect(page.getByRole("heading", { name: "prices.xlsx" })).toHaveText("prices");
   await expect(page.getByTestId("drive-preview-original-badge")).toHaveText("XLSX · Original · Read-only");
+  const pendingDownload = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download", exact: true }).click();
+  const download = await pendingDownload;
+  expect(download.suggestedFilename()).toBe("prices.xlsx");
+  expect(await readFile((await download.path())!)).toEqual(originalBytes);
 
   const previewHost = page.getByTestId("drive-office-preview-host");
   await expect(previewHost).toBeVisible({ timeout: 30_000 });
@@ -134,6 +142,7 @@ test("previews an exported PowerPoint original and keeps its bytes when opening 
   const renderErrors: string[] = [];
   page.on("pageerror", error => renderErrors.push(error.message));
   await cell(page, name).dblclick();
+  await expect(page.getByRole("heading", { name })).toHaveText("Review");
   const host = page.getByTestId("drive-office-preview-host");
   await expect(host).toHaveAttribute("data-state", "ready", { timeout: 30_000 });
   await expect(host.locator("canvas:visible").first()).toBeVisible();

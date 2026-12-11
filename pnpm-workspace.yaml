@@ -24,7 +24,7 @@ onlyBuiltDependencies:
 # In the pinned Node SDK the render-runtime import is used only in index.d.ts.
 # The browser runtime belongs to the isolated cover service. Recheck this edge on SDK upgrades.
 overrides:
-  "@univer-cli/headless-univer@1.6.0>@univer-cli/univer-render-runtime": "-"
+  "@univer-cli/headless-univer@1.7.0-alpha.1>@univer-cli/univer-render-runtime": "-"
   "cross-spawn@>=7.0.0 <7.1.1": "^7.1.1"
   "minimatch@>=11.0.6 <=11.0.9": "^11.0.10"
   "js-yaml@>=4.0.0 <4.3.2": "^4.3.2"

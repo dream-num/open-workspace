@@ -44,7 +44,7 @@ test("edits and restores a spreadsheet with a live formula and custom formatting
   await size.fill("16");
   await size.press("Enter");
   const exported = await downloadSnapshot(page);
-  expect(exported.sdk).toBe("1.6.0");
+  expect(exported.sdk).toBe("1.7.0-alpha.1");
   const sheet = exported.data.sheets[exported.data.sheetOrder[0]];
   expect(sheet.cellData[0][0].v).toBe("Revised category");
   expect(sheet.cellData[1][3].f).toBe("=B2-C2");

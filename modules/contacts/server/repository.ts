@@ -1,7 +1,9 @@
-import type { Contact, ContactLabel, DuplicatePair, OtherContact, OtherContactSource, SharedExternalContact } from "@open-workspace/contacts-contracts";
+import type { TrashedContact, Contact, ContactLabel, DuplicatePair, OtherContact, OtherContactSource, SharedExternalContact } from "@open-workspace/contacts-contracts";
 import { token } from "@open-workspace/server-core/module";
 
 export type { Contact, ContactLabel, DuplicatePair, OtherContact, OtherContactSource, SharedExternalContact };
+
+export interface ArchivedContact extends TrashedContact { keeperBefore?: Contact; keeperVersion?: number }
 
 export interface StoredOtherContact extends OtherContact {
   dismissed: boolean;
@@ -15,6 +17,16 @@ export interface ContactsRepository {
   modified(workspace: string, owner: string, id: string): Promise<number | undefined>;
   save(workspace: string, owner: string, contact: Contact): Promise<void>;
   remove(workspace: string, owner: string, id: string): Promise<void>;
+
+  archive(workspace: string, owner: string, entry: ArchivedContact): Promise<void>;
+  archived(workspace: string, owner: string, cutoff: number): Promise<ArchivedContact[]>;
+  recordFrequency(workspace: string, owner: string, id: string, count: number): Promise<void>;
+  frequencies(workspace: string, owner: string): Promise<{ id: string; count: number }[]>;
+  sweepTrash(cutoff: number): Promise<void>;
+  expire(workspace: string, owner: string, cutoff: number): Promise<void>;
+  forget(workspace: string, owner: string, id: string): Promise<void>;
+  dismissPair(workspace: string, owner: string, pair: string): Promise<void>;
+  dismissedPairs(workspace: string, owner: string): Promise<string[]>;
 
   /* ---- Labels (BP50) ---- */
   listLabels(workspace: string, owner: string): Promise<ContactLabel[]>;

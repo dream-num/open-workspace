@@ -99,7 +99,7 @@ export function createCoverQueue(options: CoverQueueOptions): CoverQueue {
     }
   }
 
-  async function renderAndStore(workspace: string, fileId: string, source: CoverSource): Promise<StoredCover> {
+  async function renderAndStore(workspace: string, fileId: string, source: CoverSource, followSave = true): Promise<StoredCover> {
     const cached = await store.read(workspace, fileId, source.revision);
     if (cached) return cached;
 
@@ -122,6 +122,12 @@ export function createCoverQueue(options: CoverQueueOptions): CoverQueue {
       if (!current || current.inTrash || current.protected) {
         await store.remove(workspace, fileId).catch(() => undefined);
         throw new WorkspaceError(current?.protected ? "forbidden" : "not_found", current?.protected ? "This file is protected." : "File not found.");
+      }
+      // A person or an agent can finish a write while Chromium draws the previous revision.
+      // Join the new draw once. Further edits are coalesced by the ordinary save queue.
+      if (current.revision > source.revision && (current.snapshot || current.blobKey)) {
+        if (followSave) return renderAndStore(workspace, fileId, current, false);
+        throw new WorkspaceError("unavailable", "The file was updated while drawing its cover. Retry with the newest revision.");
       }
       await store.write(workspace, fileId, source.revision, rendered);
       return { ...rendered, revision: source.revision };

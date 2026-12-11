@@ -115,8 +115,10 @@ for (const kind of ["sqlite", "postgres"] as const) {
     assert.deepEqual(acl.resource, file);
     assert.equal(acl.key, first.key);
     assert.ok(acl.version > first.version);
-    const [backfill] = await repository.searchChanges("default", start, 1);
-    assert.deepEqual(backfill, { key: first.key, version: acl.version });
+    const [content] = await repository.searchChanges("default", start, 1);
+    assert.deepEqual(content, first, "an ACL refresh cannot move pending content past a page boundary");
+    const [backfill] = await repository.searchChanges("default", content, 1);
+    assert.deepEqual(backfill, acl);
     await repository.saveSearchCheckpoint("default", remote, start, backfill);
     assert.deepEqual(await repository.searchCheckpoint("default", local), first);
     assert.equal(await repository.searchLag("default", first), 1);

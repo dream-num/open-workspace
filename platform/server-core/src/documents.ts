@@ -217,6 +217,13 @@ export interface NewFilePart {
   fileName?: string;
   /** How many bytes will arrive, when known before they do: quota and the limit are then asked before the first byte. */
   size?: number;
+  /**
+   * The content that names the part is kept apart from the file's main content until a person merges it, as an Office
+   * worktree is (AP5): an agent's part is then taken although the document's owner asks that agent changes be reviewed
+   * (AGP-053), since what is reviewed is the content that names it, not bytes nothing in the file shows yet. Only a
+   * server module says so; access, the lock, Trash, the protection, the quota and the limits are asked as always.
+   */
+  forDraft?: boolean;
 }
 
 /** Module-owned content and authorization for versioned file covers. */

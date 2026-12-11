@@ -99,7 +99,7 @@ export const media: ServerModule = {
     const files = imageFiles({ documents, blobs: services.find(BLOB_STORAGE)?.area("blobs"), tasks: services.find(TASKS), renderer, log: context.app.log });
     return { capabilities: [
       ...capabilities(files),
-      ...pictureCapabilities({ files, documents, renderer, events: services.find(EVENTS), disclosure: () => services.find(AI_DISCLOSURE_PORT) }),
+      ...pictureCapabilities({ files, documents, renderer, tasks: services.find(TASKS), events: services.find(EVENTS), disclosure: () => services.find(AI_DISCLOSURE_PORT) }),
     ] };
   },
 };

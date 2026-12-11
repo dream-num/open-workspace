@@ -191,6 +191,23 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(await images(), 2);
   });
 
+  test(`${engine}: a picture larger than a part of a file may be is refused before an image file is made, for a program and for Drive's Edit`, async (context) => {
+    const { app, upload, run, listed } = await workspace(context, engine, { WORKSPACE_FILES_MAX_PART_MEGABYTES: "1" });
+    const ada = await app.person("ada", "member");
+    const large = await upload("Large.png", "image/png", png(800, 600, "x".repeat(1024 * 1024)), ada), small = await upload("Small.png", "image/png", png(80, 60), ada);
+    const refused = await run("media.image.create", { file: large }, ada);
+    assert.equal(refused.state, "failed");
+    assert.match(refused.error.message, /1 MB/);
+    const edit = (id: string, body: object = { kind: "image", asPart: true }) => app.call("POST", routes.fileConversion(id), body, ada);
+    const edited = await edit(large);
+    assert.equal(edited.status, 400, JSON.stringify(edited.body));
+    assert.deepEqual(edited.body.detail, { reason: "too_large", limit: 1024 * 1024 });
+    assert.deepEqual((await listed(ada)).filter((file) => file.kind === "image"), []);
+    assert.equal((await edit(small)).status, 201);
+    // An editor that keeps the bytes as its file's content, as Office does, is held to no part's limit.
+    assert.equal((await edit(large, { kind: "doc" })).status, 201);
+  });
+
   test(`${engine}: a HEIC becomes an image file once the service's operator has added a reader`, async (context) => {
     const service = await renderer(context);
     const { app, ended, upload, bytes, listed } = await workspace(context, engine, { WORKSPACE_COVERS_URL: service.address });

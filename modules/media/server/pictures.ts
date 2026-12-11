@@ -8,6 +8,7 @@ import type { AiDisclosurePort } from "@open-workspace/server-core/ai-disclosure
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import type { Events } from "@open-workspace/server-core/events";
+import type { Tasks } from "@open-workspace/server-core/tasks";
 import { mediaEvents } from "./events.ts";
 import { headerOf, retriedId, stateOf, type ImageFiles, type State } from "./files.ts";
 import { MAX_SENT_BYTES, pictureRefused, RENDERER_MISSING, type PictureRenderer } from "./renderer.ts";
@@ -22,6 +23,7 @@ export interface PicturesOptions {
   files: ImageFiles;
   documents: Documents;
   renderer: PictureRenderer;
+  tasks: Tasks | undefined;
   events: Events | undefined;
   disclosure(): AiDisclosurePort | undefined;
 }
@@ -32,12 +34,20 @@ type Format = keyof typeof FORMATS;
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 const named = (name: string | undefined) => name?.trim() || undefined;
 
-export function pictureCapabilities({ files, documents, renderer, events, disclosure }: PicturesOptions): Capability[] {
+export function pictureCapabilities({ files, documents, renderer, tasks, events, disclosure }: PicturesOptions): Capability[] {
   /** Beside a file when the caller may add there, as a copy goes; at the top of their files otherwise. */
   const beside = async (context: ExecutionContext, file: WorkspaceFile) =>
     file.parentId && await documents.allowed(callerOf(context), file.parentId, "create_child") ? file.parentId : null;
-  /** What a file said of its origin holds for what is made of it (BP65). */
-  const passOn = (workspace: string, from: string, to: string) => disclosure()?.copyDisclosure(workspace, "drive.file", from, to).catch(() => undefined);
+  /**
+   * What a file said of its origin holds for what is made of it (BP65). A task that was cut off before this does it
+   * when it runs again, and one that did it once does not do it twice.
+   */
+  async function passOn(workspace: string, from: string, to: string) {
+    try {
+      const port = disclosure();
+      if (port && !(await port.summariesFor(workspace, "drive.file", [to])).has(to)) await port.copyDisclosure(workspace, "drive.file", from, to);
+    } catch { /* The new file stands without it. */ }
+  }
 
   /** The bytes a picture arrives as: an upload's, for someone who may take a copy of it, or what the call carries. */
   async function arrived(context: ExecutionContext, { file: id, data }: { file?: string; data?: string }) {
@@ -88,6 +98,7 @@ export function pictureCapabilities({ files, documents, renderer, events, disclo
     },
     async run({ file, data, name, folder }, context, signal) {
       const caller = callerOf(context), { workspace } = caller;
+      const attempts = async () => context.taskId ? (await tasks?.get(context.taskId))?.attempts : undefined, attempt = await attempts();
       // A task that runs again finds what it made the first time, and goes on from there.
       let id = randomUUID() as string;
       for (let round = 0; context.taskId; round++) {
@@ -95,7 +106,10 @@ export function pictureCapabilities({ files, documents, renderer, events, disclo
         if (!(await documents.entry(workspace, id))?.inTrash) break;
       }
       const begun = await documents.entry(workspace, id);
-      if (begun?.savedAt) return stateOf(await files.opened(context, id, false));
+      if (begun?.savedAt) {
+        if (file) await passOn(workspace, file, id);
+        return stateOf(await files.opened(context, id, false));
+      }
       // Everything that may refuse the picture comes before the file is made.
       const { bytes, upload } = await arrived(context, { file, data });
       const picture = await keepable(bytes, signal);
@@ -110,9 +124,10 @@ export function pictureCapabilities({ files, documents, renderer, events, disclo
         }
       }
       if (!begun) {
+        const parentId = folder !== undefined ? folder : upload ? await beside(context, upload) : null;
+        await documents.checkPart?.(caller, parentId, picture.bytes.length);
         await documents.create(caller, {
-          id, kind: IMAGE_KIND, name: named(name) ?? (upload ? upload.name.replace(/\.[^.]+$/, "") || upload.name : "Untitled image"),
-          parentId: folder !== undefined ? folder : upload ? await beside(context, upload) : null,
+          id, kind: IMAGE_KIND, name: named(name) ?? (upload ? upload.name.replace(/\.[^.]+$/, "") || upload.name : "Untitled image"), parentId,
         }, undefined, undefined, upload && { source: upload.id, previous: async () => undefined });
       }
       try {
@@ -126,8 +141,10 @@ export function pictureCapabilities({ files, documents, renderer, events, disclo
           await events?.publish(context, mediaEvents.created.type, { id, ...(upload ? { source: upload.id } : {}) }, { subject: id });
         });
       } catch (error) {
-        // An image file without its picture opens in no editor. Trash is as far as a program takes a file away.
-        await documents.trash?.(caller, id).catch(() => undefined);
+        // An image file without its picture opens in no editor. Trash is as far as a program takes a file away. A task
+        // that went to another attempt meanwhile leaves the file to that one, which fills it or has filled it.
+        const lost = (signal?.reason as Error | undefined)?.message === "lost" || await attempts() !== attempt;
+        if (!lost && !(await documents.entry(workspace, id))?.savedAt) await documents.trash?.(caller, id).catch(() => undefined);
         throw error;
       }
       if (upload) await passOn(workspace, upload.id, id);

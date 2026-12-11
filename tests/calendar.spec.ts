@@ -62,6 +62,40 @@ test("the week is laid out with Google Calendar's measures", async ({ page }) =>
   await expect(page.locator(".cal-month-row")).toHaveCount(5);
 });
 
+test("Calendar search keeps the original view, finds occurrences across years and opens their details", async ({ page, request }) => {
+  const record = await capability<{ id: string }>(request, "calendar.event.create", {
+    title: "Orion review", description: "Navigation acceptance", location: "Room Orion",
+    time: { kind: "allDay", start: "2028-04-17", end: "2028-04-18" }, recurrence: "FREQ=YEARLY;COUNT=2",
+  });
+  try {
+    await page.goto("/#/calendar/month/2026-11-20");
+    const modes = page.getByRole("group", { name: "Calendar and Tasks" });
+    await modes.getByRole("link", { name: "Tasks", exact: true }).click();
+    await expect(page).toHaveURL(/#\/calendar\/tasks$/);
+    await modes.getByRole("link", { name: "Calendar", exact: true }).click();
+    await expect(page).toHaveURL(/month\/2026-11-20$/);
+    await page.getByRole("button", { name: "Search", exact: true }).click();
+    const field = page.getByRole("searchbox", { name: "Search" });
+    await expect(field).toBeFocused();
+    await page.getByRole("button", { name: "Search options" }).click();
+    await page.getByLabel("Where", { exact: true }).fill("orion");
+    await field.fill("navigation acceptance");
+    await field.press("Enter");
+    const results = page.getByRole("button", { name: /Orion review/ });
+    await expect(results).toHaveCount(2);
+    await results.last().click();
+    await expect(dialog(page, "Orion review")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await field.fill("no-such-event-4762");
+    await field.press("Enter");
+    await expect(page.getByRole("status").filter({ hasText: "No results found" })).toBeVisible();
+    await page.getByRole("button", { name: "Back to Calendar" }).click();
+    await expect(page).toHaveURL(/month\/2026-11-20$/);
+  } finally {
+    await capability(request, "calendar.event.delete", { event: record.id });
+  }
+});
+
 test("drag-to-select multi-time and multi-day spans, move/resize timed events, and switch all 6 views with shortcuts", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/#/calendar/week/2026-11-20");
@@ -78,6 +112,10 @@ test("drag-to-select multi-time and multi-day spans, move/resize timed events, a
 
   const quick = dialog(page, "New event");
   await expect(quick).toBeVisible();
+  await expect(quick.getByLabel("Start time")).toBeHidden();
+  await quick.locator("summary").focus();
+  await page.keyboard.press("Enter");
+  await expect(quick.getByLabel("Start time")).toBeVisible();
   await expect(quick.getByLabel("Start time")).toHaveValue("10:00");
   await expect(quick.getByLabel("End time")).toHaveValue("12:00");
   await quick.getByLabel("Add title").fill("Sprint planning");
@@ -147,9 +185,12 @@ test("an event is made from the grid, opened, changed and deleted, and the dialo
   await side(page).getByRole("button", { name: "Create", exact: true }).click();
   await side(page).getByRole("menuitem", { name: "Event", exact: true }).click();
   const made = dialog(page, "New event");
-  await expect(made).toHaveCSS("width", "448px");
+  await expect(made.locator(".cal-editor-columns")).toHaveCSS("display", "grid");
   await expect(made).toHaveCSS("border-radius", "28px");
   await made.getByLabel("Add title").fill("Design review");
+  await made.getByLabel("Repeat", { exact: true }).press("Space");
+  await page.keyboard.press("Escape");
+  await expect(made.getByLabel("Add title")).toHaveValue("Design review");
   await made.getByLabel("Start date").fill("2026-11-20");
   await made.getByLabel("Start time").fill("10:00");
   await made.getByLabel("End time").fill("11:00");
@@ -273,6 +314,12 @@ test.describe("with accounts", () => {
         await hedy.getByLabel("Search for people").press("Enter");
         await expect(side(hedy).getByRole("list", { name: "People shown" })).toContainText("Grace Hopper");
         await expect(hedy.locator("body")).not.toContainText("Numbers");
+        const search = { from: "2022-01-01T00:00:00Z", to: "2032-01-01T00:00:00Z", timeZone: "UTC", search: { words: stamp } };
+        expect((await call<{ occurrences: Occurrence[] }>(hedy, "calendar.event.list", search)).occurrences).toEqual([]);
+        await call(grace, "calendar.event.update", { event: made.id, expectedVersion: 1, visibility: "private" });
+        await call(grace, "calendar.access.share", { calendar: hers.id, subject: { kind: "user", id: mine.owner.id }, level: "read" });
+        expect((await call<{ occurrences: Occurrence[] }>(hedy, "calendar.event.list", search)).occurrences).toEqual([]);
+        expect((await call<{ occurrences: Occurrence[] }>(grace, "calendar.event.list", search)).occurrences).toHaveLength(1);
       } finally {
         await call(grace, "calendar.event.delete", { event: made.id });
         await call(grace, "calendar.access.remove", { calendar: hers.id, subject: { kind: "user", id: mine.owner.id } });
@@ -435,19 +482,16 @@ test.describe("with accounts, default conferencing policy", () => {
       await expect(setting.locator(".ad-value")).toHaveText("On");
       restoreSetting = true;
 
-      // (b) Member creates a new event with a guest -> Open Meet conferencing is automatically pending -> saved -> EventDetails opens Meet cleanly.
+      // A guest selected on the grid and the default Meet policy survive the handoff to the full editor.
       await visit(grace, "#/calendar/week/2027-05-06");
-      await side(grace).getByRole("button", { name: "Create", exact: true }).click();
-      await side(grace).getByRole("menuitem", { name: "Event", exact: true }).click();
+      await grace.locator('.cal-column[data-day="2027-05-06"]').click({ position: { x: 20, y: 480 } });
       const autoDialog = dialog(grace, "New event");
       const autoTitle = `Policy sync ${stamp}`;
       await autoDialog.getByLabel("Add title").fill(autoTitle);
-      await autoDialog.getByLabel("Start date").fill("2027-05-06");
-      await autoDialog.getByLabel("Start time").fill("10:00");
-      await autoDialog.getByLabel("End time").fill("11:00");
-      await expect(autoDialog.getByRole("button", { name: "Add Open Meet video conferencing", exact: true })).toBeVisible();
       await autoDialog.getByLabel("Add guests").fill("Hedy Lamarr");
-      await autoDialog.getByLabel("Add guests").press("Enter");
+      await autoDialog.getByRole("option", { name: /Hedy Lamarr/ }).click();
+      await expect(autoDialog.getByText("Open Meet video conferencing will be added when saved")).toBeVisible();
+      await autoDialog.getByRole("button", { name: "More options" }).click();
       await expect(autoDialog.getByRole("list", { name: "Guests" })).toContainText("Hedy Lamarr");
       await expect(autoDialog.getByText("Open Meet video conferencing will be added when saved")).toBeVisible();
       await autoDialog.getByRole("button", { name: "Save", exact: true }).click();

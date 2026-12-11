@@ -1357,7 +1357,7 @@ export function createChat(deps: ChatDeps) {
   async function recordSent(context: ExecutionContext, conversation: StoredConversation, files: readonly string[]) {
     if (!files.length || !documents?.sent) return;
     try {
-      await documents.sent(callerOf(context), files, { app: "chat", place: conversation.id, name: (await placeName(context, conversation)).slice(0, 200) });
+      await documents.sent(callerOf(context), files, { app: "chat", place: conversation.id, resource: CONVERSATION, name: (await placeName(context, conversation)).slice(0, 200) });
     } catch (error) {
       deps.log?.(error);
     }
@@ -3766,7 +3766,10 @@ export function createChat(deps: ChatDeps) {
           const theirs: ExecutionContext = { workspace: context.workspace, role: roles.get(member.user), actor: { id: member.user, name: personOf(people, member.user).name, kind: "person" }, scopes: ["read"], channel: context.channel, requestId: context.requestId };
           if (!await documents.allowed(callerOf(theirs), file, "read")) cannot.push(personOf(people, member.user));
         }
-        out.push({ file: cards.get(file)!, cannotOpen: cannot, canShare: Boolean(cards.get(file)?.canShare) });
+        const canShare = Boolean(cards.get(file)?.canShare);
+        // The roles the sender may give, where Drive says: the dialog offers no other, and none above their own (OD3).
+        const grantable = canShare ? await documents?.grantable?.(callerOf(context), file) : undefined;
+        out.push({ file: cards.get(file)!, cannotOpen: cannot, canShare, ...(grantable ? { grantable } : {}) });
       }
       return { conversation: conversation.id, external: members.some((member) => roles.get(member.user) === "guest"), files: out };
     },

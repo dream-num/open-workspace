@@ -689,7 +689,7 @@ test("CAT-15, CAT-16, CAT-17 and CAT-32: files are cards resolved for each reade
   const sent = await call<ChatMessage>("chat.message.send", { conversation: room.id, text: "the workbook", files: ["book"] }, as("ada"));
   assert.deepEqual(sent.files, [{ id: "book", state: "ok", name: "Budget.xlsx", kind: "sheet", canShare: true }]);
   // Where the file was sent is recorded on it, in Drive (OD3).
-  assert.deepEqual(drive.sent, [{ file: "book", app: "chat", place: room.id, name: room.name, by: "ada" }]);
+  assert.deepEqual(drive.sent, [{ file: "book", app: "chat", place: room.id, resource: "chat.conversation", name: room.name, by: "ada" }]);
   // A reader without access sees a restricted card, and nothing of its name (CAT-15).
   const theirs = (await call<Page>("chat.message.list", { conversation: room.id }, as("grace"))).messages.find((message) => message.id === sent.id)!;
   assert.deepEqual(theirs.files, [{ id: "book", state: "restricted" }]);

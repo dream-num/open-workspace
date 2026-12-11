@@ -405,6 +405,7 @@ export const fileAccessOf = (check: FileCheck): FileAccessCheck => ({
     file: { id: entry.file.id, ...(entry.file.name ? { name: entry.file.name } : {}), ...(entry.file.kind ? { kind: entry.file.kind } : {}) },
     cannotOpen: entry.cannotOpen.map((person) => ({ kind: "user" as const, id: person.id, name: person.name })),
     canShare: entry.canShare,
+    ...(entry.grantable ? { grantable: entry.grantable } : {}),
   })),
 });
 

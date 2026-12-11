@@ -101,7 +101,7 @@ function createMockDrive(initial: MockEntry[] = []) {
   const canRead = (caller: Caller, entry: MockEntry) =>
     entry.owner === caller.user || Boolean(entry.readableBy?.has(caller.user));
 
-  const sent: { files: readonly string[]; app: string; place: string; name?: string }[] = [];
+  const sent: { files: readonly string[]; app: string; place: string; resource: string; name?: string }[] = [];
   const documents: Required<Pick<Documents, "find" | "capabilities" | "create" | "entry" | "children" | "trash" | "bytes" | "sent">> = {
     // Where files were sent (OD3), as Drive would record it.
     async sent(_caller, files, place) { sent.push({ files, ...place }); },
@@ -587,7 +587,7 @@ test("copilot.run.start persists attachments, renders prompt hints, passes visio
   assert.equal(started.attachments?.length, 3);
   assert.equal(started.context, undefined);
   // The files record that they were given in this conversation (OD3).
-  assert.deepEqual(drive.sent.map((entry) => [entry.files, entry.app, entry.place, entry.name]), [[["pdf-1", "sheet-1", "img-1"], "copilot", started.session, "Please review these files."]]);
+  assert.deepEqual(drive.sent.map((entry) => [entry.files, entry.app, entry.place, entry.resource, entry.name]), [[["pdf-1", "sheet-1", "img-1"], "copilot", started.session, "copilot.session", undefined]]);
   const startedEvent = events.find((e) => e.type === "run.started");
   assert.equal(startedEvent?.type, "run.started");
   assert.equal(startedEvent.attachments?.length, 3);

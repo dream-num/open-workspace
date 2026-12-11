@@ -1724,7 +1724,6 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       const traced = connectorMention && !resolved && !timing.calendar && !profile.policy?.text
         && !(preferences.value && preferences.source !== "person") && !profile.items.name.value && !profile.items.language.value;
       const storedAttachments = turnAttachments?.attachments.length ? turnAttachments.attachments : undefined;
-      let sessionTitle: string | undefined;
       const baseContext = resolved
         ? {
             moduleId: resolved.moduleId,
@@ -1772,7 +1771,6 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         if (turns.some((run) => !endedStates.includes(run.state))) throw new WorkspaceError("conflict", "Copilot is still answering in this conversation. Stop it or wait for it first.");
         const agentName = privateChat ? (await store.agent(context.workspace, context.actor.id))?.name : undefined;
         const title = agentName ?? found?.title ?? prompt.replace(/\s+/g, " ").slice(0, 80);
-        sessionTitle = title;
         const session: StoredSession = { id: sessionId, workspace: context.workspace, user: context.actor.id, title, createdAt: found?.createdAt ?? at, updatedAt: at };
         await store.putSession(session);
         await store.putRun(record);
@@ -1789,10 +1787,11 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         }
         return { ...view(kept.record, kept.live), resumeAfter: kept.live?.events.length ?? 0 };
       }
-      // OD3 (decision 0093, point 7): the files attached record that they were given in this conversation. The turn is
-      // started already; a record Drive cannot write does not stop it.
+      // OD3 (decision 0093, point 7): the files attached record that they were given in this conversation, without its
+      // title, which is the person's own words and goes with the conversation. The turn is started already; a record
+      // Drive cannot write does not stop it.
       if (storedAttachments?.length && options.documents?.sent) {
-        await options.documents.sent(callerOf(context), storedAttachments.map((attachment) => attachment.id), { app: "copilot", place: sessionId, ...(sessionTitle ? { name: sessionTitle } : {}) }).catch(() => undefined);
+        await options.documents.sent(callerOf(context), storedAttachments.map((attachment) => attachment.id), { app: "copilot", place: sessionId, resource: "copilot.session" }).catch(() => undefined);
       }
       const live: Live = {
         record, base: context, role: context.role, scopes: context.scopes, events: [], listeners: new Set(), asks: new Map(), gates: new Map(), humanApprovedCalls: new Set(), texts: new Map(), stopping: false, ended: false,

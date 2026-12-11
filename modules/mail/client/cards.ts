@@ -19,6 +19,7 @@ export function cardAccessOf(checks: readonly MailCardCheck[]): FileAccessCheck 
   const files = checks.map((check) => ({
     file: { id: check.file, name: check.name },
     canShare: check.share,
+    ...(check.grantable ? { grantable: check.grantable } : {}),
     cannotOpen: check.recipients.flatMap((recipient): FileRecipientWithout[] => {
       if (recipient.access === "open") return [];
       if (recipient.access === "outside") external = true;

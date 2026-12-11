@@ -11,6 +11,7 @@ import { mentionSchema } from "@open-workspace/chat-contracts/text";
 import { callViewSchema } from "@open-workspace/core/call";
 import { recipientCapabilities, type RuleRecipient, type RecipientSearchInput, type RecipientSearchResult } from "@open-workspace/core/recipient";
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
+import { SENDING_ROLES } from "@open-workspace/core/file-sending";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { agentFaceSchema, agentOwnerBadgeSchema } from "@open-workspace/core/agent-face";
@@ -1162,9 +1163,9 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
     namingFiles(query({
       id: "chat.file.check",
       acts: [{ act: "read", resource: "drive.file" }],
-      description: "Before sending Drive files to a conversation: says which of its members cannot open each, whether the caller may share each, and whether guests are in it, so access can be granted with chat.file.grant.",
+      description: "Before sending Drive files to a conversation: says which of its members cannot open each, whether the caller may share each and the roles they may give, and whether guests are in it, so access can be granted with chat.file.grant.",
       input: object({ conversation: conversationId, files: { type: "array", items: { type: "string" }, minItems: 1 } }, ["conversation", "files"]),
-      output: { type: "object", required: ["conversation", "external", "files"], properties: { conversation: { type: "string" }, external: { type: "boolean" }, files: { type: "array", items: { type: "object", properties: { file: fileCard, cannotOpen: { type: "array", items: person }, canShare: { type: "boolean" } } } } } },
+      output: { type: "object", required: ["conversation", "external", "files"], properties: { conversation: { type: "string" }, external: { type: "boolean" }, files: { type: "array", items: { type: "object", properties: { file: fileCard, cannotOpen: { type: "array", items: person }, canShare: { type: "boolean" }, grantable: { type: "array", items: { type: "string", enum: [...SENDING_ROLES] }, description: "The roles the caller may give on it: none above their own." } } } } } },
     }, (input, context) => chat.checkFiles(context, input as { conversation: string; files: string[] }))),
     query({
       id: "chat.link.resolve",

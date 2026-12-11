@@ -166,12 +166,6 @@
 .ml-preview-head dt { color: var(--ow-color-on-surface-muted); }
 .ml-preview-head dd { margin: 0; overflow-wrap: anywhere; }
 .ml-original { margin: 0; padding: 12px; border-radius: 8px; background: var(--ow-color-page); color: var(--ow-color-on-surface); font: 12px/18px var(--ow-font-family-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
-.ml-picker-search { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; border-radius: 20px; background: var(--ow-color-surface-container); color: var(--ow-color-on-surface-variant); }
-.ml-picker-search input { flex: 1; min-width: 0; border: 0; outline: 0; box-shadow: none; background: transparent; color: var(--ow-color-on-surface); font: 14px var(--ow-font-family-body); }
-.ml-picker { margin: 8px 0 0; padding: 0; list-style: none; }
-.ml-picker button { display: flex; align-items: center; gap: 12px; width: 100%; height: 40px; padding: 0 12px; border: 0; border-radius: 20px; background: transparent; color: var(--ow-color-on-surface); font: 14px var(--ow-font-family-body); text-align: start; cursor: pointer; }
-.ml-picker button:hover, .ml-picker button:focus-visible { background: var(--ow-color-state-hover-variant); outline: 0; }
-.ml-picker svg { flex: none; color: var(--ow-color-success); }
 .ml-compose-cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin: 8px 16px; padding: 0; list-style: none; }
 .ml-compose-card { display: flex; align-items: center; gap: 8px; max-width: 320px; height: 36px; padding-block: 0; padding-inline: 12px 4px; border: 1px solid var(--ow-color-outline-variant); border-radius: 8px; }
 .ml-compose-card svg { flex: none; color: var(--ow-color-success); }
@@ -216,7 +210,6 @@
 .ml-dialog { display: grid; gap: 12px; width: min(560px, 100%); max-height: calc(100dvh - 32px); overflow: auto; padding: 16px 24px 24px; border-radius: 28px; background: var(--ow-color-surface); color: var(--ow-color-on-surface);
   box-shadow: var(--ow-elevation-dialog); }
 .ml-dialog header { display: flex; align-items: center; justify-content: space-between; }
-.ml-file-picker-dialog { width: min(560px, calc(100vw - 32px)); }
 .ml-dialog h2 { margin: 0; font: 400 24px/32px var(--ow-font-family-display); color: var(--ow-color-on-surface); }
 .ml-providers { display: grid; gap: 12px; }
 .ml-providers .ml-outlined { width: 100%; justify-content: center; }

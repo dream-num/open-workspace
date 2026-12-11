@@ -95,7 +95,7 @@ export function fakeDrive() {
   const files = new Map<string, WorkspaceFile & { owner: string; readers: Set<string>; trashed?: boolean }>();
   const conversationGrants = new Map<string, Set<string>>();
   const uploadFolders = new Map<string, string>();
-  const sent: { file: string; app: string; place: string; name?: string; by: string }[] = [];
+  const sent: { file: string; app: string; place: string; resource: string; name?: string; by: string }[] = [];
   let membersOf: (conversation: string) => Promise<string[]> = async () => [];
   const reads = async (user: string, id: string) => {
     const file = files.get(id);
@@ -135,7 +135,7 @@ export function fakeDrive() {
       };
       const appFolder = ensure([caller.workspace, caller.user, place.app, ""].join("\u0000"), place.appName, null);
       const folder = ensure([caller.workspace, caller.user, place.app, place.place].join("\u0000"), place.placeName, appFolder);
-      return { app: place.app, place: place.place, folder, appFolder };
+      return { app: place.app, place: place.place, folder };
     },
     async sent(caller, ids, place) {
       for (const file of ids) if (await reads(caller.user, file)) sent.push({ file, ...place, by: caller.user });

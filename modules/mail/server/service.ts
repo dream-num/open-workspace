@@ -979,7 +979,7 @@ export function createMail(deps: {
       // mailbox. The message went already; a record Drive cannot write does not say it did not.
       const origin = deps.origin?.();
       const files = origin ? [...new Set(cardLinksOf(effectiveMessage.text ?? "", origin).map((card) => card.file))] : [];
-      if (files.length) await deps.documents?.sent?.(callerOf(context), files, { app: "mail", place: from, name: from }).catch(() => undefined);
+      if (files.length) await deps.documents?.sent?.(callerOf(context), files, { app: "mail", place: from, resource: MAILBOX_RESOURCE, name: from }).catch(() => undefined);
     }
     return outcome;
   }
@@ -1722,7 +1722,7 @@ export function createMail(deps: {
           answer.push(open ? { address, access: "open", user: open } : { address, access: "no_access", user: users[0] });
         } else answer.push({ address, access: domains.has(domainOf(address)) ? "unknown" : "outside" });
       }
-      return { mailbox: mailbox.address, file: file.id, name: file.name, share: await documents.allowed(caller, file.id, "share"), recipients: answer };
+      return { mailbox: mailbox.address, file: file.id, name: file.name, share: await documents.allowed(caller, file.id, "share"), ...(documents.grantable ? { grantable: await documents.grantable(caller, file.id) } : {}), recipients: answer };
     },
 
     /**

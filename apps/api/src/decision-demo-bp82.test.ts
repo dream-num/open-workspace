@@ -4,7 +4,6 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { AddressInfo } from "node:net";
 import { after, test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { pathToFileURL } from "node:url";
 import { API, routes, type Session } from "@open-workspace/core/api";
 import {
   DECISION_CAPABILITIES,
@@ -36,7 +35,7 @@ interface ModelStubHandle {
 
 async function loadModelStub(): Promise<{ STUB_KEY: string; startModelStub: () => Promise<ModelStubHandle> }> {
   const url = new URL("../../../tests/support/model-stub.mjs", import.meta.url);
-  return (await import(pathToFileURL(url.pathname).href)) as {
+  return (await import(url.href)) as {
     STUB_KEY: string;
     startModelStub: () => Promise<ModelStubHandle>;
   };

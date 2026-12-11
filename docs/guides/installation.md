@@ -132,6 +132,7 @@ Restart the Office processes one machine at a time. Select **Refresh node report
 | --- | --- |
 | `WORKSPACE_DATA` | The data directory |
 | `WORKSPACE_DATABASE` | `sqlite`, the default, or `postgres`. Anything else stops the server at start |
+| `WORKSPACE_SEARCH_ENGINE` | `tantivy` by default. Set `database` to disable the local index. Search uses the database when the binding is missing or the index is rebuilding. A current, approved OpenSearch index takes precedence. |
 | `WORKSPACE_SECRET_KEY` | The key the secrets kept in the database are sealed with, 32 bytes in base64 (`openssl rand -base64 32`). Without it a server keeps one in the data directory, `secret.key`. Several servers on one PostgreSQL are given the same key |
 | `WORKSPACE_CONFIG_FILE` | A JSON file of settings by key, such as `{"files.maxUploadMegabytes": 512}`, read before the variables, which override it |
 | `WORKSPACE_DATABASE_URL` | With `postgres`: the database's address, `postgres://user:password@host:5432/name`. Options such as `?sslmode=require` go at its end. It holds a password, so it goes in `.env.local` or the deployment's secrets, never in a file that is committed |

@@ -182,6 +182,16 @@ The notifications module's package ([its plan](../notifications/PLAN.md#mn1-in-p
 - [x] The owner's rule of 2026-12-10: the message delivered at once, only the mention's own alert held, for a name and for everyone (`chat.alert.requested`, `chat_mention_holds`, `raiseMentionAlert`); an edit that takes everyone out publishes the removal for every member
 - [ ] Whether a mention is also delivered into a conversation as a message: not settled ([notifications design, "Open"](../notifications/DESIGN.md#open))
 
+## RT1 Live delivery
+
+[RT1](https://github.com/dream-num/open-workspace/issues/1359) implements the [delivery design](DESIGN.md#live-delivery-at-scale). The load target remains a separate release gate under [0064](../../docs/decisions/0064-load-figures-wait-for-the-second-phase.md).
+
+1. Exercise local contention, rollback, unrelated organizations, mixed stores, idempotent retries and cursor order against PostgreSQL. Run the same message and reader contracts on SQLite and in memory.
+2. Compare bulk decisions to single checks through removal and a failed check. Exercise audience isolation, replay before live traffic, a slow reader, unsubscribe and session revocation with and without the Rust index.
+3. Build one dependency-free Wasm artifact, run its tests on Linux, Windows and macOS, and start the unconfigured server without it. Test a real three-primary Redis Cluster, including disconnect and resubscribe. Keep the compatible standalone service in the regular suite.
+4. Run the [built-in probe](../../tests/perf/chat-builtin.mts) on the base and candidate. Record offered and confirmed rate, send and receipt p95, missing, duplicate and wrong-room events. Vary active readers independently of membership. Compare sparse and dense [routing](../../tests/perf/chat-routing.mts) before enabling it.
+5. CAT-27 still requires the reference deployment with 100,000 historical messages, 1,000 people, two 500-member spaces and 100 sends/s. Measure visible insertion p95 within 1 s, notification p95 within 5 s, read propagation within 2 s and removal within 5 s. Repeat under a node restart and a broker interruption. Keep the release limitation until the full scenario passes.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

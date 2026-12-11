@@ -66,6 +66,10 @@ The five [SQLite adapters](src/sqlite/collaboration.ts) share `collaboration.sql
 
 The same-engine migration helpers upgrade the SDK's own schema versions. The Exchange service exports document content. Neither supplies the missing whole-store inventory and restore. A future transfer must verify original revisions, deletion markers, comment generations, worktree state and file hashes after restore. Until the SDK supplies that path, the two conversion commands examine tables for the presence of data in a read-only SQLite snapshot. Only SQLite internals and the SDK schema-version bookkeeping are excluded. The existing same-engine backup restores the complete file with its object data.
 
+## Writer admission (RT1)
+
+Before acquiring a connection, each process admits up to four writers for a single declared partition. A smaller pool reserves room for a reader and, when possible, an unrelated writer. Each successor rejoins the global queue at its tail on commit or rollback. Multi-part and whole-store transactions still enter the ordinary queue. PostgreSQL takes the same ordered locks in every case. [Decision 0100](../../docs/decisions/0100-chat-live-delivery.md) describes the cursor constraint.
+
 ## Settled
 
 By [decision 0010](../../docs/decisions/0010-postgresql-in-practice.md):

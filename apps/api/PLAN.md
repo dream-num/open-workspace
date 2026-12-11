@@ -58,6 +58,10 @@ Proves: CL-05 and CL-09 in `src/upgrade.test.ts` (PostgreSQL with an object stor
 
 - [x] Exercise the grant-item scenarios in `src/grant-items.test.ts` on both databases and both transports.
 
+## RT1 Live routing
+
+Pass the trusted optional artifact path from server configuration into the hub. Test the same WebSocket endpoint in the [built-in Chat probe](../../tests/perf/chat-builtin.mts) with either routing mode.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

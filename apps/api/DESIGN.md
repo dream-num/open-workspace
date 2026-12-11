@@ -35,6 +35,10 @@ For AP8.3 the API binds the public HTTPS transport for identity. Composed tests 
 
 The speaker-link integration tests inject the clock and a recorder for private requests. Signed Slack events, confirmation, and HTTP and MCP link management run through the composed server against its database.
 
+## Live routing (RT1)
+
+The API hands its configured local artifact path to the hub. Authentication, origin checks, ping, session rechecks and socket backpressure stay on the existing endpoint. [Installation](../../docs/guides/installation.md#optional-live-routing) covers selection and rollback.
+
 ## Open
 
 - Whether the cluster's release should follow only the machines that hold the stores, as built (N7): a gateway or an optional service keeps the release it joined with in its row, and does not hold the cluster back. Proposal: yes, since they are reached through the control listener only; their own compatibility is that listener's.

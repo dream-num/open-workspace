@@ -139,7 +139,7 @@ Restart the Office processes one machine at a time. Select **Refresh node report
 | `WORKSPACE_DATABASE_REPLICA_URL` | With `postgres`: a read replica's address, for reports and other reads that may be a little late ([below](#postgresql-with-a-standby)). It holds a password |
 | `WORKSPACE_DATABASE_POOL` | With `postgres`: the connections each process keeps at most, 10 by default |
 | `WORKSPACE_DATABASE_FAILOVER_WAIT` | With `postgres`: how long, in seconds, a call waits for the primary while it fails over before it is refused as one to try again, 60 by default |
-| `WORKSPACE_BUS` | The bus a cluster's machines share: `memory`, the default, for one machine, or the `redis://` or `rediss://` address of a Valkey ([below](#the-bus-between-machines)). It may hold a password |
+| `WORKSPACE_BUS` | The bus a cluster's machines share: `memory`, the default, for one machine, or the `redis://` or `rediss://` address of Redis or compatible Valkey ([below](#the-bus-between-machines)). It may hold a password |
 | `WORKSPACE_WEB_ROOT` | The built page (`pnpm build`, the `dist` folder) for the server to hand out at `/`, so that one process is the whole workspace. Without it the server answers its API alone and something else serves the page |
 | `WORKSPACE_WORKER` | Whether this process also delivers events and runs tasks: `embedded`, the default, beside the API; `off`, the API alone; `only`, the worker alone, listening for no requests. Processes on one database share the queues, so a deployment can run its API in some processes and its worker in others ([decision 0021](../decisions/0021-tasks-events-and-audit.md)) |
 | `WORKSPACE_ROLES` | What this process runs: `api`, `collab` and `worker` in any mix, or `gateway` alone; `ows start --roles` sets it. Without it, the roles the machine joined its cluster for, or all three on a machine of its own. It decides `WORKSPACE_WORKER`, which then needs no value ([cluster design](../design/cluster.md#3-roles)) |
@@ -315,12 +315,16 @@ What the workspace does while the primary fails over:
 
 **Upgrading one machine at a time.** The database lets machines of two releases in a row run side by side: a step of the schema only adds while the release before still runs, and a step that removes what an earlier release reads comes a release later. A machine whose release would remove what another machine still reads does not start, and says which machine to upgrade or remove first. `ows upgrade` takes the machines in turn ([operations](operations.md#8-upgrading-a-cluster-one-machine-at-a-time)).
 
+## Optional live routing
+
+The normal server needs no extra file, runtime or service. For a large population with sparse subscriptions, download the trusted `ows-live` artifact of the matching release's Live delivery workflow. Extract `ows_live.wasm` to a read-only location and set `WORKSPACE_LIVE_ROUTER` to its absolute path on each API server. Restart the API. A missing or invalid file fails startup. Unset the variable and restart to return to the built-in scan. The same artifact runs on Windows, macOS and Linux. See [the build](../../engines/PLAN.md#rt1-portable-live-routing) and [measurements](../../tests/perf/chat-live.md) before choosing it.
+
 ## The bus between machines
 
 The machines of a cluster share a bus that speaks the Redis protocol: committed events reach the live connections every machine holds, a changed setting drops every machine's cached copy, and presence is kept there ([cluster design](../design/cluster.md#4-what-the-machines-share)). One machine needs none: without `WORKSPACE_BUS` the bus stays in the process.
 
-- **Valkey 7.2 or later** (BSD-3-Clause), of one's own or managed; Redis 7.0 or later works over the same protocol. `WORKSPACE_BUS=redis://:password@valkey:6379`, or `rediss://` for TLS. A machine that joins the cluster is given the same value.
-- **Cluster mode** is found by itself: give one or more of its nodes, comma-separated, such as `redis://valkey-1:7000,redis://valkey-2:7000`; the client finds the rest and uses sharded pub/sub, so each channel lives on one shard.
+- For new clusters use an existing or managed **Redis** endpoint, for example `WORKSPACE_BUS=rediss://redis.example.com:6379`. Redis 7.2 is tested. Compatible Valkey 7.2 or later remains supported. Configure the same endpoint on all machines. Keep credentials in deployment secrets. Neither server ships in the workspace.
+- **Cluster mode** is found by itself: give one or more of its nodes, comma-separated, such as `rediss://redis-1:7000,rediss://redis-2:7000`; the client finds the rest and uses sharded pub/sub, so each channel lives on one shard.
 - The bus holds nothing authoritative and needs no backup. A server whose bus does not answer when it starts does not start. While the bus is away people go on working: what needs it, such as a new collaboration session, is refused with a retryable 503, and once it is back the machines catch up from the database.
 
 ## Backing up

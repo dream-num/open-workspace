@@ -103,6 +103,10 @@ Needs: migration 826; the repository's interface is Drive's.
 
 Proves: the files repository's contract on both databases; a moved installation reads the same declaration, names and mark in PostgreSQL (`src/tools/move.test.ts`); the stored-data checks of `pnpm check`.
 
+## RT1 Writer admission
+
+Hold one partition open, queue eight more writers on it and prove another organization progresses with three connections. Roll back the holder and drain the queue. Run the common retry, sequence and reader-role contracts on both engines.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

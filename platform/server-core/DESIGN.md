@@ -126,6 +126,10 @@ A person's own agent is asked here like an app (AP3 step 6, #480): its request n
 
 **Tasks.** A step refused with a waiting request does not fail its task: the queue puts it to `waiting`, with the refusal as its error and "A decision on request <id>." as what it waits for. A decision wakes every task that waits for the request (`Tasks.wake`). Before a task that waited is run, the queue asks where its request stands: still waiting, it waits on without running; approved, it runs; ended otherwise, it fails with that reason.
 
+## Live delivery (RT1)
+
+Each event groups only readers ready in the same microtask. The authorization port can return independent decisions in request order, with the usual single check for other resolvers. An optional [Rust index](../../engines/DESIGN.md) narrows candidates. Every candidate still passes the same gates. An API process can discard and rebuild the index by reconnecting clients. [Decision 0100](../../docs/decisions/0100-chat-live-delivery.md) covers failure and deployment.
+
 ## The bus between machines (N3)
 
 - One interface, `Bus` (`bus/bus.ts`): `publish` and `subscribe` on named channels, presence with an expiry, `state`, `ready` (a retryable `unavailable`, 503, with `retryAfter` 5 seconds, while the bus is down), and `onResume`, told since when it was down. Messages are hints: publishing while down answers `false` and throws nothing. `shared` says whether messages leave the process.

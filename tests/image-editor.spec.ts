@@ -263,6 +263,38 @@ test("the editor's menus do not wait for the picture's part, and a change made b
   expect(Buffer.compare(await partBytes(request, id, part.name), original)).toBe(0);
 });
 
+test("two people open the same file that keeps its picture inside, and the change of the one whose part landed last is saved", async ({ browser, page, request }) => {
+  test.setTimeout(120_000);
+  const { id, earlier } = await earlierFile(request, picture(120, 80));
+  const other = await browser.newContext({ baseURL: test.info().project.use.baseURL });
+  const second = await other.newPage();
+
+  // The second person opens it first, reading its revision, and the part their page puts is held on its way.
+  const put = await holdParts(second, id);
+  await second.goto(`/#/file/${id}`);
+  await expect.poll(put.held, { timeout: 30_000 }).toBe(1);
+
+  // The first person opens it and changes nothing: their part lands, and nothing is saved.
+  await page.goto(`/#/file/${id}`);
+  await opened(page);
+  await expect.poll(async () => (await partsOf(request, id)).length, { timeout: 30_000 }).toBe(1);
+  await page.waitForTimeout(1_000);
+  expect(await content(request, id)).toEqual(earlier);
+
+  // The second person's part lands too, the same bytes under the same name, and their first change is saved, since
+  // nobody else changed anything: it is not taken for a change made somewhere else.
+  put.release();
+  await opened(second);
+  await expect.poll(async () => (await partsOf(request, id)).length).toBe(1);
+  await turn(second);
+  await expect.poll(async () => (await content(request, id)).version, { timeout: 30_000 }).toBe(2);
+  await saved(second, 30_000);
+  await expect(second.getByText("changed somewhere else", { exact: false })).toHaveCount(0);
+  const [part] = await partsOf(request, id);
+  expect(await content(request, id)).toMatchObject({ version: 2, source: { part: part.name }, transform: { turns: 1 } });
+  await other.close();
+});
+
 test("a moving picture is refused with the reason", async ({ page }) => {
   // An animated PNG says so in an `acTL` chunk before its picture data; the editor shows one frame, so it refuses it.
   const still = picture(8, 8), marker = Buffer.from([0, 0, 0, 8, 0x61, 0x63, 0x54, 0x4c, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0]);

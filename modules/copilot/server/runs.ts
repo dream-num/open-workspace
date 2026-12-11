@@ -16,7 +16,7 @@ import { readableNow, type Audiences } from "@open-workspace/server-core/audienc
 import type { AudienceAnswers } from "@open-workspace/server-core/knowledge";
 import type { KnowledgePassage } from "@open-workspace/core/knowledge";
 import { FILE_RESOURCE_TYPE } from "@open-workspace/core/files";
-import type { Documents } from "@open-workspace/server-core/documents";
+import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import type { BlobStorage } from "@open-workspace/server-core/storage";
 import type { PlaceMemoryService } from "@open-workspace/server-core/place-memory";
 import { offeredInTurn, SHARED_PROMPT, SHARED_SOURCES_TOOL, sharedPrompt, sharedRules, sharedSources, type SharedOutcome, type SharedRun } from "./shared-place.ts";
@@ -264,7 +264,7 @@ export interface RunsOptions {
   audiences?: () => Audiences | undefined;
   audienceAnswers?: () => Pick<AudienceAnswers, "search"> | undefined;
   /** Optional Drive lookup for naming already audience-approved files in spoken citations (MA6; AGH-151) and resolving/reading turn attachments. */
-  documents?: Pick<Documents, "entry"> & AttachmentDocuments;
+  documents?: Pick<Documents, "entry"> & AttachmentDocuments & Partial<Pick<Documents, "sent">>;
   /** Optional blob storage area ("blobs") for loading raster image attachments as multimodal vision parts. */
   blobs?: Pick<BlobStorage, "read">;
   /** Checks whether the caller's active chat model accepts image input (`images-in`). */
@@ -1724,6 +1724,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       const traced = connectorMention && !resolved && !timing.calendar && !profile.policy?.text
         && !(preferences.value && preferences.source !== "person") && !profile.items.name.value && !profile.items.language.value;
       const storedAttachments = turnAttachments?.attachments.length ? turnAttachments.attachments : undefined;
+      let sessionTitle: string | undefined;
       const baseContext = resolved
         ? {
             moduleId: resolved.moduleId,
@@ -1771,6 +1772,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         if (turns.some((run) => !endedStates.includes(run.state))) throw new WorkspaceError("conflict", "Copilot is still answering in this conversation. Stop it or wait for it first.");
         const agentName = privateChat ? (await store.agent(context.workspace, context.actor.id))?.name : undefined;
         const title = agentName ?? found?.title ?? prompt.replace(/\s+/g, " ").slice(0, 80);
+        sessionTitle = title;
         const session: StoredSession = { id: sessionId, workspace: context.workspace, user: context.actor.id, title, createdAt: found?.createdAt ?? at, updatedAt: at };
         await store.putSession(session);
         await store.putRun(record);
@@ -1786,6 +1788,11 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           kept.live.mention = { ...kept.live.mention, operations: kept.live.mention.operations.filter(name => mention.operations.includes(name)) };
         }
         return { ...view(kept.record, kept.live), resumeAfter: kept.live?.events.length ?? 0 };
+      }
+      // OD3 (decision 0093, point 7): the files attached record that they were given in this conversation. The turn is
+      // started already; a record Drive cannot write does not stop it.
+      if (storedAttachments?.length && options.documents?.sent) {
+        await options.documents.sent(callerOf(context), storedAttachments.map((attachment) => attachment.id), { app: "copilot", place: sessionId, ...(sessionTitle ? { name: sessionTitle } : {}) }).catch(() => undefined);
       }
       const live: Live = {
         record, base: context, role: context.role, scopes: context.scopes, events: [], listeners: new Set(), asks: new Map(), gates: new Map(), humanApprovedCalls: new Set(), texts: new Map(), stopping: false, ended: false,

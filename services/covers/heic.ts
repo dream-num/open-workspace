@@ -45,7 +45,7 @@ export function heicDecoderFrom(env: NodeJS.ProcessEnv): HeicDecoder | undefined
     : { program, arguments: (input, output) => [input, output], turns: true };
 }
 
-export interface HeicLimits { maxSide: number; maxPixels: number; maxMemoryBytes: number }
+export interface HeicLimits { maxBytes: number; maxSide: number; maxPixels: number; maxMemoryBytes: number }
 
 /** The most a PNG of this many pixels takes: 16 bits for each of four channels, uncompressed, and what is said about them. */
 const mostBytes = (pixels: number) => pixels * 8 + 4 * 1024 * 1024;
@@ -68,7 +68,8 @@ export async function heicAsPng(bytes: Uint8Array, decoder: HeicDecoder, limits:
   const size = pictureHeader(bytes)?.size;
   if (!size) return "decode";
   if (size.width > limits.maxSide || size.height > limits.maxSide || size.width * size.height > limits.maxPixels) return "large";
-  const most = mostBytes(size.width * size.height);
+  // What it writes is a source like any other, so it is held to the bytes of one as well.
+  const most = Math.min(mostBytes(size.width * size.height), limits.maxBytes);
   const directory = await mkdtemp(join(tmpdir(), "workspace-picture-"));
   try {
     const input = join(directory, "picture.heic"), output = join(directory, "picture.png");

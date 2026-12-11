@@ -8,7 +8,7 @@ import { fileAsNow } from "@open-workspace/client-core/storage";
 import { Check, ChevronDown } from "@open-workspace/client-core/ui/icons";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { chatApi } from "./api";
-import { FileAccessDialog } from "./Dialogs";
+import { ConversationFileAccess } from "./Dialogs";
 
 /*
  * Conversation-aware access chip and manager menu for Drive file cards in Chat (LK3; CHAT-136).
@@ -228,7 +228,7 @@ export function FileCardAccess({
           {t("chat.giveAccess")}
         </button>
         {givingAccess && (
-          <FileAccessDialog
+          <ConversationFileAccess
             conversation={conversation}
             files={[card.ref.id]}
             onClose={() => setGivingAccess(false)}

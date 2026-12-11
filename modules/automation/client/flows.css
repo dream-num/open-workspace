@@ -626,6 +626,7 @@
 .fl-library .fl-mine tbody tr { height: 72px; }
 
 .fl-editor-page, .fl-editor-work { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
+:root:has(.ow-kept-dock > [data-kept="meet/call"]) .fl-editor-page { padding-block-end: calc(var(--ow-control-height-64) + 16px); }
 .fl-editor .fl-editor-body { margin-inline-start: 0; }
 .fl-editor-bar { flex-wrap: wrap; padding: 4px; gap: 4px; }
 .fl-editor-bar .fl-name { flex: 1; width: 140px; border-radius: var(--ow-radius-pill); background: var(--ow-color-surface); }

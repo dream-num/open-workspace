@@ -175,8 +175,10 @@ export const exchange: ServerModule = {
     const fileService = new UniverFileService(parts ? partsFileStore({ legacy: sdkFiles, ...parts }) : sdkFiles);
     services.provide(EMBEDDED_FILES, parts ? {
       // Named by the SHA-256 of the bytes: the same picture placed again is the same part, and nothing is to take back.
+      // An agent's change to a document held for review goes to its worktree, which is where it is reviewed, picture and
+      // all: the part is for that content (`forDraft`), so the hold does not refuse it here.
       async save({ unitId, context, name, contentType, bytes }) {
-        const part = await parts.documents.putPart!(callerOf(context), unitId, { bytes, mediaType: contentType, fileName: name });
+        const part = await parts.documents.putPart!(callerOf(context), unitId, { bytes, mediaType: contentType, fileName: name, forDraft: true });
         return { fileId: part.name };
       },
     } : {

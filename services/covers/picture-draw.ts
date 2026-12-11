@@ -1,4 +1,5 @@
 import { inflateSync } from "node:zlib";
+import type { Canvas, Image, SKRSContext2D } from "@napi-rs/canvas";
 import { drawExport, drawnSize, JPEG_QUALITY, THUMBNAIL_QUALITY } from "@open-workspace/media-contracts/draw";
 import { animated, pictureHeader, sniffed, upright, type PictureOrder, type PictureRefusal } from "@open-workspace/media-contracts/pictures";
 
@@ -27,7 +28,7 @@ async function tiffPixels(bytes: Buffer, within: (size: { width: number; height:
   const { default: UTIF } = await import("utif2");
   const file = new Uint8Array(bytes).buffer;
   // A page states its sides; a reduced copy of it (NewSubfileType, bit 0) is the thumbnail a program kept beside it.
-  const pages = UTIF.decode(file).filter((page) => page.t256 && page.t257 && !((page.t254?.[0] ?? 0) & 1));
+  const pages = UTIF.decode(file).filter((page) => page.t256 && page.t257 && !(Number((page.t254 as ArrayLike<number> | undefined)?.[0] ?? 0) & 1));
   if (!pages.length) throw new Refused("decode");
   // Only its first page would be kept, as only the first frame of a moving picture would.
   if (pages.length > 1) throw new Refused("pages");
@@ -78,10 +79,9 @@ async function draw(bytes: Buffer, { order, maxSide, maxPixels }: Job) {
   // Before a single pixel is decoded: what the header promises is what a decoder sets memory aside for.
   within(header.size);
 
-  type Surface = ReturnType<typeof createCanvas>;
-  let picture: Surface | Awaited<ReturnType<typeof loadImage>>;
+  let picture: Canvas | Image;
   /** What was decoded as it is coded, turned upright by the orientation the file states. */
-  const righted = (orientation: number, size: { width: number; height: number }, paint: (context: ReturnType<Surface["getContext"]>) => void) => {
+  const righted = (orientation: number, size: { width: number; height: number }, paint: (context: SKRSContext2D) => void) => {
     const canvas = orientation >= 5 ? createCanvas(size.height, size.width) : createCanvas(size.width, size.height), context = canvas.getContext("2d");
     upright(context, orientation, size);
     paint(context);

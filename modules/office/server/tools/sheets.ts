@@ -28,7 +28,7 @@ export const columnName = (index: number): string => index < 26
 const cellName = (row: number, column: number) => `${columnName(column)}${row + 1}`;
 
 /** Reads "B2" as a row and a column, counted from 0. */
-function position(cell: string) {
+export function position(cell: string) {
   const match = /^\$?([A-Za-z]{1,3})\$?([1-9]\d{0,6})$/.exec(cell.trim());
   if (!match) throw new SheetError(`"${cell}" is not a cell. Name one like B2.`);
   const column = [...match[1].toUpperCase()].reduce((sum, letter) => sum * 26 + letter.charCodeAt(0) - 64, 0) - 1;

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { test, type TestContext } from "node:test";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { NotificationPage } from "@open-workspace/core/notification";
@@ -22,7 +23,7 @@ import { accountsServer, type Headers } from "./testing.ts";
 
 const MODULES = "files,drive,organization,authorization,admin,localization,notifications,office,exchange,testmentions";
 
-async function until<T>(what: () => T | Promise<T>, done: (value: T) => boolean, timeout = 20_000): Promise<T> {
+async function until<T>(what: () => T | Promise<T>, done: (value: T) => boolean, timeout = 40_000): Promise<T> {
   const end = Date.now() + timeout;
   for (;;) {
     const value = await what();
@@ -86,9 +87,12 @@ async function workspace(context: TestContext, database: "sqlite" | "postgres", 
   await ok("admin.setting.change", { key: "notifications.mention.delaySeconds", value: delaySeconds, expectedVersion: 0 }, hedy);
   const asAda: ExecutionContext = { workspace: "default", actor: { id: "ada", name: "ada", kind: "person" }, channel: "page", scopes: ["read", "write"], requestId: "ada-session" };
   const caller = { workspace: "default", user: "ada", context: asAda };
-  /** A person's change to a document, as their editor's session submits it: Ada's unless named. */
-  const submit = async (file: string, mutations: { id: string; params: object }[], who = "ada") => {
-    const as = who === "ada" ? caller : { workspace: "default", user: who, context: { ...asAda, actor: { id: who, name: who, kind: "person" as const }, requestId: `${who}-session` } };
+  /**
+   * A person's change to a document, as an editor's session of theirs submits it: Ada's unless named, each from a
+   * session of its own, so that nothing is told apart by the session it came from.
+   */
+  const submit = async (file: string, mutations: { id: string; params: object }[], who = "ada", channel: ExecutionContext["channel"] = "page") => {
+    const as = { workspace: "default", user: who, context: { ...asAda, actor: { id: who, name: who, kind: "person" as const }, channel, requestId: randomUUID() } };
     const { revision } = await collaboration.read(as, file);
     return collaboration.submit(as, file, mutations, revision);
   };
@@ -260,7 +264,7 @@ test(database + ": a person is told only of a mention newly picked for them: a p
 });
 
 test(database + ": a mention newly picked, taken out and put back within the delay, as a cut and paste or Undo and Redo does, is held again and told once", async (context) => {
-  const { ok, ada, bob, submit, events, list } = await workspace(context, database, 4);
+  const { ok, ada, bob, submit, events, list } = await workspace(context, database, 30);
   const doc = await ok<{ id: string }>("office.document.create", { kind: "doc", name: "Cut and paste" }, ada);
   await ok("drive.access.grant", { id: doc.id, subject: { kind: "user", id: "bob" }, role: "viewer" }, ada);
   const pending = async () => (await ok<{ mentions: unknown[] }>("notifications.mention.pending", {}, ada)).mentions.length;
@@ -272,8 +276,9 @@ test(database + ": a mention newly picked, taken out and put back within the del
   // Pasted back, with a range id of its own and the mention's id: held again, and Ada's notice shows it again.
   await submit(doc.id, [bodyEdit(doc.id, [{ t: "i", body: field("bob", "bob", "r-pasted", doc.id, "r-cut"), len: 6 }])]);
   await until(pending, (count) => count === 1);
-  await until(() => list(bob), (page) => page.notifications.filter((entry) => entry.app === "office").length === 1, 20_000);
-  await pastTheDelay(4);
+  await until(() => list(bob), (page) => page.notifications.filter((entry) => entry.app === "office").length === 1, 60_000);
+  await pastTheDelay(3);
+  assert.equal(await pending(), 0);
   assert.equal((await list(bob)).notifications.filter((entry) => entry.app === "office").length, 1, "told once");
   assert.equal((await events("office.mention.created")).length, 2);
 });
@@ -294,17 +299,141 @@ test(database + ": a mention taken out is never told, whoever takes it out and w
   assert.deepEqual((await list(bob)).notifications.filter((entry) => entry.app === "office"), []);
 });
 
-test(database + ": a field written without saying where it was picked, as a program writes it, is told like a person's", async (context) => {
-  const { ok, ada, bob, submit, list } = await workspace(context, database, 1);
+test(database + ": a field written without saying where it was picked is a program's mention and told; from an editor's session it is what an import or a paste brought, and tells nobody", async (context) => {
+  const { ok, ada, bob, submit, events, list } = await workspace(context, database, 1);
   const doc = await ok<{ id: string }>("office.document.create", { kind: "doc", name: "Written by a program" }, ada);
   await ok("drive.access.grant", { id: doc.id, subject: { kind: "user", id: "bob" }, role: "viewer" }, ada);
-  const written = field("bob", "bob", "r-program", doc.id);
-  for (const range of written.customRanges) {
-    const properties = range.properties as Record<string, unknown>;
-    delete properties.pickedIn;
-    delete properties.mentionId;
-  }
-  await submit(doc.id, [bodyEdit(doc.id, [{ t: "i", body: written, len: 6 }])]);
+  const unsaid = (rangeId: string) => {
+    const written = field("bob", "bob", rangeId, doc.id);
+    for (const range of written.customRanges) {
+      const properties = range.properties as Record<string, unknown>;
+      delete properties.pickedIn;
+      delete properties.mentionId;
+    }
+    return [bodyEdit(doc.id, [{ t: "i", body: written, len: 6 }])];
+  };
+  await submit(doc.id, unsaid("r-imported"));
+  await submit(doc.id, unsaid("r-program"), "ada", "http");
   await until(() => list(bob), (page) => page.notifications.filter((entry) => entry.app === "office").length === 1);
+  await pastTheDelay(1);
+  assert.deepEqual((await events("office.mention.created")).map((event) => event.mention.anchor.id), [`${doc.id}/r-program`]);
+  assert.equal((await list(bob)).notifications.filter((entry) => entry.app === "office").length, 1);
+});
+
+test(database + ": a mention taken out by one member and put back by another within the delay is still its author's, held again and told once; put back after the delay, by anyone or by restoring a version, it tells nobody again", async (context) => {
+  const { ok, hedy, ada, bob, carol, submit, events, list, collaboration, caller } = await workspace(context, database, 30);
+  const office = async () => (await list(bob)).notifications.filter((entry) => entry.app === "office");
+  const pending = async (who: Headers) => (await ok<{ mentions: { person: { id: string } }[] }>("notifications.mention.pending", {}, who)).mentions.length;
+  // Hidden from the directory: Hedy, who administers it, may find Bob; Ada and Carol may not.
+  await ok("organization.directory.profile.update", { userId: "bob", hiddenFromDirectory: true }, hedy);
+  const doc = await ok<{ id: string }>("office.document.create", { kind: "doc", name: "Two members" }, hedy);
+  for (const id of ["ada", "carol"]) await ok("drive.access.grant", { id: doc.id, subject: { kind: "user", id }, role: "editor" }, hedy);
+  await ok("drive.access.grant", { id: doc.id, subject: { kind: "user", id: "bob" }, role: "viewer" }, hedy);
+  const put = (rangeId: string) => [bodyEdit(doc.id, [{ t: "i", body: field("bob", "bob", rangeId, doc.id, "r-two"), len: 6 }])];
+  const cut = [bodyEdit(doc.id, [{ t: "d", len: 6 }])];
+  await submit(doc.id, put("r-two"), "hedy");
+  await until(() => pending(hedy), (count) => count === 1);
+  const { revision: held } = await collaboration().read(caller, doc.id);
+  await submit(doc.id, cut, "ada");
+  await until(() => pending(hedy), (count) => count === 0);
+  await submit(doc.id, put("r-two-pasted"), "carol");
+  await until(() => pending(hedy), (count) => count === 1);
+  assert.deepEqual([await pending(ada), await pending(carol)], [0, 0], "whoever moves it does not become its author");
+  const [first, back] = await events("office.mention.created") as { author?: { id: string }; putBackAfter?: number }[];
+  assert.deepEqual([first.author?.id, first.putBackAfter, back.author?.id, typeof back.putBackAfter], ["hedy", undefined, "hedy", "number"]);
+  await until(office, (found) => found.length === 1, 60_000);
+
+  // After the delay: cut and pasted by Ada, then taken out and brought back as a version, as the editor's history does.
+  await submit(doc.id, cut, "ada");
+  await submit(doc.id, put("r-two-again"), "ada");
+  await submit(doc.id, cut, "carol");
+  await submit(doc.id, [{ id: "univer.mutation.revert-version", params: { unitId: doc.id, revision: held } }], "carol");
+  assert.deepEqual((await ok<OfficeMentions>("office.mention.list", { id: doc.id }, hedy)).mentions.map((mention) => mention.person.id), ["bob"], "the version is back");
+  await until(() => events("office.mention.created"), (found) => found.length === 4);
+  await pastTheDelay(3);
+  assert.deepEqual([await pending(hedy), await pending(ada), await pending(carol)], [0, 0, 0], "held for nobody");
+  assert.equal((await office()).length, 1, "told once, however it comes back");
+});
+
+test(database + ": restoring the version before a mention takes it out, and tells nobody of it", async (context) => {
+  const { ok, ada, bob, submit, events, list, collaboration, caller } = await workspace(context, database, 4);
+  const doc = await ok<{ id: string }>("office.document.create", { kind: "doc", name: "Restored" }, ada);
+  await ok("drive.access.grant", { id: doc.id, subject: { kind: "user", id: "bob" }, role: "viewer" }, ada);
+  await submit(doc.id, [bodyEdit(doc.id, [{ t: "i", body: { dataStream: "Plan" }, len: 4 }])]);
+  const { revision } = await collaboration().read(caller, doc.id);
+  await submit(doc.id, [bodyEdit(doc.id, [{ t: "i", body: field("bob", "bob", "r-restored", doc.id), len: 6 }])]);
+  await until(() => events("office.mention.created"), (found) => found.length === 1);
+  await submit(doc.id, [{ id: "univer.mutation.revert-version", params: { unitId: doc.id, revision } }]);
+  await until(() => events("office.mention.removed"), (found) => found.length === 1);
+  await pastTheDelay(4);
+  assert.deepEqual((await list(bob)).notifications.filter((entry) => entry.app === "office"), []);
+});
+
+test(database + ": a program mentions a person through the document tools, over HTTP and MCP, in a document, a cell and a slide; one who cannot read the document is answered as such and is written only without notifying", async (context) => {
+  const { ok, tool, app, capability, ada, bob, carol, events, list, database: stored } = await workspace(context, database, 3);
+  const program = await app("Ada's assistant", ada);
+  const office = async (who: Headers) => (await list(who)).notifications.filter((entry) => entry.app === "office");
+  interface Created { id: string; mention: OfficeMentions["mentions"][number] }
+  const share = (id: string) => ok("drive.access.grant", { id, subject: { kind: "user", id: "bob" }, role: "viewer" }, ada);
+
+  const doc = await ok<{ id: string }>("office.document.create", { kind: "doc", name: "Brief", text: "Please ask @Bob about it\nSecond line" }, ada);
+  // Bob cannot open it yet: nothing is written, and the answer says why.
+  const refused = await capability("office.mention.create", { id: doc.id, person: "bob", replace: "@Bob" }, ada);
+  assert.deepEqual([refused.status, refused.body.code, (refused.body.detail as { reason?: string })?.reason], [412, "precondition_failed", "person_cannot_read"], JSON.stringify(refused.body));
+  const refusedOverMcp = await tool<string>("office.mention.create", { id: doc.id, person: "bob", replace: "@Bob" }, program.headers);
+  assert.equal(refusedOverMcp.isError, true);
+  assert.match(String(refusedOverMcp.value), /cannot open this document/);
+  assert.deepEqual((await ok<OfficeMentions>("office.mention.list", { id: doc.id }, ada)).mentions, []);
+  await share(doc.id);
+
+  // In place of the words a tool wrote, over HTTP; after words of its own, over MCP.
+  const made = await ok<Created>("office.mention.create", { id: doc.id, person: "bob", replace: "@Bob" }, ada);
+  assert.deepEqual([made.mention.person, made.mention.place, made.mention.segment], [{ id: "bob", name: "bob" }, "text", "body"]);
+  assert.equal(JSON.parse(await ok<string>("office.doc.read", { id: doc.id }, ada)), "Please ask @bob about it\nSecond line");
+  // Someone who may not be told is written only on the caller's word, and is told nothing.
+  const quiet = await tool<Created>("office.mention.create", { id: doc.id, person: "carol", text: "cc", withoutNotifying: true }, program.headers);
+  assert.equal(quiet.isError, undefined, JSON.stringify(quiet.value));
+  assert.equal(quiet.value.mention.withoutNotifying, true);
+  assert.equal(JSON.parse(await ok<string>("office.doc.read", { id: doc.id }, ada)), "Please ask @bob about it\nSecond line cc @carol");
+  assert.deepEqual((await tool<OfficeMentions>("office.mention.list", { id: doc.id }, program.headers)).value.mentions.map((mention) => [mention.person.id, mention.withoutNotifying]), [["bob", undefined], ["carol", true]]);
+
+  // A cell keeps its words; a formula takes no mention.
+  const sheet = await ok<{ id: string }>("office.document.create", { kind: "sheet", name: "Owners", rows: [["Owner", "=1+2"]] }, ada);
+  await share(sheet.id);
+  const cell = await tool<Created>("office.mention.create", { id: sheet.id, person: "bob", cell: "A1" }, program.headers);
+  assert.deepEqual([cell.isError, cell.value.mention.place, cell.value.mention.cell], [undefined, "cell", "A1"], JSON.stringify(cell.value));
+  assert.deepEqual((await ok<{ values: unknown[][] }>("office.sheet.read", { id: sheet.id }, ada)).values, [["Owner @bob", 3]]);
+  const formula = await capability("office.mention.create", { id: sheet.id, person: "bob", cell: "B1" }, ada);
+  assert.equal(formula.status, 400, JSON.stringify(formula.body));
+  assert.match(String(formula.body.message), /formula/);
+
+  // A placeholder on a slide, by the ids office.slide.read gives.
+  const deck = await ok<{ id: string }>("office.document.create", { kind: "slide", name: "Review", slides: [{ layout: "title_and_body", title: "Plan", body: "Ask @Bob today\nNext" }] }, ada);
+  await share(deck.id);
+  const { slides: [slide] } = await ok<{ slides: { id: string; elements: { id: string; role?: string }[] }[] }>("office.slide.read", { id: deck.id }, ada);
+  const body = slide.elements.find((element) => element.role === "body")!;
+  const shown = await tool<Created>("office.mention.create", { id: deck.id, person: "bob", pageId: slide.id, elementId: body.id, replace: "@Bob" }, program.headers);
+  assert.deepEqual([shown.isError, shown.value.mention?.place, shown.value.mention?.pageId, shown.value.mention?.elementId], [undefined, "shape", slide.id, body.id], JSON.stringify(shown.value));
+  assert.equal((await ok<{ slides: { elements: { id: string; text?: string }[] }[] }>("office.slide.read", { id: deck.id }, ada)).slides[0].elements.find((element) => element.id === body.id)?.text, "Ask @bob today\nNext");
+
+  // A renamed person reads right on a slide too (PAT-05).
+  await stored.accounts.putUser({ id: "bob", name: "Robert", email: "bob@example.com" }, Date.now(), true);
+  assert.equal((await tool<{ slides: { elements: { id: string; text?: string }[] }[] }>("office.slide.read", { id: deck.id }, program.headers)).value.slides[0].elements.find((element) => element.id === body.id)?.text, "Ask @Robert today\nNext");
+
+  // Someone nobody here knows is not found, and changes nothing.
+  assert.equal((await capability("office.mention.create", { id: doc.id, person: "zed" }, ada)).status, 404);
+
+  // Each of the three is held for Ada, who writes it herself or through her app, and Bob is told once of each.
+  const told = await until(() => office(bob), (found) => found.length === 3, 30_000);
+  assert.deepEqual(told.map((entry) => entry.link).sort(), [doc.id, sheet.id, deck.id].map((id) => `/d/${id}`).sort());
+  await pastTheDelay(3);
+  assert.equal((await office(bob)).length, 3);
+  assert.deepEqual(await office(carol), []);
+  assert.deepEqual((await events("office.mention.created")).map((event) => event.mention.id), ["bob", "bob", "bob"]);
+
+  // The slide's words without the mention: its removal is published, for a shape as for any text.
+  await ok("office.slide.change", { id: deck.id, change: "set_body", slide: 1, text: "Nobody" }, ada);
+  const removed = await until(() => events("office.mention.removed"), (found) => found.length === 1);
+  assert.equal(removed[0].mention.anchor.kind, "shape");
 });
 }

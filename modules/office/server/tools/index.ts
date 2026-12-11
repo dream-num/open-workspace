@@ -15,7 +15,6 @@ import { contentDigest } from "@open-workspace/server-core/requests";
 import { fileLockRefusalMessage } from "@open-workspace/core/drive-approvals";
 import { callerOf, DOCUMENTS, FIRST_DAY_FILES, MINUTES_DOCUMENTS } from "@open-workspace/server-core/documents";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
-import { officeMentionCapabilities, officeMentionSchema, type OfficeMentions } from "@open-workspace/core/office-mention";
 import { APPROVAL_BASE_RECORD_LOCKS, BASE_RECORD_LOCKS, mergeBaseRecordLocks, OFFICE_FORMS_PORT } from "@open-workspace/server-core/office-tables";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { savedResult, submitToolChange } from "./recovery.ts";
@@ -54,18 +53,20 @@ import { openBase, previewOf as basePreview, syncReportingRecords, type Base } f
 import { BASE_REPORTING_PORT } from "@open-workspace/server-core/approvals";
 import { boardTools } from "./board.tools.ts";
 import { officeEvents } from "./events.ts";
-import { documentMentions, listedMentions, namesFor, officeMentionEvents, withCurrentNames, workbookMentions } from "../mentions.ts";
+import { documentMentions, findable, namesFor, officeMentionEvents, withCurrentNames } from "../mentions.ts";
 import { exportTools } from "./export.tools.ts";
 import { capability, command, id, kinds, present, query, ToolInputError, type OfficeKind } from "./define.ts";
 import { appendText, emptySmartDocument, isModern, newDocument, newSmartDocument, openDocument, placeDocBlocks, placeDocImage, previewOf as docPreview, replaceContent, requireRangeRevision, revisePassage, selectedText, textOf, type DocumentRange } from "./docs.ts";
 import { keepResources, withUniver } from "./headless.ts";
 import type { ToolKit } from "./kit.ts";
 import { ofUnit, onLatest, recorded, unitSessions, type UnitKind } from "./session.ts";
+import { mentionTools } from "./mention.tools.ts";
 import { rangeTools } from "./range.tools.ts";
 import { newSlides, slideTools } from "./slide.tools.ts";
 import type { NewSlide } from "./slides.ts";
 import { LOCALIZATION } from "@open-workspace/server-core/localization";
 import { OFFICE_REPOSITORY } from "../locale/repository.ts";
+import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
@@ -145,7 +146,7 @@ const documentRange = {
 };
 
 export const office: ServerModule = {
-  manifest: { id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS], provides: [PENDING_CHANGE_WORKTREE_PORT, OFFICE_FORMS_PORT, BASE_REPORTING_PORT], optional: [{ ...MEMBERSHIPS, lookup: "on-use" }, MINUTES_DOCUMENTS, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...BASE_RECORD_LOCKS, lookup: "on-use" }, { ...APPROVAL_BASE_RECORD_LOCKS, lookup: "on-use" }, FIRST_DAY_FILES, SETUP, { ...IDENTITY, lookup: "on-use" }, COLLABORATION, EMBEDDED_FILES, DOCUMENT_EXPORT, EVENTS, CAPABILITIES, TASKS, OFFICE_REPOSITORY, LOCALIZATION, WORKTREE_ENGINE, AUDIT_LOG, CONFIGURATION, MODELS, BLOB_STORAGE, REGION_POLICY, RESOURCE_LINKS, NOTIFICATIONS, STORAGE_QUOTA_PORT, { ...PENDING_CHANGES_PORT, lookup: "on-use" }, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }, { ...AI_FEEDBACK_PORT, lookup: "on-use" }], resourceLinks: [officeResourceLinks], configuration: translateSettings([...generationSettings, ...brandingSettings, ...worktreeStalenessSettings], { "zh-CN": settingsZhCN }), models: generationUses, aiFeatures: translateFeatures(generationFeatures, { "zh-CN": featuresZhCN }), events: [...Object.values(officeEvents), ...Object.values(officeMentionEvents), ...Object.values(localeEvents), ...reviewEventDefinitions, ...Object.values(officeBrandingEvents), ...Object.values(officeTemplateEvents)], privileges: [{
+  manifest: { id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS], provides: [PENDING_CHANGE_WORKTREE_PORT, OFFICE_FORMS_PORT, BASE_REPORTING_PORT], optional: [{ ...MEMBERSHIPS, lookup: "on-use" }, { ...AUTHORIZATION, lookup: "on-use" }, MINUTES_DOCUMENTS, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...BASE_RECORD_LOCKS, lookup: "on-use" }, { ...APPROVAL_BASE_RECORD_LOCKS, lookup: "on-use" }, FIRST_DAY_FILES, SETUP, { ...IDENTITY, lookup: "on-use" }, COLLABORATION, EMBEDDED_FILES, DOCUMENT_EXPORT, EVENTS, CAPABILITIES, TASKS, OFFICE_REPOSITORY, LOCALIZATION, WORKTREE_ENGINE, AUDIT_LOG, CONFIGURATION, MODELS, BLOB_STORAGE, REGION_POLICY, RESOURCE_LINKS, NOTIFICATIONS, STORAGE_QUOTA_PORT, { ...PENDING_CHANGES_PORT, lookup: "on-use" }, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }, { ...AI_FEEDBACK_PORT, lookup: "on-use" }], resourceLinks: [officeResourceLinks], configuration: translateSettings([...generationSettings, ...brandingSettings, ...worktreeStalenessSettings], { "zh-CN": settingsZhCN }), models: generationUses, aiFeatures: translateFeatures(generationFeatures, { "zh-CN": featuresZhCN }), events: [...Object.values(officeEvents), ...Object.values(officeMentionEvents), ...Object.values(localeEvents), ...reviewEventDefinitions, ...Object.values(officeBrandingEvents), ...Object.values(officeTemplateEvents)], privileges: [{
     id: "office.templates.manage",
     name: "Office templates & branding",
     description: "Publishes, edits, and removes organization Office templates and sets Office branding defaults.",
@@ -489,18 +490,6 @@ export const office: ServerModule = {
           throw new WorkspaceError("precondition_failed", "The report has changed since it was reviewed. Ask its owner to review the new text and share a new version link.");
         return body;
       }),
-      capability<{ id: string }>({
-        ...query, id: officeMentionCapabilities.list,
-        acts: [{ act: "read", resource: "drive.file", target: "id" }],
-        description: "Lists the people mentioned in the text of a doc, a smart doc or a spreadsheet, as the document is saved: for each mention the person's id and their name now, its anchor as office.mention.created and office.mention.removed name it, and where it is (the segment of a document; the sheet's id and the cell of a spreadsheet). A mention is a field picked with @ in the editor; text that only looks like one is not listed.",
-        input: { type: "object", required: ["id"], properties: { id } },
-        output: { type: "object", required: ["id", "revision", "mentions"], properties: { id: { type: "string" }, revision: { type: "integer" }, mentions: { type: "array", items: officeMentionSchema } } },
-      }, async ({ id: given }, context): Promise<OfficeMentions> => {
-        const file = await fileOf(context, given, "doc", "smartdoc", "sheet");
-        const { snapshot, revision } = await (collaboration ?? documents).read(callerOf(context), file.id);
-        const found = file.kind === "sheet" ? workbookMentions(file.id, snapshot as IWorkbookData) : documentMentions(file.id, snapshot as IDocumentData);
-        return { id: file.id, revision: revision ?? 0, mentions: await listedMentions(await currentNames(context, found.map((mention) => mention.person)), found) };
-      }),
       capability<{ id: string; text: string; mode?: "append" | "replace" | "selection" | "summary"; range?: DocumentRange; summaryRevision?: number; beforeParagraph?: string }>({
         ...command, id: "office.doc.write", idempotent: false,
         acts: [{ act: "edit", resource: "drive.file", target: "id" }],
@@ -737,7 +726,7 @@ export const office: ServerModule = {
 
     const getAiDisclosure = () => services.find(AI_DISCLOSURE_PORT);
     const getAiFeedback = () => services.find(AI_FEEDBACK_PORT);
-    const tools = [...capabilities, ...rangeTools(kit), ...slideTools(kit, embedded, getAiDisclosure), ...baseTools(kit, getBaseRecordLocks), ...boardTools(kit), ...exportTools({
+    const tools = [...capabilities, ...mentionTools({ kit, authorization: () => services.find(AUTHORIZATION), snapshots: collaboration ?? documents, names: currentNames, findable: (context, people) => findable({ memberships: services.find(MEMBERSHIPS), capabilities: () => services.find(CAPABILITIES) }, context, people) }), ...rangeTools(kit), ...slideTools(kit, embedded, getAiDisclosure, currentNames), ...baseTools(kit, getBaseRecordLocks), ...boardTools(kit), ...exportTools({
       documents, collaboration, convert: services.find(DOCUMENT_EXPORT)?.convert, fileOf, events, repository, locales, tasks: services.find(TASKS),
     })];
     const reportingBaseKind: UnitKind<Base> = {

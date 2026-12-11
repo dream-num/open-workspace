@@ -20,8 +20,9 @@ import type { MentionAnchor } from "./mention.ts";
  *
  * A person is told only of a mention someone newly picked for them (MN2, decided for the package): the panel writes
  * the document's unit into the field as `pickedIn`, and a field that arrives from another document, by a copy, a
- * template, an import or a paste, keeps the unit it was picked in and tells nobody. A field without `pickedIn` was
- * written where it stands, by a program or an import, and is taken as picked there (decision 0094, point 6).
+ * template, an import or a paste, keeps the unit it was picked in and tells nobody. A field without `pickedIn` is
+ * taken as picked where it stands when a program's change wrote it (decision 0094, point 6), and as text that came
+ * with an import or a paste when an editor's did.
  *
  * Mentions are off inside a formula: a field there is refused by the server, and the page does not offer the panel.
  */
@@ -31,8 +32,19 @@ export const OFFICE_MENTION_FIELD = "APP_MENTION";
 
 /** The field's property naming the unit the mention was picked in: only there does it tell anyone. */
 export const OFFICE_MENTION_PICKED_IN = "pickedIn";
+/**
+ * The field's property with the document's newest revision the writer knew when it wrote the mention: no revision up to
+ * it holds the mention. It only spares the server reading the history before it, and is left out where not known.
+ */
+export const OFFICE_MENTION_PICKED_AT = "pickedAt";
 /** The field's property holding the mention's own id, which copies of the field keep; its range id where absent. */
 export const OFFICE_MENTION_ID = "mentionId";
+
+/**
+ * The field's property, `true`, of a mention its author chose to make without notifying the person (the owner,
+ * 2026-12-11): it is a mention like any other to read, and tells nobody, now or when it is taken out and put back.
+ */
+export const OFFICE_MENTION_WITHOUT_NOTIFYING = "withoutNotifying";
 
 /** The field's instruction for a person, by their directory id. */
 export const officeMentionInstruction = (person: string) => `${OFFICE_MENTION_FIELD} "${encodeURIComponent(person)}"`;
@@ -50,7 +62,34 @@ export function officeMentionPerson(instruction: unknown): string | undefined {
   }
 }
 
-/** The kind of place a mention is in: a document's text, a cell's text, or the text of a shape on a slide. */
+/** What whoever writes a mention, the panel in the page or the capability, says of it beside the person. */
+export interface OfficeMentionWriting {
+  /** The document's unit it is picked in. */
+  unit: string;
+  mentionId: string;
+  /** The document's newest revision the writer knows; left out where not known, as in a worktree. */
+  revision?: number;
+  withoutNotifying?: boolean;
+}
+
+/** The properties of the `FIELD` range a mention is. */
+export const officeMentionProperties = (person: string, writing: OfficeMentionWriting): Record<string, unknown> => ({
+  fieldType: OFFICE_MENTION_FIELD, instruction: officeMentionInstruction(person), sourceKind: "complex",
+  [OFFICE_MENTION_PICKED_IN]: writing.unit, [OFFICE_MENTION_ID]: writing.mentionId,
+  ...(writing.revision !== undefined ? { [OFFICE_MENTION_PICKED_AT]: writing.revision } : {}),
+  ...(writing.withoutNotifying ? { [OFFICE_MENTION_WITHOUT_NOTIFYING]: true } : {}),
+});
+
+/**
+ * How a mention looks in the text: the color and the tint of Google's person chip, since the SDK draws a field as
+ * text only (docs/ui/editor.md, "Mentions in the text"). Kept in the document, so it reads the same for everyone.
+ */
+export const OFFICE_MENTION_STYLE = { cl: { rgb: "#0b57d0" }, bg: { rgb: "#e9eef6" } } as const;
+
+/** Whether a name can be written in a field: not empty, and without control characters or line separators. */
+export const writableMentionName = (name: string) => Boolean(name.trim()) && !/[\u0000-\u001f\u007f\u2028\u2029]/.test(name);
+
+/** The kind of place a mention is in: a document's text, a cell's text, or the text of a shape, wherever the shape is. */
 export type OfficeMentionPlace = "text" | "cell" | "shape";
 export const officeMentionPlaces: readonly OfficeMentionPlace[] = ["text", "cell", "shape"];
 
@@ -89,8 +128,8 @@ export function officeMentionAnchorOf(anchor: MentionAnchor | undefined): Office
   }
 }
 
-/** The capability that lists a document's mentions for programs. */
-export const officeMentionCapabilities = { list: "office.mention.list" } as const;
+/** The capabilities for programs: a document's mentions listed, and one written. */
+export const officeMentionCapabilities = { list: "office.mention.list", create: "office.mention.create" } as const;
 
 /** One mention in a document, as a program reads it. */
 export interface OfficeMention {
@@ -99,13 +138,18 @@ export interface OfficeMention {
   /** Its anchor, as the mention events name it. */
   anchor: MentionAnchor;
   place: OfficeMentionPlace;
-  /** For text, the segment; for a cell, the sheet's id and the cell's address, such as B2; for a shape, the page and element. */
+  /** For text, the segment; for a cell, the sheet's id and the cell's address, such as B2; for a shape, its id, and the slide's page or the sheet it is on. */
   segment?: string;
   sheetId?: string;
   cell?: string;
   pageId?: string;
   elementId?: string;
+  /** The author chose to tell nobody of it. */
+  withoutNotifying?: true;
 }
+
+/** Why `office.mention.create` wrote nothing, in the refusal's detail: the person cannot read the document. */
+export const MENTION_CANNOT_READ = "person_cannot_read";
 
 /** What `office.mention.list` answers. */
 export interface OfficeMentions {
@@ -121,11 +165,12 @@ export const officeMentionSchema: JsonSchema = {
   properties: {
     person: { type: "object", required: ["id", "name"], properties: { id: string, name: string }, description: "Whom it names: the directory id and the current name." },
     anchor: { type: "object", required: ["kind", "id"], properties: { kind: string, id: string }, description: "The mention's anchor, as office.mention.created names it." },
-    place: { type: "string", enum: [...officeMentionPlaces], description: "text in a document, cell in a sheet, shape on a slide." },
+    place: { type: "string", enum: [...officeMentionPlaces], description: "text in a document, cell in a sheet, shape for the text of a shape or a text box, in any of them." },
     segment: { type: "string", description: "For text: body, or the header's or footer's id." },
-    sheetId: { type: "string", description: "For a cell: the worksheet's stable id." },
+    sheetId: { type: "string", description: "For a cell, and for a shape on a sheet: the worksheet's stable id." },
     cell: { type: "string", description: "For a cell: its address, such as B2." },
-    pageId: { type: "string", description: "For a shape: the slide's page id." },
-    elementId: { type: "string", description: "For a shape: the element's id." },
+    pageId: { type: "string", description: "For a shape on a slide: the slide's id." },
+    elementId: { type: "string", description: "For a shape: its id. For a table on a slide, the table's." },
+    withoutNotifying: { type: "boolean", description: "Set when its author chose to tell nobody of it." },
   },
 };

@@ -11,7 +11,7 @@ import { hybrid, placeKey, type searchRankers } from "./ranker.ts";
 import type { ModelService } from "@open-workspace/server-core/models";
 import { passageVectors } from "./embeddings.ts";
 import type { IndexedSource, SharedFileAccess } from "@open-workspace/server-core/knowledge";
-import { needsProductGrant } from "@open-workspace/server-core/knowledge-query";
+import { needsProductGrant, productIndexWords } from "@open-workspace/server-core/knowledge-query";
 import { RetryLater } from "@open-workspace/server-core/tasks";
 import type { CandidateCursor, GraphFact, IndexCandidate, IndexedPassage, KnowledgeRepository } from "./repository.ts";
 
@@ -80,10 +80,13 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
     }
     const changes = snapshot.changedKeys ? new Set(snapshot.changedKeys) : undefined;
     if (changes && (!previous || !snapshot.checkpoint || snapshot.passages.some(entry => !changes.has(entry.key)))) throw new Error("An incremental source returned keys outside its checkpoint.");
-    const passages: IndexedPassage[] = snapshot.passages.map(({ key, ...entry }) => ({
-      passage: { ...entry, id: passageId(resource, key), resource, revision: snapshot.revision, updatedAt: snapshot.updatedAt },
-      words: indexWords(entry.text, entry.language),
-    }));
+    const passages: IndexedPassage[] = snapshot.passages.map(({ key, ...entry }) => {
+      const words = indexWords(entry.text, entry.language);
+      return {
+        passage: { ...entry, id: passageId(resource, key), resource, revision: snapshot.revision, updatedAt: snapshot.updatedAt },
+        words: source.original ? productIndexWords(words, entry.language) : words,
+      };
+    });
     if (models && (await models.available(knowledgeEmbeddingUse, context)).state === "ready") {
       const metadata = () => source.metadata ? source.metadata(resource) : source.read(resource, snapshot.checkpoint);
       const isCurrent = async () => {

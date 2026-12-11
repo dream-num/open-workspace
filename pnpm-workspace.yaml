@@ -5,6 +5,7 @@ packages:
   - protocols/*
   - interfaces/*
   - connectors/*
+  - engines/*
   - modules/*/contracts
   - modules/*/server
   - modules/*/client

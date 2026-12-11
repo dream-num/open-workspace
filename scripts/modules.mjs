@@ -74,6 +74,7 @@ export function moduleLists(root, selected, mode = buildMode()) {
     const described = manifest.openWorkspace;
     if (!described) continue;
     for (const side of Object.keys(described)) {
+      if (side === "engine" && dir.startsWith("engines/")) continue;
       if (!sides[side]) { problems.push(`${dir}: "openWorkspace" has "${side}", which is not "server", "client" or "admin".`); continue; }
       for (const item of described[side]) {
         const source = contributionSource(dir, manifest, item, side, mode);

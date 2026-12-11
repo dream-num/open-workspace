@@ -39,6 +39,7 @@ function kindOf(dir) {
   if (dir === "packages/client") return { kind: "public client", side: "both" };
   if (top === "protocols") return { kind: "protocol adapter", side: "server" };
   if (top === "connectors") return { kind: "connector", side: "server" };
+  if (top === "engines") return { kind: "engine", side: "server" };
   if (top === "interfaces") return { kind: "interface pack", side: "client" };
   if (dir === "apps/web") return { kind: "web app", side: "client" };
   if (top === "apps") return { kind: "server entry", side: "server" };
@@ -61,11 +62,12 @@ function refusal(from, to) {
     "database layer": ["core", "intl", "server core", "contracts", "module server"],
     "protocol adapter": ["core", "intl", "server core", "contracts"],
     "module client": ["core", "intl", "client core", "contracts"],
-    "module server": ["core", "intl", "server core", "contracts"],
+    "module server": ["core", "intl", "server core", "contracts", "engine"],
+    engine: [],
     connector: ["core", "intl", "server core", "contracts"],
     "interface pack": ["core", "intl", "client core"],
     "web app": ["core", "intl", "client core", "contracts", "module client", "interface pack"],
-    "server entry": ["core", "intl", "server core", "contracts", "database layer", "protocol adapter", "module server", "connector"],
+    "server entry": ["core", "intl", "server core", "contracts", "database layer", "protocol adapter", "module server", "connector", "engine"],
   }[from.kind];
   if (!allowed.includes(to.kind)) return `${an(from.kind)} may not depend on ${an(to.kind)}`;
   // A module's sides may use its own contracts; one module never reaches into another.

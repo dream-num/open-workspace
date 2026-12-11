@@ -1,7 +1,8 @@
 import { lazy, useCallback, useEffect, useState } from "react";
 import { useModelsConfigured } from "@open-workspace/client-core/account";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
-import { callCapability } from "@open-workspace/client-core/capabilities";
+import { MaterialButton, MaterialIconButton } from "@open-workspace/client-core/ui/MaterialButton";
+import { callCapability, capabilityLabel } from "@open-workspace/client-core/capabilities";
 import { DailyReport } from "./DailyReport";
 import { PendingChangesPanel } from "./PendingChangesPanel";
 import { ScheduledActions } from "./ScheduledActions";
@@ -163,18 +164,17 @@ function PersonalWakeCadence({ onSaved }: { onSaved: () => void }) {
           onChange={(event) => setMinutes(event.target.value)}
         />
       </label>
-      <button
-        type="button"
-        className="secondary"
+      <MaterialButton
+        variant="outlined"
         disabled={saving || Boolean(state.locked) || !Number.isInteger(parsed) || parsed < 1 || parsed > 1440}
         onClick={() => void save(parsed)}
       >
         {t("copilot.profile.save")}
-      </button>
+      </MaterialButton>
       {state.ownMinutes !== undefined && !state.locked && (
-        <button type="button" className="secondary" disabled={saving} onClick={() => void save(null)}>
+        <MaterialButton variant="outlined" disabled={saving} onClick={() => void save(null)}>
           {t("copilot.work.cadenceReset")}
-        </button>
+        </MaterialButton>
       )}
     </div>
     {preview && <p className="ag-detail" data-testid="personal-wake-preview">
@@ -256,12 +256,12 @@ function WorkPage({ app }: AppPageProps) {
           </div>
           <div className="ag-actions">
             {status.state === "stopped"
-              ? <button type="button" className="secondary" disabled={busy !== ""} onClick={() => act("resume", () => callCapability("copilot.agent.resume"))}><Play size={18}/>{t("copilot.work.resume")}</button>
+              ? <MaterialButton variant="outlined" icon={Play} disabled={busy !== ""} onClick={() => act("resume", () => callCapability("copilot.agent.resume"))}>{t("copilot.work.resume")}</MaterialButton>
               : <>
-                <button type="button" className="secondary" disabled={busy !== "" || !status.proactive.on || status.state === "notConfigured"} onClick={() => act("wake", () => callCapability("copilot.agent.wake"))}>{t("copilot.work.checkNow")}</button>
-                <button type="button" className="secondary ag-stop" disabled={busy !== ""} onClick={() => act("stop", () => callCapability("copilot.agent.stop"))}><StopCircle size={18}/>{t("copilot.work.stop")}</button>
+                <MaterialButton variant="outlined" disabled={busy !== "" || !status.proactive.on || status.state === "notConfigured"} onClick={() => act("wake", () => callCapability("copilot.agent.wake"))}>{t("copilot.work.checkNow")}</MaterialButton>
+                <MaterialButton variant="outlined" icon={StopCircle} disabled={busy !== ""} onClick={() => act("stop", () => callCapability("copilot.agent.stop"))}>{t("copilot.work.stop")}</MaterialButton>
               </>}
-            <a className="cp-icon" href="#/copilot" aria-label={t("copilot.work.settings")} title={t("copilot.work.settings")}><Settings size={20}/></a>
+            <MaterialIconButton icon={Settings} href="#/copilot" label={t("copilot.work.settings")}/>
           </div>
         </header>
         {problem && <p className="cp-error" role="alert">{problem}</p>}
@@ -341,7 +341,10 @@ function WorkPage({ app }: AppPageProps) {
 function Proposal({ request, busy, onAccept, onDecline }: { request: WorkspaceRequest; busy: boolean; onAccept: () => void; onDecline: () => void }) {
   const t = useT();
   const to = request.shown?.recipients ?? request.shown?.guests ?? [];
-  const title = request.kind === "plan" ? request.plan?.title ?? request.description ?? request.id : request.description?.split(/(?<=[.!?])\s/)[0] ?? request.capability ?? request.id;
+  const description = request.description?.split(/(?<=[.!?])\s/)[0];
+  const action = request.capability && capabilityLabel(t, request.capability, { input: request.input });
+  const title = request.kind === "plan" ? request.plan?.title ?? request.description ?? request.id
+    : description && description !== request.capability ? description : action ?? request.id;
   return <li className="ag-row ag-proposal" data-capability={request.capability ?? request.kind}>
     <div className="ag-text">
       <strong><UserText>{title}</UserText></strong>
@@ -351,8 +354,8 @@ function Proposal({ request, busy, onAccept, onDecline }: { request: WorkspaceRe
       <a className="ag-link" href={requestPage(request.id)}><ExternalLink size={16}/>{t("copilot.work.openRequest")}</a>
     </div>
     <div className="ag-buttons">
-      <button type="button" className="primary" disabled={busy} onClick={onAccept}><Check size={18}/>{t("copilot.work.accept")}</button>
-      <button type="button" className="secondary" disabled={busy} onClick={onDecline}><X size={18}/>{t("copilot.work.decline")}</button>
+      <MaterialButton variant="filled" icon={Check} disabled={busy} onClick={onAccept}>{t("copilot.work.accept")}</MaterialButton>
+      <MaterialButton variant="outlined" icon={X} disabled={busy} onClick={onDecline}>{t("copilot.work.decline")}</MaterialButton>
     </div>
   </li>;
 }
@@ -366,7 +369,7 @@ function Failure({ failure, name }: { failure: FailureView; name: string }) {
       <strong>{t(`copilot.work.failure.${failure.budgetPeriod === "month" ? "monthlyBudget" : failure.kind}`, { name, subject: failure.subject ?? "" })}</strong>
       <span className="ag-detail">{t("copilot.work.failureCount", { count: failure.count })}{failure.paused ? ` · ${t("copilot.work.paused")}` : ""}</span>
     </div>
-    {access && <a className="primary ag-button" href={access}>{t("copilot.work.askAccess")}</a>}
+    {access && <MaterialButton variant="filled" href={access}>{t("copilot.work.askAccess")}</MaterialButton>}
     {failure.action?.kind === "tellAdministrator" && <span className="ag-detail">{t("copilot.work.tellAdministrator")}</span>}
   </li>;
 }

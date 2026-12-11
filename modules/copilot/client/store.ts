@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { session as whoIsHere } from "@open-workspace/client-core/account";
-import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
+import { callCapability, capabilityLabelKey, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { describeSurface, surfaceDraftTarget, surfaceGeneration } from "@open-workspace/client-core/surface";
 import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import { requestOperations } from "@open-workspace/core/request";
@@ -18,7 +18,7 @@ import { visibleAnswers } from "./visible-answers";
  */
 
 /** What a turn shows, in the order it happened: text as it is written, and each call Copilot made. */
-export type Part = { kind: "text"; message: string; text: string } | { kind: "step"; step: RunStep };
+export type Part = { kind: "text"; message: string; text: string } | { kind: "step"; step: RunStep; labelKey?: string };
 export interface Turn { box?: ReturnType<typeof slideTextBox>; /** The reworded paragraphs are applied as bullets (BP19). */ bullets?: boolean; summary?: ReturnType<typeof inlineDocument>; summaryDiscarded?: boolean; title?: ReturnType<typeof slideTitle>; passage?: DocumentPassage; proofreading?: "review" | "dismissed"; draftTarget?: symbol; run: RunView; parts: Part[]; ask?: RunAsk; seq: number }
 export interface Conversation { session?: string; turns: Turn[]; error?: string }
 
@@ -68,15 +68,16 @@ function apply(turn: Turn, event: RunEvent): Turn {
       break;
     }
     case "tool.started":
-      next.parts.push({ kind: "step", step: { call: event.call, capability: event.capability, effect: event.effect, title: event.title, target: event.target, outcome: "running", at: event.at } });
+      next.parts.push({ kind: "step", labelKey: capabilityLabelKey(event.capability, event.input),
+        step: { call: event.call, capability: event.capability, effect: event.effect, title: event.title, target: event.target, outcome: "running", at: event.at } });
       break;
     case "tool.ended":
       next.parts = next.parts.map((part) => part.kind === "step" && part.step.call === event.call
-        ? { kind: "step", step: { ...part.step, outcome: event.outcome, endedAt: event.at, ...(event.reason ? { reason: event.reason } : {}) } } : part);
+        ? { ...part, step: { ...part.step, outcome: event.outcome, endedAt: event.at, ...(event.reason ? { reason: event.reason } : {}) } } : part);
       break;
     case "ask":
       next.ask = event.ask;
-      next.parts = next.parts.map((part) => part.kind === "step" && part.step.call === event.ask.call ? { kind: "step", step: { ...part.step, outcome: "waiting" } } : part);
+      next.parts = next.parts.map((part) => part.kind === "step" && part.step.call === event.ask.call ? { ...part, step: { ...part.step, outcome: "waiting" } } : part);
       break;
     case "answered":
       delete next.ask;

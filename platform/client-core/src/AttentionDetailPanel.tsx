@@ -3,7 +3,7 @@ import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import { ATTENTION_LIVE_EVENTS, safeAttentionHref, type AttentionAction, type AttentionHistoryEntry, type AttentionItemView } from "@open-workspace/core/attention";
 import { pendingChangeCapabilities } from "@open-workspace/core/pending-changes";
 import { useSession } from "./account";
-import { attentionDefaultText, attentionKindName, closeAttentionDetail, findAttentionDetailRenderer, notifyAttentionChanged, showAttentionSnackbar } from "./attention";
+import { attentionDefaultText, attentionSource, closeAttentionDetail, findAttentionDetailRenderer, notifyAttentionChanged, showAttentionSnackbar } from "./attention";
 import { callCapability } from "./capabilities";
 import { useLocale, useT } from "./i18n";
 import { useLiveEvents } from "./live";
@@ -241,7 +241,7 @@ export default function AttentionDetailPanel({ id }: { id: string }) {
           {item.body && <p>{item.body}</p>}
           {item.levelReason && <p className="at-note">{t("workspace.attention.levelReason", { reason: item.levelReason })}</p>}
           <p className="at-note">
-            <span title={item.kind}>{attentionKindName(t, item.kind)}</span> · {t(`workspace.attention.state.${item.state}`)}
+            <span>{attentionSource(t, item)}</span> · {t(`workspace.attention.state.${item.state}`)}
             {item.decidedVia && <> · {t(`workspace.attention.via.${item.decidedVia}`)}</>}
           </p>
         </section>

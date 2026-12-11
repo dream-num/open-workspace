@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { api, call, closeAccounts, make, prepareAccounts, remove, visit } from "./support/accounts";
+import { api, call, closeAccounts, make, prepareAccounts, remove, sessionUserId, visit } from "./support/accounts";
 
 /*
  * Protected files in approved browsers (EN2), as people see them. A browser cannot use WebAuthn at an IP address,
@@ -11,15 +11,14 @@ import { api, call, closeAccounts, make, prepareAccounts, remove, visit } from "
 
 test("an administrator protects a shared drive in Admin; Drive marks its files and offers to ask for this browser", async ({ browser }) => {
   test.setTimeout(120_000);
-  const [hedy, ada] = await prepareAccounts(browser, "Ada Lovelace");
+  // Ada already enrolled a browser in the protected drafts scenario. Grace has never requested approval.
+  const [hedy, grace] = await prepareAccounts(browser, "Grace Hopper");
   const made: string[] = [];
   try {
     const drive = await call<{ id: string }>(hedy, "drive.drive.create", { name: `Finance ${Date.now()}` });
     made.push(drive.id);
-    const members = await call<{ userId: string; name: string }[]>(hedy, "organization.member.list");
-    const adaId = members.find((member) => member.name === "Ada Lovelace")!.userId;
-    await call(hedy, "drive.drive.member.add", { id: drive.id, userId: adaId, role: "contentManager" });
-    const budget = await make(ada, "sheet", "Budget 2027", drive.id);
+    await call(hedy, "drive.drive.member.add", { id: drive.id, userId: await sessionUserId(grace), role: "contentManager" });
+    const budget = await make(grace, "sheet", "Budget 2027", drive.id);
 
     // Admin › Security › Protected files.
     await visit(hedy, "#/admin");
@@ -33,19 +32,19 @@ test("an administrator protects a shared drive in Admin; Drive marks its files a
     const places = hedy.getByRole("table", { name: "Protected places" });
     await expect(places.getByRole("row").filter({ hasText: "Finance" })).toBeVisible();
 
-    // Ada's Drive names the sheet, marks it, and the content is refused to this unapproved browser.
-    const refused = await ada.request.get(api(`files/${budget}/content`));
+    // Grace's Drive names the sheet, marks it, and the content is refused to this unapproved browser.
+    const refused = await grace.request.get(api(`files/${budget}/content`));
     expect(refused.status()).toBe(403);
     expect(((await refused.json()) as { message: string }).message).toBe("protected: open it in an approved browser");
-    await visit(ada, `#/project/${drive.id}`);
-    const item = ada.getByRole("row", { name: "Budget 2027" }).or(ada.getByRole("gridcell", { name: "Budget 2027" })).first();
+    await visit(grace, `#/project/${drive.id}`);
+    const item = grace.getByRole("row", { name: "Budget 2027" }).or(grace.getByRole("gridcell", { name: "Budget 2027" })).first();
     await expect(item).toBeVisible();
     await expect(item.getByRole("img", { name: "Protected: opens only in an approved browser" })).toBeVisible();
-    await ada.getByLabel("Actions for Budget 2027", { exact: true }).click();
-    await ada.getByRole("menuitem", { name: "Ask to open in this browser", exact: true }).click();
+    await grace.getByLabel("Actions for Budget 2027", { exact: true }).click();
+    await grace.getByRole("menuitem", { name: "Ask to open in this browser", exact: true }).click();
     // The account's security page asks for this browser, for the shared drive.
-    await expect(ada).toHaveURL(new RegExp(`#/security\\?protect=drive\\.file:${drive.id}`));
-    const section = ada.getByRole("region", { name: "Browsers for protected files" });
+    await expect(grace).toHaveURL(new RegExp(`#/security\\?protect=drive\\.file:${drive.id}`));
+    const section = grace.getByRole("region", { name: "Browsers for protected files" });
     await expect(section.getByRole("heading", { name: "Ask to open protected files in this browser" })).toBeVisible();
     await expect(section.getByRole("button", { name: "Ask for approval", exact: true })).toBeVisible();
     await expect(section.getByText("No browser of yours asked to open protected files.")).toBeVisible();
@@ -55,7 +54,7 @@ test("an administrator protects a shared drive in Admin; Drive marks its files a
   } finally {
     for (const id of made) await call(hedy, "authorization.protection.remove", { resource: { type: "drive.file", id } }).catch(() => undefined);
     for (const id of made) await remove(hedy, id).catch(() => undefined);
-    await closeAccounts([hedy, ada]);
+    await closeAccounts([hedy, grace]);
   }
 });
 

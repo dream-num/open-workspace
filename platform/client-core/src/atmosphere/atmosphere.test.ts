@@ -5,7 +5,6 @@ import { test } from "node:test";
 import { physicalSides } from "../direction.ts";
 
 const here = import.meta.dirname;
-const root = join(here, "../../../..");
 
 test("atmosphere.css uses only logical sides (GLB-044 / GAT-23)", () => {
   const css = readFileSync(join(here, "atmosphere.css"), "utf8");
@@ -13,7 +12,7 @@ test("atmosphere.css uses only logical sides (GLB-044 / GAT-23)", () => {
 });
 
 test("atmosphere.css uses 100% --ow-* design tokens with zero raw colors, radii, or fonts (BP67)", async () => {
-  const { styleProblems } = await import(join(root, "interfaces/tools/tokens.mjs")) as {
+  const { styleProblems } = await import(new URL("../../../../interfaces/tools/tokens.mjs", import.meta.url).href) as {
     styleProblems: (css: string) => string[];
   };
   const css = readFileSync(join(here, "atmosphere.css"), "utf8");

@@ -74,7 +74,10 @@ export async function transcriptionWorker(t: TestContext, data: string, settings
   });
   const exited = once(child, "exit");
   const stop = async () => {
-    if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
+    if (child.exitCode === null && child.signalCode === null) {
+      if (process.platform === "win32" && child.connected) child.disconnect();
+      else child.kill("SIGTERM");
+    }
     const limit = setTimeout(() => child.kill("SIGKILL"), 10_000);
     try { assert.deepEqual(await exited, [0, null]); } finally { clearTimeout(limit); }
   };

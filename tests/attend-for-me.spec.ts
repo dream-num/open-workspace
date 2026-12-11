@@ -84,27 +84,32 @@ test("Calendar RSVP 'Send my agent', Meet attending badge & floor control, host 
     const graceId = members.find((m) => m.name === "Grace Hopper")!.userId;
     const gusId = members.find((m) => m.name === "Gus Visitor")!.userId;
 
-    // Ada creates a Meet meeting and a linked Calendar event today.
+    // A future meeting offers a private brief after the event details have loaded.
     const { meeting } = await call(page, server.origin, "meet.meeting.create", {
       title: "Launch Readiness",
       invitees: [graceId, gusId],
     });
     const calendars = await call<{ id: string; primary: boolean }[]>(page, server.origin, "calendar.calendar.list", {});
     const primaryCal = calendars.find((c) => c.primary)!;
-    const today = new Date().toISOString().slice(0, 10);
+    // Place the event low in the day view in every browser time zone.
+    const timeZone = await gracePage.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
+    const day = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+    const agenda = `${server.origin}/#/calendar/day/${day}`;
     await call(page, server.origin, "calendar.event.create", {
       calendar: primaryCal.id,
       title: "Launch Readiness",
-      time: { kind: "zoned", start: `${today}T10:00:00`, end: `${today}T11:00:00`, timeZone: "UTC" },
+      time: { kind: "zoned", start: `${day}T18:00:00`, end: `${day}T19:00:00`, timeZone },
       attendees: [graceId, gusId],
       attachments: [{ type: "meet.meeting", id: meeting.id }],
     });
 
     // 1. Grace opens Calendar, responds "Send my agent" with a prepared update.
-    await gracePage.goto(`${server.origin}/#/calendar`);
+    await gracePage.goto(agenda);
     await gracePage.getByText("Launch Readiness").first().click({ timeout: 30_000 });
     const sendAgentBtn = gracePage.getByTestId("rsvp-send-agent");
     await expect(sendAgentBtn).toBeEnabled({ timeout: 15_000 });
+    await expect(gracePage.getByRole("button", { name: "Enable private briefs before my meetings" })).toBeVisible();
+    await expect(sendAgentBtn).toBeInViewport({ ratio: 1 });
     await sendAgentBtn.click();
     const updateField = gracePage.getByTestId("rsvp-agent-update");
     await expect(updateField).toBeVisible();
@@ -113,13 +118,13 @@ test("Calendar RSVP 'Send my agent', Meet attending badge & floor control, host 
     await expect(gracePage.getByText(/Your agent will attend/)).toBeVisible({ timeout: 15_000 });
 
     // 2. Host Ada opens the same Calendar event: sees attending badge for Grace, NEVER Grace's private update text.
-    await page.goto(`${server.origin}/#/calendar`);
+    await page.goto(agenda);
     await page.getByText("Launch Readiness").first().click({ timeout: 30_000 });
     await expect(page.getByTestId("guest-attending-agent")).toContainText("Pico · attending for Grace Hopper", { timeout: 15_000 });
     await expect(page.getByText("Q4 launch checklist is signed off.")).toHaveCount(0);
 
     // 3. Guest Gus opens the same Calendar event: "Send my agent" is disabled with a clear reason.
-    await gusPage.goto(`${server.origin}/#/calendar`);
+    await gusPage.goto(agenda);
     await gusPage.getByText("Launch Readiness").first().click({ timeout: 30_000 });
     await expect(gusPage.getByTestId("rsvp-send-agent")).toBeDisabled({ timeout: 15_000 });
     await expect(gusPage.getByTestId("rsvp-agent-reason")).toContainText("Guests cannot send a personal agent");
@@ -179,8 +184,9 @@ test("Calendar RSVP 'Send my agent', Meet attending badge & floor control, host 
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible({ timeout: 15_000 });
     await expect(page.getByTestId("attendee-notes-section")).toHaveCount(0);
   } finally {
-    await graceContext.close();
-    await gusContext.close();
+    // Playwright may have closed these contexts already when the test timed out.
+    await graceContext.close().catch(() => undefined);
+    await gusContext.close().catch(() => undefined);
     await server.stop();
     await media.close();
   }

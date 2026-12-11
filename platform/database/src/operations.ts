@@ -116,6 +116,16 @@ function restoreDump(dump: string, url: string): Promise<void> {
   });
 }
 
+function snapshotSqlite(source: string, destination: string) {
+  const database = new Database(source, { readonly: true });
+  try {
+    // exec finalizes the statement before close, so Windows can move the source immediately after a checkpoint.
+    database.exec(`VACUUM INTO '${destination.replaceAll("'", "''")}'`);
+  } finally {
+    database.close();
+  }
+}
+
 /** Copies the database as it is now, consistent, while the server keeps writing; answers the files made, by their names in a set. */
 export async function copyDatabase(kind: DatabaseKind, source: { directory: string; url?: string }, into: string): Promise<{ name: string; role: "database" | "collaboration"; file: string }[]> {
   if (kind === "postgres") {
@@ -130,12 +140,7 @@ export async function copyDatabase(kind: DatabaseKind, source: { directory: stri
     const from = resolve(source.directory, name);
     if (!existsSync(from)) continue;
     const file = join(into, name);
-    const database = new Database(from);
-    try {
-      database.prepare("VACUUM INTO ?").run(file);
-    } finally {
-      database.close();
-    }
+    snapshotSqlite(from, file);
     copies.push({ name: `database/${name}`, role: name === "workspace.sqlite" ? "database" : "collaboration", file });
   }
   if (!copies.some((copy) => copy.role === "database")) throw new Error(`${resolve(source.directory)} holds no workspace database.`);
@@ -219,12 +224,7 @@ export async function backUp(options: BackupOptions): Promise<BackupManifest> {
       }
       if (!existsSync(from)) throw new Error("The managed mail database is missing. Check the mail service before taking a backup.");
       const snapshot = join(work, "stalwart.sqlite3");
-      const mail = new Database(from, { readonly: true });
-      try {
-        mail.prepare("VACUUM INTO ?").run(snapshot);
-      } finally {
-        mail.close();
-      }
+      snapshotSqlite(from, snapshot);
       await set.add(`data/${MAIL_DATABASE}`, "originals", createReadStream(snapshot));
       mailCopied = true;
       options.progress?.("managed mail database");
@@ -237,12 +237,7 @@ export async function backUp(options: BackupOptions): Promise<BackupManifest> {
         if (full === inside || full.startsWith(inside + sep)) continue;
         if (SQLITE_ARCHIVE_FILE.test(path)) {
           const snapshot = join(work, `mail-archive-${dbIndex++}.sqlite`);
-          const mailDb = new Database(full, { readonly: true });
-          try {
-            mailDb.prepare("VACUUM INTO ?").run(snapshot);
-          } finally {
-            mailDb.close();
-          }
+          snapshotSqlite(full, snapshot);
           await set.add(`mail-archive/${path}`, "mail", createReadStream(snapshot));
         } else {
           await set.add(`mail-archive/${path}`, "mail", createReadStream(full));

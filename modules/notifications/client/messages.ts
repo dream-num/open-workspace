@@ -102,6 +102,8 @@ export default {
   "notifications.attention.cannotUndo": "Cannot be undone once confirmed.",
   "notifications.attention.reviewRequired": "Open details to review before confirming.",
   "notifications.attention.viewDetails": "View details",
+  "notifications.attention.urgent": "Urgent",
+  "notifications.attention.important": "Important",
   "notifications.attention.later": "Later",
   "notifications.attention.snooze15m": "15 min",
   "notifications.attention.snooze1h": "1 hour",

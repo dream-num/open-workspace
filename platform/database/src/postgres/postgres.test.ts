@@ -1,6 +1,6 @@
 import { legacyFiles } from "../testing/legacy-files.ts";
 import assert from "node:assert/strict";
-import { after, before, test } from "node:test";
+import { after, afterEach, before, test } from "node:test";
 import { accessRepositoryContract } from "@open-workspace/authorization-server/testing";
 import { filesRepositoryContract } from "@open-workspace/drive-server/testing";
 import { accountsRepositoryContract, appsRepositoryContract, browsersRepositoryContract, ssoRepositoryContract } from "@open-workspace/identity-server/testing";
@@ -56,10 +56,12 @@ import { postgresNotifications } from "./notifications.ts";
 let server: TestPostgres;
 const opened: PostgresDatabase[] = [];
 before(async () => { server = await startTestPostgres(); });
-after(async () => {
-  for (const database of opened) await database.close();
-  await server?.stop();
+// Hundreds of migrated databases otherwise stay on disk until the whole contract suite finishes.
+afterEach(async () => {
+  for (const database of opened.splice(0)) await database.close();
+  await server?.clear();
 });
+after(async () => { await server?.stop(); });
 
 async function fresh(options: PostgresOptions = {}) {
   const database = await openPostgres(await server.database(), workspaceMigrations, options);

@@ -161,6 +161,10 @@ Proves: with `modules/drive`, OD2-AT-03 in `apps/api/src/file-parts-unused.test.
 
 Leaves for OD2's next steps: Office naming its pictures with every `mirror` and `save` and releasing the versions it prunes.
 
+## RT1 Live delivery
+
+Run the live tests with the built Rust router and the default scan. Check per-event batching, failed decisions, replay, queue isolation and Redis Cluster reconnection against the [Chat plan](../../modules/chat/PLAN.md#rt1-live-delivery).
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

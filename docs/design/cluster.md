@@ -2,7 +2,7 @@
 
 Status: design, accepted as the target on 2026-11-21 ([decision 0017](../decisions/0017-several-machines.md)). Nothing of it is built: today the workspace is one process on one machine. Answers ARC-01, DI-04, DOC-06, NFR-03, NFR-04, NFR-06 and NFR-08 of the [requirements](../requirements.md), and the deployment side of [decision 0016](../decisions/0016-heavy-work-optional-and-queued.md).
 
-The workspace runs on one machine or on many, from the same code and the same npm packages. On many, each machine runs one or more roles, a load balancer sits in front, and the machines share a PostgreSQL, an S3-compatible object store and a bus that speaks the Redis protocol, Valkey by default. A new machine joins with a token. The design follows what the Univer Server SDK does for collaboration on several nodes, and applies the same rules to the rest of the workspace.
+The workspace runs on one machine or on many, from the same code and the same npm packages. On many, each machine runs one or more roles, a load balancer sits in front, and the machines share a PostgreSQL, an S3-compatible object store and a bus that speaks the Redis protocol, operator-provided Redis for new deployments ([decision 0100](../decisions/0100-chat-live-delivery.md)). A new machine joins with a token. The design follows what the Univer Server SDK does for collaboration on several nodes, and applies the same rules to the rest of the workspace.
 
 ## 1. Tiers
 
@@ -10,7 +10,7 @@ The workspace runs on one machine or on many, from the same code and the same np
 | --- | --- | --- | --- |
 | One machine | One process | SQLite or PostgreSQL, the data directory | A team, a trial, development. What exists today |
 | One machine with services | The workspace and the optional services of decision 0016 beside it | The same | A team that wants calls, recordings or local speech |
-| Cluster | Several machines, each with one or more roles, behind a load balancer | PostgreSQL with a standby, S3-compatible storage, Valkey | One company, with no single point of failure. The first target |
+| Cluster | Several machines, each with one or more roles, behind a load balancer | PostgreSQL with a standby, S3-compatible storage, Redis or compatible Valkey | One company, with no single point of failure. The first target |
 | Cells | Several clusters, each serving a set of organizations, with a global directory in front | One cluster's stores per cell | Many organizations, several regions. Designed here, built later |
 
 SQLite and the data directory serve one machine only. A cluster needs PostgreSQL, the object store and the bus, and refuses to start a second machine without them.
@@ -54,7 +54,7 @@ At first `api` and `collab` run together, as today; they are separated when a de
 | --- | --- | --- | --- |
 | PostgreSQL 15 or later | Everything authoritative: the workspace's tables, the Univer SDK's collaboration and file tables, the tasks, the nodes | Yes | A primary with a standby and automatic failover: a managed database (RDS, Cloud SQL, PolarDB for PostgreSQL and the like) or Patroni |
 | S3-compatible object store | The bytes of files, the Univer SDK's files and sheet blocks, recordings | Yes | A cloud store, or SeaweedFS (Apache-2.0) on one's own machines, Ceph's object gateway for large ones ([decision 0019](../decisions/0019-licenses.md)); the SDK's `collaboration-file-blob-s3` and `collaboration-database-postgres-s3` |
-| The bus: Valkey 7.2 or later (BSD-3-Clause), or another server of the Redis protocol at 7.0 or later, which the SDK's sharded pub/sub needs | Nothing authoritative: the bus between machines, the Univer SDK's pub/sub and session tickets, presence, cache invalidation, the fan-out of the live channel | Yes ([decision 0017](../decisions/0017-several-machines.md)) | Valkey of one's own or a managed one ([decision 0019](../decisions/0019-licenses.md)); Redis itself works over the protocol and is never shipped. Its cluster mode for large deployments. Losing it never loses a committed change |
+| The bus uses operator-provided Redis (tested with 7.2) or compatible Valkey 7.2 or later. Cluster mode needs sharded Pub/Sub | Nothing authoritative: the bus between machines, the Univer SDK's pub/sub and session tickets, presence, cache invalidation, the fan-out of the live channel | Yes ([decision 0017](../decisions/0017-several-machines.md)) | Valkey of one's own or a managed one ([decision 0019](../decisions/0019-licenses.md)); Redis itself works over the protocol and is never shipped. Its cluster mode for large deployments. Losing it never loses a committed change |
 | A load balancer with TLS | The way in | Yes | nginx, Caddy, HAProxy or a cloud's; examples come with N7 |
 | TURN | Media through networks that block it | With calls | As the requirements on calls say |
 
@@ -198,7 +198,7 @@ N1 lets Drive and Office use an S3-compatible store for file bytes. A fresh Post
 | The secret key kept in the data directory when not set | N2: the cluster's key, given at joining |
 | Conversion and covers in the API process | T5 and W14 |
 | Features chosen per machine in `workspace.features.json` | N2: the cluster's features in the database |
-| Caches of settings that only their own process clears | N3: done. Notices on the bus drop every machine's copy; the bus is the Valkey `WORKSPACE_BUS` names |
+| Caches of settings that only their own process clears | N3: done. Notices on the bus drop every machine's copy; the bus is the Redis-compatible service `WORKSPACE_BUS` names |
 | The live channel told of events committed in its own process only; others reach a client when it reconnects, from the outbox | N3: done. Committed events are relayed on the bus, and the live channel catches up from the outbox when the bus comes back (CL-06) |
 | One process for every role | N5 |
 

@@ -12,6 +12,12 @@ Settled by [decision 0015](../docs/decisions/0015-calls-meetings-and-minutes.md)
 2. Build the native modules in the shared Cargo workspace and ship only the matching binary per platform.
 3. Verify the integrated Knowledge provider with both databases and the reference workload (KNO-050).
 
+## RT1 Portable live routing
+
+1. Install the Rust target on the build machine with `rustup target add wasm32-unknown-unknown`. From the checkout run `cargo test --locked --manifest-path engines/live/Cargo.toml`, then `cargo build --locked --release --target wasm32-unknown-unknown --manifest-path engines/live/Cargo.toml`.
+2. [CI](../.github/workflows/live-delivery.yml) uploads `engines/live/target/wasm32-unknown-unknown/release/ows_live.wasm` once. Windows, macOS and Linux download the same artifact and test subscription isolation, wildcard overlap, memory growth and removal in Node 24.
+3. Run the hub suite with `WORKSPACE_TEST_LIVE_ROUTER` pointing to that file and without it. Follow [installation](../docs/guides/installation.md#optional-live-routing) to opt in or roll back. The default installation has no Rust build step.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../AGENTS.md#several-agents-at-once) asks for.

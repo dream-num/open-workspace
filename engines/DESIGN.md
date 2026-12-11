@@ -10,7 +10,11 @@ The [plan](PLAN.md) and [status](README.md) track the implementation.
 
 Each engine is a separate Cargo package in this workspace. The provider in Knowledge alone calls [search/index.ts](search/index.ts). The engine knows only opaque terms and passage identifiers. Knowledge supplies the tokens, hydrates hits and checks current access and revisions before revealing anything. This supports notice, preparation, discussion and review.
 
-## Index lifetime
+## Live routing (RT1)
+
+The live hub owns the [TypeScript adapter](../platform/server-core/src/events/live-router.ts). One Wasm instance per hub indexes opaque local numbers under workspace and subscription keys. The host writes a key into the region returned by `reserve`, calls `subscribe`, `unsubscribe` or `route`, and consumes the returned numbers synchronously before memory can grow again. No identity, grant, payload or network crosses this interface. Overlapping exact, dotted prefix and global matches yield each number once. The last unsubscribe removes the key. See [decision 0100](../docs/decisions/0100-chat-live-delivery.md).
+
+## Search index lifetime
 
 The versioned directory under the data root uses the SHA-256 digest of the workspace identifier. Each commit carries the source change cursor with the segment metadata. Readers can compare the cursor with the database without a writer. A missing or corrupt index is a cache miss. A busy writer or a permission failure must never trigger destructive recovery. Only the provider decides when to drop a derived index and replay the database.
 

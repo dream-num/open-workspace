@@ -84,6 +84,10 @@ Needs: W5, and the contracts of `platform/core/src/audience.ts` and `platform/se
 
 Proves: HAT-05 to HAT-07 on the port (`server/audiences.test.ts`, `apps/api/src/audience-safety.test.ts`). MA3, MA6, CA2 and CA5 prove them end to end.
 
+## RT1 Live readers
+
+Compare batch placements with individual resolution after removal. Count one settings and grants read per batch. Refuse cross-organization readers and keep failures independent. Exercise ordinary resolvers through their existing check.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

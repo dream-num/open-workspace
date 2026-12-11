@@ -87,6 +87,10 @@ This is the review of AP1's step 4, made on 2026-11-27 against the table of AGP-
 
 Whom a call reaches is checked against an item's audience in `server/audience.ts`, for the capabilities whose input names its recipients: Calendar's `attendees` on creating an event, by member id, and Mail's `to`, `cc` and `bcc`, by address. Where the recipients cannot be told from the input, an item limited to an audience does not cover the call.
 
+## Live readers (RT1)
+
+A resolver can supply placements for one resource and many contexts. The service shares only resource facts within that call. It applies subjects, policy, ceilings and agent limits with the ordinary decision function for each reader. A missing or hidden placement denies the event. Transactional reads stay on the original path. See [decision 0100](../../docs/decisions/0100-chat-live-delivery.md).
+
 ## Open
 
 - AP1's `acts.target` names a string input for an exact grant. The owning module checks access. Admission checks visibility of existing files named by non-administrative Drive and Office acts. An edit also requires edit access. Folder creation and moves check their destination, and Organization checks membership for the current organization. For the current organization, the membership port supplies a member's read access. A service account needs an explicit resource grant.

@@ -174,3 +174,5 @@ Opening Search focuses the 720 px search field and keeps the current grid visibl
 Quick create fades and scales into place from the side of the selected time slot over 180 ms. Closing the anchored card with its close button or Escape takes 100 ms. Reduced-motion preferences bypass both effects.
 
 ![Google Calendar and Open Workspace search results in Chrome](screens/calendar-search-results.png)
+
+The sidebar directory uses the shared people result list. The avatar and name identify the suggestion, a single focus ring surrounds the entire input, and selecting a person overlays their permitted availability. The advanced event search uses aligned filled fields and keeps the filters inside the narrow viewport.

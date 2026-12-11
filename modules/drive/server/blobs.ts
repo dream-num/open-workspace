@@ -85,15 +85,17 @@ export function releasing(repository: FilesRepository, release: (keys: string[])
           if (key) named.push(key);
           // A file's parts go with it, and their bytes with them (OD1).
           for (const part of await store.parts(workspace, id)) named.push(part.blob);
+          // So do the bytes of parts whose freeing has not ended yet (OD2).
+          for (const part of await store.freedParts(workspace, id)) if (part.blob) named.push(part.blob);
         }
         await store.remove(workspace, ids);
         await settle(named);
       },
-      // Parts removed for being unused (OD2): their bytes go once the removal has committed.
-      async removeParts(workspace, fileId, names) {
-        const removed = await store.removeParts(workspace, fileId, names);
-        await settle(removed.map((part) => part.blob));
-        return removed;
+      // Parts someone freed (OD2): their bytes go once the freeing has ended and committed.
+      async settleFreedParts(workspace, fileId, names, back) {
+        const settled = await store.settleFreedParts(workspace, fileId, names, back);
+        await settle(settled.released);
+        return settled;
       },
       atomically: change => transaction(store.atomically.bind(store), change),
       checklistTransaction: store.checklistTransaction && (change => transaction(store.checklistTransaction!.bind(store), change)),

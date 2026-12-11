@@ -5,7 +5,7 @@ import {
   type DrivePublishSubmission, type TeamDrive, type TeamDriveGovernance, type TeamDriveMember,
 } from "@open-workspace/core/team-drives";
 import type {
-  FileMark, FilesRepository, StoredContent, StoredDraft, StoredFileApproval, StoredFileApprovalHistory,
+  FileMark, FilesRepository, FreedPart, StoredContent, StoredDraft, StoredFileApproval, StoredFileApprovalHistory,
   StoredFileApprovalStep, StoredFileLabel, StoredFileLock, StoredFilePart, StoredFileVersion, StoredOrganizePlan, StoredUpload,
 } from "./repository.ts";
 
@@ -20,6 +20,10 @@ export interface MemoryOptions {
   pause?: () => Promise<void>;
 }
 
+/** Parts the oldest first, then by name, as the databases order them. */
+const byAge = (left: { createdAt: number; name: string }, right: { createdAt: number; name: string }) =>
+  left.createdAt - right.createdAt || (left.name < right.name ? -1 : left.name > right.name ? 1 : 0);
+
 export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
   let firstDayWithdrawals = new Set<string>();
   let minutesDocuments = new Map<string, string>();
@@ -30,6 +34,8 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
   let marks = new Map<string, FileMark>();
   // A file's parts, by the file's id and then by name: an id names one file in the whole deployment.
   let parts = new Map<string, Map<string, StoredFilePart>>();
+  // The parts someone freed (OD2), by the file's id and then by the name they had.
+  let freed = new Map<string, Map<string, FreedPart>>();
   let drives = new Map<string, Pick<TeamDrive, "settings" | "locks" | "settingsVersion"> & { governance: TeamDriveGovernance }>();
   let members = new Map<string, Map<string, TeamDriveMember["role"] | null>>();
   let publishSubmissionsMap = new Map<string, DrivePublishSubmission>();
@@ -255,6 +261,7 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
         files.delete(id);
         contents.delete(id);
         parts.delete(id);
+        freed.delete(id);
         drives.delete(id);
         members.delete(id);
         for (const key of marks.keys()) if (key.startsWith(`${workspace}\u0000`) && key.endsWith(`\u0000${id}`)) marks.delete(key);
@@ -307,13 +314,13 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
       await pause();
       const named = new Set([...contents.entries()].filter(([, stored]) => stored.kind === "bytes").map(([id, stored]) => stored.blob ?? id));
       for (const owned of parts.values()) for (const part of owned.values()) named.add(part.blob);
+      for (const owned of freed.values()) for (const part of owned.values()) if (part.blob) named.add(part.blob);
       return keys.filter((key) => named.has(key));
     },
     async parts(workspace, fileId) {
       await pause();
       if (files.get(fileId)?.workspace !== workspace) return [];
-      return [...parts.get(fileId)?.values() ?? []].map((part) => structuredClone(part))
-        .sort((left, right) => left.createdAt - right.createdAt || (left.name < right.name ? -1 : left.name > right.name ? 1 : 0));
+      return [...parts.get(fileId)?.values() ?? []].map((part) => structuredClone(part)).sort(byAge);
     },
     async part(workspace, fileId, name) {
       await pause();
@@ -344,20 +351,71 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
       }
       return result;
     },
-    async removeParts(workspace, fileId, names) {
+    async offerPart(workspace, fileId, name, at) {
+      writing();
+      await pause();
+      const part = files.get(fileId)?.workspace === workspace ? parts.get(fileId)?.get(name) : undefined;
+      if (part) parts.set(fileId, new Map(parts.get(fileId)).set(name, { ...part, offeredAt: at }));
+    },
+    async freeParts(workspace, fileId, names, by, at) {
       writing();
       await pause();
       if (files.get(fileId)?.workspace !== workspace) return [];
       const owned = new Map(parts.get(fileId));
+      const gone = new Map(freed.get(fileId));
       const removed: StoredFilePart[] = [];
       for (const name of new Set(names)) {
         const part = owned.get(name);
         if (!part) continue;
         removed.push(structuredClone(part));
         owned.delete(name);
+        gone.set(name, { ...part, freedBy: by, freedAt: at });
       }
       parts.set(fileId, owned);
-      return removed.sort((left, right) => left.createdAt - right.createdAt || (left.name < right.name ? -1 : left.name > right.name ? 1 : 0));
+      freed.set(fileId, gone);
+      return removed.sort(byAge);
+    },
+    async settleFreedParts(workspace, fileId, names, back) {
+      writing();
+      await pause();
+      const result: Awaited<ReturnType<FilesRepository["settleFreedParts"]>> = { back: [], gone: [], released: [] };
+      if (files.get(fileId)?.workspace !== workspace) return result;
+      const owned = new Map(parts.get(fileId));
+      const gone = new Map(freed.get(fileId));
+      for (const name of new Set(names)) {
+        const there = gone.get(name);
+        if (!there?.blob) continue;
+        const { freedBy, freedAt, blob, ...part } = there;
+        if (back.includes(name) && !owned.has(name)) {
+          owned.set(name, { ...part, blob });
+          gone.delete(name);
+          result.back.push(structuredClone({ ...part, blob }));
+          continue;
+        }
+        if (!owned.has(name)) result.gone.push(structuredClone({ ...part, blob }));
+        result.released.push(blob);
+        gone.set(name, { ...part, freedBy, freedAt });
+      }
+      parts.set(fileId, owned);
+      freed.set(fileId, gone);
+      result.back.sort(byAge);
+      result.gone.sort(byAge);
+      return result;
+    },
+    async freedParts(workspace, fileId) {
+      await pause();
+      if (files.get(fileId)?.workspace !== workspace) return [];
+      return [...freed.get(fileId)?.values() ?? []].map((part) => structuredClone(part)).sort(byAge);
+    },
+    async freedPart(workspace, fileId, name) {
+      await pause();
+      const found = files.get(fileId)?.workspace === workspace ? freed.get(fileId)?.get(name) : undefined;
+      return found && structuredClone(found);
+    },
+    async unsettledFrees(before, limit) {
+      await pause();
+      return [...freed].filter(([, gone]) => [...gone.values()].some((part) => part.blob && part.freedAt < before))
+        .map(([fileId]) => ({ workspace: files.get(fileId)!.workspace, fileId })).sort((left, right) => left.fileId < right.fileId ? -1 : 1).slice(0, limit);
     },
     async putUpload(upload) {
       writing();
@@ -644,7 +702,7 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
     async atomically(change) {
       const before = {
         minutesDocuments: new Map(minutesDocuments), firstDayWithdrawals: new Set(firstDayWithdrawals), firstDayPairs: new Map(firstDayPairs),
-        files: new Map(files), contents: new Map(contents), parts: new Map(parts), marks: new Map(marks), drives: new Map(drives), members: new Map(members),
+        files: new Map(files), contents: new Map(contents), parts: new Map(parts), freed: new Map(freed), marks: new Map(marks), drives: new Map(drives), members: new Map(members),
         publishSubmissionsMap: new Map(publishSubmissionsMap),
         uploads: new Map(uploads), drafts: new Map(drafts), labelDefs: new Map(labelDefs), fileLabelMap: new Map(fileLabelMap),
         organizePlans: new Map(organizePlans), fileVersionsMap: new Map(fileVersionsMap), fileLocksMap: new Map(fileLocksMap),
@@ -660,6 +718,7 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
         files = before.files;
         contents = before.contents;
         parts = before.parts;
+        freed = before.freed;
         marks = before.marks;
         drives = before.drives;
         members = before.members;

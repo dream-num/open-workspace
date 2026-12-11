@@ -15,8 +15,9 @@ import {
   teamDriveMember, teamDriveRow, type OrganizePlanRow, type PublishSubmissionRow, type TeamDriveMemberRow, type TeamDriveRow,
 } from "../schema/drive.ts";
 import {
-  catalogQuery, contentColumns, contentValues, draftColumns, draftValues, fileColumns, fileEntry, fileValues, legacyKeys, markOf, ownedEntry, partColumns, partValues, storedContent,
-  storedDraft, storedPart, storedUpload, uploadColumns, uploadValues, type ContentRow, type DraftRow, type FileRow, type MarkRow, type PartRow, type UploadRow,
+  catalogQuery, contentColumns, contentValues, draftColumns, draftValues, fileColumns, fileEntry, fileValues, freedPartColumns, freedPartUpdates, freedPartValues, legacyKeys, markOf, ownedEntry, partColumns, partValues,
+  settlement, storedContent, storedDraft, storedFreedPart, storedPart, storedUpload, uploadColumns, uploadValues,
+  type ContentRow, type DraftRow, type FileRow, type FreedPartRow, type MarkRow, type PartRow, type UploadRow,
 } from "../schema/files.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
@@ -229,6 +230,7 @@ function catalog(database: PostgresDatabase, reads: string[], bounded = false): 
         SELECT blob_key AS key FROM file_contents WHERE kind = 'bytes' AND blob_key = ANY($1)
         UNION SELECT blob_key AS key FROM retained_file_blobs WHERE blob_key = ANY($1)
         UNION SELECT blob_key AS key FROM file_parts WHERE blob_key = ANY($1)
+        UNION SELECT blob_key AS key FROM file_parts_freed WHERE blob_key = ANY($1)
         UNION SELECT file_id AS key FROM file_contents WHERE kind = 'bytes' AND blob_key IS NULL AND file_id = ANY($2)
       `, [keys, legacyKeys(keys)])).rows.map((row) => row.key));
       return keys.filter((key) => found.has(key));
@@ -259,9 +261,41 @@ function catalog(database: PostgresDatabase, reads: string[], bounded = false): 
       const { rows } = await on.query<{ file_id: string; bytes: string | number }>("SELECT file_id, SUM(size) AS bytes FROM file_parts WHERE workspace_id = $1 GROUP BY file_id", [workspace]);
       return Object.fromEntries(rows.map((row) => [row.file_id, Number(row.bytes) || 0]));
     },
-    async removeParts(on, workspace, fileId, names) {
-      const { rows } = await on.query<PartRow>("DELETE FROM file_parts WHERE workspace_id = $1 AND file_id = $2 AND name = ANY($3::text[]) RETURNING *", [workspace, fileId, [...names]]);
-      return rows.map(storedPart).sort((left, right) => left.createdAt - right.createdAt || (left.name < right.name ? -1 : left.name > right.name ? 1 : 0));
+    async offerPart(on, workspace, fileId, name, at) {
+      await on.query("UPDATE file_parts SET offered_at = $1 WHERE workspace_id = $2 AND file_id = $3 AND name = $4", [at, workspace, fileId, name]);
+    },
+    async freeParts(on, workspace, fileId, names, by, at) {
+      const taken = (await on.query<PartRow>('SELECT * FROM file_parts WHERE workspace_id = $1 AND file_id = $2 AND name = ANY($3::text[]) ORDER BY created_at, name COLLATE "C"', [workspace, fileId, [...names]])).rows.map(storedPart);
+      for (const part of taken) {
+        await on.query(`
+          INSERT INTO file_parts_freed (${freedPartColumns.join(", ")}) VALUES (${freedPartColumns.map((_, index) => `$${index + 1}`).join(", ")})
+          ON CONFLICT (workspace_id, file_id, name) DO UPDATE SET ${freedPartUpdates}
+        `, freedPartValues(workspace, part, by, at));
+      }
+      await on.query("DELETE FROM file_parts WHERE workspace_id = $1 AND file_id = $2 AND name = ANY($3::text[])", [workspace, fileId, taken.map((part) => part.name)]);
+      return taken;
+    },
+    async settleFreedParts(on, workspace, fileId, names, back) {
+      const pending = (await on.query<FreedPartRow>('SELECT * FROM file_parts_freed WHERE workspace_id = $1 AND file_id = $2 AND blob_key IS NOT NULL AND name = ANY($3::text[]) ORDER BY created_at, name COLLATE "C"', [workspace, fileId, [...names]])).rows.map(storedFreedPart);
+      const owned = new Set((await on.query<{ name: string }>("SELECT name FROM file_parts WHERE workspace_id = $1 AND file_id = $2", [workspace, fileId])).rows.map((row) => row.name));
+      const settled = settlement(pending, owned, back);
+      for (const part of settled.back) {
+        await on.query("DELETE FROM file_parts_freed WHERE workspace_id = $1 AND file_id = $2 AND name = $3", [workspace, fileId, part.name]);
+        await on.query(`INSERT INTO file_parts (${partColumns.join(", ")}) VALUES (${partColumns.map((_, index) => `$${index + 1}`).join(", ")})`, partValues(workspace, part));
+      }
+      await on.query("UPDATE file_parts_freed SET blob_key = NULL WHERE workspace_id = $1 AND file_id = $2 AND name = ANY($3::text[])", [workspace, fileId, [...names]]);
+      return settled;
+    },
+    async freedParts(on, workspace, fileId) {
+      return (await on.query<FreedPartRow>('SELECT * FROM file_parts_freed WHERE workspace_id = $1 AND file_id = $2 ORDER BY created_at, name COLLATE "C"', [workspace, fileId])).rows.map(storedFreedPart);
+    },
+    async freedPart(on, workspace, fileId, name) {
+      const [row] = (await on.query<FreedPartRow>("SELECT * FROM file_parts_freed WHERE workspace_id = $1 AND file_id = $2 AND name = $3", [workspace, fileId, name])).rows;
+      return row && storedFreedPart(row);
+    },
+    async unsettledFrees(on, before, limit) {
+      return (await on.query<{ workspace_id: string; file_id: string }>('SELECT DISTINCT workspace_id, file_id COLLATE "C" AS file_id FROM file_parts_freed WHERE blob_key IS NOT NULL AND freed_at < $1 ORDER BY file_id COLLATE "C" LIMIT $2', [before, limit])).rows
+        .map((row) => ({ workspace: row.workspace_id, fileId: row.file_id }));
     },
     async putUpload(on, upload) {
       await on.query(`INSERT INTO file_uploads (${uploadColumns.join(", ")}) VALUES (${uploadColumns.map((_, index) => `$${index + 1}`).join(", ")})`, uploadValues(upload));

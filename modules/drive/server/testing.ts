@@ -241,28 +241,69 @@ export function filesRepositoryContract(name: string, make: () => FilesRepositor
     assert.deepEqual((await store.referencedBlobs(["p1.k1", "p1.k2", "p1.k3", "p2.k1", "pg.k1"])).sort(), ["p2.k1", "pg.k1"]);
   });
 
-  test(`${name}: parts of a file are removed by name, in its organization, whole or not at all (OD2)`, async () => {
+  test(`${name}: parts of a file are freed by name, in its organization, whole or not at all, and go back or go for good (OD2)`, async () => {
     const store = await make();
     await store.put(one, "ada", entry("d1", { kind: "doc" }));
+    await store.put(one, "ada", entry("d2", { kind: "doc" }));
     const hash = (digit: string) => digit.repeat(64);
-    for (const [digit, at] of [["a", 30], ["b", 10], ["c", 20]] as const) {
-      await store.putPart(one, { fileId: "d1", name: hash(digit), sha256: hash(digit), size: 5, mediaType: "image/png", blob: `d1.${digit}`, createdBy: "ada", createdAt: at });
-    }
-    // Another organization removes nothing of the file.
-    assert.deepEqual(await store.removeParts(two, "d1", [hash("a")]), []);
-    // A removal that fails removes nothing.
+    const part = (digit: string, at: number, file = "d1") => ({ fileId: file, name: hash(digit), sha256: hash(digit), size: 5, mediaType: "image/png", blob: `${file}.${digit}`, createdBy: "ada", createdAt: at });
+    for (const [digit, at] of [["a", 30], ["b", 10], ["c", 20], ["d", 40]] as const) await store.putPart(one, part(digit, at));
+    await store.putPart(one, part("a", 30, "d2"));
+
+    // Bytes handed in again are noted on the part, in its organization alone.
+    await store.offerPart(two, "d1", hash("b"), 99);
+    assert.equal((await store.part(one, "d1", hash("b")))?.offeredAt, undefined);
+    await store.offerPart(one, "d1", hash("b"), 50);
+    assert.deepEqual(plain(await store.part(one, "d1", hash("b"))), { ...part("b", 10), offeredAt: 50 });
+
+    // Another organization frees nothing of the file, and a freeing that fails frees nothing.
+    assert.deepEqual(await store.freeParts(two, "d1", [hash("a")], "grace", 100), []);
     await assert.rejects(store.atomically(async (inside) => {
-      assert.equal((await inside.removeParts(one, "d1", [hash("a")])).length, 1);
+      assert.equal((await inside.freeParts(one, "d1", [hash("a")], "ada", 100)).length, 1);
       throw new Error("the change failed");
     }), /the change failed/);
-    assert.equal((await store.parts(one, "d1")).length, 3);
-    // It answers the parts that were there, the oldest first, and their bytes are no longer named.
-    const removed = await store.removeParts(one, "d1", [hash("a"), hash("a"), hash("b"), "no-such-part"]);
-    assert.deepEqual(removed.map((part) => [part.name, part.blob]), [[hash("b"), "d1.b"], [hash("a"), "d1.a"]]);
-    assert.deepEqual((await store.parts(one, "d1")).map((part) => part.name), [hash("c")]);
+    assert.equal((await store.parts(one, "d1")).length, 4);
+    assert.deepEqual(await store.freedParts(one, "d1"), []);
+
+    // It answers the parts that were there, the oldest first. They are no parts any more; their bytes are still named.
+    const taken = await store.freeParts(one, "d1", [hash("a"), hash("a"), hash("b"), hash("c"), "no-such-part"], "ada", 100);
+    assert.deepEqual(taken.map(plain), [{ ...part("b", 10), offeredAt: 50 }, part("c", 20), part("a", 30)]);
+    assert.deepEqual((await store.parts(one, "d1")).map((row) => row.name), [hash("d")]);
     assert.deepEqual(await store.partTotals(one, "d1"), { count: 1, bytes: 5 });
-    assert.deepEqual((await store.referencedBlobs(["d1.a", "d1.b", "d1.c"])).sort(), ["d1.c"]);
-    assert.deepEqual(await store.removeParts(one, "d1", []), []);
+    assert.deepEqual(await store.partSizes(one), { d1: 5, d2: 5 });
+    assert.deepEqual((await store.freedParts(one, "d1")).map((row) => [row.name, row.blob, row.freedBy, row.freedAt]),
+      [[hash("b"), "d1.b", "ada", 100], [hash("c"), "d1.c", "ada", 100], [hash("a"), "d1.a", "ada", 100]]);
+    assert.equal(await store.freedPart(two, "d1", hash("a")), undefined);
+    assert.equal(await store.freedPart(one, "d2", hash("a")), undefined);
+    assert.deepEqual((await store.referencedBlobs(["d1.a", "d1.b", "d1.c", "d1.d"])).sort(), ["d1.a", "d1.b", "d1.c", "d1.d"]);
+    assert.deepEqual(await store.unsettledFrees(100, 10), []);
+    assert.deepEqual(await store.unsettledFrees(101, 10), [{ workspace: one, fileId: "d1" }]);
+
+    // One goes back as it was, one went into the file anew meanwhile, and one is gone for good.
+    assert.equal(await store.putPart(one, { ...part("c", 120), blob: "d1.c2", offeredAt: 120 }), true);
+    assert.deepEqual(await store.settleFreedParts(two, "d1", [hash("a")], []), { back: [], gone: [], released: [] });
+    const settled = await store.settleFreedParts(one, "d1", [hash("a"), hash("b"), hash("c")], [hash("b"), hash("c")]);
+    assert.deepEqual({ back: settled.back.map(plain), gone: settled.gone.map(plain), released: [...settled.released].sort() },
+      { back: [{ ...part("b", 10), offeredAt: 50 }], gone: [part("a", 30)], released: ["d1.a", "d1.c"] });
+    assert.deepEqual((await store.parts(one, "d1")).map((row) => [row.name, row.blob]), [[hash("b"), "d1.b"], [hash("d"), "d1.d"], [hash("c"), "d1.c2"]]);
+    assert.deepEqual((await store.referencedBlobs(["d1.a", "d1.b", "d1.c", "d1.c2"])).sort(), ["d1.b", "d1.c2"]);
+    // What was freed stays known without its bytes, and is settled once.
+    assert.deepEqual(plain(await store.freedPart(one, "d1", hash("a"))), { ...plain({ ...part("a", 30), blob: undefined }), freedBy: "ada", freedAt: 100 });
+    assert.equal(await store.freedPart(one, "d1", hash("b")), undefined);
+    assert.deepEqual(await store.unsettledFrees(1000, 10), []);
+    assert.deepEqual(await store.settleFreedParts(one, "d1", [hash("a")], [hash("a")]), { back: [], gone: [], released: [] });
+
+    // The same name is added again and freed again: what went last is what is known.
+    assert.equal(await store.putPart(one, { ...part("a", 200), blob: "d1.a2" }), true);
+    assert.equal((await store.freeParts(one, "d1", [hash("a")], "grace", 300)).length, 1);
+    const again = await store.freedPart(one, "d1", hash("a"));
+    assert.deepEqual([again?.blob, again?.createdAt, again?.freedBy, again?.freedAt], ["d1.a2", 200, "grace", 300]);
+    assert.deepEqual(await store.freeParts(one, "d1", [], "ada", 400), []);
+    // Freed parts go with their file, and their bytes are named no more.
+    await store.remove(one, ["d1"]);
+    assert.deepEqual(await store.freedParts(one, "d1"), []);
+    assert.deepEqual(await store.referencedBlobs(["d1.a2"]), []);
+    assert.deepEqual(await store.unsettledFrees(1000, 10), []);
   });
 
   test(`${name}: a change made atomically is kept whole or not at all`, async () => {

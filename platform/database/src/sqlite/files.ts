@@ -15,8 +15,9 @@ import {
   teamDriveMember, teamDriveRow, type OrganizePlanRow, type PublishSubmissionRow, type TeamDriveMemberRow, type TeamDriveRow,
 } from "../schema/drive.ts";
 import {
-  catalogQuery, contentColumns, contentValues, draftColumns, draftValues, fileColumns, fileEntry, fileValues, markOf, ownedEntry, partColumns, partValues, storedContent, storedDraft,
-  storedPart, storedUpload, uploadColumns, uploadValues, type ContentRow, type DraftRow, type FileRow, type MarkRow, type PartRow, type UploadRow,
+  catalogQuery, contentColumns, contentValues, draftColumns, draftValues, fileColumns, fileEntry, fileValues, freedPartColumns, freedPartUpdates, freedPartValues, markOf, ownedEntry, partColumns, partValues,
+  settlement, storedContent, storedDraft, storedFreedPart, storedPart, storedUpload, uploadColumns, uploadValues,
+  type ContentRow, type DraftRow, type FileRow, type FreedPartRow, type MarkRow, type PartRow, type UploadRow,
 } from "../schema/files.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
@@ -218,6 +219,7 @@ export function sqliteFiles(database: SqliteDatabase): FilesRepository {
         SELECT blob_key AS key FROM file_contents WHERE kind = 'bytes' AND blob_key IN (SELECT key FROM requested)
         UNION SELECT blob_key AS key FROM retained_file_blobs WHERE blob_key IN (SELECT key FROM requested)
         UNION SELECT blob_key AS key FROM file_parts WHERE blob_key IN (SELECT key FROM requested)
+        UNION SELECT blob_key AS key FROM file_parts_freed WHERE blob_key IN (SELECT key FROM requested)
         UNION SELECT file_id AS key FROM file_contents WHERE kind = 'bytes' AND blob_key IS NULL AND file_id IN (SELECT key FROM requested)
       `).all(JSON.stringify(keys)) as { key: string }[]).map((row) => row.key));
       return keys.filter((key) => found.has(key));
@@ -244,12 +246,43 @@ export function sqliteFiles(database: SqliteDatabase): FilesRepository {
       const rows = database.prepare("SELECT file_id, SUM(size) AS bytes FROM file_parts WHERE workspace_id = ? GROUP BY file_id").all(workspace) as { file_id: string; bytes: number }[];
       return Object.fromEntries(rows.map((row) => [row.file_id, Number(row.bytes) || 0]));
     },
-    removeParts(workspace, fileId, names) {
+    offerPart(workspace, fileId, name, at) {
+      database.prepare("UPDATE file_parts SET offered_at = ? WHERE workspace_id = ? AND file_id = ? AND name = ?").run(at, workspace, fileId, name);
+    },
+    freeParts(workspace, fileId, names, by, at) {
       const given = JSON.stringify(names);
-      const rows = database.prepare("SELECT * FROM file_parts WHERE workspace_id = ? AND file_id = ? AND name IN (SELECT value FROM json_each(?)) ORDER BY created_at, name")
-        .all(workspace, fileId, given) as PartRow[];
+      const taken = (database.prepare("SELECT * FROM file_parts WHERE workspace_id = ? AND file_id = ? AND name IN (SELECT value FROM json_each(?)) ORDER BY created_at, name")
+        .all(workspace, fileId, given) as PartRow[]).map(storedPart);
+      const freed = database.prepare(`
+        INSERT INTO file_parts_freed (${freedPartColumns.join(", ")}) VALUES (${freedPartColumns.map(() => "?").join(", ")})
+        ON CONFLICT (workspace_id, file_id, name) DO UPDATE SET ${freedPartUpdates}
+      `);
+      for (const part of taken) freed.run(...freedPartValues(workspace, part, by, at));
       database.prepare("DELETE FROM file_parts WHERE workspace_id = ? AND file_id = ? AND name IN (SELECT value FROM json_each(?))").run(workspace, fileId, given);
-      return rows.map(storedPart);
+      return taken;
+    },
+    settleFreedParts(workspace, fileId, names, back) {
+      const pending = (database.prepare("SELECT * FROM file_parts_freed WHERE workspace_id = ? AND file_id = ? AND blob_key IS NOT NULL AND name IN (SELECT value FROM json_each(?)) ORDER BY created_at, name")
+        .all(workspace, fileId, JSON.stringify(names)) as FreedPartRow[]).map(storedFreedPart);
+      const owned = new Set((database.prepare("SELECT name FROM file_parts WHERE workspace_id = ? AND file_id = ?").all(workspace, fileId) as { name: string }[]).map((row) => row.name));
+      const settled = settlement(pending, owned, back);
+      for (const part of settled.back) {
+        database.prepare("DELETE FROM file_parts_freed WHERE workspace_id = ? AND file_id = ? AND name = ?").run(workspace, fileId, part.name);
+        database.prepare(`INSERT INTO file_parts (${partColumns.join(", ")}) VALUES (${partColumns.map(() => "?").join(", ")})`).run(...partValues(workspace, part));
+      }
+      database.prepare("UPDATE file_parts_freed SET blob_key = NULL WHERE workspace_id = ? AND file_id = ? AND name IN (SELECT value FROM json_each(?))").run(workspace, fileId, JSON.stringify(names));
+      return settled;
+    },
+    freedParts(workspace, fileId) {
+      return (database.prepare("SELECT * FROM file_parts_freed WHERE workspace_id = ? AND file_id = ? ORDER BY created_at, name").all(workspace, fileId) as FreedPartRow[]).map(storedFreedPart);
+    },
+    freedPart(workspace, fileId, name) {
+      const row = database.prepare("SELECT * FROM file_parts_freed WHERE workspace_id = ? AND file_id = ? AND name = ?").get(workspace, fileId, name) as FreedPartRow | undefined;
+      return row && storedFreedPart(row);
+    },
+    unsettledFrees(before, limit) {
+      return (database.prepare("SELECT DISTINCT workspace_id, file_id FROM file_parts_freed WHERE blob_key IS NOT NULL AND freed_at < ? ORDER BY file_id LIMIT ?").all(before, limit) as { workspace_id: string; file_id: string }[])
+        .map((row) => ({ workspace: row.workspace_id, fileId: row.file_id }));
     },
     putUpload(upload) {
       database.prepare(`INSERT INTO file_uploads (${uploadColumns.join(", ")}) VALUES (${uploadColumns.map(() => "?").join(", ")})`).run(...uploadValues(upload));

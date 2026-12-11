@@ -160,6 +160,9 @@ async function seeded() {
   await files.putContent("default", "sheet", { kind: "snapshot", body: '{"id":"sheet"}' });
   // OD1: a part the sheet owns (migration 826), with a size past 32 bits.
   await files.putPart("default", { fileId: "sheet", name: "c".repeat(64), sha256: "c".repeat(64), size: 5_000_000_000, mediaType: "image/png", fileName: "chart.png", blob: "sheet.part-1", createdBy: "u-ada", createdAt: now + 3 });
+  // OD2: a part of the sheet that Ada is freeing (migration 842), with the bytes it still has.
+  await files.putPart("default", { fileId: "sheet", name: "d".repeat(64), sha256: "d".repeat(64), size: 20, mediaType: "image/png", blob: "sheet.part-2", createdBy: "u-ada", createdAt: now + 3, offeredAt: now + 4 });
+  await files.freeParts("default", "sheet", ["d".repeat(64)], "u-ada", now + 5);
   // BP55 Step 1: Drive file version, approval lock, approval request, step and immutable history (migration 600).
   await files.putFileVersion("default", {
     id: "ver-move-1", fileId: "sheet", versionNumber: 1, contentRevision: now + 2,
@@ -1637,7 +1640,7 @@ function expectedTables() {
     { table: "subscriptions", rows: 0 }, { table: "subscription_deliveries", rows: 0 }, { table: "team_drives", rows: 1 }, { table: "team_drive_members", rows: 2 },
     { table: "drive_first_day_files", rows: 1 }, { table: "drive_first_day_withdrawals", rows: 1 }, { table: "drive_minutes_documents", rows: 1 }, { table: "drive_ai_organize_plans", rows: 0 }, { table: "drive_publish_submissions", rows: 1 },
     { table: "site_projects", rows: 1 }, { table: "site_versions", rows: 1 }, { table: "site_blobs", rows: 1 }, { table: "site_releases", rows: 1 },
-    { table: "site_proposals", rows: 0 }, { table: "site_page_views", rows: 0 }, { table: "retained_file_blobs", rows: 1 }, { table: "file_uploads", rows: 0 }, { table: "file_drafts", rows: 0 }, { table: "file_parts", rows: 1 }, { table: "file_part_declarations", rows: 0 }, { table: "file_part_uses", rows: 0 }, { table: "embed_sessions", rows: 0 },
+    { table: "site_proposals", rows: 0 }, { table: "site_page_views", rows: 0 }, { table: "retained_file_blobs", rows: 1 }, { table: "file_uploads", rows: 0 }, { table: "file_drafts", rows: 0 }, { table: "file_parts", rows: 1 }, { table: "file_part_declarations", rows: 0 }, { table: "file_part_uses", rows: 0 }, { table: "file_parts_freed", rows: 1 }, { table: "embed_sessions", rows: 0 },
     { table: "copilot_sessions", rows: 1 }, { table: "copilot_runs", rows: 1 }, { table: "agent_accounts", rows: 0 }, { table: "copilot_agents", rows: 0 }, { table: "copilot_agent_notes", rows: 0 }, { table: "copilot_place_memories", rows: 1 },
     { table: "copilot_agent_work", rows: 0 }, { table: "copilot_agent_inbox", rows: 0 }, { table: "copilot_activity", rows: 0 }, { table: "copilot_failures", rows: 0 }, { table: "copilot_thread_notices", rows: 0 },
     { table: "copilot_skills", rows: 0 }, { table: "copilot_skill_states", rows: 0 },

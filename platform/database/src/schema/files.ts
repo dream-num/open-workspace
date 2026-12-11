@@ -1,5 +1,5 @@
 import type { FileSource, WorkspaceFile } from "@open-workspace/core/files";
-import type { StoredContent, StoredDraft, StoredFilePart, StoredUpload } from "@open-workspace/drive-server/repository";
+import type { FreedPart, StoredContent, StoredDraft, StoredFilePart, StoredUpload } from "@open-workspace/drive-server/repository";
 import type { Migration } from "./migration.ts";
 
 // Text ids, integer milliseconds and plain columns. PostgreSQL keeps the milliseconds as BIGINT, which the
@@ -106,6 +106,32 @@ const partUsesTables = (integer: string) => `
   );
   ALTER TABLE file_parts ADD COLUMN unused_since ${integer};
   CREATE INDEX file_parts_unused ON file_parts (workspace_id, file_id, unused_since) WHERE unused_since IS NOT NULL;
+`;
+
+// OD2, step 4: a person frees a file's space. `file_parts.offered_at` is when a part's bytes were last handed in again,
+// so that a picture on its way back into the content is not taken. `file_parts_freed` holds what was taken: `blob_key`
+// names its bytes until no content was found to name the part again, and the row stays after them, so that older
+// versions show the picture as removed and not as missing. A freed part goes with its file.
+const freedPartsTable = (integer: string) => `
+  ALTER TABLE file_parts ADD COLUMN offered_at ${integer};
+  CREATE TABLE file_parts_freed (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    file_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    size ${integer} NOT NULL,
+    media_type TEXT NOT NULL,
+    file_name TEXT,
+    blob_key TEXT,
+    created_by TEXT NOT NULL,
+    created_at ${integer} NOT NULL,
+    offered_at ${integer},
+    freed_by TEXT NOT NULL,
+    freed_at ${integer} NOT NULL,
+    PRIMARY KEY (workspace_id, file_id, name),
+    FOREIGN KEY (workspace_id, file_id) REFERENCES files (workspace_id, id) ON DELETE CASCADE
+  );
+  CREATE INDEX file_parts_freed_blob ON file_parts_freed (blob_key) WHERE blob_key IS NOT NULL;
 `;
 
 export const filesMigrations: Migration[] = [{
@@ -251,7 +277,8 @@ export const filesMigrations: Migration[] = [{
 }, { id: 180, name: "resumable uploads", sqlite: uploadsTable("INTEGER"), postgres: uploadsTable("BIGINT") },
 { id: 219, name: "drafts kept on a conflict", sqlite: draftsTable("INTEGER"), postgres: draftsTable("BIGINT") },
 { id: 826, name: "parts a file owns", sqlite: partsTable("INTEGER"), postgres: partsTable("BIGINT") },
-{ id: 831, name: "the parts a file's content uses", sqlite: partUsesTables("INTEGER"), postgres: partUsesTables("BIGINT") }];
+{ id: 831, name: "the parts a file's content uses", sqlite: partUsesTables("INTEGER"), postgres: partUsesTables("BIGINT") },
+{ id: 842, name: "the parts freed from a file", sqlite: freedPartsTable("INTEGER"), postgres: freedPartsTable("BIGINT") }];
 
 /** A row of `file_contents`, as both databases hand it back. */
 export interface ContentRow { kind: StoredContent["kind"]; body: string | null; media_type: string | null; blob_key: string | null; size: number | null; sha256: string | null }
@@ -293,15 +320,42 @@ export const storedDraft = (row: DraftRow): StoredDraft => ({
 /** A row of `file_parts`, as both databases hand it back. */
 export interface PartRow {
   file_id: string; name: string; sha256: string; size: number | string; media_type: string; file_name: string | null; blob_key: string;
-  created_by: string; created_at: number | string;
+  created_by: string; created_at: number | string; offered_at: number | string | null;
 }
-export const partColumns = ["workspace_id", "file_id", "name", "sha256", "size", "media_type", "file_name", "blob_key", "created_by", "created_at"];
+export const partColumns = ["workspace_id", "file_id", "name", "sha256", "size", "media_type", "file_name", "blob_key", "created_by", "created_at", "offered_at"];
 export const partValues = (workspace: string, part: StoredFilePart) =>
-  [workspace, part.fileId, part.name, part.sha256, part.size, part.mediaType, part.fileName ?? null, part.blob, part.createdBy, part.createdAt];
+  [workspace, part.fileId, part.name, part.sha256, part.size, part.mediaType, part.fileName ?? null, part.blob, part.createdBy, part.createdAt, part.offeredAt ?? null];
 export const storedPart = (row: PartRow): StoredFilePart => ({
   fileId: row.file_id, name: row.name, sha256: row.sha256, size: Number(row.size), mediaType: row.media_type,
   ...(row.file_name !== null ? { fileName: row.file_name } : {}), blob: row.blob_key, createdBy: row.created_by, createdAt: Number(row.created_at),
+  ...(row.offered_at !== null ? { offeredAt: Number(row.offered_at) } : {}),
 });
+
+/** A row of `file_parts_freed`, as both databases hand it back. */
+export type FreedPartRow = Omit<PartRow, "blob_key"> & { blob_key: string | null; freed_by: string; freed_at: number | string };
+export const freedPartColumns = [...partColumns, "freed_by", "freed_at"];
+export const freedPartValues = (workspace: string, part: StoredFilePart, by: string, at: number) => [...partValues(workspace, part), by, at];
+/** Freed again under the same name: what went last is what the row says. */
+export const freedPartUpdates = freedPartColumns.slice(3).map((column) => `${column} = excluded.${column}`).join(", ");
+export const storedFreedPart = (row: FreedPartRow): FreedPart => {
+  const { blob: _blob, ...part } = storedPart({ ...row, blob_key: "" });
+  return { ...part, ...(row.blob_key !== null ? { blob: row.blob_key } : {}), freedBy: row.freed_by, freedAt: Number(row.freed_at) };
+};
+/**
+ * What ends a freeing (`settleFreedParts`), from the freed parts whose bytes are still named and the names the file has
+ * parts of by now: which go back, which are gone for good, and which bytes nothing names any more.
+ */
+export function settlement(pending: readonly FreedPart[], owned: ReadonlySet<string>, back: readonly string[]) {
+  const result: { back: StoredFilePart[]; gone: StoredFilePart[]; released: string[] } = { back: [], gone: [], released: [] };
+  for (const { freedBy: _by, freedAt: _at, blob, ...rest } of pending) {
+    if (blob === undefined) continue;
+    const part: StoredFilePart = { ...rest, blob };
+    if (back.includes(part.name) && !owned.has(part.name)) { result.back.push(part); continue; }
+    if (!owned.has(part.name)) result.gone.push(part);
+    result.released.push(blob);
+  }
+  return result;
+}
 
 /** A row of `files`, as both databases hand it back. */
 export interface FileRow {

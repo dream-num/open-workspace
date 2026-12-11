@@ -33,10 +33,16 @@ const kept = async (page: Page, id: string) => (await call<Threads>(page, "offic
   .map((thread) => thread.comments.map((comment) => ({ text: comment.text.trim(), mentions: comment.mentions.map((mention) => mention.person.id) })));
 /** A thread's card, in the side panel or beside its place. */
 const card = (page: Page, text: string): Locator => page.locator('[id^="PANEL-"], [id^="CELL-"]').filter({ hasText: text }).filter({ visible: true }).first();
+/**
+ * Opens the side panel of comments. A document opened with its caret in a commented text opens the panel itself, and the
+ * button closes it then: it is pressed again where the two met. A board and a smart table have a button of the SDK's too.
+ */
 async function openComments(page: Page) {
   const title = page.locator('[data-u-comp="sidebar"]').getByText("Comments", { exact: true });
-  if (!await title.isVisible()) await page.getByRole("button", { name: "Comments", exact: true }).click();
-  await expect(title).toBeVisible();
+  await expect(async () => {
+    if (!await title.isVisible()) await page.getByRole("button", { name: "Comments", exact: true }).first().click();
+    await expect(title).toBeVisible({ timeout: 2000 });
+  }).toPass({ timeout: 20_000 });
 }
 /** Opens a thread by its words and puts the caret in its reply field, which is drawn once the thread is open. */
 async function reply(thread: Locator, text: string) {

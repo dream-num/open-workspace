@@ -61,7 +61,9 @@ The owner, 2026-12-11, on the question MN2 raised ([#1291](https://github.com/dr
 - Programs get the same choice: a mention capability that names someone who cannot read answers with that fact and acts only on an explicit `share` or `withoutNotifying`.
 - Until the dialog exists, a person who cannot read the document is not told.
 
-With MN2, a person is told only of a mention someone newly picked for them in that document: copying, pasting, moving, duplicating a sheet, a template, an import or putting a removed mention back tells nobody, as copying a Google document notifies nobody (decided for the package; [Office's design](../../modules/office/DESIGN.md#mentions-in-the-text-mn2)).
+## Note, 2026-12-11: who is told of a mention in Office's text (MN2)
+
+Decided for the package MN2 by its coordinator, not by the owner, and to be confirmed by the owner when the package is merged: a person is told only of a mention someone newly picked for them in that document, and once, as copying a Google document notifies nobody. Copying a document, a template, an import, duplicating a sheet, pasting or moving a mention tells nobody. A mention taken out and put back before its delay ended, by a cut and paste or Undo and Redo, is held again and told once; put back after it was told, it tells nobody again. A field written without saying where it was picked, by a program, is taken as picked where it stands (point 6). [Office's design](../../modules/office/DESIGN.md#mentions-in-the-text-mn2) lists each case.
 
 ## Open
 

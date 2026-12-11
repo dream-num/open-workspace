@@ -10,7 +10,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Caller, NewFilePart, StoredFilePart } from "@open-workspace/server-core/documents";
 import { partsFileStore, UNIT_HINT } from "./embedded-parts.ts";
-import { inlinePicturesToParts, partNamesIn } from "./pictures.ts";
+import { inlinePicturesToParts, partNamesIn, partsToInline } from "./pictures.ts";
 import { movePictures } from "./pictures-move.ts";
 
 /*
@@ -226,4 +226,23 @@ test("OD2: the parts a content names are found in every kind's place for picture
     attachments: [{ id: "x", sourceType: "UUID", source: "base-attachment" }, { sourceType: "UUID", source: "../not-a-name" }],
   };
   assert.deepEqual((await partNamesIn(snapshot)).sort(), ["base-attachment", "board-background", "doc-picture", "sheet-float", "slide-picture", "slide-video"]);
+});
+
+test("OD2: a template carries its source's part pictures inline, which become parts of each document made from it", async () => {
+  const red = Buffer.from("red-bytes");
+  const name = sha256(red);
+  const template = {
+    drawings: { a: { imageSourceType: "UUID", source: name }, b: { imageSourceType: "UUID", source: "kept-by-the-sdk" } },
+    resources: [{ name: "DOC_DRAWING_PLUGIN", data: JSON.stringify({ data: { a: { imageSourceType: "UUID", source: name } } }) }],
+  };
+  const read: string[] = [];
+  const carried = await partsToInline(template, async (part) => { read.push(part); return part === name ? { bytes: red, mediaType: "image/png" } : undefined; });
+  assert.equal(carried, 2, "the drawing and its copy in the resource");
+  assert.deepEqual(read.sort(), ["kept-by-the-sdk", name].sort(), "each name is read once");
+  assert.deepEqual(template.drawings.a, { imageSourceType: "BASE64", source: `data:image/png;base64,${red.toString("base64")}` });
+  assert.deepEqual(template.drawings.b, { imageSourceType: "UUID", source: "kept-by-the-sdk" }, "a picture that is no part of the source stays named");
+  // A document made from it: the picture becomes its own part, under the same name.
+  const made = structuredClone(template);
+  assert.equal(await inlinePicturesToParts(made, async (bytes) => sha256(bytes)), 2);
+  assert.deepEqual(made.drawings.a, { imageSourceType: "UUID", source: name });
 });

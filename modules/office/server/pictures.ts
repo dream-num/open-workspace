@@ -107,3 +107,31 @@ export async function inlinePicturesToParts(snapshot: unknown, put: (bytes: Uint
   });
   return moved;
 }
+
+/**
+ * Carries the pictures of a content that are parts of the file it came from inline, as data URLs, for content that
+ * leaves that file to be the start of others, as an organization's template does (OD2): a document made from it then
+ * owns its pictures, made parts as its unit is made (`inlinePicturesToParts`), and does not lean on a file that may
+ * change, go, or be closed to its readers. `read` answers a part's bytes, or `undefined` for a name the file has no
+ * part of, which stays as it is. The content handed in is changed in place; answers how many pictures were carried.
+ */
+export async function partsToInline(snapshot: unknown, read: (name: string) => Promise<{ bytes: Uint8Array; mediaType: string } | undefined>): Promise<number> {
+  const carried = new Map<string, string | undefined>();
+  let count = 0;
+  await walk(snapshot, async ({ holder, typeKey, type, convertible }) => {
+    if (type !== "UUID" || !convertible) return false;
+    const name = holder.source as string;
+    if (!FILE_PART_NAME.test(name)) return false;
+    if (!carried.has(name)) {
+      const part = await read(name);
+      carried.set(name, part && `data:${part.mediaType};base64,${Buffer.from(part.bytes).toString("base64")}`);
+    }
+    const inline = carried.get(name);
+    if (!inline) return false;
+    holder.source = inline;
+    holder[typeKey] = "BASE64";
+    count += 1;
+    return true;
+  });
+  return count;
+}

@@ -57,6 +57,7 @@
     "./extensions": "./src/extensions.ts",
     "./feature-suites": "./src/feature-suites.ts",
     "./file-parts": "./src/file-parts.ts",
+    "./file-sending": "./src/file-sending.ts",
     "./file-query": "./src/file-query.ts",
     "./files": "./src/files.ts",
     "./forms": "./src/forms.ts",

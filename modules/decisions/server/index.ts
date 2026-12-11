@@ -700,7 +700,9 @@ export const decisions: ServerModule = {
       now: server.now,
     });
 
+    const briefsRepository = services.find(DECISION_BRIEFS_REPOSITORY) ?? memoryDecisionBriefsRepository();
     const measuresService = createDecisionMeasuresService({
+      briefsRepository,
       decisionsRepository,
       governanceRepository,
       evidenceRepository,
@@ -867,7 +869,6 @@ export const decisions: ServerModule = {
       ) => policyService.listPoliciesInForceForPort(ctx, filter),
     };
 
-    const briefsRepository = services.find(DECISION_BRIEFS_REPOSITORY) ?? memoryDecisionBriefsRepository();
     const precedentService = createPrecedentService({
       decisionsRepository,
       briefsRepository,
@@ -1216,6 +1217,8 @@ export const decisions: ServerModule = {
 
       define<{
         state?: DecisionState;
+        overviewOnly?: boolean;
+        cursor?: string;
         states?: DecisionState[];
         typeId?: string;
         projectId?: string;
@@ -1239,6 +1242,8 @@ export const decisions: ServerModule = {
           type: "object",
           additionalProperties: false,
           properties: {
+            overviewOnly: { type: "boolean", description: "Return caller-visible counts grouped by project instead of full records." },
+            cursor: { type: "string", maxLength: 512 },
             state: { type: "string", enum: [...DECISION_STATES] },
             states: { type: "array", items: { type: "string", enum: [...DECISION_STATES] } },
             typeId: { type: "string", maxLength: 200 },
@@ -1257,11 +1262,20 @@ export const decisions: ServerModule = {
           required: ["decisions"],
           properties: {
             decisions: { type: "array", items: decisionRecordSchema },
+            projects: { type: "array", items: {
+              type: "object", required: ["projectId", "total", "waiting", "decided", "carryingOut"],
+              properties: {
+                projectId: { type: ["string", "null"] }, total: { type: "integer" },
+                waiting: { type: "integer" }, decided: { type: "integer" }, carryingOut: { type: "integer" },
+              },
+            } },
             nextCursor: { type: "string" },
           },
         },
       }, (input, context) =>
         service.listDecisions(context, {
+          overviewOnly: input.overviewOnly,
+          cursor: input.cursor,
           state: input.states?.length ? input.states : input.state,
           typeId: input.typeId,
           projectId: input.projectId,

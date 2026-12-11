@@ -432,6 +432,8 @@ export interface AgentDecisionUsageRecordInput {
  */
 export interface DecisionRightsPort {
   whoDecides(context: ExecutionContext, query: DecisionRightsQuery): Promise<ResolvedDecisionRights>;
+  /** Reuse rule and directory reads only within a single list request for this caller. */
+  forListing?(context: ExecutionContext): (query: DecisionRightsQuery) => Promise<ResolvedDecisionRights>;
   canUserDecide(context: ExecutionContext, userId: string, query: DecisionRightsQuery): Promise<boolean>;
   agentDecisionMode(
     context: ExecutionContext,

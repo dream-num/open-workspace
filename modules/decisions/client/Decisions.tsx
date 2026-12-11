@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useFeatureSuite, useModelsConfigured, useSession } from "@open-workspace/client-core/account";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { ProductBar } from "@open-workspace/client-core/home/bar";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { displayDate } from "@open-workspace/client-core/model";
 import { errorText } from "@open-workspace/client-core/shell";
+import { capability, provideSurface, providerId } from "@open-workspace/client-core/surface";
 import {
   ArrowLeft,
   BookOpen,
@@ -28,8 +30,12 @@ import {
 } from "@open-workspace/client-core/ui/icons";
 import { FEATURE_SUITES } from "@open-workspace/core/feature-suites";
 import {
+  AWAITING_DECISION_STATES,
+  DECIDED_STATES,
+  type DecisionProjectCounts,
   DECISION_ACTION_KINDS,
   DECISION_MATERIAL_KINDS,
+  DECISION_RESOURCE_TYPE,
   DECISION_REVERSIBILITIES,
   DECISION_SCOPES,
   DECISION_SOURCE_PATHS,
@@ -69,7 +75,7 @@ import {
 } from "./knowledge-navigation";
 import "./decisions.css";
 
-type NavSection = "all" | "waiting" | "decided" | "proposals" | "my-inferred" | "precedents" | "policies";
+type NavSection = "all" | "list" | "carrying-out" | "waiting" | "decided" | "proposals" | "my-inferred" | "precedents" | "policies";
 
 interface ChatDraftPrefill {
   sourceKind: string;
@@ -109,6 +115,9 @@ function parseRoute(route: string): {
     };
   }
 
+  if (parts[1] === "waiting" || parts[1] === "decided" || parts[1] === "list" || parts[1] === "carrying-out") {
+    return { section: parts[1], openNew, prefill };
+  }
   if (parts[1] === "proposals") {
     return { section: "proposals", openNew, prefill };
   }
@@ -135,7 +144,12 @@ function formatIso(iso: string | undefined, locale: string): string {
   return displayDate(ms, locale, { dateStyle: "medium", timeStyle: "short" });
 }
 
-export default function Decisions({ app, route }: AppPageProps) {
+export default function Decisions(props: AppPageProps) {
+  const principal = useSession()?.principal;
+  return <DecisionsPage key={JSON.stringify([principal?.workspace?.id, principal?.user?.id])} {...props} />;
+}
+
+function DecisionsPage({ app, route }: AppPageProps) {
   const t = useT();
   const locale = useLocale();
   const session = useSession();
@@ -148,7 +162,43 @@ export default function Decisions({ app, route }: AppPageProps) {
   const currentUserId = session?.principal?.user?.id;
 
   const parsed = useMemo(() => parseRoute(route), [route]);
-  const [section, setSection] = useState<NavSection>(parsed.section ?? "all");
+  let section = parsed.section ?? "all";
+  if ((section === "my-inferred" && !showInferredTab) || (section === "policies" && !policiesEnabled)) section = "all";
+  const routeParams = new URLSearchParams(route.split("?")[1]);
+  const projectId = routeParams.get("project") ?? "";
+  const from = routeParams.get("from");
+  const parentSection = from === "waiting" || from === "decided" || from === "carrying-out" || from === "list" ? from : "all";
+  const listSection = section === "all" || section === "list";
+  const detailParams = new URLSearchParams();
+  if (section !== "all") detailParams.set("from", section);
+  if (projectId) detailParams.set("project", projectId);
+  const detailSuffix = detailParams.size ? `?${detailParams}` : "";
+  const sectionHref = (target: NavSection, project = projectId) => {
+    const query = project && ["all", "list", "waiting", "decided", "carrying-out"].includes(target)
+      ? `?project=${encodeURIComponent(project)}` : "";
+    return `#/decisions${target === "all" ? "" : "/" + target}${query}`;
+  };
+  const [typeNames, setTypeNames] = useState<ReadonlyMap<string, string>>(new Map());
+  useEffect(() => {
+    let current = true;
+    setTypeNames(new Map());
+    void decisionsApi.types().then(({ types }) => {
+      if (!current) return;
+      const names = new Map<string, string>();
+      for (const type of types) {
+        names.set(type.id, type.name);
+        names.set(type.slug, type.name);
+      }
+      setTypeNames(names);
+    }, () => undefined);
+    return () => { current = false; };
+  }, [workspaceId, currentUserId, locale]);
+  const [projects, setProjects] = useState<DecisionProjectCounts[]>();
+  const [allProjectsOpen, setAllProjectsOpen] = useState(false);
+  const namedProjects = (projects ?? []).filter((row) => row.projectId).sort((a, b) => b.waiting - a.waiting || b.total - a.total || a.projectId!.localeCompare(b.projectId!, locale));
+  const [overviewError, setOverviewError] = useState("");
+  const [nextCursor, setNextCursor] = useState<string>();
+  const requestNumber = useRef(0);
   const [decisions, setDecisions] = useState<DecisionRecord[]>([]);
   const [proposals, setProposals] = useState<DecisionProposalView[]>([]);
   const [myInferred, setMyInferred] = useState<MyInferredEvidenceEntry[]>([]);
@@ -166,27 +216,28 @@ export default function Decisions({ app, route }: AppPageProps) {
   const [deadlineFilter, setDeadlineFilter] = useState("");
   const [searchFilter, setSearchFilter] = useState("");
 
+  useEffect(() => {
+    setSearchFilter("");
+    setTypeFilter("");
+    setStateFilter("");
+    setDeadlineFilter("");
+    setSourceFilter("");
+  }, [section, projectId]);
+
   // Quick New Decision dialog
   const [newOpen, setNewOpen] = useState(false);
   const [draftPrefill, setDraftPrefill] = useState<ChatDraftPrefill | undefined>();
 
   useEffect(() => {
-    if (parsed.section) {
-      if (parsed.section === "my-inferred" && !showInferredTab) {
-        setSection("all");
-      } else if (parsed.section === "policies" && !policiesEnabled) {
-        setSection("all");
-      } else {
-        setSection(parsed.section);
-      }
-    }
-  }, [parsed.section, showInferredTab, policiesEnabled]);
-
-  useEffect(() => {
-    if ((section === "my-inferred" && !showInferredTab) || (section === "policies" && !policiesEnabled)) {
-      setSection("all");
-    }
-  }, [section, showInferredTab, policiesEnabled]);
+    if (parsed.decisionId || section !== "all") return;
+    let current = true;
+    setOverviewError("");
+    setProjects(undefined);
+    void decisionsApi.overview().then((result) => {
+      if (current) setProjects(result.projects);
+    }, (failure) => { if (current) setOverviewError(errorText(failure)); });
+    return () => { current = false; };
+  }, [parsed.decisionId, section, workspaceId, currentUserId]);
 
   useEffect(() => {
     if (parsed.openNew) {
@@ -195,53 +246,74 @@ export default function Decisions({ app, route }: AppPageProps) {
     }
   }, [parsed.openNew, parsed.prefill]);
 
-  const loadList = useCallback(async () => {
+  useEffect(() => {
+    let active = true;
+    if (section !== "proposals" || proposalFilter !== "pending") {
+      void decisionsApi.listProposals({ status: "pending", limit: 100 }).then(({ proposals }) => {
+        if (active) setPendingProposalCount(proposals.length);
+      }, () => undefined);
+    }
+    if (showInferredTab && section !== "my-inferred") {
+      void decisionsApi.myInferredEvidence(100).then(({ items }) => {
+        if (active) setMyInferredCount(items.length);
+      }, () => undefined);
+    }
+    return () => { active = false; };
+  }, [section, proposalFilter, showInferredTab]);
+
+  const loadList = useCallback(async (cursor?: string) => {
+    const request = ++requestNumber.current;
+    if (!cursor) {
+      setNextCursor(undefined);
+      setDecisions([]);
+    }
     setLoading(true);
     setError("");
     try {
-      const [pendingRes, inferredRes] = await Promise.all([
-        decisionsApi.listProposals({ status: "pending", limit: 100 }),
-        showInferredTab
-          ? decisionsApi.myInferredEvidence(100)
-          : Promise.resolve({ items: [] as MyInferredEvidenceEntry[] }),
-      ]);
-      setPendingProposalCount(pendingRes.proposals.length);
-      setMyInferredCount(inferredRes.items.length);
       if (section === "proposals") {
-        if (proposalFilter === "pending") {
-          setProposals(pendingRes.proposals);
-        } else {
-          const allProps = await decisionsApi.listProposals({ limit: 100 });
-          setProposals(allProps.proposals);
-        }
+        const { proposals } = await decisionsApi.listProposals({
+          ...(proposalFilter === "pending" ? { status: "pending" } : {}), limit: 100,
+        });
+        if (request !== requestNumber.current) return;
+        setProposals(proposals);
+        if (proposalFilter === "pending") setPendingProposalCount(proposals.length);
       } else if (section === "my-inferred" && showInferredTab) {
-        setMyInferred(inferredRes.items);
+        const { items } = await decisionsApi.myInferredEvidence(100);
+        if (request !== requestNumber.current) return;
+        setMyInferred(items);
+        setMyInferredCount(items.length);
       } else if (section === "precedents" || section === "policies") {
         // Dedicated panels manage their own queries and state.
       } else {
         const listRes = await decisionsApi.list({
-          ...(section === "waiting" ? { role: "decider", states: ["open", "preparing", "ready"] } : {}),
-          ...(section === "decided" ? { state: "decided" } : {}),
-          ...(section === "all" && stateFilter ? { state: stateFilter } : {}),
+          ...(section === "waiting" ? { role: "decider", states: [...AWAITING_DECISION_STATES] } : {}),
+          ...(section === "decided" ? { states: [...DECIDED_STATES] } : {}),
+          ...(section === "carrying-out" ? { state: "carrying_out" } : {}),
+          ...(projectId ? { projectId } : {}),
+          ...(cursor ? { cursor } : {}),
+          ...(listSection && stateFilter ? { state: stateFilter } : {}),
           ...(sourceFilter ? { sourcePath: sourceFilter } : {}),
           ...(typeFilter.trim() ? { typeId: typeFilter.trim() } : {}),
           ...(deadlineFilter ? { deadlineBefore: `${deadlineFilter}T23:59:59.999Z` } : {}),
           ...(searchFilter.trim() ? { search: searchFilter.trim() } : {}),
-          limit: 100,
+          limit: 25,
         });
-        setDecisions(listRes.decisions);
+        if (request !== requestNumber.current) return;
+        setNextCursor(listRes.nextCursor);
+        setDecisions((previous) => cursor ? [...previous, ...listRes.decisions] : listRes.decisions);
       }
     } catch (failure) {
-      setError(errorText(failure));
+      if (request === requestNumber.current) setError(errorText(failure));
     } finally {
-      setLoading(false);
+      if (request === requestNumber.current) setLoading(false);
     }
-  }, [section, proposalFilter, stateFilter, sourceFilter, typeFilter, deadlineFilter, searchFilter, showInferredTab]);
+  }, [section, projectId, listSection, proposalFilter, stateFilter, sourceFilter, typeFilter, deadlineFilter, searchFilter, showInferredTab]);
 
   useEffect(() => {
     if (!parsed.decisionId) {
       void loadList();
     }
+    return () => { requestNumber.current++; };
   }, [parsed.decisionId, loadList]);
 
   async function handleConfirmProposal(proposal: DecisionProposalView) {
@@ -271,10 +343,21 @@ export default function Decisions({ app, route }: AppPageProps) {
   function closeNewDialog() {
     setNewOpen(false);
     setDraftPrefill(undefined);
-    if (route.includes("?")) {
-      location.hash = "#/decisions";
+    if (parsed.openNew) {
+      location.hash = sectionHref(section);
     }
   }
+
+  const modelNotice = (
+    <div className="dc-no-model-notice" role="status" data-testid="decisions-no-model-notice">
+      <Info size={18} aria-hidden />
+      <p>{t("decisions.noModel.notice")}</p>
+      <span className="dc-no-model-links">
+        <a href="#/admin/p/models.ai">{t("decisions.noModel.configureModels")}</a>
+        <a href="#/connect">{t("decisions.noModel.connectMcp")}</a>
+      </span>
+    </div>
+  );
 
   return (
     <div className="ph dc-page">
@@ -296,21 +379,15 @@ export default function Decisions({ app, route }: AppPageProps) {
           <button
             type="button"
             className={!parsed.decisionId && section === "all" ? "dc-active" : undefined}
-            onClick={() => {
-              setSection("all");
-              if (parsed.decisionId) location.hash = "#/decisions";
-            }}
+            onClick={() => { location.hash = sectionHref("all"); }}
           >
             <ListChecks size={18} filled={!parsed.decisionId && section === "all"} aria-hidden />
-            <span>{t("decisions.nav.all")}</span>
+            <span>{t("decisions.dashboard.title")}</span>
           </button>
           <button
             type="button"
             className={!parsed.decisionId && section === "waiting" ? "dc-active" : undefined}
-            onClick={() => {
-              setSection("waiting");
-              if (parsed.decisionId) location.hash = "#/decisions";
-            }}
+            onClick={() => { location.hash = sectionHref("waiting"); }}
           >
             <CircleCheckBig size={18} filled={!parsed.decisionId && section === "waiting"} aria-hidden />
             <span>{t("decisions.nav.waiting")}</span>
@@ -318,10 +395,7 @@ export default function Decisions({ app, route }: AppPageProps) {
           <button
             type="button"
             className={!parsed.decisionId && section === "decided" ? "dc-active" : undefined}
-            onClick={() => {
-              setSection("decided");
-              if (parsed.decisionId) location.hash = "#/decisions";
-            }}
+            onClick={() => { location.hash = sectionHref("decided"); }}
           >
             <Check size={18} aria-hidden />
             <span>{t("decisions.nav.decided")}</span>
@@ -330,10 +404,7 @@ export default function Decisions({ app, route }: AppPageProps) {
             type="button"
             className={!parsed.decisionId && section === "proposals" ? "dc-active" : undefined}
             data-testid="decisions-proposals-tab"
-            onClick={() => {
-              setSection("proposals");
-              if (parsed.decisionId) location.hash = "#/decisions/proposals";
-            }}
+            onClick={() => { location.hash = sectionHref("proposals"); }}
           >
             <FileText size={18} filled={!parsed.decisionId && section === "proposals"} aria-hidden />
             <span>{t("decisions.nav.proposals")}</span>
@@ -344,10 +415,7 @@ export default function Decisions({ app, route }: AppPageProps) {
               type="button"
               className={!parsed.decisionId && section === "my-inferred" ? "dc-active" : undefined}
               data-testid="decisions-my-inferred-tab"
-              onClick={() => {
-                setSection("my-inferred");
-                if (parsed.decisionId) location.hash = "#/decisions/my-inferred";
-              }}
+              onClick={() => { location.hash = sectionHref("my-inferred"); }}
             >
               <ShieldCheck size={18} aria-hidden />
               <span>{t("decisions.nav.myInferred")}</span>
@@ -358,10 +426,7 @@ export default function Decisions({ app, route }: AppPageProps) {
             type="button"
             className={!parsed.decisionId && section === "precedents" ? "dc-active" : undefined}
             data-testid="decisions-precedents-tab"
-            onClick={() => {
-              setSection("precedents");
-              if (parsed.decisionId) location.hash = "#/decisions/precedents";
-            }}
+            onClick={() => { location.hash = sectionHref("precedents"); }}
           >
             <BookOpen size={18} aria-hidden />
             <span>{t("decisions.nav.precedents")}</span>
@@ -371,10 +436,7 @@ export default function Decisions({ app, route }: AppPageProps) {
               type="button"
               className={!parsed.decisionId && section === "policies" ? "dc-active" : undefined}
               data-testid="decisions-policies-tab"
-              onClick={() => {
-                setSection("policies");
-                if (parsed.decisionId) location.hash = "#/decisions/policies";
-              }}
+              onClick={() => { location.hash = sectionHref("policies"); }}
             >
               <Lock size={18} aria-hidden />
               <span>{t("decisions.nav.myPolicies")}</span>
@@ -383,26 +445,19 @@ export default function Decisions({ app, route }: AppPageProps) {
         </nav>
 
         <main className="dc-panel">
-          {!modelsConfigured && (
-            <div className="dc-no-model-notice" role="status" data-testid="decisions-no-model-notice">
-              <Info size={18} aria-hidden />
-              <p>{t("decisions.noModel.notice")}</p>
-              <span className="dc-no-model-links">
-                <a href="#/admin/p/models.ai">{t("decisions.noModel.configureModels")}</a>
-                <a href="#/connect">{t("decisions.noModel.connectMcp")}</a>
-              </span>
-            </div>
-          )}
+          {!modelsConfigured && (parsed.decisionId || section !== "all") && modelNotice}
 
           {parsed.decisionId ? (
             <DecisionDetailView
+              key={parsed.decisionId}
+              typeNames={typeNames}
               decisionId={parsed.decisionId}
               workspaceId={workspaceId}
               currentUserId={currentUserId}
               anchorTarget={parsed.anchorTarget}
               locale={locale}
               onBack={() => {
-                location.hash = "#/decisions";
+                location.hash = sectionHref(parentSection);
               }}
             />
           ) : section === "precedents" ? (
@@ -595,20 +650,74 @@ export default function Decisions({ app, route }: AppPageProps) {
             </section>
           ) : (
             <section aria-labelledby="dc-list-heading">
+              {section === "all" && (
+                <section className="dc-overview" aria-labelledby="dc-overview-title" data-testid="decision-overview">
+                  <div className="dc-panel-head">
+                    <h1 id="dc-overview-title">{t("decisions.dashboard.title")}</h1>
+                    {namedProjects.length > 0 && (
+                      <label className="dc-field dc-project-select">
+                        {t("decisions.dashboard.project")}
+                        <select value={projectId} onChange={(event) => { location.hash = sectionHref("all", event.target.value); }}>
+                          <option value="">{t("decisions.dashboard.allProjects")}</option>
+                          {namedProjects.flatMap((project) => project.projectId ? [project.projectId] : []).sort((a, b) => a.localeCompare(b, locale)).map((id) =>
+                            <option key={id} value={id}>{id}</option>)}
+                        </select>
+                      </label>
+                    )}
+                  </div>
+                  {overviewError ? <p role="alert" className="dc-error">{overviewError}</p> : !projects
+                    ? <p role="status">{t("decisions.list.loading")}</p>
+                    : <div className="dc-metrics">
+                      {([
+                        ["list", "total", "decisions.nav.all", ListChecks],
+                        ["waiting", "waiting", "decisions.nav.waiting", CircleCheckBig],
+                        ["carrying-out", "carryingOut", "decisions.state.carrying_out", RotateCw],
+                        ["decided", "decided", "decisions.nav.decided", Check],
+                      ] as const).map(([target, key, label, Icon]) => (
+                        <a key={key} className={`dc-metric dc-metric-${key}`} data-testid={`decision-metric-${key}`} href={sectionHref(target)}>
+                          <span><Icon size={20} aria-hidden />{t(label)}</span>
+                          <strong>{projects.reduce((count, project) => !projectId || project.projectId === projectId ? count + project[key] : count, 0)}</strong>
+                          <ChevronRight size={20} aria-hidden />
+                        </a>
+                      ))}
+                    </div>}
+                  {!projectId && namedProjects.length > 0 && (
+                    <div className="dc-project-summary">
+                      <h2>{t("decisions.dashboard.byProject")}</h2>
+                      <table>
+                        <thead><tr>
+                          <th scope="col">{t("decisions.dashboard.project")}</th>
+                          <th scope="col">{t("decisions.nav.waiting")}</th>
+                          <th scope="col">{t("decisions.state.carrying_out")}</th>
+                          <th scope="col">{t("decisions.heading.all")}</th>
+                        </tr></thead>
+                        <tbody>{(allProjectsOpen ? namedProjects : namedProjects.slice(0, 5)).map((row) =>
+                          <tr key={row.projectId}>
+                            <th scope="row"><a href={sectionHref("all", row.projectId!)}>{row.projectId}</a></th>
+                            <td>{row.waiting}</td><td>{row.carryingOut}</td><td>{row.total}</td>
+                          </tr>)}</tbody>
+                      </table>
+                      {namedProjects.length > 5 && <button type="button" aria-expanded={allProjectsOpen}
+                        onClick={() => setAllProjectsOpen(!allProjectsOpen)}>{t(allProjectsOpen ? "decisions.dashboard.fewer" : "decisions.dashboard.moreProjects")}</button>}
+                    </div>
+                  )}
+                </section>
+              )}
+              {section === "all" && !modelsConfigured && modelNotice}
+              {section !== "all" && <a className="dc-anchor-link dc-btn-inline" href={sectionHref("all")}><ArrowLeft size={16} aria-hidden />{t("decisions.dashboard.title")}</a>}
               <div className="dc-panel-head">
-                <h1 id="dc-list-heading">
-                  {section === "waiting"
-                    ? t("decisions.heading.waiting")
-                    : section === "decided"
-                      ? t("decisions.heading.decided")
-                      : t("decisions.heading.all")}
-                </h1>
+                <h2 id="dc-list-heading">
+                  {section === "waiting" ? t("decisions.heading.waiting")
+                    : section === "decided" ? t("decisions.heading.decided")
+                    : section === "carrying-out" ? t("decisions.state.carrying_out") : t("decisions.heading.all")}
+                  {projectId && <span className="dc-project-name">{projectId}</span>}
+                </h2>
               </div>
               {statusMessage && <p className="dc-status" role="status">{statusMessage}</p>}
               {error && <p className="dc-error" role="alert">{error}</p>}
 
               <div className="dc-filters">
-                {section === "all" && (
+                {listSection && (
                   <label>
                     {t("decisions.filter.state")}
                     <select
@@ -664,7 +773,7 @@ export default function Decisions({ app, route }: AppPageProps) {
                 </label>
               </div>
 
-              {loading ? (
+              {loading && decisions.length === 0 ? (
                 <p className="dc-muted" role="status">{t("decisions.list.loading")}</p>
               ) : decisions.length === 0 ? (
                 <p className="dc-empty">{t("decisions.list.empty")}</p>
@@ -673,7 +782,7 @@ export default function Decisions({ app, route }: AppPageProps) {
                   {decisions.map((item) => (
                     <article key={item.id} className="dc-card" data-testid={`decision-card-${item.id}`}>
                       <div className="dc-card-top">
-                        <a className="dc-card-title" href={`#/decisions/${encodeURIComponent(item.id)}`}>
+                        <a className="dc-card-title" href={`#/decisions/${encodeURIComponent(item.id)}${detailSuffix}`}>
                           {item.question}
                         </a>
                         <div className="dc-chip-row">
@@ -681,7 +790,7 @@ export default function Decisions({ app, route }: AppPageProps) {
                           <span className={`dc-pill dc-source-${item.source.path}`}>
                             {t(`decisions.source.${item.source.path}`)}
                           </span>
-                          {item.typeId && <span className="dc-pill">{item.typeId}</span>}
+                          {item.typeId && typeNames.has(item.typeId) && <span className="dc-pill" title={item.typeId}>{typeNames.get(item.typeId)}</span>}
                         </div>
                       </div>
                       <div className="dc-card-meta">
@@ -698,6 +807,7 @@ export default function Decisions({ app, route }: AppPageProps) {
                   ))}
                 </div>
               )}
+              {nextCursor && <button type="button" className="dc-secondary" disabled={loading} onClick={() => void loadList(nextCursor)}>{t("decisions.dashboard.more")}</button>}
             </section>
           )}
         </main>
@@ -927,6 +1037,7 @@ function NewDecisionDialog({
 }
 
 function DecisionDetailView({
+  typeNames,
   decisionId,
   workspaceId,
   currentUserId,
@@ -934,6 +1045,7 @@ function DecisionDetailView({
   locale,
   onBack,
 }: {
+  typeNames: ReadonlyMap<string, string>;
   decisionId: string;
   workspaceId: string;
   currentUserId?: string;
@@ -957,6 +1069,20 @@ function DecisionDetailView({
   const [anchorUnavailableReason, setAnchorUnavailableReason] = useState<string>();
   const [recommendationLabels, setRecommendationLabels] = useState<RecommendationLabelView[]>([]);
   const [evidenceRefreshKey, setEvidenceRefreshKey] = useState(0);
+
+  const openDecisionId = decision?.workspaceId === workspaceId && decision.id === decisionId ? decision.id : undefined;
+  useEffect(() => {
+    if (!openDecisionId) return;
+    const resource = { workspace: workspaceId, type: DECISION_RESOURCE_TYPE, id: openDecisionId };
+    return provideSurface(() => ({
+      moduleId: "decisions", surfaceId: `#/decisions/${encodeURIComponent(openDecisionId)}`, providerId: providerId("decisions", "detail"),
+      resources: [resource],
+      contentRefs: [
+        { resource, ...capability("decisions.decision.get", { id: openDecisionId }, "The open decision, its options, rationale and materials") },
+        ...(policiesEnabled ? [{ resource, ...capability("decisions.policy.listPins", { decisionId: openDecisionId }, "The policy versions pinned to this decision") }] : []),
+      ],
+    }), "editor");
+  }, [openDecisionId, workspaceId, policiesEnabled]);
 
   // Add option
   const [showAddOption, setShowAddOption] = useState(false);
@@ -1194,7 +1320,7 @@ function DecisionDetailView({
           <span className={`dc-pill dc-source-${decision.source.path}`} data-testid="decision-source-badge">
             {t(`decisions.source.${decision.source.path}`)}
           </span>
-          {decision.typeId && <span className="dc-pill">{decision.typeId}</span>}
+          {decision.typeId && <span className="dc-pill">{typeNames.get(decision.typeId) ?? decision.typeId}</span>}
           <span className="dc-pill">{t(`decisions.scope.${decision.scope}`)}</span>
           <span className="dc-pill">{t(`decisions.reversibility.${decision.reversibility}`)}</span>
           {decision.reopenCount > 0 && (
@@ -1317,7 +1443,7 @@ function DecisionDetailView({
                 </div>
                 <div>
                   <dt>{t("decisions.detail.decidedBy")}</dt>
-                  <dd>{decision.choice.decidedBy}</dd>
+                  <dd><PersonChip id={decision.choice.decidedBy}/></dd>
                 </div>
                 <div>
                   <dt>{t("decisions.detail.decidedAt")}</dt>
@@ -2010,7 +2136,7 @@ function DecisionDetailView({
                   <div className="dc-chip-row">
                     <strong>{act.title}</strong>
                     <span className="dc-pill">{t(`decisions.detail.actionKind.${act.kind}`)}</span>
-                    <span className="dc-pill">{act.status}</span>
+                    <span className="dc-pill">{t(`decisions.actionStatus.${act.status}`)}</span>
                   </div>
                 </div>
               ))
@@ -2179,15 +2305,15 @@ function DecisionDetailView({
             <dl className="dc-dl">
               <div>
                 <dt>{t("decisions.detail.type")}</dt>
-                <dd>{decision.typeId ?? t("decisions.detail.none")}</dd>
+                <dd>{decision.typeId ? typeNames.get(decision.typeId) ?? decision.typeId : t("decisions.detail.none")}</dd>
               </div>
               <div>
                 <dt>{t("decisions.detail.owner")}</dt>
-                <dd>{decision.ownerId}</dd>
+                <dd><PersonChip id={decision.ownerId}/></dd>
               </div>
               <div>
                 <dt>{t("decisions.detail.deciders")}</dt>
-                <dd>{decision.deciderIds.length ? decision.deciderIds.join(", ") : t("decisions.detail.none")}</dd>
+                <dd className="dc-chip-row">{decision.deciderIds.length ? decision.deciderIds.map((id) => <PersonChip key={id} id={id}/>) : t("decisions.detail.none")}</dd>
               </div>
               <div>
                 <dt>{t("decisions.detail.deadline")}</dt>

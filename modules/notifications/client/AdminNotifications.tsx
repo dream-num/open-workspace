@@ -1,3 +1,4 @@
+import { attentionKindName } from "@open-workspace/client-core/attention";
 import { useCallback, useEffect, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -281,13 +282,14 @@ export default function AdminNotifications() {
         <tbody>
           {kinds.map((kind) => {
             const draft = overrides[kind.id] ?? { level: "", escalationMinutes: "" };
+            const name = attentionKindName(t, kind.id, kind.description);
             return <tr key={kind.id}>
-              <td><code>{kind.id}</code></td>
+              <td title={kind.id}>{name}</td>
               <td>{kind.defaultLevel}</td>
               <td>
                 <select
                   className="ad-input nt-admin-override-select"
-                  aria-label={t("notifications.admin.overrideLevelFor", { kind: kind.id })}
+                  aria-label={t("notifications.admin.overrideLevelFor", { kind: name })}
                   value={draft.level}
                   onChange={(e) => setOverrides((prev) => ({ ...prev, [kind.id]: { ...draft, level: e.target.value } }))}
                 >
@@ -302,7 +304,7 @@ export default function AdminNotifications() {
                   min={1}
                   max={240}
                   placeholder={p0EscMin}
-                  aria-label={t("notifications.admin.overrideEscalationFor", { kind: kind.id })}
+                  aria-label={t("notifications.admin.overrideEscalationFor", { kind: name })}
                   value={draft.escalationMinutes}
                   onChange={(e) => setOverrides((prev) => ({ ...prev, [kind.id]: { ...draft, escalationMinutes: e.target.value } }))}
                 />

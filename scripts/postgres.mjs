@@ -19,6 +19,8 @@ if (root) chmodSync(directory, 0o777);
 
 const server = new EmbeddedPostgres({
   databaseDir: join(directory, "data"), port, user: "workspace", password: "workspace", persistent: true,
+  // Keep the Windows I/O worker from holding the launcher's output pipes after shutdown.
+  postgresFlags: process.platform === "win32" ? ["-c", "io_method=sync"] : [],
   createPostgresUser: root, onLog: () => {},
 });
 if (!existsSync(join(directory, "data", "PG_VERSION"))) await server.initialise();

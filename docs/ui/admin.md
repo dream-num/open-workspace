@@ -4,7 +4,7 @@ The Admin console (`modules/admin/client`), against the Google Admin console. Bu
 
 The existing Open Workspace Admin pages remain the design reference for implementation. The measurements below document the comparison with Google.
 
-The Knowledge search connection uses the same two-column setting row and actions as the other service settings: 20 × 24 px padding, a 24 px column gap, a 14/20 px heading, 12/16 px supporting text and 36 px outlined action buttons. Its connection result is announced in place. `tests/knowledge-opensearch.spec.ts` captures the production view after a successful connection check.
+The Knowledge search connection uses the same two-column setting row and actions as the other service settings: 20 × 24 px padding, a 24 px column gap, a 14/20 px heading, 12/16 px supporting text and 36 px outlined action buttons. Its connection result is announced in place. Local search health uses the same supporting text and a polite live region. Rebuild uses the same 36 px action and is unavailable while the index catches up. These local controls are specific to Open Workspace. `tests/knowledge-opensearch.spec.ts` captures the production view after a successful connection check.
 
 ## What follows the console
 

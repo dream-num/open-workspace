@@ -1,0 +1,71 @@
+name: Rust engines
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny@0.22.3
+      - working-directory: engines
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo test --workspace --locked
+          cargo deny check licenses advisories
+          node ../scripts/engine-licenses.mjs --check
+
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: linux-x64-gnu, runner: ubuntu-24.04 }
+          - { platform: linux-arm64-gnu, runner: ubuntu-24.04-arm }
+          - { platform: linux-x64-musl, runner: ubuntu-24.04 }
+          - { platform: darwin-arm64, runner: macos-15 }
+          - { platform: darwin-x64, runner: macos-15-intel }
+          - { platform: win32-x64-msvc, runner: windows-2025 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Build against the server image's glibc
+        if: endsWith(matrix.platform, '-gnu')
+        run: |
+          docker run --rm -v "$PWD:/workspace" -v "$(command -v node):/usr/local/bin/node:ro" -w /workspace rust:1.96-bookworm \
+            node scripts/build-engines.mjs --package
+      - name: Compile on the host
+        if: runner.os != 'Linux'
+        run: node scripts/build-engines.mjs --package
+      - name: Exercise the bindings
+        if: matrix.platform != 'linux-x64-musl'
+        run: node --experimental-strip-types --test "engines/*/index.test.ts"
+      - name: Build and test against musl
+        if: matrix.platform == 'linux-x64-musl'
+        run: |
+          docker run --rm -v "$PWD:/workspace" -w /workspace rust:1.96-alpine sh -ec '
+            apk add --no-cache nodejs build-base
+            export RUSTFLAGS="-C target-feature=-crt-static"
+            node scripts/build-engines.mjs --package
+            node --experimental-strip-types --test engines/*/index.test.ts'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engine-${{ matrix.platform }}
+          path: engines/dist/
+          if-no-files-found: error
+          retention-days: 2

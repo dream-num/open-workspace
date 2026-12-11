@@ -486,7 +486,7 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
                     }
                   }} onBlur={() => { setGuestOpen(false); if (guest) addGuest(); }}/>
                 {guestOpen && guestResults.length > 0 && <div className="pp-popup">
-                  <PeopleList id={`${heading}-people-list`} label={t("calendar.addGuests")} results={guestResults} active={guestActive} showSourceBadge
+                  <PeopleList id={`${heading}-people-list`} label={t("workspace.people.people")} results={guestResults} active={guestActive} showSourceBadge
                     onPick={addGuestEntry} onActive={setGuestActive}/>
                 </div>}
               </div>

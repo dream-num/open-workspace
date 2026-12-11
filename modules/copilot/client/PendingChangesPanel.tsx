@@ -1,3 +1,4 @@
+import { attentionDefaultText } from "@open-workspace/client-core/attention";
 import { useCallback, useEffect, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
@@ -24,7 +25,7 @@ import "./copilot.css";
  *   changes as well as direct "by your secretary" document edits.
  */
 
-export function PendingChangesPanel() {
+export function PendingChangesPanel({ listedRequests = [] }: { listedRequests?: string[] }) {
   const t = useT();
   const [items, setItems] = useState<PendingChangeView[]>([]);
   const [directEdits, setDirectEdits] = useState<DirectSecretaryEditView[]>([]);
@@ -129,10 +130,90 @@ export function PendingChangesPanel() {
   const snoozedCount = allActiveItems.filter((i) => snoozedSet.has(i.id)).length;
   const undoableConfirmed = items.filter((i) => i.status === "confirmed" && i.canUndo && !i.undoneAt).slice(0, 5);
 
+  const represented = (item: PendingChangeView) => Boolean(item.requestId && listedRequests.includes(item.requestId));
+  const standalone = activeItems.filter((item) => !represented(item));
+  const related = activeItems.filter(represented);
+  function renderItem(item: PendingChangeView) {
+    const facts = item.computedFacts.summaryLines.map((line) => attentionDefaultText(t, line));
+    const isExpanded = expandedId === item.id;
+    const canConfirmCard = !item.requiresDetailReview || item.detailOpenedAt !== undefined;
+    const isBusy = busyId === item.id;
+    return <li key={item.id} className="cp-pending-card" data-pending-id={item.id} data-priority={item.priority}>
+      <div className="cp-pending-head">
+        <div className="cp-pending-badges">
+          <span className="cp-bp-badge">{item.priority}</span>
+          {item.provenance.suggestedByContent && <span className="cp-bp-badge cp-pending-warn">{t("copilot.pending.suggestedByContent")}</span>}
+          {!item.canUndo && <span className="cp-bp-badge cp-pending-warn">{t("copilot.pending.cannotUndo")}</span>}
+          {(item.siblingConflict || item.conflictMessage) && <span className="cp-bp-badge cp-pending-warn">{t("copilot.pending.conflictBadge")}</span>}
+          {item.status === "changes_requested" && <span className="cp-bp-badge">{t("copilot.pending.changesRequestedBadge")}</span>}
+        </div>
+        <strong><UserText>{item.summary}</UserText></strong>
+        {item.targetLabel && <span className="ag-detail"><UserText>{item.targetLabel}</UserText></span>}
+      </div>
+
+      {facts.length > 0 && <ul className="cp-pending-facts">
+        {facts.map((line) => <li key={line}>{line}</li>)}
+      </ul>}
+
+      {item.requiresDetailReview && !item.detailOpenedAt && (
+        <p className="cp-pending-gate">{t("copilot.pending.detailsRequired")}</p>
+      )}
+
+      {isExpanded && <div className="cp-pending-details">
+        {item.requireDetailReasons.length > 0 && <p className="ag-detail">
+          <strong>{t("copilot.pending.reasonsLabel")}:</strong> {item.requireDetailReasons.join(" · ")}
+        </p>}
+        <p className="ag-detail">
+          <strong>{t("copilot.pending.provenanceLabel")}:</strong> {t(`workspace.attention.trigger.${item.provenance.triggerKind}`)}
+          {item.provenance.sourceLabel ? ` (${item.provenance.sourceLabel})` : ""}
+          {item.provenance.outsideOrg ? ` · ${t("copilot.pending.outsideOrg")}` : ""}
+        </p>
+        {item.storageBytes > 0 && <p className="ag-detail">
+          <strong>{t("copilot.pending.storageLabel")}:</strong> {formatStorageBytes(item.storageBytes)}
+        </p>}
+        {item.conflictMessage && <p className="cp-error" role="alert">{item.conflictMessage}</p>}
+        {item.targetKind === DRIVE_FILE_TARGET_KIND && <a className="ag-link" href={`#/file/${encodeURIComponent(item.targetId)}`}>
+          <ExternalLink size={16}/>{t("copilot.pending.openDocument")}
+        </a>}
+      </div>}
+
+      {noteForId === item.id && <div className="cp-pending-note">
+        <input type="text" value={revisionNote} onChange={(e) => setRevisionNote(e.target.value)}
+          placeholder={t("copilot.pending.notePlaceholder")} aria-label={t("copilot.pending.noteLabel")} disabled={isBusy}/>
+        <button type="button" className="primary" disabled={isBusy || !revisionNote.trim()} onClick={() => void requestChanges(item)}>
+          {t("copilot.pending.sendChanges")}
+        </button>
+        <button type="button" className="secondary" disabled={isBusy} onClick={() => { setNoteForId(undefined); setRevisionNote(""); }}>
+          {t("copilot.pending.cancel")}
+        </button>
+      </div>}
+
+      <div className="cp-pending-actions">
+        {canConfirmCard && <button type="button" className="primary" disabled={isBusy}
+          onClick={() => void confirmItem(item, !isExpanded && !item.detailOpenedAt)}>
+          <Check size={16}/>{t("copilot.pending.confirm")}
+        </button>}
+        <button type="button" className="secondary" disabled={isBusy} onClick={() => void openDetails(item)}>
+          {isExpanded ? t("copilot.pending.hideDetails") : t("copilot.pending.viewDetails")}
+        </button>
+        {item.worktreeId && <button type="button" className="secondary" disabled={isBusy}
+          onClick={() => setNoteForId((prev) => prev === item.id ? undefined : item.id)}>
+          {t("copilot.pending.askForChanges")}
+        </button>}
+        <button type="button" className="secondary" disabled={isBusy} onClick={() => void snoozeItem(item)}>
+          {t("copilot.pending.later")}
+        </button>
+        <button type="button" className="secondary" disabled={isBusy} onClick={() => void discardItem(item)}>
+          <X size={16}/>{t("copilot.pending.discard")}
+        </button>
+      </div>
+    </li>;
+  }
+
   return <section className="ag-section" aria-labelledby="ag-pending-changes">
     <h2 id="ag-pending-changes">
       {t("copilot.pending.title")}
-      {activeItems.length > 0 && <span className="ag-count">{activeItems.length}</span>}
+      {standalone.length > 0 && <span className="ag-count">{standalone.length}</span>}
       {snoozedCount > 0 && <button type="button" className="secondary" style={{ marginInlineStart: 8 }} onClick={() => setShowSnoozed((prev) => !prev)}>
         {showSnoozed ? t("copilot.pending.hideSnoozed") : t("copilot.pending.showSnoozed", { count: snoozedCount })}
       </button>}
@@ -142,83 +223,13 @@ export function PendingChangesPanel() {
     {activeItems.length === 0 && undoableConfirmed.length === 0 && directEdits.length === 0 && (
       <p className="ag-empty">{t("copilot.pending.empty")}</p>
     )}
-    {activeItems.length > 0 && <ul className="ag-list cp-pending-list">
-      {activeItems.map((item) => {
-        const isExpanded = expandedId === item.id;
-        const canConfirmCard = !item.requiresDetailReview || item.detailOpenedAt !== undefined;
-        const isBusy = busyId === item.id;
-        return <li key={item.id} className="cp-pending-card" data-pending-id={item.id} data-priority={item.priority}>
-          <div className="cp-pending-head">
-            <div className="cp-pending-badges">
-              <span className="cp-bp-badge">{item.priority}</span>
-              {item.provenance.suggestedByContent && <span className="cp-bp-badge cp-pending-warn">{t("copilot.pending.suggestedByContent")}</span>}
-              {!item.canUndo && <span className="cp-bp-badge cp-pending-warn">{t("copilot.pending.cannotUndo")}</span>}
-              {(item.siblingConflict || item.conflictMessage) && <span className="cp-bp-badge cp-pending-warn">{t("copilot.pending.conflictBadge")}</span>}
-              {item.status === "changes_requested" && <span className="cp-bp-badge">{t("copilot.pending.changesRequestedBadge")}</span>}
-            </div>
-            <strong><UserText>{item.summary}</UserText></strong>
-            {item.targetLabel && <span className="ag-detail"><UserText>{item.targetLabel}</UserText></span>}
-          </div>
-
-          {item.computedFacts.summaryLines.length > 0 && <ul className="cp-pending-facts">
-            {item.computedFacts.summaryLines.map((line) => <li key={line}>{line}</li>)}
-          </ul>}
-
-          {item.requiresDetailReview && !item.detailOpenedAt && (
-            <p className="cp-pending-gate">{t("copilot.pending.detailsRequired")}</p>
-          )}
-
-          {isExpanded && <div className="cp-pending-details">
-            {item.requireDetailReasons.length > 0 && <p className="ag-detail">
-              <strong>{t("copilot.pending.reasonsLabel")}:</strong> {item.requireDetailReasons.join(" · ")}
-            </p>}
-            <p className="ag-detail">
-              <strong>{t("copilot.pending.provenanceLabel")}:</strong> {item.provenance.triggerKind}
-              {item.provenance.sourceLabel ? ` (${item.provenance.sourceLabel})` : ""}
-              {item.provenance.outsideOrg ? ` · ${t("copilot.pending.outsideOrg")}` : ""}
-            </p>
-            {item.storageBytes > 0 && <p className="ag-detail">
-              <strong>{t("copilot.pending.storageLabel")}:</strong> {formatStorageBytes(item.storageBytes)}
-            </p>}
-            {item.conflictMessage && <p className="cp-error" role="alert">{item.conflictMessage}</p>}
-            {item.targetKind === DRIVE_FILE_TARGET_KIND && <a className="ag-link" href={`#/file/${encodeURIComponent(item.targetId)}`}>
-              <ExternalLink size={16}/>{t("copilot.pending.openDocument")}
-            </a>}
-          </div>}
-
-          {noteForId === item.id && <div className="cp-pending-note">
-            <input type="text" value={revisionNote} onChange={(e) => setRevisionNote(e.target.value)}
-              placeholder={t("copilot.pending.notePlaceholder")} aria-label={t("copilot.pending.noteLabel")} disabled={isBusy}/>
-            <button type="button" className="primary" disabled={isBusy || !revisionNote.trim()} onClick={() => void requestChanges(item)}>
-              {t("copilot.pending.sendChanges")}
-            </button>
-            <button type="button" className="secondary" disabled={isBusy} onClick={() => { setNoteForId(undefined); setRevisionNote(""); }}>
-              {t("copilot.pending.cancel")}
-            </button>
-          </div>}
-
-          <div className="cp-pending-actions">
-            {canConfirmCard && <button type="button" className="primary" disabled={isBusy}
-              onClick={() => void confirmItem(item, !isExpanded && !item.detailOpenedAt)}>
-              <Check size={16}/>{t("copilot.pending.confirm")}
-            </button>}
-            <button type="button" className="secondary" disabled={isBusy} onClick={() => void openDetails(item)}>
-              {isExpanded ? t("copilot.pending.hideDetails") : t("copilot.pending.viewDetails")}
-            </button>
-            {item.worktreeId && <button type="button" className="secondary" disabled={isBusy}
-              onClick={() => setNoteForId((prev) => prev === item.id ? undefined : item.id)}>
-              {t("copilot.pending.askForChanges")}
-            </button>}
-            <button type="button" className="secondary" disabled={isBusy} onClick={() => void snoozeItem(item)}>
-              {t("copilot.pending.later")}
-            </button>
-            <button type="button" className="secondary" disabled={isBusy} onClick={() => void discardItem(item)}>
-              <X size={16}/>{t("copilot.pending.discard")}
-            </button>
-          </div>
-        </li>;
-      })}
+    {standalone.length > 0 && <ul className="ag-list cp-pending-list">
+      {standalone.map(renderItem)}
     </ul>}
+    {related.length > 0 && <details className="cp-related-changes">
+      <summary>{t("copilot.pending.relatedChanges", { count: related.length })}</summary>
+      <ul className="ag-list cp-pending-list">{related.map(renderItem)}</ul>
+    </details>}
 
     {(undoableConfirmed.length > 0 || directEdits.length > 0) && <div className="cp-pending-recent">
       <h3>{t("copilot.pending.recentUndoHeading")}</h3>

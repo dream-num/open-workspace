@@ -3,6 +3,7 @@ import type { PinnedAnchor } from "@open-workspace/core/anchors";
 import {
   classifyRecommendationAdoption,
   DECISION_CAPABILITIES,
+  DECISION_RESOURCE_TYPE,
   DECISION_EVENTS,
   type ContextCompleteness,
   type ContextGap,
@@ -20,6 +21,9 @@ import {
   type DecisionSource,
   type DecisionSourcePath,
   type DecisionState,
+  AWAITING_DECISION_STATES,
+  DECIDED_STATES,
+  type DecisionProjectCounts,
   type DecisionTimeFields,
   type GradedOutcomeState,
   type OutcomeStepState,
@@ -36,6 +40,8 @@ import type {
   DecisionProposalInput,
   DecisionProposalOptionInput,
   DecisionRightsPort,
+  DecisionRightsQuery,
+  ResolvedDecisionRights,
   DecisionSourceKind,
   DecisionSourcePort,
   DecisionSourceProvider,
@@ -72,7 +78,7 @@ import {
  *   - 100% model-free operation (Z.13 / P.3).
  */
 
-export const DECISION_RESOURCE = "decisions.decision";
+export const DECISION_RESOURCE = DECISION_RESOURCE_TYPE;
 export const PROPOSAL_RESOURCE = "decisions.proposal";
 
 export function isRationaleRequiredOnDecision(stored: StoredDecision): boolean {
@@ -569,33 +575,39 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
     "lastReopenedBy",
   ] as const;
 
+  type LookupRights = (query: DecisionRightsQuery) => Promise<ResolvedDecisionRights>;
+
+  function rightsQuery(context: ExecutionContext, d: StoredDecision): DecisionRightsQuery {
+    const amount = d.fields?.amount;
+    const currency = d.fields?.currency;
+    return {
+      decisionTypeId: d.typeId ?? "default",
+      departmentId: d.departmentId,
+      ...(typeof amount === "number" && Number.isFinite(amount) && amount >= 0 ? { amount } : {}),
+      ...(typeof currency === "string" && currency.trim() ? { currency: currency.trim() } : {}),
+      ...(d.sensitivityLabelId ? { sensitivityLabelId: d.sensitivityLabelId } : {}),
+      reversibility: d.reversibility,
+      fields: d.fields ?? undefined,
+      requesterUserId: context.actor.id,
+    };
+  }
+
   async function resolveRightsRole(
     context: ExecutionContext,
     d: StoredDecision,
+    lookup?: LookupRights,
   ): Promise<"decider" | "driver" | "consulted" | "informed" | null> {
     if (isDelegatedParticipant(context.actor.id, d)) return "decider";
     const port = options.decisionRights?.();
     if (!port) return null;
-    const rawAmount = d.fields?.amount;
-    const amount = typeof rawAmount === "number" && Number.isFinite(rawAmount) && rawAmount >= 0 ? rawAmount : undefined;
-    const currency = typeof d.fields?.currency === "string" && d.fields.currency.trim() ? d.fields.currency.trim() : undefined;
-    let safeFields: Record<string, unknown> | undefined;
-    if (d.fields) {
-      safeFields = { ...d.fields };
-      if (amount === undefined) delete safeFields.amount;
-      if (currency === undefined) delete safeFields.currency;
+    const query = rightsQuery(context, d);
+    if (query.fields && (query.amount === undefined || query.currency === undefined)) {
+      query.fields = { ...query.fields };
+      if (query.amount === undefined) delete query.fields.amount;
+      if (query.currency === undefined) delete query.fields.currency;
     }
     try {
-      const resolved = await port.whoDecides(context, {
-        decisionTypeId: d.typeId ?? "default",
-        departmentId: d.departmentId,
-        ...(amount !== undefined ? { amount } : {}),
-        ...(currency ? { currency } : {}),
-        ...(d.sensitivityLabelId ? { sensitivityLabelId: d.sensitivityLabelId } : {}),
-        reversibility: d.reversibility,
-        ...(safeFields ? { fields: safeFields } : {}),
-        requesterUserId: context.actor.id,
-      });
+      const resolved = await (lookup ? lookup(query) : port.whoDecides(context, query));
       if (resolved.matchedRuleIds.length === 0) return null;
       const uid = context.actor.id;
       if (resolved.deciders.some((p) => p.userId === uid)) return "decider";
@@ -607,6 +619,16 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
       if (err instanceof WorkspaceError && err.code === "invalid_input") return null;
       throw err;
     }
+  }
+
+  async function decisionPermission(context: ExecutionContext, d: StoredDecision, lookup?: LookupRights) {
+    const port = options.decisionRights?.();
+    if (port && context.actor.kind !== "system") {
+      const query = rightsQuery(context, d);
+      const resolved = await (lookup ? lookup(query) : port.whoDecides(context, query));
+      if (resolved.matchedRuleIds.length) return { allowed: resolved.callerMayDecide, explanation: resolved.explanation };
+    }
+    return { allowed: canDecideDecision(context, d), explanation: "You are not named as a decider for this decision." };
   }
 
   function canReadDecision(context: ExecutionContext, d: StoredDecision): boolean {
@@ -1307,11 +1329,13 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
   async function listDecisions(
     context: ExecutionContext,
     query: DecisionListQuery & {
+      overviewOnly?: boolean;
+      cursor?: string;
       deadlineBefore?: string;
       role?: "all" | "decider" | "owner" | "consulted" | "informed";
       search?: string;
     } = {},
-  ): Promise<{ decisions: DecisionRecord[]; nextCursor?: string }> {
+  ): Promise<{ decisions: DecisionRecord[]; nextCursor?: string; projects?: DecisionProjectCounts[] }> {
     if (context.actor.kind !== "system") assertMemberAccess(context);
     const states = query.state
       ? (Array.isArray(query.state) ? query.state : [query.state])
@@ -1325,7 +1349,18 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
     const matched: StoredDecision[] = [];
     let beforeUpdatedAt: number | undefined;
     let beforeId: string | undefined;
-    for (let rounds = 0; rounds < 100 && matched.length < limit; rounds++) {
+    if (query.cursor) {
+      const separator = query.cursor.indexOf("/");
+      beforeUpdatedAt = Number(query.cursor.slice(0, separator));
+      beforeId = query.cursor.slice(separator + 1);
+      if (separator <= 0 || !Number.isSafeInteger(beforeUpdatedAt) || beforeUpdatedAt < 0 || !beforeId) {
+        throw new WorkspaceError("invalid_input", "Invalid decision cursor.");
+      }
+    }
+    const lookup = options.decisionRights?.()?.forListing?.(context);
+    const projects = new Map<string | null, DecisionProjectCounts>();
+    let nextCursor: string | undefined;
+    for (let rounds = 0; ; rounds++) {
       const roundBatch = rounds === 0 ? batchSize : Math.min(batchSize * 2 ** Math.min(rounds, 4), 200);
       const batch = await repository.listDecisions(context.workspace, {
         states,
@@ -1343,14 +1378,22 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
         let cachedRole: "decider" | "driver" | "consulted" | "informed" | null | undefined;
         const checkRightsRole = async () => {
           if (cachedRole === undefined) {
-            cachedRole = await resolveRightsRole(context, d);
+            cachedRole = await resolveRightsRole(context, d, lookup);
           }
           return cachedRole;
         };
         if (!canReadDecision(context, d) && (await checkRightsRole()) === null) continue;
         if (query.participantUserId && !isParticipant(query.participantUserId, d)) continue;
         if (query.deciderUserId && !d.deciderIds.includes(query.deciderUserId)) continue;
-        if (query.role === "decider" && !d.deciderIds.includes(uid) && (await checkRightsRole()) !== "decider") continue;
+        let waitingForCaller = false;
+        if (query.role === "decider" || (query.overviewOnly && AWAITING_DECISION_STATES.includes(d.state))) {
+          try {
+            waitingForCaller = (await decisionPermission(context, d, lookup)).allowed;
+          } catch (err) {
+            if (!(err instanceof WorkspaceError && err.code === "invalid_input")) throw err;
+          }
+          if (query.role === "decider" && !waitingForCaller) continue;
+        }
         if (query.role === "owner" && d.ownerId !== uid) continue;
         if (query.role === "consulted" && !d.consultedIds.includes(uid) && (await checkRightsRole()) !== "consulted") continue;
         if (query.role === "informed" && !d.informedIds.includes(uid) && (await checkRightsRole()) !== "informed") continue;
@@ -1358,17 +1401,30 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
           const hay = `${d.question} ${d.rationale ?? ""} ${d.typeId ?? ""}`.toLowerCase();
           if (!hay.includes(needle)) continue;
         }
-        matched.push(d);
-        if (matched.length >= limit) break;
+        if (query.overviewOnly) {
+          const counts = projects.get(d.projectId) ?? { projectId: d.projectId, total: 0, waiting: 0, decided: 0, carryingOut: 0 };
+          counts.total++;
+          if (AWAITING_DECISION_STATES.includes(d.state) && waitingForCaller) counts.waiting++;
+          if (DECIDED_STATES.includes(d.state)) counts.decided++;
+          if (d.state === "carrying_out") counts.carryingOut++;
+          projects.set(d.projectId, counts);
+        } else if (matched.length === limit) {
+          const last = matched[limit - 1];
+          nextCursor = `${last.updatedAt}/${last.id}`;
+          break;
+        } else {
+          matched.push(d);
+        }
       }
-      if (batch.length < roundBatch) break;
+      if (nextCursor || batch.length < roundBatch) break;
       const tail = batch[batch.length - 1];
       beforeUpdatedAt = tail.updatedAt;
       beforeId = tail.id;
     }
 
+    if (query.overviewOnly) return { decisions: [], projects: [...projects.values()] };
     const decisions = await Promise.all(matched.map((d) => hydrateDecision(context, d)));
-    return { decisions };
+    return { decisions, ...(nextCursor ? { nextCursor } : {}) };
   }
 
   async function updateDecision(
@@ -2090,32 +2146,8 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
     // Hard invariant (Z.3a / Z.14 / AC 9a): outside agents / delegated tokens cannot finalize `decided` directly in BP73.
     assertHumanDecider(context, "finalize a decision");
     const stored = await requireReadableDecision(context, input.decisionId);
-    let mayDecide = canDecideDecision(context, stored);
-    const rightsPort = options.decisionRights?.();
-    if (rightsPort && context.actor.kind !== "system") {
-      const rawAmount = stored.fields?.amount;
-      const amount = typeof rawAmount === "number" && Number.isFinite(rawAmount) && rawAmount >= 0 ? rawAmount : undefined;
-      const currency = typeof stored.fields?.currency === "string" ? stored.fields.currency : undefined;
-      const resolved = await rightsPort.whoDecides(context, {
-        decisionTypeId: stored.typeId ?? "default",
-        departmentId: stored.departmentId,
-        ...(amount !== undefined ? { amount } : {}),
-        ...(currency ? { currency } : {}),
-        ...(stored.sensitivityLabelId ? { sensitivityLabelId: stored.sensitivityLabelId } : {}),
-        reversibility: stored.reversibility,
-        fields: stored.fields ?? undefined,
-        requesterUserId: context.actor.id,
-      });
-      if (resolved.matchedRuleIds.length > 0) {
-        mayDecide = resolved.deciders.some((p) => p.userId === context.actor.id);
-        if (!mayDecide) {
-          throw new WorkspaceError("forbidden", resolved.explanation);
-        }
-      }
-    }
-    if (!mayDecide) {
-      throw new WorkspaceError("forbidden", "You are not named as a decider for this decision.");
-    }
+    const permission = await decisionPermission(context, stored);
+    if (!permission.allowed) throw new WorkspaceError("forbidden", permission.explanation);
     if (!PRE_DECISION_STATES.has(stored.state)) {
       throw new WorkspaceError(
         "conflict",

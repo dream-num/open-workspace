@@ -1,3 +1,4 @@
+import { attentionKindName } from "@open-workspace/client-core/attention";
 import { useEffect, useState } from "react";
 import { useSession } from "@open-workspace/client-core/account";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
@@ -191,7 +192,7 @@ function SettingsView() {
                   : attentionPrefs.desktopKinds.filter((k) => k !== kindId);
                 void saveAttentionPref({ desktopKinds: next });
               }}/>
-              <span>{kindId}</span>
+              <span>{attentionKindName(t, kindId, declaredKinds.find((kind) => kind.id === kindId)?.description)}</span>
             </label>;
           })}
         </div>
@@ -217,7 +218,7 @@ function SettingsView() {
         <div className="nt-muted-chips">
           {attentionPrefs.mutedKinds.map((kind) => <button key={kind} type="button" className="nt-text-button"
             onClick={() => void saveAttentionPref({ mutedKinds: attentionPrefs.mutedKinds.filter((k) => k !== kind) })}>
-            {t("notifications.attention.unmuteKind", { kind })}
+            {t("notifications.attention.unmuteKind", { kind: attentionKindName(t, kind, declaredKinds.find((entry) => entry.id === kind)?.description) })}
           </button>)}
         </div>
       </div>}

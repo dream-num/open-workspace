@@ -1,5 +1,7 @@
 import { personalAgentSession, privateChatPrefix, requirePrivateChat } from "./conversation.ts";
 import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
+import { finished, type TaskView } from "@open-workspace/core/task";
 import { toolName, type Availability, type CatalogEntry, type Channel, type JsonSchema } from "@open-workspace/core/capability";
 import { CALLS, OPERATIONS, outsideSource, outsideTools, requireMentionConnector, type OutsideTool } from "./connections.ts";
 import { DATA_NODE_CALLS, dataNodeTools } from "./data-nodes.ts";
@@ -97,10 +99,18 @@ export class NoTaskModel extends Error {}
 const MAX_TOOLS = 128;
 // Everyday file names differ from the nouns in Office capability IDs.
 const officeKindsInSpeech: [string, RegExp][] = [
-  ["sheet", /\b(?:spreadsheets?|workbooks?|sheets?|excel|xlsx?)\b|\u8868\u683c|\u5de5\u4f5c[\u8868\u7c3f]/iu],
+  ["doc", /\b(?:documents?|smartdocs?|docs?|docx|word|reports?)\b|\u6587[\u6863\u6a94]|\u62a5\u544a|[\u65e5\u5468\u6708]\u62a5|\u7eaa\u8981/iu],
+  ["sheet", /\b(?:spreadsheets?|workbooks?|sheets?|excel|xlsx?)\b|\u8868\u683c|\u5de5\u4f5c[\u8868\u7c3f]|\u9884\u7b97\u8868|\u660e\u7ec6\u8868/iu],
   ["slide", /\b(?:presentations?|slides?|decks?|powerpoint|pptx?)\b|\u5e7b\u706f\u7247|\u6f14\u793a\u6587\u7a3f/iu],
   ["board", /\b(?:whiteboards?|boards?|diagrams?)\b|[\u753b\u767d]\u677f|\u5173\u7cfb\u56fe/iu],
 ];
+function requestsOfficeCopy(prompt: string): boolean {
+  const declined = /\b(?:do not|don't|no|without)\s+(?:an? )?\.?(?:export|download|docx|xlsx|pptx|csv|tsv)/iu;
+  const declinedChinese = /(?:\u4e0d[\u8981\u7528]|\u65e0\u9700|\u4e0d\u9700\u8981)\s*(?:\u76f4\u63a5)?(?:\u5bfc\u51fa|\u4e0b\u8f7d|\u53e6\u5b58|(?:\u751f\u6210\s*)?\.?(?:docx|xlsx|pptx|csv|tsv))/iu;
+  if (declined.test(prompt) || declinedChinese.test(prompt)) return false;
+  return /\b(?:export|download|save as|docx|xlsx|pptx|csv|tsv)\b|[\u5bfc\u532f\u5c0e]\u51fa|\u4e0b\u8f7d|\u53e6\u5b58/iu.test(prompt)
+    || /(?:word|excel|powerpoint|ppt)\s*(?:copy|\u526f\u672c)|\u8f6c(?:\u6362)?[\u4e3a\u6210]\s*(?:word|excel|powerpoint|ppt)/iu.test(prompt);
+}
 function mentionsMail(prompt: string): boolean {
   return /\b(?:e-?mails?|mail|mailbox(?:es)?|inbox(?:es)?)\b|\u90ae[\u4ef6\u7bb1]|\u6536\u4ef6\u7bb1/iu.test(prompt)
     || (/\b(?:send|forward|reply)\b|\u53d1|\u56de\u590d/iu.test(prompt) && /[^\s@]+@[^\s@.]+\.[\w-]+/u.test(prompt));
@@ -214,6 +224,7 @@ interface Live {
   setup?: SetupSettings;
   identityVersion?: number;
   slideParagraphs?: string[][];
+  officeFiles?: Map<string, string>;
   flowProposal?: ReturnType<typeof flowProposal>;
   bounded?: ReturnType<typeof mailConversation> & Pick<ReturnType<typeof chatConversation>, "attachments"> &
     Partial<Pick<ReturnType<typeof referencedDocuments>, "captureDocument"> & Pick<ReturnType<typeof selectedSlide>, "omitReadSummary">>;
@@ -727,19 +738,38 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     }
   }
 
+  // Give the model the saved copy, not just a job it may mistake for a file. Slow exports stay trackable by ID.
+  async function officeCopy(live: Live, handle: unknown, signal: AbortSignal) {
+    // The registry returns a TaskView. A call already inside a task can return the file directly.
+    let task = handle as TaskView | undefined;
+    if (task?.kind !== "workspace.capability.run") return handle;
+    const id = task.id;
+    for (const ms of [200, 500, 1000, 2000, 4000]) {
+      await delay(ms, undefined, { signal });
+      task = await registry.execute("workspace.task.get", { id }, acting(live), signal) as TaskView;
+      if (task.state === "done") return task.output;
+      if (finished(task.state)) throw new Error(task.error?.message ?? "The export was cancelled.");
+      if (task.state === "waiting") break;
+    }
+    return { task: id, state: task.state };
+  }
+
   /** The capabilities the person's assistant may call now: offered to agents, ready, and not Copilot's own. */
   async function toolsFor(live: Live, module: string | undefined, keep: (entry: CatalogEntry) => boolean = () => true, previousPrompt = "", reserve = 0): Promise<AgentTool[]> {
     const catalog = await registry.catalog(acting(live));
     const connector = live.mention?.connector !== undefined ? live.mention : undefined;
     const sources = selectedSources(live.record);
     const types = sources ? workspaceTypes(sources) : [];
-    const offered = offerable(catalog, live, entry => keep(entry) && (!sources || (types.length > 0 && entry.id === sourceSearch)));
+    const wantsCopy = requestsOfficeCopy(live.record.prompt);
+    const documentKinds = officeKindsInSpeech.filter(([, match]) => match.test(live.record.prompt)).map(([kind]) => kind);
+    const offered = offerable(catalog, live, entry => keep(entry)
+      && (!sources || (types.length > 0 && entry.id === sourceSearch))
+      && (entry.id !== "office.document.export" || !live.conversation || wantsCopy));
     // Past the limit, the tools whose name holds a word the person used come next after the open app's, so that what
     // they asked for is not the part cut. A name's words are compared by their first five letters, enough for
     // "summary" and "summarize"; descriptions are left out, since their common words would name every tool.
     const stems = (text: string) => new Set((text.toLowerCase().match(/\p{L}{4,}/gu) ?? []).map((word) => word.slice(0, 5)));
     const asked = stems(live.record.prompt);
-    const documentKinds = officeKindsInSpeech.filter(([, match]) => match.test(live.record.prompt)).map(([kind]) => kind);
     // A person may answer a Mail draft with just "send it" in the next turn.
     const mailPriority = mentionsMail(live.record.prompt) ? 1 : mentionsMail(previousPrompt) ? 2 : undefined;
     const calendarPriority = mentionsCalendar(live.record.prompt) ? 1 : mentionsCalendar(previousPrompt) ? 2 : undefined;
@@ -778,6 +808,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       if (entry.administrative) return named(entry) ? 4 : 5;
       if (entry.id === "workspace.skills.get" || entry.module === module) return 0;
       if (crowded && attachmentReadCaps.has(entry.id)) return 1;
+      if (crowded && wantsCopy && (entry.id === "office.document.export" || entry.id === "workspace.task.get" ||
+          entry.id === "drive.file.search" || entry.id === "drive.file.read")) return 1;
       if (crowded && documentKinds.length && entry.module === "office" &&
           (entry.id === "office.document.create" || documentKinds.includes(entry.id.split(".")[1]))) return 1;
       if (crowded && mailPriority && /^mail\.(?:mailbox\.list|message\.(?:search|reply|forward|send)|draft\.(?:get|save|send)|thread\.get)$/.test(entry.id)) return mailPriority;
@@ -851,7 +883,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           };
           await ready();
           const started = now();
-          const output = await confirmed(live, call, { capability: entry.id, effect: entry.effect, description: sources ? entry.id : as?.description ?? entry.description, ...(!sources && as?.title ? { title: as.title } : {}), ...(sources ? {} : { shown: input }) }, input, context, signal, async () => {
+          const result = await confirmed(live, call, { capability: entry.id, effect: entry.effect, description: sources ? entry.id : as?.description ?? entry.description, ...(!sources && as?.title ? { title: as.title } : {}), ...(sources ? {} : { shown: input }) }, input, context, signal, async () => {
             await ready();
             const refusal = await checkAction(live, { capability: entry.id, effect: entry.effect } as AgentTool, given);
             if (refusal && !refusal.allow) {
@@ -865,6 +897,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
               throw new Proposed(ruled.because);
             }
           });
+          const output = entry.id === "office.document.export" && selected.some(item => item.entry.id === "workspace.task.get")
+            ? await officeCopy(live, result, signal) : result;
           if (sources) {
             if (as?.selected) {
               const evidence = rememberConnection(sources, as.selected, as.operation, given, output);
@@ -886,6 +920,9 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
             : live.conversation && !live.shared ? savedFlow(entry.id, output, live.record.workspace) : undefined;
           const made = flow ?? (entry.kind === "command" ? fileIn(output, live.record.workspace) : undefined);
           if (made && !live.record.artifacts.some((ref) => ref.id === made.id)) live.record.artifacts.push(made);
+          if (made && (entry.id === "office.document.create" || entry.id === "office.document.export")) {
+            live.officeFiles?.set(made.id, (output as { name: string }).name);
+          }
           // V.4 mid-run DLP tracking: record any Drive file IDs, titles, and text returned by workspace tools
           // so a Confidential/Restricted file read on turn N cannot be exfiltrated via an outside connector on turn N+1.
           if (!CALLS.has(entry.id)) {
@@ -938,6 +975,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     }
     ranked.sort((left, right) => left.priority - right.priority);
     const selected = ranked.slice(0, room);
+    if (live.conversation && (wantsCopy || documentKinds.length) && selected.some(({ entry }) =>
+      entry.id === "office.document.create" || entry.id === "office.document.export")) live.officeFiles = new Map();
     // Arranging a review with a colleague implies creating an event. Keep every existing choice when it already fits.
     const review = /\b(?:schedule|book|arrange|set\s+up)\b[^.!?]*\breview\s+with\b/iu;
     if (crowded && selected.length && (review.test(live.record.prompt) || review.test(previousPrompt)) &&
@@ -1911,6 +1950,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         });
         live.agent = provider.start({
           system, ...(sourceRead && { sourceRead }), ...(authorizeSources && { authorizeSources }),
+          officeFiles: live.officeFiles,
           history: bounded ? [] : earlier.slice(-HISTORY).map((run) => ({ prompt: run.prompt, answer: run.answer })),
           prompt, ...(loadedImages?.images.length ? { images: loadedImages.images } : {}), use: CHAT_USE, maxTurns, context,
           onModelSource: (src) => { live.modelSource = src; },

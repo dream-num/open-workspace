@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { documentRoute } from "@open-workspace/core/navigation";
 import { Agent, type AgentMessage, type AgentTool as PiTool, type StreamFn } from "@earendil-works/pi-agent-core";
 import {
   createAssistantMessageEventStream, getCurrentSystemPrompt, getCurrentTools,
@@ -41,6 +42,26 @@ const descriptor = (use: string) => ({
 
 const textOf = (content: readonly { type: string; text?: string }[]) => content.filter((part) => part.type === "text").map((part) => part.text ?? "").join("");
 
+/** The model can drop or mistype an ID even after a successful write. Link the actual files once. */
+function withOfficeLinks(text: string, files: ReadonlyMap<string, string>): string {
+  const missing = new Map(files);
+  const answer = text.replace(/\[([^\]]+)\]\(#\/file\/([^)]+)\)/gu, (link, label: string, id: string) => {
+    if (files.has(id)) {
+      missing.delete(id);
+      return link;
+    }
+    const match = [...files].find(([, name]) => name === label);
+    if (!match) return link;
+    missing.delete(match[0]);
+    return "[" + label + "](#" + documentRoute(match[0]) + ")";
+  });
+  const links = [...missing].map(([id, name]) => {
+    const label = name.replace(/\s+/gu, " ").replace(/[\\\[\]*_<>]/gu, "\\$&");
+    return "[" + label + "](#" + documentRoute(id) + ")";
+  });
+  return [answer, ...links].filter(Boolean).join("\n\n");
+}
+
 /** pi's transcript in the models module's terms: the system prompt pi replays, then the conversation. */
 export function modelMessages(transcript: PiMessage[]): Message[] {
   const messages: Message[] = [];
@@ -68,7 +89,7 @@ export function modelMessages(transcript: PiMessage[]): Message[] {
  * The stream function pi calls for every model request: one `ModelService.generate` with the run's use, its text
  * streamed to pi as it arrives and its tool calls handed over at the end. A failure is told in the stream, as pi asks.
  */
-export function streamOver(models: Pick<ModelService, "generate">, task: Pick<AgentTask, "use" | "context" | "sourceRead" | "authorizeSources" | "maxTurns" | "onModelSource">): StreamFn {
+export function streamOver(models: Pick<ModelService, "generate">, task: Pick<AgentTask, "use" | "context" | "sourceRead" | "authorizeSources" | "maxTurns" | "onModelSource" | "officeFiles">): StreamFn {
   let requestedSource = false;
   let requestedAttachments = false;
   let requestedDraft = false;
@@ -173,13 +194,28 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
           const toolCalls = selected.map(input => ({ id: randomUUID(), name, input }));
           answer = { text: "", toolCalls, finish: "tool-calls", usage: {} };
         } else {
+          const checkFirstReply = task.officeFiles && !modelCalls;
           modelCalls += material && material.parts.length > 1 ? material.parts.length + 1 : 1;
           answer = material ? await writeConversationSummary(models, { ...request, output: replyBody }, task.context, material, source?.conversationSource) : await models.generate({
             ...request,
             ...(offered.length && !proposal && !conversationSummary && { tools: offered }),
             ...(proposal && { output: proposal === "slideTitle" ? slideTitle : proposal === "slideText" ? slideText : replyBody }),
-            ...(!needsSource && !compose && !proposal && !conversationSummary && !documents && { onText: add }),
+            ...(!checkFirstReply && !task.officeFiles?.size && !needsSource && !compose && !proposal && !conversationSummary && !documents && { onText: add }),
           }, task.context);
+          // No action has run yet. A made-up Drive link must never reach the conversation or its next turn.
+          if (checkFirstReply && !answer.toolCalls.length) {
+            const unverified = (text: string) => !text.trim() || [...text.matchAll(/#\/file\/([^\s)]+)/gu)]
+              .some(([, id]) => !messages.some(message => message.role !== "system" && typeof message.content === "string" && message.content.includes("#/file/" + id)));
+            if (unverified(answer.text) && modelCalls < task.maxTurns) {
+              modelCalls++;
+              answer = await models.generate({ ...request, tools: offered,
+                messages: [...messages, { role: "user", content: "No tool has run yet. Use the appropriate Drive or Office tool for the requested file, or ask for missing information. Only link a file ID returned by a tool." }],
+              }, task.context);
+            }
+            if (!answer.toolCalls.length && unverified(answer.text)) throw new Error("No saved Drive file could be verified.");
+          }
+          if (task.officeFiles?.size && !answer.toolCalls.length) answer.text = withOfficeLinks(answer.text, task.officeFiles);
+          if (task.officeFiles && answer.toolCalls.length) answer.text = "";
           if (answer.source) task.onModelSource?.(answer.source);
         }
         if (proposal && answer.finish !== "stop") throw new Error("The model did not complete the proposed wording.");

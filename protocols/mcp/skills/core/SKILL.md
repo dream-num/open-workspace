@@ -20,7 +20,7 @@ This is Open Workspace {{version}}. Every call runs as the person who connected 
 
 ## Research
 
-Use `knowledge.search` to find readable evidence. Set `entityType` to limit results to a type such as
+Use `capability:knowledge.search` to find readable evidence. Set `entityType` to limit results to a type such as
 `Policy`. For precedents and related decisions, set `expandEntities` to true on the first page.
 Each item in `relatedClues` names the visible relation and provides a passage with its own source
 anchor. Check that passage before treating the connection as evidence.

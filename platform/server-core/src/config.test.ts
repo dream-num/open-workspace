@@ -74,6 +74,12 @@ test("invalid storage addressing is refused without printing endpoint credential
   }
 });
 
+test("the portable subscription index is opt-in and ignores a blank path", () => {
+  assert.equal(readConfig({}).liveRouter, undefined);
+  assert.equal(readConfig({ WORKSPACE_LIVE_ROUTER: "  " }).liveRouter, undefined);
+  assert.equal(readConfig({ WORKSPACE_LIVE_ROUTER: "  /opt/ows_live.wasm  " }).liveRouter, "/opt/ows_live.wasm");
+});
+
 /* The bus between machines (N3). */
 
 test("one machine keeps the bus in memory; machines that share one name its Valkey, and a wrong value never repeats the address", () => {

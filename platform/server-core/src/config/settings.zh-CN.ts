@@ -60,7 +60,11 @@ export default {
   },
   "workspace.bus": {
     label: "总线",
-    description: "集群中各台机器之间的总线：默认值 memory 用于单台机器；或者所有机器共用的 Valkey 7.2 及以上版本的 redis:// 或 rediss:// 地址，可为单机或集群模式；同一集群的多个节点以逗号分隔。其中可能包含密码。",
+    description: "单机默认使用内存总线。集群共用 Redis 或兼容的 Valkey 服务，地址以 redis:// 或 rediss:// 开头。多个节点以逗号分隔。地址可能包含密码。",
+  },
+  "workspace.liveRouter": {
+    label: "实时订阅索引",
+    description: "可信的 ows_live.wasm 文件路径。留空时由 API 进程直接扫描订阅。",
   },
   "workspace.configFile": {
     label: "部署文件",

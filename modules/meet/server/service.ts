@@ -62,6 +62,7 @@ export interface MeetingView {
   timeZone: string;
   recurrence?: string;
   /** The scheduled start and end as instants in UTC; `timeZone` is the zone they were planned in (GLB-028). */
+  calendarEventId?: string;
   startAt?: Instant;
   endAt?: Instant;
   /** The scheduled start and end on the wall clock of the meeting's own zone, as its organizer planned them. */
@@ -103,7 +104,7 @@ export interface MeetService {
   attendance(context: ExecutionContext, selection: AttendanceSelection | AttendanceChange): Promise<AttendanceReport>;
   rules: CallOriginRules[];
   appointments: AppointmentMeetings;
-  create(context: ExecutionContext, input: MeetingInput): Promise<MeetingView>;
+  create(context: ExecutionContext, input: MeetingInput & { calendarEvent?: boolean }): Promise<MeetingView>;
   get(context: ExecutionContext, which: { meeting?: string; code?: string }): Promise<MeetingView>;
   list(context: ExecutionContext, limit: number): Promise<MeetingView[]>;
   update(context: ExecutionContext, id: string, change: MeetingInput, expectedRevision?: number): Promise<MeetingView>;
@@ -162,6 +163,13 @@ export function createMeetService(options: {
   repository: MeetRepository;
   calls: Calls;
   attendance?: CallAttendance;
+  calendar?: {
+    available(): boolean;
+    enqueue(context: ExecutionContext, id: string): Promise<string | undefined>;
+    cancelRetry(id: string): Promise<void>;
+    publish(context: ExecutionContext, meeting: MeetingView): Promise<void>;
+    update?(context: ExecutionContext, event: string, meeting: MeetingRecord, change: MeetingInput): Promise<void>;
+  };
   events?: Events;
   memberships?: Memberships;
   trustedDomains?: () => TrustedDomains | undefined;
@@ -190,6 +198,10 @@ export function createMeetService(options: {
   function occurrenceOf(meeting: MeetingRecord, at = now()): MeetingView["occurrence"] {
     if (meeting.start === undefined) return undefined;
     const local = (at: number) => time.toLocal(instant(at), meeting.timeZone);
+    if (meeting.calendarSchedule?.series && meeting.recurrence) {
+      const next = expandSeries(time, meeting.calendarSchedule.series, { from: instant(at), to: instant(at + AHEAD), viewerZone: meeting.timeZone, limit: 1 + (meeting.calendarSchedule.series.overrides?.length ?? 0) })[0];
+      return next ? { start: next.start, end: next.end, local: local(epochMilliseconds(next.start)) } : undefined;
+    }
     if (!meeting.recurrence) {
       return { start: instant(meeting.start), ...(meeting.end !== undefined ? { end: instant(meeting.end) } : {}), local: local(meeting.start) };
     }
@@ -199,7 +211,7 @@ export function createMeetService(options: {
       const [next] = expandSeries(time, {
         uid: meeting.id, recurrence: meeting.recurrence,
         time: { kind: "zoned", start, end: addLocal(start, length), timeZone: meeting.timeZone, dst: { skipped: "shiftForward", repeated: "earlier" } },
-      }, { from: instant(at - length), to: instant(at + AHEAD), viewerZone: meeting.timeZone, limit: 1 });
+      }, { from: instant(at), to: instant(at + AHEAD), viewerZone: meeting.timeZone, limit: 1 });
       if (!next || next.time.kind !== "zoned") return undefined;
       return { start: next.start, ...(meeting.end !== undefined ? { end: next.end } : {}), local: local(epochMilliseconds(next.start)) };
     } catch {
@@ -249,6 +261,7 @@ export function createMeetService(options: {
       }));
     return {
       id: meeting.id, code: meeting.code, link: `#/meet/${meeting.code}`, ...(meeting.title ? { title: meeting.title } : {}),
+      ...(you !== "none" && meeting.calendarSchedule ? { calendarEventId: meeting.calendarSchedule.event } : {}),
       host: { id: meeting.host, name: host?.name ?? meeting.host }, cohosts: manages ? meeting.cohosts : [], invitees: manages ? meeting.invitees : [],
       ...(meeting.start !== undefined ? { start: meeting.start } : {}), ...(meeting.end !== undefined ? { end: meeting.end } : {}), timeZone: meeting.timeZone,
       ...(meeting.recurrence ? { recurrence: meeting.recurrence } : {}),
@@ -283,7 +296,7 @@ export function createMeetService(options: {
       throw new WorkspaceError("invalid_input", "Name the meeting by its id or its code.");
     }
     // A meeting of another organization is not found from this one: the caller's organization is the session's.
-    if (!meeting || meeting.workspace !== context.workspace) throw noSuchMeeting();
+    if (!meeting || meeting.calendarSchedule?.cancelled || meeting.workspace !== context.workspace) throw noSuchMeeting();
     return meeting;
   }
 
@@ -317,7 +330,7 @@ export function createMeetService(options: {
   };
   async function meetingRulesFor(context: ExecutionContext, which: CallOrigin): Promise<AdmissionDecision> {
     const meeting = await repository.meeting(context.workspace, which.id);
-    if (!meeting) return { outcome: "deny", role: "participant", reason: "This meeting no longer exists.", source: "meeting.missing" };
+    if (!meeting || meeting.calendarSchedule?.cancelled) return { outcome: "deny", role: "participant", reason: "This meeting no longer exists.", source: "meeting.missing" };
     const you = standing(meeting, context.actor.id);
     if (context.role === "guest" && (!meeting.guests || !(await options.defaults(context.workspace)).guests)) {
       return { outcome: "deny", role: "guest", reason: "Guests cannot join this meeting.", source: "meeting.guests.off" };
@@ -390,9 +403,26 @@ export function createMeetService(options: {
     };
   }
 
-  async function create(context: ExecutionContext, input: MeetingInput) {
+  async function create(context: ExecutionContext, input: MeetingInput & { calendarEvent?: boolean }) {
     const make = await prepare(context, input);
-    return view(context, await repository.atomically(make));
+    const calendar = input.start !== undefined && input.calendarEvent !== false && options.calendar?.available() ? options.calendar : undefined;
+    const made = await repository.atomically(async store => {
+      const meeting = await make(store);
+      const retry = await calendar?.enqueue(context, meeting.id);
+      return { meeting, retry };
+    });
+    const meeting = await view(context, made.meeting);
+    if (calendar) {
+      try {
+        await calendar.publish(context, meeting);
+        if (made.retry) await calendar.cancelRetry(made.retry);
+        return view(context, await find(context, { meeting: meeting.id }));
+      } catch (error) {
+        // The committed job keeps this same room across a transient Calendar outage.
+        if (!made.retry) throw error;
+      }
+    }
+    return meeting;
   }
 
   const service: MeetService = {
@@ -424,9 +454,10 @@ export function createMeetService(options: {
       if (linkedConversation && options.canLinkConversation && !await options.canLinkConversation(context, linkedConversation.id, linkedConversation.thread)) {
         throw new WorkspaceError("forbidden", "You must be an active member of this unencrypted conversation to link it to a meeting.");
       }
+      let eventToUpdate: string | undefined;
       const meeting = await repository.atomically(async (store) => {
         const current = await store.meeting(context.workspace, id);
-        if (!current || standing(current, context.actor.id) === "none") throw noSuchMeeting();
+        if (!current || current.calendarSchedule?.cancelled || standing(current, context.actor.id) === "none") throw noSuchMeeting();
         hostOnly(current, context);
         if (expectedRevision !== undefined && expectedRevision !== current.revision) throw new WorkspaceError("conflict", "Someone changed this meeting since you opened it. Reload it to see their change.");
         if (cohosts && standing(current, context.actor.id) !== "host") throw new WorkspaceError("forbidden", "Only the meeting's host names its co-hosts.");
@@ -457,13 +488,21 @@ export function createMeetService(options: {
         if (change.clearConversation && !linkedConversation) delete next.conversation;
         // Languages given and none chosen in them clear both.
         if (change.languages && !languages) delete next.languages;
+        if (current.calendarSchedule && (change.start !== undefined || change.end !== undefined || change.timeZone || change.recurrence !== undefined || change.title !== undefined || invitees || cohosts)) {
+          eventToUpdate = current.calendarSchedule.event;
+          return next;
+        }
         await store.putMeeting(next);
         await options.events?.publish(context, "meet.meeting.changed", { meeting: next.id, revision: next.revision, fields: Object.keys(change) }, { subject: next.id });
         return next;
       });
+      if (eventToUpdate) {
+        if (!options.calendar?.update) throw new WorkspaceError("unavailable", "Calendar must be available to change this linked event.");
+        await options.calendar.update(context, eventToUpdate, meeting, change);
+      }
       // Narrower rules reach the call that runs: whoever they no longer let in is removed, down to the media (RTC-025).
       if (change.access || change.guests === false || change.invitees || change.cohosts) await calls.revisit(context, origin(meeting));
-      return view(context, meeting);
+      return view(context, eventToUpdate ? await find(context, { meeting: id }) : meeting);
     },
     async startSession(context, which) {
       const meeting = which.meeting ? await find(context, { meeting: which.meeting }) : await repository.meeting(context.workspace, (await create(context, { title: which.title })).id);
@@ -490,7 +529,7 @@ export function createMeetService(options: {
     },
     async schedule(workspace, id, at) {
       const meeting = await repository.meeting(workspace, id);
-      if (!meeting) return undefined;
+      if (!meeting || meeting.calendarSchedule?.cancelled) return undefined;
       const occurrence = meeting.end !== undefined ? occurrenceOf(meeting, at) : undefined;
       const scheduled = occurrence?.end ? { start: epochMilliseconds(occurrence.start), end: epochMilliseconds(occurrence.end), timeZone: meeting.timeZone } : undefined;
       return {

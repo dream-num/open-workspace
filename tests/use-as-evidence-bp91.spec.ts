@@ -528,6 +528,7 @@ test("DEC-AT-109 (BP91): Meet transcript segment and minutes item Use as evidenc
 
     // 1. Transcript segment -> "Use as evidence…" (`transcriptSegment` PinnedAnchor)
     const segBtn = page.getByTestId("transcript-segment-use-as-evidence-mic-1:0");
+    await page.locator('[data-segment-id="mic-1:0"]').getByRole("button", { name: "More actions" }).click();
     await expect(segBtn).toBeVisible({ timeout: 30_000 });
     await segBtn.click();
 
@@ -543,6 +544,7 @@ test("DEC-AT-109 (BP91): Meet transcript segment and minutes item Use as evidenc
 
     // 2. Minutes item -> "Use as evidence…" (`minutes` PinnedAnchor)
     const minBtn = page.getByTestId("minutes-item-use-as-evidence-0");
+    await page.locator(".mr-minutes-list > li").first().getByRole("button", { name: "More actions" }).click();
     await expect(minBtn).toBeVisible({ timeout: 30_000 });
     await minBtn.click();
 

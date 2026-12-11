@@ -169,7 +169,7 @@ export function MessageResourceCard({
   const href = isDriveFileCardType(live.ref.type) || live.ref.type === DRIVE_FOLDER_TYPE
     ? fileLink(message, live.ref.id, live.target, live.ref.type)
     : live.url;
-  const accessControl = live.state === "ok" && conversation && me !== undefined
+  const accessControl = live.state === "ok" && (isDriveFileCardType(live.ref.type) || live.ref.type === DRIVE_FOLDER_TYPE) && conversation && me !== undefined
     ? <FileCardAccess card={live as ResolvedCardOk} conversation={conversation} me={me} onCardUpdated={setLive}/>
     : undefined;
   return (
@@ -626,6 +626,7 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
     try { setTranslation(await actions.translate(message)); setOriginal(false); setAsking(undefined); }
     catch (failure) { setAsking({ error: errorText(failure) }); }
   }
+  const emojiTrigger = useRef<HTMLButtonElement>(null);
   const [reacting, setReacting] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -962,7 +963,7 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
         })}
       </div>
       <div className="ch-actions-pill ch-actions-tools" role="group" aria-label={t("chat.moreMessageActions")}>
-        <button type="button" aria-label={t("chat.addReaction")} title={t("chat.addReaction")} onClick={() => { setMoreOpen(false); setReacting(!reacting); }}><SmilePlus size={18}/></button>
+        <button ref={emojiTrigger} type="button" aria-expanded={reacting} aria-label={t("chat.addReaction")} title={t("chat.addReaction")} onClick={() => { setMoreOpen(false); setReacting(!reacting); }}><SmilePlus size={18}/></button>
         {mine ? <>
           {canEdit && (editDisabledReason
             ? <button type="button" disabled aria-label={t("chat.edit")} title={editDisabledReason} aria-description={editDisabledReason}><Pencil size={18}/></button>
@@ -998,7 +999,7 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
           </div>}
         </div>}
       </div>
-      {reacting && <EmojiPicker onPick={(emoji) => { setReacting(false); actions.react(message, emoji, true); }} onClose={() => setReacting(false)}/>}
+      {reacting && <EmojiPicker trigger={emojiTrigger} onPick={(emoji) => { setReacting(false); actions.react(message, emoji, true); }} onClose={() => setReacting(false)}/>}
     </div>}
     {!removed && sheetOpen && <div className="ch-sheet-backdrop" onClick={() => setSheetOpen(false)}>
       <div className="ch-message-sheet" role="dialog" aria-modal="true" aria-label={t("chat.messageActions")} data-testid="chat-message-sheet" onClick={(event) => event.stopPropagation()}>

@@ -108,7 +108,7 @@ At 1440×900, light theme. Where a value is Gemini's, it is the measure above; w
 
 | Part | Copilot | From |
 | --- | --- | --- |
-| Header button | A static 20 px four-point OWS star in a 44×44 target before the launcher. A 40 px blue/aqua halo expands around the stationary star over 220 ms on hover or keyboard focus and fades over 120 ms on exit. Reduced motion shows the final state immediately. The accessible name follows the employee's agent. | Google's header buttons and decision 0061 |
+| Header button | A static 20 px four-point OWS star in a 40×40 target aligned with the launcher. A 40 px blue/aqua halo expands around the stationary star over 220 ms on hover or keyboard focus and fades over 120 ms on exit. Reduced motion shows the final state immediately. The accessible name follows the employee's agent. | Google's header buttons and decision 0061 |
 | Panel | 360 px wide, the full height on the right, `#ffffff`, a 1 px `#e0e3e7` border on its left; the page narrows by its width | Chosen for the shared layout before the desktop Docs comparison. Google publishes 300 px for add-on sidebars, and Gemini's is visibly wider |
 | Panel header | 64 px high, the title 16px/24px/500 Google Sans, icon buttons 40 px | Gemini's page's heading row (16px/24px/500) |
 | What Copilot sees | A chip 12px/16px, 1 px border, radius 8 px, dashed where the app gives no context | Chosen |

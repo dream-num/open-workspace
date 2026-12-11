@@ -119,7 +119,7 @@ export const transcription: ServerModule = {
             const orgFile = await configuration?.value<boolean>("transcription.fileInDrive", placesOf(context.workspace));
             const info = await services.find(CALL_MEETING_INFO)?.forCall(context.workspace, loaded.call).catch(() => undefined);
             if (orgFile || info?.autoCapture?.transcript) {
-              await fileTranscriptInDrive(context, { transcript, shareWithInvitees: true }).catch((error) => server.app.log.warn(error, "Automatic transcript Drive filing failed"));
+              await fileTranscriptInDrive(context, { transcript }).catch((error) => server.app.log.warn(error, "Automatic transcript Drive filing failed"));
             }
           }
           await service.notifyOrganizer(context, transcript);

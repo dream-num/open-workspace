@@ -198,9 +198,9 @@ export function VoiceRecorder({ maxSeconds, onSend, children }: VoiceRecorderPro
       onClick={() => {
         if (suppressClick.current) { suppressClick.current = false; return; }
         if (recording) void finish("review"); else start();
-      }}><Mic aria-hidden="true" size={22} filled={recording}/></button>}
+      }}><Mic aria-hidden="true" size={24} filled={recording}/></button>}
     {!phase && children && <details className="ch-rec-settings">
-      <summary aria-label={t("chat.voice.settings")} title={t("chat.voice.settings")}><Settings aria-hidden="true" size={18}/></summary>
+      <summary aria-label={t("chat.voice.settings")} title={t("chat.voice.settings")}><Settings aria-hidden="true" size={24}/></summary>
       <div>{children}</div>
     </details>}
     {recording && <>

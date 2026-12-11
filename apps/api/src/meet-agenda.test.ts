@@ -146,7 +146,7 @@ async function workspace(t: TestContext, engine: "sqlite" | "postgres") {
       ...extra,
     });
     assert.equal(made.status, 200, JSON.stringify(made.body));
-    return (made.body as { meeting: { id: string; code: string } }).meeting;
+    return (made.body as { meeting: { id: string; code: string; calendarEventId: string } }).meeting;
   }
 
   async function join(id: string, code: string) {
@@ -181,6 +181,72 @@ async function workspace(t: TestContext, engine: "sqlite" | "postgres") {
 }
 
 for (const engine of ["sqlite", "postgres"] as const) {
+  test(`${engine}: the organizer event and room share edits and cancellation`, async t => {
+    const w = await workspace(t, engine);
+    const host = w.as("ada");
+    const start = w.getNow(), end = start + 1_800_000;
+    const created = await host("meet.meeting.create", { title: "Team review", start, end, invitees: ["bob"] });
+    assert.equal(created.status, 200);
+    const { meeting } = created.body as { meeting: { id: string; code: string; calendarEventId: string; revision: number } };
+    const event = meeting.calendarEventId;
+    assert.ok(event);
+    const moved = await host("meet.meeting.update", { meeting: meeting.id, start: end, end: end + 1_800_000, expectedRevision: meeting.revision });
+    assert.equal(moved.status, 200, JSON.stringify(moved.body));
+    const slot = await host("calendar.event.get", { event });
+    assert.equal(slot.status, 200);
+    const record = slot.body as { time: { start: string }; version: number };
+    assert.equal(record.time.start.slice(0, 19), new Date(end).toISOString().slice(0, 19));
+    const changed = await host("calendar.event.update", { event, expectedVersion: record.version, title: "New title" });
+    assert.equal(changed.status, 200);
+    const invited = await w.as("bob")("meet.meeting.get", { meeting: meeting.id });
+    assert.equal((invited.body as { meeting: { title: string } }).meeting.title, "New title");
+    assert.equal((await host("calendar.event.delete", { event })).status, 200);
+    assert.equal((await host("meet.meeting.get", { code: meeting.code })).status, 404);
+    assert.equal((await w.as("bob")("meet.session.join", { code: meeting.code })).status, 404);
+  });
+
+  test(`${engine}: a split calendar series keeps independent rooms and retires removed links`, async t => {
+    const w = await workspace(t, engine);
+    const host = w.as("ada");
+    const room = await w.meeting("ada", { timeZone: "UTC", cohosts: ["bob"], access: "restricted" });
+    const read = async (meeting: string) => {
+      const result = await host("meet.meeting.get", { meeting });
+      assert.equal(result.status, 200, JSON.stringify(result.body));
+      return result.body.meeting;
+    };
+    const first = await read(room.id);
+    const event = first.calendarEventId;
+    const getEvent = async (id: string) => (await host("calendar.event.get", { event: id })).body;
+    const edit = async (id: string, patch: object) => {
+      const result = await host("calendar.event.update", { event: id, expectedVersion: (await getEvent(id)).version, ...patch });
+      assert.equal(result.status, 200, JSON.stringify(result.body));
+      return result.body.event;
+    };
+    w.advanceMs(31 * 60_000);
+    assert.equal((await read(room.id)).occurrence.start, "2026-12-17T09:00:00.000Z");
+    const on = (day: string) => `2026-12-${day}T09:00:00`;
+    const time = (day: string) => ({ kind: "zoned", timeZone: "UTC", start: `2026-12-${day}T11:00:00`, end: `2026-12-${day}T11:30:00` });
+    await edit(event, { scope: "this", recurrenceId: on("17"), time: time("17") });
+    assert.equal((await read(room.id)).occurrence.start, "2026-12-17T11:00:00.000Z");
+    const split = await edit(event, { scope: "following", recurrenceId: on("24"), title: "New series", time: time("24"), attendees: ["carol"] });
+    const laterRoom = split.attachments.find((entry: { type: string }) => entry.type === "meet.meeting").id;
+    assert.notEqual(laterRoom, room.id);
+    const later = await read(laterRoom);
+    assert.equal(later.calendarEventId, split.id);
+    assert.deepEqual(later.cohosts, []);
+    assert.deepEqual(later.invitees, ["carol"]);
+    assert.equal((await host("calendar.event.delete", { event, scope: "this", recurrenceId: on("17") })).status, 200);
+    assert.equal((await read(room.id)).occurrence, undefined);
+    assert.equal((await read(laterRoom)).occurrence.start, "2026-12-24T11:00:00.000Z");
+    const replacement = await w.meeting("ada", { calendarEvent: false });
+    await edit(split.id, { attachments: [{ type: "meet.meeting", id: replacement.id }] });
+    assert.equal((await host("meet.meeting.get", { meeting: laterRoom })).status, 404);
+    assert.equal((await read(replacement.id)).calendarEventId, split.id);
+    await edit(split.id, { attachments: [] });
+    assert.equal((await host("meet.meeting.get", { meeting: replacement.id })).status, 404);
+    assert.equal((await read(room.id)).calendarEventId, event);
+  });
+
   test(`${engine}: HAT-42 & HAT-43 — calendar-linked 3-item agenda, previous open items, missing invitee, opening, 80%/100% warnings & +5m extension`, async (t) => {
     const w = await workspace(t, engine);
     const m = await w.meeting("ada");
@@ -200,11 +266,10 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal((await w.as("ada")("rtc.call.end", { call: firstCall.call })).status, 200);
     firstCall.client.socket.close();
 
-    // Create a Calendar event linked to the meeting with a 3-item structured agenda (AGH-140).
-    const calEv = await w.as("ada")("calendar.event.create", {
-      title: "Q4 Planning",
-      time: { kind: "instant", start: new Date(w.getNow()).toISOString(), end: new Date(w.getNow() + 30 * 60_000).toISOString() },
-      attachments: [{ type: "meet.meeting", id: m.id }],
+    // Set the structured agenda on the organizer's existing Calendar event (AGH-140).
+    const existing = await w.as("ada")("calendar.event.get", { event: m.calendarEventId });
+    const calEv = await w.as("ada")("calendar.event.update", {
+      event: m.calendarEventId, expectedVersion: existing.body.version,
       agenda: {
         goal: "Approve Q4 roadmap and budget",
         items: [
@@ -559,12 +624,10 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
     // 3b. A visibility: "private" Calendar event linked to a meeting NEVER leaks description/agenda into the call.
     const privMeeting = await w.meeting("ada", { title: "Private Cal Test", access: "open", guests: true });
-    const privEv = await w.as("ada")("calendar.event.create", {
-      title: "Private HR Sync",
-      description: "Secret board memo\n- Executive comp (15m)",
-      visibility: "private",
-      time: { kind: "instant", start: new Date(w.getNow() - 60_000).toISOString(), end: new Date(w.getNow() + 30 * 60_000).toISOString() },
-      attachments: [{ type: "meet.meeting", id: privMeeting.id }],
+    const original = await w.as("ada")("calendar.event.get", { event: privMeeting.calendarEventId });
+    const privEv = await w.as("ada")("calendar.event.update", {
+      event: privMeeting.calendarEventId, expectedVersion: original.body.version,
+      title: "Private HR Sync", description: "Secret board memo\n- Executive comp (15m)", visibility: "private",
       agenda: { goal: "Confidential comp review", items: [{ title: "Secret comp", minutes: 15 }] },
     });
     assert.equal(privEv.status, 200, JSON.stringify(privEv.body));

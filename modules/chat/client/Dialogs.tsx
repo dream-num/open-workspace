@@ -387,6 +387,12 @@ export function ConversationFileAccess({ conversation, files, onClose, onSend }:
       const sharing = found.files.filter((entry) => entry.canShare && entry.cannotOpen.length).map((entry) => entry.file.id);
       if (sharing.length) await chatApi.grantFiles(conversation.id, sharing, target as "conversation" | "members", role);
     }}
+    title={(found) => found?.external ? t("chat.externalWarningTitle") : t("chat.shareFilesTitle")}
+    texts={{
+      external: t("chat.externalWarning"), dontShare: t("chat.dontShare"), role: t("chat.accessRole"), cannotShareAny: t("chat.cannotShare"),
+      roles: { viewer: t("chat.role.viewer"), commenter: t("chat.role.commenter"), editor: t("chat.role.editor") },
+      describe: (entry) => t("chat.cannotOpenFile", { count: entry.cannotOpen.length, name: entry.file.name ?? "", people: entry.cannotOpen.map((person) => person.name ?? person.id).join(", ") }),
+    }}
     shareLabel={t("chat.shareAndSend")} proceedLabel={t("chat.sendAnyway")}
     {...(conversation.external ? { note: <p className="ch-note">{t("chat.guestPolicy")}</p> } : {})}
     onDone={() => onSend()} onCancel={onClose}/>;

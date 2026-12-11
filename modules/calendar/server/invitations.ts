@@ -33,6 +33,10 @@ import type { Notifications } from "@open-workspace/server-core/notifications";
 /** What the calendar tells, by language: English complete and Chinese beside it (GLB-021). */
 export const invitationTexts = {
   "en-US": {
+    "calendar.syncConflict.paused": "Sync paused · {named, select, yes {{title}} other {Untitled meeting}}",
+    "calendar.syncConflict.address": "{dated, select, yes {Occurrence {occurrence}. } other {}}Add an email address for each invited workspace member to sync this meeting.",
+    "calendar.syncConflict.roster": "{dated, select, yes {Occurrence {occurrence}. } other {}}Google returned a partial guest list. Update the guests in Google Calendar.",
+    "calendar.syncConflict.recurrence": "{dated, select, yes {Occurrence {occurrence}. } other {}}OWS cannot import this repeat rule. Review the series in Google Calendar.",
     "calendar.syncConflict.title": "Calendar sync conflict · {named, select, yes {{title}} other {Untitled meeting}}",
     "calendar.syncConflict.body": "{dated, select, yes {Occurrence {occurrence}. } other {}}OWS and Google Calendar have different edits. Both copies are preserved. Other meetings continue to sync.",
     "calendar.reminder.title": "{named, select, yes {{title}} other {Calendar event}}",
@@ -46,6 +50,10 @@ export const invitationTexts = {
     "calendar.invitation.cancelledOccurrence": "{actor} cancelled one occurrence of {hasTitle, select, yes {“{title}”} other {an event}}",
   },
   "zh-CN": {
+    "calendar.syncConflict.paused": "同步已暂停 · {named, select, yes {{title}} other {无标题会议}}",
+    "calendar.syncConflict.address": "{dated, select, yes {原定时间 {occurrence}。} other {}}请为每位受邀的工作区成员补充邮箱，以继续同步这场会议。",
+    "calendar.syncConflict.roster": "{dated, select, yes {原定时间 {occurrence}。} other {}}Google 只返回了部分来宾，请在 Google 日历中更新来宾名单。",
+    "calendar.syncConflict.recurrence": "{dated, select, yes {原定时间 {occurrence}。} other {}}OWS 无法导入这条重复规则，请在 Google 日历中查看该系列会议。",
     "calendar.syncConflict.title": "日历同步冲突 · {named, select, yes {{title}} other {无标题会议}}",
     "calendar.syncConflict.body": "{dated, select, yes {原定时间 {occurrence}。} other {}}OWS 和 Google 日历各有修改，两边的版本均已保留。其他会议会继续同步。",
     "calendar.reminder.title": "{named, select, yes {{title}} other {日程提醒}}",

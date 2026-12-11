@@ -103,7 +103,7 @@ export interface PostgresDatabase {
   /** What a statement that reaches a part its transaction did not name does (`PostgresOptions.unnamedParts`). */
   readonly unnamedParts: "refuse" | "lock";
   /** Admit a repository writer while keeping a pool connection available for ordinary reads when possible. */
-  withWriter<T>(work: () => Promise<T>): Promise<T>;
+  withWriter<T>(work: () => Promise<T>, exclusivePart?: string): Promise<T>;
   close(): Promise<void>;
 }
 
@@ -246,18 +246,36 @@ export async function openPostgres(url: string, migrations: Migration[], options
   // of filling every slot with transactions that wait for a lock.
   const writerLimit = Math.max(1, max - 1);
   const queued: (() => void)[] = [];
+  // Overlap checkout and BEGIN with earlier commits, keeping room for an unrelated writer.
+  // Four slots kept the send rate close to an uncapped pool in the RT1 deployment probe.
+  const perPart = Math.min(4, Math.max(1, writerLimit - 1));
+  const waitingForPart = new Map<string, { active: number; waiting: (() => void)[] }>();
   let writers = 0;
   let drained: (() => void) | undefined;
   let closing: Promise<void> | undefined;
   return {
     kind: "postgres", pool, primary, late, failoverWait, unnamedParts,
-    async withWriter(work) {
+    async withWriter(work, exclusivePart) {
       if (closing) throw new Error("The PostgreSQL database is closing.");
-      if (writers < writerLimit) writers++;
-      else await new Promise<void>(resolve => queued.push(resolve));
+      const part = exclusivePart ? waitingForPart.get(exclusivePart) ?? { active: 0, waiting: [] } : undefined;
+      if (part && part.active >= perPart) await new Promise<void>(resolve => part.waiting.push(resolve));
+      else {
+        if (part && exclusivePart) {
+          part.active++;
+          waitingForPart.set(exclusivePart, part);
+        }
+        if (writers < writerLimit) writers++;
+        else await new Promise<void>(resolve => queued.push(resolve));
+      }
       try {
         return await work();
       } finally {
+        if (part && exclusivePart) {
+          const following = part.waiting.shift();
+          // Rejoin at the tail, behind unrelated writers. Hand the slot on even during close().
+          if (following) queued.push(following);
+          else if (--part.active === 0) waitingForPart.delete(exclusivePart);
+        }
         const next = queued.shift();
         if (next) next();
         else if (--writers === 0) drained?.();
@@ -585,7 +603,8 @@ export function repositoryOf<R extends Atomic>(database: PostgresDatabase, state
   async function transaction(...input: unknown[]): Promise<unknown> {
     outside();
     const { parts, change } = atomicInput(input);
-    return database.withWriter(() => runTransaction(parts, change as (store: R) => Promise<unknown>));
+    const exclusivePart = partOf && parts.length === 1 ? partKey(store, parts[0], true) : undefined;
+    return database.withWriter(() => runTransaction(parts, change as (store: R) => Promise<unknown>), exclusivePart);
   }
   /** A transaction asked for inside one is part of it, and reaches only what the outer one named. */
   const nested = async (state: Transaction, parts: readonly string[]) => {

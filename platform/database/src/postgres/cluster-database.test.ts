@@ -187,6 +187,31 @@ test("postgres: Chat's transactions of two organizations do not wait for each ot
   assert.deepEqual([(await second)?.version, (await second)?.lastPosition], [2, 1]);
 });
 
+test("postgres: a hot part leaves a writer for another organization and drains on rollback", { timeout: LIMIT }, async () => {
+  const { database } = await fresh({ max: 3 });
+  await withOther(database);
+  const chat = postgresChat(database);
+  const held = gate();
+  const entered = gate();
+  const first = chat.atomically("default", async () => {
+    entered.open();
+    await held.opened;
+    throw new Error("roll back");
+  });
+  await entered.opened;
+  const writes = Array.from({ length: 8 }, () => chat.atomically("default", store => store.nextPosition("default")));
+  const other = chat.atomically("other", store => store.nextPosition("other"));
+  try {
+    assert.equal(await pending(other, 2000), false);
+    assert.equal(await other, 1);
+    assert.equal(database.pool.totalCount - database.pool.idleCount, 1);
+  } finally {
+    held.open();
+    await assert.rejects(first, /roll back/);
+    assert.deepEqual(await Promise.all(writes), [1, 2, 3, 4, 5, 6, 7, 8]);
+  }
+});
+
 test("postgres: what a transaction of Chat read of its organization still holds when it writes, while other organizations go on (CAT-27)", { timeout: 30_000 }, async () => {
   const { database } = await fresh();
   await withOther(database);

@@ -40,7 +40,6 @@ export interface DecisionProjectCounts {
   carryingOut: number;
 }
 
-
 export const DECISION_SOURCE_PATHS = [
   "structured",
   "model",

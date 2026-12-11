@@ -49,6 +49,22 @@ test("the speech source ties bytes and the first valid packet to one authorized 
   assert.equal(f.opens(), 3);
 });
 
+test("a departing publisher's last Opus packet is available without admitting an interior break", async () => {
+  const f = await fixture();
+  let revision = f.record.revision;
+  async function leave(atMs: number, endMs: number) {
+    const tracks = [{ ...f.track, endMs }];
+    const marks = [{ kind: "left" as const, track: f.track.id, atMs }];
+    assert.ok(await f.repository.put({ ...f.record, tracks, marks, revision: revision + 1 }, revision));
+    revision++;
+    return f.source.describe(context, "rec");
+  }
+  const result = await leave(1167, 1167);
+  assert.equal(result.microphones[0].durationMs, 1000);
+  await assert.rejects(leave(900, 900), { code: "unsupported" });
+  await assert.rejects(leave(1167, 1180), { code: "unsupported" });
+});
+
 test("a partial recording can transcribe its intact microphone without moving words across a damaged one", async () => {
   const f = await fixture();
   const damaged = { ...f.track, id: "damaged", object: "damaged.ogg", segments: [

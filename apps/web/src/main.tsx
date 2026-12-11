@@ -4,7 +4,7 @@ import "@fontsource-variable/google-sans";
 import "@fontsource-variable/roboto";
 import "@open-workspace/interface-google/tokens.css";
 import { google } from "@open-workspace/interface-google";
-import { installPack, loadSkinPart } from "@open-workspace/client-core/interface";
+import { followSystemTheme, installPack, loadSkinPart } from "@open-workspace/client-core/interface";
 // What every pack needs, then the pack's skin: its shared rules, and the products' bar and home pages after them so
 // that they win over those of equal weight.
 import "@open-workspace/client-core/base.css";
@@ -20,6 +20,7 @@ import { Workspace } from "@open-workspace/client-core/workspace";
 
 // The interface pack is installed before anything draws: its frames and arrangements are asked for as pages render.
 installPack(google);
+followSystemTheme();
 
 // The catalogs of the current language, and English under them, come first, so the first frame is already in that
 // language. If they cannot be fetched the app still starts, and shows what it has.

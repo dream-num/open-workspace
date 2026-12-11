@@ -62,9 +62,9 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 .popover-items .destructive { color: var(--ow-color-error); }
 
 /* The apps launcher: frosted architectural panel with grouped inner cards, crisp 3-column grids, and subtle tile lift. */
-.popover.apps > .popover-trigger { width: 40px; height: var(--ow-control-height-40); padding: 0; border-radius: var(--ow-radius-circle); color: var(--ow-color-on-surface-variant); transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), color var(--ow-motion-duration-short) var(--ow-motion-easing); }
-.popover.apps > .popover-trigger:hover { background: var(--ow-color-state-hover-variant); color: var(--ow-color-on-surface); }
-.popover.apps.open > .popover-trigger { background: var(--ow-color-state-active); color: var(--ow-color-on-surface); }
+.popover:is(.apps, .workspace-help) > .popover-trigger { width: 40px; height: var(--ow-control-height-40); padding: 0; border-radius: var(--ow-radius-circle); color: var(--ow-color-on-surface-variant); transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), color var(--ow-motion-duration-short) var(--ow-motion-easing); }
+.popover:is(.apps, .workspace-help) > .popover-trigger:hover { background: var(--ow-color-state-hover-variant); color: var(--ow-color-on-surface); }
+.popover:is(.apps, .workspace-help).open > .popover-trigger { background: var(--ow-color-state-active); color: var(--ow-color-on-surface); }
 .ow-help-trigger { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: var(--ow-control-height-40); border-radius: var(--ow-radius-circle); color: var(--ow-color-on-surface-variant); text-decoration: none; transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), color var(--ow-motion-duration-short) var(--ow-motion-easing); }
 .ow-help-trigger:hover { background: var(--ow-color-state-hover-variant); color: var(--ow-color-on-surface); }
 .ow-help-trigger:focus-visible { outline: 2px solid var(--ow-color-focus-ring); outline-offset: 2px; }

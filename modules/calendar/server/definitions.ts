@@ -21,7 +21,7 @@ import { eventResourceSchema, type EventResourceView } from "./resources.ts";
 export const accessLevels = ["freeBusy", "read", "write", "manage"] as const;
 export type AccessLevel = (typeof accessLevels)[number];
 
-export interface PersonView { id: string; name?: string }
+export interface PersonView { id: string; name?: string; picture?: string }
 
 export interface CalendarView {
   id: string;
@@ -121,7 +121,7 @@ const level = { type: "string", enum: [...accessLevels], description: "freeBusy:
 const organization = { type: "string", enum: ["none", "freeBusy", "read"], description: "What every member of the organization sees of it without its being shared with them: nothing, free and busy, or every detail." };
 const version = { type: "integer", minimum: 0 };
 const reminderMinutes = { type: ["integer", "null"], minimum: 0, maximum: 10080, description: "Minutes before the occurrence to notify only the caller. Zero means at the start and null switches reminders off." };
-const person: JsonSchema = { type: "object", additionalProperties: false, required: ["id"], properties: { id: { type: "string" }, name: { type: "string" } } };
+const person: JsonSchema = { type: "object", additionalProperties: false, required: ["id"], properties: { id: { type: "string" }, name: { type: "string" }, picture: { type: "string" } } };
 const resource: JsonSchema = {
   type: "object", additionalProperties: false, required: ["type", "id"], description: "A file it links, by its resource. Being invited gives no access to it.",
   properties: { type: { type: "string", pattern: "^[a-z][a-z0-9]*\\.[a-z][a-z0-9.]*$", description: "The resource's type, such as drive.file." }, id: { type: "string", minLength: 1, maxLength: 200 } },

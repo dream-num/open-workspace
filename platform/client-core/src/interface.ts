@@ -141,6 +141,15 @@ export function installPack(pack: InterfacePack): boolean {
   return true;
 }
 
+/** Follow the device theme unless the embedding page has already chosen a theme. */
+export function followSystemTheme(root = document.documentElement) {
+  if (root.hasAttribute("data-theme")) return;
+  const dark = window.matchMedia("(prefers-color-scheme: dark)");
+  const apply = () => { root.dataset.theme = dark.matches ? "dark" : "light"; };
+  apply();
+  dark.addEventListener("change", apply);
+}
+
 /** The pack installed on this page, if any. */
 export const currentPack = (): InterfacePack | undefined => installed;
 

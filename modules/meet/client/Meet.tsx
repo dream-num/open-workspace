@@ -3,7 +3,7 @@ import { appById, turnedOff, type AppPageProps } from "@open-workspace/client-co
 import { sessionScope, useSession } from "@open-workspace/client-core/account";
 import { AccountMenu } from "@open-workspace/client-core/AccountMenu";
 import { LazyHairlineStage } from "@open-workspace/client-core/atmosphere";
-import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
+import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useFormFactor } from "@open-workspace/client-core/form-factor";
 import { keep, KeptPlace } from "@open-workspace/client-core/kept";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -12,9 +12,8 @@ import { deviceTimeZone, useLocalizationPreferences } from "@open-workspace/clie
 import { AppsLauncher, errorText, ProductIcon } from "@open-workspace/client-core/shell";
 import { CalendarDays, Check, ChevronLeft, ChevronRight, Copy, Keyboard, Link, Phone, Plus, Search, Users, Video, VideoCall, X } from "@open-workspace/client-core/ui/icons";
 import { meetingCodeOf } from "@open-workspace/core/meeting-code";
-import type { CallView, InvitationView } from "@open-workspace/core/call";
+import type { CallView } from "@open-workspace/core/call";
 import type { AttendeeNotesView } from "@open-workspace/core/call-agent";
-import type { EventEnvelope } from "@open-workspace/core/event";
 import { addDays } from "@open-workspace/intl/time";
 import { Avatar, CALL_ORIGIN, CALLS_SERVICE, MEET_EVENTS, type MeetingView } from "./common";
 import { parseTranscriptSegmentRoute } from "./knowledge-navigation";
@@ -55,7 +54,6 @@ export default function Meet(props: AppPageProps) {
   else page = <Home key={session} tab={first === "calls" ? "calls" : "meetings"} phone={phone} app={props.app}/>;
   return <div className={`meet ${phone ? "meet-phone" : ""}`}>
     <Suspense fallback={<div className="meet-loading"/>}>{page}</Suspense>
-    <Ringer key={session}/>
   </div>;
 }
 
@@ -169,7 +167,7 @@ function NewMeeting({ compact = false, off = false }: { compact?: boolean; off?:
   };
   const schedule = () => {
     setOpen(false);
-    location.hash = "#/calendar";
+    location.hash = "#/calendar?create=meeting";
   };
   const copyLink = () => {
     if (!link) return;
@@ -276,6 +274,7 @@ function Meetings({ locale, phone, off }: { locale: string; phone: boolean; off:
       {onDay.map((meeting) => <li key={meeting.id}>
         <MeetingTime meeting={meeting} zone={zone} locale={locale}/>
         <div className="mh-list-what"><strong>{meeting.title || t("meet.home.untitled")}</strong><span>{meeting.code}{meeting.call ? ` · ${t("meet.home.inProgress")}` : ""}</span></div>
+        {meeting.calendarEventId && meeting.startAt && <a className="mh-pill" href={`#/calendar/day/${dayIn(Date.parse(meeting.occurrence?.start ?? meeting.startAt), zone)}?${new URLSearchParams({ event: meeting.calendarEventId, ...(meeting.recurrence && meeting.occurrence ? { start: meeting.occurrence.start } : {}) })}`}>{t(meeting.you === "host" ? "meet.home.manageSchedule" : "meet.home.viewInvitation")}</a>}
         {meeting.you === "host" && <AttendanceReports meeting={meeting.id}/>}
         <button type="button" className="mh-pill mh-pill-join" onClick={() => go(meeting.code)} disabled={off} title={off ? t("meet.home.callsOff") : undefined}>{t("meet.home.join")}</button>
       </li>)}
@@ -380,50 +379,4 @@ function Calls({ off }: { off: boolean }) {
       </div>
     </>}
   </section>;
-}
-
-/** The calls ringing for the person, while any page of Meet is open (RTC-007, RTC-058). */
-function Ringer() {
-  const t = useT();
-  const [ringing, setRinging] = useState<InvitationView[]>([]);
-  const [caller, setCaller] = useState<Record<string, string>>({});
-  const read = useCallback(() => {
-    void callCapability<{ invitations: InvitationView[] }>("rtc.call.ringing", {}).then((answer) => setRinging(answer.invitations), () => undefined);
-  }, []);
-  useEffect(read, [read]);
-  useLiveEvents(["rtc.invitation.*", "rtc.call.ended"], useCallback((_event: EventEnvelope) => read(), [read]), read);
-  // A ringing call stops by itself when its time runs out, even if no event says so.
-  useEffect(() => {
-    if (!ringing.length) return;
-    const next = Math.min(...ringing.map((entry) => entry.expiresAt)) - Date.now();
-    const timer = setTimeout(read, Math.max(0, next) + 500);
-    return () => clearTimeout(timer);
-  }, [ringing, read]);
-  const current = ringing.find((entry) => entry.call !== partsOf(location.hash.slice(1).split("?")[0])[1]);
-  useEffect(() => {
-    if (!current || caller[current.call]) return;
-    void callCapability<{ participants: { user: { id: string; name: string } }[] }>("rtc.call.get", { call: current.call })
-      .then((answer) => setCaller((known) => ({ ...known, [current.call]: answer.participants.find((entry) => entry.user.id === current.invitedBy)?.user.name ?? current.invitedBy })), () => undefined);
-  }, [current, caller]);
-  useEffect(() => {
-    if (current && "vibrate" in navigator) navigator.vibrate?.([400, 200, 400]);
-  }, [current]);
-  if (!current) return null;
-  const answer = async (accept: boolean) => {
-    if (accept) { go(`call/${current.call}?answer=1`); setRinging([]); return; }
-    try { await callCapability("rtc.call.answer", { call: current.call, accept: false }); } catch (error) { if (!(error instanceof CapabilityRefusal)) throw error; }
-    read();
-  };
-  const name = caller[current.call] ?? "";
-  return <div className="mr" role="alertdialog" aria-labelledby="mr-title" aria-describedby="mr-text">
-    <Avatar name={name || "?"} size={64}/>
-    <div>
-      <h2 id="mr-title">{name}</h2>
-      <p id="mr-text">{t("meet.ring.incoming")}</p>
-    </div>
-    <div className="mr-actions">
-      <button type="button" className="mr-decline" onClick={() => void answer(false)} aria-label={t("meet.ring.decline")} title={t("meet.ring.decline")}><Phone size={24}/></button>
-      <button type="button" className="mr-accept" onClick={() => void answer(true)} aria-label={t("meet.ring.accept")} title={t("meet.ring.accept")}><Video size={24}/></button>
-    </div>
-  </div>;
 }

@@ -197,7 +197,17 @@ export const CALL_EVENTS = token<OriginEvents>("calls.events", "the calendar eve
  * Syncs an invitee's Calendar "Send my agent" response with a linked Meet meeting and verifies host/org allowance
  * (MA10; AGH-190, HAT-65, HAT-67). Provided by Meet; optional in Calendar.
  */
+export interface LinkedMeetingSchedule {
+  event: string;
+  organizer: string;
+  title: string;
+  series: import("@open-workspace/intl/recurrence").EventSeries;
+  attendees: string[];
+  cancelled?: boolean;
+}
 export interface MeetAttendeeSync {
+  splitSchedule?(context: ExecutionContext, meeting: string, previousEvent: string, nextEvent: string): Promise<string | undefined>;
+  applySchedule?(context: ExecutionContext, meeting: string, schedule: LinkedMeetingSchedule): Promise<void>;
   syncFromEvent(context: ExecutionContext, input: { meeting: string; enabled: boolean; update?: string }): Promise<{ allowed: true; agentName?: string } | { allowed: false; reason: string }>;
   meetingAllowance(workspace: string, meeting: string): Promise<{ allowed: boolean; reason?: string }>;
 }

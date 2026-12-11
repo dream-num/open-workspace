@@ -217,7 +217,7 @@ test("scripts/sbom.mjs generates valid, deterministic CycloneDX 1.5 JSON with st
   for (const component of bomA.components) {
     assert.ok(component.name, "component must have name");
     assert.ok(component.version, `${component.name} must have version`);
-    assert.match(component.purl, /^pkg:npm\/.+@.+$/, `${component.name} must have valid npm purl`);
+    assert.match(component.purl, /^pkg:(npm|cargo)\/.+@.+$/, `${component.name} must have a valid package URL`);
     assert.ok(!seenPurls.has(component.purl), `duplicate purl: ${component.purl}`);
     seenPurls.add(component.purl);
     assertValidCycloneDxLicenses(component.licenses, component.purl);
@@ -233,6 +233,11 @@ test("scripts/sbom.mjs generates valid, deterministic CycloneDX 1.5 JSON with st
   assert.ok(prodBom.components.length < bomA.components.length);
   assert.equal(prodBom.components.some((c) => c.group === "@playwright"), false);
   assert.equal(prodBom.components.some((c) => c.name === "fastify"), true);
+  const tantivy = prodBom.components.find(c => c.purl.startsWith("pkg:cargo/tantivy@"));
+  assert.deepEqual(tantivy.licenses, [{ license: { id: "MIT" } }]);
+  assert.equal(tantivy.hashes[0].alg, "SHA-256");
+  assert.match(tantivy.hashes[0].content, /^[a-f0-9]{64}$/);
+  assert.ok(prodBom.dependencies.find(entry => entry.ref.startsWith("pkg:cargo/ow-engine-search@")).dependsOn.includes(tantivy.purl));
   assertDependencyReferentialIntegrity(prodBom);
 
   // CLI execution writes valid JSON and contains zero secrets, tokens, or host paths.

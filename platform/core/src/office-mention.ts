@@ -11,10 +11,11 @@ import type { MentionAnchor } from "./mention.ts";
  * from the panel is a mention: "@Bob" typed or pasted as text is none (PAT-06). The name shown to programs is drawn
  * from the id when read (PEO-004, PAT-05).
  *
- * Each field has a range id of its own, so a mention has an anchor of its own: the document's unit and the range id.
- * Two authors' mentions of one person in one document are two mentions, each held and told on its own (MN1's review).
- * Where it stands, a segment, a sheet or a slide's page, is its location and not part of who it is: a field copied or
- * moved within the document keeps its range id and is the same mention. The server finds a document's mentions in
+ * The panel gives each field a mention id of its own (`mentionId`), so a mention has an anchor of its own: the
+ * document's unit and that id. Two authors' mentions of one person in one document are two mentions, each held and
+ * told on its own (MN1's review). Where it stands, a segment, a sheet or a slide's page, is its location and not part of
+ * who it is. The SDK gives a pasted field a new range id but copies its properties, so a field copied, pasted or moved
+ * within the document keeps its mention id and is the same mention. The server finds a document's mentions in
  * what was committed and compares them before and after each commit: it never takes a page's word for them.
  *
  * A person is told only of a mention someone newly picked for them (MN2, decided for the package): the panel writes
@@ -29,6 +30,8 @@ export const OFFICE_MENTION_FIELD = "APP_MENTION";
 
 /** The field's property naming the unit the mention was picked in: only there does it tell anyone. */
 export const OFFICE_MENTION_PICKED_IN = "pickedIn";
+/** The field's property holding the mention's own id, which copies of the field keep; its range id where absent. */
+export const OFFICE_MENTION_ID = "mentionId";
 
 /** The field's instruction for a person, by their directory id. */
 export const officeMentionInstruction = (person: string) => `${OFFICE_MENTION_FIELD} "${encodeURIComponent(person)}"`;
@@ -55,8 +58,8 @@ export interface OfficeMentionAnchor {
   place: OfficeMentionPlace;
   /** The document's unit, which is the file's id. */
   unit: string;
-  /** The field's own range id. */
-  rangeId: string;
+  /** The mention's own id: the field's `mentionId`, or its range id where it has none. */
+  mentionId: string;
 }
 
 /** Where a mention stands now, besides who it is: a document's segment (`body`, or a header's or footer's id), or a sheet's id. */
@@ -67,9 +70,9 @@ export interface OfficeMentionLocation extends OfficeMentionAnchor {
 /** The segment a document's main text is named by in an anchor. */
 export const OFFICE_MENTION_BODY = "body";
 
-/** A mention's anchor as `MentionAnchor` carries it: its place as the kind, the unit and the range id as one. */
+/** A mention's anchor as `MentionAnchor` carries it: its place as the kind, the unit and the mention's id as one. */
 export function officeMentionAnchor(anchor: OfficeMentionAnchor): MentionAnchor {
-  return { kind: anchor.place, id: [anchor.unit, anchor.rangeId].map(encodeURIComponent).join("/") };
+  return { kind: anchor.place, id: [anchor.unit, anchor.mentionId].map(encodeURIComponent).join("/") };
 }
 
 /** The anchor a `MentionAnchor` names, when it is one of Office's. */
@@ -78,8 +81,8 @@ export function officeMentionAnchorOf(anchor: MentionAnchor | undefined): Office
   const parts = anchor.id.split("/");
   if (parts.length !== 2) return undefined;
   try {
-    const [unit, rangeId] = parts.map(decodeURIComponent);
-    return unit && rangeId ? { place: anchor.kind as OfficeMentionPlace, unit, rangeId } : undefined;
+    const [unit, mentionId] = parts.map(decodeURIComponent);
+    return unit && mentionId ? { place: anchor.kind as OfficeMentionPlace, unit, mentionId } : undefined;
   } catch {
     return undefined;
   }

@@ -78,11 +78,24 @@ function plans(kind: CoverUnit, data: Snapshot): Plan[] {
     interface Sheet {
       name?: string; hidden?: number; rowCount?: number; columnCount?: number; defaultColumnWidth?: number; defaultRowHeight?: number;
       columnData?: Record<number, Track>; rowData?: Record<number, Track>;
+      mergeData?: { startRow: number; startColumn: number; endColumn: number }[];
     }
     const sheets = (data.sheets ?? {}) as Record<string, Sheet>;
     const order = (data.sheetOrder ?? Object.keys(sheets)) as string[];
     const sheet = order.map((id) => sheets[id]).find((entry) => entry && !entry.hidden) ?? {};
-    const columns = span(sheet.columnData, (track) => track?.w ?? sheet.defaultColumnWidth ?? 88, FRAME.width, Math.min(sheet.columnCount ?? 26, 26));
+    const columnWidth = (track?: Track) => track?.w ?? sheet.defaultColumnWidth ?? 88;
+    const limit = Math.min(sheet.columnCount ?? 26, 26);
+    let columns = span(sheet.columnData, columnWidth, FRAME.width, limit);
+    // Keep a dashboard's merged title and the columns below it together when they fit the cover at 1x.
+    const title = sheet.mergeData?.find(range => range.startRow === 0 && range.startColumn === 0);
+    if (title && title.endColumn >= columns && title.endColumn < limit) {
+      let width = 0;
+      for (let col = 0; col <= title.endColumn; col++) {
+        const track = sheet.columnData?.[col];
+        if (!track?.hd) width += columnWidth(track);
+      }
+      if (width <= FRAME.width * 1.5) columns = title.endColumn + 1;
+    }
     const rows = span(sheet.rowData, (track) => track?.ah ?? track?.h ?? sheet.defaultRowHeight ?? 24, FRAME.height, Math.min(sheet.rowCount ?? 100, 100));
     return [{ data, target: { kind: "sheet-range", range: `A1:${columnName(columns - 1)}${rows}`, scale: 1.5, ...(sheet.name ? { sheetName: sheet.name } : {}) } }];
   }

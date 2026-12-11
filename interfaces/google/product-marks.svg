@@ -32,8 +32,14 @@
     <path fill-rule="evenodd" d="M3 10.5h18v7L17 22H5a2 2 0 0 1-2-2zm4 3v2.7h3v-2.7zm5 0v2.7h3v-2.7z"/>
   </symbol>
   <symbol id="app-flows" viewBox="0 0 24 24">
-    <path d="M2 8h7v7H2zm13-6h7v6h-7zm0 14h7v6h-7z"/>
-    <path d="M8 10h2c1 0 1.5-.6 1.5-1.8V7A3.5 3.5 0 0 1 15 3.5h2V6h-2c-.7 0-1 .4-1 1.2v1.1c0 1.6-.5 2.5-1.3 3.3.8.8 1.3 1.8 1.3 3.3v1.9c0 .8.3 1.2 1 1.2h2v2.5h-2a3.5 3.5 0 0 1-3.5-3.5v-2.1c0-1.6-.6-2.4-1.5-2.4H8z"/>
+    <path opacity=".66" d="M2 5h3.5c1 0 1.8.4 2.5 1.1l4.3 4.6a1.9 1.9 0 0 1 0 2.6L8 17.9A3.4 3.4 0 0 1 5.5 19H2l6.3-7z"/>
+    <path d="M8.7 2.5h3.5c1.2 0 2.2.5 3 1.4l6.4 6.7a2 2 0 0 1 0 2.8l-6.4 6.7a4 4 0 0 1-3 1.4H8.7l8.7-9.5z"/>
+  </symbol>
+  <symbol id="panel-flows" viewBox="0 0 24 24">
+    <g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round">
+      <path d="M2 5.5h3.5c.8 0 1.4.3 2 .9l4.1 4.5a1.6 1.6 0 0 1 0 2.2l-4.1 4.5c-.6.6-1.2.9-2 .9H2l6-6.5z"/>
+      <path d="M9.4 3h2.8c1 0 1.8.4 2.5 1.1l6.4 6.8a1.6 1.6 0 0 1 0 2.2l-6.4 6.8c-.7.7-1.5 1.1-2.5 1.1H9.4l8.2-9z"/>
+    </g>
   </symbol>
   <symbol id="app-media" viewBox="0 0 24 24">
     <path fill-rule="evenodd" d="M4 3h16a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm3 3a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm-2 12h14v-2l-4.5-6-5 6-2-2z"/>

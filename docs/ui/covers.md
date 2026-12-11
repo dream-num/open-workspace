@@ -40,6 +40,7 @@ None of them draws a cover when a file is **opened**. At that moment the content
 
 | Moment | Behavior |
 | --- | --- |
+| Committing an Office upload (DRV-06, prepare) | The worker queues one immediate job per file and content revision, once the bytes exist. Creation and save events share that job. Replacing the bytes starts a new revision. Renaming, moving or listing the same original reuses its saved cover |
 | Leaving the editor (back to a list, or to another file) | Asks for a cover once the last save has landed. This is the main path: the content is settled and nobody is waiting |
 | A list shows a file | Asks at once when the file has no cover; when the cover is older than the content, asks after the content has been unchanged for 4 seconds. This covers imported, converted and copied files, and a tab that was closed inside the editor |
 | Opening a file | Nothing |
@@ -81,10 +82,10 @@ The page's queue handles one file at a time, and the server draws one picture at
 | Whiteboard | Everything on the current page, with a margin of 80 | Shown whole; the board's own background continues around it |
 | Smart Tables | The current view of the current table. The rendering includes the table list and the toolbar; the cover crops to the top-left 720×540 grid area for sharp table text | Full width from the top |
 | PDF (native and uploaded `.pdf`) | Page 1 rendered directly via `pdfjs-dist` in `services/covers` (`POST /cover/pdf`, returning crisp WebP at 960px wide when negotiated), without converting uploaded PDFs to Univer PDF | Full width from the top, like Google Drive |
-| Uploaded Office originals (`.docx`, `.doc`, `.xlsx`, `.xls`, `.csv`, `.tsv`, `.pptx`, `.ppt`) | Imported in memory via `@univerjs-pro/exchange-node` without modifying the original file, then rendered by `services/covers` | Same framing as the matching native kind (including adaptive portrait slide framing) |
+| Uploaded Office originals (`.docx`, `.doc`, `.xlsx`, `.xls`, `.csv`, `.tsv`, `.pptx`, `.ppt`) | The configured cover service renders an in-memory Univer import of files up to 50 MiB. The original stays unchanged and no editable copy is created | Same framing as the matching native kind (including adaptive portrait slide framing) |
 | Forms | The native canvas draws the saved title, theme and first two questions | 960 × 720 WebP shared by the Forms list and Drive |
 | Sites | Chromium captures the saved home page visible to the viewer | 960 × 720 WebP shared by the Sites list and Drive |
-| Other uploads | Pictures and videos get their thumbnail at upload; other binaries show their glyph and type label | Icon and type label |
+| Other uploads | Pictures and videos get their thumbnail at upload. Other binaries show their file mark | The file type is in the mark's tooltip |
 
 A template file that was never opened has no snapshot and keeps its drawn sketch until it has been opened and closed once. An empty whiteboard has nothing to draw.
 

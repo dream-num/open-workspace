@@ -8,7 +8,7 @@ import {
 } from "@open-workspace/client-core/ui/icons";
 import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type DragEvent as ReactDragEvent, type FormEvent as ReactFormEvent, type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
-import { AccountMenu } from "@open-workspace/client-core/AccountMenu";
+import { AccountMenu, Avatar } from "@open-workspace/client-core/AccountMenu";
 import { Cover, hasCover } from "@open-workspace/client-core/covers";
 import { readPreference, useFileLayout } from "@open-workspace/client-core/home/preferences";
 import { Dialog, HelpDialog, PhoneDrawer, SettingsDialog } from "@open-workspace/client-core/home/dialogs";
@@ -21,6 +21,7 @@ import type { CreationPolicy, LabelDefinition } from "@open-workspace/core/docum
 import { driveApprovalEvents, type DriveApprovalPolicy } from "@open-workspace/core/drive-approvals";
 import { isPdfFile, type SharedDriveStorageStatus } from "@open-workspace/core/drive-ai";
 import { emptyFileQuery, fileTypeOf, formatFileQuery, hasFileFilters, matchesFileQuery, nameWordsOf, type FileQuery } from "@open-workspace/core/file-query";
+import { portableSnapshot } from "@open-workspace/core/files";
 import type { KnowledgeSearchPage } from "@open-workspace/core/knowledge";
 import { driveStorageSummaryCapability, formatStorageBytes, type PersonalStorageSummary } from "@open-workspace/core/storage-quota";
 import { CONTEXT_MAX_RESOURCES, FILE_RESOURCE } from "@open-workspace/core/surface";
@@ -39,12 +40,13 @@ import { composing, limited, limitedInput, NAME_LENGTH, UserText } from "@open-w
 import { AppsLauncher, download, errorText, FileDialog, filePath, ProductIcon, ShareDialog, type Action, NewMark } from "@open-workspace/client-core/shell";
 import { AppPanels } from "@open-workspace/client-core/panels";
 import { createFile, createFromUpload, deleteFile, duplicateFile, filesChanged, filesPlace, readContent, sharingHere, updateFile } from "@open-workspace/client-core/storage";
-import { convertsOnUpload, editorsFor, uploadFormatLabel, uploadIcon, uploadTone, viewerFor } from "@open-workspace/client-core/uploads";
+import { convertsOnUpload, editorsFor, uploadIcon, uploadTone, viewerFor } from "@open-workspace/client-core/uploads";
 import { RESUMABLE_ABOVE } from "@open-workspace/drive-contracts/uploads";
 import type { MenuEntry, MenuItem, OpenMenu } from "./menus";
 import { FileLabelsEditor } from "./FileLabelsEditor";
 import { OrgTemplatesModal } from "./OrgTemplatesModal";
 import { SharedDriveCover, SharedDrivePicture } from "./drive-cover";
+import { FileName } from "./FileName";
 import { drivePages } from "./pages";
 import { uploadInParts } from "./resumable.ts";
 import { SearchBox, type SearchChip } from "./SearchBox";
@@ -381,8 +383,21 @@ export function Drive({ route, files }: AppPageProps) {
     : (left: WorkspaceFile, right: WorkspaceFile) => (sort.key === "opened" ? (right.openedAt ?? 0) - (left.openedAt ?? 0) : right.modifiedAt - left.modifiedAt) || inNameOrder(left, right);
   const displayed = [...listed].sort(fixedOrder ?? ((left, right) =>
     Number(isContainer(right.kind)) - Number(isContainer(left.kind)) || (sort.reverse ? -1 : 1) * chosen(left, right)));
-  // Home shows a first screenful of suggestions and the rest on request.
-  const shown = home && !showAll ? displayed.slice(0, 14) : displayed;
+  // Use the grid's actual columns so the first two rows stay full as the panel resizes.
+  const homeGrid = useRef<HTMLDivElement>(null);
+  const [columnsShown, setColumnsShown] = useState(2);
+  const measureGrid = home && suggestions && !showAll && !phone && view === "grid" && displayed.length > 4;
+  useLayoutEffect(() => {
+    const grid = homeGrid.current;
+    if (!measureGrid || !grid) return;
+    const measure = () => setColumnsShown(getComputedStyle(grid).gridTemplateColumns.split(" ").length);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(grid);
+    return () => observer.disconnect();
+  }, [measureGrid]);
+  const limit = phone ? 14 : view === "list" ? 10 : columnsShown * 2;
+  const shown = home && !showAll ? displayed.slice(0, limit) : displayed;
   const containers = fixedOrder ? [] : shown.filter((file) => isContainer(file.kind));
   const plain = fixedOrder ? shown : shown.filter((file) => !isContainer(file.kind));
   const order = [...containers, ...plain];
@@ -555,7 +570,7 @@ export function Drive({ route, files }: AppPageProps) {
       if (content instanceof Blob) download(content, file.importName ?? file.name);
       else if (content === undefined) throw new Error(t("drive.thisFileHasNoSavedContent"));
       // An editor file leaves Drive as its Univer snapshot, the format File › Download offers in the editor.
-      else download(new Blob([JSON.stringify({ sdk: "1.6.0", kind: file.kind, name: file.name, data: content }, null, 2)],
+      else download(new Blob([portableSnapshot(file.kind, file.name, content)],
         { type: "application/json" }), `${file.name}.univer.json`);
     });
   }
@@ -837,11 +852,6 @@ export function Drive({ route, files }: AppPageProps) {
     </span>
     : null;
   const sample = (file: WorkspaceFile) => file.firstDaySample && <small>{t("drive.firstDaySample")}</small>;
-  const formatBadge = (file: WorkspaceFile) => {
-    if (file.kind !== "upload") return null;
-    const format = uploadFormatLabel(file);
-    return format ? <span className={`dr-format-badge tone-${uploadTone(file)}`} data-testid="drive-format-badge">{format}</span> : null;
-  };
   const labelBadges = (file: WorkspaceFile) => file.labels?.length
     ? file.labels.map((entry) => <span key={entry.labelId} className={`dr-label-chip dr-label-${entry.color ?? "gray"}`}><UserText>{entry.labelName}</UserText></span>)
     : null;
@@ -849,8 +859,7 @@ export function Drive({ route, files }: AppPageProps) {
     ? <span className="dr-ai-badge" data-testid="drive-ai-disclosure-badge" title={t("drive.aiDisclosure.means")}>{t("drive.aiDisclosure.containsAi")}</span>
     : null;
   const reason = (file: WorkspaceFile) => `${t((file.openedAt ?? 0) >= file.modifiedAt ? "drive.youOpened" : "drive.youModified")} • ${formatWhen(activity(file), locale)}`;
-  const location = (file: WorkspaceFile) => ancestry(files, file).at(-1)?.name ?? t(file.shared ? "drive.page.shared" : "drive.myFiles");
-  /** Where a search result is, with the mark of the place: its folder or shared drive, My files, Shared with me or Trash. */
+  /** Where a suggestion or search result is, with the mark of its folder or drive. */
   const place = (file: WorkspaceFile) => {
     const parent = ancestry(files, file).at(-1);
     if (isTrashed(files, file)) return <><Trash2 size={18} aria-hidden/><span>{t("drive.page.trash")}</span></>;
@@ -859,6 +868,10 @@ export function Drive({ route, files }: AppPageProps) {
     return file.shared ? <><Users size={18} aria-hidden/><span>{t("drive.page.shared")}</span></> : <><HardDrive size={18} aria-hidden/><span>{t("drive.myFiles")}</span></>;
   };
   const owner = (file: WorkspaceFile) => isMine(file) ? t("drive.me") : file.owner?.name ?? t("drive.someoneElse");
+  const me = principal?.user ?? { id: "local-user", name: t("drive.me") };
+  const uploadGlyph = (file: WorkspaceFile) => <span className="dr-card-glyph" title={typeLabel(file, t)}>
+    <FileMark file={file} size={64}/>
+  </span>;
 
   const tile = (file: WorkspaceFile) => <div key={file.id} role="gridcell" className="dr-item dr-tile" {...itemProps(file)}>
     <FileMark file={file} size={24}/><strong title={file.name}><UserText>{file.name}</UserText></strong>{aiDisclosureBadge(file)}{shield(file)}
@@ -866,25 +879,20 @@ export function Drive({ route, files }: AppPageProps) {
   </div>;
   const card = (file: WorkspaceFile) => <div key={file.id} role="gridcell" className={`dr-item dr-card ${home ? "with-reason" : ""}`}
     aria-describedby={home ? `dr-foot-${file.id}` : undefined} {...itemProps(file)}>
-    <div className="dr-card-head"><span className="dr-card-title">
-      <span className="dr-card-type">{file.kind === "upload" ? (formatBadge(file) ?? <FileMark file={file}/>) : <FileMark file={file}/>}
-        {isDocument(file.kind) && <small>{t(productName(file.kind))}</small>}</span>
-      <strong title={file.name}><UserText>{file.name}</UserText></strong>
-    </span>{sample(file)}{aiDisclosureBadge(file)}{lockBadge(file)}{labelBadges(file)}{shield(file)}
+    <div className="dr-card-head"><FileMark file={file}/><FileName file={file}/>
+      {sample(file)}{aiDisclosureBadge(file)}{lockBadge(file)}{labelBadges(file)}{shield(file)}
       {file.starred && <StarFilled size={14} className="dr-starred" aria-label={t("drive.starred")}/>}{more(file)}</div>
-    <div className={`dr-card-thumb ${kindById(file.kind)?.margins ? "padded" : ""} ${file.kind === "project" ? "dr-drive-thumb" : ""}`}>
+    <div className={`dr-card-thumb ${kindById(file.kind)?.margins || (file.kind === "upload" && uploadTone(file) === "sheet") ? "padded" : ""} ${file.kind === "project" ? "dr-drive-thumb" : ""}`}>
       {isDocument(file.kind) && file.protected ? <Miniature kind={file.kind} templateId={file.templateId}/>
         : isDocument(file.kind) ? <Cover file={file}>{file.preview || file.templateId
           ? <Miniature kind={file.kind} templateId={file.templateId} preview={file.preview}/>
           : <span className="dr-card-glyph"><FileMark file={file} size={40}/></span>}</Cover>
         : file.kind === "project" ? <SharedDriveCover file={file}/>
         : !driveList && file.preview?.startsWith("data:image/") ? <img src={file.preview} alt="" loading="lazy" draggable={false}/>
-          : !driveList && !file.protected && hasCover(file) ? <Cover file={file}><span className="dr-card-glyph"><FileMark file={file} size={64}/>{file.kind === "upload" && <small className="dr-card-glyph-label">{typeLabel(file, t)}</small>}</span></Cover>
-          // Without a picture, the card names what the file is, so an Office original or a PDF is told apart from an
-          // empty file of an editor by more than the colour of its mark.
-          : <span className="dr-card-glyph"><FileMark file={file} size={64}/>{file.kind === "upload" && <small className="dr-card-glyph-label">{typeLabel(file, t)}</small>}</span>}
+          : !driveList && !file.protected && hasCover(file) ? <Cover file={file}>{uploadGlyph(file)}</Cover>
+          : uploadGlyph(file)}
     </div>
-    {home && <div id={`dr-foot-${file.id}`} className="dr-card-foot"><span className="dr-avatar" aria-hidden/><span>{reason(file)}</span></div>}
+    {home && <div id={`dr-foot-${file.id}`} className="dr-card-foot"><Avatar user={me} size={24}/><span>{reason(file)}</span></div>}
   </div>;
   const columns = driveList ? ["drive.column.name", "drive.teamDrives.members"] : home ? ["drive.column.name", "drive.column.reason", "drive.column.owner", "drive.column.location"]
     // Search results say where each file is, as the reference product's do: a file found is a file to go to.
@@ -892,9 +900,11 @@ export function Drive({ route, files }: AppPageProps) {
     : page === "storage" && !searching ? ["drive.column.name", "drive.column.storageUsed"]
       : trash ? ["drive.column.name", "drive.column.owner", "drive.column.trashed", "drive.column.size"] : ["drive.column.name", "drive.column.owner", page === "recent" ? "drive.column.opened" : "drive.column.modified", "drive.column.size"];
   const row = (file: WorkspaceFile) => <tr key={file.id} role="row" className="dr-item dr-row" {...itemProps(file)}>
-    <td><span className="dr-row-name">{driveList ? <SharedDrivePicture file={file}/> : <FileMark file={file}/>}<strong><UserText>{file.name}</UserText></strong>{formatBadge(file)}{sample(file)}{aiDisclosureBadge(file)}{lockBadge(file)}{labelBadges(file)}{shield(file)}
+    <td><span className="dr-row-name">{driveList ? <SharedDrivePicture file={file}/> : <FileMark file={file}/>}<FileName file={file}/>{sample(file)}{aiDisclosureBadge(file)}{lockBadge(file)}{labelBadges(file)}{shield(file)}
       {file.starred && <StarFilled size={14} className="dr-starred" aria-label={t("drive.starred")}/>}</span></td>
-    {driveList ? <td>{memberLabel(file) ?? "—"}</td> : home ? <><td>{reason(file)}</td><td>{owner(file)}</td><td>{location(file)}</td></>
+    {driveList ? <td>{memberLabel(file) ?? "—"}</td> : home ? <><td>{reason(file)}</td>
+      <td><span className="dr-row-place"><Avatar user={isMine(file) ? me : { id: file.owner?.id, name: owner(file) }} size={24}/><span><UserText>{owner(file)}</UserText></span></span></td>
+      <td><span className="dr-row-place">{place(file)}</span></td></>
       : searching ? <><td>{formatWhen(file.modifiedAt, locale)}</td><td>{owner(file)}</td>
         <td><span className="dr-row-place">{place(file)}</span></td></>
       : page === "storage" && !searching ? <td>{formatSize(file.size ?? 0)}</td>
@@ -918,7 +928,7 @@ export function Drive({ route, files }: AppPageProps) {
     // Most relevant orders search results; the time a file was opened orders the other pages.
     .filter((key) => searching ? key !== "opened" : key !== "relevance").map((key) => (
       { id: key, label: t(sortKeys[key]), checked: sort.key === key, run: () => setSort({ key, reverse: false }) })), t("drive.sort"));
-  const list = (entries: WorkspaceFile[], head = true) => <table className={driveList ? "dr-list dr-drives-list" : searching ? "dr-list dr-search-list" : "dr-list"} role="grid" aria-multiselectable>
+  const list = (entries: WorkspaceFile[], head = true) => <table className={driveList ? "dr-list dr-drives-list" : searching ? "dr-list dr-search-list" : home ? "dr-list dr-home-list" : "dr-list"} role="grid" aria-multiselectable>
     {head && <thead><tr>{columns.map((column, index) => <th key={column} scope="col">
       {sortable && index === 0 ? <span className="dr-sort"><button type="button" onClick={sortMenu} aria-haspopup="menu">{sortLabel}</button>
         <button type="button" className="dr-sort-direction" aria-label={t("drive.reverseSortDirection")} title={t("drive.reverseSortDirection")}
@@ -931,7 +941,7 @@ export function Drive({ route, files }: AppPageProps) {
     const rest = driveList ? entries : entries.filter((file) => !isContainer(file.kind));
     return <div role="grid" aria-multiselectable className="dr-grid-wrap">
       {folders.length > 0 && <div role="row" className="dr-grid dr-tiles">{folders.map(tile)}</div>}
-      {rest.length > 0 && <div role="row" className="dr-grid">{rest.map(card)}</div>}
+      {rest.length > 0 && <div role="row" className="dr-grid" ref={home ? homeGrid : undefined}>{rest.map(card)}</div>}
     </div>;
   };
   // Storage is a table of sizes in either layout, as it is in the reference product.

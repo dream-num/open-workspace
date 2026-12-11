@@ -1,4 +1,4 @@
-import type { Contact, ContactLabel, ContactsRepository, OtherContactSource, SharedExternalContact, StoredOtherContact } from "@open-workspace/contacts-server/repository";
+import type { ArchivedContact, Contact, ContactLabel, ContactsRepository, OtherContactSource, SharedExternalContact, StoredOtherContact } from "@open-workspace/contacts-server/repository";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
 function mapOther(row: {
@@ -70,6 +70,36 @@ export function postgresContacts(database: PostgresDatabase): ContactsRepository
     },
     async remove(on, workspace, owner, id) {
       await on.query("DELETE FROM personal_contacts WHERE workspace_id=$1 AND owner_id=$2 AND id=$3", [workspace, owner, id]);
+    },
+
+    async archive(on, workspace, owner, entry) {
+      await on.query("INSERT INTO contact_trash(workspace_id,owner_id,id,deleted_at,entry) VALUES($1,$2,$3,$4,$5)", [workspace, owner, entry.contact.id, entry.deletedAt, JSON.stringify(entry)]);
+    },
+    async archived(on, workspace, owner, cutoff) {
+      const result = await on.query<{ entry: string }>("SELECT entry FROM contact_trash WHERE workspace_id=$1 AND owner_id=$2 AND deleted_at>$3 ORDER BY deleted_at DESC,id", [workspace, owner, cutoff]);
+      return result.rows.map(row => JSON.parse(row.entry) as ArchivedContact);
+    },
+    async recordFrequency(on, workspace, owner, id, count) {
+      await on.query("UPDATE personal_contacts SET interactions=interactions+$4 WHERE workspace_id=$1 AND owner_id=$2 AND id=$3", [workspace, owner, id, count]);
+    },
+    async frequencies(on, workspace, owner) {
+      return (await on.query<{ id: string; count: number }>("SELECT id, interactions AS count FROM personal_contacts WHERE workspace_id=$1 AND owner_id=$2 AND interactions>0", [workspace, owner])).rows;
+    },
+    async sweepTrash(on, cutoff) {
+      await on.query("DELETE FROM contact_trash WHERE deleted_at<=$1", [cutoff]);
+    },
+    async expire(on, workspace, owner, cutoff) {
+      await on.query("DELETE FROM contact_trash WHERE workspace_id=$1 AND owner_id=$2 AND deleted_at<=$3", [workspace, owner, cutoff]);
+    },
+    async forget(on, workspace, owner, id) {
+      await on.query("DELETE FROM contact_trash WHERE workspace_id=$1 AND owner_id=$2 AND id=$3", [workspace, owner, id]);
+    },
+    async dismissPair(on, workspace, owner, pair) {
+      await on.query("INSERT INTO dismissed_contact_pairs(workspace_id,owner_id,pair) VALUES($1,$2,$3) ON CONFLICT DO NOTHING", [workspace, owner, pair]);
+    },
+    async dismissedPairs(on, workspace, owner) {
+      const result = await on.query<{ pair: string }>("SELECT pair FROM dismissed_contact_pairs WHERE workspace_id=$1 AND owner_id=$2", [workspace, owner]);
+      return result.rows.map(row => row.pair);
     },
 
     /* ---- Labels ---- */

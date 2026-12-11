@@ -40,7 +40,7 @@ import {
   allDuplicatePairs, checkedDetails, checkedExternalDetails, fold, invalid, matchesContactQuery,
   matchingFields, searchContacts, searchExternalContacts, unique,
 } from "./model.ts";
-import { CONTACTS_REPOSITORY, type ContactsRepository } from "./repository.ts";
+import { CONTACTS_REPOSITORY, type ArchivedContact, type ContactsRepository } from "./repository.ts";
 import { readVCards, writeVCards } from "./vcard.ts";
 
 const BOOK = "contacts.list";
@@ -112,6 +112,8 @@ const changes: EventDefinition[] = [
   contactEvent("created", "A contact was added to your own address book. Read its current details through contacts.contact.get."),
   contactEvent("updated", "A contact in your own address book changed. The event carries the id and the saved revision."),
   contactEvent("deleted", "A contact was removed from your own address book. No contact details travel in the event."),
+  contactEvent("purged", "An archived contact was permanently removed."),
+  contactEvent("dismissed", "A duplicate suggestion for this contact was dismissed."),
   contactEvent("merged", "Two contacts in your own address book were combined. The event identifies the surviving contact, removed contact and resulting version."),
   labelEvent("created", "A personal contact label was created."),
   labelEvent("updated", "A personal contact label was renamed or updated."),
@@ -126,6 +128,10 @@ const changes: EventDefinition[] = [
 
 const acts = (...verbs: string[]) => verbs.map(act => ({ act, resource: BOOK }));
 const externalActs = (...verbs: string[]) => verbs.map(act => ({ act, resource: EXTERNAL }));
+type Reviewed = Pick<Contact, "id" | "version">;
+const selection = { type: "array", minItems: 1, items: object({ id: identifier, version }) } as const;
+const trashCutoff = (now: number) => now - 30 * 24 * 60 * 60 * 1000;
+const pairKey = (a: Contact, b: Contact) => JSON.stringify([a.id, b.id].sort());
 const lookup = object({ id: identifier });
 const base = { version: 1, module: "contacts", channels: ["http", "mcp", "cli", "automation"], execution: "inline", openWorld: false, idempotent: true } as const;
 const query = { ...base, kind: "query", effect: "none", requires: { scopes: ["read"] } } as const;
@@ -594,13 +600,15 @@ function createAddressBookService(options: {
     const ts = now();
     await repository.atomically(async (store) => {
       const personal = await store.list(ctx.workspace, ctx.actor.id);
-      const personalEmails = new Set(personal.flatMap(c => c.emails.map(fold)));
+      const byEmail = new Map(personal.flatMap(c => c.emails.map(email => [fold(email), c.id] as const)));
       const seen = new Set<string>();
       for (const person of input.people) {
         const normalized = fold(person.email);
         if (!normalized || normalized.length > 320 || !EMAIL_RE.test(normalized)) continue;
-        if (seen.has(normalized) || ownEmails.has(normalized) || personalEmails.has(normalized)) continue;
+        if (seen.has(normalized) || ownEmails.has(normalized)) continue;
         seen.add(normalized);
+        const savedId = byEmail.get(normalized);
+        if (savedId) { await store.recordFrequency(ctx.workspace, ctx.actor.id, savedId, 1); continue; }
         const existingOther = await store.getOtherByEmail(ctx.workspace, ctx.actor.id, normalized);
         if (existingOther?.dismissed) continue;
         const displayName = person.name?.trim().slice(0, 256) || normalized;
@@ -647,6 +655,56 @@ function contactCapabilities(options: {
     await bumpSync(store, ctx);
     await publish(ctx, verb, contact);
     return (await store.get(ctx.workspace, ctx.actor.id, contact.id)) ?? contact;
+  }
+
+  async function archive(store: ContactsRepository, ctx: ExecutionContext, contact: Contact, keeperBefore?: Contact, keeperVersion?: number) {
+    const deletedAt = now();
+    await store.expire(ctx.workspace, ctx.actor.id, trashCutoff(deletedAt));
+    await store.archive(ctx.workspace, ctx.actor.id, { contact, deletedAt, reason: keeperBefore ? "merged" : "deleted", keeperBefore, keeperVersion });
+    await store.remove(ctx.workspace, ctx.actor.id, contact.id);
+    await bumpSync(store, ctx);
+    await publish(ctx, "deleted", { ...contact, version: contact.version + 1 });
+  }
+
+  async function merge(store: ContactsRepository, ctx: ExecutionContext, keep: Contact, other: Contact) {
+    const mergedLabels = unique([...(keep.labelIds ?? []), ...(other.labelIds ?? [])], id => id);
+    const details = checkedDetails({
+      photo: keep.photo ?? other.photo,
+      extraFields: unique([...(keep.extraFields ?? []), ...(other.extraFields ?? [])], field => JSON.stringify(field)),
+      starred: keep.starred || other.starred,
+      name: keep.name,
+      birthday: keep.birthday ?? other.birthday,
+      emails: [...keep.emails, ...other.emails],
+      phones: [...keep.phones, ...other.phones],
+      addresses: [...keep.addresses, ...other.addresses],
+      company: keep.company ?? other.company,
+      title: keep.title ?? other.title,
+      notes: keep.notes && other.notes && keep.notes !== other.notes ? `${keep.notes}\n${other.notes}`.slice(0, 4000) : (keep.notes ?? other.notes),
+      ...(mergedLabels.length ? { labelIds: mergedLabels } : {}),
+    });
+    const merged: Contact = {
+      ...details,
+      id: keep.id,
+      version: keep.version + 1,
+      sources: unique([...keep.sources, ...other.sources], source => JSON.stringify(source)),
+    };
+    const saved = await save(store, ctx, merged, "updated", mergedLabels.length > 0);
+    await archive(store, ctx, other, keep, saved.version);
+
+    await publish(ctx, "merged", saved, { removed: other.id });
+    return saved;
+  }
+
+  async function restore(store: ContactsRepository, ctx: ExecutionContext, snapshot: Contact, nextVersion: number) {
+    const valid = new Set((await store.listLabels(ctx.workspace, ctx.actor.id)).map(label => label.id));
+    const labelIds = snapshot.labelIds?.filter(id => valid.has(id));
+    return save(store, ctx, { ...snapshot, labelIds, version: nextVersion }, "updated", true);
+  }
+
+  function reviewed(input: unknown): Reviewed[] {
+    const rows = input as Reviewed[];
+    if (new Set(rows.map(row => row.id)).size !== rows.length) invalid("Each contact may be selected once.");
+    return rows;
   }
 
   return [
@@ -699,6 +757,22 @@ function contactCapabilities(options: {
     })),
 
     operation({
+      ...write, id: "contacts.batch.create", idempotent: false, acts: acts("create"),
+      description: "Create personal contacts from a reviewed list of names and optional details, validating all rows before completing the batch.",
+      input: object({ contacts: { type: "array", minItems: 1, maxItems: 500, items: detailsSchema } }),
+      output: listOf(contactSchema),
+    }, (input, ctx) => repository.atomically(async store => {
+      const rows: Contact[] = [];
+      for (const changes of input.contacts as ContactChanges[]) {
+        const details = checkedDetails(changes);
+        if (details.labelIds?.length) await ensureLabelsExist(store, ctx.workspace, ctx.actor.id, details.labelIds);
+        const id = randomUUID();
+        rows.push(await save(store, ctx, { ...details, id, version: 1, sources: [{ provider: "personal", id }] }, "created", !!details.labelIds?.length));
+      }
+      return rows;
+    })),
+
+    operation({
       ...write, id: "contacts.contact.update", acts: acts("edit"),
       description: "Replace the editable details of your contact at the version you reviewed. Preserve every source reference.",
       input: object({ id: identifier, expectedVersion: version, contact: detailsSchema }), output: contactSchema,
@@ -711,6 +785,9 @@ function contactCapabilities(options: {
       if (labelsSpecified && effectiveLabels.length) await ensureLabelsExist(store, ctx.workspace, ctx.actor.id, effectiveLabels);
       const next: Contact = {
         ...details,
+        ...(rawInput.photo === undefined && before.photo && { photo: before.photo }),
+        ...(rawInput.extraFields === undefined && before.extraFields && { extraFields: before.extraFields }),
+        ...(rawInput.starred === undefined && before.starred && { starred: true }),
         ...(effectiveLabels.length ? { labelIds: effectiveLabels } : {}),
         id: before.id,
         sources: before.sources,
@@ -727,9 +804,7 @@ function contactCapabilities(options: {
       input: object({ id: identifier, expectedVersion: version }), output: lookup,
     }, (input, ctx) => repository.atomically(async store => {
       const before = await existing(store, ctx, String(input.id), Number(input.expectedVersion));
-      await store.remove(ctx.workspace, ctx.actor.id, before.id);
-      await bumpSync(store, ctx);
-      await publish(ctx, "deleted", { ...before, version: before.version + 1 });
+      await archive(store, ctx, before);
       return { id: before.id };
     })),
 
@@ -739,7 +814,8 @@ function contactCapabilities(options: {
       input: lookup, output: listOf(object({ duplicate: contactSchema, reasons: listOf({ enum: ["name", "email", "phone"] }) })),
     }, async (input, ctx) => {
       const origin = await existing(repository, ctx, String(input.id));
-      return (await repository.list(ctx.workspace, ctx.actor.id)).filter(other => other.id !== origin.id).flatMap(duplicate => {
+      const ignored = new Set(await repository.dismissedPairs(ctx.workspace, ctx.actor.id));
+      return (await repository.list(ctx.workspace, ctx.actor.id)).filter(other => other.id !== origin.id && !ignored.has(pairKey(origin, other))).flatMap(duplicate => {
         const reasons = matchingFields(origin, duplicate);
         return reasons.length ? [{ duplicate, reasons }] : [];
       });
@@ -756,9 +832,11 @@ function contactCapabilities(options: {
           reasons: listOf({ enum: ["name", "email", "phone"] }),
         })),
       }),
-    }, async (_input, ctx) => ({
-      pairs: allDuplicatePairs(await repository.list(ctx.workspace, ctx.actor.id), ctx.localization?.uiLocale ?? "en-US"),
-    })),
+    }, async (_input, ctx) => {
+      const ignored = new Set(await repository.dismissedPairs(ctx.workspace, ctx.actor.id));
+      const pairs = allDuplicatePairs((await repository.list(ctx.workspace, ctx.actor.id)).map(({ photo: _photo, ...row }) => row), ctx.localization?.uiLocale ?? "en-US");
+      return { pairs: pairs.filter(pair => !ignored.has(pairKey(pair.primary, pair.duplicate))) };
+    }),
 
     operation({
       ...write, id: "contacts.contact.merge", effect: "destructive", acts: acts("edit", "delete"),
@@ -768,30 +846,92 @@ function contactCapabilities(options: {
       const keep = await existing(store, ctx, String(input.keep), Number(input.keepVersion));
       const other = await existing(store, ctx, String(input.duplicate), Number(input.duplicateVersion));
       if (keep.id === other.id || !matchingFields(keep, other).length) invalid("Choose two different entries that still match.");
-      const mergedLabels = unique([...(keep.labelIds ?? []), ...(other.labelIds ?? [])], id => id);
-      const details = checkedDetails({
-        name: keep.name,
-        birthday: keep.birthday ?? other.birthday,
-        emails: [...keep.emails, ...other.emails],
-        phones: [...keep.phones, ...other.phones],
-        addresses: [...keep.addresses, ...other.addresses],
-        company: keep.company ?? other.company,
-        title: keep.title ?? other.title,
-        notes: keep.notes && other.notes && keep.notes !== other.notes ? `${keep.notes}\n${other.notes}`.slice(0, 4000) : (keep.notes ?? other.notes),
-        ...(mergedLabels.length ? { labelIds: mergedLabels } : {}),
+      return merge(store, ctx, keep, other);
+    })),
+
+    operation({
+      ...query, id: "contacts.trash.list", acts: acts("read"),
+      description: "List contacts removed from your personal address book during the last 30 days, with their deletion dates and reasons.",
+      input: object({}), output: listOf(object({ contact: contactSchema, deletedAt: { type: "integer" }, reason: { enum: ["deleted", "merged"] } })),
+    }, async (_input, ctx) => {
+      const rows = await repository.archived(ctx.workspace, ctx.actor.id, trashCutoff(now()));
+      return rows.map(({ contact, deletedAt, reason }) => ({ contact, deletedAt, reason }));
+    }),
+
+    operation({
+      ...write, id: "contacts.contact.trash", effect: "destructive", acts: acts("delete"),
+      description: "Move the selected versions of your personal contacts to Trash together and return their identifiers for recovery.",
+      input: object({ contacts: selection }), output: object({ ids: listOf(identifier) }),
+    }, (input, ctx) => repository.atomically(async store => {
+      const rows = reviewed(input.contacts);
+      for (const row of rows) await archive(store, ctx, await existing(store, ctx, row.id, row.version));
+      return { ids: rows.map(row => row.id) };
+    })),
+
+    operation({
+      ...write, id: "contacts.trash.change", effect: "destructive", acts: acts("edit", "delete"),
+      description: "Recover or permanently delete selected trash entries. Undo also restores a merge survivor if its version is unchanged.",
+      input: object({ contacts: selection, action: { enum: ["recover", "undo", "purge"] } }), output: object({ ids: listOf(identifier) }),
+    }, (input, ctx) => repository.atomically(async store => {
+      const cutoff = trashCutoff(now());
+      await store.expire(ctx.workspace, ctx.actor.id, cutoff);
+      const available = new Map((await store.archived(ctx.workspace, ctx.actor.id, cutoff)).map(row => [row.contact.id, row]));
+      const rows = reviewed(input.contacts).map(ref => {
+        const entry = available.get(ref.id);
+        if (!entry || entry.contact.version !== ref.version) throw new WorkspaceError("conflict", "This trash entry is no longer available.");
+        return entry;
       });
-      const merged: Contact = {
-        ...details,
-        id: keep.id,
-        version: keep.version + 1,
-        sources: unique([...keep.sources, ...other.sources], source => JSON.stringify(source)),
-      };
-      const saved = await save(store, ctx, merged, "updated", mergedLabels.length > 0);
-      await store.remove(ctx.workspace, ctx.actor.id, other.id);
-      await bumpSync(store, ctx);
-      await publish(ctx, "deleted", { ...other, version: other.version + 1 });
-      await publish(ctx, "merged", saved, { removed: other.id });
-      return saved;
+      if (input.action === "undo") {
+        const groups = new Map<string, ArchivedContact[]>();
+        for (const row of rows) if (row.keeperBefore) {
+          const group = groups.get(row.keeperBefore.id) ?? [];
+          group.push(row); groups.set(row.keeperBefore.id, group);
+        }
+        for (const [id, group] of groups) {
+          group.sort((a, b) => a.keeperVersion! - b.keeperVersion!);
+          const latest = await existing(store, ctx, id, group.at(-1)!.keeperVersion);
+          if (group.some((row, i) => i > 0 && row.keeperBefore!.version !== group[i - 1].keeperVersion)) invalid("Undo contiguous merges together.");
+          await restore(store, ctx, group[0].keeperBefore!, latest.version + 1);
+        }
+      }
+      for (const row of rows) {
+        if (input.action !== "purge") {
+          if (await store.get(ctx.workspace, ctx.actor.id, row.contact.id)) throw new WorkspaceError("conflict", "The identifier is already in use.");
+          await restore(store, ctx, row.contact, row.contact.version + 2);
+        } else await publish(ctx, "purged", row.contact);
+        await store.forget(ctx.workspace, ctx.actor.id, row.contact.id);
+      }
+      return { ids: rows.map(row => row.contact.id) };
+    })),
+
+    operation({
+      ...write, id: "contacts.duplicates.dismiss", acts: acts("edit"),
+      description: "Dismiss a duplicate suggestion for two reviewed contacts in your address book without changing either record.",
+      input: object({ contacts: { ...selection, minItems: 2, maxItems: 2 } }), output: lookup,
+    }, (input, ctx) => repository.atomically(async store => {
+      const [first, second] = reviewed(input.contacts);
+      const a = await existing(store, ctx, first.id, first.version);
+      const b = await existing(store, ctx, second.id, second.version);
+      await store.dismissPair(ctx.workspace, ctx.actor.id, pairKey(a, b));
+      await publish(ctx, "dismissed", a);
+      return { id: a.id };
+    })),
+
+    operation({
+      ...write, id: "contacts.contact.combine", effect: "destructive", acts: acts("edit", "delete"),
+      description: "Merge reviewed groups atomically. In each group the first contact survives. Pass the removed entries to contacts.trash.change to undo.",
+      input: object({ groups: { type: "array", minItems: 1, items: { ...selection, minItems: 2 } } }),
+      output: object({ contacts: listOf(contactSchema) }),
+    }, (input, ctx) => repository.atomically(async store => {
+      const groups = input.groups as Reviewed[][];
+      reviewed(groups.flat());
+      const contacts: Contact[] = [];
+      for (const [first, ...others] of groups) {
+        let keep = await existing(store, ctx, first.id, first.version);
+        for (const row of others) keep = await merge(store, ctx, keep, await existing(store, ctx, row.id, row.version));
+        contacts.push(keep);
+      }
+      return { contacts };
     })),
 
     /* ---- Import / Export (vCard & Google/Outlook CSV) ---- */
@@ -1003,8 +1143,8 @@ function contactCapabilities(options: {
       description: "Add or remove personal contacts from one of your contact labels by passing labelId with add and remove contact id lists, returning the updated label.",
       input: object({
         labelId: identifier,
-        add: { type: "array", items: identifier, maxItems: 500 },
-        remove: { type: "array", items: identifier, maxItems: 500 },
+        add: listOf(identifier),
+        remove: listOf(identifier),
       }, ["labelId"]),
       output: contactLabelSchema,
     }, (input, ctx) => repository.atomically(async store => {
@@ -1018,6 +1158,10 @@ function contactCapabilities(options: {
         if (!contact) throw new WorkspaceError("not_found", `Contact "${cid}" was not found in your address book.`);
       }
       await store.assignLabelMembers(ctx.workspace, ctx.actor.id, labelId, addIds, removeIds);
+      for (const id of new Set([...addIds, ...removeIds])) {
+        const row = await store.get(ctx.workspace, ctx.actor.id, id);
+        if (row) await save(store, ctx, { ...row, version: row.version + 1 }, "updated");
+      }
       await bumpSync(store, ctx);
       await events.publish(ctx, "contacts.label.updated", { id: label.id, name: label.name }, { subject: ctx.actor.id });
       return (await store.getLabel(ctx.workspace, ctx.actor.id, labelId))!;
@@ -1039,6 +1183,23 @@ function contactCapabilities(options: {
     }),
 
     /* ---- Other contacts (auto-captured interactions) ---- */
+    operation({
+      ...query, id: "contacts.frequent.list", acts: acts("read"),
+      description: "Rank saved and unsaved people by your captured interactions, optionally filtering their names and email addresses.",
+      input: object({ query: { type: "string", maxLength: 256 } }, []),
+      output: listOf(object({ id: identifier, name: identifier, email: { type: "string" }, saved: { type: "boolean" } })),
+    }, async (input, ctx) => {
+      const counts = new Map((await repository.frequencies(ctx.workspace, ctx.actor.id)).map(row => [row.id, row.count]));
+      const personal = await repository.list(ctx.workspace, ctx.actor.id);
+      const emails = new Set(personal.flatMap(c => c.emails.map(fold)));
+      const saved = personal.filter(row => counts.has(row.id)).map(row => ({ id: row.id, name: row.name.full, email: row.emails[0] ?? "", saved: true, count: counts.get(row.id)! }));
+      const other = (await repository.listOther(ctx.workspace, ctx.actor.id)).filter(row => !emails.has(fold(row.email)))
+        .map(row => ({ id: row.id, name: row.name || row.email, email: row.email, saved: false, count: row.interactionCount }));
+      const text = fold(String(input.query ?? ""));
+      return [...saved, ...other].filter(row => fold(row.name + " " + row.email).includes(text))
+        .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)).map(({ count: _count, ...row }) => row);
+    }),
+
     operation({
       ...query, id: "contacts.other.list", acts: acts("read"),
       description: "List people automatically recorded in your Other contacts from Mail, Drive, Calendar or Chat interactions.",
@@ -1074,7 +1235,8 @@ function contactCapabilities(options: {
       }
       return repository.atomically(async store => {
         const personal = await store.list(ctx.workspace, ctx.actor.id);
-        if (personal.some(c => c.emails.some(e => fold(e) === email))) return { recorded: false };
+        const saved = personal.find(c => c.emails.some(e => fold(e) === email));
+        if (saved) { await store.recordFrequency(ctx.workspace, ctx.actor.id, saved.id, 1); return { recorded: false }; }
         const existingOther = await store.getOtherByEmail(ctx.workspace, ctx.actor.id, email);
         if (existingOther?.dismissed) return { recorded: false };
         const upserted = await store.upsertOther(ctx.workspace, ctx.actor.id, {
@@ -1104,6 +1266,7 @@ function contactCapabilities(options: {
       });
       const id = randomUUID();
       const created = await save(store, ctx, { ...details, id, version: 1, sources: [{ provider: "other", id: other.id }] }, "created");
+      await store.recordFrequency(ctx.workspace, ctx.actor.id, created.id, other.interactionCount);
       await store.removeOther(ctx.workspace, ctx.actor.id, other.id);
       await events.publish(ctx, "contacts.other.promoted", { id: other.id, contactId: created.id }, { subject: ctx.actor.id });
       return created;
@@ -1426,7 +1589,11 @@ export const contacts: ServerModule = {
       },
     });
 
+    const sweep = () => { void contactsRepository.sweepTrash(trashCutoff(now())).catch(() => undefined); };
+    const timer = host.config.worker !== "off" ? setInterval(sweep, 60 * 60_000) : undefined;
+    if (timer) { timer.unref(); sweep(); }
     return {
+      close() { if (timer) clearInterval(timer); },
       capabilities: contactCapabilities({
         repository: contactsRepository,
         events,

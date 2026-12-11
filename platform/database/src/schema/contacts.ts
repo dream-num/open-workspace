@@ -85,3 +85,21 @@ export const contactsBp50Tables = [
   "shared_external_contacts",
   "contact_sync_state",
 ] as const;
+
+const recoverySchema = (time: string) => `
+ALTER TABLE personal_contacts ADD COLUMN interactions INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE contact_trash (
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  owner_id TEXT NOT NULL, id TEXT NOT NULL, deleted_at ${time} NOT NULL, entry TEXT NOT NULL,
+  PRIMARY KEY (workspace_id, owner_id, id)
+);
+CREATE INDEX contact_trash_age ON contact_trash(deleted_at);
+CREATE TABLE dismissed_contact_pairs (
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  owner_id TEXT NOT NULL, pair TEXT NOT NULL, PRIMARY KEY (workspace_id, owner_id, pair)
+);`;
+
+export const contactRecoveryMigration: Migration = {
+  id: 835, name: "recoverable personal contacts and dismissed duplicate suggestions",
+  sqlite: recoverySchema("INTEGER"), postgres: recoverySchema("BIGINT"),
+};

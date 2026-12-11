@@ -5,7 +5,7 @@ import { Ajv } from "ajv";
 import { routes } from "./api.ts";
 import {
   FILE_PART_FILE_NAME_LENGTH, FILE_PART_NAME, FILE_PART_SHA256, filePartAddedEvent, filePartFileName, filePartMediaType, filePartOperations, filePartSchema, fileSpaceFreedEvent, fileSpaceOperations,
-  UNKNOWN_PART_TYPE, type FilePart,
+  partNamesInText, UNKNOWN_PART_TYPE, type FilePart,
 } from "./file-parts.ts";
 
 const sha256 = createHash("sha256").update("a part").digest("hex");
@@ -56,4 +56,28 @@ test("a part keeps a plain media type and a bare file name", () => {
   assert.equal(filePartFileName("  "), undefined);
   assert.equal(filePartFileName(undefined), undefined);
   assert.equal(filePartFileName("x".repeat(400))?.length, FILE_PART_FILE_NAME_LENGTH);
+});
+
+const hash = (text: string) => createHash("sha256").update(text).digest("hex");
+
+test("the names of parts in a text are found wherever they stand, and no others", () => {
+  const [quoted, nested, address, longer, absent, short] = [hash("quoted"), hash("nested"), hash("address"), hash("longer"), hash("absent"), "logo.png"];
+  const text = JSON.stringify({
+    a: quoted, resources: [{ data: JSON.stringify({ fill: { fillImageSource: nested } }) }], link: `/files/${address}?x=1`, word: `x${longer}y`, s: short,
+    near: absent.slice(0, -1),
+  });
+  assert.deepEqual(partNamesInText(text, [quoted, nested, address, longer, absent, short, quoted, ""]).sort(), [quoted, nested, address, longer, short].sort());
+  assert.deepEqual(partNamesInText("", [quoted]), []);
+  assert.deepEqual(partNamesInText(text, []), []);
+});
+
+test("a name is found at every offset of the text, at its ends too, and beside others that share a part with it", () => {
+  const name = hash("one"), twin = `${name.slice(0, 40)}${hash("two").slice(0, 24)}`;
+  for (const each of [name, name.slice(0, 16), name.slice(0, 17)]) {
+    for (let before = 0; before < 40; before += 1) {
+      for (const after of ["", "-"]) assert.deepEqual(partNamesInText(`${"z".repeat(before)}${each}${after}`, [each, hash("other")]), [each], `${each.length} at ${before}`);
+    }
+  }
+  assert.deepEqual(partNamesInText(`${name.slice(0, 40)} ${twin}`, [name, twin]), [twin]);
+  assert.deepEqual(partNamesInText(name.repeat(3), [name]), [name]);
 });

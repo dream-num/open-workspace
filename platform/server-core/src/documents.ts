@@ -181,14 +181,27 @@ export interface PartsInUse {
  * unused. A name that moves between the content and an open draft while both are read must be in the answer: a module
  * with drafts reads them before the content, and those that appeared meanwhile after it.
  *
- * `arrived` are parts whose bytes came lately. Bytes always come before the content that names them, so such a part may
- * be on its way into the content; one the content has named since it came is not, and the module says so in `named`.
+ * Of `asked.parts` the module answers every name that stands anywhere in what it reads, also in a place it does not
+ * know as one for a picture: it searches the content as text (`partNamesInText` in the core), since an SDK or a plugin
+ * keeps names where the module has not looked yet, and what is not answered is removed for good.
  */
-export type PartsInUseReader = (workspace: string, id: string, arrived: readonly string[]) => Promise<PartsInUse | undefined>;
+export type PartsInUseReader = (workspace: string, id: string, asked: PartsAsked) => Promise<PartsInUse | undefined>;
+
+/** The parts of a file a reader is asked about, by their names. */
+export interface PartsAsked {
+  /** The file's parts that may be judged unused. */
+  parts: readonly string[];
+  /**
+   * Parts whose bytes came lately. Bytes always come before the content that names them, so such a part may be on its way
+   * into the content; one the content has named since it came is not, and the module says so in `named`.
+   */
+  arrived: readonly string[];
+}
 
 /**
  * The names of the parts a content of a file of this kind uses, read by the module that owns the content, or `undefined`
- * when it cannot read it: for what Drive keeps itself, the saved content and the drafts people keep.
+ * when it cannot read it: for what Drive keeps itself, the saved content and the drafts people keep. Drive adds every
+ * name it was asked about that stands in the content as text.
  */
 export type PartNamesReader = (kind: string, content: unknown) => Promise<string[] | undefined>;
 
@@ -201,10 +214,10 @@ export interface PartsInUseReaders {
    */
   register(kinds: readonly string[], reader: PartsInUseReader, namesIn?: PartNamesReader): void;
   /**
-   * The parts a file's content uses now, by the reader of its kind, with the names the content Drive has saved and the
-   * drafts it keeps of the file use; `undefined` when nothing can answer for the file.
+   * Which of these parts a file's content uses now, by the reader of its kind, with the names the content Drive has saved
+   * and the drafts it keeps of the file use; `undefined` when nothing can answer for the file.
    */
-  inUse(workspace: string, id: string, arrived?: readonly string[]): Promise<PartsInUse | undefined>;
+  inUse(workspace: string, id: string, asked: PartsAsked): Promise<PartsInUse | undefined>;
 }
 
 /** Drive provides it, since it holds the parts; the modules that own content register their readers in it. */

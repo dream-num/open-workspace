@@ -364,7 +364,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const slide = (await read()).slides[0].id;
     const placed = await ok("office.slide.image.place", { id: deck.id, slideId: slide, expectedRevision: await server.revision(deck.id, ada), data: RED.toString("base64"), mediaType: "image/png", alt: "Red" }, ada) as { element: { id: string; fileId: string } };
     assert.equal(placed.element.fileId, sha256(RED));
-    const used = await readers().inUse("default", deck.id);
+    const asked = { parts: [sha256(RED), sha256(BLUE)], arrived: [] };
+    const used = await readers().inUse("default", deck.id, asked);
     assert.deepEqual(used && { names: used.names, drafts: used.drafts }, { names: [sha256(RED)], drafts: [] });
 
     // An agent's change is held for review in its worktree, which branches from the presentation with the picture.
@@ -378,14 +379,14 @@ for (const engine of ["sqlite", "postgres"] as const) {
     // Ada takes the picture out of the presentation: only the open draft still names it, so it stays in use.
     await ok("office.slide.change", { id: deck.id, slide, change: "delete_element", element: placed.element.id }, ada);
     assert.ok(!(await read()).slides[0].elements.some((element) => element.id === placed.element.id));
-    const held = await readers().inUse("default", deck.id);
+    const held = await readers().inUse("default", deck.id, asked);
     assert.deepEqual(held && { names: held.names, drafts: held.drafts }, { names: [sha256(RED)], drafts: [worktree.id] });
     assert.equal(held?.revision, await server.revision(deck.id, ada));
     // Once the draft is discarded nothing names it: it is no longer in use, though it stays a part until freed.
     await ok("office.worktree.discard", { id: deck.id, worktree: worktree.id }, ada);
     // Drive reads the content it has saved too, which follows the presentation a moment later.
     await server.content(deck.id, ada, (saved) => !JSON.stringify(saved).includes(sha256(RED)));
-    const freed = await readers().inUse("default", deck.id);
+    const freed = await readers().inUse("default", deck.id, asked);
     assert.deepEqual(freed && { names: freed.names, drafts: freed.drafts, keptDrafts: freed.keptDrafts }, { names: [], drafts: [], keptDrafts: [] });
     assert.deepEqual((await server.parts(deck.id, ada)).map((part) => part.name), [sha256(RED)]);
     // A person's draft Drive keeps after a save failed (EN1) names the picture: it is in use again while the draft is kept.
@@ -393,7 +394,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const deckContent = await server.content<{ slides: Record<string, { elements: Record<string, unknown> }> }>(deck.id, ada, () => true);
     deckContent.slides[slide].elements[placed.element.id] = { id: placed.element.id, type: "image", source: sha256(RED), imageSourceType: "UUID" };
     await ok("drive.draft.keep", { id: deck.id, content: deckContent, reason: "failed" }, ada);
-    const withDraft = await readers().inUse("default", deck.id);
+    const withDraft = await readers().inUse("default", deck.id, asked);
     assert.deepEqual(withDraft && { names: withDraft.names, keptDrafts: withDraft.keptDrafts }, { names: [sha256(RED)], keptDrafts: ["ada"] });
     assert.ok((withDraft?.readAt ?? 0) >= before, "the answer says when its reading began");
 
@@ -401,11 +402,11 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const made = await server.call("POST", routes.files, { kind: "doc", name: "Unopened", parentId: null }, ada);
     const unopened = (made.body as FileView).id;
     assert.equal((await server.call("PUT", routes.fileContent(unopened), { content: await documentWith("named-before-opening"), preview: "" }, ada)).status, 200);
-    const fromDrive = await readers().inUse("default", unopened);
+    const fromDrive = await readers().inUse("default", unopened, { parts: ["named-before-opening", "not-named-there"], arrived: [] });
     assert.deepEqual(fromDrive?.names, ["named-before-opening"]);
-    assert.equal(await readers().inUse("elsewhere", deck.id), undefined);
+    assert.equal(await readers().inUse("elsewhere", deck.id, asked), undefined);
     const folder = await server.call("POST", routes.files, { kind: "folder", name: "Folder", parentId: null }, ada);
-    assert.equal(await readers().inUse("default", (folder.body as FileView).id), undefined);
+    assert.equal(await readers().inUse("default", (folder.body as FileView).id, asked), undefined);
   });
 
   test(`OD2-AT-18 and OD2-AT-19 on ${where}: a document made from an organization template, or translated, owns the pictures it shows`, async (context) => {

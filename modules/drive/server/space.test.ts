@@ -50,14 +50,16 @@ async function setup() {
   const access = filesAccess(repository, undefined);
   const now = () => state.clock++;
   const inUse = partsInUseReaders(repository, now);
-  inUse.register(["doc"], async (_workspace, id, arrived) => {
+  inUse.register(["doc"], async (_workspace, id, { arrived }) => {
     await meanwhile.before.shift()?.();
     if (state.failing) throw new Error("the content cannot be read");
     const { now: names, drafts, history } = structuredClone(at(id));
     await meanwhile.after.shift()?.();
     return { names: [...names, ...Object.values(drafts).flat()], revision: 1, drafts: Object.keys(drafts), named: arrived.filter((name) => history.has(name)) };
   }, async (_kind, content) => (content as { pictures?: string[] } | null)?.pictures ?? []);
-  const announce = async (caller: Caller, type: string, data: Record<string, unknown>) => { events.push({ type, data, by: caller.user }); };
+  /** What someone does as an event is told: for a freeing, after the second reading. */
+  const announced: (() => Promise<unknown>)[] = [];
+  const announce = async (caller: Caller, type: string, data: Record<string, unknown>) => { await announced.shift()?.(); events.push({ type, data, by: caller.user }); };
   const approvals = { assertUnlocked: async () => { if (state.locked) throw new WorkspaceError("conflict", "The file is locked.", { detail: { reason: "file_locked" } }); } };
   const heldForReview = async () => { if (state.held) throw new WorkspaceError("conflict", "Agent changes need review."); };
   const errors: unknown[] = [];
@@ -81,35 +83,35 @@ async function setup() {
   };
   const stored = async () => { let count = 0; for await (const _object of memory.list()) count += 1; return count; };
   const freed = () => events.filter((event) => event.type === fileSpaceFreedEvent.type);
-  return { base, repository, parts, space, inUse, state, editor: at, show, put, names, bytesOf, stored, meanwhile, events, freed, errors, memory };
+  return { base, repository, parts, space, inUse, state, editor: at, show, put, names, bytesOf, stored, meanwhile, announced, events, freed, errors, memory };
 }
 
 test("OD2: which parts a file's content uses is asked of the reader of its kind, with what Drive keeps itself, and nothing answers for what cannot be read", async () => {
   const base = memoryFiles();
   for (const [id, kind] of [["doc", "doc"], ["sheet", "sheet"], ["book", "base"], ["upload", "base"]] as const) await base.put("default", "ada", entry(id, { kind }));
   const readers = partsInUseReaders(base, () => 1000);
-  const asked: string[] = [];
-  readers.register(["doc", "smartdoc"], async (workspace, id, arrived) => { asked.push(`${workspace}/${id}/${arrived.join()}`); return { names: ["a"], revision: 3, drafts: ["w"] }; });
+  const asked: string[] = [], nothing = { parts: [], arrived: [] };
+  readers.register(["doc", "smartdoc"], async (workspace, id, { parts, arrived }) => { asked.push(`${workspace}/${id}/${parts.join()}/${arrived.join()}`); return { names: ["a"], revision: 3, drafts: ["w"] }; });
   assert.throws(() => readers.register(["smartdoc", "slide"], async () => undefined), /smartdoc/);
-  assert.deepEqual(await readers.inUse("default", "doc", ["new"]), { names: ["a"], revision: 3, drafts: ["w"], keptDrafts: [], readAt: 1000 });
-  assert.equal(await readers.inUse("default", "sheet"), undefined);
-  assert.equal(await readers.inUse("default", "missing"), undefined);
-  assert.deepEqual(asked, ["default/doc/new"]);
+  assert.deepEqual(await readers.inUse("default", "doc", { parts: ["old", "new"], arrived: ["new"] }), { names: ["a"], revision: 3, drafts: ["w"], keptDrafts: [], readAt: 1000 });
+  assert.equal(await readers.inUse("default", "sheet", nothing), undefined);
+  assert.equal(await readers.inUse("default", "missing", nothing), undefined);
+  assert.deepEqual(asked, ["default/doc/old,new/new"]);
   // A person's draft Drive keeps and the content it has saved are read by the content's module: their names are in use too.
   await base.putDraft("default", { fileId: "doc", owner: "grace", body: "{}", preview: "", reason: "conflict", keptAt: 1 });
-  assert.equal(await readers.inUse("default", "doc"), undefined, "a module that reads no content handed over cannot answer for a file with a kept draft");
+  assert.equal(await readers.inUse("default", "doc", nothing), undefined, "a module that reads no content handed over cannot answer for a file with a kept draft");
   readers.register(["base"], async () => ({ names: ["a"], revision: 4, drafts: [] }), async (_kind, content) => (content as { pictures?: string[] }).pictures);
   await base.putContent("default", "book", { kind: "snapshot", body: JSON.stringify({ pictures: ["c"] }) });
   await base.putDraft("default", { fileId: "book", owner: "grace", body: JSON.stringify({ pictures: ["b"] }), preview: "", reason: "failed", keptAt: 1 });
-  const answer = await readers.inUse("default", "book");
+  const answer = await readers.inUse("default", "book", nothing);
   assert.deepEqual({ ...answer, names: answer?.names.sort() }, { names: ["a", "b", "c"], revision: 4, drafts: [], keptDrafts: ["grace"], readAt: 1000 });
   await base.putDraft("default", { fileId: "book", owner: "lee", body: "not json", preview: "", reason: "failed", keptAt: 1 });
-  assert.equal(await readers.inUse("default", "book"), undefined, "a draft that cannot be read cannot be judged");
+  assert.equal(await readers.inUse("default", "book", nothing), undefined, "a draft that cannot be read cannot be judged");
   await base.removeDraft("default", "book", "lee");
   await base.putContent("default", "book", { kind: "snapshot", body: JSON.stringify({ unknown: true }) });
-  assert.equal(await readers.inUse("default", "book"), undefined, "nor can a content the module does not know");
+  assert.equal(await readers.inUse("default", "book", nothing), undefined, "nor can a content the module does not know");
   await base.putContent("default", "upload", { kind: "bytes", blob: "upload.k", size: 4 });
-  assert.equal(await readers.inUse("default", "upload"), undefined, "nor an upload no editor opened yet");
+  assert.equal(await readers.inUse("default", "upload", nothing), undefined, "nor an upload no editor opened yet");
 });
 
 test("OD2: what only older versions use is freed with its bytes and told once; the current content and open drafts keep theirs", async () => {
@@ -207,6 +209,40 @@ for (const [when, hook, turn] of [
     assert.deepEqual(freed().map((event) => event.data.names), [[sha256(old)]]);
   });
 }
+
+test("OD2: an undo after the second reading shows the picture as removed, and handing its bytes in again brings it back", async () => {
+  const { space, put, show, names, bytesOf, freed, stored, state, parts, announced } = await setup();
+  const picture = randomBytes(30), name = sha256(picture);
+  await put(picture);
+  show("doc", name);
+  show("doc");
+  state.clock += 48 * HOUR;
+  // The undo is committed after the content was read again and as the parts go: no reading can see it any more.
+  announced.push(async () => { show("doc", name); });
+  assert.deepEqual((await space.free(ada, "doc")).removed.map((part) => part.name), [name]);
+  assert.deepEqual([await names(), await stored(), freed().length], [[], 0, 1]);
+  assert.deepEqual(await refused(parts.get(ada, "doc", name)), { code: "not_found", detail: { reason: "part_freed" } });
+  assert.deepEqual((await space.read(ada, "doc")).parts, { count: 0, bytes: 0 });
+  // The same picture placed again is a new part under the same name, so the place that names it shows it again.
+  assert.equal((await put(picture)).name, name);
+  assert.deepEqual(await bytesOf(name), picture);
+  assert.equal(await parts.port.freedPart("default", "doc", name), undefined);
+});
+
+test("OD2: a name in a place the content's module does not know keeps its part, in the saved content and in a kept draft", async () => {
+  const { space, put, show, names, state, base } = await setup();
+  const [filled, drafted, old] = [randomBytes(30), randomBytes(40), randomBytes(50)];
+  for (const bytes of [filled, drafted, old]) await put(bytes);
+  show("doc", ...[filled, drafted, old].map(sha256));
+  show("doc");
+  state.clock += 48 * HOUR;
+  // Neither is under `pictures`, the only place the module of this test answers for.
+  await base.putContent("default", "doc", { kind: "snapshot", body: JSON.stringify({ resources: [{ data: JSON.stringify({ fill: { fillImageSource: sha256(filled) } }) }] }) });
+  await base.putDraft("default", { fileId: "doc", owner: "grace", body: JSON.stringify({ shape: { fillImageSource: sha256(drafted) } }), preview: "", reason: "failed", keptAt: 1 });
+  assert.deepEqual((await space.read(ada, "doc")).unused, { count: 1, bytes: 50 });
+  assert.deepEqual((await space.free(ada, "doc")).removed.map((part) => part.name), [sha256(old)]);
+  assert.deepEqual((await names()).sort(), [filled, drafted].map(sha256).sort());
+});
 
 test("OD2: what cannot be read is not judged: nothing is freed, and what was taken goes back when the content cannot be read again", async () => {
   const { space, put, show, names, bytesOf, freed, state, meanwhile, base, errors } = await setup();

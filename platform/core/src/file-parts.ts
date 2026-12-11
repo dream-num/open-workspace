@@ -22,6 +22,36 @@ export const FILE_PART_NAME = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$/;
 /** The same rule as text, for a route's parameters and a capability's input. */
 export const FILE_PART_NAME_PATTERN = FILE_PART_NAME.source;
 
+/** The length of the pieces a text is looked through by; a name shorter than two of them is searched for by itself. */
+const NAME_PIECE = 8;
+
+/**
+ * Which of these names of parts stand anywhere in a text, such as a content as JSON: inside other JSON text, an address
+ * or a longer word too. It finds a name wherever the content's module keeps it, in a place this code does not know as
+ * well, and errs only towards finding: a name holds nothing JSON escapes, so one that is there is found. One pass over
+ * the text, however many names: every `NAME_PIECE`th piece of it is looked up among all the pieces of the names.
+ */
+export function partNamesInText(text: string, names: Iterable<string>): string[] {
+  const pieces = new Map<string, { name: string; at: number }[]>();
+  const open = new Set<string>();
+  const found: string[] = [];
+  for (const name of new Set(names)) {
+    if (!name) continue;
+    if (name.length < 2 * NAME_PIECE) { if (text.includes(name)) found.push(name); continue; }
+    open.add(name);
+    for (let at = 0; at + NAME_PIECE <= name.length; at += 1) {
+      const piece = name.slice(at, at + NAME_PIECE), known = pieces.get(piece);
+      if (known) known.push({ name, at }); else pieces.set(piece, [{ name, at }]);
+    }
+  }
+  for (let from = 0; open.size && from + NAME_PIECE <= text.length; from += NAME_PIECE) {
+    for (const { name, at } of pieces.get(text.slice(from, from + NAME_PIECE)) ?? []) {
+      if (from >= at && open.has(name) && text.startsWith(name, from - at)) { open.delete(name); found.push(name); }
+    }
+  }
+  return found;
+}
+
 /** The SHA-256 of a part's bytes, as it is written everywhere: 64 lower-case hexadecimal digits. */
 export const FILE_PART_SHA256 = /^[0-9a-f]{64}$/;
 

@@ -30,6 +30,7 @@ import { translateSettings, type ConfigDefinition } from "@open-workspace/core/c
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { fileLockRefusalMessage } from "@open-workspace/core/drive-approvals";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
+import { partNamesInText } from "@open-workspace/core/file-parts";
 import { agentCall } from "@open-workspace/server-core/agents";
 import { AI_DISCLOSURE_PORT, inspectAiProvenance, MAX_AI_INSPECT_BYTES } from "@open-workspace/server-core/ai-disclosure";
 import { BUS } from "@open-workspace/server-core/bus";
@@ -62,7 +63,7 @@ import { brandedBlankSnapshot, readBrandingDefaults } from "./branding.ts";
 import { COLLABORATION, createMeetingHistoryWrapper, isFileUnit, setUpCollaboration, unitTypes } from "./collaboration.ts";
 import { EMBEDDED_FILES, pictureParts } from "./embedded-files.ts";
 import { EXPORT_READS, exportReadsGuarded, partsFileStore, UNIT_HINT } from "./embedded-parts.ts";
-import { inlinePicturesToParts, namedInHistory, partNamesIn } from "./pictures.ts";
+import { inlinePicturesToParts, namedInHistory } from "./pictures.ts";
 import { forgetPicturesMoved, movePictures } from "./pictures-move.ts";
 import { CALL_PRESENTATIONS, PRESENTATION_COLLAB } from "@open-workspace/server-core/call-presentations";
 import { PENDING_CHANGES_PORT } from "@open-workspace/server-core/pending-changes";
@@ -423,10 +424,12 @@ export const exchange: ServerModule = {
      * from what Drive keeps. What only the history names is not in use: an older version then shows it as removed.
      */
     const trusted = { userID: "workspace", customData: { trusted: true } };
-    services.find(PARTS_IN_USE)?.register(Object.keys(unitTypes), async (workspace, id, arrived) => {
+    services.find(PARTS_IN_USE)?.register(Object.keys(unitTypes), async (workspace, id, { parts: asked, arrived }) => {
       const names = new Set<string>();
       const drafts: string[] = [];
       const read = new Set<string>();
+      /** The parts whose names stand anywhere in a content, whatever the SDK or a plugin keeps there. */
+      const takeNames = (content: unknown) => { for (const name of partNamesInText(JSON.stringify(content), asked)) names.add(name); };
       /** Reads the open worktrees not read yet; `unitType` is the document's. */
       const readWorktrees = async (unitType: UniverType) => {
         for (const worktree of await reviews?.worktrees(workspace, id) ?? []) {
@@ -440,7 +443,7 @@ export const exchange: ServerModule = {
               if (block) sheetBlocks.push(block);
             }
           }
-          for (const name of await partNamesIn(await collaborating.dataOf(unitType, { ...loaded, sheetBlocks }))) names.add(name);
+          takeNames(await collaborating.dataOf(unitType, { ...loaded, sheetBlocks }));
           read.add(worktree.id);
           drafts.push(worktree.id);
         }
@@ -449,7 +452,7 @@ export const exchange: ServerModule = {
       if (!unit) {
         const source = await documents?.coverSource?.(workspace, id);
         // A document whose unit is not made yet has no worktree either, since one branches from the unit, and its content
-        // is the one Drive has saved, which Drive reads itself through `partNamesIn` below.
+        // is the one Drive has saved, which Drive reads itself.
         return source && { names: [], revision: source.revision, drafts };
       }
       if (!isFileUnit(unit.metadata) || unit.metadata.workspace !== workspace) return undefined;
@@ -457,7 +460,7 @@ export const exchange: ServerModule = {
       // the worktrees are read before the document, and those that appeared meanwhile after it.
       await readWorktrees(unit.type);
       const loaded = await service.getUnitLoadDataWithBlocks({ unitID: id, type: unit.type, revision: 0 }, trusted);
-      for (const name of await partNamesIn(await collaborating.dataOf(unit.type, loaded))) names.add(name);
+      takeNames(await collaborating.dataOf(unit.type, loaded));
       await readWorktrees(unit.type);
       const revision = loaded.targetRevision;
       const named = arrived.length ? await namedInHistory(service.dbAdapter, id, revision, arrived) : [];
@@ -465,13 +468,13 @@ export const exchange: ServerModule = {
       if (rest.length) {
         // The pictures of an imported document, or of one made from a template, came with the content it was made with.
         const first = await service.getUnitLoadDataWithBlocks({ unitID: id, type: unit.type, revision: 1 }, trusted).catch(() => undefined);
-        const made = first ? await partNamesIn(await collaborating.dataOf(unit.type, first)) : [];
-        named.push(...rest.filter((name) => made.includes(name)));
+        // As in the history, a short name may stand there by chance, and saying so wrongly would let the part go.
+        if (first) named.push(...partNamesInText(JSON.stringify(await collaborating.dataOf(unit.type, first)), rest.filter((name) => name.length >= 16)));
       }
       return { names: [...names], revision, drafts, named };
     // The content Drive has saved, and a person's draft it keeps of a document (EN1), is the editor's content as it was:
-    // its pictures are read the same way.
-    }, async (_kind, content) => partNamesIn(content));
+    // Drive finds the names in it as text, and this module knows of no others.
+    }, async () => []);
 
     // The pictures the SDK kept before parts move onto parts of their documents' files, where the worker runs, in the
     // background, each time the server starts; a picture moved already is passed over (pictures-move.ts).

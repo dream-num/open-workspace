@@ -95,7 +95,16 @@ async function on(context: TestContext, engine: Engine) {
     const saved = await server.call("PUT", routes.fileContent(id), { content, preview: "" }, who);
     assert.equal(saved.status, 200, JSON.stringify(saved.body));
   };
-  return { ...server, ok, refused, tool, add, upload, picture, parts, revision, used, freed, stored, grant, create, save };
+  /** The content Drive keeps of a document, once it is as `match` says: it follows the editors' a moment later. */
+  const saved = async (id: string, who: Headers, match = (_text: string) => true): Promise<unknown> => {
+    for (const deadline = Date.now() + 30_000; ; await wait(100)) {
+      const { body } = await server.call("GET", routes.fileContent(id), undefined, who);
+      const text = typeof body === "string" ? body : JSON.stringify(body);
+      if (text.includes(id) && match(text)) return JSON.parse(text);
+      assert.ok(Date.now() < deadline, "Drive's copy of the document never followed it");
+    }
+  };
+  return { ...server, ok, refused, tool, saved, add, upload, picture, parts, revision, used, freed, stored, grant, create, save };
 }
 type Server = Awaited<ReturnType<typeof on>>;
 
@@ -126,6 +135,52 @@ async function presentation(server: Server, who: Headers) {
 
 for (const engine of ["sqlite", "postgres"] as const) {
   const where = engine === "sqlite" ? "SQLite" : "PostgreSQL";
+
+  test(`OD2-AT-26 on ${where}: the picture that fills a shape is in use while the presentation or an open draft of it shows the shape`, async (context) => {
+    const server = await on(context, engine);
+    const { ok, parts, upload, picture, person } = server;
+    const ada = await person("ada", "admin");
+    await server.database.accounts.addAdministrator("ada@example.com", Date.now());
+    await server.database.accounts.claimAdministrator("ada@example.com", "ada");
+    const seed = await presentation(server, ada);
+    const content = await server.saved(seed.deck.id, ada);
+    // The shape panel uploads the picture and keeps its name in the shape's fill; before the presentation is opened, so
+    // that the change is the content its unit is made with.
+    const deck = await server.create("slide", "Filled", ada), name = await upload(deck.id, RED, ada);
+    const filled = JSON.parse(JSON.stringify(content).replaceAll(seed.deck.id, deck.id)) as { slides: Record<string, { elementOrder: string[]; elements: Record<string, unknown> }> };
+    const page = filled.slides[seed.slide];
+    page.elementOrder.push("filled");
+    page.elements.filled = {
+      id: "filled", type: "shape", name: "Filled", transform: { left: 300, top: 200, width: 200, height: 150, rotation: 0 },
+      shapeData: { shapeType: "rect", fill: { fillType: 5, fillImageSource: name, fillImageSourceType: "UUID", imageFillMode: 1 } },
+    };
+    await server.save(deck.id, ada, filled);
+    assert.ok(await server.revision(deck.id, ada));
+    /** The picture came long ago, so nothing but its use keeps it. */
+    const long = () => server.database.files.offerPart("default", deck.id, name, 1);
+    await long();
+    const space = async () => { const { unused, waiting, judged } = await ok(fileSpaceOperations.get, { id: deck.id }, ada) as FileSpace; return { unused: unused.count, waiting: waiting.count, judged }; };
+    const free = async () => (await ok(fileSpaceOperations.free, { id: deck.id }, ada) as FileSpaceFreed).removed.map((part) => part.name);
+    assert.deepEqual(await space(), { unused: 0, waiting: 0, judged: true });
+    assert.deepEqual(await free(), []);
+    assert.deepEqual((await picture(name, ada, deck.id)).bytes, RED);
+
+    // An agent's change waits for review in a draft that still has the shape, while the presentation loses it.
+    await ok("admin.setting.change", { key: "features.worktree.enabled", value: true, expectedVersion: 0 }, ada);
+    await ok("office.review.update", { id: deck.id, expectedVersion: 0, enabled: true }, ada);
+    const assistant = await server.app("Slides assistant", ada);
+    const drafted = await server.tool("office.slide.change", { id: deck.id, slide: seed.slide, change: "set_title", text: "Drafted" }, assistant.headers);
+    assert.equal(drafted.refused, false, JSON.stringify(drafted.output));
+    const [worktree] = await ok("office.worktree.list", { id: deck.id }, ada) as DocumentWorktree[];
+    await ok("office.slide.change", { id: deck.id, slide: seed.slide, change: "delete_element", element: "filled" }, ada);
+    await server.saved(deck.id, ada, (text) => !text.includes(name));
+    assert.deepEqual([await space(), await free()], [{ unused: 0, waiting: 0, judged: true }, []]);
+    assert.deepEqual(await parts(deck.id, ada), [name]);
+    // Without the draft nothing shows it any more.
+    await ok("office.worktree.discard", { id: deck.id, worktree: worktree.id }, ada);
+    assert.deepEqual(await space(), { unused: 1, waiting: 0, judged: true });
+    assert.deepEqual(await free(), [name]);
+  });
 
   test(`OD2-AT-20, OD2-AT-21 and OD2-AT-23 on ${where}: a picture taken out of a document is freed and the storage falls; what an open draft uses stays; the current content is the same and older versions show the picture as removed`, async (context) => {
     const server = await on(context, engine);

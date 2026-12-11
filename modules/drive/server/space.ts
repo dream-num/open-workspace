@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import { filePartSchema, fileSpaceFreedEvent, fileSpaceOperations, type FilePartsTotal, type FileSpace, type FileSpaceFreed } from "@open-workspace/core/file-parts";
+import { filePartSchema, fileSpaceFreedEvent, fileSpaceOperations, partNamesInText, type FilePartsTotal, type FileSpace, type FileSpaceFreed } from "@open-workspace/core/file-parts";
 import { isTrashed } from "@open-workspace/core/files";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { callerOf, type Caller, type PartNamesReader, type PartsInUseReader, type PartsInUseReaders } from "@open-workspace/server-core/documents";
@@ -21,7 +21,8 @@ import type { FilesRepository, OwnedFile, StoredFilePart } from "./repository.ts
  * A picture in use must never end up missing, though its content is read and its part removed in different stores that
  * share no transaction (Office's documents are the Univer SDK's). So:
  *
- * 1. The file's parts are listed, and then the content is read. A part added after the listing is no candidate.
+ * 1. The file's parts are listed, and then the content is read. A part added after the listing is no candidate. In use is
+ *    every name that stands anywhere in the content as text, so a place nobody thought of keeps its picture too.
  * 2. The bytes of a picture always arrive before the content that names it. A part whose bytes came within
  *    `files.newPartHours`, for the first time or again, is left alone, unless the module's history shows that content
  *    has named it since: it has arrived, and what removed it was an edit.
@@ -32,9 +33,10 @@ import type { FilesRepository, OwnedFile, StoredFilePart } from "./repository.ts
  *    When the content cannot be read again, every part goes back.
  * 5. Only then are the rest gone, their bytes released and the event told, in one transaction.
  *
- * A name that content takes up after step 4 is an undo made after the part was taken, which shows the picture as
- * removed, as the confirmation says of older versions. A process that ends between 3 and 5 leaves parts taken with their
- * bytes: `finish`, with Drive's hourly sweep, does steps 4 and 5 for them.
+ * What names the part by the second reading keeps it. What names it only later, an undo, an older version restored or a
+ * picture cut earlier and pasted then, shows it as removed, as the confirmation says. A process that ends between 3 and
+ * 5 leaves parts taken with their bytes: `finish`, with Drive's hourly sweep, does steps 4 and 5 for them, and until then
+ * the file is not copied (parts.ts, `stageParts`).
  */
 
 /** How long a freeing may take before the sweep ends it: far longer than reading one document twice. */
@@ -57,9 +59,10 @@ export function partsInUseReaders(repository: Pick<FilesRepository, "catalog" | 
 
   /**
    * The names in what Drive keeps itself, the saved content and people's drafts, and whose drafts they are; `undefined`
-   * when some of it cannot be read. It reaches no store but the one given, so it is also asked inside a transaction.
+   * when some of it cannot be read. Of `parts`, every name that stands in it as text is there, whatever the module
+   * makes of the place. It reaches no store but the one given, so it is also asked inside a transaction.
    */
-  async function kept(store: Store, workspace: string, id: string): Promise<{ names: Set<string>; owners: string[] } | undefined> {
+  async function kept(store: Store, workspace: string, id: string, parts: readonly string[]): Promise<{ names: Set<string>; owners: string[] } | undefined> {
     const reader = await readerOf(store, workspace, id);
     if (!reader) return undefined;
     const drafts = await store.fileDrafts(workspace, id);
@@ -74,7 +77,8 @@ export function partsInUseReaders(repository: Pick<FilesRepository, "catalog" | 
       try { parsed = JSON.parse(body); } catch { return undefined; }
       const found = await reader.namesIn(reader.kind, parsed);
       if (!found) return undefined;
-      for (const name of found) names.add(name);
+      // Written anew, so that no way of escaping a character hides a name.
+      for (const name of [...found, ...partNamesInText(JSON.stringify(parsed), parts)]) names.add(name);
     }
     return { names, owners: drafts.map((draft) => draft.owner) };
   }
@@ -85,15 +89,15 @@ export function partsInUseReaders(repository: Pick<FilesRepository, "catalog" | 
       if (taken.length) throw new Error(`The parts in use of ${taken.join(", ")} files have a reader already.`);
       for (const kind of kinds) readers.set(kind, { read: reader, ...(namesIn ? { namesIn } : {}) });
     },
-    async inUse(workspace, id, arrived = []) {
+    async inUse(workspace, id, asked) {
       const readAt = now();
       const reader = await readerOf(repository, workspace, id);
       // What Drive keeps is read on both sides of the module's own: a draft put into the document, or a document's
       // content kept as a draft, moves names from one to the other.
-      const before = reader && await kept(repository, workspace, id);
+      const before = reader && await kept(repository, workspace, id, asked.parts);
       if (!before) return undefined;
-      const answer = await reader!.read(workspace, id, arrived);
-      const after = answer && await kept(repository, workspace, id);
+      const answer = await reader!.read(workspace, id, asked);
+      const after = answer && await kept(repository, workspace, id, asked.parts);
       if (!answer || !after) return undefined;
       return { ...answer, names: [...new Set([...answer.names, ...before.names, ...after.names])], keptDrafts: after.owners, readAt };
     },
@@ -147,7 +151,9 @@ export function spaceOf(options: SpaceOptions) {
     const since = now() - await options.newFor(workspace);
     const isNew = (part: StoredFilePart) => (part.offeredAt ?? part.createdAt) >= since;
     // Of bytes handed in again the history says nothing: what it names may be the time before.
-    const used = await inUse.inUse(workspace, id, parts.filter((part) => isNew(part) && part.offeredAt === undefined).map((part) => part.name));
+    const used = await inUse.inUse(workspace, id, {
+      parts: parts.map((part) => part.name), arrived: parts.filter((part) => isNew(part) && part.offeredAt === undefined).map((part) => part.name),
+    });
     if (!used) return { parts, unused: [], waiting: [], judged: false };
     const names = new Set(used.names), settled = new Set(used.named ?? []);
     const unnamed = parts.filter((part) => !names.has(part.name));
@@ -168,12 +174,12 @@ export function spaceOf(options: SpaceOptions) {
   /** Steps 4 and 5: the content is read again, what it names by now goes back, and the rest is gone and told. */
   async function settle(caller: Caller, id: string, names: readonly string[]): Promise<{ gone: StoredFilePart[]; judged: boolean }> {
     const { workspace } = caller;
-    const used = await inUse.inUse(workspace, id).catch((error: unknown) => { options.onError?.(error, { workspace, id }); return undefined; });
+    const used = await inUse.inUse(workspace, id, { parts: names, arrived: [] }).catch((error: unknown) => { options.onError?.(error, { workspace, id }); return undefined; });
     return repository.atomically(async (store) => {
       const file = (await store.catalog(workspace, [id])).find((entry) => entry.id === id);
       // Deleted for good meanwhile: its parts went with it.
       if (!file) return { gone: [], judged: true };
-      const kept = used && await inUse.kept(store, workspace, id);
+      const kept = used && await inUse.kept(store, workspace, id, names);
       const back = used && kept ? names.filter((name) => used.names.includes(name) || kept.names.has(name)) : names;
       const { gone } = await store.settleFreedParts(workspace, id, names, back);
       if (gone.length) await announce(caller, fileSpaceFreedEvent.type, { id, kind: file.kind, names: gone.map((part) => part.name), bytes: total(gone).bytes }, id);
@@ -201,7 +207,7 @@ export function spaceOf(options: SpaceOptions) {
       const current = catalog.find((entry) => entry.id === id);
       if (!current) throw noFile();
       if (isTrashed(catalog, current)) throw inTrash();
-      const kept = await inUse.kept(store, workspace, id);
+      const kept = await inUse.kept(store, workspace, id, found.unused.map((part) => part.name));
       if (!kept) return undefined;
       const there = new Map((await store.parts(workspace, id)).map((part) => [part.name, part]));
       // Handed in again since it was listed, or taken and added anew: on its way into the content.

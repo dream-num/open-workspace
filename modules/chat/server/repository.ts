@@ -769,6 +769,8 @@ export interface ChatRepository {
   members(workspace: string, conversation: string): Promise<StoredMember[]>;
   /** Active member IDs. Conversation previews request join order, with ties broken by user ID. */
   activeMemberIds(workspace: string, conversation: string, inJoinOrder?: boolean): Promise<string[]>;
+  /** Current roles of just the active readers in a live delivery. */
+  readerRoles(workspace: string, conversation: string, users: string[]): Promise<Map<string, ConversationRole>>;
   /** Notification preferences for active members. With a selection, include those users and unmuted All subscribers. */
   projectionMembers(workspace: string, conversation: string, selected?: string[]): Promise<Pick<StoredMember, "user" | "notify" | "muted">[]>;
   /** A person's memberships, whatever their state. */
@@ -881,6 +883,8 @@ export interface ChatRepository {
 
   /** Built-in stateless Chat provider store (SQLite + PostgreSQL). */
   nextProviderSeq(workspace: string): Promise<number>;
+  /** Inside the organization's transaction, assign a sequence once or return the previous send. */
+  appendProviderMessage(entry: Omit<StoredProviderEvent, "seq" | "type"> & { txKey: string }): Promise<StoredProviderEvent>;
   latestProviderSeq(workspace: string): Promise<number>;
   providerEvent(workspace: string, eventId: string): Promise<StoredProviderEvent | undefined>;
   providerEventByTx(workspace: string, txKey: string): Promise<StoredProviderEvent | undefined>;

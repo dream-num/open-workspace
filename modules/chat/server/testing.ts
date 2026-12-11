@@ -258,6 +258,18 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
     assert.deepEqual(await store.workspaces(), ["default", "other"]);
   });
 
+  test(`${name}: a retried provider send returns its original event without advancing the stream`, async () => {
+    const store = await make();
+    const entry = { workspace: "default", room: "r1", sender: "ada", txKey: "t1", eventId: "e1", at: 10,
+      payload: { message: { text: "One" } }, searchText: "one" };
+    const append = (input: typeof entry) => store.atomically("default", tx => tx.appendProviderMessage(input));
+    const first = await append(entry);
+    assert.deepEqual(first, { ...entry, type: "message", seq: 1 });
+    assert.deepEqual(await append({ ...entry, eventId: "retry", at: 20 }), first);
+    assert.equal((await append({ ...entry, txKey: "t2", eventId: "e2" })).seq, 2);
+    assert.equal(await store.latestProviderSeq("default"), 2);
+  });
+
   test(`${name}: members keep their role, state, history and preferences`, async () => {
     const store = await make();
     await store.putConversation(conversation("c1", { changedAt: 15 }));
@@ -265,6 +277,9 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
     await store.putMember(member("c1", "grace", { addedAt: 2, firstPosition: 7, history: { mode: "last", count: 20 }, addedBy: "ada", notify: "all", muted: true, starred: true }));
     assert.deepEqual(await store.member("default", "c1", "grace"), member("c1", "grace", { addedAt: 2, firstPosition: 7, history: { mode: "last", count: 20 }, addedBy: "ada", notify: "all", muted: true, starred: true }));
     await store.putMember(member("c1", "ada", { role: "manager", state: "left", changedAt: 3 }));
+    const readers = ["ada", ...Array.from({ length: 500 }, (_, i) => `unknown-${i}`), "grace"];
+    assert.deepEqual([...await store.readerRoles("default", "c1", readers)], [["grace", "member"]]);
+    assert.equal((await store.readerRoles("other", "c1", readers)).size, 0);
     assert.deepEqual((await store.members("default", "c1")).map((entry) => `${entry.user} ${entry.state}`), ["ada left", "grace active"]);
     assert.deepEqual((await store.memberships("default", "grace")).map((entry) => entry.conversation), ["c1"]);
     assert.deepEqual(await store.memberships("other", "grace"), []);

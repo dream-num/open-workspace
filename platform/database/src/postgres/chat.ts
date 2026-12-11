@@ -1,5 +1,5 @@
 import type { ChatRepository } from "@open-workspace/chat-server/repository";
-import { chatStatements, type Steps } from "../schema/chat.ts";
+import { chatStatements, providerEventRow, type Steps } from "../schema/chat.ts";
 import { repositoryOf, type PostgresDatabase, type Queryable } from "./database.ts";
 
 /** PostgreSQL numbers its placeholders; the statements are written with `?`, never inside a literal. */
@@ -33,7 +33,25 @@ export function postgresChat(database: PostgresDatabase): ChatRepository {
   }
   const statements = Object.fromEntries(Object.entries(chatStatements).map(([name, make]) =>
     [name, (on: Queryable, ...input: unknown[]) => run(on, (make as (...input: unknown[]) => Steps<unknown>)(...input))]));
-  return repositoryOf<ChatRepository>(database, statements as never, {
+  // The transaction already holds the organization's lock. Keep the counter and its event in
+  // one round trip, with no sequence consumed on retry and no sequence visible before commit.
+  const appendProviderMessage = async (on: Queryable, entry: Parameters<ChatRepository["appendProviderMessage"]>[0]) => {
+    const { rows } = await on.query(`WITH existing AS (
+        SELECT * FROM chat_provider_events WHERE workspace_id = $1 AND tx_key = $2
+      ), advanced AS (
+        INSERT INTO chat_provider_counters (workspace_id, value)
+        SELECT $1, 1 WHERE NOT EXISTS (SELECT 1 FROM existing)
+        ON CONFLICT (workspace_id) DO UPDATE SET value = chat_provider_counters.value + 1 RETURNING value
+      ), appended AS (
+        INSERT INTO chat_provider_events
+          (workspace_id, seq, room_id, event_id, tx_key, event_type, sender, target_event_id, at, payload, search_text, redacted_at)
+        SELECT $1, value, $3, $4, $2, 'message', $5, $6, $7, $8, $9, $10 FROM advanced RETURNING *
+      ) SELECT * FROM existing UNION ALL SELECT * FROM appended`,
+    [entry.workspace, entry.txKey, entry.room, entry.eventId, entry.sender, entry.target, entry.at,
+      JSON.stringify(entry.payload), entry.searchText, entry.redactedAt]);
+    return providerEventRow(rows[0]);
+  };
+  return repositoryOf<ChatRepository>(database, { ...statements, appendProviderMessage } as never, {
     lock: "chat", partOf: organizationOf, readJoins: ["memberships", "conversation", "activeConversations", "message", "conversationMembership"], joinMethods: ["claimUploadFolder", "incomingRule"],
   });
 }

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { request as httpRequest } from "node:http";
 import type { AddressInfo } from "node:net";
+import { UniverCommentService } from "@univerjs-pro/collaboration-comment-service";
 import type { NotificationPage } from "@open-workspace/core/notification";
 import type { OfficeMentions } from "@open-workspace/core/office-mention";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
@@ -44,7 +45,7 @@ function content(...parts: (string | { person: string; pickedIn: string })[]) {
 
 interface Sent { threadId: string; replies: { replyId: string }[] }
 interface Answered { replyId: string }
-interface Comment { commentId: string; author: { id: string; name: string }; text: string; mentions: { person: { id: string; name: string }; withoutNotifying?: true }[] }
+interface Comment { commentId: string; replyToCommentId?: string; author: { id: string; name: string }; text: string; mentions: { person: { id: string; name: string }; withoutNotifying?: true }[] }
 interface Threads { id: string; cursor?: string; threads: { threadId: string; resolved: boolean; place: Record<string, string>; comments: Comment[] }[] }
 interface Made { id: string; threadId: string; commentId: string; comment: Comment }
 
@@ -154,6 +155,40 @@ test(database + ": a mention edited out of a comment, and one in a comment or a 
   assert.equal((await events("office.mention.created")).length, 4);
   await pastTheDelay(4);
   assert.deepEqual([await told(bob), await told(dan)], [[], []]);
+});
+
+test(database + ": a reply identifies the selected comment by id across accounts and keeps its text when the target is deleted", async (context) => {
+  const { ok, refused, tool, app, ada, bob, carol, dan } = await workspace(context, database, 1);
+  const { id } = await ok<{ id: string }>("office.document.create", { kind: "sheet", name: "Design review", rows: [["Costs"]] }, ada);
+  for (const person of ["bob", "carol", "dan"]) {
+    await ok("drive.access.grant", { id, subject: { kind: "user", id: person }, role: person === "dan" ? "viewer" : "commenter" }, ada);
+  }
+  const { threadId } = await ok<Made>("office.comment.add", { id, cell: "A1", text: "Review" }, ada);
+  const first = await ok<Made>("office.comment.reply", { id, threadId, text: "First estimate" }, bob);
+  const second = await ok<Made>("office.comment.reply", { id, threadId, text: "Second estimate" }, bob);
+  assert.equal(first.comment.replyToCommentId, undefined);
+  assert.equal(second.comment.replyToCommentId, undefined);
+  const targeted = { id, threadId, replyToCommentId: second.commentId, text: "This estimate is approved" };
+  const listed = async () => (await ok<Threads>("office.comment.list", { id, threadId }, dan)).threads[0].comments;
+  if (!("supportsReplyToCommentId" in UniverCommentService.prototype)) {
+    assert.equal((await refused("office.comment.reply", targeted, carol)).code, "precondition_failed");
+    assert.equal((await listed()).length, 3);
+    return;
+  }
+  const program = await app("Carol's assistant", carol);
+  const answer = await tool<Made>("office.comment.reply", targeted, program.headers);
+  assert.equal(answer.comment.replyToCommentId, second.commentId);
+  assert.deepEqual((await listed()).map((comment) => [comment.text, comment.replyToCommentId]), [
+    ["Review", undefined], ["First estimate", undefined], ["Second estimate", undefined], [targeted.text, second.commentId],
+  ]);
+  const other = await ok<Made>("office.comment.add", { id, cell: "B2", text: "Other review" }, ada);
+  assert.equal((await refused("office.comment.reply", { ...targeted, threadId: other.threadId }, carol)).code, "not_found");
+  assert.equal((await refused("office.comment.reply", targeted, dan)).code, "forbidden");
+  await ok("office.comment.delete", { id, threadId, commentId: second.commentId }, bob);
+  assert.equal((await refused("office.comment.reply", targeted, carol)).code, "not_found");
+  const remaining = await listed();
+  assert.equal(remaining.length, 3);
+  assert.deepEqual(remaining.find((comment) => comment.commentId === answer.commentId), answer.comment);
 });
 
 test(database + ": a program lists, starts, answers, edits and deletes comments with mentions over HTTP and MCP, under the rights a person has, in every kind of document", async (context) => {

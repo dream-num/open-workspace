@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { UniverCommentService } from "@univerjs-pro/collaboration-comment-service";
 import { api, call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
 import { menu, saved } from "./support/workspace";
 
@@ -11,7 +12,7 @@ import { menu, saved } from "./support/workspace";
  */
 
 interface Listed { notifications: { title: string; app: string; category: string }[] }
-interface Threads { threads: { threadId: string; comments: { commentId: string; author: { id: string }; text: string; mentions: { person: { id: string } }[] }[] }[] }
+interface Threads { threads: { threadId: string; comments: { commentId: string; replyToCommentId?: string; author: { id: string }; text: string; mentions: { person: { id: string } }[] }[] }[] }
 
 const DELAY_KEY = "notifications.mention.delaySeconds";
 const DELAY_SECONDS = 12;
@@ -138,6 +139,54 @@ test("Docs: someone who may only comment mentions a person in a new thread; the 
   await card(gracePage, "Ask").getByRole("button", { name: "More options", exact: true }).first().click();
   await gracePage.getByRole("button", { name: "Delete", exact: true }).filter({ visible: true }).first().click();
   await expect.poll(() => kept(adaPage, doc.id), { timeout: 20_000 }).toEqual([]);
+});
+
+test("Sheets: another account and a fresh page show the exact reply being answered, even after removing the prefilled mention", async () => {
+  test.skip(!("supportsReplyToCommentId" in UniverCommentService.prototype), "Requires the comment SDK with addressed replies.");
+  test.setTimeout(150_000);
+  const [hedy, adaPage, gracePage] = accounts;
+  const { id } = await call<{ id: string }>(hedy, "office.document.create", { kind: "sheet", name: "Cost review", rows: [["Estimate"]] });
+  for (const user of [ada, grace]) await call(hedy, "drive.access.grant", { id, subject: { kind: "user", id: user }, role: "commenter" });
+  const { threadId } = await call<{ threadId: string }>(hedy, "office.comment.add", { id, cell: "A1", text: "Cost review" });
+  await call(hedy, "office.comment.add", { id, cell: "B2", text: "Other review" });
+  const first = await call<{ commentId: string }>(adaPage, "office.comment.reply", { id, threadId, text: "First estimate" });
+  const second = await call<{ commentId: string }>(adaPage, "office.comment.reply", { id, threadId, text: "Second estimate" });
+  async function open(page: Page) {
+    await visit(page, `#/file/${id}`);
+    await saved(page, 60_000);
+    await openComments(page);
+  }
+  const thread = (page: Page) => page.locator(`[id^="PANEL-"][id$="-${threadId}"]`);
+  for (const page of [adaPage, gracePage]) await open(page);
+  const selected = thread(gracePage).locator(`[data-comment-id="${second.commentId}"]`);
+  await selected.hover();
+  await selected.getByRole("button", { name: "Reply", exact: true }).click();
+  await thread(gracePage).locator("canvas").last().click();
+  await gracePage.keyboard.press(process.platform === "darwin" ? "Meta+a" : "Control+a");
+  await gracePage.keyboard.type("Approved estimate");
+  await thread(gracePage).getByRole("button", { name: "Reply", exact: true }).last().click();
+  const comments = async () => (await call<Threads>(adaPage, "office.comment.list", { id, threadId })).threads[0].comments;
+  await expect.poll(async () => (await comments()).at(-1)).toMatchObject({ author: { id: grace }, text: "Approved estimate", mentions: [], replyToCommentId: second.commentId });
+  const { commentId } = (await comments()).at(-1)!;
+  const row = (page: Page) => thread(page).locator(`[data-comment-id="${commentId}"]`);
+  const quote = (page: Page) => row(page).locator(`[data-reply-to-comment-id="${second.commentId}"]`);
+  await expect(quote(adaPage)).toContainText("Second estimate");
+  await open(gracePage);
+  await expect(quote(gracePage)).toContainText("Second estimate");
+  await call(adaPage, "office.comment.delete", { id, threadId, commentId: second.commentId });
+  await open(gracePage);
+  await expect(quote(gracePage)).toContainText("Deleted comment");
+  await expect(row(gracePage)).toContainText("Approved estimate");
+
+  const abandoned = thread(gracePage).locator(`[data-comment-id="${first.commentId}"]`);
+  await abandoned.hover();
+  await abandoned.getByRole("button", { name: "Reply", exact: true }).click();
+  await card(gracePage, "Other review").getByText("Other review", { exact: true }).click();
+  await reply(thread(gracePage), "Cost review");
+  await gracePage.keyboard.type("General update");
+  await thread(gracePage).getByRole("button", { name: "Reply", exact: true }).last().click();
+  await expect.poll(async () => (await comments()).at(-1)?.text).toBe("General update");
+  expect((await comments()).at(-1)?.replyToCommentId).toBeUndefined();
 });
 
 test("Sheets: a person picked with the mouse in a new thread is taken back by Undo and not told; one picked in a reply is told once", async () => {

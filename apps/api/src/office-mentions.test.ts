@@ -1,0 +1,195 @@
+import assert from "node:assert/strict";
+import { test, type TestContext } from "node:test";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import type { NotificationPage } from "@open-workspace/core/notification";
+import { officeMentionInstruction, type OfficeMentions } from "@open-workspace/core/office-mention";
+import { startTestPostgres } from "@open-workspace/database/testing/postgres";
+import { COLLABORATION, type Collaboration } from "@open-workspace/office-server/collaboration";
+import type { ServerModule } from "@open-workspace/server-core/module";
+import { installed } from "./modules.ts";
+import { accountsServer, type Headers } from "./testing.ts";
+
+/*
+ * Mentions in the text of Office documents (MN2, decision 0094, points 4 and 6), through the server as it is put
+ * together, on both databases. A mention is written as the page writes it, a FIELD whose instruction names the person,
+ * in a changeset submitted to the collaboration service; the server reads what was committed, compares it with the
+ * revision before and publishes office.mention.created and office.mention.removed, which the notifications module
+ * holds for the organization's delay (MN1). The package's scenarios, by name: a committed mention is told once; a later
+ * commit that keeps it tells nobody again; removing it publishes its removal; a person who is no member, or who may not
+ * read the document, is not told; a field forced into a formula is refused, from a session and from a program's tool;
+ * programs read each mention with the person's id and current name over HTTP and MCP.
+ */
+
+const MODULES = "files,drive,organization,authorization,admin,localization,notifications,office,exchange,testmentions";
+
+async function until<T>(what: () => T | Promise<T>, done: (value: T) => boolean, timeout = 20_000): Promise<T> {
+  const end = Date.now() + timeout;
+  for (;;) {
+    const value = await what();
+    if (done(value)) return value;
+    if (Date.now() > end) throw new Error(`Waited ${timeout} ms in vain; last: ${JSON.stringify(value)}`);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
+/** Longer than the delay and the worker's passes after it: what is not told by then is not told. */
+const pastTheDelay = (seconds: number) => new Promise((resolve) => setTimeout(resolve, seconds * 1000 + 2500));
+
+/** "@" and a name as a field, the way the page writes a mention. */
+function field(person: string, name: string, rangeId: string) {
+  const dataStream = `\u001f@${name}\u001e`;
+  return {
+    dataStream,
+    customRanges: [{ rangeType: 1, rangeId, startIndex: 0, endIndex: dataStream.length - 1, wholeEntity: false,
+      properties: { fieldType: "APP_MENTION", instruction: officeMentionInstruction(person), sourceKind: "complex" } }],
+  };
+}
+/** A change of a document's body: text-x actions, as the editor sends them. */
+const bodyEdit = (unitId: string, actions: object[]) => ({ id: "doc.mutation.rich-text-editing", params: { unitId, actions: ["body", { et: "text-x", e: actions }], textRanges: null } });
+
+async function workspace(context: TestContext, database: "sqlite" | "postgres", delaySeconds: number) {
+  const pg = database === "postgres" ? await startTestPostgres() : undefined;
+  let collaboration!: Collaboration;
+  const probe: ServerModule = {
+    manifest: { id: "testmentions", version: "1.0.0", platform: 1, requires: [COLLABORATION] },
+    start(_host, services) { collaboration = services.get(COLLABORATION); return {}; },
+  };
+  let server: Awaited<ReturnType<typeof accountsServer>>;
+  try {
+    server = await accountsServer(context, {
+      WORKSPACE_MODULES: MODULES, WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_TESTING: "1",
+      ...(pg ? { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database() } : {}),
+    }, [...installed, probe]);
+  } catch (error) {
+    await pg?.stop();
+    throw error;
+  }
+  if (pg) context.after(() => pg.stop());
+  const ok = async <T>(id: string, input: object, headers: Headers): Promise<T> => {
+    const answer = await server.capability(id, input, headers);
+    assert.equal(answer.status, 200, `${id}: ${JSON.stringify(answer.body)}`);
+    return answer.body as T;
+  };
+  const tool = async <T>(id: string, input: object, headers: Headers): Promise<{ isError?: boolean; value: T }> => {
+    const result = (await server.mcp("tools/call", { name: id.replaceAll(".", "_"), arguments: input }, headers)).body.result as { isError?: boolean; content: { text: string }[] };
+    const text = result.content[0].text;
+    // A text output comes as it is, anything else as JSON.
+    const value = (() => { try { return JSON.parse(text); } catch { return text; } })();
+    return { ...(result.isError ? { isError: true } : {}), value: (result.isError ? text : value) as T };
+  };
+  const hedy = await server.person("hedy", "owner");
+  const ada = await server.person("ada", "member");
+  const bob = await server.person("bob", "member");
+  const carol = await server.person("carol", "member");
+  await ok("admin.setting.change", { key: "notifications.mention.delaySeconds", value: delaySeconds, expectedVersion: 0 }, hedy);
+  const asAda: ExecutionContext = { workspace: "default", actor: { id: "ada", name: "ada", kind: "person" }, channel: "page", scopes: ["read", "write"], requestId: "ada-session" };
+  const caller = { workspace: "default", user: "ada", context: asAda };
+  /** Ada's change to a document, as her editor's session submits it. */
+  const submit = async (file: string, mutations: { id: string; params: object }[]) => {
+    const { revision } = await collaboration.read(caller, file);
+    return collaboration.submit(caller, file, mutations, revision);
+  };
+  const events = async (type: string) => (await server.database.work.outbox.list({ workspace: "default", type, limit: 100 }))
+    .map((event) => event.data as { mention: { id: string; anchor: { kind: string; id: string }; resource: { id: string } }; author?: { id: string }; readable?: boolean }).reverse();
+  const list = (who: Headers) => ok<NotificationPage>("notifications.notification.list", {}, who);
+  return { ...server, ok, tool, hedy, ada, bob, carol, submit, events, list, collaboration: () => collaboration, caller };
+}
+
+for (const database of ["sqlite", "postgres"] as const) {
+test(database + ": a mention committed in a document's text is told once to a member who may read it, and its removal is published; nobody else is told", async (context) => {
+  const { ok, tool, app, ada, bob, carol, submit, events, list, database: stored } = await workspace(context, database, 1);
+  const doc = await ok<{ id: string }>("office.document.create", { kind: "doc", name: "Launch plan" }, ada);
+  await ok("drive.access.grant", { id: doc.id, subject: { kind: "user", id: "bob" }, role: "viewer" }, ada);
+
+  // Ada writes "Ask @bob, @carol and @zed" at the start of the body: bob may read the document, carol is a member who may
+  // not, zed belongs to no organization here.
+  await submit(doc.id, [bodyEdit(doc.id, [
+    { t: "i", body: { dataStream: "Ask " }, len: 4 },
+    { t: "i", body: field("bob", "bob", "r-bob"), len: 6 },
+    { t: "i", body: { dataStream: ", " }, len: 2 },
+    { t: "i", body: field("carol", "carol", "r-carol"), len: 8 },
+    { t: "i", body: { dataStream: " and " }, len: 5 },
+    { t: "i", body: field("zed", "zed", "r-zed"), len: 6 },
+  ])]);
+  const [created] = await until(() => events("office.mention.created"), (found) => found.length >= 1);
+  assert.deepEqual(created, {
+    mention: { kind: "person", id: "bob", resource: { workspace: "default", type: "drive.file", id: doc.id }, anchor: { kind: "text", id: `${doc.id}/body/r-bob` } },
+    author: { id: "ada", kind: "person" }, readable: true,
+  });
+  // Told after the delay, once, with the document's link.
+  const told = await until(() => list(bob), (page) => page.notifications.length === 1);
+  assert.deepEqual([told.notifications[0].title, told.notifications[0].category, told.notifications[0].app, told.notifications[0].link], ["ada mentioned you", "mention", "office", `/d/${doc.id}`]);
+
+  // A later commit that keeps the mention, typing elsewhere and then deleting a letter, tells nobody again.
+  await submit(doc.id, [bodyEdit(doc.id, [{ t: "i", body: { dataStream: "Hi. " }, len: 4 }])]);
+  await submit(doc.id, [bodyEdit(doc.id, [{ t: "d", len: 1 }])]);
+  await pastTheDelay(1);
+  assert.equal((await events("office.mention.created")).length, 1, "the mention is published once");
+  assert.equal((await list(bob)).notifications.length, 1);
+  // Carol, who may not read the document, and zed, who is no member, were told nothing.
+  assert.deepEqual((await list(carol)).notifications, []);
+
+  // Programs read each mention with the person's id and name, over HTTP and over MCP.
+  const program = await app("Ada's assistant", ada);
+  const listed = await ok<OfficeMentions>("office.mention.list", { id: doc.id }, ada);
+  assert.deepEqual(listed.mentions.map((mention) => [mention.person, mention.place, mention.segment, mention.anchor.id]), [
+    [{ id: "bob", name: "bob" }, "text", "body", `${doc.id}/body/r-bob`],
+    [{ id: "carol", name: "carol" }, "text", "body", `${doc.id}/body/r-carol`],
+    [{ id: "zed", name: "zed" }, "text", "body", `${doc.id}/body/r-zed`],
+  ]);
+  assert.deepEqual((await tool<OfficeMentions>("office.mention.list", { id: doc.id }, program.headers)).value.mentions, listed.mentions);
+  // A renamed person reads right (PAT-05): the text shows the name the directory has now.
+  await stored.accounts.putUser({ id: "bob", name: "Robert", email: "bob@example.com" }, Date.now(), true);
+  // A text answer comes over HTTP as a JSON string.
+  assert.equal(JSON.parse(await ok<string>("office.doc.read", { id: doc.id }, ada)), "i. Ask @Robert, @carol and @zed");
+  assert.ok(String((await tool<string>("office.doc.read", { id: doc.id }, program.headers)).value).includes("i. Ask @Robert, @carol and @zed"));
+  assert.equal((await ok<OfficeMentions>("office.mention.list", { id: doc.id }, ada)).mentions[0].person.name, "Robert");
+
+  // Taking the mention out ("i. Ask " is 7 characters before it) publishes its removal, for that person and anchor.
+  await submit(doc.id, [bodyEdit(doc.id, [{ t: "r", len: 7 }, { t: "d", len: 6 }])]);
+  const [removed] = await until(() => events("office.mention.removed"), (found) => found.length >= 1);
+  assert.deepEqual(removed, {
+    mention: { kind: "person", id: "bob", resource: { workspace: "default", type: "drive.file", id: doc.id }, anchor: { kind: "text", id: `${doc.id}/body/r-bob` } },
+    reason: "removed",
+  });
+});
+
+test(database + ": a mention held and removed before the delay ends tells nobody; a field forced into a formula is refused, and a cell's mention is read by programs", async (context) => {
+  // Long enough for a program to read the mention before it is taken out again.
+  const { ok, tool, app, ada, bob, submit, events, list, collaboration, caller, capability } = await workspace(context, database, 6);
+  const program = await app("Ada's assistant", ada);
+  const sheet = await ok<{ id: string }>("office.document.create", { kind: "sheet", name: "Budget", rows: [["Owner"]] }, ada);
+  await ok("drive.access.grant", { id: sheet.id, subject: { kind: "user", id: "bob" }, role: "editor" }, ada);
+  const { sheets: [first] } = await ok<{ sheets: { id: string }[] }>("office.range.list", { id: sheet.id }, ada);
+  const cell = (body: object | null) => ({ id: "sheet.mutation.set-range-values", params: { unitId: sheet.id, subUnitId: first.id,
+    cellValue: { 1: { 0: body === null ? null : { p: { id: "__INTERNAL_EDITOR__DOCS_NORMAL", documentStyle: {}, body } } } } } });
+  const text = field("bob", "bob", "r-cell");
+  await submit(sheet.id, [cell({ dataStream: `Ask ${text.dataStream}\r\n`, paragraphs: [{ startIndex: 10 }],
+    customRanges: text.customRanges.map((range) => ({ ...range, startIndex: 4, endIndex: 9 })) })]);
+  await until(() => events("office.mention.created"), (found) => found.length === 1);
+  assert.deepEqual((await events("office.mention.created"))[0].mention.anchor, { kind: "cell", id: `${sheet.id}/${first.id}/r-cell` });
+
+  // Programs read the cell's text and who it mentions, where they read null before.
+  const read = await ok<{ values: unknown[][]; mentions?: Record<string, { id: string; name: string }[]> }>("office.sheet.read", { id: sheet.id }, ada);
+  assert.deepEqual([read.values, read.mentions], [[["Owner"], ["Ask @bob"]], { A2: [{ id: "bob", name: "bob" }] }]);
+  assert.deepEqual((await tool<typeof read>("office.sheet.read", { id: sheet.id }, program.headers)).value.mentions, read.mentions);
+  assert.deepEqual((await ok<OfficeMentions>("office.mention.list", { id: sheet.id }, ada)).mentions.map((mention) => [mention.place, mention.sheetId, mention.cell]), [["cell", first.id, "A2"]]);
+
+  // Emptied before the delay ends: its removal is published and Bob is never told.
+  await submit(sheet.id, [cell(null)]);
+  await until(() => events("office.mention.removed"), (found) => found.length === 1);
+  await pastTheDelay(6);
+  assert.deepEqual((await list(bob)).notifications, []);
+
+  // A field forced into a formula is refused where the change is submitted, as a session sends it...
+  const { revision } = await collaboration().read(caller, sheet.id);
+  await assert.rejects(collaboration().submit(caller, sheet.id, [{ id: "sheet.mutation.set-range-values", params: { unitId: sheet.id, subUnitId: first.id,
+    cellValue: { 2: { 0: { f: "=1+\u001f@bob\u001e" } } } } }], revision), (error: Error & { code?: string }) => error.code === "invalid_input" && /formula/.test(error.message));
+  // ...and as a program's tool writes it, over HTTP and over MCP.
+  const forced = { id: sheet.id, cell: "A3", rows: [["=1+\u001f@bob\u001e"]] };
+  const refused = await capability("office.sheet.write", forced, ada);
+  assert.equal(refused.status, 400, JSON.stringify(refused.body));
+  assert.equal((await tool("office.sheet.write", forced, program.headers)).isError, true);
+  assert.deepEqual((await ok<{ values: unknown[][] }>("office.sheet.read", { id: sheet.id }, ada)).values, [["Owner"]]);
+  assert.equal((await events("office.mention.created")).length, 1);
+});
+}

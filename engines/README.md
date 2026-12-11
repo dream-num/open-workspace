@@ -25,7 +25,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Step | Delivers | State |
 | --- | --- | --- |
 | Media and speech | Evaluated in [decision 0015](../docs/decisions/0015-calls-meetings-and-minutes.md): mediasoup and sherpa-onnx come from npm with prebuilt binaries and run in the optional services `services/media` and `services/speech` ([decision 0016](../docs/decisions/0016-heavy-work-optional-and-queued.md)), not here. A Rust provider of media may come later, as an optional service too | done |
-| Search | Shared Cargo workspace, per-platform Node bindings and native tests | in progress |
+| Search | Shared Cargo workspace, per-platform Node bindings and native tests | done for Phase 1 |
 | Later | Engines for transcoding, for delivering messages, and the isolated runtime for Workspace Script, each when its module asks for it | planned |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
@@ -37,6 +37,8 @@ Prebuilt bindings require Node 24 and no compiler. To work on the native code, u
 Run `node --experimental-strip-types --test scripts/knowledge-tantivy-10m.ts` for the selective-access benchmark. On Windows x64, 10 million indexed passages with 10,000 readable passages yielded 1.61 ms P95 for native top 50 and 18.14 ms for the authorized API. The [workload and limits](../modules/knowledge/README.md#local-keyword-search) explain how the corpus is constructed.
 
 The build discovers each package with an `openWorkspace.engine` declaration. The [matrix](../.github/workflows/rust-engines.yml) builds glibc Linux x64 and arm64, musl Linux x64, macOS x64 and arm64, and Windows x64. The npm server uses platform-specific optional dependencies. Offline installers stage their matching module, and the container builds against Debian's glibc. From a checkout, `pnpm engines:fetch` verifies the release digest before populating the local cache. Unreleased revisions can build locally. Keep generated binaries out of Git.
+
+Before publishing another version of a binding, bump its package version in the engine's `package.json`. The generated platform packages and the server's optional dependencies take that version from the same manifest. npm cannot replace a published version.
 
 ## Rules here
 

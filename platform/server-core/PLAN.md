@@ -151,17 +151,13 @@ Proves: with `modules/drive`, OD1-AT-02 and OD1-AT-04 in `apps/api/src/file-part
 
 Leaves for OD2: Office and the image editor as the port's first users.
 
-## OD2, step 1: A save declares the parts its content uses
+## OD2, step 4: What freeing a file's space asks of a module
 
-Dropped by the owner on 2026-12-11 ([on #1287](https://github.com/dream-num/open-workspace/issues/1287#issuecomment-7602535788)): parts are removed only with their file. What is below reached main afterwards; no module declares, so nothing is removed, and whether it stays is the owner's to settle.
+Needs: OD1's port methods and step 3's `PARTS_IN_USE`. It takes out what the dropped first step had added, which no module used ([on #1287](https://github.com/dream-num/open-workspace/issues/1287#issuecomment-7602535788)).
 
-Needs: OD1's port methods.
+1. `PartsInUseReader` gets the names of the parts whose bytes came lately and answers in `named` which of them the content has named since; `PartNamesReader` reads the content Drive has saved and the drafts it keeps; `Documents.freedPart`. Done
 
-1. `SavedContent.parts` (`UsedParts`), carried by `create`, `save` and `mirror`; `Documents.releasePartVersions`. Optional additions: a save without `parts` says nothing of parts. Done
-
-Proves: with `modules/drive`, OD2-AT-03 in `apps/api/src/file-parts-unused.test.ts`, where a module that requires `DOCUMENTS` saves with kept versions, restores one and releases them.
-
-Leaves for OD2's next steps, as the owner set them on 2026-12-11: Office's pictures on parts, with Office answering which parts its current content and open drafts use when a person frees a file's space (step 4); nothing is declared with every save.
+Proves: with `modules/drive` and `modules/office`, OD2-AT-20 to OD2-AT-25 in `apps/api/src/file-space.test.ts`.
 
 ## Every step
 

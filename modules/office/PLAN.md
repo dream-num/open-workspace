@@ -157,6 +157,17 @@ Needs: OD1 (Drive's parts), W8. [Decision 0093](../../docs/decisions/0093-one-dr
 | OD2-AT-19 | A translated copy owns copies of its source's parts and shows the picture under its own access | The same |
 | OD2-AT-17 | In the page: a picture inserted in a Doc and a Sheet is a part of the file and renders after a reload; a copy made in Drive renders it; a viewer sees it; someone without access cannot read it by its address | `tests/office-pictures.spec.ts` in Chrome, on the server with accounts |
 
+## OD2, step 4: Freeing a document's space (Office's share)
+
+Needs: step 3. The step is Drive's ([plan and scenarios](../drive/PLAN.md#od2-step-4-freeing-a-files-space)); Office's share, with the follow-ups of step 3's second review:
+
+- [x] The open worktrees read before and after the document; which of the parts that came lately the document has named (`exchange.ts`, `namedInHistory` in `server/pictures.ts`).
+- [x] A freed picture drawn as removed in older versions (`server/removed-picture.ts`, `server/embedded-parts.ts`).
+- [x] The list of organization templates without their content; the pictures of one template bounded at publishing (`office.template.maxPictureMegabytes`).
+- [x] The move of stored pictures goes on from its last page at later starts (`server/pictures-move.ts`).
+
+Proves: OD2-AT-20 to OD2-AT-25 in `apps/api/src/file-space.test.ts`; OD2-AT-18 in `apps/api/src/office-pictures.test.ts` for the template's bound and list; the rules alone in `server/embedded-parts.test.ts`.
+
 ## Every step
 
 The committed Office event scenarios exercise direct SDK and MCP writes, sheet regions after an OT merge, draft isolation, document/slide/chart changes, and replay after an outbox outage on SQLite and PostgreSQL. [Commit projection tests](server/commit-events.test.ts), [SDK and MCP scenarios](../../apps/api/src/agent-review.test.ts), [recovery tests](../../apps/api/src/office-tool-recovery.test.ts).

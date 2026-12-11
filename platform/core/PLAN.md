@@ -35,15 +35,15 @@ Proves: the schema takes a part and refuses what is not one, a name is one path 
 
 Used by: `modules/drive` (the server), `platform/client-core` (the page), `platform/server-core` (the documents port).
 
-## OD2, step 1: The parts a content uses
+## OD2, step 4: Freeing a file's space
 
-Needs: OD1's contracts. By addition only.
+Needs: OD1's contracts. It takes out what the dropped first step had added, which nothing used ([on #1287](https://github.com/dream-num/open-workspace/issues/1287#issuecomment-7602535788)).
 
-1. `file-parts.ts`: `FilePart.unusedSince` with its place in the schema, `filePartOperations.clean`, `filePartsRemovedEvent` with its reasons, `FilePartsCleaned`, and `FILE_PARTS_USED_FIELD` with `filePartNames` for the page's save. Done
+1. `file-parts.ts`: `fileSpaceOperations`, the schemas of what a file takes (`FileSpace`) and of what freeing removed (`FileSpaceFreed`), and `fileSpaceFreedEvent`. Done
 
-Proves: a part says since when it is unused, the event names its reasons, and a list with a name no part could have is no list, in `src/file-parts.test.ts`.
+Proves: the schemas and the event's description, in `src/file-parts.test.ts`.
 
-Used by: `modules/drive` (the server), `platform/client-core` (the page's save).
+Used by: `modules/drive` (the server and the page).
 
 ## X7.1: Errors a caller can act on
 

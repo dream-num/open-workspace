@@ -7,6 +7,7 @@ import type {
   ActionFollowupRecord, AgentActRecord, AgentAppointmentRecord, AttendeeAgentRecord, AttendeeNotesRecord, BreakoutSessionRecord, CallAnswerRecord, CallInteractionSettingsRecord,
   CallOpenQuestionRecord, ExternalInviteRecord, MeetingRecord, MessageRecord, MinutesPostRecord, PollRecord, PollVoteRecord, QuestionRecord, UserPreferencesRecord,
 } from "@open-workspace/meet-server/repository";
+import { linkedScheduleTime } from "@open-workspace/meet-server/repository";
 import type { Migration } from "./migration.ts";
 
 /*
@@ -378,15 +379,19 @@ function linkedSchedules(postgres: boolean): string {
   const links = postgres ? "jsonb_array_elements(e.data::jsonb->'attachments') AS link" : "json_each(e.data, '$.attachments') AS item";
   const id = postgres ? "link->>'id'" : "json_extract(item.value, '$.id')";
   const kind = postgres ? "link->>'type'" : "json_extract(item.value, '$.type')";
-  const payload = postgres ? "jsonb_build_object('event', e.id, 'series', e.data::jsonb->'series')::text"
-    : "json_object('event', e.id, 'series', json_extract(e.data, '$.series'))";
+  const payload = postgres ? "jsonb_build_object('event', e.id, 'series', e.data::jsonb->'series', 'backfilled', true)::text"
+    : "json_object('event', e.id, 'series', json_extract(e.data, '$.series'), 'backfilled', 1)";
+  const field = (name: string) => postgres ? `e.data::jsonb->>'${name}'` : `json_extract(e.data, '$.${name}')`;
+  const retainedCohosts = postgres
+    ? "(SELECT COALESCE(jsonb_agg(person), '[]'::jsonb)::text FROM jsonb_array_elements_text(meet_meetings.cohosts::jsonb) person WHERE links.attendees::jsonb ? person)"
+    : "(SELECT json_group_array(value) FROM json_each(meet_meetings.cohosts) WHERE value IN (SELECT value FROM json_each(links.attendees)))";
   return `ALTER TABLE meet_meetings ADD COLUMN calendar_schedule TEXT;
     WITH links AS (
-      SELECT e.workspace_id, e.created_by, ${id} AS meeting, ${payload} AS schedule,
+      SELECT e.workspace_id, e.created_by, ${id} AS meeting, ${payload} AS schedule, ${field("title")} AS title, ${field("attendees")} AS attendees,
         ROW_NUMBER() OVER (PARTITION BY e.workspace_id, e.created_by, ${id} ORDER BY e.created_at, e.id) AS position
       FROM calendar_events e CROSS JOIN ${links} WHERE ${kind} = 'meet.meeting'
     )
-    UPDATE meet_meetings SET calendar_schedule = links.schedule FROM links
+    UPDATE meet_meetings SET calendar_schedule = links.schedule, title = links.title, invitees = links.attendees, cohosts = ${retainedCohosts} FROM links
       WHERE links.position = 1 AND links.workspace_id = meet_meetings.workspace_id AND links.created_by = meet_meetings.host AND links.meeting = meet_meetings.id;`;
 }
 
@@ -475,20 +480,27 @@ export const meetingValues = (entry: MeetingRecord) => [
   entry.allowAttendingAgents === false ? 0 : 1,
   entry.autoCapture ? JSON.stringify(entry.autoCapture) : null, entry.calendarSchedule ? JSON.stringify(entry.calendarSchedule) : null,
 ];
-export const meetingRow = (row: MeetingRow): MeetingRecord => ({
-  id: row.id, workspace: row.workspace_id, code: row.code, ...(row.title !== null ? { title: row.title } : {}), host: row.host, cohosts: JSON.parse(row.cohosts) as string[],
-  invitees: JSON.parse(row.invitees) as string[], ...(row.start_at !== null ? { start: number(row.start_at) } : {}), ...(row.end_at !== null ? { end: number(row.end_at) } : {}),
-  timeZone: row.time_zone, ...(row.recurrence !== null ? { recurrence: row.recurrence } : {}),
-  ...(row.languages ? { languages: JSON.parse(row.languages) as MeetingRecord["languages"] } : {}),
-  ...(row.files ? { files: JSON.parse(row.files) as string[] } : {}),
-  ...(row.conversation ? { conversation: JSON.parse(row.conversation) as MeetingConversationLink } : {}),
-  ...(row.post_minutes ? { postMinutes: JSON.parse(row.post_minutes) as MeetingPostMinutesSettings } : {}),
-  access: row.access as MeetingRecord["access"], guests: Boolean(row.guests),
-  ...(row.allow_attending_agents === 0 || row.allow_attending_agents === false ? { allowAttendingAgents: false } : {}),
-  ...(row.calendar_schedule ? { calendarSchedule: JSON.parse(row.calendar_schedule) as MeetingRecord["calendarSchedule"] } : {}),
-  ...(row.auto_capture ? { autoCapture: JSON.parse(row.auto_capture) as MeetingAutoCapture } : {}),
-  createdBy: row.created_by, createdAt: Number(row.created_at), revision: Number(row.revision),
-});
+export function meetingRow(row: MeetingRow): MeetingRecord {
+  const schedule = row.calendar_schedule ? JSON.parse(row.calendar_schedule) as NonNullable<MeetingRecord["calendarSchedule"]> & { backfilled?: boolean } : undefined;
+  const record: MeetingRecord = {
+    id: row.id, workspace: row.workspace_id, code: row.code, ...(row.title !== null ? { title: row.title } : {}), host: row.host, cohosts: JSON.parse(row.cohosts) as string[],
+    invitees: JSON.parse(row.invitees) as string[], ...(row.start_at !== null ? { start: number(row.start_at) } : {}), ...(row.end_at !== null ? { end: number(row.end_at) } : {}),
+    timeZone: row.time_zone, ...(row.recurrence !== null ? { recurrence: row.recurrence } : {}),
+    ...(row.languages ? { languages: JSON.parse(row.languages) as MeetingRecord["languages"] } : {}),
+    ...(row.files ? { files: JSON.parse(row.files) as string[] } : {}),
+    ...(row.conversation ? { conversation: JSON.parse(row.conversation) as MeetingConversationLink } : {}),
+    ...(row.post_minutes ? { postMinutes: JSON.parse(row.post_minutes) as MeetingPostMinutesSettings } : {}),
+    access: row.access as MeetingRecord["access"], guests: Boolean(row.guests),
+    ...(row.allow_attending_agents === 0 || row.allow_attending_agents === false ? { allowAttendingAgents: false } : {}),
+    ...(schedule ? { calendarSchedule: { event: schedule.event, series: schedule.series, cancelled: schedule.cancelled } } : {}),
+    ...(row.auto_capture ? { autoCapture: JSON.parse(row.auto_capture) as MeetingAutoCapture } : {}),
+    createdBy: row.created_by, createdAt: Number(row.created_at), revision: Number(row.revision),
+  };
+  if (schedule?.backfilled && schedule.series) {
+    Object.assign(record, linkedScheduleTime(schedule.series.time, record.timeZone), { recurrence: schedule.series.recurrence });
+  }
+  return record;
+}
 
 export interface MessageRow { id: string; workspace_id: string; meeting_id: string; call_id: string; author: string; author_name: string; body: string; at: number | string; by_agent?: number | boolean }
 export const messageColumns = "id, workspace_id, meeting_id, call_id, author, author_name, body, at, by_agent";

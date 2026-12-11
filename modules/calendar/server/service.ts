@@ -390,6 +390,11 @@ export function eventCapabilities(options: {
     const around = roughly(recurrenceId);
     return expandSeries(time, series, { from: instant(around - SLACK), to: instant(around + SLACK), viewerZone: "UTC" }).find((occurrence) => occurrence.recurrenceId === recurrenceId)?.time ?? series.time;
   }
+  async function checkEventVersion(store: CalendarRepository, record: EventRecord) {
+    if ((await store.event(record.workspace, record.id, "update"))?.version !== record.version) {
+      throw new WorkspaceError("conflict", "The event changed while saving. Read it again and retry.");
+    }
+  }
   async function syncMeeting(context: ExecutionContext, record: EventRecord, cancelled = false) {
     const sync = options.meetAttendeeSync?.();
     if (!sync?.applySchedule) return;
@@ -902,6 +907,7 @@ export function eventCapabilities(options: {
         const changed = changedTime ? await tell(context, "changed", next, [...before.attendees, ...previous.filter((person) => extras.includes(person))], when, rid) : async () => {};
         const invite = await tell(context, "new", next, extras.filter((person) => !previous.includes(person)), when, rid);
         await repository.atomically(async (store) => {
+          await checkEventVersion(store, before);
           if (changedTime && next.resources?.length) {
             const activeIds = new Set((await store.resources(context.workspace)).filter((r) => r.active).map((r) => r.id));
             const existingIds = next.resources.map((r) => r.resourceId).filter((id) => activeIds.has(id));
@@ -943,6 +949,7 @@ export function eventCapabilities(options: {
         const moved = changedTime || recurrence !== undefined ? await tell(context, "changed", later, both(later.attendees, before.attendees)) : async () => {};
         const invite = await tell(context, "new", later, without(later.attendees, before.attendees));
         await repository.atomically(async (store) => {
+          await checkEventVersion(store, before);
           if (target) await kept(store, target);
           await store.putEvent(earlier);
           await syncMeeting(context, earlier);
@@ -964,7 +971,19 @@ export function eventCapabilities(options: {
           if (attendees || moves) {
             later = await applyAutoDeclinesForAttendees(store, time, context.workspace, later, Boolean(moves));
           }
+          const rooms = options.meetAttendeeSync?.();
+          if (rooms?.splitSchedule) {
+            const attachments = [];
+            for (const link of later.attachments) {
+              if (link.type !== "meet.meeting") { attachments.push(link); continue; }
+              const split = () => rooms.splitSchedule!(context, link.id, earlier.id, later.id);
+              const newRoom = await (memberships?.withTransactionReads ? memberships.withTransactionReads(split) : split());
+              attachments.push(newRoom ? { ...link, id: newRoom } : link);
+            }
+            later = { ...later, attachments };
+          }
           await store.putEvent(later);
+          await syncMeeting(context, later);
           for (const pref of await store.reminders(context.workspace, earlier.id)) await store.saveReminder(context.workspace, later.id, { ...pref, selection: randomUUID() });
           await saveReminder(store, context, later.id, input.reminderMinutes);
           await publish(context, calendarEvents.eventUpdated.type, earlier, { event: earlier.id, version: earlier.version, scope, recurrenceId, fields: ["recurrence"] });
@@ -989,6 +1008,7 @@ export function eventCapabilities(options: {
       const moved = retimedNow ? await tell(context, "changed", after, both(after.attendees, before.attendees)) : async () => {};
       const invite = await tell(context, "new", after, without(after.attendees, before.attendees));
       await repository.atomically(async (store) => {
+        await checkEventVersion(store, before);
         if (target) await kept(store, target);
         if (input.resources !== undefined || (retimedNow && after.resources?.length)) {
           let requestedIds: string[];
@@ -1009,6 +1029,10 @@ export function eventCapabilities(options: {
           after = await applyAutoDeclinesForAttendees(store, time, context.workspace, after, retimedNow);
         }
         await store.putEvent(after);
+        if (input.attachments) {
+          const removed = before.attachments.filter(old => old.type === "meet.meeting" && !after.attachments.some(link => link.type === old.type && link.id === old.id));
+          await syncMeeting(context, { ...before, attachments: removed }, true);
+        }
         await syncMeeting(context, after);
         await saveReminder(store, context, after.id, input.reminderMinutes);
         await publish(context, calendarEvents.eventUpdated.type, after, { event: after.id, version: after.version, scope: "all", fields });
@@ -1042,6 +1066,7 @@ export function eventCapabilities(options: {
           alone.push(await tell(context, "cancelled", record, entry.attendees.filter((person) => !record.attendees.includes(person)), occurrenceTime(series, entry.recurrenceId), entry.recurrenceId));
         }
         await repository.atomically(async (store) => {
+          await checkEventVersion(store, record);
           await store.removeEvent(context.workspace, record.id);
           await syncMeeting(context, record, true);
           await publish(context, calendarEvents.eventDeleted.type, record, { event: record.id, scope: "all" });
@@ -1065,6 +1090,7 @@ export function eventCapabilities(options: {
       // One occurrence cancelled: everyone invited to it hears of that occurrence alone, with a CANCEL that names it (RFC 5546).
       const cancelled = scope === "this" ? await tell(context, "cancelled", { ...record, version: after.version }, invitedTo(record, rid), occurrenceTime(series, rid), rid) : async () => {};
       await repository.atomically(async (store) => {
+        await checkEventVersion(store, record);
         await store.putEvent(after);
         await syncMeeting(context, after);
         await publish(context, calendarEvents.eventDeleted.type, after, { event: after.id, version: after.version, scope, recurrenceId });

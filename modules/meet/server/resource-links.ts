@@ -91,7 +91,7 @@ export function meetResourceLinkResolver(options: {
             }
           }
         }
-        if (!meeting || meeting.workspace !== context.workspace) {
+        if (!meeting || meeting.calendarSchedule?.cancelled || meeting.workspace !== context.workspace) {
           results.push(restrictedOf(item));
           continue;
         }

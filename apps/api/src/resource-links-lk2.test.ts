@@ -145,10 +145,10 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assertStrictlyRestricted(crossOrgEvent, "calendar.event", event.id, "calendar cross-org");
 
       // 2. Meet meeting (`meet.meeting`)
-      const { meeting } = await ok<{ meeting: { id: string; code: string } }>(
+      const { meeting } = await ok<{ meeting: { id: string; code: string; calendarEventId: string } }>(
         "meet.meeting.create",
         {
-          title: "Executive Roadmap Sync",
+          title: "Executive Roadmap Sync", start: Date.UTC(2027, 5, 1, 12), end: Date.UTC(2027, 5, 1, 13),
           invitees: ["bob"],
           access: "restricted",
           guests: false,
@@ -381,6 +381,10 @@ for (const engine of ["sqlite", "postgres"] as const) {
       for (let i = 0; i < batchRefs.length; i++) {
         assertStrictlyRestricted(carolBatch[i], batchRefs[i]!.ref.type, batchRefs[i]!.ref.id, `batch[${i}]`);
       }
+      await ok("calendar.event.delete", { event: meeting.calendarEventId }, ada);
+      const removed = await links.resolve(bobCtx, [parsedMeetByCode!, parsedMeetById!]);
+      assertStrictlyRestricted(removed[0], "meet.meeting", meeting.code, "cancelled meeting code");
+      assertStrictlyRestricted(removed[1], "meet.meeting", meeting.id, "cancelled meeting id");
     },
   );
 }

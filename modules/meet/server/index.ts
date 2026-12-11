@@ -57,8 +57,8 @@ import { createCallLiveTranslation, MEET_INTERPRETATION_SPEECH_USE } from "./tra
 import { MODELS, translateFeatures } from "@open-workspace/server-core/models";
 import { createInteractionService } from "./interaction.ts";
 import { createPresentationService } from "./presentation.ts";
-import { MEET_REPOSITORY, meetingAccess, type MeetingAccess, type MeetingRecord } from "./repository.ts";
-import { createMeetService, MEETING_ORIGIN, type MeetingView } from "./service.ts";
+import { MEET_REPOSITORY, linkedScheduleTime, meetingAccess, type MeetingAccess, type MeetingRecord } from "./repository.ts";
+import { createMeetService, MEETING_ORIGIN, newCode, type MeetingView } from "./service.ts";
 import settingsZhCN from "./settings.zh-CN.ts";
 import featuresZhCN from "./features.zh-CN.ts";
 
@@ -498,6 +498,15 @@ export const meet: ServerModule = {
     });
     const eventBus = services.find(EVENTS);
     eventBus?.subscribe({
+      name: "meet.calendar.admission",
+      types: ["meet.meeting.changed"],
+      wants: event => (event.data as { fields?: string[] }).fields?.includes("schedule") === true,
+      async handle(event) {
+        const { meeting } = event.data as { meeting: string };
+        await calls.revisit({ workspace: event.workspace, actor: SYSTEM_ACTOR, scopes: [], channel: "automation", requestId: event.id }, { type: MEETING_ORIGIN, id: meeting });
+      },
+    });
+    eventBus?.subscribe({
       name: "meet.afterMeeting.minutesReady",
       types: ["minutes.summary.ready"],
       wants: (event) => event.module === "minutes" && Boolean((event.data as { summary?: string }).summary),
@@ -542,29 +551,29 @@ export const meet: ServerModule = {
     services.provide(CALL_ATTENDEE_NOTES, agent.attendeeNotesPort);
     services.provide(MEET_ATTENDEE_SYNC, {
       ...agent.attendeeSyncPort,
+      async splitSchedule(caller, id, previousEvent, nextEvent) {
+        const room = await repository.meeting(caller.workspace, id);
+        if (!room || room.calendarSchedule?.event !== previousEvent || room.calendarSchedule.cancelled) return;
+        // A split has its own guest list, access policy and cancellation lifecycle. Past calls keep the original room.
+        const next: MeetingRecord = { ...room, id: randomUUID(), code: newCode(), revision: 1,
+          createdAt: timeService ? epochMilliseconds(timeService.now()) : Date.now(), calendarSchedule: { event: nextEvent } };
+        while (!await repository.insertMeeting(next)) { next.id = randomUUID(); next.code = newCode(); }
+        return next.id;
+      },
       // Called inside Calendar's transaction after its normal permission and optimistic version checks.
       async applySchedule(caller, id, schedule) {
         const projected = await repository.projectSchedule(caller.workspace, id, room => {
-          if (room.host !== schedule.organizer || room.calendarSchedule?.cancelled) return;
+          if (room.calendarSchedule?.cancelled) return;
           if (room.calendarSchedule && room.calendarSchedule.event !== schedule.event) return;
-          if (!room.calendarSchedule && caller.actor.id !== room.host) return;
-          const when = schedule.series.time;
-          const time = timeService ?? createTimeService();
-          const zone = when.kind === "zoned" ? when.timeZone : room.timeZone;
-          const toMillis = (value: string) => {
-            if (when.kind === "instant") return Date.parse(value);
-            const local = when.kind === "allDay" ? value + "T00:00:00" : value;
-            const result = time.toInstant(local, zone, when.kind === "zoned" ? when.dst : { skipped: "shiftForward", repeated: "earlier" });
-            if (!result.instant) throw new WorkspaceError("invalid_input", "The event time cannot be scheduled in this time zone.");
-            return epochMilliseconds(result.instant);
-          };
+          if (!room.calendarSchedule && (caller.actor.id !== room.host || schedule.organizer !== room.host || schedule.cancelled)) return;
           const editing = editingSchedule.getStore();
           const pending = editing?.id === room.id && editing.workspace === room.workspace ? editing : undefined;
           if (pending && pending.revision !== room.revision + 1) {
             throw new WorkspaceError("conflict", "The meeting changed while you were editing its schedule. Reload it and try again.");
           }
           const revision = room.calendarSchedule ? room.revision + 1 : room.revision;
-          return { ...(pending ?? room), title: schedule.title, start: toMillis(when.start), end: toMillis(when.end), timeZone: zone,
+          return { ...(pending ?? room), title: schedule.title, ...linkedScheduleTime(schedule.series.time, room.timeZone, timeService),
+            cohosts: (pending ?? room).cohosts.filter(person => schedule.attendees.includes(person)),
             recurrence: schedule.series.recurrence, invitees: schedule.attendees.filter(person => person !== room.host),
             calendarSchedule: { event: schedule.event, series: schedule.series, ...(schedule.cancelled ? { cancelled: true } : {}) }, revision };
         });

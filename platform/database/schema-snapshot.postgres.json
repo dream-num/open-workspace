@@ -1329,10 +1329,10 @@
     },
     "832": {
       "name": "meet: link the organizer calendar schedule to its room",
-      "sha256": "4e03261edd475753bb7949b3045a26803b2c9811f45afc7540c369ffd73815f8"
+      "sha256": "ec3d4aed2832c851f9f6432e9ab5661f9a6068b21f6145e34cdb523a60018121"
     }
   },
-  "migrationsHash": "5a14452a64f70bce27dcfc617ced259c514e56996211bfdc858db1bf96dbec72",
+  "migrationsHash": "7ec5290439fb44e72458da2f0099c3a3922fc1a5757ebb0a2eec26b376b3d52d",
   "schemaVersion": 1,
   "tables": {
     "account_links": {

@@ -205,6 +205,48 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal((await w.as("bob")("meet.session.join", { code: meeting.code })).status, 404);
   });
 
+  test(`${engine}: a split calendar series keeps independent rooms and retires removed links`, async t => {
+    const w = await workspace(t, engine);
+    const host = w.as("ada");
+    const room = await w.meeting("ada", { timeZone: "UTC", cohosts: ["bob"], access: "restricted" });
+    const read = async (meeting: string) => {
+      const result = await host("meet.meeting.get", { meeting });
+      assert.equal(result.status, 200, JSON.stringify(result.body));
+      return result.body.meeting;
+    };
+    const first = await read(room.id);
+    const event = first.calendarEventId;
+    const getEvent = async (id: string) => (await host("calendar.event.get", { event: id })).body;
+    const edit = async (id: string, patch: object) => {
+      const result = await host("calendar.event.update", { event: id, expectedVersion: (await getEvent(id)).version, ...patch });
+      assert.equal(result.status, 200, JSON.stringify(result.body));
+      return result.body.event;
+    };
+    w.advanceMs(31 * 60_000);
+    assert.equal((await read(room.id)).occurrence.start, "2026-12-17T09:00:00.000Z");
+    const on = (day: string) => `2026-12-${day}T09:00:00`;
+    const time = (day: string) => ({ kind: "zoned", timeZone: "UTC", start: `2026-12-${day}T11:00:00`, end: `2026-12-${day}T11:30:00` });
+    await edit(event, { scope: "this", recurrenceId: on("17"), time: time("17") });
+    assert.equal((await read(room.id)).occurrence.start, "2026-12-17T11:00:00.000Z");
+    const split = await edit(event, { scope: "following", recurrenceId: on("24"), title: "New series", time: time("24"), attendees: ["carol"] });
+    const laterRoom = split.attachments.find((entry: { type: string }) => entry.type === "meet.meeting").id;
+    assert.notEqual(laterRoom, room.id);
+    const later = await read(laterRoom);
+    assert.equal(later.calendarEventId, split.id);
+    assert.deepEqual(later.cohosts, []);
+    assert.deepEqual(later.invitees, ["carol"]);
+    assert.equal((await host("calendar.event.delete", { event, scope: "this", recurrenceId: on("17") })).status, 200);
+    assert.equal((await read(room.id)).occurrence, undefined);
+    assert.equal((await read(laterRoom)).occurrence.start, "2026-12-24T11:00:00.000Z");
+    const replacement = await w.meeting("ada", { calendarEvent: false });
+    await edit(split.id, { attachments: [{ type: "meet.meeting", id: replacement.id }] });
+    assert.equal((await host("meet.meeting.get", { meeting: laterRoom })).status, 404);
+    assert.equal((await read(replacement.id)).calendarEventId, split.id);
+    await edit(split.id, { attachments: [] });
+    assert.equal((await host("meet.meeting.get", { meeting: replacement.id })).status, 404);
+    assert.equal((await read(room.id)).calendarEventId, event);
+  });
+
   test(`${engine}: HAT-42 & HAT-43 — calendar-linked 3-item agenda, previous open items, missing invitee, opening, 80%/100% warnings & +5m extension`, async (t) => {
     const w = await workspace(t, engine);
     const m = await w.meeting("ada");

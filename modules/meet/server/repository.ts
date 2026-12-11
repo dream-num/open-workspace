@@ -5,6 +5,9 @@ import type { ActionFollowupState, MeetingConversationLink, MeetingMinutesPostPr
 import type { AppearanceTouchUp, MeetingAutoCapture } from "@open-workspace/core/call-management";
 import type { RecordingQuality } from "@open-workspace/core/call-artifacts";
 import type { LocaleTag } from "@open-workspace/core/localization";
+import type { EventTime } from "@open-workspace/intl/recurrence";
+import { createTimeService, epochMilliseconds, icalendarDstPolicy } from "@open-workspace/intl/time";
+import { WorkspaceError } from "@open-workspace/core/errors";
 import { token } from "@open-workspace/server-core/module";
 
 /*
@@ -26,6 +29,19 @@ export type MeetingAccess = (typeof meetingAccess)[number];
 export interface MeetingLanguages {
   caption?: LocaleTag;
   transcription?: LocaleTag;
+}
+
+/** Resolve Calendar wall times consistently for live projections and pre-link rooms read after migration. */
+export function linkedScheduleTime(when: EventTime, roomZone: string, clock = createTimeService()) {
+  const timeZone = when.kind === "zoned" ? when.timeZone : roomZone;
+  const millis = (value: string) => {
+    if (when.kind === "instant") return Date.parse(value);
+    const local = when.kind === "allDay" ? value + "T00:00:00" : value;
+    const result = clock.toInstant(local, timeZone, when.kind === "zoned" ? when.dst : icalendarDstPolicy);
+    if (!result.instant) throw new WorkspaceError("invalid_input", "The event time cannot be scheduled in this time zone.");
+    return epochMilliseconds(result.instant);
+  };
+  return { start: millis(when.start), end: millis(when.end), timeZone };
 }
 
 export interface MeetingRecord {

@@ -199,7 +199,7 @@ export function createMeetService(options: {
     if (meeting.start === undefined) return undefined;
     const local = (at: number) => time.toLocal(instant(at), meeting.timeZone);
     if (meeting.calendarSchedule?.series && meeting.recurrence) {
-      const next = expandSeries(time, meeting.calendarSchedule.series, { from: instant(at - Math.max(0, (meeting.end ?? meeting.start) - meeting.start)), to: instant(at + AHEAD), viewerZone: meeting.timeZone, limit: 1 })[0];
+      const next = expandSeries(time, meeting.calendarSchedule.series, { from: instant(at), to: instant(at + AHEAD), viewerZone: meeting.timeZone, limit: 1 + (meeting.calendarSchedule.series.overrides?.length ?? 0) })[0];
       return next ? { start: next.start, end: next.end, local: local(epochMilliseconds(next.start)) } : undefined;
     }
     if (!meeting.recurrence) {
@@ -211,7 +211,7 @@ export function createMeetService(options: {
       const [next] = expandSeries(time, {
         uid: meeting.id, recurrence: meeting.recurrence,
         time: { kind: "zoned", start, end: addLocal(start, length), timeZone: meeting.timeZone, dst: { skipped: "shiftForward", repeated: "earlier" } },
-      }, { from: instant(at - length), to: instant(at + AHEAD), viewerZone: meeting.timeZone, limit: 1 });
+      }, { from: instant(at), to: instant(at + AHEAD), viewerZone: meeting.timeZone, limit: 1 });
       if (!next || next.time.kind !== "zoned") return undefined;
       return { start: next.start, ...(meeting.end !== undefined ? { end: next.end } : {}), local: local(epochMilliseconds(next.start)) };
     } catch {

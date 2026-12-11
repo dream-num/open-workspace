@@ -206,6 +206,7 @@ export interface LinkedMeetingSchedule {
   cancelled?: boolean;
 }
 export interface MeetAttendeeSync {
+  splitSchedule?(context: ExecutionContext, meeting: string, previousEvent: string, nextEvent: string): Promise<string | undefined>;
   applySchedule?(context: ExecutionContext, meeting: string, schedule: LinkedMeetingSchedule): Promise<void>;
   syncFromEvent(context: ExecutionContext, input: { meeting: string; enabled: boolean; update?: string }): Promise<{ allowed: true; agentName?: string } | { allowed: false; reason: string }>;
   meetingAllowance(workspace: string, meeting: string): Promise<{ allowed: boolean; reason?: string }>;

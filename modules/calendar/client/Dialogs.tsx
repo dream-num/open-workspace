@@ -129,7 +129,8 @@ export function EventDetails({ occurrence, anchor, highlighted, calendars, zone,
   useEffect(() => {
     void calendarApi.event(occurrence.event).then((loaded) => {
       setEvent(loaded);
-      const mine = loaded.responses?.find((entry) => entry.person === me && (entry.recurrenceId === occurrence.recurrenceId || !entry.recurrenceId));
+      const mine = loaded.responses?.find(entry => entry.person === me && entry.recurrenceId === occurrence.recurrenceId)
+        ?? loaded.responses?.find(entry => entry.person === me && !entry.recurrenceId);
       if (mine) {
         setResponse(mine.response);
         if (mine.update !== undefined) setUpdateText(mine.update);

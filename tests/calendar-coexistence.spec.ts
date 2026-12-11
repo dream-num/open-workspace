@@ -227,7 +227,8 @@ test("Admin › Apps › Calendar and External calendars render completely in zh
     await page.getByRole("button", { name: "外部日历", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "外部日历", exact: true });
     await expect(dialog).toBeVisible();
-    await expect(dialog).toContainText("仅同步用于注意力节律与工作区排程的最小忙闲时间段");
+    await expect(dialog).toContainText("默认只保存忙闲时段");
+    await expect(dialog).toContainText("单独开启会议双向同步后，会议详情将保存到你的 OWS 私人日历");
 
     const missingCalendar = await page.evaluate(() =>
       (globalThis as unknown as { openWorkspaceMessages: { missing: (locale: string) => Missing } }).openWorkspaceMessages.missing("zh-CN"));

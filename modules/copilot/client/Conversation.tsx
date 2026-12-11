@@ -20,7 +20,7 @@ import { viewerFor } from "@open-workspace/client-core/uploads";
 import type { VoiceHeard } from "@open-workspace/client-core/voice";
 import { MAX_COPILOT_ATTACHMENTS, PendingAttachmentTray, TurnAttachments, type PendingAttachment } from "./AttachmentCards";
 import { capability, useAvailability, useOffered } from "./availability";
-import { DriveAttachmentPicker } from "./DriveAttachmentPicker";
+import { FilePicker } from "@open-workspace/client-core/files/FilePicker";
 import { DocCondense } from "./DocCondense";
 import { DocDraft, type OpenDoc } from "./DocDraft";
 import { DocProofread } from "./DocProofread";
@@ -1160,9 +1160,15 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
     {!picking && <SkillMenu mention={mention} onPick={write}/>}
     {privateThread && !going && <SelectedSources sources={turnSources} disabled={submitting}/>}
     {privateThread && !going && turnSources.catalog && !turnSources.ready && <p role="status" className="cp-source-status">{t("copilot.source.reselect")}</p>}
-    {drivePickerOpen && <DriveAttachmentPicker
-      existingIds={existingAttachmentIds}
-      onAdd={addDriveFiles}
+    {/* The workspace's one picker (OD3): files Copilot may read, not protected ones, up to the turn's limit. */}
+    {drivePickerOpen && <FilePicker
+      title={t("copilot.attachments.drivePickerTitle")}
+      action={t("copilot.attachments.add")}
+      multiple
+      limit={MAX_COPILOT_ATTACHMENTS}
+      already={[...existingAttachmentIds]}
+      uploadFolder={prepareUploadFolder}
+      onPick={({ files }) => { addDriveFiles(files); setDrivePickerOpen(false); requestAnimationFrame(() => field.current?.focus()); }}
       onClose={() => { setDrivePickerOpen(false); requestAnimationFrame(() => field.current?.focus()); }}
     />}
     {/* Typing or speaking into the composer ends an answer that is being read aloud. */}

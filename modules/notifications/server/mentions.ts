@@ -33,6 +33,10 @@ import type { NotificationsRepository, StoredPendingMention } from "./repository
  *   removed), is a new mention: held, shown to its author with Undo, and told again when the delay ends. Nothing here
  *   asks what the person did with the notification of the earlier one, so what its author sees, and whether the person
  *   is told, never depend on it: told once per mention, not once per person and place (PEO-006).
+ * - A module that knows its mentions by ids of their own says when one is back rather than new (`putBackAfter`, MN2: an
+ *   Undo and Redo, a cut and paste). That is the same mention, whoever put it back: held again while the delay from when
+ *   it was first made, or the one it was held for here, still runs, and telling nobody after it, told before or not.
+ *   The first needs no row, since the row of a mention long ended is gone.
  * - When the delay ends, the task marks the row as being told, from which moment it can no longer be taken back, asks
  *   once more whether the person still belongs to the organization and may still read the place (a mention grants
  *   nothing, PEO-005), and tells them through the same `notify` as everything else. If that cannot be asked now the
@@ -77,7 +81,9 @@ export interface MentionToHold {
    * due (`MENTION_ALERTS`). Where it tells nothing, its app only hears that the delay ended (`notifications.mention.told`).
    */
   alert?: boolean;
-  /** The order of the event that made it: its place in the outbox. */
+  /** The mention is back, not new: how long after it was first made, in milliseconds. */
+  putBackAfter?: number;
+  /** The order of the event that made it: its place in the outbox, or the one its module gave. */
   order: number;
 }
 
@@ -303,6 +309,9 @@ export function createMentionHolds(options: MentionHoldOptions): MentionHolds {
       // Whoever names themselves is told nothing, held or not.
       if (!mention.person || (!request.includeActor && mention.person === request.actor)) return "nothing";
       const seconds = await delay(workspace);
+      // Back after its delay would have ended: whoever it names was told of it, or was not to be. Never told again.
+      const putBack = mention.putBackAfter !== undefined;
+      const late = putBack && mention.putBackAfter! >= seconds * 1000;
       await sweep();
       const at = now();
       const pending: StoredPendingMention = {
@@ -321,7 +330,7 @@ export function createMentionHolds(options: MentionHoldOptions): MentionHolds {
         const everyone = await store.mentionOf(workspace, "", request.key);
         if (everyone && order <= everyone.order) return "nothing" as const;
         const kept = await store.mentionOf(workspace, mention.person, request.key);
-        if (!kept) return undefined;
+        if (!kept) return late ? "nothing" as const : undefined;
         // The mention's own event of the same request, while its alert is held: what it asks is told in the alert's place
         // where the alert turns out to tell nothing (Chat's mention event of a member who muted the conversation is still
         // told on the bell, as before MN1). Whether it does is asked only when it is due. Handled the other way round, the
@@ -336,9 +345,18 @@ export function createMentionHolds(options: MentionHoldOptions): MentionHolds {
             return "kept" as const;
           }
         }
-        // Held already: one row per person and place, so a second mention there meanwhile adds nothing (DESIGN.md, Open).
         // Handed on again, or older than what the row has seen, such as the removal handled before it: nothing.
-        if (kept.state === "held" || order <= kept.order) return "kept" as const;
+        if (order <= kept.order) return "kept" as const;
+        // Held already: one row per person and place, so a second mention there meanwhile adds nothing (DESIGN.md, Open)
+        // but its order. A removal from between the two, handled after both, is then known to be older, and drops nothing.
+        if (kept.state === "held") {
+          if (kept.claimedAt === undefined) await store.putMention({ ...kept, order });
+          return "kept" as const;
+        }
+        // Back in its place: held again only where it was taken out before anyone was told. Told, or refused when its
+        // delay ended, it has had its telling. A delivery can be behind the place itself, so the delay it was held for
+        // here counts too: its person was not told before that ended.
+        if (putBack) return kept.state === "told" || kept.reason === "access" || (late && at >= kept.dueAt) ? "kept" as const : undefined;
         // Another event of the mention the row was made from: one request names a person at a place once, though a
         // module may say so in two events (Chat asks for the alert and publishes the mention). A telling, an Undo, or a
         // drop when the delay ended has no order of its own among the events, so a later one of them is no newer mention.

@@ -507,6 +507,73 @@ test("a module's own order of a mention's events wins over the order they reach 
   assert.equal((await holds.pending(as("ada"))).mentions.length, 1);
 });
 
+test("a mention taken out and put back within its delay is told once, in whatever order its three events are handed on (MN2)", async () => {
+  // Ada picks Bob (revision 7), Carol cuts him out (8) and pastes him back (9) two seconds after the pick.
+  const events = () => ({
+    made: envelope("exchange", "exchange.mention.created", { mention: place("bob", "r1"), author: { id: "ada", kind: "person" }, readable: true, order: 7 }, { requestid: "ada-session" }),
+    taken: envelope("exchange", "exchange.mention.removed", { mention: place("bob", "r1"), order: 8 }, { actorid: "carol", requestid: "carol-session" }),
+    back: envelope("exchange", "exchange.mention.created", { mention: place("bob", "r1"), author: { id: "ada", kind: "person" }, readable: true, order: 9, putBackAfter: 2000 },
+      { actorid: "carol", requestid: "carol-session" }),
+  });
+  for (const order of [["made", "taken", "back"], ["made", "back", "taken"], ["taken", "made", "back"], ["taken", "back", "made"], ["back", "made", "taken"], ["back", "taken", "made"]] as const) {
+    const { holds, handle, clock, work, titles } = await setUp();
+    const each = events();
+    for (const name of order) await handle(each[name]);
+    assert.equal((await holds.pending(as("ada"))).mentions.length, 1, `${order.join(", ")}: held, and shown to Ada, who picked him`);
+    assert.deepEqual((await holds.pending(as("carol"))).mentions, [], `${order.join(", ")}: not Carol's to undo`);
+    clock.now += 5000;
+    await work();
+    assert.deepEqual(await titles("bob"), ["Ada Lovelace mentioned you in a comment"], order.join(", "));
+    // Any of them handed on again says nothing new.
+    for (const name of order) await handle(each[name]);
+    clock.now += 60_000;
+    await work();
+    assert.equal((await titles("bob")).length, 1, `${order.join(", ")}: once`);
+  }
+});
+
+test("a mention put back once its delay would have ended tells nobody, told before or not, by any session and however long after (MN2)", async () => {
+  const made = (order: number, more: object = {}, request = "ada-session") =>
+    envelope("exchange", "exchange.mention.created", { mention: place("bob", "r1"), author: { id: "ada", kind: "person" }, readable: true, order, ...more }, { requestid: request });
+  const taken = (order: number, request = "ada-session") => envelope("exchange", "exchange.mention.removed", { mention: place("bob", "r1"), order }, { requestid: request });
+  const { holds, handle, clock, work, titles } = await setUp();
+  await handle(made(1));
+  clock.now += 5000;
+  await work();
+  assert.equal((await titles("bob")).length, 1);
+  // Cut and pasted back by another session right after it was told.
+  await handle(taken(2, "carol-session"));
+  await handle(made(3, { putBackAfter: 6000 }, "carol-session"));
+  // Days later, when the row that remembers the telling is gone, a version restore brings it back.
+  clock.now += 3 * 86_400_000;
+  await handle(made(4, { putBackAfter: 3 * 86_400_000 }, "carol-restore"));
+  await work();
+  clock.now += 60_000;
+  await work();
+  assert.deepEqual((await holds.pending(as("ada"))).mentions, []);
+  assert.equal((await titles("bob")).length, 1, "told once");
+
+  // Taken out within the delay and never told: put back after it, it still tells nobody.
+  const late = await setUp();
+  await late.handle(made(1));
+  await late.handle(taken(2));
+  late.clock.now += 5000;
+  await late.handle(made(3, { putBackAfter: 5000 }));
+  late.clock.now += 60_000;
+  await late.work();
+  assert.deepEqual(await late.titles("bob"), []);
+  // Told by a delay that ended while it was out for a moment: its three revisions within the delay, handled after it.
+  const slow = await setUp();
+  await slow.handle(made(1));
+  slow.clock.now += 5000;
+  await slow.work();
+  await slow.handle(taken(2));
+  await slow.handle(made(3, { putBackAfter: 4000 }, "another-session"));
+  slow.clock.now += 60_000;
+  await slow.work();
+  assert.equal((await slow.titles("bob")).length, 1);
+});
+
 test("a removal handled before its mention still wins, and an event handed on again reopens nothing (events come in no order, at least once)", async () => {
   const { holds, handle, clock, work, published, titles, service } = await setUp();
   // Ada names Bob and takes the name out again at once; the worker hands the removal on first.

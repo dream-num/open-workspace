@@ -51,6 +51,7 @@ interface Mention {
   readable?: boolean;
   reason?: string;
   order?: number;
+  putBackAfter?: number;
 }
 interface ChatNotice { conversation?: string; thread?: string | null; message?: string; reason?: string; person?: string }
 interface Invitation { call?: string; invitee?: string; expiresAt?: number; state?: string }
@@ -117,13 +118,13 @@ export function mentionOf(event: EventEnvelope, order: number): MentionToHold | 
   const request = requestOf(event);
   if (!request) return undefined;
   if (MENTION.test(event.type)) {
-    const { mention, author, readable } = event.data as Mention;
+    const { mention, author, readable, putBackAfter } = event.data as Mention;
     const anchor = mention?.anchor?.kind && mention.anchor.id ? { kind: mention.anchor.kind, id: mention.anchor.id } : undefined;
     // Whoever may take it back is the person: where an agent wrote it, the person it acted for (PEO-008).
     const owner = author?.for ?? author?.id ?? request.actor;
     // In Chat the message was told of at once by the conversation's own rules: the mention takes that telling's place.
     return { person: request.recipients[0], ...(owner ? { author: owner } : {}), ...(request.resource ? { resource: request.resource } : {}), ...(anchor ? { anchor } : {}), readable: readable !== false, request,
-      ...(request.resource?.type === "chat.conversation" ? { replaces: true } : {}), order };
+      ...(request.resource?.type === "chat.conversation" ? { replaces: true } : {}), ...(putBackAfter !== undefined ? { putBackAfter } : {}), order };
   }
   if (event.type === "chat.alert.requested") {
     const { message } = event.data as ChatNotice;

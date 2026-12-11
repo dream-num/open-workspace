@@ -80,6 +80,13 @@ export interface MentionCreated {
    * Absent: the outbox's order. A module that gives it gives it on every event of that mention.
    */
   order?: number;
+  /**
+   * Where the name was not newly put in but is back, such as by an Undo and Redo or a cut and paste, in a module that
+   * knows its mentions by ids of their own (MN2): how long after the mention was first made, in milliseconds. It is
+   * the same mention, not a new one: held again where its delay would not have ended yet, with `author` still whoever
+   * made it, and otherwise telling nobody. Absent: a mention newly made.
+   */
+  putBackAfter?: number;
 }
 
 const text = (description: string) => ({ type: "string", minLength: 1, description });
@@ -114,6 +121,7 @@ export const mentionCreatedSchema: JsonSchema & { type: "object" } = {
     },
     readable: { type: "boolean", description: "Whether the person named could read the place; if not, they are told only that they were mentioned." },
     order: { type: "integer", minimum: 0, description: "The order of this event among the events of the same mention, such as the document's revision; absent, the order they were published in." },
+    putBackAfter: { type: "integer", minimum: 0, description: "Set when the mention is not new but back in its place, as after an Undo and Redo: how many milliseconds after it was first made. It tells its person only where its delay would not have ended yet." },
   },
 };
 

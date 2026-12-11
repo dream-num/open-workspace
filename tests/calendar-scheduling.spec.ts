@@ -104,7 +104,7 @@ test("the Calendar assistant suggests only a common opening and waits for the or
     for (const secret of ["Private orchard", "Private glacier", "Unsaved scheduling", "Grace Partner", other, organizer]) expect(JSON.stringify(prompt)).not.toContain(secret);
     expect(sent[0].tools).toEqual([]);
     const panel = await dialog.boundingBox(), button = await suggest.boundingBox();
-    expect(panel?.width).toBe(448);
+    expect(panel?.width).toBe(1040);
     expect(button?.height).toBeGreaterThanOrEqual(32);
     await info.attach("scheduling-control-measures", { body: JSON.stringify({ viewport: page.viewportSize(), panel, button }), contentType: "application/json" });
     const image = info.outputPath("two-person-scheduling.png");

@@ -59,6 +59,8 @@ Availability and reservation also use the registry for authenticated programs as
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
 
+Google coexistence reads availability on the configured calendar ID. With organization and personal write consent, creating an event can send a copy to that calendar, including its recurrence rule, all-day dates and an attached Open Meet link when the workspace has a public URL. Later edits, cancellations and guest replies are not reconciled between the two copies. Incoming Google events contribute busy spans only.
+
 ## Rules here
 
 - An invitation gives no access to a file it links

@@ -1,3 +1,5 @@
+import { MaterialButton } from "@open-workspace/client-core/ui/MaterialButton";
+import { Checkbox } from "@open-workspace/client-core/ui/Checkbox";
 import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { Modal } from "@open-workspace/client-core/shell";
@@ -60,7 +62,7 @@ export function ExternalCalendarsDialog({ onClose, onChanged }: {
     setProblem(undefined);
     setNotice(undefined);
     try {
-      await calendarApi.connectExternalAccount({
+      const account = await calendarApi.connectExternalAccount({
         connectionId,
         externalAccountLabel: accountLabel.trim(),
         ...(selectedConn?.kind === "caldav"
@@ -74,7 +76,7 @@ export function ExternalCalendarsDialog({ onClose, onChanged }: {
       setUsername("");
       setPassword("");
       setUserWriteEnabled(false);
-      const msg = t("calendar.coex.connectedToast");
+      const msg = t(account.lastSyncedAt ? "calendar.coex.connectedToast" : "calendar.coex.awaitingSync");
       setNotice(msg);
       await load();
       onChanged(msg);
@@ -162,7 +164,7 @@ export function ExternalCalendarsDialog({ onClose, onChanged }: {
                     </span>
                   </div>
                   <span className="cal-muted">
-                    {t("calendar.coex.busySpanSummary", { count: account.cachedBusyCount ?? 0 })}
+                    {account.lastSyncedAt ? t("calendar.coex.busySpanSummary", { count: account.cachedBusyCount ?? 0 }) : t("calendar.coex.awaitingSync")}
                   </span>
                   <label className="cal-coex-check">
                     <input type="checkbox" role="switch" checked={account.userWriteEnabled}
@@ -229,23 +231,23 @@ export function ExternalCalendarsDialog({ onClose, onChanged }: {
             ) : (
               <label>
                 <span>{t("calendar.coex.accessToken")}</span>
-                <input type="password" value={accessToken} onChange={(e) => setAccessToken(e.target.value)} autoComplete="new-password"
+                <input type="password" required value={accessToken} onChange={(e) => setAccessToken(e.target.value)} autoComplete="new-password"
                   placeholder={t("calendar.coex.accessTokenPlaceholder")}/>
               </label>
             )}
             <label className="cal-coex-check">
-              <input type="checkbox" checked={userWriteEnabled} onChange={(e) => setUserWriteEnabled(e.target.checked)}/>
+              <Checkbox checked={userWriteEnabled} onChange={(e) => setUserWriteEnabled(e.target.checked)}/>
               <span>{t("calendar.coex.userWriteToggle")}</span>
             </label>
-            <button type="submit" className="cal-filled" disabled={busy || !connectionId || !accountLabel.trim()}>
-              <Plus size={16} aria-hidden/> {t("calendar.coex.connectButton")}
-            </button>
+            <MaterialButton type="submit" variant="filled-tonal" icon={Plus} disabled={busy || !connectionId || !accountLabel.trim() || (selectedConn?.kind !== "caldav" && !accessToken.trim())}>
+              {t("calendar.coex.connectButton")}
+            </MaterialButton>
           </form>
         )}
       </section>
     </div>
     <div className="cal-dialog-actions">
-      <button type="button" className="cal-text-button" onClick={onClose}>{t("calendar.done")}</button>
+      <MaterialButton variant="text" onClick={onClose}>{t("calendar.done")}</MaterialButton>
     </div>
   </Modal>;
 }

@@ -1,5 +1,6 @@
 import { useSyncExternalStore, type ReactNode } from "react";
 import type { AttentionItemView } from "@open-workspace/core/attention";
+import { capabilityLabel } from "./capabilities";
 
 /*
  * Part K (K.4, K.5, K.8): Shared Attention Detail Panel store, snackbar with Undo,
@@ -15,6 +16,26 @@ export interface AttentionSnackbarNotice {
 }
 
 export type AttentionDetailRenderer = (item: AttentionItemView) => ReactNode;
+
+// A conversation can make room for the card beside a decision or above its composer.
+const cardHosts = new Set<HTMLElement>();
+const hostListeners = new Set<() => void>();
+export function attentionCardHost(node: HTMLElement | null) {
+  if (!node) return;
+  cardHosts.add(node);
+  for (const listener of hostListeners) listener();
+  return () => {
+    cardHosts.delete(node);
+    for (const listener of hostListeners) listener();
+  };
+}
+
+export function useAttentionCardHost() {
+  return useSyncExternalStore(
+    listener => { hostListeners.add(listener); return () => { hostListeners.delete(listener); }; },
+    () => [...cardHosts].at(-1),
+  );
+}
 
 let openDetailId: string | undefined;
 const detailListeners = new Set<() => void>();
@@ -139,5 +160,7 @@ const attentionDefaults: Record<string, string> = {
 };
 export function attentionDefaultText(t: (id: string) => string, text: string): string {
   const key = Object.hasOwn(attentionDefaults, text) ? attentionDefaults[text] : undefined;
-  return key ? t(`workspace.attention.defaultText.${key}`) : text;
+  if (key) return t(`workspace.attention.defaultText.${key}`);
+  const action = /^Action: ([\w-]+(?:\.[\w-]+)+)$/.exec(text);
+  return action ? capabilityLabel(t, action[1]) : text;
 }

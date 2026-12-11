@@ -31,6 +31,8 @@ Taken from the workspace's tokens, which hold Google's measured values for the h
 
 The bell and full list show the employee's current agent name beside its private messages, reminders, drafts awaiting review and approval requests. Renaming the agent or changing its face updates open lists. Its face waits for the employee, shows completed work, or shows a blocked run. Reduced motion keeps the corresponding still. The browser can show the same still in a desktop notification, while phone push carries the name and localized message.
 
+The workspace's attention card uses a 32px source mark, a 16px/24px title and 14px/20px supporting text. The floating card is up to 384px wide, has a 20px corner radius and sits 16px from the viewport edges. The in-conversation version uses a low container surface without elevation. A separate mute icon leaves **Later** and **View details** together at the end of the 40px Material action row. Urgent and important notices name their priority. Escape closes the snooze choices first.
+
 - The bell stands before the launcher in every header that has one: Drive's, the products' home pages, and every app's bar. It shows only where the workspace server answers and the organization has notifications on.
 - The count follows the live channel: a new notification raises it without a reload, and reading on another device lowers it.
 - Opening an entry marks it read and goes where it leads. Marking read or unread and removing keep the panel open.

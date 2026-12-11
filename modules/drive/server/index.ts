@@ -135,7 +135,7 @@ const fileEvent = (type: string, description: string, properties: Record<string,
 const fileEvents = [
   fileEvent("files.file.created", "A file, folder or shared drive was made: new, copied, uploaded or opened with an editor.",
     { id: { type: "string" }, kind: { type: "string" }, name: { type: "string" }, parentId: { type: ["string", "null"] } }),
-  fileEvent("files.file.changed", "A file was renamed, moved, starred, put in Trash or brought back. `fields` names what changed.",
+  fileEvent("files.file.changed", "A file was renamed, moved, starred, put in Trash or brought back, or the small picture lists show of it was drawn again (`preview`). `fields` names what changed.",
     { id: { type: "string" }, kind: { type: "string" }, fields: { type: "array", items: { type: "string" } } }),
   fileSavedEvent,
   filePartAddedEvent,

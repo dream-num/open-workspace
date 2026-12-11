@@ -384,6 +384,14 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
         await uploads.approvals?.syncAfterEditReset(by, mirrored.file, mirrored.reset.resetRequestsToWithdraw, mirrored.reset.resetApprovalIds);
       }
     },
+    keepPreview: (by, id, preview, revision) => repository.atomically(async (store) => {
+      const file = (await store.catalog(by.workspace)).find((entry) => entry.id === id);
+      if (!file || file.source || contentRevision(file) !== revision) return false;
+      const { owner, ownerName: _name, ...entry } = file;
+      await store.put(by.workspace, owner, { ...entry, preview });
+      await announce(by, "files.file.changed", { id, kind: entry.kind, fields: ["preview"] }, id);
+      return true;
+    }),
     save: async (caller, id, content, base, onSaved) => {
       await access.check(caller, id, "edit");
       await uploads.approvals?.assertUnlocked(caller.workspace, id);
@@ -401,7 +409,9 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
         await uploads.approvals?.assertUnlocked(workspace, id, store);
         const catalog = await store.catalog(workspace);
         const replaced = catalog.find((file) => file.id === id);
-        const entry = planSave(catalog, id, content.preview, Date.now(), base);
+        const planned = planSave(catalog, id, content.preview, Date.now(), base);
+        // Bytes that waited here for an editor have become the content just saved, so the file waits for none any more.
+        const entry = existing?.kind === "bytes" ? { ...planned, importName: undefined } : planned;
         await store.put(workspace, user, entry);
         await store.putContent(workspace, id, { kind: "snapshot", body: serialized });
         if (declared) await uploads.unused!.declare(store, workspace, { fileId: id, revision: contentRevision(entry), replaced: replaced && contentRevision(replaced), by: user }, declared, entry.savedAt);

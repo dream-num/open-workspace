@@ -77,6 +77,14 @@ export interface Documents {
    */
   mirror(by: Caller, id: string, content: SavedContent, collabRevision?: number, options?: { skipVersionTracking?: boolean }): Promise<void>;
   /**
+   * Keeps the small picture file lists show of a file, drawn by the module that owns its content after the content
+   * changed. Only while the content is still at `revision`: it answers whether it was kept. It is no change to the
+   * file: no date moves, no version is made, no approval starts again and no access is asked, so a module calls it
+   * for nobody in particular and never with anything a person gave. Lists are told as `files.file.changed` with the
+   * field `preview`.
+   */
+  keepPreview?(by: Caller, id: string, preview: string, revision: number): Promise<boolean>;
+  /**
    * Returns the active approval lock on a file when locked, so collaborative editors and Office tools can
    * refuse edits with a clear 409 conflict (BP55 Step 1).
    */

@@ -1308,7 +1308,7 @@ test("Option A side panel: calm header Tools menu, resize/expand with Escape col
   await expect(settingsDialog).toHaveCount(0);
 });
 
-test("Drive-backed attachments: local PNG upload into Copilot temporary files, Drive picker reference, multimodal vision input, and copilot.upload.prepare over HTTP and MCP", async ({ page, request }) => {
+test("Drive-backed attachments: local PNG upload into Copilot/<conversation>, Drive picker reference, multimodal vision input, and copilot.upload.prepare over HTTP and MCP", async ({ page, request }) => {
   const existingDoc = await tool(request, "office_document_create", {
     kind: "doc",
     name: "Launch Brief",
@@ -1329,7 +1329,7 @@ test("Drive-backed attachments: local PNG upload into Copilot temporary files, D
   await addButton.click();
   await expect(addMenu).toHaveCount(0);
 
-  // Uploading a valid 1x1 PNG creates "Copilot temporary files" via copilot.upload.prepare and renders a 56x56 thumbnail.
+  // Uploading a valid 1x1 PNG makes the conversation's folder via copilot.upload.prepare and renders a 56x56 thumbnail.
   const tinyPng = Buffer.from(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
     "base64",
@@ -1342,7 +1342,7 @@ test("Drive-backed attachments: local PNG upload into Copilot temporary files, D
     mimeType: "image/png",
     buffer: tinyPng,
   });
-  const prepared = (await (await prepareResponse).json()) as { folder: string };
+  const prepared = (await (await prepareResponse).json()) as { conversation: string; folder: string };
   expect(prepared.folder).toBeTruthy();
 
   const tray = side.locator(".cp-attachments-tray");
@@ -1355,16 +1355,15 @@ test("Drive-backed attachments: local PNG upload into Copilot temporary files, D
 
   type DriveEntry = { id: string; name: string; kind: string; parentId: string | null };
   const afterUpload = (await tool(request, "drive_file_list", {})) as DriveEntry[];
-  const tempFolder = afterUpload.find(
-    (entry) => entry.kind === "folder" && entry.name === "Copilot temporary files" && entry.parentId === null,
-  );
-  expect(tempFolder?.id).toBe(prepared.folder);
-  const uploadedImage = afterUpload.find(
-    (entry) => entry.parentId === tempFolder!.id && entry.name === "diagram.png",
-  );
+  // Nothing was said yet, so the conversation has no title to name its folder by.
+  const folder = afterUpload.find((entry) => entry.id === prepared.folder);
+  expect(folder).toMatchObject({ kind: "folder", name: "New conversation" });
+  expect(afterUpload.find((entry) => entry.id === folder!.parentId)).toMatchObject({ name: "Copilot", parentId: null });
+  expect(afterUpload.filter((entry) => entry.name === "Copilot temporary files")).toEqual([]);
+  const uploadedImage = afterUpload.find((entry) => entry.parentId === folder!.id && entry.name === "diagram.png");
   expect(uploadedImage).toMatchObject({ kind: "upload", name: "diagram.png" });
 
-  // Adding an existing Drive doc via "+" -> "Add from Drive" attaches a file card without duplicating it into the temp folder.
+  // Adding an existing Drive doc via "+" -> "Add from Drive" attaches a file card without duplicating it into the folder.
   await addButton.click();
   await side.getByRole("menu", { name: "Add to prompt" }).getByRole("menuitem", { name: "Add from Drive", exact: true }).click();
   const picker = page.getByRole("dialog", { name: "Add from Drive" });
@@ -1384,7 +1383,7 @@ test("Drive-backed attachments: local PNG upload into Copilot temporary files, D
   await expect(fileCard).toHaveAttribute("data-state", "ready");
 
   const afterPick = (await tool(request, "drive_file_list", {})) as DriveEntry[];
-  expect(afterPick.filter((entry) => entry.parentId === tempFolder!.id).map((entry) => entry.id)).toEqual([uploadedImage!.id]);
+  expect(afterPick.filter((entry) => entry.parentId === folder!.id).map((entry) => entry.id)).toEqual([uploadedImage!.id]);
   expect(afterPick.find((entry) => entry.id === existingDoc.id)?.parentId).toBeNull();
 
   // Submitting sends both attachment ids to copilot.run.start, renders clickable turn attachments, and passes vision + context to the model.
@@ -1394,8 +1393,9 @@ test("Drive-backed attachments: local PNG upload into Copilot temporary files, D
   );
   await composer(page).fill("Summarize the attached brief and diagram.");
   await composer(page).press("Enter");
-  const startPayload = (await startRequest).postDataJSON() as { prompt: string; attachments?: string[] };
+  const startPayload = (await startRequest).postDataJSON() as { prompt: string; session?: string; attachments?: string[] };
   expect(startPayload.attachments).toEqual([uploadedImage!.id, existingDoc.id]);
+  expect(startPayload.session).toBe(prepared.conversation);
 
   const turn = side.locator(".cp-turn").first();
   await expect(turn).toHaveAttribute("data-state", "done");
@@ -1440,13 +1440,31 @@ test("Drive-backed attachments: local PNG upload into Copilot temporary files, D
   expect(parts.some((part) => part.type === "text" && part.text?.includes("Summarize the attached brief and diagram."))).toBe(true);
   expect(parts.some((part) => part.type === "image_url" && Boolean(part.image_url?.url?.startsWith("data:image/png;base64,")))).toBe(true);
 
-  // copilot.upload.prepare is idempotent over HTTP and registered + callable on MCP.
-  const firstPrepare = await capability(request, "copilot.upload.prepare", {});
-  const secondPrepare = await capability(request, "copilot.upload.prepare", {});
+  // The first message gave the conversation its title, and the folder took it.
+  const afterTurn = (await tool(request, "drive_file_list", {})) as DriveEntry[];
+  expect(afterTurn.find((entry) => entry.id === prepared.folder)?.name).toBe("Summarize the attached brief and diagram.");
+  expect(afterTurn.filter((entry) => entry.name === "diagram.png").map((entry) => entry.parentId)).toEqual([prepared.folder]);
+  // A later upload in the conversation goes to the same folder.
+  const laterPrepare = page.waitForResponse((response) => response.url().endsWith("/capabilities/copilot.upload.prepare") && response.ok());
+  await side.locator('input[type="file"]').setInputFiles({ name: "later.txt", mimeType: "text/plain", buffer: Buffer.from("later") });
+  expect(await (await laterPrepare).json()).toEqual(prepared);
+  await expect(tray.locator(".cp-att-card", { hasText: "later.txt" })).toHaveAttribute("data-state", "ready");
+  // What is dragged over the conversation is said to be kept in Drive.
+  const drag = (type: string) => side.locator(".cp-conversation").evaluate((element, name) => {
+    const data = new DataTransfer();
+    data.items.add(new File(["x"], "x.txt"));
+    element.dispatchEvent(new DragEvent(name, { bubbles: true, cancelable: true, dataTransfer: data }));
+  }, type);
+  await drag("dragenter");
+  await expect(side.locator(".cp-drop-overlay")).toContainText("Saved to Copilot in your Drive");
+  await drag("dragleave");
+  await expect(side.locator(".cp-drop-overlay")).toHaveCount(0);
+
+  // copilot.upload.prepare answers the same folder for the same conversation over HTTP, and is registered + callable on MCP.
+  const sameConversation = { conversation: prepared.conversation };
+  const firstPrepare = await capability(request, "copilot.upload.prepare", sameConversation);
   expect(firstPrepare.status).toBe(200);
-  expect(secondPrepare.status).toBe(200);
-  expect(firstPrepare.body).toEqual({ folder: tempFolder!.id });
-  expect(secondPrepare.body).toEqual(firstPrepare.body);
+  expect(firstPrepare.body).toEqual(prepared);
 
   const mcpTools: { name: string }[] = [];
   let cursor: string | undefined;
@@ -1459,5 +1477,5 @@ test("Drive-backed attachments: local PNG upload into Copilot temporary files, D
     cursor = listed.result.nextCursor;
   } while (cursor);
   expect(mcpTools.some((entry) => entry.name === "copilot_upload_prepare")).toBe(true);
-  expect(await tool(request, "copilot_upload_prepare", {})).toEqual({ folder: tempFolder!.id });
+  expect(await tool(request, "copilot_upload_prepare", sameConversation)).toEqual(prepared);
 });

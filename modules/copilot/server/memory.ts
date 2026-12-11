@@ -167,15 +167,6 @@ export function memoryCopilot(): CopilotRepository {
       state.work.set(key(work.workspace, work.person), copy(work));
       return true;
     },
-    async tempUploadFolders() {
-      const results: { workspace: string; person: string; folder: string }[] = [];
-      for (const entry of state.work.values()) {
-        if (typeof entry.tempUploadFolder === "string" && entry.tempUploadFolder) {
-          results.push({ workspace: entry.workspace, person: entry.person, folder: entry.tempUploadFolder });
-        }
-      }
-      return results;
-    },
     async unplanned(before, limit) {
       return [...state.agents.values()].filter((agent) => (state.work.get(key(agent.workspace, agent.person))?.nextWake ?? -Infinity) < before)
         .sort((left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id)).slice(0, limit).map(({ workspace, person }) => ({ workspace, person }));

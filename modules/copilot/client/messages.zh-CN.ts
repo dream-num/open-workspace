@@ -1421,7 +1421,7 @@ export default {
   "copilot.attachments.pastedImage": "粘贴的图片",
   "copilot.attachments.defaultPrompt": "请查看已附加的文件。",
   "copilot.attachments.dropTitle": "拖放文件以附加",
-  "copilot.attachments.dropHint": "将保存至 Copilot 临时文件，保留 30 天",
+  "copilot.attachments.dropHint": "将保存到您的云端硬盘的“Copilot”文件夹",
   "copilot.attachments.maxReached": "每条消息最多可附加 {max} 个文件。",
   "copilot.attachments.maxTrimmed": "每条消息最多只能附加前 {max} 个文件。",
   "copilot.attachments.state.trashed": "已在回收站中 — 不可用",

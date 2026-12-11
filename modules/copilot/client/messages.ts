@@ -1414,7 +1414,7 @@ export default {
   "copilot.attachments.pastedImage": "Pasted image",
   "copilot.attachments.defaultPrompt": "Review the attached files.",
   "copilot.attachments.dropTitle": "Drop files to attach",
-  "copilot.attachments.dropHint": "Saved to Copilot temporary files for 30 days",
+  "copilot.attachments.dropHint": "Saved to Copilot in your Drive",
   "copilot.attachments.maxReached": "You can attach up to {max} files per message.",
   "copilot.attachments.maxTrimmed": "Only the first {max} files can be attached per message.",
   "copilot.attachments.state.trashed": "In Trash — unavailable",

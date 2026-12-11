@@ -55,7 +55,7 @@ import { mailConversation } from "./mail-conversation.ts";
 import type { Profiles } from "./profile.ts";
 import { identityAnswerSchema, identityProposal, introduceIdentity, checkSetupCall, readSetupSettings, setupEnvelope, setupSettings, setupTool, type SetupSettings } from "./setup-conversation.ts";
 import { attachmentsBlock, instructions, serverSkillsBlock, situation, skillsBlock } from "./prompt.ts";
-import { attachmentReadCapability, enrichRunAttachments, isRasterImageType, loadAttachmentImages, recordAttachments, resolveTurnAttachments, type AttachmentDocuments } from "./attachments.ts";
+import { attachmentReadCapability, enrichRunAttachments, isRasterImageType, loadAttachmentImages, recordAttachments, resolveTurnAttachments, titleUploads, uploadFolderOf, type AttachmentDocuments } from "./attachments.ts";
 import type { CopilotRepository, StoredRun, StoredSession } from "./repository.ts";
 import { serverSkillsForRun, type Skills } from "./skills.ts";
 import type { ServerSkills } from "@open-workspace/server-core/server-skills";
@@ -427,6 +427,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
   sessions(context: ExecutionContext, limit: number): Promise<SessionSummary[]>;
   session(id: string, context: ExecutionContext, deferSourceAnswers?: boolean): Promise<SessionView>;
   removeSession(id: string, context: ExecutionContext): Promise<boolean>;
+  /** The folder of the caller's Drive for uploads to one of their conversations, or to one not begun yet, whose id it names. */
+  uploadFolder(id: string | undefined, context: ExecutionContext): Promise<{ conversation: string; folder: string }>;
   /** Reconcile an unfinished task run only when its own queue task proves that it failed or was cancelled. */
   recover(): Promise<number>;
   /** Stop only the matching task on this worker, including after its source is no longer readable. */
@@ -449,6 +451,13 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
   const now = options.now ?? Date.now;
   let closed = false;
   const pendingCaptures = new Set<Promise<unknown>>();
+  /** An id a person or a program may start a conversation under, or name one by. */
+  function conversationId(id: string) {
+    if (!/^[A-Za-z0-9_-]{8,100}$/.test(id)) throw new WorkspaceError("invalid_input", "A new conversation's id is 8 to 100 letters, digits, - and _.");
+    // A retry can find the same task without mixing it with an ordinary conversation.
+    if (/^(mention|own)-/.test(id)) throw new WorkspaceError("invalid_input", "This conversation is reserved for a task.");
+  }
+
   async function requireEnabled(workspace: string) {
     if (options.isOn && !await options.isOn(workspace)) throw new WorkspaceError("not_enabled", "Copilot is turned off in this organization.");
   }
@@ -1732,9 +1741,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       const self = await options.agents?.acting(context);
       if (mention && !self) throw new WorkspaceError("unavailable", "Your Workspace Agent is unavailable.");
       const at = now();
-      if (input.session && !/^[A-Za-z0-9_-]{8,100}$/.test(input.session)) throw new WorkspaceError("invalid_input", "A new conversation's id is 8 to 100 letters, digits, - and _.");
-      // A retry can find the same task without mixing it with an ordinary conversation.
-      if (input.session && /^(mention|own)-/.test(input.session)) throw new WorkspaceError("invalid_input", "This conversation is reserved for a task.");
+      if (input.session) conversationId(input.session);
       const sessionId = mention ? taskSession(mention) : input.session ?? randomUUID();
       const privateChat = sessionId.startsWith(privateChatPrefix);
       if (privateChat) {
@@ -1810,6 +1817,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         profileVersion: profile.version, provider: provider.id, use: CHAT_USE, startedAt: at, steps: [], artifacts: [],
       };
       if (sources) await requireSelected(sources, registry, await sourceCaller(record, context), input.sourceSelection);
+      let title = "";
       const earlier = await repository.atomically(async (store) => {
         if (recording && (await store.work(context.workspace, context.actor.id))?.voiceClaim?.token !== recording.token)
           throw new WorkspaceError("conflict", "The conversation changed before the recording was sent.");
@@ -1834,7 +1842,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           throw new WorkspaceError("conflict", "Start a separate conversation for setup help.");
         if (turns.some((run) => !endedStates.includes(run.state))) throw new WorkspaceError("conflict", "Copilot is still answering in this conversation. Stop it or wait for it first.");
         const agentName = privateChat ? (await store.agent(context.workspace, context.actor.id))?.name : undefined;
-        const title = agentName ?? found?.title ?? prompt.replace(/\s+/g, " ").slice(0, 80);
+        title = agentName ?? found?.title ?? prompt.replace(/\s+/g, " ").slice(0, 80);
         const session: StoredSession = { id: sessionId, workspace: context.workspace, user: context.actor.id, title, createdAt: found?.createdAt ?? at, updatedAt: at };
         await store.putSession(session);
         await store.putRun(record);
@@ -1851,6 +1859,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         }
         return { ...view(kept.record, kept.live), resumeAfter: kept.live?.events.length ?? 0 };
       }
+      // What was uploaded before the first message went lies in a folder without a title: it takes the conversation's now.
+      if (storedAttachments?.length) await titleUploads(options.documents, context, { id: sessionId, title }, storedAttachments.map((attachment) => attachment.id)).catch(() => undefined);
       // OD3 (decision 0093, point 7): the files attached record that they were given in this conversation, without its
       // title, which is the person's own words and goes with the conversation. The turn is started already; a record
       // Drive cannot write does not stop it.
@@ -2156,6 +2166,22 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         turns.push(await readView(live?.record ?? run, live, context));
       }
       return { id: session.id, title: agentName ?? session.title, createdAt: session.createdAt, updatedAt: session.updatedAt, runs: turns.length, turns };
+    },
+
+    async uploadFolder(id: string | undefined, context: ExecutionContext) {
+      const conversation = id ?? randomUUID();
+      conversationId(conversation);
+      let title: string | undefined;
+      if (conversation.startsWith(privateChatPrefix)) {
+        requirePrivateChat(context, conversation);
+        title = (await options.agents?.ensure(context))?.name;
+      } else if (id !== undefined) {
+        const session = await repository.session(context.workspace, conversation);
+        const [first] = session ? await repository.runs(context.workspace, conversation, context.actor.id) : [];
+        if (session && (session.user !== context.actor.id || first && selectedSources(first) && !mayChooseSources(context))) throw new WorkspaceError("not_found", "There is no such conversation of yours.");
+        title = session?.title;
+      }
+      return { conversation, folder: await uploadFolderOf(options.documents, context, { id: conversation, ...(title ? { title } : {}) }) };
     },
 
     async removeSession(id: string, context: ExecutionContext) {

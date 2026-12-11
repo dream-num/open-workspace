@@ -39,7 +39,7 @@ import { attend, read, stopReading, useReading } from "./speech";
 import { AgentVoicePlayer } from "./AgentVoicePlayer";
 import { AgentIntro, AgentMark } from "./AgentIntro";
 import { useAgent } from "./agent-store";
-import { captureContext, conversationStore, prepareUploadFolder, running, type Turn } from "./store";
+import { captureContext, conversationStore, running, type Turn } from "./store";
 import { proposalFor, type TidyProposal } from "./tidy";
 import { MailboxQuestion, routedMailbox } from "./MailboxQuestion";
 import { Followup } from "./Followup";
@@ -397,7 +397,7 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
   wide?: boolean; onAgent?: () => void; setupStore?: typeof conversationStore; privateThread?: PrivateThread;
 }) {
   const store = privateThread?.store ?? setupStore ?? conversationStore;
-  const { say, stop, dismissError, useConversation } = store;
+  const { say, stop, dismissError, uploadFolder, useConversation } = store;
   const t = useT();
   const who = useSession();
   const conversation = useConversation();
@@ -674,7 +674,7 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
 
     let folder: string;
     try {
-      folder = await prepareUploadFolder();
+      folder = await uploadFolder();
     } catch (failure) {
       const reason = errorText(failure);
       const failedKeys = new Set(batch.map((item) => item.entry.key));
@@ -1182,7 +1182,7 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
       multiple
       limit={MAX_COPILOT_ATTACHMENTS}
       already={[...existingAttachmentIds]}
-      uploadFolder={prepareUploadFolder}
+      uploadFolder={uploadFolder}
       onPick={({ files }) => { addDriveFiles(files); setDrivePickerOpen(false); requestAnimationFrame(() => field.current?.focus()); }}
       onClose={() => { setDrivePickerOpen(false); requestAnimationFrame(() => field.current?.focus()); }}
     />}

@@ -74,6 +74,9 @@ test("only a commit that writes a field or can take one out is compared; a field
   // As the collaboration service receives it: parameters as JSON.
   assert.match(formulaMentionProblem([{ id: forced.id, data: JSON.stringify(forced.params) }]) ?? "", /formula/);
   assert.equal(formulaMentionProblem([{ id: forced.id, params: { cellValue: { 0: { 0: { f: "=1+2" }, 1: { p: { body: mentioning("", "bob", "Bob", "r1") } } } } } }]), undefined);
+  // Every sheet mutation that carries cells: a copied sheet, as the collaboration service receives it, too.
+  assert.match(formulaMentionProblem([{ id: "sheet.mutation.insert-sheet", data: JSON.stringify({ sheet: { cellData: { 0: { 0: { f: "=\u001f@Bob\u001e" } } } } }) }]) ?? "", /formula/);
+  assert.equal(formulaMentionProblem([{ id: "doc.mutation.rich-text-editing", params: { f: "\u001f" } }]), undefined);
 });
 
 test("a program reads each mention with the person's name now, and the paragraphs still split where they did", () => {

@@ -140,22 +140,27 @@ export const writesMention = (mutations: readonly IMutationInfo[]) => mutations.
  */
 export function formulaMentionProblem(mutations: readonly { id?: string; data?: string; params?: unknown }[]): string | undefined {
   for (const mutation of mutations) {
-    if (mutation.id !== "sheet.mutation.set-range-values") continue;
+    if (!mutation.id?.startsWith("sheet.")) continue;
     // A changeset as submitted carries each mutation's parameters as JSON; one made here carries them as they are.
     let params = mutation.params;
     if (params === undefined && typeof mutation.data === "string") {
+      if (!/\\u001[ef]|[\u001e\u001f]/.test(mutation.data)) continue;
       try { params = JSON.parse(mutation.data); } catch { continue; }
     }
-    const cells = (params as { cellValue?: Record<string, Record<string, ICellData | null> | null> } | undefined)?.cellValue;
-    for (const row of Object.values(cells ?? {})) {
-      for (const cell of Object.values(row ?? {})) {
-        if (typeof cell?.f === "string" && /[\u001e\u001f]/.test(cell.f)) {
-          return "A mention cannot be put in a formula: remove the mention from the formula, or write the cell as text.";
-        }
-      }
-    }
+    // Any cell any sheet mutation carries, wherever in its parameters: written values, a copied or inserted sheet,
+    // inserted rows and columns, a moved range.
+    if (formulaWithField(params, 0)) return "A mention cannot be put in a formula: remove the mention from the formula, or write the cell as text.";
   }
   return undefined;
+}
+
+/** Whether a value holds a cell whose formula carries a field's boundary marks. */
+function formulaWithField(value: unknown, depth: number): boolean {
+  if (depth > 12 || value === null || typeof value !== "object") return false;
+  const cell = value as { f?: unknown };
+  if (typeof cell.f === "string" && /[\u001e\u001f]/.test(cell.f)) return true;
+  for (const part of Array.isArray(value) ? value : Object.values(value)) if (formulaWithField(part, depth + 1)) return true;
+  return false;
 }
 
 /** A mention as `MentionRef` names it. */

@@ -224,6 +224,8 @@ test("Admin: the delay and the switch for cards are the organization's, and a ca
     await expect(ada.getByTestId("attention-card")).toHaveCount(0);
     // Cards on again: the same mention may show as one.
     await visit(hedy, "#/admin/p/notifications.settings");
+    // Shown off as kept, and only then switched: the page reads the organization's settings first.
+    await expect(hedy.getByTestId("admin-attention-cards")).not.toBeChecked();
     await hedy.getByTestId("admin-attention-cards").check();
     await expect.poll(async () => (await own("notifications.attention.cardsEnabled"))?.value).toBe(true);
     expect((await call<{ cardsOff?: boolean }>(ada, "notifications.attention.nextcard")).cardsOff).toBeUndefined();

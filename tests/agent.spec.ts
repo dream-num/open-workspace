@@ -311,9 +311,14 @@ test("a notification stays visible without covering the agent's composer or inli
     await expect(step.locator("summary")).toHaveText("Create a folder");
     await expect(step.locator("code")).toBeHidden();
     await expect(dock).toContainText("Delivery incident");
-    await field.fill("One more question");
-    await send.click({ trial: true });
-    await field.clear();
+    // A shared drive uses the same capability as a regular folder, but grants different access.
+    await script([{ toolCalls: [{ name: "drive_folder_create", arguments: { name: "Delivery team", project: true } }] }, { text: "Cancelled." }]);
+    await field.fill("Create a shared drive called Delivery team.");
+    await send.click();
+    await expect(ask.locator(".cp-ask-what")).toHaveText("Create a shared drive · Delivery team");
+    await expect(step.last().locator("summary")).toHaveText("Create a shared drive");
+    await ask.getByRole("button", { name: "Don't allow", exact: true }).click();
+    await expect(ask).toBeHidden();
   } finally {
     if (notificationIds.length) await api("notifications.notification.remove", { ids: notificationIds });
     await ownRule(request, rule.key, rule.own ?? null);

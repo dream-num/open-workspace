@@ -77,7 +77,7 @@ export default function AttentionCard() {
   const item = card?.item;
   const collapseSeconds = card?.cardCollapseSeconds ?? 30;
   // Relocating the card unmounts its old element without a blur or pointer-leave event.
-  useEffect(() => { setHovered(false); setFocused(false); }, [host]);
+  useEffect(() => { setHovered(false); setFocused(false); }, [host, Boolean(item)]);
   useEffect(() => { setShowSnooze(false); }, [item?.id]);
 
   // Auto-collapse untouched P1/P2 card into Bell WITHOUT marking seen (P0 NEVER auto-collapses).

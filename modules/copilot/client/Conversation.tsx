@@ -179,13 +179,13 @@ function stepTitle(capability: string, scoped: boolean, t: ReturnType<typeof use
   if (scoped && capability === knowledgeCapabilities.search.id) return t("copilot.source.search");
 }
 
-function Step({ step, scoped = false }: { step: RunStep; scoped?: boolean }) {
+function Step({ step, labelKey, scoped = false }: { step: RunStep; labelKey?: string; scoped?: boolean }) {
   const t = useT();
   const title = stepTitle(step.capability, scoped, t);
   return <li className={`cp-step cp-step-${step.outcome}`} data-capability={step.capability}>
     <Build size={18} className="cp-step-tool"/>
     <div className="cp-step-title">
-      <details><summary>{title || capabilityLabel(t, step.capability, step.title)}</summary><code>{step.capability}</code></details>
+      <details><summary>{title || capabilityLabel(t, step.capability, { description: step.title, key: labelKey })}</summary><code>{step.capability}</code></details>
       {step.reason && step.outcome !== "done" && <span className="cp-step-reason">{step.reason}</span>}</div>
     <span className="cp-step-outcome">{outcomeIcon(step.outcome)}{t(`copilot.step.${step.outcome}`)}</span>
   </li>;
@@ -291,7 +291,7 @@ function TurnView({ turn, target, store, sourceLabels, showFeedbackRequest }: { 
     <TimeNote run={run} onChoose={(text) => void say(text, "text")}/>
     <div className="cp-answer">
       {turn.parts.map((part, index) => part.kind === "step"
-        ? <ul key={part.step.call} className="cp-steps" aria-label={t("copilot.steps")}><Step step={part.step} scoped={scoped}/></ul>
+        ? <ul key={part.step.call} className="cp-steps" aria-label={t("copilot.steps")}><Step step={part.step} labelKey={part.labelKey} scoped={scoped}/></ul>
         : dismissed ? null : <div key={part.message + index} className="cp-text">{passage || title || box || summary ? <span className="cp-passage">{part.text}</span> : <Markdown remarkPlugins={[remarkGfm]} disallowedElements={scoped ? ["a", "img"] : undefined} unwrapDisallowed>{part.text}</Markdown>}</div>)}
       {working && !turn.parts.length && <p className="cp-thinking" role="status"><ProgressActivity size={18} className="cp-spin"/>{t("copilot.thinking")}</p>}
     </div>
@@ -353,9 +353,7 @@ function TurnView({ turn, target, store, sourceLabels, showFeedbackRequest }: { 
     {turn.ask && <div className="cp-ask" role="alertdialog" aria-label={t("copilot.ask.title")}>
       <p className="cp-ask-title">{t("copilot.ask.title")}</p>
       <p className="cp-ask-what">
-        {folder && "project" in folder && folder.project === true
-          ? t("copilot.ask.sharedDrive")
-          : capabilityLabel(t, turn.ask.capability, run.steps.find(step => step.call === turn.ask?.call)?.title)}
+        {capabilityLabel(t, turn.ask.capability, { input, description: run.steps.find(step => step.call === turn.ask?.call)?.title })}
         {folder && "name" in folder && typeof folder.name === "string" && <> · <UserText>{folder.name}</UserText></>}
       </p>
       <p className="cp-ask-effect">{t(turn.ask.effect === "destructive" ? "copilot.ask.destructive" : turn.ask.capability === capability("organization.invitation.create") ? "copilot.ask.invitation" : turn.ask.effect === "write" ? "copilot.ask.write" : "copilot.ask.external")}</p>

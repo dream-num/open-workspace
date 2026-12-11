@@ -342,8 +342,9 @@ function Proposal({ request, busy, onAccept, onDecline }: { request: WorkspaceRe
   const t = useT();
   const to = request.shown?.recipients ?? request.shown?.guests ?? [];
   const description = request.description?.split(/(?<=[.!?])\s/)[0];
+  const action = request.capability && capabilityLabel(t, request.capability, { input: request.input });
   const title = request.kind === "plan" ? request.plan?.title ?? request.description ?? request.id
-    : request.capability ? capabilityLabel(t, request.capability, description) : description ?? request.id;
+    : description && description !== request.capability ? description : action ?? request.id;
   return <li className="ag-row ag-proposal" data-capability={request.capability ?? request.kind}>
     <div className="ag-text">
       <strong><UserText>{title}</UserText></strong>

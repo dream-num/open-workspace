@@ -402,7 +402,6 @@ export default {
   "copilot.step.declined": "你已拒绝",
   "copilot.step.conflict": "期间已被修改，未写入",
   "copilot.ask.title": "智能助手想要继续执行此操作",
-  "copilot.ask.sharedDrive": "创建共享云端硬盘",
   "copilot.ask.destructive": "此操作无法撤消。",
   "copilot.ask.invitation": "这会邀请所示邮箱地址加入你的组织。",
   "copilot.ask.write": "这会更改工作区。",

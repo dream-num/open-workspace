@@ -400,7 +400,6 @@ export default {
   "copilot.step.declined": "You declined",
   "copilot.step.conflict": "Changed meanwhile, not written",
   "copilot.ask.title": "Copilot wants to go ahead with this",
-  "copilot.ask.sharedDrive": "Create a shared drive",
   "copilot.ask.destructive": "This can't be undone.",
   "copilot.ask.invitation": "This invites the address shown to your organization.",
   "copilot.ask.write": "This changes the workspace.",

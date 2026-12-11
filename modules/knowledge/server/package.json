@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*",
+    "@open-workspace/engine-search": "workspace:*",
     "@open-workspace/server-core": "workspace:*"
   },
   "openWorkspace": {

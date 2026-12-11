@@ -56,6 +56,22 @@ test("a client package that depends on a server package fails, and says which", 
   assert.match(output, /@open-workspace\/drive-client \(module client\) depends on @open-workspace\/server-core \(server core\): a client package depends on a server package/);
 });
 
+test("only server modules and entries may use a self-contained native engine", context => {
+  const engine = { name: "@open-workspace/engine-search", exports: { ".": "./index.ts" } };
+  const packages = {
+    "platform/core": core, "engines/search": engine,
+    "modules/knowledge/server": { name: "@open-workspace/knowledge-server", dependencies: { [engine.name]: "workspace:*" } },
+  };
+  const valid = check(workspace(context, packages, files()));
+  assert.ok(valid.ok, valid.output);
+  const invalid = check(workspace(context, { ...packages,
+    "engines/search": { ...engine, dependencies: { [core.name]: "workspace:*" } },
+    "modules/drive/client": { name: "@open-workspace/drive-client", dependencies: { [engine.name]: "workspace:*" } },
+  }, files()));
+  assert.match(invalid.output, /an engine may not depend on a core/);
+  assert.match(invalid.output, /a client package depends on a server package/);
+});
+
 test("a cycle fails, and is named", (context) => {
   const root = workspace(context, {
     "platform/core": core,

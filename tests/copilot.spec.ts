@@ -329,6 +329,37 @@ test("a Sheets shortcut cannot follow a worksheet name to another tab", async ({
   expect((await tool(request, "office_sheet_read", { id, sheet: selection.sheet, range: "A1" })).values).toEqual([[replacement]]);
 });
 
+test("a workbook requested from Drive opens in Sheets and an export adds a separate copy (COP-09)", async ({ page, request }) => {
+  await page.goto("/#/files");
+  const side = await openPanel(page);
+  const name = "Pilot stock";
+  await script([
+    { toolCalls: [{ name: "office_document_create", arguments: { kind: "sheet", name, rows: [["0012", 6, 350, "=B1*C1"]] } }] },
+    { text: "The workbook is in Drive." },
+  ]);
+  await composer(page).fill("Make an Excel workbook named Pilot stock.");
+  await composer(page).press("Enter");
+  await expect(step(page, "office.document.create")).toContainText("Done");
+  const native = page.getByRole("gridcell", { name, exact: true });
+  await expect(native).toHaveAttribute("data-kind", "sheet");
+  const [book] = (await ok(request)("drive.file.search", { query: name })).files;
+  await expect(side.locator(".cp-text a")).toHaveAttribute("href", "#/file/" + book.id);
+  await script([
+    { toolCalls: [{ name: "office_document_export", arguments: { id: book.id, format: "xlsx" } }] },
+    { text: "The export is ready." },
+  ]);
+  await composer(page).fill("Export an XLSX copy.");
+  await composer(page).press("Enter");
+  await expect(step(page, "office.document.export")).toContainText("Done", { timeout: 20000 });
+  await expect(side.locator(".cp-turn").last()).toHaveAttribute("data-state", "done");
+  await expect(page.getByRole("gridcell", { name: name + ".xlsx", exact: true })).toHaveAttribute("data-kind", "upload");
+  const copy = (await ok(request)("drive.file.search", { query: name + ".xlsx" })).files[0];
+  await expect(side.locator(".cp-turn").last().locator(".cp-text a")).toHaveAttribute("href", "#/file/" + copy.id);
+  await native.dblclick();
+  await expect(page.locator('.univer-host canvas[id^="univer-sheet-main-canvas_"]')).toBeVisible();
+  expect((await tool(request, "office_sheet_read", { id: book.id })).values).toEqual([["0012", 6, 350, 2100]]);
+});
+
 test("in a sheet Copilot sees the file and the selection, and its reads and writes are shown as they happen (COP-03, COP-09)", async ({ page, request }) => {
   const id = await budget(request, page);
   const side = await openPanel(page);

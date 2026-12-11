@@ -1,4 +1,4 @@
-import { CellValueType, CustomRangeType, type CellValue, type IDocumentBody } from "@univerjs/core";
+import { CellValueType, CustomRangeType, type ICellData, type IDocumentBody } from "@univerjs/core";
 import { OFFICE_MENTION_FIELD, officeMentionPerson } from "@open-workspace/core/office-mention";
 import type { FUniver } from "@univerjs/core/facade";
 import { ToolInputError } from "./define.ts";
@@ -142,15 +142,22 @@ export function readSheet(workbook: Workbook, sheetName?: string, range?: string
   return view;
 }
 
+// A string supplied by a program is text, even when the editor could parse it as a number or date.
+function literalCell(value: Cell): ICellData | null {
+  if (value === null) return null;
+  if (typeof value === "boolean") return { v: Number(value), t: CellValueType.BOOLEAN };
+  return { v: value, t: typeof value === "number" ? CellValueType.NUMBER : CellValueType.STRING };
+}
+
 /** Checks what a program sent as rows, and makes every row as long as the longest. */
-function table(rows: unknown): Cell[][] {
+function table(rows: unknown): (ICellData | null)[][] {
   if (!Array.isArray(rows) || !rows.length || rows.some((row) => !Array.isArray(row))) throw new SheetError("rows must be a list of rows, each a list of cell values.");
   const width = Math.max(...(rows as unknown[][]).map((row) => row.length));
   if (!width) throw new SheetError("rows has no cells in it.");
   return (rows as unknown[][]).map((row) => Array.from({ length: width }, (_, column) => {
     const value = row[column] ?? null;
     if (value !== null && !["string", "number", "boolean"].includes(typeof value)) throw new SheetError("A cell holds text, a number, true or false, or null for empty.");
-    return value as Cell;
+    return typeof value === "string" && value.startsWith("=") ? { f: value } : literalCell(value as Cell);
   }));
 }
 
@@ -166,7 +173,7 @@ export async function writeRows(api: FUniver, workbook: Workbook, sheetName: str
   if (start.row + values.length > sheet.getMaxRows()) sheet.setRowCount(start.row + values.length);
   if (start.column + values[0].length > sheet.getMaxColumns()) sheet.setColumnCount(start.column + values[0].length);
   // The Facade empties a cell that is given null, though its types leave null out.
-  sheet.getRange(start.row, start.column, values.length, values[0].length).setValues(values as CellValue[][]);
+  sheet.getRange(start.row, start.column, values.length, values[0].length).setValues(values as ICellData[][]);
   await api.getFormula().onCalculationResultApplied(20_000);
   return readSheet(workbook, sheet.getSheetName(), `${cellName(start.row, start.column)}:${cellName(start.row + values.length - 1, start.column + values[0].length - 1)}`);
 }
@@ -185,9 +192,7 @@ export async function setInputCell(api: FUniver, workbook: Workbook, sheetId: st
   const { row, column } = position(address);
   const cell = workbook.getSheetBySheetId(sheetId)!.getRange(row, column, 1, 1);
   if (!before.input) throw new SheetError("Formula and rich-text cells cannot be replaced by a scalar input.");
-  const literal = value === null ? null : typeof value === "boolean" ? { v: Number(value), t: CellValueType.BOOLEAN }
-    : { v: value, t: typeof value === "number" ? CellValueType.NUMBER : CellValueType.STRING };
-  cell.setValues([[literal]] as unknown as CellValue[][]);
+  cell.setValues([[literalCell(value)]] as ICellData[][]);
   await api.getFormula().onCalculationResultApplied(20_000);
   return { value: readSheet(workbook, undefined, address, { sheetId, includeSheets: false }).values[0][0] };
 }

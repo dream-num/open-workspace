@@ -23,7 +23,6 @@ interface CoverEventData {
   fileId?: string;
   ids?: string[];
   kind?: string;
-  name?: string;
   fields?: string[];
   resource?: string | { id?: string };
   protected?: boolean;
@@ -226,11 +225,9 @@ export const covers: ServerModule = {
       }
     });
 
-    const isRenderableEvent = (data: CoverEventData) => {
-      if (!data.id) return false;
-      if (data.kind && !coverTargetFor({ kind: data.kind, name: data.name }) && (data.kind !== "upload" || Boolean(data.name))) return false;
-      return true;
-    };
+    // Upload events can omit the filename and MIME type. Resolve both from the committed bytes.
+    const isRenderableEvent = (data: CoverEventData) =>
+      Boolean(data.id && (!data.kind || data.kind === "upload" || coverTargetFor({ kind: data.kind })));
 
     function moduleSave(type: string) {
       if (type === "sites.project.created" || type === "forms.form.created") return "immediate";
@@ -356,12 +353,15 @@ export const covers: ServerModule = {
             await enqueueRender(event.workspace, event.subject, scene, event.id);
             return;
           }
-          if (event.type === "files.file.created" && data.id) {
-            await enqueueRender(event.workspace, data.id, "immediate", event.id);
-            return;
-          }
-          if (event.type === "files.file.saved" && data.id) {
-            await enqueueRender(event.workspace, data.id, "save", event.id);
+          if ((event.type === "files.file.created" || event.type === "files.file.saved") && data.id) {
+            if (data.kind === "upload") {
+              // Copies arrive with bytes, ordinary uploads commit them later, and resumable uploads emit both events together.
+              const source = await loadSource(event.workspace, data.id);
+              if (!source?.blobKey || source.inTrash || source.protected || !coverTargetFor(source)) return;
+              await enqueueRender(event.workspace, data.id, "immediate", `upload:${source.revision}`);
+            } else {
+              await enqueueRender(event.workspace, data.id, event.type === "files.file.created" ? "immediate" : "save", event.id);
+            }
             return;
           }
           if (event.type === "forms.form.deleted" && event.subject) {
@@ -442,7 +442,7 @@ export const covers: ServerModule = {
           return;
         }
         if (event.type === "files.file.saved" && isRenderableEvent(data)) {
-          if (config.coversUrl) queue.schedule(event.workspace, data.id!, "save");
+          if (config.coversUrl) queue.schedule(event.workspace, data.id!, data.kind === "upload" ? "immediate" : "save");
           return;
         }
         if (event.type === "forms.form.deleted" && event.subject) {

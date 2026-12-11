@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import fastify from "fastify";
 import { after, before, beforeEach, type TestContext } from "node:test";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { removeTestDirectory } from "@open-workspace/database/testing/directory";
@@ -151,6 +152,66 @@ copilotScenario("an app without a context provider still gets the general Copilo
   // The second turn was given the first one.
   const history = (await asked()).at(-1)!.messages.map((message) => message.role);
   assert.deepEqual(history, ["system", "user", "assistant", "user"]);
+});
+
+copilotScenario("Copilot creates a native workbook and returns the saved Drive copy on an export follow-up (COP-09, COP-10)", async (context, db) => {
+  const server = await localServer(context, { ...db, WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process" }, MODULES + ",exchange");
+  await connect(server);
+  await script([
+    { toolCalls: [{ name: "office_document_create", arguments: { kind: "sheet", name: "Stock", rows: [["0012", 6, 350, "=B1*C1"]] } }] },
+    { text: "Stock is ready." },
+  ]);
+  const first = await server.capability("copilot.run.start", { prompt: "Create an Excel workbook named Stock." });
+  await until(server, first.body.id, ended);
+  const [request] = await asked();
+  assert.ok(request.tools.includes("office_document_create") && !request.tools.includes("office_document_export"));
+  const stock = async () => (await server.capability("drive.file.search", { query: "Stock" })).body.files as { id: string; name: string; kind: string }[];
+  const [book] = await stock();
+  assert.deepEqual([book.kind, book.name], ["sheet", "Stock"]);
+  assert.deepEqual((await server.capability("office.sheet.read", { id: book.id })).body.values, [["0012", 6, 350, 2100]]);
+
+  await script([
+    { toolCalls: [{ name: "office_document_export", arguments: { id: book.id, format: "xlsx" } }] },
+    { text: "Here is the copy." },
+  ]);
+  const second = await server.capability("copilot.run.start", { session: first.body.session, prompt: "Export a copy." });
+  const result = await until(server, second.body.id, ended);
+  assert.deepEqual(result.steps.map((step: { outcome: string }) => step.outcome), ["done"], JSON.stringify(result.steps));
+  const saved = await stock();
+  assert.equal(saved.length, 2);
+  assert.ok(saved.some(file => file.id === book.id && file.kind === "sheet"));
+  const copy = saved.find(file => file.kind === "upload");
+  assert.equal(copy?.name, "Stock.xlsx");
+  assert.ok(JSON.stringify((await asked()).at(-1)!.messages.at(-1)!.content).includes(copy!.id));
+});
+
+copilotScenario("Drive renders the first Office cover and its agent edit before anyone opens the file (DS2, COP-09)", async (context, db) => {
+  const renderer = fastify();
+  const rendered: string[] = [];
+  renderer.get("/health/ready", () => ({ ready: true }));
+  renderer.post<{ Body: { body: { dataStream: string } } }>("/cover/doc", (request, reply) => {
+    rendered.push(request.body.body.dataStream);
+    return reply.type("image/png").send(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==", "base64"));
+  });
+  const url = await renderer.listen({ host: "127.0.0.1", port: 0 });
+  context.after(() => renderer.close());
+  const server = await localServer(context, { ...db, WORKSPACE_COVERS_URL: url, WORKSPACE_COVERS_DEBOUNCE_SECONDS: "0" }, MODULES + ",covers");
+  await connect(server);
+  await script([
+    { toolCalls: [{ name: "office_document_create", arguments: { kind: "doc", name: "Launch plan", text: "# First review" } }] },
+    { text: "Drafted." },
+  ]);
+  const first = await server.capability("copilot.run.start", { prompt: "Create a document for launch." });
+  assert.equal((await until(server, first.body.id, ended)).state, "done");
+  await context.waitFor(() => assert.ok(rendered.some(text => text.includes("First review"))), { timeout: 10000 });
+  const [file] = (await server.capability("drive.file.search", { query: "Launch plan" })).body.files;
+  await script([
+    { toolCalls: [{ name: "office_doc_write", arguments: { id: file.id, mode: "append", text: "Owner assigned" } }] },
+    { text: "Updated." },
+  ]);
+  const next = await server.capability("copilot.run.start", { session: first.body.session, prompt: "Append the owner to that document." });
+  assert.equal((await until(server, next.body.id, ended)).state, "done");
+  await context.waitFor(() => assert.ok(rendered.some(text => text.includes("Owner assigned"))), { timeout: 10000 });
 });
 
 copilotScenario("from a sheet, Copilot reads and writes the cells as the person, through the pipeline, and shows every call (COP-09, COP-10)", async (context, db) => {

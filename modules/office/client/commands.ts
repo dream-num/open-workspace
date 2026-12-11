@@ -1,4 +1,4 @@
-import { ICommandService, IContextService, LocaleType, type Univer } from "@univerjs/core";
+import { ICommandService, IContextService, type LocaleType, type Univer } from "@univerjs/core";
 import type { FUniver } from "@univerjs/core/facade";
 import type { ITextWatermarkConfig } from "@univerjs/engine-render";
 import type { Locale } from "@open-workspace/client-core/i18n";
@@ -76,10 +76,8 @@ const nativePacks = ["en-US", "zh-CN", "ja-JP", "zh-TW", "ko-KR", "fr-FR", "es-E
 export type PackLanguage = typeof nativePacks[number];
 export const packLanguage = (locale: Locale): PackLanguage => nativePacks.find(tag => tag === locale) ?? "en-US";
 
-/** The SDK's name for a language: its tag without the hyphen, "zh-CN" as `zhCN`. */
 export function univerLocale(locale: Locale): LocaleType {
-  const type = packLanguage(locale).replace("-", "");
-  return (Object.values(LocaleType) as string[]).includes(type) ? type as LocaleType : LocaleType.EN_US;
+  return packLanguage(locale) as LocaleType;
 }
 
 /**

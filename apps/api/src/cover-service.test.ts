@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { test } from "node:test";
+import { setTimeout as wait } from "node:timers/promises";
 import fastify from "fastify";
 import { localBlobStores } from "@open-workspace/connector-storage";
 import { COVER_CROP, COVER_REVISION, coverUnits, routes } from "@open-workspace/core/api";
@@ -174,6 +176,55 @@ test("persisted file covers serve native docs and PDF uploads over HTTP and MCP,
   const assign = await site.capability("drive.file.label.set", { id: labeledId, labelId }, admin);
   assert.equal(assign.status, 200, JSON.stringify(assign.body));
   assert.equal((await site.call("GET", routes.fileCover(labeledId), undefined, admin)).status, 403);
+});
+
+test("DRV-06: an Office upload gets one background cover per byte revision without opening or editing the original", async (context) => {
+  const bytes = await readFile("tests/fixtures/prices.xlsx");
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==", "base64");
+  const provider = fastify();
+  let renders = 0;
+  provider.post<{ Body: { sheetOrder: string[] } }>("/cover/sheet", (request, reply) => {
+    assert.ok(request.body.sheetOrder.length);
+    renders++;
+    return reply.type("image/png").send(png);
+  });
+  const address = await provider.listen({ host: "127.0.0.1", port: 0 });
+  context.after(() => provider.close());
+  const site = await accountsServer(context, {
+    WORKSPACE_MODULES: "files,drive,office,exchange,admin,organization,authorization,covers",
+    WORKSPACE_COVERS_URL: address, WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50",
+  });
+  const owner = await site.person("spreadsheet-owner", "member");
+  const created = await site.call("POST", routes.files, { kind: "upload", name: "Prices.xlsx", parentId: null }, owner);
+  assert.equal(created.status, 201);
+  const id = created.body.id;
+  const tasks = async () => (await site.database.work.tasks.list({ workspace: "default", limit: 100 }))
+    .filter(task => task.kind === "office.cover.render" && (task.input as { fileId: string }).fileId === id);
+  const upload = async (expected: number) => {
+    const saved = await site.server.app.inject({
+      method: "PUT", url: routes.fileBytes(id), headers: { ...owner, "content-type": "application/octet-stream" }, payload: bytes,
+    });
+    assert.equal(saved.statusCode, 200);
+    const revision = saved.json().savedAt;
+    const until = Date.now() + 15_000;
+    while (!(await tasks()).some(task => task.state === "done" && (task.output as { revision?: number })?.revision === revision)) {
+      if (Date.now() >= until) assert.fail("The worker did not persist the uploaded workbook cover");
+      await wait(50);
+    }
+    assert.equal((await tasks()).length, expected);
+    const image = await site.server.app.inject({ method: "GET", url: routes.fileCover(id), headers: owner });
+    assert.equal(image.headers[COVER_REVISION.toLowerCase()], String(revision));
+    assert.deepEqual(image.rawPayload, png);
+    assert.equal(renders, expected);
+  };
+  await upload(1);
+  assert.equal((await site.call("PATCH", routes.file(id), { name: "Renamed.xlsx" }, owner)).status, 200);
+  const tool = await site.mcp("tools/call", { name: "office_file_cover", arguments: { id } }, owner);
+  assert.equal(tool.body.result.content[0].data, png.toString("base64"));
+  assert.equal(renders, 1);
+  const original = await site.server.app.inject({ method: "GET", url: routes.fileContent(id), headers: owner });
+  assert.deepEqual(original.rawPayload, bytes);
+  await upload(2);
 });
 
 test("background cover rendering integrates with OWS TASKS covers queue and coalesces continuous saves across nodes", async (context) => {

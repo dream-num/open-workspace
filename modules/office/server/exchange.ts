@@ -40,6 +40,7 @@ import { callerOf, DOCUMENTS, EDITOR_SNAPSHOTS, PARTS_IN_USE } from "@open-works
 import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { toolChanges } from "./tool-changes.ts";
+import { watchCommentMentions } from "./comment-mentions.ts";
 import { registerCommentDelivery } from "./knowledge-comment-delivery.ts";
 import { registerCommitDelivery } from "./commit-delivery.ts";
 import { OFFICE_REPOSITORY } from "./locale/repository.ts";
@@ -220,7 +221,9 @@ export const exchange: ServerModule = {
     };
     const meetingHistory = createMeetingHistoryWrapper(service, storage.history);
     const historyService = new UniverHistoryService({ collabService: service, dbAdapter: meetingHistory.dbAdapter, policy: meetingHistory.policy, userProvider });
-    const commentService = new UniverCommentService({ database: storage.comments, userProvider });
+    // Whom a comment mentions is read from what is written to the SDK's store (MN3).
+    const commentMentions = watchCommentMentions(storage.comments);
+    const commentService = new UniverCommentService({ database: commentMentions.store, userProvider });
     // On several machines the endpoint shares its rooms and session tickets through the bus (N4, cluster.ts).
     const nodes = collaborationNodes(service, bus, { log: (message) => app.log.warn(message) });
     const transport = createNodeTransport();
@@ -424,6 +427,13 @@ export const exchange: ServerModule = {
       registerCommitDelivery(service, worktreeService, storage.worktrees, collaborating.dataOf, events, tasks, (error) => app.log.error(error),
         { ...(memberships ? { memberships } : {}), capabilities: () => services.find(CAPABILITIES) });
       registerCommentDelivery(commentService, canonical, events, tasks);
+      commentMentions.tell({
+        events, tasks, ...(memberships ? { memberships } : {}), capabilities: () => services.find(CAPABILITIES), log: (error) => app.log.error(error),
+        async isFile(workspace, unitID) {
+          const unit = await service.dbAdapter.getUnit({ userID: "workspace", customData: { trusted: true }, request: {} }, unitID);
+          return isFileUnit(unit?.metadata) && unit!.metadata.workspace === workspace;
+        },
+      });
     }
     services.provide(WORKTREE_ENGINE, sdkWorktrees({ worktrees: worktreeService, main: collaborating.collaboration, dataOf: collaborating.dataOf }));
 

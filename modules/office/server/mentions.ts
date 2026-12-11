@@ -33,8 +33,8 @@ const PEOPLE_GET = peopleCapabilities.get.id;
 
 /** The events, declared by the document tools' module with the rest of Office's. */
 export const officeMentionEvents = {
-  created: mentionCreatedEvent("office", "drive.file", "Someone picked a person with @ in the text of a document, a cell, a shape or a slide of the editors, or a program wrote such a mention: the person by id, the document, the mention's own anchor (its unit and the mention's id), who wrote it, and the revision as its order. Published from the committed content of a revision in which the mention appears; a copy or a paste within the document, which keeps the mention's id, publishes nothing, and neither does what an import, a template, a copied file or a version brings, or a mention made withoutNotifying. One taken out and put back is published again with putBackAfter. The person is told once, when the organization's delay ends, if they may read the document then, unless it is undone or removed first (notifications.mention.dropped, office.mention.removed)."),
-  removed: mentionRemovedEvent("office", "drive.file", "A mention is no longer in the text of a document, a cell, a shape or a slide: a committed revision took it out, given as its order. Whoever it named is not told of it when they were not told yet."),
+  created: mentionCreatedEvent("office", "drive.file", "Someone picked a person with @ in the text of a document, a cell, a shape, a slide or a comment of the editors, or a program wrote such a mention: the person by id, the document, the mention's own anchor (its unit and the mention's id, or the comment's), who wrote it, and, for the text, the revision as its order. Published from the committed content of a revision in which the mention appears, and from a comment as it is kept; a copy or a paste within the document, which keeps the mention's id, publishes nothing, and neither does what an import, a template, a copied file or a version brings, or a mention made withoutNotifying. One taken out and put back is published again with putBackAfter. The person is told once, when the organization's delay ends, if they may read the document then, unless it is undone or removed first (notifications.mention.dropped, office.mention.removed)."),
+  removed: mentionRemovedEvent("office", "drive.file", "A mention is no longer in the text of a document, a cell, a shape, a slide or a comment: a committed revision took it out, given as its order, or the comment was edited or deleted. Whoever it named is not told of it when they were not told yet."),
 };
 
 /** What a mention's field says of it, wherever the text is. */
@@ -61,6 +61,9 @@ export interface FoundMention extends Omit<FoundField, "mentionId"> {
   column?: number;
   pageId?: string;
   elementId?: string;
+  /** For a mention in a comment (comment-mentions.ts). */
+  threadId?: string;
+  commentId?: string;
 }
 
 /** The mention fields of one text, with what each shows. */
@@ -423,6 +426,8 @@ export async function listedMentions(names: ReadonlyMap<string, string>, found: 
       ...(mention.row !== undefined && mention.column !== undefined ? { cell: cellAddress(mention.row, mention.column) } : {}),
       ...(mention.pageId !== undefined ? { pageId: mention.pageId } : {}),
       ...(mention.elementId !== undefined ? { elementId: mention.elementId } : {}),
+      ...(mention.threadId !== undefined ? { threadId: mention.threadId } : {}),
+      ...(mention.commentId !== undefined ? { commentId: mention.commentId } : {}),
       ...(mention.withoutNotifying ? { withoutNotifying: true as const } : {}),
     }];
   });

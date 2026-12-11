@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createInterface } from "node:readline";
 import { expect, test, type Page } from "@playwright/test";
-import { call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
+import { call, closeAccounts, prepareAccounts, sessionUserId, visit } from "./support/accounts";
 import { turnOnWithDefaults } from "./support/features";
 import { CORE, freshServer, makeAdministrator } from "./support/first-run";
 import { startModelStub, STUB_KEY } from "./support/model-stub.mjs";
@@ -289,6 +289,8 @@ test("BP34: Member syncs structured flight, hotel and invitation events automati
   const jmapUrl = await startJmap();
   const pages = await prepareAccounts(browser, "Grace Hopper");
   const [hedy, grace] = pages;
+  const address = "alice@openworkspace.test";
+  let boundUser: string | undefined;
   const stamp = Date.now().toString(36);
   const setSetting = async (key: string, value: unknown) => {
     const list = await call<{ key: string; own?: { version: number } }[]>(hedy, "admin.setting.list", { scope: "organization" });
@@ -302,12 +304,13 @@ test("BP34: Member syncs structured flight, hotel and invitation events automati
     for (const shared of (await call<{ shared: { address: string }[] }>(hedy, "mail.shared.list")).shared) {
       await call(hedy, "mail.shared.remove", { mailbox: shared.address });
     }
-    const [graceCal] = await call<{ owner: { id: string } }[]>(grace, "calendar.calendar.list");
-    await call(hedy, "mail.admin.binding.set", { user: graceCal.owner.id, address: "alice@openworkspace.test", bound: true });
+    const user = await sessionUserId(grace);
+    await call(hedy, "mail.admin.binding.set", { user, address, bound: true });
+    boundUser = user;
 
     await call(hedy, "mail.inbound.receive", {
       from: "reservations@skyair.example",
-      to: "alice@openworkspace.test",
+      to: address,
       subject: `Flight NH702 confirmation ${stamp}`,
       text: `Flight NH702 confirmed. Departure: 2036-09-18 10:00\nArrival: 2036-09-18 14:00\nSFO -> NRT\nConfirmation: FLY-${stamp}`,
     });
@@ -331,8 +334,13 @@ test("BP34: Member syncs structured flight, hotel and invitation events automati
     await expect(grace.getByTestId("event-mail-provenance")).toContainText("Added from Mail");
     await expect(grace.getByTestId("event-mail-provenance").getByRole("link", { name: "Open Mail" })).toBeVisible();
   } finally {
-    await setSetting("mail.stalwart.mode", "off").catch(() => {});
-    await closeAccounts(pages);
+    try {
+      // Mail tests sharing this organization must not inherit Grace's calendar import mailbox.
+      if (boundUser) await call(hedy, "mail.admin.binding.set", { user: boundUser, address, bound: false });
+    } finally {
+      await setSetting("mail.stalwart.mode", "off").catch(() => {});
+      await closeAccounts(pages);
+    }
   }
 });
 

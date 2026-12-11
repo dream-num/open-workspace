@@ -356,7 +356,11 @@ export function partsOf(options: PartsOptions) {
       const outcome = await repository.atomically(async (store) => {
         const there = await store.part(workspace, id, input.name);
         if (there) return same(there, facts.sha256);
-        if (!await store.putPart(workspace, row)) return undefined;
+        if (!await store.putPart(workspace, row)) {
+          // Another move wrote the same name meanwhile (the row is kept once), or the file is gone.
+          const written = await store.part(workspace, id, input.name);
+          return written ? same(written, facts.sha256) : undefined;
+        }
         return { part: await store.part(workspace, id, input.name) ?? row, added: true };
       });
       // The file has these bytes already, or is gone: those just written are not needed.

@@ -1,0 +1,116 @@
+import type { JsonSchema } from "./capability.ts";
+import type { MentionAnchor } from "./mention.ts";
+
+/*
+ * A mention in the text of an Office document (MN2; decision 0094, points 4 and 6; PEO-003 to PEO-007). What the
+ * Office editors in the page and the Office module on the server both read, so that both read a mention alike.
+ *
+ * In a document's body, a cell's text and a shape's text a mention is the Univer SDK's own `FIELD` custom range, as the
+ * owner's integration note writes it: the text between its two boundary marks is "@" and the name as it was when the
+ * person was picked, and the field's instruction carries the person's id, `APP_MENTION "<id>"`. Only a field picked
+ * from the panel is a mention: "@Bob" typed or pasted as text is none (PAT-06). The name shown to programs is drawn
+ * from the id when read (PEO-004, PAT-05).
+ *
+ * Each field has a range id of its own, so a mention has an anchor of its own: the document's unit, the part of it the
+ * text is in (a document's segment, a sheet, a slide's page) and the range id. Two authors' mentions of one person in
+ * one document are two mentions, each held and told on its own (MN1's review). The server finds a document's mentions
+ * in what was committed and compares them before and after each commit: it never takes a page's word for them.
+ *
+ * Mentions are off inside a formula: a field there is refused by the server, and the page does not offer the panel.
+ */
+
+/** The field type, and the start of the instruction, that make a `FIELD` custom range a mention of a person. */
+export const OFFICE_MENTION_FIELD = "APP_MENTION";
+
+/** The field's instruction for a person, by their directory id. */
+export const officeMentionInstruction = (person: string) => `${OFFICE_MENTION_FIELD} "${encodeURIComponent(person)}"`;
+
+/** The person a field's instruction names; `undefined` when it is not a mention's instruction. */
+export function officeMentionPerson(instruction: unknown): string | undefined {
+  if (typeof instruction !== "string") return undefined;
+  const match = /^APP_MENTION "([^"]+)"$/.exec(instruction.trim());
+  if (!match) return undefined;
+  try {
+    const person = decodeURIComponent(match[1]);
+    return person && person.length <= 256 && !/[\u0000-\u001f\u007f]/.test(person) ? person : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The kind of place a mention is in: a document's text, a cell's text, or the text of a shape on a slide. */
+export type OfficeMentionPlace = "text" | "cell" | "shape";
+export const officeMentionPlaces: readonly OfficeMentionPlace[] = ["text", "cell", "shape"];
+
+/** Where one mention is, in a document of the editors, by ids that stay through edits. */
+export interface OfficeMentionAnchor {
+  place: OfficeMentionPlace;
+  /** The document's unit, which is the file's id. */
+  unit: string;
+  /** For text, the segment: `body`, or a header's or footer's id. For a cell, the sheet's id. For a shape, the slide's page id. */
+  subUnit: string;
+  /** The field's own range id. */
+  rangeId: string;
+}
+
+/** The segment a document's main text is named by in an anchor. */
+export const OFFICE_MENTION_BODY = "body";
+
+/** A mention's anchor as `MentionAnchor` carries it: its place as the kind, the three ids as one. */
+export function officeMentionAnchor(anchor: OfficeMentionAnchor): MentionAnchor {
+  return { kind: anchor.place, id: [anchor.unit, anchor.subUnit, anchor.rangeId].map(encodeURIComponent).join("/") };
+}
+
+/** The anchor a `MentionAnchor` names, when it is one of Office's. */
+export function officeMentionAnchorOf(anchor: MentionAnchor | undefined): OfficeMentionAnchor | undefined {
+  if (!anchor || !officeMentionPlaces.includes(anchor.kind as OfficeMentionPlace)) return undefined;
+  const parts = anchor.id.split("/");
+  if (parts.length !== 3) return undefined;
+  try {
+    const [unit, subUnit, rangeId] = parts.map(decodeURIComponent);
+    return unit && subUnit && rangeId ? { place: anchor.kind as OfficeMentionPlace, unit, subUnit, rangeId } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The capability that lists a document's mentions for programs. */
+export const officeMentionCapabilities = { list: "office.mention.list" } as const;
+
+/** One mention in a document, as a program reads it. */
+export interface OfficeMention {
+  /** Whom it names: the id, and the name as the directory has it now; a former member keeps the name written. */
+  person: { id: string; name: string };
+  /** Its anchor, as the mention events name it. */
+  anchor: MentionAnchor;
+  place: OfficeMentionPlace;
+  /** For text, the segment; for a cell, the sheet's id and the cell's address, such as B2; for a shape, the page and element. */
+  segment?: string;
+  sheetId?: string;
+  cell?: string;
+  pageId?: string;
+  elementId?: string;
+}
+
+/** What `office.mention.list` answers. */
+export interface OfficeMentions {
+  id: string;
+  revision: number;
+  mentions: OfficeMention[];
+}
+
+const string = { type: "string" } as const;
+
+export const officeMentionSchema: JsonSchema = {
+  type: "object", required: ["person", "anchor", "place"],
+  properties: {
+    person: { type: "object", required: ["id", "name"], properties: { id: string, name: string }, description: "Whom it names: the directory id and the current name." },
+    anchor: { type: "object", required: ["kind", "id"], properties: { kind: string, id: string }, description: "The mention's anchor, as office.mention.created names it." },
+    place: { type: "string", enum: [...officeMentionPlaces], description: "text in a document, cell in a sheet, shape on a slide." },
+    segment: { type: "string", description: "For text: body, or the header's or footer's id." },
+    sheetId: { type: "string", description: "For a cell: the worksheet's stable id." },
+    cell: { type: "string", description: "For a cell: its address, such as B2." },
+    pageId: { type: "string", description: "For a shape: the slide's page id." },
+    elementId: { type: "string", description: "For a shape: the element's id." },
+  },
+};

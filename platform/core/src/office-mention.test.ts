@@ -1,0 +1,23 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { officeMentionAnchor, officeMentionAnchorOf, officeMentionInstruction, officeMentionPerson } from "./office-mention.ts";
+
+test("a mention's instruction carries the person's id and reads back", () => {
+  assert.equal(officeMentionInstruction("u1"), "APP_MENTION \"u1\"");
+  assert.equal(officeMentionPerson(officeMentionInstruction("ada@example.com")), "ada@example.com");
+  assert.equal(officeMentionPerson(officeMentionInstruction("a \"quoted\" id")), "a \"quoted\" id");
+  // Other fields, a broken escape, an empty id and control characters are no mention.
+  for (const other of ["PAGE", "APP_MENTION \"\"", "APP_MENTION \"%E0\"", "APP_MENTION u1", undefined, 3, `APP_MENTION "${encodeURIComponent("a\u0001b")}"`]) {
+    assert.equal(officeMentionPerson(other), undefined, String(other));
+  }
+});
+
+test("an anchor names the unit, the part and the range, and reads back", () => {
+  const anchor = { place: "cell" as const, unit: "file/1", subUnit: "sheet:a", rangeId: "r1" };
+  const carried = officeMentionAnchor(anchor);
+  assert.deepEqual(carried, { kind: "cell", id: "file%2F1/sheet%3Aa/r1" });
+  assert.deepEqual(officeMentionAnchorOf(carried), anchor);
+  assert.equal(officeMentionAnchorOf({ kind: "comment", id: "a/b/c" }), undefined);
+  assert.equal(officeMentionAnchorOf({ kind: "text", id: "a/b" }), undefined);
+  assert.equal(officeMentionAnchorOf(undefined), undefined);
+});

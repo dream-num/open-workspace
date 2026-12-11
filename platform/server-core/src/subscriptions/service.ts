@@ -105,7 +105,7 @@ export interface Subscriptions {
   reach(context: ExecutionContext, id: string, address?: string): Promise<ConfirmedAct>;
   deliveries(context: ExecutionContext, input: { subscription: string; before?: string; limit?: number }): Promise<DeliveryView[]>;
   /** The organization's events from a cursor, as the caller may read them (AGF-004). */
-  read(context: ExecutionContext, input: { after?: string; subscription?: string; types?: string[]; limit?: number }): Promise<EventPage>;
+  read(context: ExecutionContext, input: { after?: string; subscription?: string; types?: string[]; limit?: number; newestFirst?: boolean }): Promise<EventPage>;
   /**
    * Makes a callback for a task about to be asked for (AGF-005): the callback first, then the task under the id it
    * waits for, so that the task cannot end before its callback exists. `enqueue` asks for the task with that id.
@@ -115,7 +115,7 @@ export interface Subscriptions {
 
 export interface SubscriptionOptions {
   repository: SubscriptionRepository;
-  outbox: Pick<OutboxRepository, "get" | "following">;
+  outbox: Pick<OutboxRepository, "get" | "following" | "list">;
   events: Events;
   tasks: Tasks;
   /** Seals the secrets with the server's key. */
@@ -577,8 +577,12 @@ export function createSubscriptions(options: SubscriptionOptions): Subscriptions
       let cursor = input.after;
       let more = false;
       let scanned = 0;
+      const [onlyType] = narrowing.types;
+      const exactType = narrowing.types.length === 1 && !onlyType.includes("*") ? onlyType : undefined;
       reading: for (;;) {
-        const batch = await outbox.following({ workspace: context.workspace, ...(cursor ? { after: cursor } : {}), since, limit: 200 });
+        const batch = input.newestFirst
+          ? await outbox.list({ workspace: context.workspace, type: exactType, before: cursor, since, limit: 200, reader: context.actor })
+          : await outbox.following({ workspace: context.workspace, after: cursor, since, limit: 200 });
         for (const [index, event] of batch.entries()) {
           cursor = event.id;
           scanned++;

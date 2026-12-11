@@ -34,7 +34,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     /** The rule as the document holds it, which every editor of the page reads. */
     const ruleOf = async () => {
       const { snapshot } = (await call("GET", `/workspace-api/files/${id}/content`, undefined, ada)).body.resources ? { snapshot: (await call("GET", `/workspace-api/files/${id}/content`, undefined, ada)).body } : { snapshot: undefined };
-      return (JSON.parse(snapshot?.resources.find((entry: { name: string }) => entry.name === "SHEET_RANGE_PROTECTION_PLUGIN")?.data ?? "{}")[s1] ?? [])[0] as { id: string; permissionId: string } | undefined;
+      return (JSON.parse(snapshot?.resources.find((entry: { name: string }) => entry.name === "SHEET_RANGE_PROTECTION_PLUGIN")?.data || "{}")[s1] ?? [])[0] as { id: string; permissionId: string } | undefined;
     };
     let rule: Awaited<ReturnType<typeof ruleOf>>;
     for (let tries = 0; tries < 100 && !rule; tries++) { await new Promise((resolve) => setTimeout(resolve, 100)); rule = await ruleOf(); }

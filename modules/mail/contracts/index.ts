@@ -620,6 +620,8 @@ export interface MailProvider {
   removeShared(workspace: string, address: string): Promise<void>;
   /** Whether the provider holds a person's mailbox at this address, for binding it to someone. */
   hasMailbox(workspace: string, address: string): Promise<boolean>;
+  /** Lists previously unseen inbox IDs and their delivery times without reading message bodies or file metadata. */
+  inboxChanges?(workspace: string, mailbox: MailboxAccess, limit: number, known: ReadonlySet<string> | undefined): Promise<Pick<MailSummary, "id" | "receivedAt">[]>;
   /** Resolves when push stops. An absent implementation or a connection loss falls back to inbox polling. */
   watchInbox?(workspace: string, mailbox: MailboxAccess, signal: AbortSignal, listening: () => void, changed: () => void): Promise<void | "unsupported">;
   /**

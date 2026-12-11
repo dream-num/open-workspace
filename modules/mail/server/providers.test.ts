@@ -178,6 +178,32 @@ async function checkStar(mail: ReturnType<typeof setUp>["mail"], context: Return
   }
 }
 
+test("Gmail watches list inbox IDs and read only new messages once", async t => {
+  const stand = await launch(t);
+  const { mail, accounts, published } = setUp(stand);
+  t.after(() => mail.stopWatching());
+  const actor = as("ada"), mailbox = "ada@gmail.test";
+  await accounts.finish(actor, await signIn((await accounts.connect(actor, { provider: "gmail" })).authorizationUrl));
+  const deliver = (subject: string) => control(stand, "deliver", { provider: "gmail", to: mailbox, from: "other@example.test", subject, text: subject });
+  const stats = async () => (await (await fetch(stand.http + "/control/stats")).json()) as { gmailLists: number; gmailMessageReads: number };
+  await deliver("Already in the inbox");
+  await mail.watch(actor, { mailbox });
+  const initial = await stats();
+  await mail.watch(actor, { mailbox });
+  const idle = await stats();
+  assert.equal(idle.gmailLists, initial.gmailLists + 1);
+  assert.equal(idle.gmailMessageReads, initial.gmailMessageReads);
+  assert.equal(published.some(event => event.type === "mail.message.arrived"), false);
+  await deliver("New arrival");
+  await mail.watch(actor, { mailbox });
+  await mail.watch(actor, { mailbox });
+  const arrivals = published.filter(event => event.type === "mail.message.arrived");
+  assert.equal(arrivals.length, 1);
+  assert.equal((await stats()).gmailMessageReads, idle.gmailMessageReads + 1);
+  const [latest] = (await mail.search(actor, { mailbox, subject: "New arrival" })).messages;
+  assert.deepEqual(arrivals[0].data.messages, [latest.id]);
+});
+
 test("Gmail list IDs download named inline text and unnamed binary parts, omitting embedded images", async t => {
   const stand = await launch(t);
   const { mail, accounts } = setUp(stand);

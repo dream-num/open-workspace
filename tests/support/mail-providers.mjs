@@ -46,7 +46,7 @@ const tokens = new Map(); // access token -> { provider, address }
 let importLifetime = 3600;
 const refreshes = new Map(); // refresh token -> { provider, address }
 const revoked = new Set(); // "provider address"
-const stats = { refreshCalls: 0, revokeCalls: 0, revokedTokens: [] };
+const stats = { gmailLists: 0, gmailMessageReads: 0, refreshCalls: 0, revokeCalls: 0, revokedTokens: [] };
 
 // --- Messages -----------------------------------------------------------------------------------------------------
 let counter = 1;
@@ -318,6 +318,7 @@ async function gmailApi(request, response, path, url, user) {
     return json(response, 204);
   }
   if (path === "/messages" && request.method === "GET") {
+    stats.gmailLists++;
     const q = url.searchParams.get("q") ?? "";
     const label = url.searchParams.get("labelIds");
     const found = box.filter((message) => gmailMatches(message, q) && (q.includes("in:drafts") || !message.labelIds.includes("DRAFT")) && (q.includes("in:trash") || !message.labelIds.includes("TRASH"))
@@ -354,6 +355,7 @@ async function gmailApi(request, response, path, url, user) {
   }
   const one = /^\/messages\/([^/]+)$/.exec(path);
   if (one) {
+    stats.gmailMessageReads++;
     const message = box.find((entry) => entry.id === one[1]);
     return message ? json(response, 200, view(message, url.searchParams.get("format") ?? "full")) : json(response, 404, { error: { code: 404, message: "Requested entity was not found." } });
   }
@@ -511,7 +513,7 @@ const http = createServer(async (request, response) => {
       }
       return json(response, 200, { expired });
     }
-    if (path === "/control/stats" && request.method === "GET") return json(response, 200, { refreshCalls: stats.refreshCalls, revokeCalls: stats.revokeCalls, revokedCount: stats.revokedTokens.length });
+    if (path === "/control/stats" && request.method === "GET") return json(response, 200, { gmailLists: stats.gmailLists, gmailMessageReads: stats.gmailMessageReads, refreshCalls: stats.refreshCalls, revokeCalls: stats.revokeCalls, revokedCount: stats.revokedTokens.length });
     if (path === "/control/deliver" && request.method === "POST") {
       const body = JSON.parse(await readBody(request));
       const raw = body.raw ? Buffer.from(body.raw, "base64") : rawMessage({ from: body.from, to: [body.to], subject: body.subject, text: body.text, file: body.file });

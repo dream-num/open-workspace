@@ -176,6 +176,13 @@ export function gmailProvider(credentials: MailCredentials, options: { fetch?: F
     async list(workspace, mailbox, query) {
       return (await provider.search(workspace, { address: mailbox }, { folder: "inbox", limit: query.limit })).messages;
     },
+    async inboxChanges(workspace, access, limit, known) {
+      const { found } = await ids(workspace, access, gmailQuery({ folder: "inbox", limit }), limit);
+      return Promise.all(found.filter(id => !known?.has(id)).map(async id => {
+        const message = await api<GmailMessage>(workspace, access, `/messages/${encodeURIComponent(id)}?format=metadata&fields=id,internalDate`);
+        return { id, receivedAt: Number(message.internalDate ?? 0) };
+      }));
+    },
     async search(workspace, access, query): Promise<ProviderMailPage> {
       const position = query.position ?? 0;
       // Within a label, Gmail's labelIds narrows the list; its search leaves the Trash and spam out unless asked (support.google.com/mail/answer/7190).

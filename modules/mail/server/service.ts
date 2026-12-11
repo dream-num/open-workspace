@@ -1113,18 +1113,21 @@ export function createMail(deps: {
           .then(result => { if (result === "unsupported" && watch.push === push) watch.unsupported = true; })
           .catch(() => undefined).finally(() => { if (watch.push === push) { watch.listening = false; watch.push = undefined; } });
       }
-      const page = await incoming.search(watch.context.workspace, access, { folder: "inbox", limit: 25 });
+      const messages = incoming.inboxChanges
+        ? await incoming.inboxChanges(watch.context.workspace, access, 25, watch.known)
+        : (await incoming.search(watch.context.workspace, access, { folder: "inbox", limit: 25 })).messages;
       if (watches.get(key) !== watch) return;
       if (watch.known) {
-        const fresh = page.messages.filter((message) => !watch.known!.has(message.id) && message.receivedAt >= watch.newest);
+        const fresh = messages.filter((message) => !watch.known!.has(message.id) && message.receivedAt >= watch.newest);
         if (fresh.length) {
           await use(watch.context, watch.address);
           if (watches.get(key) !== watch) return;
           await deps.events?.publish(watch.context, "mail.message.arrived", { mailbox: mailbox.address, messages: fresh.map((message) => message.id) }, { subject: mailbox.address });
         }
       }
-      watch.known = new Set([...page.messages.map((message) => message.id), ...[...watch.known ?? []].slice(-200)]);
-      watch.newest = Math.max(watch.newest, ...page.messages.map((message) => message.receivedAt));
+      const previous = [...watch.known ?? []].slice(0, 200);
+      watch.known = new Set([...messages.map(message => message.id), ...previous]);
+      watch.newest = Math.max(watch.newest, ...messages.map((message) => message.receivedAt));
     } catch (error) {
       // One who may no longer read it, or a mailbox gone, ends the watch; a mail server that does not answer is asked again.
       if (error instanceof WorkspaceError && ["forbidden", "not_found", "not_configured", "precondition_failed"].includes(error.code)) unwatch(key);

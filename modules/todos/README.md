@@ -19,6 +19,8 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 ## Offers to others
 
+Workspace search indexes tasks and subtasks (SRC-002a). Each result is checked against the current task and its list or parent. Dismissed tasks disappear from results immediately.
+
 - `todos.list.*` and `todos.item.*` capabilities for Calendar, Copilot, agents, flows and programs. Each declares its grant on a list or to-do. Assignment reaches the assignee (AGP-024, AGP-025).
 - Its planned blocks as busy time through `BUSY_TIME`, and the people it shares to-dos with through `DIRECTORY`
 - Space task lists and commitment proposals through `SPACE_TODOS`, and `chat.conversation` subjects on `todos.list.share` (CA4)

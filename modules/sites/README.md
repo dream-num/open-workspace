@@ -20,6 +20,8 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 ## Offers to others
 
+Workspace search indexes the current published pages (SRC-002a). Each read checks the release and the caller's access to the site. Draft edits stay out of search until published.
+
 The catalog distinguishes writing a draft, previewing it and publishing to its audience. Bindings, proposals and the company home each have their own grant resource kind (AGP-024, AGP-025).
 
 - `sites.project.*`, `sites.proposal.*`, `sites.preview.create`, `sites.release.publish` and `restore`

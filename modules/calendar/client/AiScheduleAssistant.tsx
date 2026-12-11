@@ -1,3 +1,4 @@
+import { Checkbox } from "@open-workspace/client-core/ui/Checkbox";
 import { useEffect, useState } from "react";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { Sparkles } from "@open-workspace/client-core/ui/icons";
@@ -72,7 +73,7 @@ export function AiScheduleAssistant({ attendees, date, timeZone, durationMinutes
       <input type="text" aria-label={t("calendar.ai.promptLabel")} placeholder={t("calendar.ai.promptPlaceholder")}
         value={prompt} disabled={Boolean(disabledReason) || busy} onChange={(e) => setPrompt(e.target.value)}/>
       <label className="cal-check">
-        <input type="checkbox" checked={needRoom} disabled={Boolean(disabledReason) || busy} onChange={(e) => setNeedRoom(e.target.checked)}/>
+        <Checkbox checked={needRoom} disabled={Boolean(disabledReason) || busy} onChange={(e) => setNeedRoom(e.target.checked)}/>
         <span>{t("calendar.ai.needRoom")}</span>
       </label>
       <button type="button" className="cal-tonal" disabled={Boolean(disabledReason) || busy || availability.state === "loading"}

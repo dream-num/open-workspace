@@ -23,10 +23,9 @@ import {
  *
  * Uses:
  * - `POST /calendar/v3/freeBusy` for minimal free/busy queries
- * - `GET /calendar/v3/calendars/primary/events` with narrow `fields` projection
- *   (`items(status,transparency,eventType,start,end)`) — never fetching or retaining
- *   event titles, descriptions, or attendee lists (CL.1 no-full-copy rule)
- * - Optional `POST /calendar/v3/calendars/primary/events` when write-back is enabled
+ * - Event windows with no titles, descriptions or guest identities. A single projected
+ *   participant flag lets us exclude invitations declined on the connected calendar.
+ * - Optional `POST /calendar/v3/calendars/{calendarId}/events` when write-back is enabled
  *   by both the organization and the member.
  */
 
@@ -42,19 +41,22 @@ export const googleCalendarAbilities: CalendarProviderAbilities = {
 };
 
 interface GoogleFreeBusyResponse {
-  calendars?: Record<string, { busy?: { start?: string; end?: string }[] }>;
+  calendars?: Record<string, { errors?: { reason?: string }[]; busy?: { start?: string; end?: string }[] }>;
 }
 
 interface GoogleMinimalEvent {
   status?: string;
   transparency?: string;
   eventType?: string;
+  attendees?: { self?: boolean; responseStatus?: string }[];
   start?: { dateTime?: string; date?: string; timeZone?: string };
   end?: { dateTime?: string; date?: string; timeZone?: string };
 }
 
 interface GoogleEventsListResponse {
   items?: GoogleMinimalEvent[];
+  timeZone?: string;
+  nextPageToken?: string;
 }
 
 interface GoogleCreatedEvent {
@@ -65,6 +67,7 @@ interface GoogleCreatedEvent {
 function classifyGoogleEvent(item: GoogleMinimalEvent): ExternalBusyKind | undefined {
   if (item.status === "cancelled") return undefined;
   if (item.transparency === "transparent") return undefined;
+  if (item.attendees?.some((attendee) => attendee.self && attendee.responseStatus === "declined")) return undefined;
   if (item.eventType === "outOfOffice") return "out_of_office";
   if (item.eventType === "focusTime") return "focus_time";
   return "meeting";
@@ -83,6 +86,10 @@ export function googleCalendarProvider(
 
   const baseOf = (ctx: CalendarProviderContext) =>
     normalizeProviderEndpoint(ctx.endpointUrl || defaultBase, "Google Calendar", rulesOf(ctx));
+
+  const calendarIdOf = (ctx: CalendarProviderContext) => ctx.accountLabel.trim() || "primary";
+  const eventsPath = (ctx: CalendarProviderContext) =>
+    `/calendar/v3/calendars/${encodeURIComponent(calendarIdOf(ctx))}/events`;
 
   const tokenOf = (ctx: CalendarProviderContext) => {
     const token = ctx.credential?.accessToken?.trim();
@@ -148,7 +155,8 @@ export function googleCalendarProvider(
 
     async testConnection(ctx: CalendarProviderContext): Promise<CalendarProviderTestResult> {
       try {
-        await request(ctx, "/calendar/v3/users/me/calendarList?maxResults=1&fields=items(id)");
+        const from = Date.now();
+        await provider.listWindowBusy(ctx, { from, to: from + 60_000 });
         return { ok: true, status: 200 };
       } catch (error) {
         return { ok: false, message: error instanceof Error ? error.message : String(error) };
@@ -156,7 +164,7 @@ export function googleCalendarProvider(
     },
 
     async fetchFreeBusy(ctx: CalendarProviderContext, range: { from: number; to: number }): Promise<CalendarBusySpan[]> {
-      const calendarId = ctx.accountLabel.trim() || "primary";
+      const calendarId = calendarIdOf(ctx);
       const answer = await request<GoogleFreeBusyResponse>(ctx, "/calendar/v3/freeBusy", {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -167,13 +175,17 @@ export function googleCalendarProvider(
         }),
       });
       const spans: CalendarBusySpan[] = [];
-      for (const cal of Object.values(answer.calendars ?? {})) {
-        for (const entry of cal.busy ?? []) {
-          const startAt = parseExternalDateTime(entry.start);
-          const endAt = parseExternalDateTime(entry.end);
-          if (startAt !== undefined && endAt !== undefined) {
-            spans.push({ startAt, endAt, busyKind: "busy" });
-          }
+      // Google can return HTTP 200 with a per-calendar error. An unreadable calendar is not free.
+      const calendars = Object.values(answer.calendars ?? {});
+      const cal = calendars[0];
+      if (calendars.length !== 1 || cal.errors?.length || !Array.isArray(cal.busy)) {
+        throw new WorkspaceError("unavailable", "Google Calendar could not read availability for the selected calendar.");
+      }
+      for (const entry of cal.busy) {
+        const startAt = parseExternalDateTime(entry.start);
+        const endAt = parseExternalDateTime(entry.end);
+        if (startAt !== undefined && endAt !== undefined) {
+          spans.push({ startAt, endAt, busyKind: "busy" });
         }
       }
       return normalizeBusySpans(spans, range);
@@ -184,24 +196,26 @@ export function googleCalendarProvider(
         singleEvents: "true",
         timeMin: new Date(range.from).toISOString(),
         timeMax: new Date(range.to).toISOString(),
-        fields: "items(status,transparency,eventType,start,end)",
+        maxResults: "2500",
+        maxAttendees: "1",
+        fields: "nextPageToken,timeZone,items(status,transparency,eventType,start,end,attendees(self,responseStatus))",
       });
       try {
-        const answer = await request<GoogleEventsListResponse>(
-          ctx,
-          `/calendar/v3/calendars/primary/events?${params.toString()}`,
-        );
         const spans: CalendarBusySpan[] = [];
-        for (const item of answer.items ?? []) {
-          const busyKind = classifyGoogleEvent(item);
-          if (!busyKind) continue;
-          const startAt = parseExternalDateTime(item.start?.dateTime ?? item.start?.date, item.start?.timeZone);
-          const endAt = parseExternalDateTime(item.end?.dateTime ?? item.end?.date, item.end?.timeZone);
-          if (startAt !== undefined && endAt !== undefined) {
-            spans.push({ startAt, endAt, busyKind });
+        // Limit the work for very dense calendars. Free/busy covers the whole window in one request.
+        for (let page = 0; page < 20; page++) {
+          const answer = await request<GoogleEventsListResponse>(ctx, `${eventsPath(ctx)}?${params}`);
+          for (const item of answer.items ?? []) {
+            const busyKind = classifyGoogleEvent(item);
+            if (!busyKind) continue;
+            const startAt = parseExternalDateTime(item.start?.dateTime ?? item.start?.date, item.start?.timeZone ?? answer.timeZone);
+            const endAt = parseExternalDateTime(item.end?.dateTime ?? item.end?.date, item.end?.timeZone ?? answer.timeZone);
+            if (startAt !== undefined && endAt !== undefined) spans.push({ startAt, endAt, busyKind });
           }
+          if (!answer.nextPageToken) return normalizeBusySpans(spans, range);
+          params.set("pageToken", answer.nextPageToken);
         }
-        return normalizeBusySpans(spans, range);
+        return provider.fetchFreeBusy(ctx, range);
       } catch (error) {
         if (error instanceof WorkspaceError && (error.code === "forbidden" || error.code === "not_found")) {
           return provider.fetchFreeBusy(ctx, range);
@@ -212,15 +226,16 @@ export function googleCalendarProvider(
 
     async writeEvent(ctx: CalendarProviderContext, event: CalendarWriteEventInput): Promise<CalendarWriteEventResult> {
       const tz = event.timeZone || "UTC";
-      const created = await request<GoogleCreatedEvent>(ctx, "/calendar/v3/calendars/primary/events", {
+      const created = await request<GoogleCreatedEvent>(ctx, eventsPath(ctx), {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           summary: event.title,
           ...(event.description ? { description: event.description } : {}),
           ...(event.location ? { location: event.location } : {}),
-          start: { dateTime: new Date(event.startAt).toISOString(), timeZone: tz },
-          end: { dateTime: new Date(event.endAt).toISOString(), timeZone: tz },
+          start: event.allDay ? { date: event.allDay.start } : { dateTime: new Date(event.startAt).toISOString(), timeZone: tz },
+          end: event.allDay ? { date: event.allDay.end } : { dateTime: new Date(event.endAt).toISOString(), timeZone: tz },
+          ...(event.recurrence ? { recurrence: [`RRULE:${event.recurrence.replace(/^RRULE:/i, "")}`] } : {}),
           ...(event.attendees?.length ? { attendees: event.attendees.map((email) => ({ email })) } : {}),
           ...(event.uid ? { iCalUID: event.uid } : {}),
         }),

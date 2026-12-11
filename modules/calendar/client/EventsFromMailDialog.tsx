@@ -1,3 +1,4 @@
+import { Checkbox } from "@open-workspace/client-core/ui/Checkbox";
 import { useCallback, useEffect, useId, useState } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { Modal } from "@open-workspace/client-core/shell";
@@ -72,7 +73,7 @@ export function EventsFromMailDialog({ zone, onClose, onSynced }: {
       <p className="cal-muted">{t("calendar.mail.description")}</p>
       {pref && (
         <label className="cal-check cal-mail-toggle">
-          <input type="checkbox" checked={pref.enabled} disabled={savingPref || Boolean(disabledReason)}
+          <Checkbox checked={pref.enabled} disabled={savingPref || Boolean(disabledReason)}
             onChange={(e) => void toggle(e.target.checked)}/>
           <span>{t("calendar.mail.enableToggle")}</span>
         </label>

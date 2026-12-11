@@ -150,7 +150,7 @@ export const calendarApi = {
   updateCalendar: (input: { calendar: string; expectedVersion: number; name?: string; color?: string; organization?: CalendarView["organization"] }) =>
     callCapability<CalendarView>("calendar.calendar.update", input),
   deleteCalendar: (calendar: string) => callCapability<{ deleted: boolean }>("calendar.calendar.delete", { calendar }),
-  events: (input: { calendars?: string[]; from: Instant; to: Instant; timeZone: TimeZoneId }) =>
+  events: (input: { calendars?: string[]; from: Instant; to: Instant; timeZone: TimeZoneId; search?: { words?: string; without?: string; location?: string; person?: string } }) =>
     callCapability<{ occurrences: Occurrence[] }>("calendar.event.list", input).then((answer) => answer.occurrences),
   event: (event: string) => callCapability<EventView>("calendar.event.get", { event }),
   reminder: (event: string, minutes: number | null) => callCapability<{ minutes: number | null }>("calendar.reminder.set", { event, minutes }),

@@ -77,7 +77,7 @@ function refusal(from, to) {
 
 function walk(directory, out = []) {
   for (const name of readdirSync(join(root, directory))) {
-    if (name === "node_modules") continue;
+    if (name === "node_modules" || directory === "engines" && (name === "target" || name === "dist")) continue;
     const path = posix.join(directory, name);
     if (statSync(join(root, path)).isDirectory()) { if (name !== "icons") walk(path, out); }
     else if (/\.(ts|tsx)$/.test(name)) out.push(path);
@@ -126,7 +126,7 @@ const exported = (entry, subpath) => {
   if (typeof exports === "string") return subpath === ".";
   return Object.hasOwn(exports, subpath);
 };
-const places = ["platform", "modules", "protocols", "connectors", "interfaces", "apps", "packages"].filter((directory) => existsSync(join(root, directory)));
+const places = ["platform", "modules", "protocols", "connectors", "interfaces", "apps", "packages", "engines"].filter((directory) => existsSync(join(root, directory)));
 for (const file of places.flatMap((directory) => walk(directory))) {
   const from = ownerOf(file);
   if (!from) { problems.push(`${file}: code outside any package`); continue; }

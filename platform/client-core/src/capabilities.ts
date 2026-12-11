@@ -2,6 +2,15 @@ import { routes } from "@open-workspace/core/api";
 
 import type { CatalogEntry } from "@open-workspace/core/capability";
 
+/** Older runs and extensions may have a public description before they have a translated label. */
+export function capabilityLabel(t: (key: string) => string, id: string, description?: string) {
+  const key = `workspace.capability.${id}`;
+  const label = t(key);
+  if (label !== key) return label;
+  if (description && description !== id) return description;
+  return id.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[._-]+/g, " ");
+}
+
 /*
  * Calling a capability from the page: the same definition and implementation programs reach over HTTP and MCP
  * (platform/server-core/src/capabilities.ts), answered with its output or refused with a code and a reason.

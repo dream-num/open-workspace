@@ -6,6 +6,8 @@ on:
     paths:
       - ".github/workflows/live-delivery.yml"
       - "engines/live/**"
+      - "engines/Cargo.toml"
+      - "engines/Cargo.lock"
       - "platform/server-core/src/events/live*.ts"
       - "platform/server-core/src/bus/redis*.ts"
       - "apps/api/src/live.ts"
@@ -26,11 +28,11 @@ jobs:
       - uses: actions/checkout@v4
       - run: rustup target add wasm32-unknown-unknown
       - run: cargo test --locked --manifest-path engines/live/Cargo.toml
-      - run: cargo build --locked --release --target wasm32-unknown-unknown --manifest-path engines/live/Cargo.toml
+      - run: cargo build --locked --profile live --target wasm32-unknown-unknown --manifest-path engines/live/Cargo.toml
       - uses: actions/upload-artifact@v4
         with:
           name: ows-live
-          path: engines/live/target/wasm32-unknown-unknown/release/ows_live.wasm
+          path: engines/target/wasm32-unknown-unknown/live/ows_live.wasm
           if-no-files-found: error
   portable:
     needs: build

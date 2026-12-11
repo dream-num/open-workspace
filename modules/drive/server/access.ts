@@ -307,6 +307,39 @@ export function filesAccess(repository: FilesRepository, authorization: Authoriz
       return new Map(ids.filter((id) => all.has(id)).map((id) => [id, all.get(id)!]));
     },
   });
+  authorization?.registerSearchTokens?.(FILE, async ({ workspace, id }) => {
+    const catalog = await repository.catalog(workspace, [id]);
+    const byId = new Map(catalog.map(file => [file.id, file]));
+    const file = byId.get(id);
+    if (!file) return;
+    const parents = parentsOf(byId, file);
+    const root = [file, ...parents].find(entry => entry.kind === "project");
+    const allow = !root || file.source ? ["user:" + file.owner] : ["drive:" + root.id];
+    if (root && !file.source) {
+      const drive = (await repository.teamDrives(workspace, file.owner)).find(entry => entry.id === root.id);
+      // A creator's default management role can be revoked. The live check resolves any removed defaults.
+      if (drive?.settings.creatorsManage) for (const entry of [file, ...parents]) if (entry !== root) allow.push("user:" + entry.owner);
+    }
+    const attached = await repository.fileLabels(workspace, id);
+    const labels = attached.map(row => "label:" + row.labelId.toLowerCase());
+    if (attached.length) {
+      const definitions = await repository.labelDefinitions(workspace, true);
+      for (const definition of definitions) {
+        if (attached.some(row => row.labelId === definition.id)) labels.push("label:" + definition.name.toLowerCase());
+      }
+    }
+    return { allow, labels, parents: parents.map(entry => entry.id) };
+  });
+  authorization?.registerSearchMemberships?.(async context => {
+    const drives = await repository.teamDrives(context.workspace, context.actor.id);
+    const tokens: string[] = [];
+    let departments: Promise<string[]> | undefined;
+    const chain = () => departments ??= memberships?.departmentChain?.(context.workspace, { user: context.actor.id }) ?? Promise.resolve([]);
+    for (const drive of drives) {
+      if (await resolveEffectiveDriveRole(drive, context, memberships, chain)) tokens.push("drive:" + drive.id);
+    }
+    return tokens;
+  });
   const unknown = () => new WorkspaceError("not_found", "There is no such file, or it has not been shared with you.");
 
   /** What the caller reaches of a catalog. */

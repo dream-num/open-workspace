@@ -5,4 +5,4 @@ if { [ "${1:-}" = upgrade ] && [ "${2:-}" != check ]; } || { [ "${1:-}" = servic
   exit 1
 fi
 release=/opt/open-workspace-native/current
-exec "$release/bin/node" "$release/node_modules/@open-workspace/server/bin/open-workspace.mjs" "$@"
+exec "$release/bin/node" "$release/node_modules/@universpace/ows/bin/open-workspace.mjs" "$@"

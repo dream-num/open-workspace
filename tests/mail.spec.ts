@@ -32,7 +32,7 @@ test("MAT-01: an administrator sees Mail not configured in Admin, and a member c
     await expect(status).toContainText("Not configured");
     // The three ways on: the local test's command, an instance of the organization's own, and the guide that comes later.
     const local = hedy.getByRole("region", { name: "Start a local test" });
-    await expect(local.getByText("openworkspace add mail --test", { exact: true })).toBeVisible();
+    await expect(local.getByText("ows add mail --test", { exact: true })).toBeVisible();
     await expect(hedy.getByRole("region", { name: "Connect an existing Stalwart" })).toBeVisible();
     const guide = hedy.getByRole("button", { name: "Open the deployment guide" });
     await expect(guide).toBeDisabled();

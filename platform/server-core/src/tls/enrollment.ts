@@ -156,10 +156,10 @@ export function lanTrustCommands(ip: string, fingerprint: string) {
   return {
     ip,
     fingerprint,
-    macos: `openworkspace https export --out ${slug}.mobileconfig && open ${slug}.mobileconfig`,
-    macosKeychain: `openworkspace https export --out ${slug}.command && bash ${slug}.command`,
-    windows: `openworkspace https export --out ${slug}.ps1 && powershell -ExecutionPolicy Bypass -File .\\${slug}.ps1`,
-    linux: `openworkspace https export --out ${slug}.sh && sh ./${slug}.sh`,
+    macos: `ows https export --out ${slug}.mobileconfig && open ${slug}.mobileconfig`,
+    macosKeychain: `ows https export --out ${slug}.command && bash ${slug}.command`,
+    windows: `ows https export --out ${slug}.ps1 && powershell -ExecutionPolicy Bypass -File .\\${slug}.ps1`,
+    linux: `ows https export --out ${slug}.sh && sh ./${slug}.sh`,
   };
 }
 

@@ -7,7 +7,7 @@ import type { AccessReason, ExplainedAction, PersonAccessExplanation } from "@op
 /*
  * Security › Why can or cannot (EN3; ENT-045): for a person and a file of the organization, whether they may open,
  * change, download or share it, and every reason, as `admin.access.explain` answers; the command line asks the same
- * with `openworkspace admin access explain --user <id> --file <id>`. It follows the Admin console's layout already
+ * with `ows admin access explain --user <id> --file <id>`. It follows the Admin console's layout already
  * recorded and the reasons Drive's "Manage access" gives (docs/ui/admin.md, "Operations"); no Google page was measured
  * while it was built.
  */

@@ -2,7 +2,7 @@ import type { Routes } from "./service.ts";
 
 /*
  * Configurations of a company's own load balancer, printed from the roster (N5; docs/design/cluster.md, section 9):
- * `openworkspace lb nginx` or `lb haproxy`. They route as the gateway does (gateway.ts): the page, the API, MCP and the
+ * `ows lb nginx` or `lb haproxy`. They route as the gateway does (gateway.ts): the page, the API, MCP and the
  * live channel round robin among `api` processes; collaboration, everything under /universer-api/, by consistent hashing
  * on the unit id among `collab` processes; WebSocket upgrades passed on. A request a process could not take is sent to
  * the next. They are printed again when machines change, or kept current with `--watch`.
@@ -19,7 +19,7 @@ export interface BalancerOptions {
 }
 
 const header = (kind: string, routes: Routes, at: Date) => [
-  `Open Workspace: ${kind} configuration printed by \`openworkspace lb ${kind}\` from the cluster's roster at ${at.toISOString()}.`,
+  `Open Workspace: ${kind} configuration printed by \`ows lb ${kind}\` from the cluster's roster at ${at.toISOString()}.`,
   `${routes.api.length} api and ${routes.collab.length} collab processes. Print it again when machines join or leave, or run the command with --watch.`,
 ];
 

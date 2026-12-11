@@ -92,7 +92,7 @@ export const settingsNamed = (text: string) => [...new Set([...text.matchAll(/`s
  * and a command on the command line, and stays its id over HTTP. A setting stays its key.
  */
 export const skillText = (text: string, channel: HintChannel) => text
-  .replace(/`capability:([a-z][a-z0-9]*(?:\.[a-z][a-zA-Z0-9]*)+)`/g, (_, id: string) => `\`${channel === "mcp" ? toolName(id) : channel === "cli" ? `openworkspace ${id.split(".").join(" ")}` : id}\``)
+  .replace(/`capability:([a-z][a-z0-9]*(?:\.[a-z][a-zA-Z0-9]*)+)`/g, (_, id: string) => `\`${channel === "mcp" ? toolName(id) : channel === "cli" ? `ows ${id.split(".").join(" ")}` : id}\``)
   .replace(/`setting:([a-z][a-zA-Z0-9]*(?:\.[a-zA-Z0-9_]+)+)`/g, "`$1`");
 
 /**

@@ -10,7 +10,7 @@ import type { StalwartConnection } from "./providers/stalwart.ts";
 /*
  * Mail's settings and secrets (MAIL-003, CFG-05): whether this deployment offers self-hosted mail, and for each
  * organization its mode, where its Stalwart instance is reached and the administrator the workspace signs in as. The
- * deployment sets them with WORKSPACE_MAIL_…; `openworkspace start` sets the test mode's from the local test it finds
+ * deployment sets them with WORKSPACE_MAIL_…; `ows start` sets the test mode's from the local test it finds
  * in the data directory (apps/server/bin/mail.mjs). An organization's administrators connect an instance of their own
  * in Admin › Apps › Mail. The secret is written and never read back through any way in.
  */
@@ -23,7 +23,7 @@ export const mailSettings: ConfigDefinition[] = [
   setting({ key: "mail.selfHosted", type: "boolean", default: true, scopes: [], label: "Self-hosted mail",
     description: "Whether this deployment offers mail on a Stalwart instance of each organization's own (decision 0027). Turned off, Mail connects no instance and says so; the mailboxes people already have elsewhere come with E3." }),
   setting({ key: "mail.stalwart.mode", type: "enum", options: ["off", "test", "connected"], default: "off", label: "Mail server",
-    description: "Off; the local test on the workspace's own machine, for the demonstration domain openworkspace.test only (`openworkspace add mail --test`); or an instance of the organization's own, connected over the network." }),
+    description: "Off; the local test on the workspace's own machine, for the demonstration domain openworkspace.test only (`ows add mail --test`); or an instance of the organization's own, connected over the network." }),
   setting({ key: "mail.stalwart.url", type: "url", label: "Mail server address",
     description: "Where the workspace's server reaches the organization's Stalwart instance, such as https://mail.example.com. In test mode an address on this machine; otherwise HTTPS, since the connection carries the administrator's credentials (MAIL-063)." }),
   setting({ key: "mail.stalwart.user", type: "string", default: "admin", label: "Mail server administrator",

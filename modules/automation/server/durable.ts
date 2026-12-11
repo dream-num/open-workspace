@@ -250,7 +250,7 @@ export function startDurable(options: DurableOptions) {
   const stepOnly = {
     http: "Asking for approval is a step of a flow: it waits inside a run. A program makes a flow with this step and runs it (automation.flow.create, automation.flow.run), and answers it with automation.decision.answer.",
     mcp: "Asking for approval is a step of a flow: it waits inside a run. An agent makes a flow with this step and runs it (automation_flow_create, automation_flow_run), and answers it with automation_decision_answer.",
-    cli: "Asking for approval is a step of a flow: it waits inside a run. Make a flow with this step and run it (openworkspace automation flow create, run), and answer it with openworkspace automation decision answer.",
+    cli: "Asking for approval is a step of a flow: it waits inside a run. Make a flow with this step and run it (ows automation flow create, run), and answer it with ows automation decision answer.",
   } as const;
   const flowsOnly = { automation: "Not a step of flows: a decision is a person's answer, and a flow does not answer its own." } as const;
 
@@ -260,7 +260,7 @@ export function startDurable(options: DurableOptions) {
       acts: [{ act: "read", resource: "automation.run" }],
       leftOut: {
         http: "Create a flow with this step and start the flow through automation.flow.run.",
-        cli: "Add the wait to a flow definition and run it with openworkspace automation flow run.",
+        cli: "Add the wait to a flow definition and run it with ows automation flow run.",
         mcp: "Add the wait to a flow definition with automation_flow_create and start it with automation_flow_run.",
       },
       description: "Pause the flow until a UTC date and time from its input or an earlier step. A past date continues immediately.",

@@ -11,7 +11,7 @@ const [mode, input] = process.argv.slice(2);
 if (mode !== "--disposable" || !input || process.platform !== "darwin" || process.getuid() !== 0) {
   throw new Error("Run as root on a disposable Mac: verify.mjs --disposable FILE.pkg");
 }
-const archive = resolve(input), domain = "system/org.open-workspace.server", command = "/usr/local/bin/openworkspace";
+const archive = resolve(input), domain = "system/org.open-workspace.server", command = "/usr/local/bin/ows";
 const unit = "/Library/LaunchDaemons/org.open-workspace.server.plist", settings = join(support, "server.env"), data = join(support, "Data");
 for (const path of [support, unit, command]) await assert.rejects(access(path), { code: "ENOENT" });
 const work = await mkdtemp(join(tmpdir(), "ow-verify-macos-"));
@@ -101,7 +101,7 @@ try {
   const upgraded = await release();
   assert.notEqual(upgraded, first);
   await retained();
-  const bin = join(root, support, "Package/payload/node_modules/@open-workspace/server/bin/open-workspace.mjs");
+  const bin = join(root, support, "Package/payload/node_modules/@universpace/ows/bin/open-workspace.mjs");
   await writeFile(bin, "#!/usr/bin/env node\nprocess.exit(19);\n");
   const bad = await packMac(root, work, version, "3");
   assert.throws(() => install(bad));

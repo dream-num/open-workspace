@@ -823,7 +823,7 @@ export function aiopsService(options: AiopsServiceOptions): {
         summary: backupHeld
           ? "Server is currently held after a restore; verify and release restore hold."
           : backupAge === undefined
-            ? "No verified backup artifact found yet. Configure automated backups or run openworkspace backup."
+            ? "No verified backup artifact found yet. Configure automated backups or run ows backup."
             : backupCheckStatus === "ok"
               ? `Last verified backup completed ${backupAge}h ago.`
               : `Last verified backup is ${backupAge}h old (exceeds 24h target).`,

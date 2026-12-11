@@ -1,11 +1,12 @@
 {
-  "name": "@open-workspace/cli",
+  "name": "@universpace/ows-cli",
   "version": "0.0.0",
   "license": "Apache-2.0",
   "private": true,
   "type": "module",
-  "description": "The workspace from a terminal: signs in with a device code and calls the capabilities over the HTTP API",
+  "description": "Lightweight Open Workspace CLI: signs in with a device code and calls capabilities over the HTTP API",
   "bin": {
+    "ows": "./src/main.ts",
     "openworkspace": "./src/main.ts"
   },
   "dependencies": {

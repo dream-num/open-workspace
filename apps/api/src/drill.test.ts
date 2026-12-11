@@ -45,7 +45,7 @@ function temporary(context: TestContext, name: string) {
   return directory;
 }
 
-/** The areas of the object store a set keeps, as `openworkspace backup` and `restore` open them (apps/cli). */
+/** The areas of the object store a set keeps, as `ows backup` and `restore` open them (apps/cli). */
 function objectAreas(config: Config) {
   const { objects, stores } = openBlobStores(config.storage, config.data);
   const sdk = s3BlobStores({ ...objects!, prefix: [objects!.prefix, "univer"].filter(Boolean).join("/") });

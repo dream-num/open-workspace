@@ -89,12 +89,12 @@ export type HintChannel = "http" | "mcp" | "cli";
 
 /**
  * A hint in the terms of one way in: the capabilities it names become MCP tools (`drive_file_list`) or commands
- * (`openworkspace drive file list`); over HTTP they stay ids, as the routes have them.
+ * (`ows drive file list`); over HTTP they stay ids, as the routes have them.
  */
 export function hintFor(hint: string, channel: HintChannel, capabilities: Iterable<string> = []) {
   if (channel === "http") return hint;
   const named = new Set(capabilities);
-  return hint.replace(NAMED, (original, id: string) => !named.has(id) ? original : channel === "mcp" ? `\`${toolName(id)}\`` : `\`openworkspace ${id.split(".").join(" ")}\``);
+  return hint.replace(NAMED, (original, id: string) => !named.has(id) ? original : channel === "mcp" ? `\`${toolName(id)}\`` : `\`ows ${id.split(".").join(" ")}\``);
 }
 
 /** Protocols include retry guidance even when the original producer supplied only an error code. */

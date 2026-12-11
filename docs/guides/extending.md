@@ -63,7 +63,7 @@ The console is laid out as Google's: Home, then Directory, Devices, Apps, Securi
 ```tsx
 // modules/organization/client/admin.tsx
 import { lazy } from "react";
-import type { AdminPage } from "@open-workspace/client-core/admin";
+import type { AdminPage } from "@universpace/ows-client-core/admin";
 
 export const organizationPages: AdminPage[] = [{
   id: "organization.users",   // the address is #/admin/p/organization.users
@@ -77,7 +77,7 @@ export const organizationPages: AdminPage[] = [{
 // and in its package.json: "openWorkspace": { "admin": [{ "export": "organizationPages", "many": true, "order": 10 }] }
 ```
 
-The name is translated under `<messages>.admin.<id>.name`. Admin is offered to the deployment's administrators and to the owners and administrators of the organization one works in; a page marked `deployment` only to the former. A page calls capabilities with `callCapability` from `@open-workspace/client-core/capabilities`, which answers with the output or throws a `CapabilityRefusal` with its code; the message check knows a capability's id from a message's by the call it is passed to. The console keeps the pages Google's has and nothing has built yet, greyed, each naming the work package that brings it ([console.tsx](../../modules/admin/client/console.tsx)); a page with the same id takes its place. The page calls the module's capabilities, which the server restricts to administrators.
+The name is translated under `<messages>.admin.<id>.name`. Admin is offered to the deployment's administrators and to the owners and administrators of the organization one works in; a page marked `deployment` only to the former. A page calls capabilities with `callCapability` from `@universpace/ows-client-core/capabilities`, which answers with the output or throws a `CapabilityRefusal` with its code; the message check knows a capability's id from a message's by the call it is passed to. The console keeps the pages Google's has and nothing has built yet, greyed, each naming the work package that brings it ([console.tsx](../../modules/admin/client/console.tsx)); a page with the same id takes its place. The page calls the module's capabilities, which the server restricts to administrators.
 
 A module that has something of its own to show with its settings contributes the page `<module>.settings`: the console then lists the module once, under the page's name, and draws the module's declared settings under what the page shows, as [Sites does for the company home](../../modules/sites/client/admin.tsx).
 
@@ -87,9 +87,9 @@ The manifest declares the app and its kinds of file. From it the platform puts t
 
 ```tsx
 // modules/video/client/manifest.tsx
-import type { AppManifest } from "@open-workspace/client-core/apps";
-import { FileAppHome } from "@open-workspace/client-core/home";
-import { Clapperboard } from "@open-workspace/client-core/ui/icons";
+import type { AppManifest } from "@universpace/ows-client-core/apps";
+import { FileAppHome } from "@universpace/ows-client-core/home";
+import { Clapperboard } from "@universpace/ows-client-core/ui/icons";
 
 export const video: AppManifest = {
   id: "video",                 // the address is #/video
@@ -112,7 +112,7 @@ The editor module implements the interface in [platform/client-core/src/editor/s
 
 ```ts
 // modules/video/client/editor.ts
-import type { EditorModule } from "@open-workspace/client-core/editor/session";
+import type { EditorModule } from "@universpace/ows-client-core/editor/session";
 
 export const editor: EditorModule = {
   async mount(container, file, data, { locale }) {
@@ -153,8 +153,8 @@ Such an app has pages and no kinds. The address `#/<id>` and everything under it
 ```tsx
 // modules/meet/client/manifest.tsx
 import { lazy } from "react";
-import type { AppManifest } from "@open-workspace/client-core/apps";
-import { Video } from "@open-workspace/client-core/ui/icons";
+import type { AppManifest } from "@universpace/ows-client-core/apps";
+import { Video } from "@universpace/ows-client-core/ui/icons";
 
 export const meet: AppManifest = {
   id: "meet",
@@ -166,7 +166,7 @@ export const meet: AppManifest = {
 };
 ```
 
-The page starts with the platform's product bar (`ProductBar` from `@open-workspace/client-core/home/bar`): the app's mark and name, an optional search box, the language, the launcher and the account picture, as every app has them. It can use the platform's icons (`ProductIcon`), popover menus and dialogs as well.
+The page starts with the platform's product bar (`ProductBar` from `@universpace/ows-client-core/home/bar`): the app's mark and name, an optional search box, the language, the launcher and the account picture, as every app has them. It can use the platform's icons (`ProductIcon`), popover menus and dialogs as well.
 
 ### A side panel, and what the person has open
 
@@ -182,7 +182,7 @@ What a person has open is described in the context protocol (`platform/core/src/
 ```ts
 // modules/office/client/sheet.ts
 surface: () => ({
-  providerId: providerId("office", "sheet"),                     // from @open-workspace/client-core/surface
+  providerId: providerId("office", "sheet"),                     // from @universpace/ows-client-core/surface
   selection: { sheet: "Sheet1", range: "B2:D9" },
   contentRefs: [capability("office.sheet.read", { id: file.id, range: "B2:D9" }, "The selected cells")],
 }),
@@ -199,9 +199,9 @@ A module is an object with a manifest and a `start` function ([platform/server-c
 import { randomUUID } from "node:crypto";
 import { WebSocketServer } from "ws";
 import { API } from "@open-workspace/core/api";
-import type { Capability } from "@open-workspace/server-core/capabilities";
-import { DOCUMENTS } from "@open-workspace/server-core/documents";
-import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import type { Capability } from "@universpace/ows-core/capabilities";
+import { DOCUMENTS } from "@universpace/ows-core/documents";
+import { PLATFORM_API, type ServerModule } from "@universpace/ows-core/module";
 
 const rooms = new Map<string, { title: string; host: string }>();
 
@@ -267,7 +267,7 @@ Then register it in its package.json ([Registering a module](#registering-a-modu
 
 **Events.** A module declares the kinds of event it publishes in its manifest, beside its settings: `events: [{ type: "meet.meeting.ended", version: 1, description: "A meeting ended.", resource: "meet.meeting", data: { type: "object", properties: { meeting: { type: "string" } } } }]` ([platform/core/src/event.ts](../../platform/core/src/event.ts)). An event refers to what changed and does not carry it. The server checks the declarations at start and `workspace.module.list` lists them, so flows can be made from them. To publish, the module names `EVENTS` under `optional` (or `requires`) and calls `events.publish(context, "meet.meeting.ended", { meeting }, { subject: meeting })` inside the `atomically` of the change: the outbox joins that transaction, so the event is kept exactly when the change is ([decision 0021](../decisions/0021-tasks-events-and-audit.md)). The envelope is built from the context: the organization, the actor, the request and the chain of work it belongs to. To listen, a module calls `events.subscribe({ name: "meet.recorder", types: ["meet.*"], handle })` while it starts; each event reaches it as a delivery task, at least once, so it deduplicates by the event's `id`. [The files](../../modules/drive/server/index.ts) publish; [automation](../../modules/automation/server/engine.ts) listens.
 
-**Telling people.** A module does not write to anyone: it says what happened and for whom, and the notifications module keeps it, shows it in each person's list in their language and time zone, and sends it to their phones ([decision 0052](../decisions/0052-notifications-rendered-per-reader.md)). A module with mentions publishes `<module>.mention.created` with the data of `MentionCreated` and is listened to, with nothing more to do. The person is told after the delay the organization sets, and its author may undo it until then (decision 0094): the module declares `<module>.mention.removed` too (`mentionRemovedEvent`) and publishes it with the same mention when the name is edited out or its place is deleted, so what is still held tells nobody; and its page renders `MentionNotice` of `@open-workspace/client-core/people/MentionNotice` with its app's name and calls `mentionMade()` after it sent or saved something with a mention. The delay, the undo and the cancellation are the notifications module's; a module writes no timer. The mention's event reaches every reader of the place at once, as before: a mention may still be taken back for the length of the delay, and "the person was told" is `notifications.notification.created`, or `notifications.mention.told` for the module itself. Give every mention an anchor of its own, since one is held per person and place. A module with marks of its own for a mention, as Chat's mention count, asks `MENTION_DELAY` how long mentions are held, holds its marks back and raises them when `notifications.mention.told` names its place. For anything else it names `NOTIFICATIONS` of [platform/server-core/src/notifications.ts](../../platform/server-core/src/notifications.ts) under `optional`, registers its texts while it starts, `notifications.catalog("meet", { "en-US": { "meet.invitation.title": "{organizer} invited you to {title}" }, "zh-CN": { … } })`, and calls `notifications.notify(context, { recipients, app: "meet", category: "invitation", key, title: { id: "meet.invitation.title", params: { organizer: { person: id }, title } }, body: { id, params: { start: { instant, timeZone } } }, link, actor })` inside the `atomically` of its change. `key` is the business id of what happened: asking again under it tells nobody twice. A person is a parameter by id and an instant one with the zone it was planned in, so each reader gets the name as it is now and their own wall clock. A call rings with `call: { id, state: "ringing", expiresAt }` and stops with `state: "stopped"` under the same key; `withdraw(context, key)` takes back what is unread.
+**Telling people.** A module does not write to anyone: it says what happened and for whom, and the notifications module keeps it, shows it in each person's list in their language and time zone, and sends it to their phones ([decision 0052](../decisions/0052-notifications-rendered-per-reader.md)). A module with mentions publishes `<module>.mention.created` with the data of `MentionCreated` and is listened to, with nothing more to do. The person is told after the delay the organization sets, and its author may undo it until then (decision 0094): the module declares `<module>.mention.removed` too (`mentionRemovedEvent`) and publishes it with the same mention when the name is edited out or its place is deleted, so what is still held tells nobody; and its page renders `MentionNotice` of `@universpace/ows-client-core/people/MentionNotice` with its app's name and calls `mentionMade()` after it sent or saved something with a mention. The delay, the undo and the cancellation are the notifications module's; a module writes no timer. The mention's event reaches every reader of the place at once, as before: a mention may still be taken back for the length of the delay, and "the person was told" is `notifications.notification.created`, or `notifications.mention.told` for the module itself. Give every mention an anchor of its own, since one is held per person and place. A module with marks of its own for a mention, as Chat's mention count, asks `MENTION_DELAY` how long mentions are held, holds its marks back and raises them when `notifications.mention.told` names its place. For anything else it names `NOTIFICATIONS` of [platform/server-core/src/notifications.ts](../../platform/server-core/src/notifications.ts) under `optional`, registers its texts while it starts, `notifications.catalog("meet", { "en-US": { "meet.invitation.title": "{organizer} invited you to {title}" }, "zh-CN": { … } })`, and calls `notifications.notify(context, { recipients, app: "meet", category: "invitation", key, title: { id: "meet.invitation.title", params: { organizer: { person: id }, title } }, body: { id, params: { start: { instant, timeZone } } }, link, actor })` inside the `atomically` of its change. `key` is the business id of what happened: asking again under it tells nobody twice. A person is a parameter by id and an instant one with the zone it was planned in, so each reader gets the name as it is now and their own wall clock. A call rings with `call: { id, state: "ringing", expiresAt }` and stops with `state: "stopped"` under the same key; `withdraw(context, key)` takes back what is unread.
 
 **Tasks.** Work that takes more than a moment runs as a task, never in the request ([decision 0016](../decisions/0016-heavy-work-optional-and-queued.md)). The module requires `TASKS`, defines its queue with its limits (`tasks.defineQueue({ name: "meet.recording", concurrency: 2, timeoutMs: …, maxWaiting: …, maxWaitingPerOrganization: …, organizationShare: 1 })`) and the kinds of task it runs (`tasks.define({ kind: "meet.recording.make", queue: "meet.recording", run })`) while it starts, and enqueues one as the caller with `tasks.enqueue(kind, input, context, { priority: "interactive", idempotencyKey })`, which answers with the task to follow; a capability that does that declares `execution: "task"` and answers with `handleOf(task)`. `run` gets the input, the context of the one who asked as they are now, and a signal that aborts on timeout or cancel. It throws `RetryLater` when its service asks to wait or is out of reach; any other error is tried again with backoff, and a `WorkspaceError` that no attempt can change fails the task at once. The person follows it with `workspace.task.get`; Admin › Reporting › Tasks shows the organization's. A task someone asked for publishes `workspace.task.completed`, `failed` or `cancelled` when it ends, and a caller of a capability that runs as a task can give a `callback` address to be told ([below](#outside-programs-subscriptions-and-callbacks)); the module does nothing for either.
 
@@ -399,7 +399,7 @@ An app that needs one of these has to wait for it or bring it, and should say so
 
 | Ability | State |
 | --- | --- |
-| A live channel | The events a module declares reach the page as they are committed (K2): a component calls `useLiveEvents(types, handler, onReset)` from `@open-workspace/client-core/live` and is sent those the person may read, and reads again in `onReset`. A module that needs a channel of its own accepts WebSocket upgrades through `http` with `acceptWebSocket` from `@open-workspace/server-core/websocket`. There is no presence and no typing indicator |
+| A live channel | The events a module declares reach the page as they are committed (K2): a component calls `useLiveEvents(types, handler, onReset)` from `@universpace/ows-client-core/live` and is sent those the person may read, and reads again in `onReset`. A module that needs a channel of its own accepts WebSocket upgrades through `http` with `acceptWebSocket` from `@universpace/ows-core/websocket`. There is no presence and no typing indicator |
 | Notifications and unread counts | A module tells people through the notifications module (K3): [Telling people](#a-server-module), below "Events". The bell in every header counts what is unread; a control of an app's own goes there by `header` in its manifest. The tab title shows no count |
 | Media processing | The server does no transcoding or compositing. A browser can preview; exporting a finished video needs a worker |
 | Browser storage of an app's own | One database with three stores (files, content, covers) in [storage/local.ts](../../platform/client-core/src/storage/local.ts). Stores per app are opened when an app needs them |

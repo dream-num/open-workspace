@@ -30,7 +30,7 @@ await verifyLinuxPackage({
     // Stream the large archive directly between the two RPM tools. The archive path is a positional argument.
     run("bash", ["-e", "-o", "pipefail", "-c", 'rpm2cpio "$1" | cpio --extract --make-directories --quiet --no-absolute-filenames', "extract", archive], { cwd: root });
     const good = await packRpm(root, work, version, "2");
-    await writeFile(join(root, "usr/lib/open-workspace-server/payload/node_modules/@open-workspace/server/bin/open-workspace.mjs"), "#!/usr/bin/env node\nprocess.exit(19);\n");
+    await writeFile(join(root, "usr/lib/open-workspace-server/payload/node_modules/@universpace/ows/bin/open-workspace.mjs"), "#!/usr/bin/env node\nprocess.exit(19);\n");
     const bad = await packRpm(root, work, version, "3");
     return { good, bad };
   },

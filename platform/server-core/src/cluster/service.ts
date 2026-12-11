@@ -255,7 +255,7 @@ export function createClusterService(options: ClusterOptions) {
       if (!claims || typeof claims.name !== "string" || !Array.isArray(claims.roles) || typeof claims.address !== "string" || typeof claims.version !== "string"
         || !Array.isArray(claims.features) || typeof claims.publicKey !== "string" || typeof claims.exchangeKey !== "string" || typeof claims.nonce !== "string"
         || typeof request.lookup !== "string" || typeof request.proof !== "string" || typeof request.possession !== "string") {
-        throw new WorkspaceError("invalid_input", "That is not a join request. Join with openworkspace join <address> --token <token>.");
+        throw new WorkspaceError("invalid_input", "That is not a join request. Join with ows join <address> --token <token>.");
       }
       const name = claims.name.trim();
       const roles = [...new Set(claims.roles)] as ClusterRole[];
@@ -271,7 +271,7 @@ export function createClusterService(options: ClusterOptions) {
       }
       if (request.cluster !== cluster.id) return refuse("cluster_mismatch", "The token was made by another cluster. Make one in Admin › Cluster of the cluster this machine should join.");
       const token = await repository.tokenByLookup(request.lookup);
-      if (!token) return refuse("token_unknown", "This cluster made no such token. Make one in Admin › Cluster, or with openworkspace token create.");
+      if (!token) return refuse("token_unknown", "This cluster made no such token. Make one in Admin › Cluster, or with ows token create.");
       workspace = token.workspace;
       tokenId = token.id;
       let secret: string;

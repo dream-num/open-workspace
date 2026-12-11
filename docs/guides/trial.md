@@ -31,24 +31,24 @@ The local-network trial server has **no public inbound domain**, but its private
 
 Choose the static or DHCP-reserved private IPv4 address of the server on your LAN (such as `192.168.1.20`) and a data directory (such as `./workspace-data` or `/var/lib/open-workspace`).
 
-### Option A: Using `openworkspace` directly (Node 24)
+### Option A: Using `ows` directly (Node 24)
 
 Initialize the local certificate authority and generate the service file and firewall plan in one command:
 
 ```sh
-openworkspace install --ip 192.168.1.20 --port 3443 --data ./workspace-data
+ows install --ip 192.168.1.20 --port 3443 --data ./workspace-data
 ```
 
 Or initialize local HTTPS directly (optionally including `127.0.0.1` or a local hostname in the certificate SAN):
 
 ```sh
-openworkspace https init --ip 192.168.1.20 --extra-ip 127.0.0.1 --data ./workspace-data
+ows https init --ip 192.168.1.20 --extra-ip 127.0.0.1 --data ./workspace-data
 ```
 
 Start the server with its private-IP HTTPS listener enabled:
 
 ```sh
-openworkspace start --lan-https --port 3443 --data ./workspace-data
+ows start --lan-https --port 3443 --data ./workspace-data
 ```
 
 The terminal prints the one-time setup link (`Set up the workspace: https://192.168.1.20:3443/#/setup/…`) and the local root CA's **SHA-256 fingerprint**. Keep that fingerprint visible so every device can verify it before granting trust.
@@ -64,7 +64,7 @@ If you prefer Docker or Podman, initialize the local CA in your host volume firs
 By default the repository's development license works on `localhost` and `127.0.0.1` for one machine ([decision 0007](../decisions/0007-development-license.md)). To store a deployment license pair (Univer's `.zip` archive containing `license.txt` and `licenseKey.txt`, or a `.json` file) without placing secrets on the command line or in logs:
 
 ```sh
-openworkspace license set --data ./workspace-data --file ./license-univer.zip
+ows license set --data ./workspace-data --file ./license-univer.zip
 ```
 
 The command writes `<data>/license.json` with mode `0600` and never echoes its contents. You can also upload the same `.zip` archive in **Admin › Apps › Office import and export** for zero-downtime hot reload, or run `pnpm license:set ./license-univer.zip` (`pnpm license:status` / `pnpm license:clear`) in a source checkout. Signed-in browsers receive the active browser license token from the server at runtime (never `licenseKey`), so editors on your `192.168.x.x` LAN address run licensed without rebuilding the web bundle.
@@ -74,10 +74,10 @@ The command writes `<data>/license.json` with mode `0600` and never echoes its c
 Generate the exact rules for your host's firewall (`ufw`, `firewalld`, Windows Firewall, or macOS `pf`) covering the HTTPS TCP port and Meet media UDP port range:
 
 ```sh
-openworkspace firewall rules --backend auto --https-port 3443 --media-ports 44000-44099 --ip 192.168.1.20 --subnet 192.168.1.0/24
+ows firewall rules --backend auto --https-port 3443 --media-ports 44000-44099 --ip 192.168.1.20 --subnet 192.168.1.0/24
 ```
 
-Apply the printed rules (or, on a host with the native server package, run `sudo openworkspace firewall watch --data ./workspace-data --port 3443` to keep scoped runtime leases synchronized automatically — see [LAN firewall operation](installation.md#allow-lan-traffic-through-linux-firewalld)).
+Apply the printed rules (or, on a host with the native server package, run `sudo ows firewall watch --data ./workspace-data --port 3443` to keep scoped runtime leases synchronized automatically — see [LAN firewall operation](installation.md#allow-lan-traffic-through-linux-firewalld)).
 
 ## 3. Complete first-run setup
 
@@ -91,12 +91,12 @@ Open **Admin › Account › HTTPS and device trust** (`#/admin/p/console.https`
 
 ### macOS
 
-- **One-click Apple profile (recommended):** Click **macOS / iOS profile (`.mobileconfig`)** in Admin (or run `openworkspace https export --data ./workspace-data --out workspace.mobileconfig`). Double-click the file, open **System Settings › General › Device Management**, verify the SHA-256 fingerprint, and approve installation.
-- **One-click Keychain script:** Click **macOS Keychain script (`.command`)** in Admin (or run `openworkspace https trust --os macos --data ./workspace-data --out trust-macos.command`), then run `bash trust-macos.command`. Run `bash trust-macos.command --remove` later to withdraw trust.
+- **One-click Apple profile (recommended):** Click **macOS / iOS profile (`.mobileconfig`)** in Admin (or run `ows https export --data ./workspace-data --out workspace.mobileconfig`). Double-click the file, open **System Settings › General › Device Management**, verify the SHA-256 fingerprint, and approve installation.
+- **One-click Keychain script:** Click **macOS Keychain script (`.command`)** in Admin (or run `ows https trust --os macos --data ./workspace-data --out trust-macos.command`), then run `bash trust-macos.command`. Run `bash trust-macos.command --remove` later to withdraw trust.
 
 ### Windows
 
-- **One-click PowerShell script (recommended):** Click **Windows script (`.ps1`)** in Admin (or run `openworkspace https trust --os windows --data ./workspace-data --out trust-windows.ps1`). From an elevated PowerShell window, run:
+- **One-click PowerShell script (recommended):** Click **Windows script (`.ps1`)** in Admin (or run `ows https trust --os windows --data ./workspace-data --out trust-windows.ps1`). From an elevated PowerShell window, run:
 
   ```powershell
   powershell -ExecutionPolicy Bypass -File .\trust-windows.ps1
@@ -107,7 +107,7 @@ Open **Admin › Account › HTTPS and device trust** (`#/admin/p/console.https`
 
 ### Linux
 
-- **One-click shell script (recommended):** Click **Linux script (`.sh`)** in Admin (or run `openworkspace https trust --os linux --data ./workspace-data --out trust-linux.sh`), then run:
+- **One-click shell script (recommended):** Click **Linux script (`.sh`)** in Admin (or run `ows https trust --os linux --data ./workspace-data --out trust-linux.sh`), then run:
 
   ```sh
   sh ./trust-linux.sh
@@ -121,7 +121,7 @@ Open **Admin › Account › HTTPS and device trust** (`#/admin/p/console.https`
 1. In **Admin › Account › HTTPS and device trust**, under **Phone enrollment QR code**, choose:
    - **Apple configuration profile** (`.mobileconfig`) for **iPhone / iPad**
    - **Public certificate** (`.cer`) for **Android**
-2. Click **Create enrollment QR code** (or run `openworkspace https enroll --data ./workspace-data --format mobileconfig --out enroll.svg` on the server).
+2. Click **Create enrollment QR code** (or run `ows https enroll --data ./workspace-data --format mobileconfig --out enroll.svg` on the server).
 3. Scan the QR code with the phone's camera while connected to the same Wi-Fi/LAN. The one-time link expires after 5 minutes or one download.
 4. Complete the OS trust flow:
    - **iOS / iPadOS:** Install the downloaded profile in **Settings › General › VPN & Device Management**, then enable full root trust in **Settings › General › About › Certificate Trust Settings**.
@@ -136,17 +136,17 @@ Once trusted, open `https://192.168.1.20:3443` on each desktop and phone. The br
 For a self-contained local trial with internal mailboxes between members:
 
 ```sh
-openworkspace add mail --test --data ./workspace-data
+ows add mail --test --data ./workspace-data
 ```
 
-Restart `openworkspace start --lan-https --port 3443 --data ./workspace-data` so the local Stalwart test server starts alongside the workspace, or connect your own internal Stalwart instance in **Admin › Apps › Mail** ([workspace-mail.md](workspace-mail.md)).
+Restart `ows start --lan-https --port 3443 --data ./workspace-data` so the local Stalwart test server starts alongside the workspace, or connect your own internal Stalwart instance in **Admin › Apps › Mail** ([workspace-mail.md](workspace-mail.md)).
 
 ### Local-network Meet calls
 
 Install the optional local media service beside the workspace so calls carry audio and video across the LAN without a TURN relay:
 
 ```sh
-openworkspace add media --package ./open-workspace-media-service-0.1.0.tgz --worker /path/to/mediasoup-worker --data ./workspace-data
+ows add media --package ./open-workspace-media-service-0.1.0.tgz --worker /path/to/mediasoup-worker --data ./workspace-data
 ```
 
 Set `WORKSPACE_RTC_ANNOUNCED_ADDRESS=192.168.1.20` (matching your LAN IP) and ensure the UDP media port range from Step 2 is open in the host firewall. Join a meeting from two trusted HTTPS browsers on the LAN to verify camera, microphone, and screen sharing.
@@ -156,8 +156,8 @@ Set `WORKSPACE_RTC_ANNOUNCED_ADDRESS=192.168.1.20` (matching your LAN IP) and en
 Before upgrading your trial machine to a newer build:
 
 ```sh
-openworkspace upgrade --check --data ./workspace-data
-openworkspace backup --to ./backup-pre-upgrade
+ows upgrade --check --data ./workspace-data
+ows backup --to ./backup-pre-upgrade
 ```
 
 `upgrade --check` verifies the data directory, database configuration, local HTTPS certificate validity, and deployment license file before you replace the binary or container image.

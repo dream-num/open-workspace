@@ -121,7 +121,7 @@ export interface Config {
   workerInterval: number;
   /**
    * The roles this process runs (N5; docs/design/cluster.md, section 3), from WORKSPACE_ROLES, which
-   * `openworkspace start --roles api,collab` sets: `api`, `collab` and `worker` in any mix, or `gateway` alone. Without
+   * `ows start --roles api,collab` sets: `api`, `collab` and `worker` in any mix, or `gateway` alone. Without
    * it, the roles the machine joined for, or all three on a machine of its own, less what WORKSPACE_WORKER leaves out.
    * `worker` follows from it.
    */
@@ -136,7 +136,7 @@ export interface Config {
   /** Reverse proxy IPs or CIDR ranges whose X-Forwarded-Proto header this server trusts (WORKSPACE_TRUSTED_PROXIES). */
   trustedProxies?: string[];
   /**
-   * Who this machine is in its cluster, when `openworkspace init` or `join` made it a member (N2): its node file in
+   * Who this machine is in its cluster, when `ows init` or `join` made it a member (N2): its node file in
    * the data directory, whose settings were read beneath the environment's. Absent on a machine that runs alone.
    */
   node?: NodeFile;

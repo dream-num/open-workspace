@@ -1,7 +1,7 @@
 import { readFile, readlink, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { hostService, manageService, serviceDefinition } from "./payload/node_modules/@open-workspace/server/bin/service.mjs";
+import { hostService, manageService, serviceDefinition } from "./payload/node_modules/@universpace/ows/bin/service.mjs";
 
 const host = { ...hostService(), directory: "/opt/open-workspace-native" };
 const bundle = join(dirname(fileURLToPath(import.meta.url)), "payload");
@@ -12,7 +12,7 @@ const previous = await readlink(current).catch(error => { if (error.code !== "EN
 const fragment = (await host.run("systemctl", ["show", "--property=FragmentPath", "--value", "open-workspace.service"])).stdout.trim();
 const definition = await readFile(host.definition, "utf8").catch(error => { if (error.code !== "ENOENT") throw error; });
 const expected = serviceDefinition("linux", [join(current, "bin/node"), "--env-file=" + envFile,
-  join(current, "node_modules/@open-workspace/server/bin/open-workspace.mjs"), "start", "--service", "--data", data], user);
+  join(current, "node_modules/@universpace/ows/bin/open-workspace.mjs"), "start", "--service", "--data", data], user);
 if (previous && (fragment && fragment !== host.definition || definition !== undefined && definition !== expected)) {
   throw new Error("The service definition has changed. Review it before changing this installation.");
 }

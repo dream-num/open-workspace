@@ -19,7 +19,7 @@ export async function stageRuntime(bundle, tarball, platform) {
   // npm's temporary root manifest records the builder's path to the tarball.
   await rm(join(bundle, "package.json"), { force: true });
   await rm(join(bundle, "node_modules/.package-lock.json"), { force: true });
-  const manifest = JSON.parse(await readFile(join(bundle, "node_modules/@open-workspace/server/package.json"), "utf8"));
-  if (manifest.name !== "@open-workspace/server" || !/^\d+\.\d+\.\d+$/u.test(manifest.version)) throw new Error("Expected a release of @open-workspace/server.");
+  const manifest = JSON.parse(await readFile(join(bundle, "node_modules/@universpace/ows/package.json"), "utf8"));
+  if (manifest.name !== "@universpace/ows" || !/^\d+\.\d+\.\d+$/u.test(manifest.version)) throw new Error("Expected a release of @universpace/ows.");
   return manifest.version;
 }

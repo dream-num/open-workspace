@@ -8,11 +8,11 @@ import { promisify } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
 
 /*
- * `openworkspace add mail --test` (E1, MAIL-011; decision 0027): a Stalwart instance on this machine for the
+ * `ows add mail --test` (E1, MAIL-011; decision 0027): a Stalwart instance on this machine for the
  * demonstration domain openworkspace.test, with Alice and Bob. The command fetches upstream's official release,
  * pinned by version and checked by its checksum, keeps it under the data directory with SQLite, sets it to listen on
  * the loopback address only and to refuse every domain but the demonstration one, and makes Alice and Bob unless they
- * exist. Run again, it keeps the accounts, the mail and the secrets it made. `openworkspace start` then runs the
+ * exist. Run again, it keeps the accounts, the mail and the secrets it made. `ows start` then runs the
  * instance beside the workspace and gives the workspace its address (startMailTest). The workspace's packages never
  * contain Stalwart: the deployer's own command takes it from upstream (decision 0027, item 2).
  */
@@ -331,12 +331,12 @@ export async function addMailTest(options) {
   }
   log(`Mail for ${TEST_DOMAIN} is ready on http://127.0.0.1:${connection.port}, on this machine only.`);
   log(`Alice (alice@${TEST_DOMAIN}) and Bob (bob@${TEST_DOMAIN}) exchanged a message; mail to other domains is refused.`);
-  log("Start the workspace again (openworkspace start) to run it beside the workspace. Admin › Apps › Mail shows it.");
+  log("Start the workspace again (ows start) to run it beside the workspace. Admin › Apps › Mail shows it.");
   return connection;
 }
 
 /**
- * Called by `openworkspace start`: where the local test was set up, gives the workspace its address and credential
+ * Called by `ows start`: where the local test was set up, gives the workspace its address and credential
  * as the deployment's settings and runs the instance beside the server, which stops it when it stops. A deployment
  * that names a mail server of its own keeps it.
  */
@@ -344,7 +344,7 @@ export async function startMailTest(data, env = process.env, childEnv = {}) {
   if (env.WORKSPACE_MAIL_STALWART_URL || !await exists(connectionFile(data))) return undefined;
   const connection = JSON.parse(await readFile(connectionFile(data), "utf8"));
   const binary = binaryOf(data, connection.version);
-  if (!await exists(binary)) throw new Error("The installed mail executable is missing. Repair it with openworkspace add mail --test.");
+  if (!await exists(binary)) throw new Error("The installed mail executable is missing. Repair it with ows add mail --test.");
   await prepareConfiguration(data);
   await freePort(connection.port);
   const admin = recoveryAdmin(connection);

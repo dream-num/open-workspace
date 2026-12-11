@@ -2159,7 +2159,7 @@ export function createMail(deps: {
 
     async testConnection(context: ExecutionContext): Promise<MailConnectionTest> {
       const mode = await settings.mode(context.workspace);
-      if (mode === "off") throw new WorkspaceError("not_configured", "The organization has no mail server to test. Set one up first: run `openworkspace add mail --test`, or connect an instance below.");
+      if (mode === "off") throw new WorkspaceError("not_configured", "The organization has no mail server to test. Set one up first: run `ows add mail --test`, or connect an instance below.");
       const checks: MailCheck[] = [];
       const step = async (name: MailCheck["step"], work: () => Promise<string | undefined>) => {
         try {

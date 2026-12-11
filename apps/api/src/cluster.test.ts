@@ -41,7 +41,7 @@ before(async () => {
 after(() => standIn?.stop());
 
 type Server = Awaited<ReturnType<typeof accountsServer>>;
-/** A fetch that reaches a composed server without a socket, as `openworkspace join` reaches the cluster's address. */
+/** A fetch that reaches a composed server without a socket, as `ows join` reaches the cluster's address. */
 const fetchOf = (server: Server): typeof fetch => (async (url: string | URL, init?: RequestInit) => {
   const answer = await server.server.app.inject({ method: "POST", url: new URL(url).pathname, payload: init?.body as string, headers: { "content-type": "application/json", host: "127.0.0.1:4999" } });
   return new Response(answer.body, { status: answer.statusCode });

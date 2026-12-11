@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { FileAccess, WorkspaceFile } from "@open-workspace/core/files";
-import { found, moved, offered, remaining, room, rowsOf, toggle, trail, unchoosable, uploads, usable } from "./picker-logic.ts";
+import { DRAWN, drawnFor, found, moved, offered, remaining, room, rowsOf, tabOf, toggle, trail, unchoosable, uploads, usable } from "./picker-logic.ts";
 
 type File = WorkspaceFile & Partial<FileAccess>;
 const me = { id: "ada", me: true };
@@ -35,6 +35,32 @@ test("the tabs show what Google's picker shows, without Trash", () => {
   assert.deepEqual(ids(rowsOf("recent", all, { kinds: ["upload"] })), ["photo"]);
   // Search: every tab at once.
   assert.deepEqual(ids(found(all, {}, (name) => /plan/i.test(name))), ["plan", "folder"]);
+});
+
+test("a folder opened from a search or Recent is shown on the tab its path belongs to", () => {
+  const all: File[] = [...files,
+    file("inner", { kind: "folder", parentId: "folder" }),
+    file("drive-folder", { kind: "folder", parentId: "drive", driveId: "drive", owner: me }),
+    file("shared-folder", { kind: "folder", owner: other, shared: true }),
+    file("in-shared", { kind: "folder", parentId: "shared-folder", owner: other }),
+    file("theirs-in-mine", { kind: "folder", parentId: "folder", owner: other }),
+    // Of a shared drive whose own entry is not in the list, and a folder whose parents the person may not read.
+    file("far", { kind: "folder", parentId: "unseen", driveId: "elsewhere" }),
+    file("alone", { kind: "folder", parentId: "hidden", owner: other }),
+  ];
+  const tab = (id: string) => tabOf(all, all.find((entry) => entry.id === id)!);
+  assert.deepEqual(["folder", "inner", "theirs-in-mine"].map(tab), ["mine", "mine", "mine"]);
+  assert.deepEqual(["drive", "drive-folder", "far"].map(tab), ["drives", "drives", "drives"]);
+  assert.deepEqual(["shared-folder", "in-shared", "alone"].map(tab), ["shared", "shared", "shared"]);
+});
+
+test("a search finds everything that matches, and a long list is drawn in steps", () => {
+  const many = Array.from({ length: 1234 }, (_, at) => file(`many-${at}`));
+  assert.equal(found(many, {}, () => true).length, 1234);
+  assert.equal(drawnFor(0), DRAWN);
+  assert.equal(drawnFor(DRAWN - 1), DRAWN);
+  assert.equal(drawnFor(DRAWN), 2 * DRAWN);
+  assert.ok(drawnFor(1233) >= 1234);
 });
 
 test("the options hold: kinds, folders, protected files, one or many, and a limit", () => {

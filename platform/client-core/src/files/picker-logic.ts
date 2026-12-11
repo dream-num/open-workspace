@@ -93,10 +93,26 @@ export function rowsOf(tab: Exclude<PickerTab, "upload">, files: readonly Worksp
   }
 }
 
-/** What a search finds, in every tab at once: files and folders whose names match, the newest first. */
+/** What a search finds, in every tab at once: all files and folders whose names match, the newest first. */
 export function found(files: readonly WorkspaceFile[], options: FilePickerOptions, matches: (name: string) => boolean): WorkspaceFile[] {
   return files.filter((file) => file.kind !== "project" && (offered(file, options) || file.kind === "folder") && matches(file.name))
-    .sort((left, right) => newest(right) - newest(left)).slice(0, 100);
+    .sort((left, right) => newest(right) - newest(left));
+}
+
+/** How many rows are drawn at first, and how many more each time the end of them is near. */
+export const DRAWN = 100;
+
+/** The number of rows to draw so that the one at `index` is among them, in whole steps. */
+export const drawnFor = (index: number) => (Math.floor(index / DRAWN) + 1) * DRAWN;
+
+/**
+ * The tab a folder opened from a search or from Recent belongs to, so that the path above the list is its own: the
+ * shared drive it is in, else whose the top of its path is.
+ */
+export function tabOf(files: readonly WorkspaceFile[], folder: WorkspaceFile): PickerTab {
+  const top = trail(files, folder.id)[0] ?? folder;
+  if (folder.driveId || top.driveId || top.kind === "project") return "drives";
+  return isMine(top) && !top.shared ? "mine" : "shared";
 }
 
 /** The folders from the tab's top down to `folder`, for the path above the list. */

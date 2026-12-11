@@ -1350,6 +1350,7 @@ export default {
   "workspace.picker.uploads": "上传",
   "workspace.picker.uploading": "正在上传…",
   "workspace.picker.uploaded": "已上传",
+  "workspace.picker.again": "重新上传 {name}",
   "workspace.fileAccess.title": "要与他们共享吗？",
   "workspace.fileAccess.externalTitle": "这里有组织外部的人员",
   "workspace.fileAccess.external": "这里有些人来自您的组织外部。请检查您共享的内容。",

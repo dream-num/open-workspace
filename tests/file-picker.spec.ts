@@ -238,12 +238,81 @@ test("OD3-AT-02: the limit holds, for uploads too, and the picker says what stay
   await picker.getByRole("button", { name: "Cancel" }).click();
 });
 
+test("OD3: a folder found by search opens where it is, a long list is drawn as one goes down it, and an upload that failed can be tried again", async () => {
+  test.setTimeout(240_000);
+  const [, ada, grace] = accounts;
+  const stamp = Date.now();
+  const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: `Places ${stamp}`, people: [await idOf(grace)] });
+  const drive = await call<{ id: string }>(ada, "drive.drive.create", { name: `Board ${stamp}` });
+  const inside = await make(ada, "folder", `Minutes ${stamp}`, drive.id);
+  await make(ada, "doc", `July ${stamp}`, inside);
+  const many = await make(ada, "folder", `Many ${stamp}`);
+  for (let at = 0; at < 130; at += 10) await Promise.all(Array.from({ length: 10 }, (_, each) => make(ada, "doc", `Row ${String(at + each).padStart(3, "0")} ${stamp}`, many)));
+  await visit(ada, `#/chat/c/${room.id}`);
+  await ada.getByRole("button", { name: "Add from Drive" }).click();
+  const picker = ada.getByRole("dialog", { name: "Add from Drive" });
+  const search = picker.getByRole("searchbox", { name: "Search in Drive" });
+  const path = picker.getByRole("navigation", { name: "Folder" });
+
+  // A shared drive's folder, found by search: its tab and its whole path, with the drive first.
+  await search.fill(`Minutes ${stamp}`);
+  const folder = picker.getByRole("option", { name: new RegExp(`Minutes ${stamp}`) });
+  // Folders look as they do in Drive: filled, in the color of text that is not the point.
+  await expect(folder.locator(".fp-folder")).toBeVisible();
+  await folder.click();
+  await expect(picker.getByRole("tab", { name: "Shared drives" })).toHaveAttribute("aria-selected", "true");
+  await expect(path.getByRole("button")).toHaveText(["Shared drives", `Board ${stamp}`, `Minutes ${stamp}`]);
+  await expect(picker.getByRole("option")).toHaveText([new RegExp(`July ${stamp}`)]);
+  await path.getByRole("button", { name: `Board ${stamp}` }).click();
+  await expect(folder).toBeVisible();
+
+  // 130 rows: the first hundred are drawn, the rest as one comes near them, by wheel or by key.
+  await search.fill(`Many ${stamp}`);
+  await picker.getByRole("option").click();
+  await expect(picker.getByRole("tab", { name: "My files" })).toHaveAttribute("aria-selected", "true");
+  const rows = picker.getByRole("option");
+  await expect(rows).toHaveCount(100);
+  await expect(rows.first()).toHaveAttribute("aria-setsize", "130");
+  await rows.first().focus();
+  await ada.keyboard.press("End");
+  await expect(picker.getByRole("option", { name: new RegExp(`Row 129 ${stamp}`) })).toBeFocused();
+  await expect(rows).toHaveCount(130);
+  await search.fill(String(stamp));
+  await expect(rows).toHaveCount(100);
+  await picker.locator(".fp-body").evaluate((element) => { element.scrollTop = element.scrollHeight; });
+  await expect(picker.getByRole("option", { name: new RegExp(`Row 129 ${stamp}`) })).toBeAttached();
+  await expect(rows).not.toHaveCount(100);
+
+  // The server cannot take an upload for a moment: the row says why, and it goes by trying again.
+  await picker.getByRole("tab", { name: "Upload" }).click();
+  const uploads = picker.getByRole("list", { name: "Uploads" });
+  await ada.route("**/workspace-api/**", (route) => route.request().method() !== "GET" && /\/files(\/|\?|$)|uploads?/.test(new URL(route.request().url()).pathname) ? route.abort() : route.continue());
+  const name = `notes-with-a-name-longer-than-the-row-is-wide-so-that-it-has-to-be-cut-${stamp}.txt`;
+  await picker.locator('input[type="file"]').setInputFiles({ name, mimeType: "text/plain", buffer: Buffer.from("notes") });
+  const again = uploads.getByRole("button", { name: `Upload ${name} again` });
+  await expect(again).toBeVisible();
+  await expect(picker.getByRole("button", { name: "Insert" })).toBeDisabled();
+  await test.info().attach("od3-upload-failed", { body: await picker.screenshot(), contentType: "image/png" });
+  await ada.unroute("**/workspace-api/**");
+  await again.click();
+  await expect(uploads).toContainText("Uploaded");
+  await expect(again).toHaveCount(0);
+  await expect(picker.getByText("1 selected")).toBeVisible();
+  await picker.getByRole("button", { name: "Cancel" }).click();
+});
+
 test("OD3 at a phone's width: the picker takes the window, and the dialog of who cannot open fits it", async () => {
   test.setTimeout(120_000);
   const [, ada, grace] = accounts;
   const stamp = Date.now();
   const size = ada.viewportSize()!;
   const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: `Phone ${stamp}`, people: [await idOf(grace)] });
+  // Ada's interface in a language, or as it was.
+  const speak = async (value?: string) => {
+    const { version } = (await call<{ preferences: { uiLocale: { version: number } } }>(ada, "localization.preferences.get")).preferences.uiLocale;
+    if (value) await call(ada, "localization.preferences.update", { changes: { uiLocale: { value, expectedVersion: version } } });
+    else await call(ada, "localization.preferences.reset", { expectedVersions: { uiLocale: version } });
+  };
   const long = `A plan with a name much longer than a phone is wide, kept whole for whoever reads it ${stamp}`;
   await make(ada, "doc", long);
   try {
@@ -274,7 +343,22 @@ test("OD3 at a phone's width: the picker takes the window, and the dialog of who
     expect(await inside(access)).toBe(true);
     await test.info().attach("od3-access-phone", { body: await ada.screenshot(), contentType: "image/png" });
     await access.getByRole("button", { name: "Cancel" }).click();
+
+    // In Chinese, the Upload tab: everything fits, and what is chosen there goes in.
+    await speak("zh-CN");
+    await ada.reload();
+    await ada.getByRole("button", { name: "从云端硬盘添加" }).click();
+    const inChinese = ada.getByRole("dialog", { name: "从云端硬盘添加" });
+    const uploadTab = inChinese.getByRole("tab", { name: "上传", exact: true });
+    await uploadTab.click();
+    await expect(uploadTab).toBeInViewport({ ratio: 1 });
+    await inChinese.locator('input[type="file"]').setInputFiles({ name: `手机里的一份名字很长的会议记录文件以便看看它在窄屏上如何显示-${stamp}.txt`, mimeType: "text/plain", buffer: Buffer.from("notes") });
+    await expect(inChinese.getByRole("list", { name: "上传" })).toContainText("已上传");
+    expect(await inside(inChinese.locator(".fp-body"))).toBe(true);
+    await test.info().attach("od3-upload-phone-zh", { body: await ada.screenshot(), contentType: "image/png" });
+    await inChinese.getByRole("button", { name: "取消" }).click();
   } finally {
+    await speak();
     await ada.setViewportSize(size);
   }
 });

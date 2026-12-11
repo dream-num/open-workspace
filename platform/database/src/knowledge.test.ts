@@ -72,6 +72,30 @@ const thing = (type: string, resource: ResourceRef): GraphEntity => ({ id: type.
 const fact = (type: string, from: GraphEntity, to: GraphEntity, module = "drive"): GraphFact => ({ id: [type, from.id, to.id].join(":"), type, from, to, module, origin: "module" });
 
 for (const kind of ["sqlite", "postgres"] as const) {
+  test(kind + ": an existing remote search checkpoint survives the upgrade without advancing the local index", async context => {
+    const before = workspaceMigrations.filter(step => step.id < 837);
+    const seed = "INSERT INTO knowledge_search_checkpoints(workspace_id,target,version,resource_key) VALUES('default','remote',42,'through')";
+    let repository: KnowledgeRepository;
+    if (kind === "sqlite") {
+      const dir = mkdtempSync(join(tmpdir(), "knowledge-checkpoint-"));
+      const previous = openDatabase(dir, before);
+      try { previous.exec(seed); } finally { previous.close(); }
+      const db = openDatabase(dir, workspaceMigrations);
+      context.after(() => { db.close(); removeTestDirectory(dir); });
+      repository = sqliteKnowledge(db);
+    } else {
+      const server = await startTestPostgres();
+      const url = await server.database();
+      const previous = await openPostgres(url, before);
+      try { await previous.pool.query(seed); } finally { await previous.close(); }
+      const db = await openPostgres(url, workspaceMigrations);
+      context.after(async () => { try { await db.close(); } finally { await server.stop(); } });
+      repository = postgresKnowledge(db);
+    }
+    assert.deepEqual(await repository.searchCheckpoint("default", "remote"), { version: 42, key: "through" });
+    assert.deepEqual(await repository.searchCheckpoint("default", "local"), { version: 0, key: "" });
+  });
+
   test(kind + ": keyword targets advance independently and an ACL publication skips only content already exported", async context => {
     const repository = await store(context, kind);
     const start = { version: 0, key: "" };

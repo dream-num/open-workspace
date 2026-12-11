@@ -147,6 +147,8 @@ export interface IndexQuery extends Pick<KnowledgeFilters, "field" | "person" | 
   entities?: { type?: string };
   /** Only passages of this entity: of the resource it is, and of the sources of its relations. */
   about?: string;
+  /** The resource itself or an endpoint of a relation it states has this type. */
+  entityType?: string;
   after?: CandidateCursor;
   limit: number;
 }
@@ -155,7 +157,12 @@ export interface IndexQuery extends Pick<KnowledgeFilters, "field" | "person" | 
 export interface IndexScope { workspace: string; module: string; place?: ResourceRef }
 
 export interface SearchCheckpoint { version: number; key: string }
-export interface SearchExport { id: string; revision: string; words: string; module: string; type: string }
+export type SearchChange = SearchCheckpoint & ({ aclOnly: true; resource: ResourceRef } | { aclOnly?: false });
+export interface SearchEntities { resource: ResourceRef; entityIds: string[]; entityTypes: string[] }
+export interface SearchExport extends SearchEntities {
+  id: string; revision: string; words: string; module: string; type: string;
+  places: ResourceRef[]; field: string; persons: string[]; updatedAt: number;
+}
 
 export interface StoredNotebook {
   id: string;
@@ -200,10 +207,15 @@ export interface KnowledgeRepository {
   recordOcr(workspace: string, id: string, version: string, owner: string, operation: string): Promise<boolean>;
   forgetOcr(workspace: string, id: string, version: string, operation: string): Promise<void>;
   searchCheckpoint(workspace: string, target: string): Promise<SearchCheckpoint>;
-  searchChanges(workspace: string, after: SearchCheckpoint, limit: number): Promise<SearchCheckpoint[]>;
+  resetSearchCheckpoint(workspace: string, target: string): Promise<void>;
+  searchChanges(workspace: string, after: SearchCheckpoint, limit: number): Promise<SearchChange[]>;
+  searchLag(workspace: string, after: SearchCheckpoint): Promise<number>;
+  refreshSearchAcl(resource: ResourceRef): Promise<void>;
+  resourcesInPlace(workspace: string, place: ResourceRef): Promise<ResourceRef[]>;
+  searchEntities(workspace: string, resources: readonly ResourceRef[]): Promise<SearchEntities[]>;
   searchExport(workspace: string, key: string, after: string, limit: number): Promise<SearchExport[]>;
   saveSearchCheckpoint(workspace: string, target: string, previous: SearchCheckpoint, next: SearchCheckpoint): Promise<void>;
-  searchPassages(workspace: string, ids: string[], scope?: Pick<IndexQuery, "module" | "type" | "place" | "about" | "field" | "person" | "from" | "to">): Promise<{ passage: KnowledgePassage; words: string; module: string }[]>;
+  searchPassages(workspace: string, ids: string[], scope?: Pick<IndexQuery, "module" | "type" | "place" | "about" | "entityType" | "field" | "person" | "from" | "to" | "resources" | "includePlace" | "entities">): Promise<{ passage: KnowledgePassage; words: string; module: string }[]>;
   hiddenContributions(workspace: string, relations: string[]): Promise<string[]>;
   setContribution(workspace: string, person: string, personEntity: string, relation: string, hidden: boolean, onChange: () => Promise<void>): Promise<void>;
   mappingState(workspace: string): Promise<OntologyMappingState>;
@@ -269,6 +281,8 @@ export interface KnowledgeRepository {
   purgePassageVersion?(workspace: string, resource: ResourceRef, documentVersion: string, purgedAt: number): Promise<number>;
   listPassageVersions?(workspace: string, resource: ResourceRef): Promise<StoredPassageVersion[]>;
   erasePersonFacts?(workspace: string, userId: string, personEntityId: string, extraPersonKeys?: readonly string[]): Promise<{
+    /** Internal index invalidations. Never include them in the public response or audit. */
+    erasedPassageIds: string[];
     factsDeleted: number;
     relationsDeleted: number;
     conflictsCleaned: number;

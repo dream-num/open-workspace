@@ -717,6 +717,10 @@ const mentionHolds = (big: string) => `
   );
 `;
 
+const chatConversationAvatar = `
+  ALTER TABLE chat_conversations ADD COLUMN avatar_key TEXT;
+`;
+
 export const chatMigrations: Migration[] = [
   { id: 110, name: "chat: conversations, members, the index of messages, reads and notifications", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   { id: 111, name: "chat: track in-flight edits while retention runs", sqlite: guardEdits, postgres: guardEdits },
@@ -746,6 +750,7 @@ export const chatMigrations: Migration[] = [
   { id: 800, name: "chat_lifecycle_and_ephemeral", sqlite: chatLifecycleAndEphemeral, postgres: chatLifecycleAndEphemeral },
   { id: 828, name: "chat: personal custom sidebar sections and conversation assignments", sqlite: chatCustomSections("INTEGER"), postgres: chatCustomSections("BIGINT") },
   { id: 830, name: "chat: marks of a mention held back until its person is told (MN1)", sqlite: mentionHolds("INTEGER"), postgres: mentionHolds("BIGINT") },
+  { id: 833, name: "chat: custom cover avatar key on group conversations and spaces", sqlite: chatConversationAvatar, postgres: chatConversationAvatar },
 ];
 
 /** The tables, in an order that keeps their references, for moving an installation between databases. */
@@ -767,7 +772,9 @@ const flag = (value: boolean) => value ? 1 : 0;
 const conversationRow = (row: Row): StoredConversation => ({
   workspace: String(row.workspace_id), id: String(row.id), kind: row.kind as StoredConversation["kind"], name: String(row.name),
   ...(row.department_id != null ? { department: String(row.department_id) } : {}),
-  ...(row.description !== null ? { description: String(row.description) } : {}), ...(row.room_id !== null ? { room: String(row.room_id) } : {}),
+  ...(row.description !== null ? { description: String(row.description) } : {}),
+  ...(row.avatar_key !== undefined && row.avatar_key !== null ? { avatarKey: String(row.avatar_key) } : {}),
+  ...(row.room_id !== null ? { room: String(row.room_id) } : {}),
   ...(row.encrypted !== null ? { encrypted: Boolean(Number(row.encrypted)) } : {}),
   ...(row.history_enabled !== undefined && row.history_enabled !== null ? { historyEnabled: Boolean(Number(row.history_enabled)) } : {}),
   ...(row.ephemeral_config !== undefined && row.ephemeral_config !== null ? { ephemeralConfig: JSON.parse(String(row.ephemeral_config)) as StoredEphemeralConfig } : {}),
@@ -1537,15 +1544,15 @@ export const chatStatements: ChatStatements = {
     return row && conversationRow(row);
   },
   *putConversation(entry) {
-    yield q(`INSERT INTO chat_conversations (workspace_id, id, kind, name, description, room_id, allows_guests, discoverable, settings, direct_key, created_by, created_at,
+    yield q(`INSERT INTO chat_conversations (workspace_id, id, kind, name, description, avatar_key, room_id, allows_guests, discoverable, settings, direct_key, created_by, created_at,
         changed_at, last_position, last_activity_at, deleted_at, version, encrypted, history_enabled, ephemeral_config, ephemeral_ended_at, ephemeral_ended_by)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT (workspace_id, id) DO UPDATE SET kind = excluded.kind, name = excluded.name, description = excluded.description, room_id = excluded.room_id,
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (workspace_id, id) DO UPDATE SET kind = excluded.kind, name = excluded.name, description = excluded.description, avatar_key = excluded.avatar_key, room_id = excluded.room_id,
         allows_guests = excluded.allows_guests, discoverable = excluded.discoverable, settings = excluded.settings, direct_key = excluded.direct_key,
         changed_at = excluded.changed_at, last_position = excluded.last_position, last_activity_at = excluded.last_activity_at, deleted_at = excluded.deleted_at,
         version = excluded.version, encrypted = excluded.encrypted, history_enabled = excluded.history_enabled,
         ephemeral_config = excluded.ephemeral_config, ephemeral_ended_at = excluded.ephemeral_ended_at, ephemeral_ended_by = excluded.ephemeral_ended_by`,
-    entry.workspace, entry.id, entry.kind, entry.name, entry.description, entry.room, entry.allowsGuests, entry.discoverable, JSON.stringify(entry.settings),
+    entry.workspace, entry.id, entry.kind, entry.name, entry.description, entry.avatarKey, entry.room, entry.allowsGuests, entry.discoverable, JSON.stringify(entry.settings),
     entry.directKey, entry.createdBy, entry.createdAt, entry.changedAt, entry.lastPosition, entry.lastActivityAt, entry.deletedAt, entry.version, entry.encrypted,
     entry.historyEnabled ?? true, json(entry.ephemeralConfig), entry.ephemeralEndedAt, entry.ephemeralEndedBy);
   },

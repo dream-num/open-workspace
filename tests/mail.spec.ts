@@ -429,7 +429,7 @@ test("MAT-03, MAT-04, MAT-09, MAT-10: a sheet card, a message forwarded whole, e
     asked.push({ url: request.url ?? "", headers: request.headers });
     response.writeHead(200, { "content-type": "image/png" });
     // A 1×1 PNG.
-    response.end(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAGUlEQVR4nGOsNvrAQApgIkn1qIZRDUNKAwAhfAG9746y8gAAAABJRU5ErkJggg==", "base64"));
+    response.end(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64"));
   });
   await new Promise<void>((resolve) => sender.listen(0, "127.0.0.1", resolve));
   const senderAt = `http://127.0.0.1:${(sender.address() as AddressInfo).port}`;
@@ -1085,8 +1085,8 @@ test("MAT-03, MAT-15: preview attachments and act on the same inbox row with a m
       status.modules.covers = { ready: true };
       await route.fulfill({ response, json: status });
     });
-    await owner.route("**/workspace-api/files/*/cover", route => route.fulfill({ contentType: "image/png", body: Buffer.from(png, "base64") }));
     sheet = (await call<{ id: string }>(owner, "office.document.create", { kind: "sheet", name: "Quarterly forecast", rows: [["Quarter", "Total"]] })).id;
+    await owner.route("**/workspace-api/files/" + sheet + "/cover", route => route.fulfill({ contentType: "image/png", body: Buffer.from(png, "base64") }));
     const subject = "April receipts and forecast";
     const text = "Please find the April receipts attached. ".repeat(12) + PAGE + "/#/file/" + sheet;
     const note = "Procurement approved the April total.";

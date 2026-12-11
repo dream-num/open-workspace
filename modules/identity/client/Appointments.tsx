@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { callCapability } from "@open-workspace/client-core/capabilities";
+import { callCapability, capabilityLabel } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { embedded, UserText } from "@open-workspace/client-core/text";
 import { ClipboardList } from "@open-workspace/client-core/ui/icons";
@@ -36,7 +36,7 @@ function Row({ appointment, here, attempt }: { appointment: Appointment; here: b
   const place = appointment.placeName ? embedded(appointment.placeName) : t(`identity.agents.appointment.place.${appointment.place.type}`);
   const ends = appointment.endedAt !== undefined ? t("identity.agents.appointment.ended", { date: date(appointment.endedAt), reason: appointment.ended ?? "other" })
     : appointment.expiresAt === undefined ? t("identity.agents.untilRevoked") : t("identity.agents.ends", { date: date(appointment.expiresAt) });
-  const lists = (["free", "ask", "never"] as const).map((which) => [which, appointment.acts.filter((act) => act.list === which).map((act) => act.description ?? act.capability)] as const)
+  const lists = (["free", "ask", "never"] as const).map((which) => [which, appointment.acts.filter((act) => act.list === which).map((act) => act.description ?? capabilityLabel(t, act.capability))] as const)
     .filter(([, acts]) => acts.length);
   return <li className="ma-item" data-appointment={appointment.id}>
     <div>

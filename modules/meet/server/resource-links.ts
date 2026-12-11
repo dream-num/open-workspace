@@ -52,7 +52,6 @@ function standingOf(meeting: MeetingRecord, user: string): "host" | "cohost" | "
 
 function readerFor(standing: "host" | "cohost" | "invited" | "none"): ResolvedCardReader {
   if (standing === "host" || standing === "cohost") return { role: "manager", canShare: true, canManage: true };
-  if (standing === "invited") return { role: "editor", canShare: false, canManage: false };
   return { role: "viewer", canShare: false, canManage: false };
 }
 
@@ -92,7 +91,7 @@ export function meetResourceLinkResolver(options: {
             }
           }
         }
-        if (!meeting || meeting.workspace !== context.workspace) {
+        if (!meeting || meeting.calendarSchedule?.cancelled || meeting.workspace !== context.workspace) {
           results.push(restrictedOf(item));
           continue;
         }

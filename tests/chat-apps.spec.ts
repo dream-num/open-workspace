@@ -93,7 +93,11 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await expect(memberPicker.getByText("Apps", { exact: true })).toHaveCount(0);
 
       await page.goto(href);
-      await field.fill("@");
+      await page.getByRole("button", { name: "More options", exact: true }).first().click();
+      await page.getByRole("button", { name: "Apps & integrations", exact: true }).click();
+      const integrations = page.getByRole("dialog", { name: "Apps & integrations" });
+      await expect(integrations.getByText("Poll", { exact: true })).toBeVisible();
+      await integrations.getByRole("button", { name: "Mention an app" }).click();
       await expect(picker.locator(".ch-mention-heading")).toHaveText(["People", "Apps"]);
       const disabled = picker.getByRole("option", { name: /Sales/ });
       await expect(disabled).toBeDisabled();

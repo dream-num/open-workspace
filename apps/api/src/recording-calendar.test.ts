@@ -110,7 +110,12 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: a recordi
   assert.deepEqual(await attachments(tomorrow.id, ada), linked);
   assert.deepEqual(await attachments(bobs.id, bob), linked);
   const announced = await app.database.work.outbox.list({ workspace: "default", type: "calendar.event.updated", limit: 10 });
-  assert.deepEqual(announced.map((entry) => entry.data), [{ calendar: event.calendar, event: event.id, version: 2, scope: "all", fields: ["attachments"] }]);
+  // Both current organizer events receive the attachment once, including the schedule created by Meet.
+  assert.deepEqual(await attachments(meeting.calendarEventId, ada), [...linked, file]);
+  const expected = [event.id, meeting.calendarEventId].map(id => ({
+    calendar: event.calendar, event: id, version: 2, scope: "all", fields: ["attachments"],
+  }));
+  assert.deepEqual(new Set(announced.map(entry => entry.data)), new Set(expected));
 
   // Its guests see it, over HTTP and MCP; being invited opens nothing: bob, whom the meeting invites, plays it, and dee does not.
   for (const who of [bob, dee]) {

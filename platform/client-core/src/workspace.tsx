@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { fileIdInRoute, readReturn } from "@open-workspace/core/navigation";
 import { isSuiteEnabled, linkRoute, sessionScope, useSession } from "./account";
-import { appById, appIdentityName, appName, appOfKind, brandSource, homeApp, kindById, landingAddress, pageFor, publicPageFor, turnedOff, unavailableFileOf, viewFor, type AppManifest } from "./apps";
+import { apps, appById, appIdentityName, appName, appOfKind, brandSource, homeApp, kindById, landingAddress, pageFor, publicPageFor, turnedOff, unavailableFileOf, viewFor, type AppManifest } from "./apps";
 import { followBrand } from "./brand";
 import { catalogRefresh } from "./catalog";
 import { useFormFactor } from "./formFactor";
@@ -69,7 +69,17 @@ export function Workspace() {
   }, [inPublicPage]);
   if (Guest) return <Suspense fallback={<main className="message" role="status"/>}><Guest key={route} route={route}/></Suspense>;
   // What must keep running across pages, a call, is held beside them, so that changing the page does not end it.
-  return <><WorkspacePage route={route}/><KeptHost/></>;
+  return <><WorkspacePage route={route}/><KeptHost/><SessionOverlays/></>;
+}
+
+function SessionOverlays() {
+  const session = useSession();
+  if (!session?.principal?.workspace) return null;
+  return <>{apps().map(app => {
+    const Overlay = app.sessionOverlay;
+    if (!Overlay || turnedOff(app, session.servicesOff)) return null;
+    return <Suspense key={app.id + sessionScope(session)} fallback={null}><Overlay/></Suspense>;
+  })}</>;
 }
 
 function TabTitle({ title }: { title: string }) {

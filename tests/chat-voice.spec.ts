@@ -112,8 +112,8 @@ test("VAT-04 and VAT-09: what is said in a thread is sent there as a typed reply
   const mic = microphone(main(grace));
   await expect(mic).toHaveAttribute("aria-disabled", "false");
   await expect(mic).toHaveAttribute("title", /^Start voice input \((Ctrl|⌘)\+Shift\+S\)$/);
-  await expect(mic).toHaveCSS("width", "36px");
-  await expect(mic).toHaveCSS("height", "36px");
+  await expect(mic).toHaveCSS("width", "40px");
+  await expect(mic).toHaveCSS("height", "40px");
   const [micBox, sendBox] = await Promise.all([mic.boundingBox(), sendButton(main(grace)).boundingBox()]);
   expect(Math.round(micBox!.y)).toBe(Math.round(sendBox!.y));
   expect(micBox!.x).toBeLessThan(sendBox!.x);
@@ -272,7 +272,7 @@ test("VAT-17: a voice message is recorded, heard, recorded again and sent; membe
     await openConversation(grace, room.id);
     await expect(record).toBeVisible();
     await expect(microphone(scope)).toHaveCount(0);
-    await expect(record).toHaveCSS("width", "36px");
+    await expect(record).toHaveCSS("width", "40px");
 
     // Record, with a meter and a timer; stop, and listen to it before anything is sent (VOI-033).
     const status = scope.locator(".ch-rec-status");

@@ -80,9 +80,9 @@ export function registerCommitDelivery(service: UniverCollabService, worktrees: 
         // A deletion in a document that held no mention, the commonest case, needs nothing more read.
         if (before.length || writesMention(mutations)) {
           const change = compareMentions(before, found(await unitData(revision)));
-          // A mention's creation is one event whatever the revision, so it is published once; a removal, once a revision.
+          // Once per revision, however often the delivery is tried.
           await publishMentionChanges({ ...mentions, events }, actor, file, revision, change,
-            (type, key, at) => digest([actor.workspace, file, ...at === undefined ? [] : [at], type, key]));
+            (type, key, at) => digest([actor.workspace, file, at, type, key]));
         }
       }
     },

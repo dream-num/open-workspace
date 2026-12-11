@@ -27,7 +27,7 @@ const PEOPLE_GET = peopleCapabilities.get.id;
 
 /** The events, declared by the document tools' module with the rest of Office's. */
 export const officeMentionEvents = {
-  created: mentionCreatedEvent("office", "drive.file", "Someone newly picked a person with @ in the text of a document or a cell of the editors: the person by id, the document, the mention's own anchor (its unit and the mention's id), who wrote it, and the revision as its order. Published once per mention, from the committed content of the revision that first holds it; a copy, a move, an Undo or a restore publishes nothing again. The person is told when the organization's delay ends if they may read the document then, unless it is undone or removed first (notifications.mention.dropped, office.mention.removed)."),
+  created: mentionCreatedEvent("office", "drive.file", "Someone newly picked a person with @ in the text of a document or a cell of the editors: the person by id, the document, the mention's own anchor (its unit and the mention's id), who wrote it, and the revision as its order. Published from the committed content of a revision in which the mention appears; a copy or a paste within the document, which keeps the mention's id, publishes nothing, and one taken out and put back is published again. The person is told once, when the organization's delay ends, if they may read the document then, unless it is undone or removed first (notifications.mention.dropped, office.mention.removed)."),
   removed: mentionRemovedEvent("office", "drive.file", "A mention is no longer in the text of a document or a cell: a committed revision took it out, given as its order. Whoever it named is not told of it when they were not told yet."),
 };
 
@@ -203,25 +203,23 @@ async function findable(telling: MentionTelling, author: Omit<ExecutionContext, 
   return new Set((await telling.memberships.people(author.workspace, people)).map((person) => person.id));
 }
 
-/** The bus's answer when an event id it keeps was published by another actor: the mention was told before. */
-const toldBefore = (error: unknown) => error instanceof Error && /already belongs to another change/.test(error.message);
-
 /**
  * Publishes what a committed revision changed in a document's mentions, with the revision as the order of the
  * mention's events (MN1 takes it over the outbox's, so a removal delivered before its mention still wins).
  *
- * - A person is told only of a mention someone newly picked for them in this document: `office.mention.created` is
- *   published once for each person and anchor, the first time the field is committed with `pickedIn` naming this
- *   document. Its event id is the same whatever the revision, so the field put back by an Undo or a version restore,
- *   or copied, moved or pasted within the document, publishes nothing again, and one copied from another document
- *   never did.
+ * - A person is told only of a mention someone newly picked for them in this document, and once. `office.mention.created`
+ *   is published for a revision in which the mention appears, picked here (`pickedIn`), and `office.mention.removed`
+ *   for one from which it went, each once per revision. A copy or a paste within the document adds no mention, since
+ *   it keeps the mention's id; one from another document was picked there. A mention taken out and put back, by a
+ *   cut and paste or an Undo and Redo, is held again while it was not told yet, and the notifications module tells
+ *   nobody twice under one anchor once it was.
  * - Only people the author may find in the directory are named. A removal is published for whoever it names, whoever
  *   removes it. Whether they may read the document is not asked
  *   here: the event reaches every reader of the file and must not tell them who else may read it. MN1 asks when the
  *   delay ends, and someone who cannot read it is not told (the owner, 2026-12-11; decision 0094's amendment).
  */
 export async function publishMentionChanges(telling: MentionTelling, actor: Omit<ExecutionContext, "scopes">, file: string, revision: number,
-  change: ReturnType<typeof compareMentions>, eventId: (type: string, key: string, revision?: number) => string) {
+  change: ReturnType<typeof compareMentions>, eventId: (type: string, key: string, revision: number) => string) {
   const { workspace } = actor;
   const told = change.created.filter((mention) => mention.pickedIn === file);
   // Only who is told depends on the author's view of the directory. A removal reveals nothing the text and the mention's
@@ -235,11 +233,7 @@ export async function publishMentionChanges(telling: MentionTelling, actor: Omit
   for (const mention of told) {
     if (!named.has(mention.person)) continue;
     const data: MentionCreated = { mention: mentionRefOf(workspace, file, mention), author: authorOf(actor.actor), readable: true, order: revision };
-    try {
-      await telling.events.publish(context, officeMentionEvents.created.type, data, { subject: file, id: eventId(officeMentionEvents.created.type, mentionKeyOf(mention)) });
-    } catch (error) {
-      if (!toldBefore(error)) throw error;
-    }
+    await telling.events.publish(context, officeMentionEvents.created.type, data, { subject: file, id: eventId(officeMentionEvents.created.type, mentionKeyOf(mention), revision) });
   }
 }
 

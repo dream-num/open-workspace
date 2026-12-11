@@ -231,7 +231,7 @@ test(database + ": a person is told only of a mention newly picked for them: a p
   await submit(doc.id, [bodyEdit(doc.id, [{ t: "r", len: 6 }, { t: "i", body: field("bob", "bob", "r1-pasted", doc.id, "r1"), len: 6 }])]);
   // Pasted from another document: picked there, not here.
   await submit(doc.id, [bodyEdit(doc.id, [{ t: "i", body: field("bob", "bob", "r-elsewhere", "another-document"), len: 6 }])]);
-  // Both copies of r1 taken out, then put back, as an Undo or a version restore does.
+  // Both copies of r1 taken out, then put back, as a Redo or a version restore does, after Bob was told: not told again.
   await submit(doc.id, [bodyEdit(doc.id, [{ t: "d", len: 18 }])]);
   await until(() => events("office.mention.removed"), (found) => found.some((event) => event.mention.anchor.id === `${doc.id}/r1`));
   await submit(doc.id, [bodyEdit(doc.id, [{ t: "i", body: field("bob", "bob", "r1", doc.id), len: 6 }])]);
@@ -252,10 +252,30 @@ test(database + ": a person is told only of a mention newly picked for them: a p
   await submit(sheet.id, [{ id: "sheet.mutation.insert-sheet", params: { unitId: sheet.id, index: 1, isCopy: true, sheet: { ...snapshot.sheets[first.id], id: "copy-1", name: "Owners (copy)" } } }]);
 
   await pastTheDelay(1);
-  assert.deepEqual((await created(doc.id)).map((event) => event.mention.anchor.id), [`${doc.id}/r1`], "the document's mention is published once");
+  // Published when picked and when put back; the paste, the copies and the field from elsewhere published nothing.
+  assert.deepEqual((await created(doc.id)).map((event) => event.mention.anchor.id), [`${doc.id}/r1`, `${doc.id}/r1`]);
   assert.deepEqual(await created(copy.id), []);
   assert.deepEqual((await created(sheet.id)).map((event) => event.mention.anchor.id), [`${sheet.id}/r-cell`]);
   assert.equal((await office()).length, 2, "Bob was told once of each mention picked for him");
+});
+
+test(database + ": a mention newly picked, taken out and put back within the delay, as a cut and paste or Undo and Redo does, is held again and told once", async (context) => {
+  const { ok, ada, bob, submit, events, list } = await workspace(context, database, 4);
+  const doc = await ok<{ id: string }>("office.document.create", { kind: "doc", name: "Cut and paste" }, ada);
+  await ok("drive.access.grant", { id: doc.id, subject: { kind: "user", id: "bob" }, role: "viewer" }, ada);
+  const pending = async () => (await ok<{ mentions: unknown[] }>("notifications.mention.pending", {}, ada)).mentions.length;
+  await submit(doc.id, [bodyEdit(doc.id, [{ t: "i", body: field("bob", "bob", "r-cut", doc.id), len: 6 }])]);
+  await until(pending, (count) => count === 1);
+  // Cut: the hold is dropped, and Ada's notice has nothing to show.
+  await submit(doc.id, [bodyEdit(doc.id, [{ t: "d", len: 6 }])]);
+  await until(pending, (count) => count === 0);
+  // Pasted back, with a range id of its own and the mention's id: held again, and Ada's notice shows it again.
+  await submit(doc.id, [bodyEdit(doc.id, [{ t: "i", body: field("bob", "bob", "r-pasted", doc.id, "r-cut"), len: 6 }])]);
+  await until(pending, (count) => count === 1);
+  await until(() => list(bob), (page) => page.notifications.filter((entry) => entry.app === "office").length === 1, 20_000);
+  await pastTheDelay(4);
+  assert.equal((await list(bob)).notifications.filter((entry) => entry.app === "office").length, 1, "told once");
+  assert.equal((await events("office.mention.created")).length, 2);
 });
 
 test(database + ": a mention taken out is never told, whoever takes it out and whomever they may find in the directory", async (context) => {

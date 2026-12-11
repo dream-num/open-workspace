@@ -14,8 +14,8 @@ import { PeopleList, usePeopleSearch, type PickerEntry } from "@open-workspace/c
 import { rememberPick } from "@open-workspace/client-core/people/directory";
 import { FILE_RESOURCE_TYPE } from "@open-workspace/core/files";
 import { mentionHoldCapabilities, type PendingMention, type PendingMentions } from "@open-workspace/core/mention";
-import { OFFICE_MENTION_BODY, officeMentionAnchorOf } from "@open-workspace/core/office-mention";
-import { mentionBody, mentionQuery, mentionSpan, withoutSpan, writableName, type MentionQuery } from "./mention-text";
+import { officeMentionAnchorOf } from "@open-workspace/core/office-mention";
+import { mentionBody, mentionQuery, mentionSpans, withoutSpan, writableName, type MentionQuery } from "./mention-text";
 import "./mentions.css";
 
 /*
@@ -118,7 +118,7 @@ export function watchMentions(container: HTMLElement, host: MentionHost, file: {
       const done = await commands.executeCommand(ReplaceSelectionCommand.id, {
         unitId: now.editorId, segmentId: now.segmentId,
         selection: { startOffset: now.query.start, endOffset: now.query.caret, collapsed: false },
-        body: mentionBody({ id: entry.id, name: entry.name }, generateRandomId(12)),
+        body: mentionBody({ id: entry.id, name: entry.name }, generateRandomId(12), file.id),
       });
       // The notice asks the server what it holds for the author: the mention is held once the change is committed.
       if (done) { showNotice(); window.setTimeout(mentionMade, 100); }
@@ -191,30 +191,33 @@ export function watchMentions(container: HTMLElement, host: MentionHost, file: {
     for (const mention of mentions) {
       const anchor = officeMentionAnchorOf(mention.anchor);
       if (!anchor || anchor.unit !== file.id || mention.resource?.id !== file.id) continue;
+      // Every copy of it, wherever it stands now: a mention pasted or moved keeps its id.
       if (anchor.place === "text" && host.kind === "doc") {
         const unit = instances.getUnit<DocumentDataModel>(file.id);
-        const segmentId = anchor.subUnit === OFFICE_MENTION_BODY ? "" : anchor.subUnit;
-        const span = mentionSpan((segmentId ? unit?.getSelfOrHeaderFooterModel(segmentId) : unit)?.getBody(), anchor.rangeId);
-        if (span) {
-          await commands.executeCommand(ReplaceSelectionCommand.id, {
-            unitId: file.id, segmentId, selection: { startOffset: span.start, endOffset: span.end, collapsed: false }, body: { dataStream: "" },
-          });
+        const segments = ["", ...Object.keys(unit?.getSnapshot().headers ?? {}), ...Object.keys(unit?.getSnapshot().footers ?? {})];
+        for (const segmentId of segments) {
+          for (const span of mentionSpans((segmentId ? unit?.getSelfOrHeaderFooterModel(segmentId) : unit)?.getBody(), anchor.mentionId)) {
+            await commands.executeCommand(ReplaceSelectionCommand.id, {
+              unitId: file.id, segmentId, selection: { startOffset: span.start, endOffset: span.end, collapsed: false }, body: { dataStream: "" },
+            });
+          }
         }
       } else if (anchor.place === "cell" && host.kind === "sheet") {
-        const sheet = instances.getUnit<Workbook>(file.id)?.getSheetBySheetId(anchor.subUnit);
-        let found: { row: number; column: number; cell: ICellData } | undefined;
-        sheet?.getCellMatrix().forValue((row, column, cell) => {
-          if (cell?.p?.body && mentionSpan(cell.p.body, anchor.rangeId)) { found = { row, column, cell }; return false; }
-          return true;
-        });
-        const body = found?.cell.p?.body;
-        const span = body && mentionSpan(body, anchor.rangeId);
-        if (found && body && span) {
-          await commands.executeCommand("sheet.command.set-range-values", {
-            unitId: file.id, subUnitId: anchor.subUnit,
-            range: { startRow: found.row, endRow: found.row, startColumn: found.column, endColumn: found.column },
-            value: { p: { ...found.cell.p, body: withoutSpan(body, span.start, span.end) } },
+        const workbook = instances.getUnit<Workbook>(file.id);
+        for (const sheet of workbook?.getSheets() ?? []) {
+          const cells: { row: number; column: number; cell: ICellData }[] = [];
+          sheet.getCellMatrix().forValue((row, column, cell) => {
+            if (cell?.p?.body && mentionSpans(cell.p.body, anchor.mentionId).length) cells.push({ row, column, cell });
           });
+          for (const { row, column, cell } of cells) {
+            let body = cell.p!.body!;
+            for (const span of mentionSpans(body, anchor.mentionId)) body = withoutSpan(body, span.start, span.end);
+            await commands.executeCommand("sheet.command.set-range-values", {
+              unitId: file.id, subUnitId: sheet.getSheetId(),
+              range: { startRow: row, endRow: row, startColumn: column, endColumn: column },
+              value: { p: { ...cell.p, body } },
+            });
+          }
         }
       }
     }

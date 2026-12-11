@@ -1,6 +1,6 @@
 import { CustomRangeType, DataStreamTreeTokenType, type ICustomRange, type IDocumentBody, type ITextStyle } from "@univerjs/core";
 import { mentionQueryAt } from "@open-workspace/client-core/people/mentions";
-import { OFFICE_MENTION_FIELD, officeMentionInstruction, officeMentionPerson } from "@open-workspace/core/office-mention";
+import { OFFICE_MENTION_FIELD, OFFICE_MENTION_ID, OFFICE_MENTION_PICKED_IN, officeMentionInstruction, officeMentionPerson } from "@open-workspace/core/office-mention";
 
 /*
  * A mention in an editor's text, without the editor (MN2; decision 0094, point 4): where an @ asks for a person, the
@@ -39,15 +39,19 @@ export const isMentionField = (range: ICustomRange) => range.rangeType === Custo
 /** Whether a text holds a mention. */
 export const holdsMention = (body: IDocumentBody | undefined) => Boolean(body?.customRanges?.some(isMentionField));
 
-/** The body a picked person is written as: the field, styled as a mention, and a plain space after it to type on. */
-export function mentionBody(person: { id: string; name: string }, rangeId: string): IDocumentBody {
+/**
+ * The body a picked person is written as: the field, styled as a mention, and a plain space after it to type on. The
+ * field names the document it was picked in and the mention's own id, which its copies keep: only a mention picked
+ * here tells anyone (platform/core/src/office-mention.ts).
+ */
+export function mentionBody(person: { id: string; name: string }, rangeId: string, pickedIn: string): IDocumentBody {
   const label = `@${person.name}`;
   const field = `${DataStreamTreeTokenType.CUSTOM_RANGE_START}${label}${DataStreamTreeTokenType.CUSTOM_RANGE_END}`;
   return {
     dataStream: `${field} `,
     customRanges: [{
       rangeType: CustomRangeType.FIELD, rangeId, startIndex: 0, endIndex: field.length - 1, wholeEntity: false,
-      properties: { fieldType: OFFICE_MENTION_FIELD, instruction: officeMentionInstruction(person.id), sourceKind: "complex" },
+      properties: { fieldType: OFFICE_MENTION_FIELD, instruction: officeMentionInstruction(person.id), sourceKind: "complex", [OFFICE_MENTION_PICKED_IN]: pickedIn, [OFFICE_MENTION_ID]: rangeId },
     }],
     textRuns: [{ st: 0, ed: field.length, ts: MENTION_STYLE }],
   };
@@ -56,15 +60,24 @@ export function mentionBody(person: { id: string; name: string }, rangeId: strin
 /** Whether a name can be written in a field: not empty, and without control characters or line separators. */
 export const writableName = (name: string) => Boolean(name.trim()) && !/[\u0000-\u001f\u007f\u2028\u2029]/.test(name);
 
+/** The mention's own id a field carries: the one its copies keep, or its range id. */
+export const mentionIdOf = (range: ICustomRange) => {
+  const own = (range.properties as Record<string, unknown> | undefined)?.[OFFICE_MENTION_ID];
+  return typeof own === "string" && own ? own : range.rangeId;
+};
+
 /**
- * Where a mention is in a text, by its range id: from its start to after its end, and the space after it, which the
- * panel wrote with it. Nothing when the text holds no such mention.
+ * Where a mention is in a text, by the mention's id: each copy of it, from its start to after its end and the space
+ * after it, which the panel wrote with it, the last first so that taking them out in that order keeps the others' places.
  */
-export function mentionSpan(body: IDocumentBody | undefined, rangeId: string): { start: number; end: number } | undefined {
-  const range = body?.customRanges?.find((entry) => entry.rangeId === rangeId && isMentionField(entry));
-  if (!body || !range) return undefined;
-  const end = range.endIndex + 1;
-  return { start: range.startIndex, end: body.dataStream[end] === " " ? end + 1 : end };
+export function mentionSpans(body: IDocumentBody | undefined, mentionId: string): { start: number; end: number }[] {
+  if (!body) return [];
+  return (body.customRanges ?? []).filter((range) => isMentionField(range) && mentionIdOf(range) === mentionId)
+    .sort((left, right) => right.startIndex - left.startIndex)
+    .map((range) => {
+      const end = range.endIndex + 1;
+      return { start: range.startIndex, end: body.dataStream[end] === " " ? end + 1 : end };
+    });
 }
 
 /** A text without `[start, end)`: what follows moves back, and what lay inside goes. For a cell's own short text. */

@@ -26,8 +26,8 @@ test("a document's mentions are its APP_MENTION fields, in the body, headers and
   const data = { id: "f1", body, headers: { h1: { headerId: "h1", body: mentioning("", "ada", "Ada", "r2") } } } as unknown as IDocumentData;
   const found = documentMentions("f1", data);
   assert.deepEqual(found.map((mention) => [mention.person, mention.anchor, mention.label, mention.segment]), [
-    ["bob", { place: "text", unit: "f1", subUnit: "body", rangeId: "r1" }, "@Bob", "body"],
-    ["ada", { place: "text", unit: "f1", subUnit: "h1", rangeId: "r2" }, "@Ada", "h1"],
+    ["bob", { place: "text", unit: "f1", mentionId: "r1" }, "@Bob", "body"],
+    ["ada", { place: "text", unit: "f1", mentionId: "r2" }, "@Ada", "h1"],
   ]);
 });
 
@@ -41,7 +41,7 @@ test("a cell's mentions are in its rich text, never in a formula", () => {
     },
   } as unknown as IWorkbookData;
   const found = workbookMentions("w1", data);
-  assert.deepEqual(found.map((mention) => [mention.person, mention.anchor.subUnit, mention.anchor.rangeId, cellAddress(mention.row!, mention.column!)]), [["bob", "s1", "r1", "C2"]]);
+  assert.deepEqual(found.map((mention) => [mention.person, mention.sheetId, mention.anchor.mentionId, cellAddress(mention.row!, mention.column!)]), [["bob", "s1", "r1", "C2"]]);
   assert.equal(cellAddress(0, 27), "AB1");
 });
 
@@ -50,9 +50,15 @@ test("a commit's mentions are compared by person and anchor: a copy keeps its an
   const two = documentMentions("f1", { id: "f1", body: mentioning("", "bob", "Bob", "r2") } as unknown as IDocumentData);
   assert.deepEqual(compareMentions(one, one), { created: [], removed: [] });
   const change = compareMentions(one, two);
-  assert.deepEqual([change.created.map((mention) => mention.anchor.rangeId), change.removed.map((mention) => mention.anchor.rangeId)], [["r2"], ["r1"]]);
-  // The same mention twice, as a copied cell carries it, is one mention.
+  assert.deepEqual([change.created.map((mention) => mention.anchor.mentionId), change.removed.map((mention) => mention.anchor.mentionId)], [["r2"], ["r1"]]);
+  // The same mention twice, as a copied cell carries it, is one mention; so is one moved to another segment or sheet.
   assert.deepEqual(compareMentions([], [...one, ...one]).created.length, 1);
+  // Pasted, the SDK gives the field a range id of its own and keeps its properties: the same mention.
+  const pasted = mentioning("", "bob", "Bob", "r9");
+  (pasted.customRanges![0].properties as Record<string, unknown>).mentionId = "r1";
+  assert.deepEqual(compareMentions(one, documentMentions("f1", { id: "f1", body: pasted } as unknown as IDocumentData)), { created: [], removed: [] });
+  const header = documentMentions("f1", { id: "f1", body: { dataStream: "\r\n" }, headers: { h1: { headerId: "h1", body: mentioning("", "bob", "Bob", "r1") } } } as unknown as IDocumentData);
+  assert.deepEqual(compareMentions(one, header), { created: [], removed: [] });
 });
 
 test("only a commit that writes a field or can take one out is compared; a field in a formula is refused", () => {

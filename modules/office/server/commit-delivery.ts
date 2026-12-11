@@ -8,7 +8,7 @@ import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/contex
 import type { Events } from "@open-workspace/server-core/events";
 import { RetryLater, type Tasks } from "@open-workspace/server-core/tasks";
 import { commitNotices } from "./commit-events.ts";
-import { compareMentions, documentMentions, mayChangeMentions, officeMentionEvents, publishMentionChanges, workbookMentions, type MentionTelling } from "./mentions.ts";
+import { compareMentions, documentMentions, mayChangeMentions, officeMentionEvents, publishMentionChanges, workbookMentions, writesMention, type MentionTelling } from "./mentions.ts";
 import { officeEvents } from "./tools/events.ts";
 
 interface Intent {
@@ -44,7 +44,14 @@ export function registerCommitDelivery(service: UniverCollabService, worktrees: 
       const load = (revision: number) => service.getUnitLoadDataWithBlocks({ unitID: file, type, revision },
         { userID: database.userID, customData: { trusted: true } });
       let current: UnitLoadDataWithBlocks | undefined;
-      async function unitData(at: number) {
+      // Each revision is materialized once, for the sheet's notices and the mentions alike.
+      const materialized = new Map<number, Promise<unknown>>();
+      const unitData = (at: number) => {
+        let found = materialized.get(at);
+        if (!found) materialized.set(at, found = materializedAt(at));
+        return found;
+      };
+      async function materializedAt(at: number) {
         current ??= await load(revision);
         let source = current;
         if (source.targetRevision !== revision) throw new Error(`The requested revision ${revision} is unavailable.`);
@@ -69,9 +76,14 @@ export function registerCommitDelivery(service: UniverCollabService, worktrees: 
       if (!draft && mentions && kind && revision > 0 && mayChangeMentions(kind, mutations)
         && events.definitions().some((event) => event.type === officeMentionEvents.created.type)) {
         const found = (data: unknown) => kind === "doc" ? documentMentions(file, data as IDocumentData) : workbookMentions(file, data as IWorkbookData);
-        const change = compareMentions(found(await unitData(revision - 1)), found(await unitData(revision)));
-        await publishMentionChanges({ ...mentions, events }, actor, file, change,
-          (type, key) => digest([actor.workspace, file, revision, type, key]));
+        const before = found(await unitData(revision - 1));
+        // A deletion in a document that held no mention, the commonest case, needs nothing more read.
+        if (before.length || writesMention(mutations)) {
+          const change = compareMentions(before, found(await unitData(revision)));
+          // A mention's creation is one event whatever the revision, so it is published once; a removal, once a revision.
+          await publishMentionChanges({ ...mentions, events }, actor, file, revision, change,
+            (type, key, at) => digest([actor.workspace, file, ...at === undefined ? [] : [at], type, key]));
+        }
       }
     },
   });

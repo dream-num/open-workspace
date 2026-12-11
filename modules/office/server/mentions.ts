@@ -1,12 +1,12 @@
-import { randomUUID } from "node:crypto";
 import { CustomRangeType, type ICellData, type IDocumentBody, type IDocumentData, type IMutationInfo, type IWorkbookData } from "@univerjs/core";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { mentionCreatedEvent, mentionRemovedEvent, type MentionCreated, type MentionRef, type MentionRemoved } from "@open-workspace/core/mention";
 import {
-  OFFICE_MENTION_BODY, OFFICE_MENTION_FIELD, officeMentionAnchor, officeMentionPerson, type OfficeMention, type OfficeMentionAnchor,
+  OFFICE_MENTION_BODY, OFFICE_MENTION_FIELD, OFFICE_MENTION_ID, OFFICE_MENTION_PICKED_IN, officeMentionAnchor, officeMentionPerson, type OfficeMention, type OfficeMentionAnchor,
 } from "@open-workspace/core/office-mention";
-import type { Authorization } from "@open-workspace/server-core/authorization";
+import { peopleCapabilities } from "@open-workspace/core/people";
+import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 
@@ -23,16 +23,21 @@ import type { Memberships } from "@open-workspace/server-core/memberships";
  * change is submitted (`formulaMentionProblem`), and one that is in a formula all the same is no mention.
  */
 
+const PEOPLE_GET = peopleCapabilities.get.id;
+
 /** The events, declared by the document tools' module with the rest of Office's. */
 export const officeMentionEvents = {
-  created: mentionCreatedEvent("office", "drive.file", "Someone was mentioned in the text of a document, a cell or a shape of the editors: the person by id, the document, the mention's own anchor (its unit, segment, sheet or slide, and range id), who wrote it, and whether they could read it. Published from the committed content when a revision adds the mention; the person is told when the organization's delay ends, unless it is undone or removed first (notifications.mention.dropped, office.mention.removed)."),
-  removed: mentionRemovedEvent("office", "drive.file", "A mention is no longer in the text of a document, a cell or a shape: a committed revision took it out. Whoever it named is not told of it when they were not told yet."),
+  created: mentionCreatedEvent("office", "drive.file", "Someone newly picked a person with @ in the text of a document or a cell of the editors: the person by id, the document, the mention's own anchor (its unit and the mention's id), who wrote it, and the revision as its order. Published once per mention, from the committed content of the revision that first holds it; a copy, a move, an Undo or a restore publishes nothing again. The person is told when the organization's delay ends if they may read the document then, unless it is undone or removed first (notifications.mention.dropped, office.mention.removed)."),
+  removed: mentionRemovedEvent("office", "drive.file", "A mention is no longer in the text of a document or a cell: a committed revision took it out, given as its order. Whoever it named is not told of it when they were not told yet."),
 };
 
 /** One mention found in a document's committed content. */
 export interface FoundMention {
   person: string;
+  /** Who it is: the unit and the mention's id. */
   anchor: OfficeMentionAnchor;
+  /** The unit it was picked in. Only a mention picked in the document itself tells anyone there. */
+  pickedIn?: string;
   /** The text the field shows, "@" and the name as it was written. */
   label: string;
   segment?: string;
@@ -42,16 +47,19 @@ export interface FoundMention {
 }
 
 /** The mention fields of one text, with what each shows. */
-function fieldsOf(body: IDocumentBody | undefined): { person: string; rangeId: string; label: string }[] {
-  const found: { person: string; rangeId: string; label: string }[] = [];
+function fieldsOf(body: IDocumentBody | undefined): { person: string; mentionId: string; label: string; pickedIn?: string }[] {
+  const found: { person: string; mentionId: string; label: string; pickedIn?: string }[] = [];
   for (const range of body?.customRanges ?? []) {
     if (range.rangeType !== CustomRangeType.FIELD || !range.rangeId) continue;
-    const properties = range.properties as { fieldType?: unknown; instruction?: unknown } | undefined;
+    const properties = range.properties as Record<string, unknown> | undefined;
     if (properties?.fieldType !== OFFICE_MENTION_FIELD) continue;
     const person = officeMentionPerson(properties.instruction);
     if (!person) continue;
     const label = (body?.dataStream ?? "").slice(range.startIndex, range.endIndex + 1).replace(/[\u0000-\u001f]/g, "");
-    found.push({ person, rangeId: range.rangeId, label });
+    const pickedIn = properties[OFFICE_MENTION_PICKED_IN];
+    // A pasted field has a range id of its own and the mention's id of the field it was copied from.
+    const own = properties[OFFICE_MENTION_ID];
+    found.push({ person, mentionId: typeof own === "string" && own ? own : range.rangeId, label, ...(typeof pickedIn === "string" ? { pickedIn } : {}) });
   }
   return found;
 }
@@ -64,8 +72,8 @@ export function documentMentions(unit: string, data: IDocumentData | undefined):
     ...Object.entries(data.headers ?? {}).map(([id, header]) => [id, header?.body] as [string, IDocumentBody | undefined]),
     ...Object.entries(data.footers ?? {}).map(([id, footer]) => [id, footer?.body] as [string, IDocumentBody | undefined]),
   ];
-  return segments.flatMap(([segment, body]) => fieldsOf(body).map(({ person, rangeId, label }) => ({
-    person, label, segment, anchor: { place: "text" as const, unit, subUnit: segment, rangeId },
+  return segments.flatMap(([segment, body]) => fieldsOf(body).map(({ person, mentionId, label, pickedIn }) => ({
+    person, label, segment, anchor: { place: "text" as const, unit, mentionId }, ...(pickedIn ? { pickedIn } : {}),
   })));
 }
 
@@ -79,8 +87,8 @@ export function workbookMentions(unit: string, data: IWorkbookData | undefined):
     for (const [row, cells] of Object.entries((sheet?.cellData ?? {}) as Record<string, Record<string, ICellData | null | undefined>>)) {
       for (const [column, cell] of Object.entries(cells ?? {})) {
         if (!cell?.p?.body || formulaCell(cell)) continue;
-        for (const { person, rangeId, label } of fieldsOf(cell.p.body)) {
-          found.push({ person, label, sheetId, row: Number(row), column: Number(column), anchor: { place: "cell", unit, subUnit: sheetId, rangeId } });
+        for (const { person, mentionId, label, pickedIn } of fieldsOf(cell.p.body)) {
+          found.push({ person, label, sheetId, row: Number(row), column: Number(column), anchor: { place: "cell", unit, mentionId }, ...(pickedIn ? { pickedIn } : {}) });
         }
       }
     }
@@ -88,7 +96,10 @@ export function workbookMentions(unit: string, data: IWorkbookData | undefined):
   return found;
 }
 
-/** One mention once per person and anchor: a field copied into a second cell keeps its range id, and is the same mention. */
+/**
+ * One mention once per person and anchor, the unit and the mention's id: a field copied into a second cell, pasted, put
+ * in a duplicated sheet or moved to another segment keeps the mention's id, and is the same mention.
+ */
 export const mentionKeyOf = (mention: Pick<FoundMention, "person" | "anchor">) => `${mention.person}\u0000${officeMentionAnchor(mention.anchor).id}`;
 
 /** What a commit changed in a document's mentions: those it added and those it took out. */
@@ -118,6 +129,9 @@ export function mayChangeMentions(kind: "doc" | "sheet", mutations: readonly IMu
   }
   return false;
 }
+
+/** Whether a commit's mutations write a mention's field. */
+export const writesMention = (mutations: readonly IMutationInfo[]) => mutations.some((mutation) => JSON.stringify(mutation.params ?? {}).includes(OFFICE_MENTION_FIELD));
 
 /**
  * Why a change cannot be taken: it puts a field's boundary marks into a cell's formula, where a mention is off. The
@@ -155,52 +169,70 @@ export const authorOf = (actor: ExecutionContext["actor"]): MentionCreated["auth
 export interface MentionTelling {
   events: Events;
   memberships?: Memberships;
-  /** Asked on use: whoever decides access may start after Office. */
-  authorization?(): Authorization | undefined;
+  /** Asked on use: the directory's cards, read as the author, say whom the author may find. */
+  capabilities?(): CapabilityRegistry | undefined;
 }
 
 /**
- * Of the people named, those who are members of the organization, with their names now. Without the directory nobody
- * is taken for one.
+ * Of the people named, those the author may find in the directory (BP51), by the directory's own card read as the
+ * author: a field written by hand with any member's id names nobody the author could not have picked. Without the
+ * capability, the members of the organization; without the directory, nobody.
  */
-async function members(telling: MentionTelling, workspace: string, people: string[]) {
-  if (!people.length || !telling.memberships) return new Map<string, string>();
-  return new Map((await telling.memberships.people(workspace, people)).map((person) => [person.id, person.name]));
-}
-
-/** Whether a person may read the document now. What cannot be asked now is not guessed: the delivery is tried again. */
-async function mayRead(telling: MentionTelling, workspace: string, file: string, person: string) {
-  const authorization = telling.authorization?.();
-  if (!authorization) return false;
-  const reader: ExecutionContext = { workspace, actor: { id: person, name: person, kind: "person" }, scopes: ["read"], channel: "automation", requestId: randomUUID() };
-  try {
-    await authorization.check(reader, { workspace, type: "drive.file", id: file }, "read");
-    return true;
-  } catch (error) {
-    if (error instanceof WorkspaceError && (error.code === "not_found" || error.code === "forbidden")) return false;
-    throw error;
+async function findable(telling: MentionTelling, author: Omit<ExecutionContext, "scopes">, people: string[]): Promise<Set<string>> {
+  if (!people.length) return new Set();
+  const registry = telling.capabilities?.();
+  if (registry && registry.definitions().some((definition) => definition.id === PEOPLE_GET)) {
+    // The commit keeps who wrote it, not their role: what they may find follows their role now.
+    const role = (await telling.memberships?.roles?.(author.workspace, [author.actor.id]))?.get(author.actor.id);
+    if (!role) return new Set();
+    try {
+      const { people: cards } = await registry.execute(PEOPLE_GET, { ids: people.slice(0, 100) }, { ...author, role, scopes: ["read"], channel: "automation" }) as { people: { id: string; kind?: string }[] };
+      return new Set(cards.filter((card) => card.kind === undefined || card.kind === "person").map((card) => card.id));
+    } catch (error) {
+      // The author's own reach refused the directory: nobody they name can be told.
+      if (error instanceof WorkspaceError && (error.code === "forbidden" || error.code === "not_found")) return new Set();
+      throw error;
+    }
   }
+  if (!telling.memberships) return new Set();
+  return new Set((await telling.memberships.people(author.workspace, people)).map((person) => person.id));
 }
 
+/** The bus's answer when an event id it keeps was published by another actor: the mention was told before. */
+const toldBefore = (error: unknown) => error instanceof Error && /already belongs to another change/.test(error.message);
+
 /**
- * Publishes what a committed revision changed in a document's mentions, once per person and anchor however often the
- * delivery is tried (the event's id is the revision's). A person who is no member, or who may not read the document,
- * is not told: the event is not published for them (decision 0094, point 6; PEO-005; see DESIGN.md, Open).
+ * Publishes what a committed revision changed in a document's mentions, with the revision as the order of the
+ * mention's events (MN1 takes it over the outbox's, so a removal delivered before its mention still wins).
+ *
+ * - A person is told only of a mention someone newly picked for them in this document: `office.mention.created` is
+ *   published once for each person and anchor, the first time the field is committed with `pickedIn` naming this
+ *   document. Its event id is the same whatever the revision, so the field put back by an Undo or a version restore,
+ *   or copied, moved or pasted within the document, publishes nothing again, and one copied from another document
+ *   never did.
+ * - Only people the author may find in the directory are named. Whether they may read the document is not asked
+ *   here: the event reaches every reader of the file and must not tell them who else may read it. MN1 asks when the
+ *   delay ends, and someone who cannot read it is not told (the owner, 2026-12-11; decision 0094's amendment).
  */
-export async function publishMentionChanges(telling: MentionTelling, actor: Omit<ExecutionContext, "scopes">, file: string,
-  change: ReturnType<typeof compareMentions>, eventId: (type: string, key: string) => string) {
+export async function publishMentionChanges(telling: MentionTelling, actor: Omit<ExecutionContext, "scopes">, file: string, revision: number,
+  change: ReturnType<typeof compareMentions>, eventId: (type: string, key: string, revision?: number) => string) {
   const { workspace } = actor;
-  const named = await members(telling, workspace, [...new Set([...change.created, ...change.removed].map((mention) => mention.person))]);
+  const told = change.created.filter((mention) => mention.pickedIn === file);
+  const named = await findable(telling, actor, [...new Set([...told, ...change.removed].map((mention) => mention.person))]);
   const context: ExecutionContext = { ...actor, scopes: [] };
   for (const mention of change.removed) {
     if (!named.has(mention.person)) continue;
-    const data: MentionRemoved = { mention: mentionRefOf(workspace, file, mention), reason: "removed" };
-    await telling.events.publish(context, officeMentionEvents.removed.type, data, { subject: file, id: eventId(officeMentionEvents.removed.type, mentionKeyOf(mention)) });
+    const data: MentionRemoved = { mention: mentionRefOf(workspace, file, mention), reason: "removed", order: revision };
+    await telling.events.publish(context, officeMentionEvents.removed.type, data, { subject: file, id: eventId(officeMentionEvents.removed.type, mentionKeyOf(mention), revision) });
   }
-  for (const mention of change.created) {
-    if (!named.has(mention.person) || !await mayRead(telling, workspace, file, mention.person)) continue;
-    const data: MentionCreated = { mention: mentionRefOf(workspace, file, mention), author: authorOf(actor.actor), readable: true };
-    await telling.events.publish(context, officeMentionEvents.created.type, data, { subject: file, id: eventId(officeMentionEvents.created.type, mentionKeyOf(mention)) });
+  for (const mention of told) {
+    if (!named.has(mention.person)) continue;
+    const data: MentionCreated = { mention: mentionRefOf(workspace, file, mention), author: authorOf(actor.actor), readable: true, order: revision };
+    try {
+      await telling.events.publish(context, officeMentionEvents.created.type, data, { subject: file, id: eventId(officeMentionEvents.created.type, mentionKeyOf(mention)) });
+    } catch (error) {
+      if (!toldBefore(error)) throw error;
+    }
   }
 }
 
@@ -211,11 +243,26 @@ export function cellAddress(row: number, column: number) {
   return `${letters}${row + 1}`;
 }
 
-/** A document's mentions as programs read them, each with its person's name now (PAT-05). */
-export async function listedMentions(memberships: Memberships | undefined, workspace: string, found: readonly FoundMention[]): Promise<OfficeMention[]> {
-  const names = new Map<string, string>();
-  const people = [...new Set(found.map((mention) => mention.person))];
-  if (people.length && memberships) for (const person of await memberships.people(workspace, people)) names.set(person.id, person.name);
+/**
+ * The names the directory has now for the people named, as the reader may find them (PAT-05, BP51): someone the reader
+ * may not find keeps the name the text shows.
+ */
+export async function namesFor(registry: CapabilityRegistry | undefined, memberships: Memberships | undefined, reader: ExecutionContext, people: string[]): Promise<Map<string, string>> {
+  const ids = [...new Set(people)].slice(0, 100);
+  if (!ids.length) return new Map();
+  if (registry && registry.definitions().some((definition) => definition.id === PEOPLE_GET)) {
+    try {
+      const { people: cards } = await registry.execute(PEOPLE_GET, { ids }, { ...reader, scopes: ["read"] }) as { people: { id: string; name: string }[] };
+      return new Map(cards.map((card) => [card.id, card.name]));
+    } catch {
+      return new Map();
+    }
+  }
+  return memberships ? new Map((await memberships.people(reader.workspace, ids)).map((person) => [person.id, person.name])) : new Map();
+}
+
+/** A document's mentions as programs read them, each with its person's name now as the reader may find them (PAT-05). */
+export async function listedMentions(names: ReadonlyMap<string, string>, found: readonly FoundMention[]): Promise<OfficeMention[]> {
   const seen = new Set<string>();
   return found.flatMap((mention) => {
     const key = mentionKeyOf(mention);

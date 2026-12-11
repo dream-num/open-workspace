@@ -34,19 +34,22 @@ async function until<T>(what: () => T | Promise<T>, done: (value: T) => boolean,
 /** Longer than the delay and the worker's passes after it: what is not told by then is not told. */
 const pastTheDelay = (seconds: number) => new Promise((resolve) => setTimeout(resolve, seconds * 1000 + 2500));
 
-/** "@" and a name as a field, the way the page writes a mention. */
-function field(person: string, name: string, rangeId: string) {
+/**
+ * "@" and a name as a field, the way the page writes a mention: picked in the document `pickedIn` names, with the
+ * mention's own id, which a pasted copy keeps under a range id of its own.
+ */
+function field(person: string, name: string, rangeId: string, pickedIn: string, mentionId = rangeId) {
   const dataStream = `\u001f@${name}\u001e`;
   return {
     dataStream,
     customRanges: [{ rangeType: 1, rangeId, startIndex: 0, endIndex: dataStream.length - 1, wholeEntity: false,
-      properties: { fieldType: "APP_MENTION", instruction: officeMentionInstruction(person), sourceKind: "complex" } }],
+      properties: { fieldType: "APP_MENTION", instruction: officeMentionInstruction(person), sourceKind: "complex", pickedIn, mentionId } }],
   };
 }
 /** A change of a document's body: text-x actions, as the editor sends them. */
 const bodyEdit = (unitId: string, actions: object[]) => ({ id: "doc.mutation.rich-text-editing", params: { unitId, actions: ["body", { et: "text-x", e: actions }], textRanges: null } });
 
-async function workspace(context: TestContext, database: "sqlite" | "postgres", delaySeconds: number) {
+async function workspace(context: TestContext, database: "sqlite" | "postgres", delaySeconds: number, workerInterval = "50") {
   const pg = database === "postgres" ? await startTestPostgres() : undefined;
   let collaboration!: Collaboration;
   const probe: ServerModule = {
@@ -56,7 +59,7 @@ async function workspace(context: TestContext, database: "sqlite" | "postgres", 
   let server: Awaited<ReturnType<typeof accountsServer>>;
   try {
     server = await accountsServer(context, {
-      WORKSPACE_MODULES: MODULES, WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_TESTING: "1",
+      WORKSPACE_MODULES: MODULES, WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: workerInterval, WORKSPACE_TESTING: "1",
       ...(pg ? { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database() } : {}),
     }, [...installed, probe]);
   } catch (error) {
@@ -89,7 +92,7 @@ async function workspace(context: TestContext, database: "sqlite" | "postgres", 
     return collaboration.submit(caller, file, mutations, revision);
   };
   const events = async (type: string) => (await server.database.work.outbox.list({ workspace: "default", type, limit: 100 }))
-    .map((event) => event.data as { mention: { id: string; anchor: { kind: string; id: string }; resource: { id: string } }; author?: { id: string }; readable?: boolean }).reverse();
+    .map((event) => event.data as { mention: { id: string; anchor: { kind: string; id: string }; resource: { id: string } }; author?: { id: string }; readable?: boolean; order?: number }).reverse();
   const list = (who: Headers) => ok<NotificationPage>("notifications.notification.list", {}, who);
   return { ...server, ok, tool, hedy, ada, bob, carol, submit, events, list, collaboration: () => collaboration, caller };
 }
@@ -104,16 +107,19 @@ test(database + ": a mention committed in a document's text is told once to a me
   // not, zed belongs to no organization here.
   await submit(doc.id, [bodyEdit(doc.id, [
     { t: "i", body: { dataStream: "Ask " }, len: 4 },
-    { t: "i", body: field("bob", "bob", "r-bob"), len: 6 },
+    { t: "i", body: field("bob", "bob", "r-bob", doc.id), len: 6 },
     { t: "i", body: { dataStream: ", " }, len: 2 },
-    { t: "i", body: field("carol", "carol", "r-carol"), len: 8 },
+    { t: "i", body: field("carol", "carol", "r-carol", doc.id), len: 8 },
     { t: "i", body: { dataStream: " and " }, len: 5 },
-    { t: "i", body: field("zed", "zed", "r-zed"), len: 6 },
+    { t: "i", body: field("zed", "zed", "r-zed", doc.id), len: 6 },
   ])]);
-  const [created] = await until(() => events("office.mention.created"), (found) => found.length >= 1);
-  assert.deepEqual(created, {
-    mention: { kind: "person", id: "bob", resource: { workspace: "default", type: "drive.file", id: doc.id }, anchor: { kind: "text", id: `${doc.id}/body/r-bob` } },
-    author: { id: "ada", kind: "person" }, readable: true,
+  // Published for the members named, carol included: whether they may read the document is not told to its other
+  // readers, and is asked when the delay ends. zed belongs to no organization here and is named nowhere.
+  const published = await until(() => events("office.mention.created"), (found) => found.length >= 2);
+  assert.deepEqual(published.map((event) => event.mention.id).sort(), ["bob", "carol"]);
+  assert.deepEqual(published.find((event) => event.mention.id === "bob"), {
+    mention: { kind: "person", id: "bob", resource: { workspace: "default", type: "drive.file", id: doc.id }, anchor: { kind: "text", id: `${doc.id}/r-bob` } },
+    author: { id: "ada", kind: "person" }, readable: true, order: published.find((event) => event.mention.id === "bob")!.order,
   });
   // Told after the delay, once, with the document's link.
   const told = await until(() => list(bob), (page) => page.notifications.length === 1);
@@ -123,18 +129,18 @@ test(database + ": a mention committed in a document's text is told once to a me
   await submit(doc.id, [bodyEdit(doc.id, [{ t: "i", body: { dataStream: "Hi. " }, len: 4 }])]);
   await submit(doc.id, [bodyEdit(doc.id, [{ t: "d", len: 1 }])]);
   await pastTheDelay(1);
-  assert.equal((await events("office.mention.created")).length, 1, "the mention is published once");
+  assert.equal((await events("office.mention.created")).length, 2, "each mention is published once");
   assert.equal((await list(bob)).notifications.length, 1);
-  // Carol, who may not read the document, and zed, who is no member, were told nothing.
+  // Carol, who may not read the document, and zed, who is no member, were told nothing (the owner, 2026-12-11).
   assert.deepEqual((await list(carol)).notifications, []);
 
   // Programs read each mention with the person's id and name, over HTTP and over MCP.
   const program = await app("Ada's assistant", ada);
   const listed = await ok<OfficeMentions>("office.mention.list", { id: doc.id }, ada);
   assert.deepEqual(listed.mentions.map((mention) => [mention.person, mention.place, mention.segment, mention.anchor.id]), [
-    [{ id: "bob", name: "bob" }, "text", "body", `${doc.id}/body/r-bob`],
-    [{ id: "carol", name: "carol" }, "text", "body", `${doc.id}/body/r-carol`],
-    [{ id: "zed", name: "zed" }, "text", "body", `${doc.id}/body/r-zed`],
+    [{ id: "bob", name: "bob" }, "text", "body", `${doc.id}/r-bob`],
+    [{ id: "carol", name: "carol" }, "text", "body", `${doc.id}/r-carol`],
+    [{ id: "zed", name: "zed" }, "text", "body", `${doc.id}/r-zed`],
   ]);
   assert.deepEqual((await tool<OfficeMentions>("office.mention.list", { id: doc.id }, program.headers)).value.mentions, listed.mentions);
   // A renamed person reads right (PAT-05): the text shows the name the directory has now.
@@ -147,10 +153,11 @@ test(database + ": a mention committed in a document's text is told once to a me
   // Taking the mention out ("i. Ask " is 7 characters before it) publishes its removal, for that person and anchor.
   await submit(doc.id, [bodyEdit(doc.id, [{ t: "r", len: 7 }, { t: "d", len: 6 }])]);
   const [removed] = await until(() => events("office.mention.removed"), (found) => found.length >= 1);
-  assert.deepEqual(removed, {
-    mention: { kind: "person", id: "bob", resource: { workspace: "default", type: "drive.file", id: doc.id }, anchor: { kind: "text", id: `${doc.id}/body/r-bob` } },
-    reason: "removed",
+  assert.deepEqual({ ...removed, order: 0 }, {
+    mention: { kind: "person", id: "bob", resource: { workspace: "default", type: "drive.file", id: doc.id }, anchor: { kind: "text", id: `${doc.id}/r-bob` } },
+    reason: "removed", order: 0,
   });
+  assert.ok((removed as { order?: number }).order! > (published[0] as { order?: number }).order!, "a removal's order is its revision, after the mention's");
 });
 
 test(database + ": a mention held and removed before the delay ends tells nobody; a field forced into a formula is refused, and a cell's mention is read by programs", async (context) => {
@@ -162,11 +169,11 @@ test(database + ": a mention held and removed before the delay ends tells nobody
   const { sheets: [first] } = await ok<{ sheets: { id: string }[] }>("office.range.list", { id: sheet.id }, ada);
   const cell = (body: object | null) => ({ id: "sheet.mutation.set-range-values", params: { unitId: sheet.id, subUnitId: first.id,
     cellValue: { 1: { 0: body === null ? null : { p: { id: "__INTERNAL_EDITOR__DOCS_NORMAL", documentStyle: {}, body } } } } } });
-  const text = field("bob", "bob", "r-cell");
+  const text = field("bob", "bob", "r-cell", sheet.id);
   await submit(sheet.id, [cell({ dataStream: `Ask ${text.dataStream}\r\n`, paragraphs: [{ startIndex: 10 }],
     customRanges: text.customRanges.map((range) => ({ ...range, startIndex: 4, endIndex: 9 })) })]);
   await until(() => events("office.mention.created"), (found) => found.length === 1);
-  assert.deepEqual((await events("office.mention.created"))[0].mention.anchor, { kind: "cell", id: `${sheet.id}/${first.id}/r-cell` });
+  assert.deepEqual((await events("office.mention.created"))[0].mention.anchor, { kind: "cell", id: `${sheet.id}/r-cell` });
 
   // Programs read the cell's text and who it mentions, where they read null before.
   const read = await ok<{ values: unknown[][]; mentions?: Record<string, { id: string; name: string }[]> }>("office.sheet.read", { id: sheet.id }, ada);
@@ -191,5 +198,62 @@ test(database + ": a mention held and removed before the delay ends tells nobody
   assert.equal((await tool("office.sheet.write", forced, program.headers)).isError, true);
   assert.deepEqual((await ok<{ values: unknown[][] }>("office.sheet.read", { id: sheet.id }, ada)).values, [["Owner"]]);
   assert.equal((await events("office.mention.created")).length, 1);
+});
+
+test(database + ": a mention taken out right after it was written tells nobody, whichever delivery reaches the outbox first", async (context) => {
+  // The worker at its default interval, so that the two commits' deliveries are handed out in one pass.
+  const { ok, ada, bob, submit, events, list } = await workspace(context, database, 3, "1000");
+  const doc = await ok<{ id: string }>("office.document.create", { kind: "doc", name: "Quick slips" }, ada);
+  await ok("drive.access.grant", { id: doc.id, subject: { kind: "user", id: "bob" }, role: "viewer" }, ada);
+  // Twenty slips of the hand: Bob picked, and taken out again by the next commit.
+  for (let slip = 0; slip < 20; slip += 1) {
+    await submit(doc.id, [bodyEdit(doc.id, [{ t: "i", body: field("bob", "bob", `r-${slip}`, doc.id), len: 6 }])]);
+    await submit(doc.id, [bodyEdit(doc.id, [{ t: "d", len: 6 }])]);
+  }
+  await until(() => events("office.mention.removed"), (found) => found.length === 20, 90_000);
+  await until(() => events("office.mention.created"), (found) => found.length === 20, 90_000);
+  await pastTheDelay(3);
+  assert.deepEqual((await list(bob)).notifications.filter((entry) => entry.app === "office"), [], "nobody is told of a mention that is not there");
+});
+
+test(database + ": a person is told only of a mention newly picked for them: a paste, a move, a restore, a copied document or sheet tells nobody", async (context) => {
+  const { ok, ada, bob, submit, events, list, collaboration, caller } = await workspace(context, database, 1);
+  const office = async (who = bob) => (await list(who)).notifications.filter((entry) => entry.app === "office" && entry.category === "mention");
+  const doc = await ok<{ id: string }>("office.document.create", { kind: "doc", name: "Picked once" }, ada);
+  await ok("drive.access.grant", { id: doc.id, subject: { kind: "user", id: "bob" }, role: "viewer" }, ada);
+  const created = async (file: string) => (await events("office.mention.created")).filter((event) => event.mention.resource.id === file);
+
+  // Picked: told once.
+  await submit(doc.id, [bodyEdit(doc.id, [{ t: "i", body: field("bob", "bob", "r1", doc.id), len: 6 }])]);
+  await until(() => office(), (found) => found.length === 1);
+  // Pasted again within the document: the same range id, the same mention.
+  await submit(doc.id, [bodyEdit(doc.id, [{ t: "r", len: 6 }, { t: "i", body: field("bob", "bob", "r1-pasted", doc.id, "r1"), len: 6 }])]);
+  // Pasted from another document: picked there, not here.
+  await submit(doc.id, [bodyEdit(doc.id, [{ t: "i", body: field("bob", "bob", "r-elsewhere", "another-document"), len: 6 }])]);
+  // Both copies of r1 taken out, then put back, as an Undo or a version restore does.
+  await submit(doc.id, [bodyEdit(doc.id, [{ t: "d", len: 18 }])]);
+  await until(() => events("office.mention.removed"), (found) => found.some((event) => event.mention.anchor.id === `${doc.id}/r1`));
+  await submit(doc.id, [bodyEdit(doc.id, [{ t: "i", body: field("bob", "bob", "r1", doc.id), len: 6 }])]);
+  // A copy of the document carries the mention, and its first commit tells nobody either.
+  const copy = await ok<{ id: string }>("drive.file.copy", { id: doc.id }, ada);
+  await submit(copy.id, [bodyEdit(copy.id, [{ t: "i", body: field("bob", "bob", "r1-in-copy", doc.id, "r1"), len: 6 }])]);
+  await submit(copy.id, [bodyEdit(copy.id, [{ t: "d", len: 6 }])]);
+
+  // A workbook whose second sheet is a duplicate of the first.
+  const sheet = await ok<{ id: string }>("office.document.create", { kind: "sheet", name: "Owners", rows: [["Owner"]] }, ada);
+  await ok("drive.access.grant", { id: sheet.id, subject: { kind: "user", id: "bob" }, role: "viewer" }, ada);
+  const { sheets: [first] } = await ok<{ sheets: { id: string }[] }>("office.range.list", { id: sheet.id }, ada);
+  const owner = field("bob", "bob", "r-cell", sheet.id);
+  await submit(sheet.id, [{ id: "sheet.mutation.set-range-values", params: { unitId: sheet.id, subUnitId: first.id, cellValue: { 1: { 0: { p: { id: "d", documentStyle: {},
+    body: { dataStream: `${owner.dataStream}\r\n`, paragraphs: [{ startIndex: 6 }], customRanges: owner.customRanges } } } } } } }]);
+  await until(() => office(), (found) => found.length === 2);
+  const { snapshot } = await collaboration().read(caller, sheet.id) as { snapshot: { sheets: Record<string, Record<string, unknown>> } };
+  await submit(sheet.id, [{ id: "sheet.mutation.insert-sheet", params: { unitId: sheet.id, index: 1, isCopy: true, sheet: { ...snapshot.sheets[first.id], id: "copy-1", name: "Owners (copy)" } } }]);
+
+  await pastTheDelay(1);
+  assert.deepEqual((await created(doc.id)).map((event) => event.mention.anchor.id), [`${doc.id}/r1`], "the document's mention is published once");
+  assert.deepEqual(await created(copy.id), []);
+  assert.deepEqual((await created(sheet.id)).map((event) => event.mention.anchor.id), [`${sheet.id}/r-cell`]);
+  assert.equal((await office()).length, 2, "Bob was told once of each mention picked for him");
 });
 }

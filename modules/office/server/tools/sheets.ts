@@ -2,6 +2,7 @@ import { CellValueType, CustomRangeType, type CellValue, type IDocumentBody } fr
 import { OFFICE_MENTION_FIELD, officeMentionPerson } from "@open-workspace/core/office-mention";
 import type { FUniver } from "@univerjs/core/facade";
 import { ToolInputError } from "./define.ts";
+import { withCurrentNames } from "../mentions.ts";
 
 /*
  * What a program does with a spreadsheet, through the Facade: read a block of cells, write one, and change
@@ -27,7 +28,7 @@ export const columnName = (index: number): string => index < 26
 const cellName = (row: number, column: number) => `${columnName(column)}${row + 1}`;
 
 /** Reads "B2" as a row and a column, counted from 0. */
-export function position(cell: string) {
+function position(cell: string) {
   const match = /^\$?([A-Za-z]{1,3})\$?([1-9]\d{0,6})$/.exec(cell.trim());
   if (!match) throw new SheetError(`"${cell}" is not a cell. Name one like B2.`);
   const column = [...match[1].toUpperCase()].reduce((sum, letter) => sum * 26 + letter.charCodeAt(0) - 64, 0) - 1;
@@ -106,7 +107,7 @@ function cellMentions(body: IDocumentBody) {
 }
 
 /** The values of a block: the one asked for, or everything the sheet holds. */
-export function readSheet(workbook: Workbook, sheetName?: string, range?: string, { includeSheets = true, sheetId }: { includeSheets?: boolean; sheetId?: string } = {}): SheetView {
+export function readSheet(workbook: Workbook, sheetName?: string, range?: string, { includeSheets = true, sheetId, names }: { includeSheets?: boolean; sheetId?: string; names?: ReadonlyMap<string, string> } = {}): SheetView {
   const sheet = sheetId === undefined ? sheetNamed(workbook, sheetName, includeSheets) : workbook.getSheetBySheetId(sheetId);
   if (!sheet || (sheetId !== undefined && sheetName !== undefined && sheet.getSheetName() !== sheetName)) {
     throw new SheetError("The selected worksheet changed or is no longer available.");
@@ -123,9 +124,10 @@ export function readSheet(workbook: Workbook, sheetName?: string, range?: string
   const mentions: Record<string, { id: string; name: string }[]> = {};
   view.values = cells.getCellDatas().map((line, row) => line.map((cell, column): Cell => {
     if (cell?.v == null && cell?.p?.body && !cell.f && !cell.si) {
-      const found = cellMentions(cell.p.body);
+      const found = cellMentions(cell.p.body).map((mention) => ({ id: mention.id, name: names?.get(mention.id) ?? mention.name }));
       if (found.length) mentions[cellName(asked.top + row, asked.left + column)] = found;
-      return richText(cell.p.body.dataStream);
+      // Each mention's own field shows the name the directory has now; text typed by hand stays as typed (PAT-06).
+      return richText((names?.size ? withCurrentNames(cell.p.body, names) : cell.p.body)?.dataStream ?? "");
     }
     const value = cell?.v ?? null;
     return cell?.t === CellValueType.BOOLEAN ? Boolean(Number(value)) : value;

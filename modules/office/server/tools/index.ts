@@ -54,7 +54,7 @@ import { openBase, previewOf as basePreview, syncReportingRecords, type Base } f
 import { BASE_REPORTING_PORT } from "@open-workspace/server-core/approvals";
 import { boardTools } from "./board.tools.ts";
 import { officeEvents } from "./events.ts";
-import { documentMentions, listedMentions, officeMentionEvents, withCurrentNames, workbookMentions } from "../mentions.ts";
+import { documentMentions, listedMentions, namesFor, officeMentionEvents, withCurrentNames, workbookMentions } from "../mentions.ts";
 import { exportTools } from "./export.tools.ts";
 import { capability, command, id, kinds, present, query, ToolInputError, type OfficeKind } from "./define.ts";
 import { appendText, emptySmartDocument, isModern, newDocument, newSmartDocument, openDocument, placeDocBlocks, placeDocImage, previewOf as docPreview, replaceContent, requireRangeRevision, revisePassage, selectedText, textOf, type DocumentRange } from "./docs.ts";
@@ -85,7 +85,7 @@ import { reviewEventDefinitions, reviewTools } from "../review/tools.ts";
 import { restoreSnapshotToMain } from "./restore.ts";
 import { documentLocales } from "../locale/settings.ts";
 import { localeEvents, localeTools } from "../locale/tools.ts";
-import { changes, openWorkbook, position as cellPosition, previewOf as sheetPreview, readInputCell, readSheet, reshape, setInputCell, writeRows, type Cell, type Change, type SheetView, type Workbook } from "./sheets.ts";
+import { changes, openWorkbook, previewOf as sheetPreview, readInputCell, readSheet, reshape, setInputCell, writeRows, type Cell, type Change, type Workbook } from "./sheets.ts";
 
 /*
  * The capabilities that make documents and change what is in them, for the editors built on Univer. A program
@@ -341,45 +341,16 @@ export const office: ServerModule = {
       return changing ? kit.change(context, changing, file, workbooks, work) : kit.read(context, file, workbooks, work);
     }
 
-    /** The names the directory has now for the people mentioned (MN2, PAT-05); a former member keeps the name written. */
-    async function currentNames(workspace: string, people: string[]) {
-      const directory = services.find(MEMBERSHIPS);
-      if (!people.length || !directory) return new Map<string, string>();
-      return new Map((await directory.people(workspace, [...new Set(people)])).map((person) => [person.id, person.name]));
-    }
+    /**
+     * The names the directory has now for the people mentioned, as the caller may find them (MN2, PAT-05, BP51); someone
+     * the caller may not find, or a former member, keeps the name written.
+     */
+    const currentNames = (context: ExecutionContext, people: string[]) => namesFor(services.find(CAPABILITIES), services.find(MEMBERSHIPS), context, people);
     /** A document's body with each mention showing its person's name now, for a program reading its text. */
-    async function namedDocument(workspace: string, id: string, snapshot: unknown) {
+    async function namedDocument(context: ExecutionContext, id: string, snapshot: unknown) {
       const data = snapshot as IDocumentData;
-      const names = await currentNames(workspace, documentMentions(id, data).filter((mention) => mention.segment === "body").map((mention) => mention.person));
+      const names = await currentNames(context, documentMentions(id, data).filter((mention) => mention.segment === "body").map((mention) => mention.person));
       return names.size ? { ...data, body: withCurrentNames(data.body, names) } : data;
-    }
-    /** A sheet's view with each mention's name as the directory has it now, in the mentions and in the text. */
-    async function namedSheet(workspace: string, view: SheetView): Promise<SheetView> {
-      if (!view.mentions || !view.range) return view;
-      const names = await currentNames(workspace, Object.values(view.mentions).flat().map((mention) => mention.id));
-      if (!names.size) return view;
-      const top = cellPosition(view.range.split(":")[0]);
-      const values = view.values.map((row) => [...row]);
-      const mentions = Object.fromEntries(Object.entries(view.mentions).map(([cell, found]) => {
-        const at = cellPosition(cell);
-        const value = values[at.row - top.row]?.[at.column - top.column];
-        let text = typeof value === "string" ? value : undefined, from = 0;
-        const renamed = found.map((mention) => {
-          const name = names.get(mention.id) ?? mention.name;
-          // The cell's text names the person as written; the first such name after the one before is theirs.
-          if (text !== undefined) {
-            const index = text.indexOf(`@${mention.name}`, from);
-            if (index >= 0) {
-              text = text.slice(0, index) + `@${name}` + text.slice(index + mention.name.length + 1);
-              from = index + name.length + 1;
-            }
-          }
-          return { id: mention.id, name };
-        });
-        if (text !== undefined) values[at.row - top.row][at.column - top.column] = text;
-        return [cell, renamed];
-      }));
-      return { ...view, values, mentions };
     }
 
     const capabilities: Capability[] = [
@@ -432,8 +403,13 @@ export const office: ServerModule = {
         description: "Reads cells of a spreadsheet: the range asked for, or everything the sheet holds. Answers with the workbook's sheets, the range read, its values row by row with formulas already worked out, and the formulas themselves by cell. Set includeSheets to false to omit the workbook inventory.",
         input: { type: "object", required: ["id"], properties: { id, sheet, range: { type: "string", description: "The cells to read, such as A1:D20 or B2. Left out, it is all the sheet's content." }, sheetId: { type: "string", minLength: 1, description: "Stable native worksheet id. If a name is given, it must still belong to this id." }, includeSheets: { type: "boolean", description: "Include worksheet names and dimensions. Defaults to true." } } },
         output: sheetView,
-      }, async ({ id: given, sheet: name, range, sheetId, includeSheets }, context) => namedSheet(context.workspace, await inWorkbook(context, given, undefined,
-        (_api, workbook) => readSheet(workbook, present(name), present(range), { sheetId, includeSheets })))),
+      }, ({ id: given, sheet: name, range, sheetId, includeSheets }, context) => inWorkbook(context, given, undefined, async (_api, workbook) => {
+        const read = (names?: ReadonlyMap<string, string>) => readSheet(workbook, present(name), present(range), { sheetId, includeSheets, ...names ? { names } : {} });
+        const first = read();
+        // A mention's field reads with its person's name now (MN2, PAT-05).
+        const names = first.mentions ? await currentNames(context, Object.values(first.mentions).flat().map((mention) => mention.id)) : undefined;
+        return names?.size ? read(names) : first;
+      })),
       capability<{ id: string; sheet?: string; cell?: string; rows: unknown }>({
         ...command, id: "office.sheet.write", acts: [{ act: "edit", resource: "drive.file", target: "id" }], idempotent: true,
         description: "Writes rows of cells into a spreadsheet, starting at one cell and going right and down. A cell is text, a number, true or false, or null to empty it; text that starts with = is a formula. A sheet that is named and does not exist is added. Answers with the cells written, formulas worked out.",
@@ -506,7 +482,7 @@ export const office: ServerModule = {
           return selectedText(snapshot, range);
         }
         // Each mention reads with its person's name now (MN2, PAT-05).
-        const text = snapshot === undefined ? "" : textOf(await namedDocument(context.workspace, file.id, snapshot));
+        const text = snapshot === undefined ? "" : textOf(await namedDocument(context, file.id, snapshot));
         // A file nobody has written in yet says so, whether or not an editor has opened it on the service.
         const body = text || (file.savedAt === undefined ? `${file.name} is empty: nothing has been written in it yet.` : `${file.name} is empty.`);
         if (expectedDigest !== undefined && contentDigest(body) !== expectedDigest)
@@ -523,7 +499,7 @@ export const office: ServerModule = {
         const file = await fileOf(context, given, "doc", "smartdoc", "sheet");
         const { snapshot, revision } = await (collaboration ?? documents).read(callerOf(context), file.id);
         const found = file.kind === "sheet" ? workbookMentions(file.id, snapshot as IWorkbookData) : documentMentions(file.id, snapshot as IDocumentData);
-        return { id: file.id, revision: revision ?? 0, mentions: await listedMentions(services.find(MEMBERSHIPS), context.workspace, found) };
+        return { id: file.id, revision: revision ?? 0, mentions: await listedMentions(await currentNames(context, found.map((mention) => mention.person)), found) };
       }),
       capability<{ id: string; text: string; mode?: "append" | "replace" | "selection" | "summary"; range?: DocumentRange; summaryRevision?: number; beforeParagraph?: string }>({
         ...command, id: "office.doc.write", idempotent: false,

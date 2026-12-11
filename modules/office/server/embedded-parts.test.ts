@@ -10,6 +10,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Caller, NewFilePart, StoredFilePart } from "@open-workspace/server-core/documents";
 import { partsFileStore, UNIT_HINT } from "./embedded-parts.ts";
+import { inlinePicturesToParts } from "./pictures.ts";
 
 /*
  * The Univer SDK's file service answered from Drive's parts (OD2), with the SDK's own service and fakes of Drive's port
@@ -163,4 +164,27 @@ test("OD2: a conversion's files stay with the SDK, which sweeps them, and a pict
   const swept = await files.cleanupExpiredFiles({ retentionMs: 0 }, { userID: "system" });
   assert.equal(swept.deleted, 2);
   assert.deepEqual([...sdk.records.keys()], [old.fileID]);
+});
+
+test("OD2: the pictures a content carries inline, as an import makes them, become parts, wherever each kind keeps them", async () => {
+  const red = Buffer.from("red-bytes");
+  const dataUrl = `data:image/png;base64,${red.toString("base64")}`;
+  const sheetDrawings = { sheet1: { data: { d1: { imageSourceType: "UUID", source: "sheet-float" }, d2: { imageSourceType: "BASE64", source: dataUrl } }, order: ["d1", "d2"] } };
+  const snapshot = {
+    drawings: { a: { imageSourceType: "UUID", source: "doc-picture" }, c: { imageSourceType: "BASE64", source: dataUrl } },
+    resources: [{ name: "SHEET_DRAWING_PLUGIN", data: JSON.stringify(sheetDrawings) }, { name: "OTHER", data: "not json" }],
+    slides: { s: { elements: { m: { type: "media", source: `data:video/mp4;base64,${red.toString("base64")}` } } } },
+  };
+  const put: string[] = [];
+  const moved = await inlinePicturesToParts(snapshot, async (bytes, mediaType) => { put.push(`${mediaType}:${Buffer.from(bytes).toString()}`); return sha256(bytes); });
+  assert.equal(moved, 2, "both inline pictures name the part now");
+  assert.deepEqual(put, ["image/png:red-bytes"], "the same bytes are put once, and a media element's are left as they are");
+  assert.deepEqual(snapshot.drawings.c, { imageSourceType: "UUID", source: sha256(red) });
+  const written = JSON.parse(snapshot.resources[0].data) as typeof sheetDrawings;
+  assert.deepEqual(written.sheet1.data.d2, { imageSourceType: "UUID", source: sha256(red) });
+  assert.equal(snapshot.resources[1].data, "not json");
+  // A picture Drive refuses stays inline.
+  const refused = { drawings: { a: { imageSourceType: "BASE64", source: dataUrl } } };
+  assert.equal(await inlinePicturesToParts(refused, async () => undefined), 0);
+  assert.equal(refused.drawings.a.source, dataUrl);
 });

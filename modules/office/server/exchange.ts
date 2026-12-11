@@ -62,6 +62,7 @@ import { brandedBlankSnapshot, readBrandingDefaults } from "./branding.ts";
 import { COLLABORATION, createMeetingHistoryWrapper, setUpCollaboration } from "./collaboration.ts";
 import { EMBEDDED_FILES } from "./embedded-files.ts";
 import { partsFileStore, UNIT_HINT } from "./embedded-parts.ts";
+import { inlinePicturesToParts } from "./pictures.ts";
 import { CALL_PRESENTATIONS, PRESENTATION_COLLAB } from "@open-workspace/server-core/call-presentations";
 import { PENDING_CHANGES_PORT } from "@open-workspace/server-core/pending-changes";
 import { APPROVAL_BASE_RECORD_LOCKS, BASE_RECORD_LOCKS } from "@open-workspace/server-core/office-tables";
@@ -300,6 +301,11 @@ export const exchange: ServerModule = {
         const defaults = await readBrandingDefaults(configuration, workspace);
         return brandedBlankSnapshot(kind, id, name, defaults.effective);
       },
+      ...(parts ? {
+        // Each picture as the person who made the document would add it; one refused (too large, over the quota) stays inline.
+        inlinePictures: (caller, id, snapshot) => inlinePicturesToParts(snapshot, async (bytes, mediaType) =>
+          (await parts.documents.putPart!(caller, id, { bytes, mediaType }).catch(() => undefined))?.name),
+      } : {}),
     });
     // Fail-closed authorization for UniverFileService routes: UnitEmbedded assets follow the exact Drive, EN2
     // protected-file, call-presentation, agent-delegation pipeline and AP5 review-hold rules of collaboration.ts.

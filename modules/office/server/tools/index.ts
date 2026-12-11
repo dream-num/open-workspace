@@ -45,6 +45,7 @@ import { orgTemplateCapabilities } from "../templates.ts";
 import settingsZhCN from "../settings.zh-CN.ts";
 import featuresZhCN from "../features.zh-CN.ts";
 import { DOCUMENT_EXPORT } from "../conversions.ts";
+import { OFFICE_COMMENTS } from "../comments.ts";
 import { COLLABORATION } from "../collaboration.ts";
 import { EMBEDDED_FILES } from "../embedded-files.ts";
 import { baseTools } from "./base.tools.ts";
@@ -60,6 +61,8 @@ import { appendText, emptySmartDocument, isModern, newDocument, newSmartDocument
 import { keepResources, withUniver } from "./headless.ts";
 import type { ToolKit } from "./kit.ts";
 import { ofUnit, onLatest, recorded, unitSessions, type UnitKind } from "./session.ts";
+import { commentTools } from "./comment.tools.ts";
+import type { MentionableOptions } from "./mentionable.ts";
 import { mentionTools } from "./mention.tools.ts";
 import { rangeTools } from "./range.tools.ts";
 import { newSlides, slideTools } from "./slide.tools.ts";
@@ -146,7 +149,7 @@ const documentRange = {
 };
 
 export const office: ServerModule = {
-  manifest: { id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS], provides: [PENDING_CHANGE_WORKTREE_PORT, OFFICE_FORMS_PORT, BASE_REPORTING_PORT], optional: [{ ...MEMBERSHIPS, lookup: "on-use" }, { ...AUTHORIZATION, lookup: "on-use" }, MINUTES_DOCUMENTS, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...BASE_RECORD_LOCKS, lookup: "on-use" }, { ...APPROVAL_BASE_RECORD_LOCKS, lookup: "on-use" }, FIRST_DAY_FILES, SETUP, { ...IDENTITY, lookup: "on-use" }, COLLABORATION, EMBEDDED_FILES, DOCUMENT_EXPORT, EVENTS, CAPABILITIES, TASKS, OFFICE_REPOSITORY, LOCALIZATION, WORKTREE_ENGINE, AUDIT_LOG, CONFIGURATION, MODELS, BLOB_STORAGE, REGION_POLICY, RESOURCE_LINKS, NOTIFICATIONS, STORAGE_QUOTA_PORT, { ...PENDING_CHANGES_PORT, lookup: "on-use" }, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }, { ...AI_FEEDBACK_PORT, lookup: "on-use" }], resourceLinks: [officeResourceLinks], configuration: translateSettings([...generationSettings, ...brandingSettings, ...worktreeStalenessSettings], { "zh-CN": settingsZhCN }), models: generationUses, aiFeatures: translateFeatures(generationFeatures, { "zh-CN": featuresZhCN }), events: [...Object.values(officeEvents), ...Object.values(officeMentionEvents), ...Object.values(localeEvents), ...reviewEventDefinitions, ...Object.values(officeBrandingEvents), ...Object.values(officeTemplateEvents)], privileges: [{
+  manifest: { id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS], provides: [PENDING_CHANGE_WORKTREE_PORT, OFFICE_FORMS_PORT, BASE_REPORTING_PORT], optional: [{ ...MEMBERSHIPS, lookup: "on-use" }, { ...AUTHORIZATION, lookup: "on-use" }, MINUTES_DOCUMENTS, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...BASE_RECORD_LOCKS, lookup: "on-use" }, { ...APPROVAL_BASE_RECORD_LOCKS, lookup: "on-use" }, FIRST_DAY_FILES, SETUP, { ...IDENTITY, lookup: "on-use" }, COLLABORATION, EMBEDDED_FILES, DOCUMENT_EXPORT, EVENTS, CAPABILITIES, TASKS, OFFICE_COMMENTS, OFFICE_REPOSITORY, LOCALIZATION, WORKTREE_ENGINE, AUDIT_LOG, CONFIGURATION, MODELS, BLOB_STORAGE, REGION_POLICY, RESOURCE_LINKS, NOTIFICATIONS, STORAGE_QUOTA_PORT, { ...PENDING_CHANGES_PORT, lookup: "on-use" }, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }, { ...AI_FEEDBACK_PORT, lookup: "on-use" }], resourceLinks: [officeResourceLinks], configuration: translateSettings([...generationSettings, ...brandingSettings, ...worktreeStalenessSettings], { "zh-CN": settingsZhCN }), models: generationUses, aiFeatures: translateFeatures(generationFeatures, { "zh-CN": featuresZhCN }), events: [...Object.values(officeEvents), ...Object.values(officeMentionEvents), ...Object.values(localeEvents), ...reviewEventDefinitions, ...Object.values(officeBrandingEvents), ...Object.values(officeTemplateEvents)], privileges: [{
     id: "office.templates.manage",
     name: "Office templates & branding",
     description: "Publishes, edits, and removes organization Office templates and sets Office branding defaults.",
@@ -726,7 +729,12 @@ export const office: ServerModule = {
 
     const getAiDisclosure = () => services.find(AI_DISCLOSURE_PORT);
     const getAiFeedback = () => services.find(AI_FEEDBACK_PORT);
-    const tools = [...capabilities, ...mentionTools({ kit, authorization: () => services.find(AUTHORIZATION), snapshots: collaboration ?? documents, names: currentNames, findable: (context, people) => findable({ memberships: services.find(MEMBERSHIPS), capabilities: () => services.find(CAPABILITIES) }, context, people) }), ...rangeTools(kit), ...slideTools(kit, embedded, getAiDisclosure, currentNames), ...baseTools(kit, getBaseRecordLocks), ...boardTools(kit), ...exportTools({
+    const mentionablePeople: MentionableOptions = {
+      authorization: () => services.find(AUTHORIZATION), names: currentNames,
+      findable: (context, people) => findable({ memberships: services.find(MEMBERSHIPS), capabilities: () => services.find(CAPABILITIES) }, context, people),
+    };
+    const comments = services.find(OFFICE_COMMENTS);
+    const tools = [...capabilities, ...mentionTools({ kit, snapshots: collaboration ?? documents, comments, ...mentionablePeople }), ...rangeTools(kit), ...slideTools(kit, embedded, getAiDisclosure, currentNames), ...baseTools(kit, getBaseRecordLocks), ...boardTools(kit), ...exportTools({
       documents, collaboration, convert: services.find(DOCUMENT_EXPORT)?.convert, fileOf, events, repository, locales, tasks: services.find(TASKS),
     })];
     const reportingBaseKind: UnitKind<Base> = {
@@ -790,6 +798,8 @@ export const office: ServerModule = {
     // Reading and changing settings, previewing and importing CSV and reading an export's record run at once: none
     // works on an open document through the headless queue.
     const own = repository && locales ? localeTools({ documents, locales, repository, events, license, fileOf }) : [];
+    // Comments ask for commenting and not editing, and are kept once written: the headless queue asks for editing and may run a tool again.
+    const commenting = comments ? commentTools({ kit, comments, ...mentionablePeople }) : [];
     const review = reviews ? reviewTools({ reviews, offered, engine: Boolean(engine && main) }) : [];
     const queued = registry && tasks ? queuedTools(tools, registry, tasks, documents, collaboration) : tools;
     const firstDay = services.find(FIRST_DAY_FILES);
@@ -816,7 +826,7 @@ export const office: ServerModule = {
       staleTimer.unref?.();
     }
     return {
-      capabilities: [...queued, ...generated, ...own, ...review, ...samples, ...meetingDocuments, ...branding, ...templates],
+      capabilities: [...queued, ...generated, ...own, ...commenting, ...review, ...samples, ...meetingDocuments, ...branding, ...templates],
       close: async () => { if (staleTimer) clearInterval(staleTimer); },
     };
   },

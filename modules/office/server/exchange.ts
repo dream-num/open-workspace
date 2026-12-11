@@ -41,6 +41,7 @@ import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { toolChanges } from "./tool-changes.ts";
 import { watchCommentMentions } from "./comment-mentions.ts";
+import { OFFICE_COMMENTS, officeComments } from "./comments.ts";
 import { registerCommentDelivery } from "./knowledge-comment-delivery.ts";
 import { registerCommitDelivery } from "./commit-delivery.ts";
 import { OFFICE_REPOSITORY } from "./locale/repository.ts";
@@ -102,7 +103,7 @@ const settings: ConfigDefinition[] = [officeLicenseSetting, {
 export const exchange: ServerModule = {
   manifest: {
     id: "exchange", version: "0.1.0", platform: 1, requires: [COLLABORATION_STORAGE, CONFIGURATION], optional: [DOCUMENTS, BLOB_STORAGE, PARTS_IN_USE, MEMBERSHIPS, SERVICE_ACCOUNTS, TASKS, EVENTS, PASSAGE_SOURCES, BUS, OFFICE_REPOSITORY, CAPABILITIES, SERVER_SKILLS, { ...CALL_PRESENTATIONS, lookup: "on-use" }, { ...PENDING_CHANGES_PORT, lookup: "on-use" }, { ...BASE_RECORD_LOCKS, lookup: "on-use" }, { ...APPROVAL_BASE_RECORD_LOCKS, lookup: "on-use" }, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }],
-    provides: [COLLABORATION, DOCUMENT_EXPORT, EDITOR_SNAPSHOTS, WORKTREE_ENGINE, PDF_PASSAGES, PRESENTATION_COLLAB, EMBEDDED_FILES], configuration: translateSettings(settings, { "zh-CN": settingsZhCN }),
+    provides: [COLLABORATION, OFFICE_COMMENTS, DOCUMENT_EXPORT, EDITOR_SNAPSHOTS, WORKTREE_ENGINE, PDF_PASSAGES, PRESENTATION_COLLAB, EMBEDDED_FILES], configuration: translateSettings(settings, { "zh-CN": settingsZhCN }),
     privileges: [
       {
         id: "exchange.collaboration.read",
@@ -404,6 +405,7 @@ export const exchange: ServerModule = {
     } });
     if (storage.commitChecklist) collaborating.collaboration.submitChecklist = checklistSubmission(collaborating.collaboration);
     services.provide(COLLABORATION, collaborating.collaboration);
+    services.provide(OFFICE_COMMENTS, officeComments({ comments: commentService, collaboration: collaborating.collaboration }));
     services.provide(PRESENTATION_COLLAB, collaborating.presentationCollab);
     // Worktrees (AP5): the SDK's Worktree service on the main one, its drafts in the same database, asked the
     // workspace's rules on every way in (review/sdk.ts). The document tools reach it as WORKTREE_ENGINE.

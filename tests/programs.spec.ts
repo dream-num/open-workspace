@@ -92,6 +92,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "drive_access_get", "drive_access_explain", "drive_access_request", "office_file_cover", ...modules.covers.ready ? ["office_page_render"] : [],
     "office_tool_submit", "office_tool_result", "office_document_create", "office_sheet_read", "office_sheet_write", "office_sheet_reshape",
     "office_sheet_cell_get", "office_sheet_cell_set", "office_doc_read", "office_mention_list", "office_mention_create", "office_doc_write", "office_doc_place", "office_doc_image_place",
+    // The comments of every kind of document, with the people they mention (MN3).
+    "office_comment_list", "office_comment_add", "office_comment_reply", "office_comment_edit", "office_comment_delete",
     // What keeps its place in a sheet, for whatever binds to it (S2), and a record worked out unsaved (S3).
     "office_range_list", "office_range_read", "office_range_append", "office_range_try", "office_range_name", "office_range_remove",
     "office_slide_read", "office_slide_add", "office_slide_place", "office_slide_image_place", "office_slide_change", "office_base_read", "office_base_write", "office_base_reshape",

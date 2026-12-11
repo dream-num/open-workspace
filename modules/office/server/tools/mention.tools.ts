@@ -1,15 +1,16 @@
 import { randomUUID } from "node:crypto";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import { FILE_RESOURCE_TYPE } from "@open-workspace/core/files";
-import { MENTION_CANNOT_READ, officeMentionCapabilities, officeMentionSchema, writableMentionName, type OfficeMention, type OfficeMentions } from "@open-workspace/core/office-mention";
-import type { Authorization } from "@open-workspace/server-core/authorization";
+import { officeMentionCapabilities, officeMentionSchema, type OfficeMention, type OfficeMentions } from "@open-workspace/core/office-mention";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
-import { listedMentions, mentionsOf, type MentioningKind } from "../mentions.ts";
+import { commentMentionAnchor, commentMentions } from "../comment-mentions.ts";
+import type { OfficeComments } from "../comments.ts";
+import { listedMentions, mentionsOf, type FoundMention, type MentioningKind } from "../mentions.ts";
 import { capability, command, id, kinds, query, ToolInputError } from "./define.ts";
 import { emptySmartDocument, newDocument, openDocument, previewOf as docPreview } from "./docs.ts";
 import type { ToolKit } from "./kit.ts";
+import { mentionable, type MentionableOptions } from "./mentionable.ts";
 import { mentionInDocument, mentionInPresentation, mentionInWorkbook, type MentionToPlace } from "./mention-place.ts";
 import type { UnitKind } from "./session.ts";
 import { openWorkbook, previewOf as sheetPreview, type Workbook } from "./sheets.ts";
@@ -38,6 +39,8 @@ const workbooks: UnitKind<Workbook> = {
 };
 
 const KINDS = ["doc", "smartdoc", "sheet", "slide"];
+/** A smart table and a board keep no mentions in their text yet; their comments do. */
+const COMMENTED = ["base", "board"];
 const mentioningKind = (kind: string): MentioningKind => kind === "sheet" ? "sheet" : kind === "slide" ? "slide" : "doc";
 
 interface MentionCreate {
@@ -47,42 +50,33 @@ interface MentionCreate {
   withoutNotifying?: boolean;
 }
 
-export interface MentionToolsOptions {
+export interface MentionToolsOptions extends MentionableOptions {
   kit: ToolKit;
-  /** Decides whether the person named may read the document, as it is asked again when the mention's delay ends (MN1). */
-  authorization(): Pick<Authorization, "check"> | undefined;
   snapshots: Pick<Documents, "read">;
-  /** The names the directory has now for the people named, those the caller may find (PAT-05, BP51). */
-  names(context: ExecutionContext, people: string[]): Promise<Map<string, string>>;
-  /** Of those named, the people the caller may mention, by the same rule the commit's delivery asks. */
-  findable(context: ExecutionContext, people: string[]): Promise<Set<string>>;
+  /** The comments of the documents; absent without collaboration, where there are none. */
+  comments?: OfficeComments;
 }
 
-export function mentionTools({ kit, authorization, snapshots, names, findable }: MentionToolsOptions): Capability[] {
-  async function mayRead(workspace: string, person: string, file: string) {
-    const decides = authorization();
-    if (!decides) return true;
-    const reader: ExecutionContext = { workspace, actor: { id: person, name: person, kind: "person" }, scopes: ["read"], channel: "automation", requestId: randomUUID() };
-    try {
-      await decides.check(reader, { workspace, type: FILE_RESOURCE_TYPE, id: file }, "read");
-      return true;
-    } catch (error) {
-      if (error instanceof WorkspaceError && (error.code === "not_found" || error.code === "forbidden")) return false;
-      throw error;
-    }
-  }
-
+export function mentionTools({ kit, authorization, snapshots, names, findable, comments }: MentionToolsOptions): Capability[] {
+  const named = mentionable({ authorization, names, findable });
   return [
     capability<{ id: string }>({
       ...query, id: officeMentionCapabilities.list,
       acts: [{ act: "read", resource: "drive.file", target: "id" }],
-      description: "Lists the people mentioned in the text of a doc, a smart doc, a spreadsheet or a presentation, as the document is saved: for each mention the person's id and their name now, its anchor as office.mention.created and office.mention.removed name it, and where it is (the segment of a document; the sheet's id and the cell of a spreadsheet; the slide and the element of a presentation; the shape in any of them). A mention is a field picked with @ in the editor or written with office.mention.create; text that only looks like one is not listed.",
+      description: "Lists the people mentioned in the text of a doc, a smart doc, a spreadsheet or a presentation, and in the comments of any document of the editors, as they are saved: for each mention the person's id and their name now, its anchor as office.mention.created and office.mention.removed name it, and where it is (the segment of a document; the sheet's id and the cell of a spreadsheet; the slide and the element of a presentation; the shape in any of them; for a comment, its thread and its own id). A mention is one picked with @ in the editor, or written with office.mention.create or the office.comment capabilities; text that only looks like one is not listed.",
       input: { type: "object", required: ["id"], properties: { id } },
       output: { type: "object", required: ["id", "revision", "mentions"], properties: { id: { type: "string" }, revision: { type: "integer" }, mentions: { type: "array", items: officeMentionSchema } } },
     }, async ({ id: given }, context): Promise<OfficeMentions> => {
-      const file = await kit.fileOf(context, given, ...KINDS);
+      const file = await kit.fileOf(context, given, ...KINDS, ...COMMENTED);
       const { snapshot, revision } = await snapshots.read(callerOf(context), file.id);
-      const found = mentionsOf(mentioningKind(file.kind), file.id, snapshot);
+      const found: FoundMention[] = KINDS.includes(file.kind) ? mentionsOf(mentioningKind(file.kind), file.id, snapshot) : [];
+      for (const thread of await comments?.threads(context, file.id) ?? []) {
+        for (const comment of thread.comments) {
+          for (const { person, label, withoutNotifying } of commentMentions(file.id, comment.content).values()) {
+            found.push({ person, label, anchor: commentMentionAnchor(file.id, comment.commentId), threadId: thread.threadId, commentId: comment.commentId, ...(withoutNotifying ? { withoutNotifying } : {}) });
+          }
+        }
+      }
       return { id: file.id, revision: revision ?? 0, mentions: await listedMentions(await names(context, found.map((mention) => mention.person)), found) };
     }),
     capability<MentionCreate>({
@@ -106,16 +100,7 @@ export function mentionTools({ kit, authorization, snapshots, names, findable }:
     }, async (input, context): Promise<{ id: string; mention: OfficeMention }> => {
       if (input.replace !== undefined && input.text !== undefined) throw new ToolInputError("Give either `replace` or `text`.");
       const file = await kit.fileOf(context, input.id, ...KINDS);
-      const name = (await findable(context, [input.person])).has(input.person) ? (await names(context, [input.person])).get(input.person) : undefined;
-      // Someone the caller may not find and someone who does not exist get one answer (BP51).
-      if (name === undefined) throw new WorkspaceError("not_found", "There is no such person in your directory.", { hint: "Find the person's id with `organization.people.search`.", hintCapabilities: ["organization.people.search"] });
-      if (!writableMentionName(name)) throw new ToolInputError("This person's name cannot be written in a document.");
-      if (!input.withoutNotifying && !await mayRead(context.workspace, input.person, file.id)) {
-        throw new WorkspaceError("precondition_failed", `${name} cannot open this document, so nothing was written and nobody was told.`, {
-          detail: { reason: MENTION_CANNOT_READ, person: input.person }, retryable: false,
-          hint: "Give them access with `drive.access.grant` first, or mention them with withoutNotifying set to true.", hintCapabilities: ["drive.access.grant"],
-        });
-      }
+      const name = await named(context, file.id, input.person, input.withoutNotifying);
       const mentionId = randomUUID();
       const mention: MentionToPlace = {
         person: { id: input.person, name }, writing: { unit: file.id, mentionId, ...(input.withoutNotifying ? { withoutNotifying: true } : {}) },

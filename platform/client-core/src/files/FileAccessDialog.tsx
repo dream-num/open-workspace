@@ -127,7 +127,7 @@ export function FileAccessDialog({ check: given, targets, share, title, texts = 
         {roles.map((each) => <option key={each} value={each}>{texts.roles?.[each] ?? t(`workspace.fileAccess.role.${each}`)}</option>)}
       </select></label>}
       {note}
-    </fieldset> : <p className="fp-note">{texts.cannotShareAny ?? t("workspace.fileAccess.cannotShareAny")}</p>)}
+    </fieldset> : lacking.every((entry) => !entry.canShare) && <p className="fp-note">{texts.cannotShareAny ?? t("workspace.fileAccess.cannotShareAny")}</p>)}
     {error && <p className="fp-error" role="alert">{error}</p>}
     <div className="fp-actions">
       <button type="button" className="fp-text" onClick={onCancel}>{t("workspace.cancel")}</button>

@@ -11,7 +11,7 @@ import { release, useKeptPlaced } from "@open-workspace/client-core/kept";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { errorText, Popover, ProductIcon } from "@open-workspace/client-core/shell";
-import { Check, ChevronDown, ChevronUp, Copy, EllipsisVertical, Hand, Lock, Mic, MicOff, PhoneOff, PictureInPicture, Presentation as PresentationIcon, ScreenShare, SwitchCamera, UserPlus, Video, VideoOff, Volume2, X } from "@open-workspace/client-core/ui/icons";
+import { Check, ChevronDown, ChevronUp, Copy, EllipsisVertical, Hand, Lock, Mic, MicOff, PhoneOff, PictureInPicture, Presentation as PresentationIcon, ScreenShare, Settings, SwitchCamera, UserPlus, Video, VideoOff, Volume2, X } from "@open-workspace/client-core/ui/icons";
 import { actionOfSource, hosts, type CallAction, type CallSnapshot, type CallView, type JoinAnswer, type ListeningState } from "@open-workspace/core/call";
 import type { RaisedHand } from "@open-workspace/core/call-invitations";
 import type { EventEnvelope } from "@open-workspace/core/event";
@@ -22,7 +22,8 @@ import { startCallMedia, type CallMedia, type CallMediaState } from "./call/sess
 import { CALL_SLOT, keptCall } from "./call/kept";
 import { MiniCall } from "./MiniCall";
 import { FloatingCall, type FloatingTile } from "./FloatingCall";
-import { FLOATING_CHOICES, floatingChoice, opensOnSharing, opensOnTabSwitch } from "./call/floating-choice";
+import { floatingChoice, opensOnSharing, opensOnTabSwitch } from "./call/floating-choice";
+import { MeetSettings } from "./MeetSettings";
 import { createNoisePreference, type NoisePreference, type OpenMicrophone } from "./call/noise";
 import { useMediaPreferences, videoFilterOf, type MediaPreferencesState } from "./call/enhancement";
 import { NoiseCancellation } from "./NoiseCancellation";
@@ -271,6 +272,7 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
   const floatingNow = useRef<Floating | undefined>(undefined);
   floatingNow.current = floating;
   const [floatingProblem, setFloatingProblem] = useState<string>();
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const automatic = useSyncExternalStore(floatingChoice.subscribe, floatingChoice.get, floatingChoice.get);
   // One request at a time: a second one while the first is answered would close the first window the browser opens.
   const floatingAsked = useRef(false);
@@ -541,16 +543,14 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
           <button type="button" disabled={!canFloat() || Boolean(floating)} title={canFloat() ? undefined : t("meet.float.unsupported")} onClick={() => void openFloat()}>
             <PictureInPicture size={20}/>{t("meet.float.open")}
           </button>
-          <p className="mc-more-heading" role="presentation">{t("meet.float.automatic")}</p>
-          {FLOATING_CHOICES.map((choice) => <button key={choice} type="button" role="menuitemradio" aria-checked={automatic === choice} onClick={() => floatingChoice.set(choice)}>
-            {automatic === choice ? <Check size={20}/> : <span className="mc-more-space" aria-hidden="true"/>}{t(`meet.float.choice.${choice}`)}
-          </button>)}
+          <button type="button" onClick={() => setSettingsOpen(true)}><Settings size={20}/>{t("meet.settings.title")}</button>
         </Popover>
         <button type="button" className="mc-leave" aria-label={t("meet.control.leave")} onClick={() => void leave()}><PhoneOff size={22}/></button>
         {may("call.end") && <button type="button" className="mc-end" onClick={() => void leave(true)}>{t("meet.more.endForAll")}</button>}
       </div>
       <nav className="mc-bar-end">{panels.map((name) => <button key={name} type="button" aria-pressed={panel === name} onClick={() => setPanel(panel === name ? undefined : name)}>{t(`meet.panel.${name}`)}</button>)}</nav>
     </footer>
+    {settingsOpen && <MeetSettings onClose={() => setSettingsOpen(false)}/>}
     {presentDialog && <PresentFileDialog call={snapshot.call.id} presenting={presenting} host={host} onStarted={() => void refresh()} onClose={() => setPresentDialog(false)}/>}
   </div>
   {floatingProblem && placed && <p className="mc-float-problem" role="status">{t(floatingProblem)}</p>}

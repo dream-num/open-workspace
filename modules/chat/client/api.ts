@@ -20,6 +20,7 @@ import { mentionTaskCapabilities } from "@open-workspace/core/mention";
 import type { MentionTaskAnswer, MentionTaskView } from "@open-workspace/core/mention-task";
 import type { AutomaticTranslation, TranslatedMessage, TranslatedMessages, TranslationStatus } from "@open-workspace/core/translation";
 import { callCapability } from "@open-workspace/client-core/capabilities";
+import type { AgentFace } from "@open-workspace/core/agent-face";
 
 /*
  * Chat's capabilities as the page calls them: the same ones programs call over HTTP and MCP (AGENTS.md). Each answers
@@ -53,7 +54,11 @@ export interface SpaceAgentSettings {
   actRules?: SpaceAgentActRule[];
 }
 
+/** An organization agent the caller may ask in one of its spaces, as chat.agent.home answers it. */
+export interface AgentHomeSpace { conversation: string; space: string; address: string; name: string; face: AgentFace }
 export const chatApi = {
+  /** The organization agents the caller may ask, one entry per agent and space (the drawer's Agents section). */
+  agentHome: () => callCapability<{ spaces: AgentHomeSpace[] }>("chat.agent.home"),
   /** The space's agent (CA1): which, whose, its mode, duties and sources, as this reader may see them. */
   spaceAgent: (conversation: string) => callCapability<SpaceAgentRead>("chat.agent.get", { conversation }),
   appointAgent: (conversation: string, input: SpaceAgentSettings & { agent?: string }) => callCapability<{ agent: SpaceAgentView }>("chat.agent.appoint", { conversation, ...input }),

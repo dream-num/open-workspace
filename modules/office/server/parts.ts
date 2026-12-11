@@ -492,8 +492,8 @@ export function officeParts(options: OfficePartsOptions) {
      */
     async adopt<T>(workspace: string, unitID: string, content: T, by: string): Promise<T> {
       const found = bindingsOf(content);
-      const hasMock = resourcesOf(content).some((resource) => MOCK_RESOURCE.test(resource.name));
-      if (!found.length && !hasMock) return content;
+      // As it was given where it protects nothing: Drive's copy is then left alone, and the file does not count as changed.
+      if (!found.length) return content;
       return rebound(content, await supported().adoptParts(workspace, PART_TYPE, unitID, adoptable(found), { by: await options.ownerOf(workspace, unitID) ?? by }), unitID);
     },
   };

@@ -4,7 +4,7 @@ import { TextX, type IDocumentBody, type IDocumentData, type IWorkbookData } fro
 import type { MentionCreated } from "@open-workspace/core/mention";
 import { officeMentionInstruction } from "@open-workspace/core/office-mention";
 import type { ISlideData } from "@univerjs-pro/slides";
-import { bringsVersionBack, cellAddress, changeMaker, compareMentions, documentMentions, firstWritten, formulaMentionProblem, HISTORY_READ, mayChangeMentions, mentionKeyOf, presentationMentions, publishMentionChanges, withCurrentNames, workbookMentions, writesMention, type FoundMention, type MentionTelling, type PastChange } from "./mentions.ts";
+import { bringsVersionBack, cellAddress, changeMaker, compareMentions, documentMentions, firstWritten, formulaMentionProblem, HISTORY_READ, mayChangeMentions, mentionKeyOf, OLDER, presentationMentions, publishMentionChanges, withCurrentNames, workbookMentions, writesMention, type FoundMention, type MentionTelling, type PastChange } from "./mentions.ts";
 import { mentionEdit } from "./tools/mention-place.ts";
 
 /** A text with one mention of `person` after `before`, as the page writes it (the owner's integration note). */
@@ -130,32 +130,56 @@ test("a shape taken out, its text changed or a version brought back is compared;
   assert.deepEqual([writesMention([revert]), bringsVersionBack([revert])], [false, true]);
 });
 
-test("the document's history says whether a mention is back or new: the first change that carries its field, read once for all the mentions of a commit", async () => {
+test("the document's history says whether a mention is back or new: the first change after which the document holds it and before which it did not, read once for all the mentions of a commit", async () => {
   const data = (body: IDocumentBody) => JSON.stringify({ unitId: "f1", actions: ["body", { et: "text-x", e: [{ t: "i", body, len: 5 }] }] });
-  const history: PastChange[] = [
-    { revision: 4, userID: "di", createTime: 90, mutations: [{ data: data({ dataStream: "r1 APP_MENTION \"bob\"" }) }] },
-    { revision: 5, userID: "ada", createTime: 100, mutations: [{ data: data(mentioning("", "bob", "Bob", "r1")) }] },
-    ...Array.from({ length: 400 }, (_, at): PastChange => ({ revision: 6 + at, userID: "cy", createTime: 101 + at, mutations: [{ data: data({ dataStream: "a" }) }] })),
-  ];
-  const asked: [number, number][] = [];
-  const changes = async (from: number, to: number) => { asked.push([from, to]); return history.filter((change) => change.revision > from && change.revision <= to); };
-  const [mention] = documentMentions("f1", { id: "f1", body: mentioning("", "bob", "Bob", "r1") } as unknown as IDocumentData);
+  const written = mentioning("", "bob", "Bob", "r1");
+  const [mention] = documentMentions("f1", { id: "f1", body: written } as unknown as IDocumentData);
   const named = (mentionId: string, person = "bob") => ({ ...mention, person, anchor: { ...mention.anchor, mentionId } });
-  // Words that name the same id and person are no field; the field itself is what says who wrote it first.
-  const found = await firstWritten([mention, named("r2"), named("r1", "cy")], 406, changes);
-  assert.deepEqual([...found].map(([key, first]) => [key, first.change.userID, first.whole]), [[mentionKeyOf(mention), "ada", true]]);
-  // One reading for the three of them.
-  assert.deepEqual(asked, [[0, 200], [200, 400], [400, 405]]);
+  const history: PastChange[] = [
+    // Words that name the same id and person, and words that are a field's JSON: the document holds no mention by them.
+    { revision: 3, userID: "di", createTime: 80, mutations: [{ data: data({ dataStream: "r1 APP_MENTION \"bob\"" }) }] },
+    { revision: 4, userID: "di", createTime: 90, mutations: [{ data: data({ dataStream: JSON.stringify(written.customRanges) }) }] },
+    // A field that is in no text of the document after the change.
+    { revision: 5, userID: "eve", createTime: 95, mutations: [{ data: JSON.stringify({ custom: written.customRanges }) }] },
+    { revision: 6, userID: "ada", createTime: 100, mutations: [{ data: data(written) }] },
+    ...Array.from({ length: 400 }, (_, at): PastChange => ({ revision: 7 + at, userID: "cy", createTime: 101 + at, mutations: [{ data: data({ dataStream: "a" }) }] })),
+  ];
+  const asked: [number, number][] = [], read: number[] = [];
+  const changes = async (from: number, to: number) => { asked.push([from, to]); return history.filter((change) => change.revision > from && change.revision <= to); };
+  const mentionsAt = async (at: number) => { read.push(at); return at >= 6 ? [mention] : []; };
+  const found = await firstWritten([mention, named("r2"), named("r1", "cy")], 407, { changes, mentionsAt });
+  assert.deepEqual([...found].map(([key, first]) => [key, first !== OLDER && [first.change.userID, first.placed]]), [[mentionKeyOf(mention), ["ada", true]]]);
+  // One reading for the three of them, and each document once.
+  assert.deepEqual([asked, read], [[[0, 200], [200, 400], [400, 406]], [4, 5, 6]]);
   // Nothing is looked for in a history whose mentions are all found.
   asked.length = 0;
-  await firstWritten([mention], 406, changes);
+  await firstWritten([mention], 407, { changes, mentionsAt });
   assert.deepEqual(asked, [[0, 200]]);
-  // Of a longer history only the newest part is read, and what it shows is then not the whole of it.
-  const long = await firstWritten([mention], HISTORY_READ + 500, async (from) => { assert.ok(from >= 499); return [{ ...history[1], revision: from + 1 }]; });
-  assert.equal(long.get(mentionKeyOf(mention))?.whole, false);
-  // Kept as a string inside the mutation, as a resource is, it is found all the same.
-  const nested: PastChange = { revision: 2, userID: "di", mutations: [{ data: JSON.stringify({ resource: data(mentioning("", "bob", "Bob", "r1")) }) }] };
-  assert.equal((await firstWritten([mention], 9, async () => [nested])).get(mentionKeyOf(mention))?.change.userID, "di");
+  // Kept in a resource of a plugin, whose data is JSON, it is found all the same.
+  const nested: PastChange = { revision: 2, userID: "di", mutations: [{ data: JSON.stringify({ resources: [{ name: "DOC_SHAPE_PLUGIN", data: JSON.stringify({ sh1: written }) }] }) }] };
+  const inResource = (await firstWritten([mention], 9, { changes: async () => [nested], mentionsAt: async (at) => at >= 2 ? [mention] : [] })).get(mentionKeyOf(mention));
+  assert.equal(inResource !== OLDER && inResource?.change.userID, "di");
+});
+
+test("of a long history the newest part is read, and a mention the document held before it, or may have held, is older and tells nobody", async () => {
+  const body = mentioning("", "bob", "Bob", "r1");
+  body.customRanges![0].properties!.pickedIn = "f1";
+  const [mention] = documentMentions("f1", { id: "f1", body } as unknown as IDocumentData);
+  const revision = HISTORY_READ + 501, start = 500;
+  const published: MentionCreated[] = [];
+  const telling = { events: { publish: async (_context: unknown, _type: string, data: MentionCreated) => { published.push(data); } }, memberships: { people: async (_workspace: string, ids: string[]) => ids.map((id) => ({ id, name: id })) } } as unknown as MentionTelling;
+  const actor = { workspace: "default", actor: { id: "carol", name: "Carol", kind: "person" as const }, channel: "page" as const, requestId: "r" };
+  const told = async (held: (at: number) => FoundMention[], history: PastChange[] = []) => {
+    published.length = 0;
+    await publishMentionChanges(telling, actor, "f1", { revision, createTime: 103, writes: true, mentionsAt: async (at) => held(at),
+      changes: async (from, to) => { assert.ok(from >= start); return history.filter((change) => change.revision > from && change.revision <= to); } }, { created: [mention], removed: [] }, (...key) => key.join("/"));
+    return published.map(({ author, putBackAfter }) => [author.id, putBackAfter]);
+  };
+  assert.deepEqual(await told((at) => at === start ? [mention] : []), []);
+  assert.deepEqual(await told(() => { throw new Error("The revision is unavailable."); }), []);
+  // Not held there, it is new; put in by a change that was read, it is that person's.
+  assert.deepEqual(await told(() => []), [["carol", undefined]]);
+  assert.deepEqual(await told((at) => at === 700 ? [mention] : [], [{ revision: 700, userID: "ada", createTime: 100, mutations: [{ data: JSON.stringify({ body }) }] }]), [["ada", 3000]]);
 });
 
 test("a mention put back is published as its author's, or as their agent's for them, where they put it in; otherwise as the committer's", async () => {
@@ -165,18 +189,18 @@ test("a mention put back is published as its author's, or as their agent's for t
   const published: MentionCreated[] = [];
   const telling = { events: { publish: async (_context: unknown, _type: string, data: MentionCreated) => { published.push(data); } }, memberships: { people: async (_workspace: string, ids: string[]) => ids.map((id) => ({ id, name: id })) } } as unknown as MentionTelling;
   const actor = { workspace: "default", actor: { id: "carol", name: "Carol", kind: "person" as const }, channel: "page" as const, requestId: "r" };
-  const back = async (metadata: Record<string, unknown> | undefined, before: FoundMention[] | Error, mentions = [mention]) => {
+  const back = async (metadata: Record<string, unknown> | undefined, before: FoundMention[] | Error, read = [4]) => {
     published.length = 0;
     const change: PastChange = { revision: 5, userID: "ada", createTime: 100, mutations: [{ data: JSON.stringify({ body }) }], ...(metadata ? { metadata } : {}) };
     const asked: number[] = [];
     await publishMentionChanges(telling, actor, "f1", { revision: 9, createTime: 103, writes: true, changes: async () => [change],
-      mentionsAt: async (at) => { asked.push(at); if (before instanceof Error) throw before; return before; } }, { created: mentions, removed: [] }, (...key) => key.join("/"));
-    assert.deepEqual(asked, [4], "the document before the change that carries it is read once");
+      mentionsAt: async (at) => { asked.push(at); if (before instanceof Error) throw before; return at === 5 ? [mention] : before; } }, { created: [mention], removed: [] }, (...key) => key.join("/"));
+    assert.deepEqual(asked, read, "the document before the change that carries it, and after it where it was not there before, is read once");
     return published.map(({ author, putBackAfter }) => ({ author, putBackAfter }));
   };
-  assert.deepEqual(await back(undefined, []), [{ author: { id: "ada", kind: "person" }, putBackAfter: 3000 }]);
+  assert.deepEqual(await back(undefined, [], [4, 5]), [{ author: { id: "ada", kind: "person" }, putBackAfter: 3000 }]);
   const agent = { id: "mochi", name: "Mochi" };
-  assert.deepEqual(await back(changeMaker({ actor: { id: "ada", name: "Ada", kind: "person", agent }, channel: "mcp" }), []), [{ author: { id: "mochi", kind: "agent", for: "ada" }, putBackAfter: 3000 }]);
+  assert.deepEqual(await back(changeMaker({ actor: { id: "ada", name: "Ada", kind: "person", agent }, channel: "mcp" }), [], [4, 5]), [{ author: { id: "mochi", kind: "agent", for: "ada" }, putBackAfter: 3000 }]);
   // The document held it before that change, or what it held cannot be read: not known to be Ada's.
   for (const before of [[mention], new Error("The revision is unavailable.")]) assert.deepEqual(await back(undefined, before), [{ author: { id: "carol", kind: "person" }, putBackAfter: 3000 }]);
 });

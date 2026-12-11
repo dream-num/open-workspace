@@ -84,6 +84,8 @@ test("reports aggregate trends, app adoption, member/admin activity with injecta
   // Seed multi-day org-a records and one org-b record that must never leak.
   await audit.add(rec("r1", { at: BASE_NOW - 2 * DAY_MS, capability: "drive.folder.create" }));
   await audit.add(rec("r2", { at: BASE_NOW - DAY_MS, actor: { id: "u-grace", name: "Grace Hopper", kind: "person" }, capability: "drive.file.download" }));
+  await audit.add(rec("r2-picture", { at: BASE_NOW - DAY_MS, actor: { id: "u-grace", name: "Grace Hopper", kind: "person" }, capability: "media.image.export", operation: { queued: "task-picture" } }));
+  await audit.add(rec("r2-picture-made", { at: BASE_NOW - DAY_MS, actor: { id: "u-grace", name: "Grace Hopper", kind: "person" }, capability: "media.image.export", taskId: "task-picture" }));
   await audit.add(rec("r3", { at: BASE_NOW - 5000, actor: { id: "u-grace", name: "Grace Hopper", kind: "person" }, capability: "chat.message.send" }));
   await audit.add(rec("r4", { at: BASE_NOW - 4000, actor: { id: "u-grace", name: "Grace Hopper", kind: "person" }, capability: "copilot.run.create" }));
   await audit.add(rec("r5", { at: BASE_NOW - 3000, actor: { id: "u-evil", name: "=CMD|' /C calc'!A0", kind: "person" }, capability: "drive.access.grant", outcome: "forbidden" }));
@@ -110,10 +112,10 @@ test("reports aggregate trends, app adoption, member/admin activity with injecta
   assert.equal(trends.days, 3);
   assert.ok(trends.series && trends.totals);
   assert.equal(trends.series.length, 3);
-  assert.equal(trends.totals.totalEvents, 7);
+  assert.equal(trends.totals.totalEvents, 9);
   assert.equal(trends.totals.activeUsers, 3);
   assert.equal(trends.totals.filesCreated, 1);
-  assert.equal(trends.totals.filesDownloaded, 1);
+  assert.equal(trends.totals.filesDownloaded, 2);
   assert.equal(trends.totals.messagesSent, 1);
   assert.equal(trends.totals.aiRuns, 1);
   assert.equal(trends.totals.failedSignIns, 1);
@@ -198,8 +200,16 @@ test("security alerts evaluate audit rules, filter durable events via wants(), a
     await audit.add(rec(`bf-${i}`, { at: BASE_NOW - 60_000 + i * 1000, actor: { id: "u-eve", name: "Eve", kind: "person" }, capability: "identity.password.verify", outcome: "forbidden" }));
   }
   await audit.add(rec("share-ref", { at: BASE_NOW - 30_000, actor: { id: "u-grace", name: "Grace", kind: "person" }, capability: "drive.access.grant", outcome: "forbidden" }));
+  // Every way a copy of a file leaves counts towards the ten: none of the three reaches them alone.
+  // Neither does asking for an export, which is recorded besides the copy its task makes.
+  for (let i = 0; i < 9; i++) {
+    const capability = ["office.document.export", "media.image.export"][i % 2];
+    await audit.add(rec(`asked-${i}`, { at: BASE_NOW - 25_000 + i * 100, actor: { id: "u-linus", name: "Linus", kind: "person" }, capability, operation: { queued: `task-${i}` } }));
+    await audit.add(rec(`made-${i}`, { at: BASE_NOW - 25_000 + i * 100, actor: { id: "u-linus", name: "Linus", kind: "person" }, capability, taskId: `task-${i}` }));
+  }
   for (let i = 0; i < 10; i++) {
-    await audit.add(rec(`dl-${i}`, { at: BASE_NOW - 20_000 + i * 100, actor: { id: "u-grace", name: "Grace", kind: "person" }, capability: "drive.file.download", outcome: "done" }));
+    const capability = ["drive.file.download", "office.document.export", "media.image.export"][i % 3];
+    await audit.add(rec(`dl-${i}`, { at: BASE_NOW - 20_000 + i * 100, actor: { id: "u-grace", name: "Grace", kind: "person" }, capability, outcome: "done" }));
   }
   await audit.add(rec("exp-audit", { at: BASE_NOW - 15_000, capability: "admin.export.create", outcome: "done", operation: { resource: { workspace: "org-a", type: "admin.export", id: "exp-42" } } }));
   await audit.add(rec("priv-audit", { at: BASE_NOW - 10_000, capability: "organization.member.update", outcome: "done", operation: { resource: { workspace: "org-a", type: "organization.member", id: "u-grace" } } }));
@@ -208,7 +218,7 @@ test("security alerts evaluate audit rules, filter durable events via wants(), a
   const kinds = new Set(eval1.raised.map((a) => a.kind));
   assert.ok(kinds.has("brute_force_signin"));
   assert.ok(kinds.has("untrusted_domain_sharing_refused"));
-  assert.ok(kinds.has("mass_download"));
+  assert.deepEqual(eval1.raised.filter((a) => a.kind === "mass_download").map((a) => a.actorId), ["u-grace"], "nine copies asked for and made are nine");
   assert.ok(kinds.has("data_export_requested"));
   assert.ok(kinds.has("admin_privilege_granted"));
 

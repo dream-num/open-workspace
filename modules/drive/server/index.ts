@@ -137,7 +137,7 @@ const fileEvent = (type: string, description: string, properties: Record<string,
 const fileEvents = [
   fileEvent("files.file.created", "A file, folder or shared drive was made: new, copied, uploaded or opened with an editor.",
     { id: { type: "string" }, kind: { type: "string" }, name: { type: "string" }, parentId: { type: ["string", "null"] } }),
-  fileEvent("files.file.changed", "A file was renamed, moved, starred, put in Trash or brought back. `fields` names what changed.",
+  fileEvent("files.file.changed", "A file was renamed, moved, starred, put in Trash or brought back, or the small picture lists show of it was drawn again (`preview`). `fields` names what changed.",
     { id: { type: "string" }, kind: { type: "string" }, fields: { type: "array", items: { type: "string" } } }),
   fileSavedEvent,
   filePartAddedEvent,
@@ -633,7 +633,7 @@ export const files: ServerModule = {
      * Stores the entry `plan` gives next to `source`, with a copy of the source's content: taking a whole copy, which
      * the file's settings may keep from the caller. The copy is the caller's.
      */
-    async function derive(caller: Caller, source: string, plan: (files: WorkspaceFile[], id: string) => WorkspaceFile, bytesOnly = false, targetKind?: string) {
+    async function derive(caller: Caller, source: string, plan: (files: WorkspaceFile[], id: string) => WorkspaceFile, bytesOnly = false, targetKind?: string, asPart = false) {
       const { workspace } = caller;
       const original = await allowed(caller, source, "duplicate");
       const createdKind = targetKind ?? original.kind;
@@ -649,7 +649,9 @@ export const files: ServerModule = {
         ? (stored.size ?? original.size ?? 0)
         : stored?.kind === "snapshot" ? Buffer.byteLength(stored.body ?? "", "utf8") : (original.size ?? 0))
         + sourceParts.reduce((sum, part) => sum + part.size, 0);
-      if (copyBytes > 0) await checkQuota(caller, { parentId }, copyBytes, "copy");
+      // An editor that keeps the bytes as a part of the file puts them there before its first save lets the copy go.
+      if (asPart) await parts.port.checkPart(caller, parentId, copyBytes);
+      if (copyBytes > 0) await checkQuota(caller, { parentId }, asPart ? 2 * copyBytes : copyBytes, "copy");
       const driveLimits = parentId ? await readLimits(workspace) : undefined;
       const id = randomUUID();
       // The copy's bytes are its own, under a key of its own; their hash is the original's.
@@ -996,15 +998,18 @@ export const files: ServerModule = {
         return reply.code(201).send(await enrichSingleViewWithDisclosure(caller.workspace, await access.view(caller, made.id)));
       });
 
-      scope.post<WithId & { Body: { kind: string } }>(routes.fileConversion(":id"), {
+      scope.post<WithId & { Body: { kind: string; asPart?: boolean } }>(routes.fileConversion(":id"), {
         preHandler: allow("write"),
         schema: {
           summary: "Open an uploaded file with an editor", description: "Adds an editor file next to the upload. It holds the upload's bytes until its editor converts them.",
-          tags, params: idParams, body: { type: "object", required: ["kind"], properties: { kind: { type: "string" } } },
+          tags, params: idParams, body: {
+            type: "object", required: ["kind"],
+            properties: { kind: { type: "string" }, asPart: { type: "boolean", description: "The editor keeps the bytes as a part of the file: refused before the file is made when they are larger than a part may be or there is no room for them." } },
+          },
         },
       }, async (request, reply) => {
         const caller = me(request);
-        const made = await derive(caller, request.params.id, (all, id) => planConversion(all, request.params.id, id, request.body.kind, Date.now()), true, request.body.kind);
+        const made = await derive(caller, request.params.id, (all, id) => planConversion(all, request.params.id, id, request.body.kind, Date.now()), true, request.body.kind, request.body.asPart);
         return reply.code(201).send(await access.view(caller, made.id));
       });
 

@@ -13,6 +13,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends chromium fonts-
     && rm -rf /var/lib/apt/lists/* && corepack enable
 WORKDIR /workspace/services/covers
 COPY platform/core /workspace/platform/core
+COPY modules/media/contracts /workspace/modules/media/contracts
 COPY services/covers/package.json services/covers/pnpm-lock.yaml ./
 RUN pnpm install --ignore-workspace --prod --frozen-lockfile && pnpm store prune
 COPY services/covers/*.ts ./

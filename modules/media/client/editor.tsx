@@ -1,14 +1,14 @@
 import { createRoot } from "react-dom/client";
 import { isInline, partDocument } from "@open-workspace/media-contracts/image";
 import type { EditorContext, EditorModule, EditorSession, MountOptions } from "@open-workspace/client-core/editor/session";
-import { translate } from "@open-workspace/client-core/i18n";
 import { can, type WorkspaceFile } from "@open-workspace/client-core/model";
 import { partsHere, putFilePart } from "@open-workspace/client-core/storage";
 import { Crop, Download, Redo2, Rotate90Ccw, Undo2 } from "@open-workspace/client-core/ui/icons";
 import type { MenuGroup } from "@open-workspace/client-core/ui/menu";
 import type { ToolEntry } from "@open-workspace/client-core/ui/Toolbar";
 import { ImageEditor } from "./ImageEditor";
-import { importImage, ImportRefused, inlineDocument, pictureBlob, sourceBlob, type Picture, type Refusal } from "./render";
+import { refusalText } from "./make";
+import { importImage, inlineDocument, pictureBlob, sourceBlob, type Picture } from "./render";
 import { ImageStore } from "./store";
 
 /*
@@ -21,15 +21,15 @@ import { ImageStore } from "./store";
  * may change the file adds a part to it, so someone who may only read it sees what is there and changes nothing.
  */
 
-/** The extensions of the uploads an image file can be made from. The manifest offers the same to Drive. */
+/**
+ * The extensions of the uploads this editor makes an image file from. The manifest offers these to Drive, and TIFF,
+ * which the workspace server makes into one before an editor sees it (./make.ts).
+ */
 export const IMPORTS = ["png", "jpg", "jpeg", "webp", "bmp", "avif", "svg"];
 
 export interface ImageSession extends EditorSession { store: ImageStore }
 type Context = EditorContext<ImageSession>;
 
-const refusals: Record<Refusal, string> = {
-  type: "images.import.type", animated: "images.import.animated", large: "images.import.large", decode: "images.import.decode",
-};
 /** Someone who may only read the file changes nothing in it. */
 const held = ({ session }: Context) => session.store.readOnly ? "access" as const : false;
 
@@ -156,9 +156,9 @@ const imageEditor: EditorModule<ImageSession> = {
         importFile: async (upload) => {
           let picture: Picture;
           try {
-            picture = await importImage(upload);
+            picture = await importImage(upload, !partsHere());
           } catch (error) {
-            throw new Error(translate(error instanceof ImportRefused ? refusals[error.reason] : refusals.decode));
+            throw new Error(refusalText(error));
           }
           // Mounted without content, the editor converts this very file's upload, so the picture may become a part of
           // it. One that holds content hands the result to another file, which reads it and upgrades it when it opens.

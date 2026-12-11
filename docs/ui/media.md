@@ -35,7 +35,7 @@ The image editor follows Google Pics ([decision 0092](../decisions/0092-image-ed
 | Part | Google Drive | Here |
 | --- | --- | --- |
 | The entry | At the top right of the viewer, before Share: an outlined split pill, "Edit with Google Pics" with the Pics mark, and a caret. The caret opens "Open in new tab", then "Connected apps" (Google Pics), "Suggested third-party apps" and "Connect more apps" | The viewer's primary "Edit" button, a split button when several apps can open the upload, as for Office and PDF uploads |
-| What a click does | Adds a Google Pics file next to the picture, named after it without its extension, and opens it in a new tab. Every click adds another file. The picture is not changed | Opens "Create editable copy?" first, then adds the image file next to the picture and opens it in the same tab. The owner kept the dialog (decision 0092) |
+| What a click does | Adds a Google Pics file next to the picture, named after it without its extension, and opens it in a new tab. Every click adds another file. The picture is not changed | Opens "Create editable copy?" first, then adds the image file next to the picture and opens it in the same tab. The owner kept the dialog (decision 0092). A picture the editor cannot open is refused in the dialog with the reason, and no file is added. A TIFF becomes a PNG on the server first, the dialog saying "Creating…" meanwhile; without the picture service the dialog says what is missing. A HEIC opens the same way where the service's operator added a reader for it, and is otherwise refused with what can be done ([decision 0100](../decisions/0100-pictures-drawn-by-the-covers-service.md)). Google Pics' handling of both was not measured |
 | The viewer's own menus | File (Open, Share, Download, Approvals, Rename, Move, Add to starred, Details, Security limitations, Print), View (Comments, Zoom, Full screen), Insert (Add a comment), Tools (Ask Gemini, Manage notifications). Nothing changes the picture | Not compared here; the viewer is recorded in [drive.md](drive.md) |
 
 ### The editor
@@ -46,7 +46,7 @@ The image editor follows Google Pics ([decision 0092](../decisions/0092-image-ed
 | Tools | One pill centred in the bar: Undo and Redo (32×32, radius 4px), a zoom tool, the zoom ("Fit"), the frame's proportion with a crop glyph ("Custom", 107×32), "Add" and "Refine". At the right, round 40×40 buttons: New image, Export, Copy to clipboard, Share | The shell's toolbar: Undo, Redo, "Crop and rotate" with the crop glyph, and the quarter turn. Zoom is in the View menu. Download is the title bar's action |
 | Add | Generate with Gemini, Upload from computer, Add from Drive, Import from Photos | Not built: an image file holds one picture |
 | Refine | Remove background | Not built (P1.4, a model) |
-| Export | Three sizes: the picture's own ("1600 × 1000, Original size"), 2K and 4K, the latter two "Upscale with Gemini". JPEG | The picture's own size, as PNG or JPEG. No upscaling |
+| Export | Three sizes: the picture's own ("1600 × 1000, Original size"), 2K and 4K, the latter two "Upscale with Gemini". JPEG | The picture's own size, as PNG or JPEG. No upscaling. A program's export (`media.image.export`) draws the same picture on the server |
 | The prompt | A box 658×56 under the picture, "Edit this image with Gemini", with Add images, Style and Submit; a hint over the picture, "Hover over an object or drag to select an area to edit" | Not built (P1.4, a model) |
 
 ### Transform

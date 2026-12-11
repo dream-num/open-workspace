@@ -146,6 +146,7 @@ Decisions so far:
 | [0097](decisions/0097-the-call-stays-in-the-tab.md) | A call stays while the person moves in the workspace: the shell holds the room above the routes and docks it, and a tab and a browser are in one call at a time |
 | [0098](decisions/0098-picture-in-picture-in-the-browser.md) | Picture-in-picture is the browser's floating window, through client-core, opened from More options and by itself as Google Meet opens it; the person's choice is kept in the browser |
 | [0099](decisions/0099-office-pictures-move-at-start.md) | Office's pictures stored by the Univer SDK before parts move onto parts of their documents' files at each start, where the worker runs, without rewriting content; the SDK's records stay read-only until copies made before parts have their own. Applies 0093, point 4 |
+| [0100](decisions/0100-pictures-drawn-by-the-covers-service.md) | Pictures are decoded and drawn for programs on the optional covers service, with the canvas Chrome draws with, each in a process of its own within published limits; TIFF is read through a permissive library, HEIC only by a program the service's operator adds (accepted); a source's 24 MB limit goes on a workspace server. The rest is proposed |
 
 ## Rules
 

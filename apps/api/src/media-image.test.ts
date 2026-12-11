@@ -97,7 +97,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
   test(`${engine}: an image file of version 2 names its picture as a part, which programs read and never get in base64`, async (t) => {
     const pg = engine === "postgres" ? await startTestPostgres() : undefined;
     if (pg) t.after(() => pg.stop());
-    // The largest part a file takes is set to 1 MB here, below what an image file's source may be (24 MB).
+    // The largest part a file takes is set to 1 MB here, below the 50 MB of the default.
     const app = await accountsServer(t, { WORKSPACE_TESTING: "1", WORKSPACE_MODULES: "admin,organization,authorization,files,drive,media", WORKSPACE_FILES_MAX_PART_MEGABYTES: "1",
       ...(pg && { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database() }) });
     const ada = await app.person("ada", "member"), grace = await app.person("grace", "member");

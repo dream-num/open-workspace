@@ -91,7 +91,7 @@ const FILE_CREATE_CAPS = new Set([
 const FILE_SHARE_CAPS = new Set([
   "drive.access.grant", "drive.admin.access.grant", "drive.drive.member.add", "drive.access.settings.update", "drive.drive.create",
 ]);
-const FILE_DOWNLOAD_CAPS = new Set(["drive.file.download", "office.document.export"]);
+const FILE_DOWNLOAD_CAPS = new Set(["drive.file.download", "office.document.export", "media.image.export"]);
 const MEETING_CAPS = new Set(["meet.meeting.create", "meet.session.start", "rtc.call.start", "rtc.call.join"]);
 const MESSAGE_CAPS = new Set(["chat.message.send", "chat.message.post", "mail.message.send"]);
 
@@ -151,7 +151,8 @@ function accumulate(target: TrendMetrics, users: Set<string>, record: AuditRecor
   if (record.outcome === "done") {
     if (FILE_CREATE_CAPS.has(cap)) target.filesCreated++;
     if (FILE_SHARE_CAPS.has(cap)) target.filesShared++;
-    if (FILE_DOWNLOAD_CAPS.has(cap)) target.filesDownloaded++;
+    // An export is recorded when it is asked for and when its task has made the copy: the second is the download.
+    if (FILE_DOWNLOAD_CAPS.has(cap) && !record.operation?.queued) target.filesDownloaded++;
     if (MEETING_CAPS.has(cap)) target.meetingsHeld++;
     if (MESSAGE_CAPS.has(cap)) target.messagesSent++;
   }

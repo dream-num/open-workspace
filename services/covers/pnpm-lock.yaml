@@ -14,6 +14,9 @@ importers:
       '@open-workspace/core':
         specifier: link:../../platform/core
         version: link:../../platform/core
+      '@open-workspace/media-contracts':
+        specifier: link:../../modules/media/contracts
+        version: link:../../modules/media/contracts
       '@univer-cli/unit-screenshot':
         specifier: 1.7.0-alpha.1
         version: 1.7.0-alpha.1(react@19.2.4)(rxjs@7.8.2)
@@ -29,6 +32,9 @@ importers:
       puppeteer-core:
         specifier: 25.18.1
         version: 25.18.1
+      utif2:
+        specifier: 4.1.0
+        version: 4.1.0
 
 packages:
 
@@ -451,6 +457,9 @@ packages:
   ot-text-unicode@4.0.0:
     resolution: {integrity: sha512-W7ZLU8QXesY2wagYFv47zErXud3E93FGImmSGJsQnBzE+idcPPyo2u2KMilIrTwBh4pbCizy71qRjmmV6aDhcQ==}
 
+  pako@1.0.11:
+    resolution: {integrity: sha512-4hLB8Py4zZce5s4yd9XzopqwVv/yGNhV1Bl8NTmCq1763HeK2+EwVTv+leGeL13Dnh2wfbqowVPXCIO0z4taYw==}
+
   pdfjs-dist@6.5.438:
     resolution: {integrity: sha512-vg8Pw1x+AFKy4AMDvhuWl5cOYV8d698UoEANoFFhc79hqXDnZQqnOXoxw3HG907WHOg1JYOvLhP756boddFxpA==}
     engines: {node: '>=22.13.0 || >=24'}
@@ -576,6 +585,9 @@ packages:
 
   unicount@1.1.0:
     resolution: {integrity: sha512-RlwWt1ywVW4WErPGAVHw/rIuJ2+MxvTME0siJ6lk9zBhpDfExDbspe6SRlWT3qU6AucNjotPl9qAJRVjP7guCQ==}
+
+  utif2@4.1.0:
+    resolution: {integrity: sha512-+oknB9FHrJ7oW7A2WZYajOcv4FcDR4CfoGB0dPNfxbi4GO05RRnFmt5oa23+9w32EanrYcSJWspUiJkLMs+37w==}
 
   webdriver-bidi-protocol@1.0.2:
     resolution: {integrity: sha512-nghazPI+J5RrLZ+qb6vMjC6l1/tnwqr2muVEax4Ufd6eIdcjeqNnhLsAxTG9s+7Zf4umgf0DrEwDC8CoU91nAA==}
@@ -1068,6 +1080,8 @@ snapshots:
     dependencies:
       unicount: 1.1.0
 
+  pako@1.0.11: {}
+
   pdfjs-dist@6.5.438:
     optionalDependencies:
       '@napi-rs/canvas': 1.2.1
@@ -1204,6 +1218,10 @@ snapshots:
   undici-types@6.21.0: {}
 
   unicount@1.1.0: {}
+
+  utif2@4.1.0:
+    dependencies:
+      pako: 1.0.11
 
   webdriver-bidi-protocol@1.0.2: {}
 

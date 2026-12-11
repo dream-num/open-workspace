@@ -7,6 +7,7 @@ import { routes, serverStatus } from "./server";
 import { copyCover, dropCovers, local } from "./storage/local";
 import { moveIn, remote, remoteUpload, type NewIds } from "./storage/remote";
 import type { NewPartOptions } from "./storage/parts";
+import type { ConvertOptions } from "./storage/store";
 import type { FileStore } from "./storage/store";
 
 export { readCover, saveCover, setStarterFiles, type Cover } from "./storage/local";
@@ -225,9 +226,11 @@ export function takePreviewSnapshot(fileId: string): unknown | undefined {
  * Opens an uploaded Office or PDF file with an editor: a new file of that product appears next to the upload,
  * holding the upload's bytes until the editor converts them on first open. The upload itself stays as it is.
  * When `name` is provided, the newly created copy is renamed cleanly while leaving the original untouched.
+ * An editor that keeps the bytes as a part of the file says `asPart`, and is refused before there is a file it could not
+ * fill.
  */
-export async function createFromUpload(id: string, kind: Kind, name?: string) {
-  const converted = await (await store()).convert(id, kind);
+export async function createFromUpload(id: string, kind: Kind, name?: string, options?: ConvertOptions) {
+  const converted = await (await store()).convert(id, kind, options);
   const trimmed = name?.trim();
   if (trimmed && trimmed !== converted.name) {
     await (await store()).update(converted.id, { name: trimmed });

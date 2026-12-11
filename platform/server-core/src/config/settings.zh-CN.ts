@@ -68,7 +68,7 @@ export default {
   },
   "workspace.coversUrl": {
     label: "封面服务地址",
-    description: "根据已保存的内容绘制文件封面的可选服务。",
+    description: "根据已保存的内容绘制文件封面，并为程序绘制图片文件的可选服务。",
   },
   "workspace.coversDebounceSeconds": {
     label: "封面重绘静默秒数",

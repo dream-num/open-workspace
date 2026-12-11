@@ -1,6 +1,7 @@
 import fastify from "fastify";
 import { COVER_CROP, coverServiceRoutes, coverUnits, type FormCoverContent } from "@open-workspace/core/api";
 import { drawFormCover, formCoverSchema } from "./form.ts";
+import { servePictures, type PictureOptions } from "./pictures.ts";
 import { createCoverRenderer, isContentError } from "./renderer.ts";
 
 /** Parses an HTTP Accept header to decide whether WebP is preferred over PNG (respecting q=0). */
@@ -26,7 +27,7 @@ function prefersWebp(acceptHeader: string | undefined): boolean {
   return webpQ > 0 && webpQ >= (pngQ >= 0 ? pngQ : 0);
 }
 
-export function serveCovers(options: { pageRoot: string; license?: string }) {
+export function serveCovers(options: { pageRoot: string; license?: string; pictures?: PictureOptions }) {
   const renderer = createCoverRenderer(options);
   const app = fastify({ bodyLimit: 64 * 1024 * 1024 });
   app.addContentTypeParser(["application/pdf", "application/octet-stream"], { parseAs: "buffer" }, (_request, body, done) => {
@@ -86,6 +87,7 @@ export function serveCovers(options: { pageRoot: string; license?: string }) {
       return reply.code(isContentError(error) ? 422 : 503).send({ message: "The PDF cover could not be drawn." });
     } finally { pending--; }
   });
+  servePictures(app, options.pictures);
   app.addHook("onClose", () => renderer.close());
   return app;
 }

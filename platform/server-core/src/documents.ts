@@ -77,6 +77,14 @@ export interface Documents {
    */
   mirror(by: Caller, id: string, content: SavedContent, collabRevision?: number, options?: { skipVersionTracking?: boolean }): Promise<void>;
   /**
+   * Keeps the small picture file lists show of a file, drawn by the module that owns its content after the content
+   * changed. Only while the content is still at `revision`: it answers whether it was kept. It is no change to the
+   * file: no date moves, no version is made, no approval starts again and no access is asked, so a module calls it
+   * for nobody in particular and never with anything a person gave. Lists are told as `files.file.changed` with the
+   * field `preview`.
+   */
+  keepPreview?(by: Caller, id: string, preview: string, revision: number): Promise<boolean>;
+  /**
    * Returns the active approval lock on a file when locked, so collaborative editors and Office tools can
    * refuse edits with a clear 409 conflict (BP55 Step 1).
    */
@@ -121,6 +129,13 @@ export interface Documents {
    * content of the file uses it at that moment (OD2, `PARTS_IN_USE`).
    */
   putPart?(caller: Caller, id: string, part: NewFilePart): Promise<FilePart>;
+  /**
+   * Refuses a caller who may add nothing to the folder as making the file there would, and then, with the reason
+   * `putPart` would give, a part of this size for a file that is yet to be made in the folder, or at the top of the
+   * caller's files for `null`: larger than a part may be, or more than the place has room for. A module whose file is
+   * nothing without its part, as an image file without its picture, asks before it makes one.
+   */
+  checkPart?(caller: Caller, parentId: string | null, size: number): Promise<void>;
   /**
    * One part of a file and where its bytes are, whoever may see it, or `undefined` when the organization has no such
    * file or the file no such part (OD2): for a module that answers a store of its own by parts and asks the caller

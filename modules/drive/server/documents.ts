@@ -35,7 +35,7 @@ export interface UploadBytes {
   /** BP65 (W.4): inspects newly stored upload/export bytes for C2PA / GB 45438 AI provenance metadata. */
   onFileBytesStored?: (workspace: string, fileId: string, bytes: Uint8Array, mediaType: string | undefined, filename: string) => Promise<void>;
   /** The parts files own, by the rules of parts.ts (OD1). Absent for the documents handed out inside a transaction. */
-  parts?: Pick<Documents, "parts" | "part" | "putPart" | "partEntry" | "adoptPart" | "freedPart">;
+  parts?: Pick<Documents, "parts" | "part" | "putPart" | "checkPart" | "partEntry" | "adoptPart" | "freedPart">;
 }
 
 /**
@@ -377,6 +377,14 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
         await uploads.approvals?.syncAfterEditReset(by, mirrored.file, mirrored.reset.resetRequestsToWithdraw, mirrored.reset.resetApprovalIds);
       }
     },
+    keepPreview: (by, id, preview, revision) => repository.atomically(async (store) => {
+      const file = (await store.catalog(by.workspace)).find((entry) => entry.id === id);
+      if (!file || file.source || contentRevision(file) !== revision) return false;
+      const { owner, ownerName: _name, ...entry } = file;
+      await store.put(by.workspace, owner, { ...entry, preview });
+      await announce(by, "files.file.changed", { id, kind: entry.kind, fields: ["preview"] }, id);
+      return true;
+    }),
     save: async (caller, id, content, base, onSaved) => {
       await access.check(caller, id, "edit");
       await uploads.approvals?.assertUnlocked(caller.workspace, id);
@@ -391,7 +399,9 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
       const saved = await repository.atomically(async (store) => {
         const { workspace, user } = caller;
         await uploads.approvals?.assertUnlocked(workspace, id, store);
-        const entry = planSave(await store.catalog(workspace), id, content.preview, Date.now(), base);
+        const planned = planSave(await store.catalog(workspace), id, content.preview, Date.now(), base);
+        // Bytes that waited here for an editor have become the content just saved, so the file waits for none any more.
+        const entry = existing?.kind === "bytes" ? { ...planned, importName: undefined } : planned;
         await store.put(workspace, user, entry);
         await store.putContent(workspace, id, { kind: "snapshot", body: serialized });
         await announce(caller, "files.file.saved", { id, kind: entry.kind, revision: contentRevision(entry) }, id, entry.parentId);

@@ -10,10 +10,12 @@
   "dependencies": {
     "@napi-rs/canvas": "1.2.1",
     "@open-workspace/core": "link:../../platform/core",
+    "@open-workspace/media-contracts": "link:../../modules/media/contracts",
     "@univer-cli/unit-screenshot": "1.7.0-alpha.1",
     "@univer-cli/univer-render-runtime": "1.7.0-alpha.1",
     "fastify": "5.12.8",
     "pdfjs-dist": "6.5.438",
-    "puppeteer-core": "25.18.1"
+    "puppeteer-core": "25.18.1",
+    "utif2": "4.1.0"
   }
 }

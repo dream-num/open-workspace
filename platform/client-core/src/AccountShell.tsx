@@ -7,7 +7,7 @@ import { Avatar } from "./AccountMenu";
 import type { AppManifest } from "./apps";
 import { InsideAccountShell, ProductBar } from "./home/ProductBar";
 import { useT } from "./i18n";
-import { AppDisplayName, appPath, Modal } from "./shell";
+import { AppDisplayName, appPath, Modal, ProductIcon } from "./shell";
 import { filesPlace } from "./storage";
 import { ArrowLeft, Menu, Sparkles, X } from "./ui/icons";
 
@@ -15,8 +15,7 @@ function NavIcon({ app }: { app: AppManifest }) {
   if (app.Mark) {
     return <span className="account-app-mark" style={{ width: 20, height: 20 }} aria-hidden><app.Mark size={20}/></span>;
   }
-  const Icon = app.icon;
-  return <Icon size={20}/>;
+  return <ProductIcon kind={app.id} size={20}/>;
 }
 
 /**

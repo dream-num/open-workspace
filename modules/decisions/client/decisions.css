@@ -326,6 +326,12 @@
   .dc-detail-grid { grid-template-columns: 1fr; }
 }
 
+@media (max-width: 539px) {
+  .dc-list-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dc-list-filters label, .dc-list-filters input, .dc-list-filters select { min-width: 0; width: 100%; }
+  .dc-list-filters label:has(input[type="search"]) { grid-column: 1 / -1; }
+}
+
 /* BP75: Decision detail tabs, Brief layout, Precedents & E.5 one-off warning chips */
 .dc-detail-tabs {
   display: inline-flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px;

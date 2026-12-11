@@ -1,9 +1,10 @@
-<svg width="32" height="32" viewBox="0 0 1024 1024" fill="none" xmlns="http://www.w3.org/2000/svg">
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <style>
+    :root { color: #1f1f1f; }
+    @media (prefers-color-scheme: dark) { :root { color: #e3e3e3; } }
+  </style>
   <defs>
-    <clipPath id="ows-clip"><rect width="1024" height="1024" rx="224"/></clipPath>
+    <path id="workspace" d="M1.5 6h5.8l4.4 13.4-2.3 6.4H8.2zM10.8 25.8l5.1-15.3h4.5l2.3 7.1-2.7 8.2h-1.3l-2-6.6-2.2 6.6zM21.5 25.8 26.9 6h4.4l-6.6 19.8z"/>
   </defs>
-  <g clip-path="url(#ows-clip)">
-    <rect width="1024" height="1024" fill="#0f172a"/>
-    <path fill="#ffffff" d="M342 0H489V554C489 596 468 614 436 626L0 793V631L325 514C336 510 342 505 342 494ZM0 205L292 324C302 328 306 335 306 346V466C306 481 293 488 278 483L0 369ZM1024 206V382L680 497C668 501 668 507 680 511L1024 631V793L573 623C542 611 525 590 525 556V442C525 408 542 387 573 375ZM461 652C478 648 489 658 489 676V1024H342V712C342 700 349 694 361 690Z"/>
-  </g>
+  <use href="#workspace" fill="currentColor"/>
 </svg>

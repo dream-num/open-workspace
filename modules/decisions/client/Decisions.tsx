@@ -607,7 +607,7 @@ export default function Decisions({ app, route }: AppPageProps) {
               {statusMessage && <p className="dc-status" role="status">{statusMessage}</p>}
               {error && <p className="dc-error" role="alert">{error}</p>}
 
-              <div className="dc-filters">
+              <div className="dc-filters dc-list-filters">
                 {section === "all" && (
                   <label>
                     {t("decisions.filter.state")}

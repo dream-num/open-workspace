@@ -63,6 +63,8 @@ export interface InterfacePack {
     style: "outlined" | "rounded" | "sharp";
     weight: number;
     opticalSizes: readonly number[];
+    /** Product artwork keyed by app id. Each color has a matching app-<id> symbol in the sprite. */
+    products?: { sprite: string; colors: Readonly<Partial<Record<string, string>>> };
     resolve?: (name: string) => IconComponent | undefined;
   };
   frames?: {

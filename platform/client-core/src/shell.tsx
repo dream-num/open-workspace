@@ -12,7 +12,8 @@ import { useLocale, useT } from "./i18n";
 import { composing, embedded, limited, limitedInput, NAME_LENGTH, UserText } from "./text";
 import { ancestry, can, isContainer, isTrashed, type WorkspaceFile } from "./model";
 import { arrangeNavigation, navigationGroups, type NavigationEntry } from "./navigation";
-import { loadSkinPart } from "./interface";
+import workspaceMark from "/favicon.svg?no-inline";
+import { currentPack, loadSkinPart } from "./interface";
 
 /** Pieces shared by the file manager, the app home pages and the editor shell. */
 
@@ -20,16 +21,11 @@ export const filePath = (file: WorkspaceFile) =>
   file.kind === "folder" || file.kind === "project" ? `#/${file.kind}/${file.id}` : `#${documentRoute(file.id)}`;
 export const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
 
-/**
- * The Open Workspace (OWS) brand mark: four rounded geometric planes converging toward the center,
- * rendered on a transparent ground in `--ow-color-on-surface` (black in light mode, white in dark mode).
- * Used on platform-level entry surfaces (setup, personal onboarding, sign-in, consent, session states);
- * individual workspace apps keep their own ProductIcon marks.
- */
+/** The same open, folded W appears on workspace entry pages and in the browser tab. */
 export function WorkspaceMark({ size = 28 }: { size?: number }) {
   return <span className="product-icon" style={{ width: size, height: size }} aria-hidden>
-    <svg width={size} height={size} viewBox="0 0 1024 1024" fill="none">
-      <path fill="var(--ow-color-on-surface)" d="M342 0H489V554C489 596 468 614 436 626L0 793V631L325 514C336 510 342 505 342 494ZM0 205L292 324C302 328 306 335 306 346V466C306 481 293 488 278 483L0 369ZM1024 206V382L680 497C668 501 668 507 680 511L1024 631V793L573 623C542 611 525 590 525 556V442C525 408 542 387 573 375ZM461 652C478 648 489 658 489 676V1024H342V712C342 700 349 694 361 690Z"/>
+    <svg width={size} height={size} viewBox="0 0 32 32" fill="var(--ow-color-on-surface)">
+      <use href={`${workspaceMark}#workspace`}/>
     </svg>
   </span>;
 }
@@ -60,15 +56,21 @@ export function AppDisplayName({ app }: { app: AppManifest }) {
 export function ProductIcon({ kind, size = 24 }: { kind: string; size?: number }) {
   const app = appFor(kind);
   if (app?.Mark) return <span className="product-icon" style={{ width: size, height: size }} aria-hidden><app.Mark size={size}/></span>;
+  const marks = currentPack()?.icons?.products;
+  const color = marks && app && Object.hasOwn(marks.colors, app.id) ? marks.colors[app.id] : undefined;
   const Icon = app?.icon ?? File;
   // In a list or a menu the mark is too small for a tile: there the glyph stands alone, in the app color.
   const bare = size <= 20;
   const glyphSize = bare ? size : size <= 26 ? 16 : size <= 34 ? 20 : size <= 44 ? 24 : size <= 64 ? 32 : 48;
   const radius = size <= 28 ? 6 : size <= 36 ? 8 : size <= 48 ? 12 : 16;
   const borderRadius = size <= 48 ? `min(${radius}px, var(--ow-radius-md, 12px))` : `${radius}px`;
-  return <span className={`product-icon ${bare ? "bare" : ""}`} style={{ width: size, height: size, "--product": app?.color } as CSSProperties} aria-hidden>
+  return <span className={`product-icon ${bare ? "bare" : ""}`} style={{ width: size, height: size, "--product": color ?? app?.color } as CSSProperties} aria-hidden>
     <span style={{ borderRadius }}>
-      <Icon size={glyphSize} filled/>
+      {color && marks && app
+        ? <svg width={glyphSize} height={glyphSize} viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+          <use href={`${marks.sprite}#app-${app.id}`}/>
+        </svg>
+        : <Icon size={glyphSize} filled/>}
     </span>
   </span>;
 }

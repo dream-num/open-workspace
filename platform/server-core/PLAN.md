@@ -161,6 +161,14 @@ Proves: with `modules/drive`, OD2-AT-03 in `apps/api/src/file-parts-unused.test.
 
 Leaves for OD2's next steps: Office naming its pictures with every `mirror` and `save` and releasing the versions it prunes.
 
+## OD3: Upload folders and sending through the documents port
+
+Needs: the contracts of `platform/core` (`file-sending.ts`).
+
+1. `documents.ts`: `uploadFolder(caller, place)` and `sent(caller, files, place)`, both optional for implementations made before. Done
+
+Proves: Drive's answer to both in `apps/api/src/file-sending.test.ts`, on SQLite and PostgreSQL.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

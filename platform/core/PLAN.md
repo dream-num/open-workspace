@@ -92,6 +92,14 @@ Four additions, each optional, for a platform that signs only the time of a post
 - [x] Step 2. Include the requested item, its permitted durations, initial choice and optional display name in the consent view (AGP-023, AGP-032).
 - [x] Step 3. Require every capability to declare acts and resource kinds from `./grant`. Select a conditional act when its input property is present with any value except `false` (AGP-024, AGP-025).
 
+## OD3: The shared picker and sending files
+
+Needs: OD1. Settled with the owner in [decision 0093](../../docs/decisions/0093-one-drive-file-parts-and-one-picker.md), points 5 to 7.
+
+1. `file-sending.ts`: upload places and folders, the record of where a file was sent and its event, the recipients and the answer of the access check, the picker's options and result. Done
+
+Proves: `src/file-sending.test.ts`. Leaves for OD4: the Source filter and `source:` of Drive's query line, which will read `SentPlace`'s app and place.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

@@ -74,6 +74,14 @@ BP1-004. The setup page reads the browser’s secure-context verdict and explain
 
 An installed Admin page can contribute setup help. Once the main model answers, the frame shows Steps and Ask the agent as keyboard-accessible tabs. Switching tabs preserves the current step. The contributed page also opens directly from Admin.
 
+## The shared picker and the dialog of who cannot open a file (OD3)
+
+Every app chooses Drive files through `files/FilePicker.tsx` ([decision 0093](../../docs/decisions/0093-one-drive-file-parts-and-one-picker.md), point 5). It reads the catalog once (`listFiles`) and draws, after Google's picker, the tabs Recent (files by when the person last opened or changed them), My files (their own top level, folders to open), Shared with me (what others shared on its own), Shared drives (the drives, then what is in one) and Upload, with a search over all of them. The app gives core's `FilePickerOptions`: the kinds offered (other kinds are left out, folders stay to be opened), one or many, folders, protected files (shown with the reason and not chosen unless allowed), a limit counting `already`, and `uploadFolder`, the app's own capability that answers its `App/Place` folder; without it there is no Upload tab. An upload goes through `createFile` into that folder and is chosen at once. The rules are `files/picker-logic.ts`, tested without a browser. Sizes keep to the Picker API's bounds and are in [docs/ui/drive.md](../../docs/ui/drive.md#the-shared-picker-od3).
+
+`files/FileAccessDialog.tsx` is the one dialog that says, before files are shown to people, who cannot open which of them. Given a `FileAccessCheck` (or how to find one), it names each file and who cannot open it, and offers: share, with a role among viewer, commenter and editor no higher than the sender's own on every file (`grantable`); go on without sharing; or cancel. Whom it asks about and how it shares are the app's: Chat checks a conversation's members and shares with the conversation or with them (`targets`, `share`), Mail maps addresses to people and names those it cannot give access from here (`shareable: false`); an app whose recipients are people and groups uses Drive's `drive.file.access.check` (`driveAccessCheck`) and shares through `drive.access.grant` (`shareThroughDrive`). The app may give its own words (`title`, `texts`, `shareLabel`, `proceedLabel`). One person and one document is enough: the owner decided on 2026-12-11 that a mention in a document of someone who cannot open it uses this dialog, with "Share with them" and "Mention without notifying" as its two ways on (OD4, MN2), which `proceedLabel` and `onDone({ shared })` carry. A `check` given as a function should be stable between renders; it is asked again when it changes.
+
+The embedded picker of `embed/Picker.tsx` is another thing: a host's page choosing a file in a frame with the session it was issued (AT-02), not an app of the workspace; it is not this picker.
+
 ## Interface
 
 The shell follows Google Workspace: the header with search, the launcher of nine dots and the account picture, measured on Google Drive. The editor shell follows Google's editors. Recorded in `docs/ui/editor.md` and `docs/ui/home.md`; the frames and stylesheets that draw them (both entry and chunk-loaded component skins) are the pack `google`'s.
@@ -81,6 +89,7 @@ The shell follows Google Workspace: the header with search, the launcher of nine
 The rule for following a Google product, and the screens to capture, are in [docs/ui/references.md](../../docs/ui/references.md).
 
 Google's look is one interface pack among those there can be. This part defines what a pack is built against (U2); Google's frames, stylesheets and navigation are in the pack ([interfaces/DESIGN.md](../../interfaces/DESIGN.md)): [docs/design/interface.md](../../docs/design/interface.md), [interfaces/](../../interfaces/README.md).
+
 
 ## Open
 
@@ -96,3 +105,4 @@ Google's look is one interface pack among those there can be. This part defines 
 
 - Voice input on the device opens the microphone twice, once for the capture's meter and once inside the Web Speech API. Giving the recognizer the capture's own track (`start(track)` in Chrome) would make it one; it waits for a browser to try it in.
 - Messages are in catalogs per module and language (G3.1). An administrator's overrides and published packs come with G3.2
+- OD3: the shared picker has not been put beside Google's file picker on screen: that needs the owner's signed-in browser in the Business Plus test organization ([docs/ui/drive.md](../../docs/ui/drive.md#the-shared-picker-od3)). Its sizes come from the Picker API's published bounds only.

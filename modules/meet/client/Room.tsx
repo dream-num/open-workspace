@@ -408,7 +408,8 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
     ...people.map((person) => {
       const mine = person.id === snapshot.you.participant;
       const track = mine ? own.tracks.camera : cameraOf(person.id)?.track;
-      return { key: person.id, name: person.user.name, ...(track ? { track } : {}), ...(mine ? { mirror: true } : {}), speaking: speaks(person.id) };
+      const user = person.kind === "agent" ? undefined : person.user;
+      return { key: person.id, name: person.user.name, user, ...(track ? { track } : {}), ...(mine ? { mirror: true } : {}), speaking: speaks(person.id) };
     }),
   ].slice(0, 4);
   const agentState = (participant: string): AgentState | undefined =>

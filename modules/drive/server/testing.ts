@@ -463,6 +463,9 @@ export function filesRepositoryContract(name: string, make: () => FilesRepositor
     // Whether anyone keeps a draft of a file, which keeps its parts (OD2): one person's is enough, in its organization.
     assert.equal(await store.draftKept(one, "drafted-2"), true);
     assert.equal(await store.draftKept(two, "drafted-2"), false);
+    // Every person's draft of one file, the oldest first, in its organization alone (OD2: the parts they use).
+    assert.deepEqual((await store.fileDrafts(one, "drafted")).map((draft) => [draft.owner, draft.keptAt]), [["grace", 11], ["ada", 13]]);
+    assert.deepEqual(await store.fileDrafts(two, "drafted"), []);
     assert.equal(await store.removeDraft(one, "drafted-2", "ada"), true);
     assert.equal(await store.removeDraft(one, "drafted-2", "ada"), false);
     assert.equal(await store.draftKept(one, "drafted-2"), false);

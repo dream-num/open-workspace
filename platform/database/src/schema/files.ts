@@ -1,5 +1,5 @@
 import type { FileSource, WorkspaceFile } from "@open-workspace/core/files";
-import type { StoredContent, StoredDraft, StoredFilePart, StoredPartDeclaration, StoredUpload } from "@open-workspace/drive-server/repository";
+import type { StoredContent, StoredDraft, StoredFilePart, StoredSentPlace, StoredPartDeclaration, StoredUpload } from "@open-workspace/drive-server/repository";
 import type { Migration } from "./migration.ts";
 
 // Text ids, integer milliseconds and plain columns. PostgreSQL keeps the milliseconds as BIGINT, which the
@@ -106,6 +106,38 @@ const partUsesTables = (integer: string) => `
   );
   ALTER TABLE file_parts ADD COLUMN unused_since ${integer};
   CREATE INDEX file_parts_unused ON file_parts (workspace_id, file_id, unused_since) WHERE unused_since IS NOT NULL;
+`;
+
+// OD3 (decision 0093, points 6 and 7). Each person's upload folders by app and place, `place` empty for the app's own
+// folder; Chat's folders made before (decision 0026) are copied in as the app `chat`, so they and their files stay
+// where they are and are found by Drive's port. `chat_upload_folders` is left as it was and no longer written.
+// And where each file was sent: one row per app, place and sender, which goes with its file.
+const sendingTables = (integer: string) => `
+  CREATE TABLE file_upload_folders (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL,
+    app TEXT NOT NULL,
+    place TEXT NOT NULL,
+    folder_id TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, user_id, app, place)
+  );
+  INSERT INTO file_upload_folders (workspace_id, user_id, app, place, folder_id)
+    SELECT workspace_id, user_id, 'chat', conversation_id, folder_id FROM chat_upload_folders
+    WHERE workspace_id IN (SELECT id FROM workspaces);
+  CREATE TABLE file_sent_places (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    file_id TEXT NOT NULL,
+    app TEXT NOT NULL,
+    place TEXT NOT NULL,
+    sent_by TEXT NOT NULL,
+    name TEXT,
+    first_at ${integer} NOT NULL,
+    last_at ${integer} NOT NULL,
+    times ${integer} NOT NULL,
+    PRIMARY KEY (workspace_id, file_id, app, place, sent_by),
+    FOREIGN KEY (workspace_id, file_id) REFERENCES files (workspace_id, id) ON DELETE CASCADE
+  );
+  CREATE INDEX file_sent_places_place ON file_sent_places (workspace_id, app, place);
 `;
 
 export const filesMigrations: Migration[] = [{
@@ -251,7 +283,17 @@ export const filesMigrations: Migration[] = [{
 }, { id: 180, name: "resumable uploads", sqlite: uploadsTable("INTEGER"), postgres: uploadsTable("BIGINT") },
 { id: 219, name: "drafts kept on a conflict", sqlite: draftsTable("INTEGER"), postgres: draftsTable("BIGINT") },
 { id: 826, name: "parts a file owns", sqlite: partsTable("INTEGER"), postgres: partsTable("BIGINT") },
-{ id: 831, name: "the parts a file's content uses", sqlite: partUsesTables("INTEGER"), postgres: partUsesTables("BIGINT") }];
+{ id: 831, name: "the parts a file's content uses", sqlite: partUsesTables("INTEGER"), postgres: partUsesTables("BIGINT") },
+{ id: 835, name: "upload folders by app and place, and where files were sent", sqlite: sendingTables("INTEGER"), postgres: sendingTables("BIGINT") }];
+
+/** A row of `file_sent_places`, as both databases hand it back. */
+export interface SentPlaceRow {
+  file_id: string; app: string; place: string; sent_by: string; name: string | null; first_at: number | string; last_at: number | string; times: number | string;
+}
+export const storedSentPlace = (row: SentPlaceRow): StoredSentPlace => ({
+  fileId: row.file_id, app: row.app, place: row.place, ...(row.name !== null ? { name: row.name } : {}), by: row.sent_by,
+  firstAt: Number(row.first_at), lastAt: Number(row.last_at), times: Number(row.times),
+});
 
 /** A row of `file_contents`, as both databases hand it back. */
 export interface ContentRow { kind: StoredContent["kind"]; body: string | null; media_type: string | null; blob_key: string | null; size: number | null; sha256: string | null }

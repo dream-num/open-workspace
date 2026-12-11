@@ -18,6 +18,7 @@ import {
   catalogQuery, contentColumns, contentValues, draftColumns, draftValues, fileColumns, fileEntry, fileValues, legacyKeys, markOf, ownedEntry, partColumns, partDeclarationColumns,
   partDeclarationValues, partValues, storedContent, storedDraft, storedPart, storedPartDeclaration, storedUpload, uploadColumns, uploadValues,
   type ContentRow, type DraftRow, type FileRow, type MarkRow, type PartDeclarationRow, type PartRow, type UploadRow,
+  storedSentPlace, type SentPlaceRow,
 } from "../schema/files.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
@@ -250,6 +251,29 @@ function catalog(database: PostgresDatabase, reads: string[], bounded = false): 
         WHERE EXISTS (SELECT 1 FROM files WHERE workspace_id = $1 AND id = $2)
         ON CONFLICT (workspace_id, file_id, name) DO NOTHING
       `, values)).rowCount ?? 0) > 0;
+    },
+    async uploadFolder(on, workspace, user, app, place) {
+      const [row] = (await on.query<{ folder_id: string }>("SELECT folder_id FROM file_upload_folders WHERE workspace_id = $1 AND user_id = $2 AND app = $3 AND place = $4", [workspace, user, app, place])).rows;
+      return row?.folder_id;
+    },
+    // Of two claims at once one wins: the first only where there is none, a replacement only of the folder it read.
+    async claimUploadFolder(on, workspace, user, app, place, folder, previous) {
+      return ((previous === undefined
+        ? await on.query("INSERT INTO file_upload_folders (workspace_id, user_id, app, place, folder_id) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (workspace_id, user_id, app, place) DO NOTHING", [workspace, user, app, place, folder])
+        : await on.query("UPDATE file_upload_folders SET folder_id = $1 WHERE workspace_id = $2 AND user_id = $3 AND app = $4 AND place = $5 AND folder_id = $6", [folder, workspace, user, app, place, previous])).rowCount ?? 0) > 0;
+    },
+    // A record belongs to a file of the same organization; a sending again counts once more and keeps the newer name.
+    async recordSent(on, workspace, fileId, sent) {
+      return ((await on.query(`
+        INSERT INTO file_sent_places (workspace_id, file_id, app, place, sent_by, name, first_at, last_at, times)
+        SELECT $1, $2, $3, $4, $5, $6, $7, $7, 1 WHERE EXISTS (SELECT 1 FROM files WHERE workspace_id = $1 AND id = $2)
+        ON CONFLICT (workspace_id, file_id, app, place, sent_by) DO UPDATE SET name = COALESCE(EXCLUDED.name, file_sent_places.name),
+          last_at = GREATEST(file_sent_places.last_at, EXCLUDED.last_at), times = file_sent_places.times + 1
+      `, [workspace, fileId, sent.app, sent.place, sent.by, sent.name ?? null, sent.at])).rowCount ?? 0) > 0;
+    },
+    async sentPlaces(on, workspace, fileId) {
+      // By code unit, as SQLite orders text, whatever the database's collation is.
+      return (await on.query<SentPlaceRow>('SELECT * FROM file_sent_places WHERE workspace_id = $1 AND file_id = $2 ORDER BY last_at DESC, app COLLATE "C", place COLLATE "C", sent_by COLLATE "C"', [workspace, fileId])).rows.map(storedSentPlace);
     },
     async partTotals(on, workspace, fileId) {
       const [row] = (await on.query<{ count: string | number; bytes: string | number }>(

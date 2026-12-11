@@ -18,6 +18,7 @@ import {
   catalogQuery, contentColumns, contentValues, draftColumns, draftValues, fileColumns, fileEntry, fileValues, markOf, ownedEntry, partColumns, partDeclarationColumns,
   partDeclarationValues, partValues, storedContent, storedDraft, storedPart, storedPartDeclaration, storedUpload, uploadColumns, uploadValues,
   type ContentRow, type DraftRow, type FileRow, type MarkRow, type PartDeclarationRow, type PartRow, type UploadRow,
+  storedSentPlace, type SentPlaceRow,
 } from "../schema/files.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
@@ -236,6 +237,28 @@ export function sqliteFiles(database: SqliteDatabase): FilesRepository {
         INSERT INTO file_parts (${partColumns.join(", ")}) SELECT ${partColumns.map(() => "?").join(", ")} WHERE EXISTS (SELECT 1 FROM files WHERE workspace_id = ? AND id = ?)
         ON CONFLICT (workspace_id, file_id, name) DO NOTHING
       `).run(...partValues(workspace, part), workspace, part.fileId).changes > 0;
+    },
+    uploadFolder(workspace, user, app, place) {
+      const row = database.prepare("SELECT folder_id FROM file_upload_folders WHERE workspace_id = ? AND user_id = ? AND app = ? AND place = ?").get(workspace, user, app, place) as { folder_id: string } | undefined;
+      return row?.folder_id;
+    },
+    // Of two claims at once one wins: the first only where there is none, a replacement only of the folder it read.
+    claimUploadFolder(workspace, user, app, place, folder, previous) {
+      return (previous === undefined
+        ? database.prepare("INSERT INTO file_upload_folders (workspace_id, user_id, app, place, folder_id) VALUES (?, ?, ?, ?, ?) ON CONFLICT (workspace_id, user_id, app, place) DO NOTHING").run(workspace, user, app, place, folder)
+        : database.prepare("UPDATE file_upload_folders SET folder_id = ? WHERE workspace_id = ? AND user_id = ? AND app = ? AND place = ? AND folder_id = ?").run(folder, workspace, user, app, place, previous)).changes > 0;
+    },
+    // A record belongs to a file of the same organization; a sending again counts once more and keeps the newer name.
+    recordSent(workspace, fileId, sent) {
+      return database.prepare(`
+        INSERT INTO file_sent_places (workspace_id, file_id, app, place, sent_by, name, first_at, last_at, times)
+        SELECT ?, ?, ?, ?, ?, ?, ?, ?, 1 WHERE EXISTS (SELECT 1 FROM files WHERE workspace_id = ? AND id = ?)
+        ON CONFLICT (workspace_id, file_id, app, place, sent_by) DO UPDATE SET name = COALESCE(excluded.name, file_sent_places.name),
+          last_at = MAX(file_sent_places.last_at, excluded.last_at), times = file_sent_places.times + 1
+      `).run(workspace, fileId, sent.app, sent.place, sent.by, sent.name ?? null, sent.at, sent.at, workspace, fileId).changes > 0;
+    },
+    sentPlaces(workspace, fileId) {
+      return (database.prepare("SELECT * FROM file_sent_places WHERE workspace_id = ? AND file_id = ? ORDER BY last_at DESC, app, place, sent_by").all(workspace, fileId) as SentPlaceRow[]).map(storedSentPlace);
     },
     partTotals(workspace, fileId) {
       const row = database.prepare("SELECT COUNT(*) AS count, COALESCE(SUM(size), 0) AS bytes FROM file_parts WHERE workspace_id = ? AND file_id = ?").get(workspace, fileId) as { count: number; bytes: number };

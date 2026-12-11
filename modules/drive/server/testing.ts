@@ -362,6 +362,61 @@ export function filesRepositoryContract(name: string, make: () => FilesRepositor
     assert.deepEqual(await store.partUses(one, "d1"), []);
   });
 
+  test(`${name}: an upload folder is a person's, by app and place, claimed once and replaced only as it was read (OD3)`, async () => {
+    const store = await make();
+    assert.equal(await store.uploadFolder(one, "ada", "chat", "c1"), undefined);
+    assert.equal(await store.claimUploadFolder(one, "ada", "chat", "", "top"), true);
+    assert.equal(await store.claimUploadFolder(one, "ada", "chat", "c1", "f1"), true);
+    // A second claim of a place that has one loses, and reads the first.
+    assert.equal(await store.claimUploadFolder(one, "ada", "chat", "c1", "f2"), false);
+    assert.equal(await store.uploadFolder(one, "ada", "chat", "c1"), "f1");
+    assert.equal(await store.uploadFolder(one, "ada", "chat", ""), "top");
+    // A replacement wins only over the folder it read.
+    assert.equal(await store.claimUploadFolder(one, "ada", "chat", "c1", "f3", "stale"), false);
+    assert.equal(await store.claimUploadFolder(one, "ada", "chat", "c1", "f3", "f1"), true);
+    assert.equal(await store.uploadFolder(one, "ada", "chat", "c1"), "f3");
+    // Another person, another app and another organization each have their own.
+    assert.equal(await store.uploadFolder(one, "grace", "chat", "c1"), undefined);
+    assert.equal(await store.uploadFolder(one, "ada", "mail", "c1"), undefined);
+    assert.equal(await store.uploadFolder(two, "ada", "chat", "c1"), undefined);
+    // A claim in a change that fails is not kept.
+    await assert.rejects(store.atomically(async (inside) => {
+      assert.equal(await inside.claimUploadFolder(one, "ada", "mail", "m1", "fm"), true);
+      throw new Error("the change failed");
+    }), /the change failed/);
+    assert.equal(await store.uploadFolder(one, "ada", "mail", "m1"), undefined);
+  });
+
+  test(`${name}: where a file was sent is its file's, counted per app, place and sender, and goes with the file (OD3)`, async () => {
+    const store = await make();
+    await store.put(one, "ada", entry("s1", { kind: "doc" }));
+    await store.put(two, "grace", entry("sg", { kind: "doc" }));
+    assert.deepEqual(await store.sentPlaces(one, "s1"), []);
+    assert.equal(await store.recordSent(one, "s1", { app: "chat", place: "c1", name: "Launch", by: "ada", at: 10 }), true);
+    assert.equal(await store.recordSent(one, "s1", { app: "chat", place: "c1", by: "ada", at: 30 }), true);
+    assert.equal(await store.recordSent(one, "s1", { app: "chat", place: "c1", name: "Launch day", by: "ada", at: 20 }), true);
+    assert.equal(await store.recordSent(one, "s1", { app: "mail", place: "ada@example.com", by: "grace", at: 5_000_000_000_000 }), true);
+    assert.deepEqual(plain(await store.sentPlaces(one, "s1")), [
+      { fileId: "s1", app: "mail", place: "ada@example.com", by: "grace", firstAt: 5_000_000_000_000, lastAt: 5_000_000_000_000, times: 1 },
+      { fileId: "s1", app: "chat", place: "c1", name: "Launch day", by: "ada", firstAt: 10, lastAt: 30, times: 3 },
+    ]);
+    // Nothing is recorded on a file of another organization, or none, and another organization reads nothing.
+    assert.equal(await store.recordSent(two, "s1", { app: "chat", place: "c9", by: "grace", at: 1 }), false);
+    assert.equal(await store.recordSent(one, "no-such-file", { app: "chat", place: "c9", by: "ada", at: 1 }), false);
+    assert.deepEqual(await store.sentPlaces(two, "s1"), []);
+    assert.equal(await store.recordSent(two, "sg", { app: "chat", place: "c9", by: "grace", at: 1 }), true);
+    // A record made in a change that fails is not kept.
+    await assert.rejects(store.atomically(async (inside) => {
+      assert.equal(await inside.recordSent(one, "s1", { app: "copilot", place: "r1", by: "ada", at: 40 }), true);
+      throw new Error("the change failed");
+    }), /the change failed/);
+    assert.equal((await store.sentPlaces(one, "s1")).length, 2);
+    // The records go with their file.
+    await store.remove(one, ["s1"]);
+    assert.deepEqual(await store.sentPlaces(one, "s1"), []);
+    assert.equal((await store.sentPlaces(two, "sg")).length, 1);
+  });
+
   test(`${name}: a change made atomically is kept whole or not at all`, async () => {
     const store = await make();
     await store.atomically(async (inside) => {

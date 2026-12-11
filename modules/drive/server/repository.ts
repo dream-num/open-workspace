@@ -65,6 +65,18 @@ export interface StoredPartDeclaration {
 /** A name a kept version of a file's content uses, with the latest declared revision that names it (OD2). */
 export interface StoredPartUse { name: string; revision: number }
 
+/** One app's place a file was sent in, by one person, as it is stored (OD3). */
+export interface StoredSentPlace {
+  fileId: string;
+  app: string;
+  place: string;
+  name?: string;
+  by: string;
+  firstAt: number;
+  lastAt: number;
+  times: number;
+}
+
 /** An entry of an organization's catalog with whose it is. */
 export type OwnedFile = WorkspaceFile & { owner: string; ownerName?: string };
 
@@ -298,6 +310,24 @@ export interface FilesRepository {
   partTotals(workspace: string, fileId: string): Promise<{ count: number; bytes: number }>;
   /** The bytes of each file's parts in the organization, by file, for the storage each file counts in (OD1, BP26). */
   partSizes(workspace: string): Promise<Record<string, number>>;
+  /**
+   * The folder a person keeps for uploads from an app's place (OD3, decision 0093): `place` is the place, or `""` for
+   * the app's own folder the places' are in. Chat's folders made before OD3 are found here as the app `chat`.
+   */
+  uploadFolder(workspace: string, user: string, app: string, place: string): Promise<string | undefined>;
+  /**
+   * Keeps `folder` as that place's folder: when `previous` is undefined only if there is none yet, otherwise only if it
+   * is still `previous`. Answers whether it was kept, so that of two calls at once one wins and the other reads it.
+   */
+  claimUploadFolder(workspace: string, user: string, app: string, place: string, folder: string, previous?: string): Promise<boolean>;
+  /**
+   * Records that `by` sent a file of the organization in an app's place at `at` (OD3): a new record the first time,
+   * otherwise the place's name, the last time and one more time. A file of another organization, or none, records
+   * nothing; answers whether it recorded. The records go with their file.
+   */
+  recordSent(workspace: string, fileId: string, sent: { app: string; place: string; name?: string; by: string; at: number }): Promise<boolean>;
+  /** Where a file of the organization was sent, the most recent first. */
+  sentPlaces(workspace: string, fileId: string): Promise<StoredSentPlace[]>;
   /** What a file of the organization has declared of the parts its content uses, when it ever did (OD2). */
   partDeclaration(workspace: string, fileId: string): Promise<StoredPartDeclaration | undefined>;
   /** Keeps a file's declaration, replacing the one it had. A file of another organization, or none, keeps nothing. */

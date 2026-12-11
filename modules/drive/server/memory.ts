@@ -6,7 +6,7 @@ import {
 } from "@open-workspace/core/team-drives";
 import type {
   FileMark, FilesRepository, StoredContent, StoredDraft, StoredFileApproval, StoredFileApprovalHistory,
-  StoredFileApprovalStep, StoredFileLabel, StoredFileLock, StoredFilePart, StoredFileVersion, StoredOrganizePlan, StoredPartDeclaration, StoredUpload,
+  StoredFileApprovalStep, StoredFileLabel, StoredFileLock, StoredFilePart, StoredFileVersion, StoredOrganizePlan, StoredPartDeclaration, StoredSentPlace, StoredUpload,
 } from "./repository.ts";
 
 /*
@@ -33,6 +33,10 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
   // What a file's content declared of the parts it uses (OD2), by the file's id, and the names its kept versions use.
   let partDeclarations = new Map<string, StoredPartDeclaration>();
   let partUses = new Map<string, Map<string, number>>();
+  // OD3: each person's upload folders by app and place, and where each file was sent, by the file's id.
+  let uploadFolders = new Map<string, string>();
+  let sentPlaces = new Map<string, StoredSentPlace[]>();
+  const uploadFolderKey = (workspace: string, user: string, app: string, place: string) => [workspace, user, app, place].join("\u0000");
   let drives = new Map<string, Pick<TeamDrive, "settings" | "locks" | "settingsVersion"> & { governance: TeamDriveGovernance }>();
   let members = new Map<string, Map<string, TeamDriveMember["role"] | null>>();
   let publishSubmissionsMap = new Map<string, DrivePublishSubmission>();
@@ -258,6 +262,7 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
         files.delete(id);
         contents.delete(id);
         parts.delete(id);
+        sentPlaces.delete(id);
         partDeclarations.delete(id);
         partUses.delete(id);
         drives.delete(id);
@@ -336,6 +341,38 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
       const { unusedSince: _unusedSince, ...row } = part;
       parts.set(part.fileId, new Map(owned).set(part.name, structuredClone(row)));
       return true;
+    },
+    async uploadFolder(workspace, user, app, place) {
+      await pause();
+      return uploadFolders.get(uploadFolderKey(workspace, user, app, place));
+    },
+    async claimUploadFolder(workspace, user, app, place, folder, previous) {
+      writing();
+      await pause();
+      const key = uploadFolderKey(workspace, user, app, place);
+      if (uploadFolders.get(key) !== previous) return false;
+      uploadFolders.set(key, folder);
+      return true;
+    },
+    async recordSent(workspace, fileId, sent) {
+      writing();
+      await pause();
+      if (files.get(fileId)?.workspace !== workspace) return false;
+      const kept = sentPlaces.get(fileId) ?? [];
+      const found = kept.find((entry) => entry.app === sent.app && entry.place === sent.place && entry.by === sent.by);
+      // A new list each time, so that a change that fails puts back the records as they were (`atomically`).
+      const next = found
+        ? kept.map((entry) => entry === found ? { ...entry, ...(sent.name !== undefined ? { name: sent.name } : {}), lastAt: Math.max(entry.lastAt, sent.at), times: entry.times + 1 } : entry)
+        : [...kept, { fileId, app: sent.app, place: sent.place, ...(sent.name !== undefined ? { name: sent.name } : {}), by: sent.by, firstAt: sent.at, lastAt: sent.at, times: 1 }];
+      sentPlaces.set(fileId, next);
+      return true;
+    },
+    async sentPlaces(workspace, fileId) {
+      await pause();
+      if (files.get(fileId)?.workspace !== workspace) return [];
+      const order = (left: string, right: string) => left < right ? -1 : left > right ? 1 : 0;
+      return [...sentPlaces.get(fileId) ?? []].sort((left, right) => right.lastAt - left.lastAt || order(left.app, right.app) || order(left.place, right.place) || order(left.by, right.by))
+        .map((entry) => ({ ...entry }));
     },
     async partTotals(workspace, fileId) {
       await pause();
@@ -716,7 +753,7 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
     async atomically(change) {
       const before = {
         minutesDocuments: new Map(minutesDocuments), firstDayWithdrawals: new Set(firstDayWithdrawals), firstDayPairs: new Map(firstDayPairs),
-        files: new Map(files), contents: new Map(contents), parts: new Map(parts), partDeclarations: new Map(partDeclarations), partUses: new Map(partUses), marks: new Map(marks), drives: new Map(drives), members: new Map(members),
+        files: new Map(files), contents: new Map(contents), parts: new Map(parts), uploadFolders: new Map(uploadFolders), sentPlaces: new Map(sentPlaces), partDeclarations: new Map(partDeclarations), partUses: new Map(partUses), marks: new Map(marks), drives: new Map(drives), members: new Map(members),
         publishSubmissionsMap: new Map(publishSubmissionsMap),
         uploads: new Map(uploads), drafts: new Map(drafts), labelDefs: new Map(labelDefs), fileLabelMap: new Map(fileLabelMap),
         organizePlans: new Map(organizePlans), fileVersionsMap: new Map(fileVersionsMap), fileLocksMap: new Map(fileLocksMap),
@@ -732,6 +769,8 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
         files = before.files;
         contents = before.contents;
         parts = before.parts;
+        uploadFolders = before.uploadFolders;
+        sentPlaces = before.sentPlaces;
         partDeclarations = before.partDeclarations;
         partUses = before.partUses;
         marks = before.marks;

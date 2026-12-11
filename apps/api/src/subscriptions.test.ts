@@ -185,6 +185,9 @@ test("an address away for a while is tried again with the same id, and the curso
   const log = await ok<DeliveryView[]>("workspace.delivery.list", { subscription: subscription.id, limit: 50 }, sync.headers);
   assert.ok(log.some((entry) => entry.outcome === "retrying" && entry.status === 503 && entry.retryAt! - entry.at === 1000), "the log keeps what the address asked for");
 
+  const newest = await ok<EventPage>("workspace.event.list", { subscription: subscription.id, newestFirst: true, limit: 2 }, sync.headers);
+  assert.deepEqual(newest.events.map(event => event.subject), missed.map(file => file.id).reverse());
+
   // The cursor: from the last event the receiver had before it went away, each missed event once, oldest first.
   const page = await ok<EventPage>("workspace.event.list", { subscription: subscription.id, after: before.event.id }, sync.headers);
   assert.deepEqual(page.events.map((event) => event.subject), missed.map((file) => file.id));

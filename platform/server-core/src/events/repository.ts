@@ -20,7 +20,7 @@ export interface OutboxRepository {
   /** Forgets events handed on before a time. */
   purge(dispatchedBefore: number): Promise<void>;
   /** An organization's events, newest first. */
-  list(filter: { workspace: string; type?: string; before?: string; limit: number; reader?: { id: string; kind: string } }): Promise<EventEnvelope[]>;
+  list(filter: { workspace: string; type?: string; before?: string; since?: number; limit: number; reader?: { id: string; kind: string } }): Promise<EventEnvelope[]>;
   /**
    * An organization's events in the order they were published, oldest first, for a reader that goes on from a cursor
    * (X1): those after the event `after`, and none published before `since`. An `after` that is not kept reads from
@@ -61,10 +61,10 @@ export function memoryOutbox(): OutboxRepository {
     async get(id) { const row = rows.find((entry) => entry.event.id === id); return row && structuredClone(row.event); },
     async position(workspace, id) { return rows.find(row => row.event.workspace === workspace && row.event.id === id)?.position; },
     async purge(before) { rows = rows.filter((row) => row.dispatchedAt === undefined || row.dispatchedAt >= before); },
-    async list({ workspace, type, before, limit, reader }) {
-      const mine = rows.filter((row) => row.event.workspace === workspace && (!type || row.event.type === type));
-      const end = before === undefined ? mine.length : mine.findIndex((row) => row.event.id === before);
-      return mine.slice(0, end < 0 ? mine.length : end).reverse()
+    async list({ workspace, type, before, since, limit, reader }) {
+      const end = before === undefined ? rows.length : rows.findIndex(row => row.event.id === before);
+      return rows.slice(0, Math.max(0, end)).reverse()
+        .filter(row => row.event.workspace === workspace && (!type || row.event.type === type) && (since === undefined || row.at >= since))
         .filter(row => !reader || eventForActor(row.event, reader.id, reader.kind)).slice(0, limit).map(row => structuredClone(row.event));
     },
     async following({ workspace, after, since, limit }) {

@@ -566,9 +566,11 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(refilled.file, readyTranscript.driveFile!.file);
     await eventually(async () => observed, (evs) => evs.some((e) => e.type === "transcription.transcript.filed"), "transcription.transcript.filed");
 
-    // Organizer and invited colleague Bob can read the filed Drive transcript doc; uninvited outsider is refused!
+    // Filing grants no access to invitees. Sharing explicitly grants Bob a copy he can read.
     const adaDoc = await ok("office.doc.read", { id: readyTranscript.driveFile!.file }, ada);
     assert.match(JSON.stringify(adaDoc), /420k|screen-sharing guide/i);
+    assert.notEqual((await app.capability("office.doc.read", { id: readyTranscript.driveFile!.file }, bob)).status, 200);
+    await ok("transcription.transcript.file", { transcript: transcriptId, shareWithInvitees: true }, ada);
     const bobDoc = await ok("office.doc.read", { id: readyTranscript.driveFile!.file }, bob);
     assert.match(JSON.stringify(bobDoc), /420k|screen-sharing guide/i);
     assert.notEqual((await app.capability("office.doc.read", { id: readyTranscript.driveFile!.file }, outsider)).status, 200);

@@ -5,7 +5,7 @@
 .panel-button:hover { background: var(--ow-color-state-hover-variant); color: var(--ow-color-on-surface); }
 .panel-button[aria-pressed="true"] { background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); }
 .panel-button:focus-visible { outline: 2px solid var(--ow-color-focus-ring); outline-offset: 2px; }
-.panel-button[data-panel="copilot"] { position: relative; width: var(--ow-control-height-44); height: var(--ow-control-height-44); }
+.panel-button[data-panel="copilot"] { position: relative; }
 .panel-button[data-panel="copilot"]:is(:hover, [aria-pressed="true"]) { background: transparent; }
 .panel-button[data-panel="copilot"] img { width: var(--ow-control-height-20); height: var(--ow-control-height-20); }
 .panel-button[data-panel="copilot"]::before {

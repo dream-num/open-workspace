@@ -140,6 +140,7 @@ export default {
   "drive.folderUnavailable": "文件夹不可用。",
   "drive.folderUpload": "上传文件夹",
   "drive.gridLayout": "网格布局",
+  "drive.quickGuide": "云端硬盘快速指南",
   "drive.help": "帮助",
   "drive.itemsDeletedForever": "{count, plural, other {已永久删除 # 项}}",
   "drive.itemsMoved": "{count, plural, other {已移动 # 项}}",

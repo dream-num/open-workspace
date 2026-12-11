@@ -252,6 +252,13 @@ function CalendarGrid({ app, route }: AppPageProps) {
           ));
           return;
         }
+        // A freshly created or moved event can reach its detail link before the live list for this day refreshes.
+        const latest = await calendarApi.events({ from, to, timeZone: zone });
+        if (!active) return;
+        if (findMatchingOccurrence(latest, { calendarId: targetCalendarId, eventId: targetEventId, occurrence: targetOccurrence })) {
+          setOccurrences(latest);
+          return;
+        }
         openedEvent.current = route;
         setDialog(undefined);
         setHighlightedOccurrenceId(undefined);
@@ -265,7 +272,7 @@ function CalendarGrid({ app, route }: AppPageProps) {
       }
     })();
     return () => { active = false; };
-  }, [route, calendarAnchor, occurrences, occurrencesWindow, windowKey, days, zone, me, t]);
+  }, [route, calendarAnchor, occurrences, occurrencesWindow, windowKey, from, to, days, zone, me, t]);
   const placeDateRef = useRef(place.date);
   placeDateRef.current = place.date;
   useEffect(() => {
@@ -297,6 +304,16 @@ function CalendarGrid({ app, route }: AppPageProps) {
     });
     return () => { active = false; };
   }, [invite, calendarsReady]);
+
+  useEffect(() => {
+    const [path, search] = route.split("?");
+    const params = new URLSearchParams(search);
+    if (!calendarsReady || params.get("create") !== "meeting") return;
+    setDialog({ kind: "new", draft: { date: placeDateRef.current, addMeeting: true } });
+    params.delete("create");
+    window.history.replaceState(null, "", "#" + path + (params.size ? "?" + params : ""));
+    window.dispatchEvent(new Event("hashchange"));
+  }, [route, calendarsReady]);
 
   const [snack, setSnack] = useState<string>();
   const [problem, setProblem] = useState<string>();

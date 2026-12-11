@@ -173,18 +173,19 @@ function Templates({ onPick, onCancel }: { onPick(text: SkillText & { template: 
   </section>;
 }
 
-export function Skills({ open: first }: { open?: string } = {}) {
+const blank = { name: "", description: "", instructions: "" };
+
+export function Skills({ open: first, create }: { open?: string; create?: boolean } = {}) {
   const t = useT();
   const modelsConfigured = useModelsConfigured();
   const { skills, error } = useSkills();
-  const [editing, setEditing] = useState<Editing | undefined>(first ? { kind: "open", id: first } : undefined);
+  const [editing, setEditing] = useState<Editing | undefined>(first ? { kind: "open", id: first } : create ? { kind: "new", text: blank } : undefined);
   const [mode, setMode] = useState<"describe" | "templates">();
   if (!modelsConfigured) {
     return <div className="cp-skills" data-testid="skills-no-model">
       <p className="cp-note" role="status">{t("copilot.bp29.common.modelUnavailable")}</p>
     </div>;
   }
-  const blank = { name: "", description: "", instructions: "" };
   if (editing?.kind === "open") return <SkillEditor key={editing.id} id={editing.id} onClose={() => setEditing(undefined)} onOpen={(id) => setEditing({ kind: "open", id })}/>;
   if (editing?.kind === "new") return <NewSkill start={editing.text} onMade={(view) => setEditing({ kind: "open", id: view.id })} onCancel={() => setEditing(undefined)}/>;
   if (mode === "describe") return <Describe onDrafted={(text) => { setMode(undefined); setEditing({ kind: "new", text }); }} onCancel={() => setMode(undefined)}/>;

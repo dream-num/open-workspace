@@ -3,6 +3,7 @@ import { navigation } from "./arrange/navigation";
 import { EditorFrame } from "./frames/EditorFrame";
 import { HomeFrame } from "./frames/HomeFrame";
 import { ShellBarFrame } from "./frames/ShellBarFrame";
+import productSprite from "./product-marks.svg?no-inline";
 import { tokens } from "./tokens";
 
 /**
@@ -44,6 +45,17 @@ export const google: InterfacePack = {
     style: "outlined",
     weight: 400,
     opticalSizes: [20, 24, 48],
+    products: {
+      sprite: productSprite,
+      colors: {
+        company: "#5069ca", mail: "#f56858", meet: "#097f96", chat: "#1aab73",
+        contacts: "#4f89fa", groups: "#7746c0", drive: "#22a2b2", calendar: "#3267da",
+        flows: "#b37af6", media: "#e878ab", approvals: "#148b5b",
+        admin: "#465979", notifications: "#bc7510", settings: "#69799c",
+        security: "#148b5b", connections: "#097f96", connect: "#7746c0",
+        "my-learning": "#98602d", "platform-link": "#4f89fa", "platform-task": "#5069ca", requests: "#be8b4f",
+      },
+    },
   },
   arrange: { navigation },
 };

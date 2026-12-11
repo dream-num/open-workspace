@@ -1,6 +1,6 @@
 # Icon palette for the Google interface pack
 
-Use this palette when designing icons for the `google` skin of Open Workspace. It covers the two workspace actions, nine native apps and the files people upload. Other interface packs choose their own visual identity. The colors below are sRGB hex values.
+Use this palette when designing icons for the `google` skin of Open Workspace. It covers the workspace identity, actions, apps, account destinations and the files people upload. Other interface packs choose their own visual identity. The colors below are sRGB hex values.
 
 ## Interface and action marks
 
@@ -12,11 +12,13 @@ Use this palette when designing icons for the `google` skin of Open Workspace. I
 | Agent halo, aqua | `#83D9F2` | `#72C6E6` |
 | Agent halo, lilac | `#ADC7FF` | `#9DAEEA` |
 
+The workspace monogram is a folded W on a 32-unit canvas. Three solid planes leave open seams between the folds. Entry pages use the on-surface color of the active workspace theme. The standalone browser tab icon follows the browser color scheme. Both render the same [artwork](../../public/favicon.svg).
+
 **Create.** The flat-ended plus uses violet `#B37AF6` on top, blue `#5C99FF` on the right, cyan `#02B6CA` below and orange `#FD8B3F` on the left. Four solid arms meet at a diagonal joint. The blank template uses a 56 px mark and Drive's New button uses 24 px.
 
 **Agent.** The symmetrical four-point star uses coral `#F56858` at the top, cyan `#02B6CA` on the left, violet `#B37AF6` on the right and blue `#5C99FF` at the bottom. Rose `#E878AB` and periwinkle `#9A86FC` connect the top and bottom colors. Keep the 20 px star stationary inside a 44 px button. The 40 px halo expands over 220 ms on hover or keyboard focus, stays visible while pressed and fades over 120 ms on exit. Reduced motion shows the state immediately. The personal avatar belongs inside the panel.
 
-The star and plus keep their hues across themes. The halo uses the pack's `--ow-color-agent-rim-blue`, `--ow-color-agent-rim-aqua` and `--ow-color-agent-rim-lilac` tokens. [Agent artwork](../../modules/copilot/client/agent-entry.svg) · [Interaction styles](../../interfaces/google/skin/panels.css)
+The star and plus keep their hues across themes. The halo uses the pack's `--ow-color-agent-rim-blue`, `--ow-color-agent-rim-aqua` and `--ow-color-agent-rim-lilac` tokens. [Agent artwork](../../platform/client-core/src/agent-entry.svg) · [Interaction styles](../../interfaces/google/skin/panels.css)
 
 ## Native apps
 
@@ -33,6 +35,31 @@ The star and plus keep their hues across themes. The halo uses the pack's `--ow-
 | Sites | `#5069CA` | Browser navigation and page blocks |
 
 For a product tile, mix 14% base color into the theme surface. The glyph mixes 82% base color with 18% icon shade. That shade is black in light mode and white in dark mode. At 20 px and below, use the bare glyph at 88% base color with 12% icon shade. In a new design, keep the shape identifiable in monochrome, particularly for Sheets and Smart Tables. [Product icon styles](../../interfaces/google/skin/shell.css)
+
+## Workspace apps and account destinations
+
+The launcher draws a 24 px glyph on a 40 px tile. Dense placements draw the same silhouette at 16 px without the tile. Account navigation uses the 20 px bare mark. Command and status icons continue to use the pack's Material Symbols. The workspace app artwork uses a 24-unit canvas with one main silhouette and, where needed, a second plane. The grid and optical balance follow [Material product icon keylines](https://m1.material.io/style/icons.html). The distinction between system, launch and file marks and the emphasis on legibility at small sizes follow [Fluent 2 iconography](https://fluent2.microsoft.design/iconography).
+
+| App | Base | Recognition cue | App | Base | Recognition cue |
+| --- | --- | --- | --- | --- | --- |
+| Drive | `#22A2B2` | Open folder | Mail | `#F56858` | Envelope and flap |
+| Chat | `#1AAB73` | Two speech bubbles | Meet | `#097F96` | Camera and play cutout |
+| Calendar | `#3267DA` | Bound calendar | Contacts | `#4F89FA` | Indexed address book |
+| Groups | `#7746C0` | Two people | Company | `#5069CA` | Roof and doorway |
+| Images | `#E878AB` | Framed landscape | Flows | `#B37AF6` | Fork and three nodes |
+| Approvals | `#148B5B` | Rubber stamp | Decisions | `#3267DA` | Solid D with a check cut into the bowl |
+| Admin | `#465979` | Shield and bars | Notifications | `#BC7510` | Ringing bell |
+| Settings | `#69799c` | Two sliders | My agents | Agent spectrum | Four-point entry star |
+| Signing in and security | `#148B5B` | Closed padlock | Connections | `#097F96` | Chain links |
+| Connect an assistant | `#7746C0` | Plug and star | My learning | `#98602d` | Open book |
+| Link chat account | `#4F89FA` | Chat bubble and link | Agent task | `#5069CA` | Clipboard and check |
+| Requests | `#BE8B4F` | Inbox and arrow | | | |
+
+The Decisions mark is a solid D with one check cut out of its center. The vertical edge and rounded bowl use one ink at every size. My agents and the header’s agent button share the four-point star artwork above. A specific agent uses its personal avatar. [Decisions artwork](../../modules/decisions/client/product-mark.svg)
+
+On phones the product name remains the home link’s accessible label when only the mark fits. In the account drawer, unselected marks keep their product ink and group labels use the same 11 px text as the desktop rail. At 320 px the product bar can wrap its actions so the account and launcher remain within reach.
+
+An installed app with personal artwork keeps that identity. An app outside this palette uses the icon and color in its manifest. [Workspace app artwork](../../interfaces/google/product-marks.svg)
 
 ## Uploaded files
 

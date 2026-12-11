@@ -50,6 +50,15 @@ export function searchCursor(context: ExecutionContext, type: string, input: Kno
     from: input.from ?? "", to: input.to ?? "", field: input.field ?? "", place: JSON.stringify(input.place ?? null) });
 }
 
+/** Keep product search aliases such as English "resume" for "résumé" without changing the quoted text. */
+export function productIndexWords(words: string[], language: string) {
+  const rules = searchRules(language);
+  return words.flatMap(word => {
+    const alias = rules.fold(word);
+    return alias && alias !== word ? [word, alias] : [word];
+  });
+}
+
 export function productMatcher(input: KnowledgeSearchInput) {
   const person = input.person?.trim().toLowerCase();
   const phrase = searchQuery(input.query);

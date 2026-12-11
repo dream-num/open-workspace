@@ -4,7 +4,7 @@ import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import type { KnowledgeAnswerInput, KnowledgeFilters, KnowledgePassage, KnowledgeSearchInput, KnowledgeSearchPage } from "@open-workspace/core/knowledge";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { NativeKnowledgeHit, NativeKnowledgeSource, SharedFileAccess } from "@open-workspace/server-core/knowledge";
-import type { knowledgeService } from "./service.ts";
+import { type knowledgeService, passageId } from "./service.ts";
 
 type Index = Pick<ReturnType<typeof knowledgeService>, "get" | "search">;
 type Position = [source: string, after?: string];
@@ -117,6 +117,7 @@ export function workspaceSearch(index: Index, queries: ReadonlyMap<string, Nativ
       pending = [...(nativeOnly ? [] : [indexed]), ...Array.from(providers.keys()).sort()].map(type => [type]);
     }
     const passages: KnowledgePassage[] = [];
+    const indexedIds = new Map<string, string>();
     const unavailable = new Set<string>();
     let conflicts: KnowledgeSearchPage["conflicts"];
     let facts: KnowledgeSearchPage["facts"];
@@ -132,7 +133,9 @@ export function workspaceSearch(index: Index, queries: ReadonlyMap<string, Nativ
         for (const hit of page.hits) {
           if (!valid(hit, workspace, type) || !inScope(hit, provider.module, input)) continue;
           if (!await enabled(workspace, provider.module, hit.places ?? [])) continue;
-          accepted.push(passage(hit));
+          const result = passage(hit);
+          if (provider.route?.(input) === "native") indexedIds.set(result.id, passageId(hit.resource, hit.key));
+          accepted.push(result);
         }
         return { passages: accepted, nextCursor: page.nextCursor };
       } catch (error) {
@@ -163,6 +166,7 @@ export function workspaceSearch(index: Index, queries: ReadonlyMap<string, Nativ
     }
     // Another product can still be listing its matches when an earlier result is edited or its share ends.
     const localIds = passages.filter(hit => !hit.id.startsWith("source.")).map(hit => hit.id);
+    localIds.push(...indexedIds.values());
     const currentLocal = new Map((await indexedEvidence(localIds, input, context)).map(hit => [hit.id, hit]));
     const reopened: KnowledgePassage[] = [];
     for (let i = 0; i < passages.length; i += 4) {
@@ -173,7 +177,13 @@ export function workspaceSearch(index: Index, queries: ReadonlyMap<string, Nativ
             return fresh?.revision === hit.revision ? fresh : undefined;
           }
           const { hit: fresh, provider } = await native(hit.id, context);
-          return fresh.revision === hit.revision && inScope(fresh, provider.module, input) ? passage(fresh) : undefined;
+          if (fresh.revision !== hit.revision || !inScope(fresh, provider.module, input)) return;
+          // An occurrence-specific search can find the very same indexed passage. Keep its stable citation only
+          // after both readers authorize it, and preserve the live citation for a different segment time.
+          const id = indexedIds.get(hit.id);
+          const local = id && currentLocal.get(id);
+          if (local && local.revision === fresh.revision && local.updatedAt === fresh.updatedAt && local.text === fresh.text) return local;
+          return passage(fresh);
         } catch (error) {
           if (isWorkspaceError(error) && ["forbidden", "not_found", "not_enabled"].includes(error.code)) return undefined;
           if (!input.type && !input.module && hit.id.startsWith("source.") && isWorkspaceError(error) && ["unavailable", "rate_limited", "timeout"].includes(error.code)) {

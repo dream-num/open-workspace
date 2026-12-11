@@ -4,6 +4,9 @@ import { test } from "node:test";
 import type { KnowledgeSearchPage } from "@open-workspace/core/knowledge";
 import { toolName } from "@open-workspace/core/capability";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
+import { AUTHORIZATION, type Authorization } from "@open-workspace/server-core/authorization";
+import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { installed } from "./modules.ts";
 import { accountsServer, kindGrant } from "./testing.ts";
 import { configureSpeech, finishedRecording } from "./transcription.testing.ts";
 
@@ -12,9 +15,14 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": authorize
   const stub = await startModelStub();
   t.after(() => stub.close());
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
+  let authorization!: Authorization;
+  const fixture: ServerModule = {
+    manifest: { id: "speechfixture", platform: PLATFORM_API, version: "1.0.0", testing: true, requires: [AUTHORIZATION] },
+    start(_host, services) { authorization = services.get(AUTHORIZATION); return {}; },
+  };
   const app = await accountsServer(t, { WORKSPACE_TESTING: "1", WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50",
-    WORKSPACE_MODULES: "organization,authorization,admin,region,files,drive,rtc,recording,models,transcription,knowledge",
-    ...(pg ? { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() } : {}) }).finally(() => { if (pg) t.after(() => pg.stop()); });
+    WORKSPACE_MODULES: "organization,authorization,admin,region,files,drive,rtc,recording,models,transcription,knowledge,speechfixture",
+    ...(pg ? { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() } : {}) }, [...installed, fixture]).finally(() => { if (pg) t.after(() => pg.stop()); });
   const ada = await app.person("ada", "owner"), visitor = await app.person("visitor", "member");
   await app.database.accounts.addAdministrator("ada@example.com", Date.now());
   await app.database.accounts.claimAdministrator("ada@example.com", "ada");
@@ -79,9 +87,11 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": authorize
   const mcpExport = (headers: typeof program.headers) => app.mcp("tools/call", { name: toolName("transcription.transcript.export"), arguments: args }, headers);
   const programExport = await mcpExport(program.headers);
   assert.deepEqual(JSON.parse(programExport.body.result.content[0].text), exported.body);
-  for (const [type, resource] of [["drive.file", recording], ["transcription.transcript", transcript]]) {
-    await app.database.access.putGrant("default", { type, resource, subject: { kind: "user", id: "visitor" }, role: "viewer", grantedBy: "ada", grantedAt: Date.now() });
-  }
+  const subject = { kind: "user", id: "visitor" } as const;
+  assert.equal((await app.capability("drive.access.grant", { id: recording, subject, role: "viewer" }, ada)).status, 200);
+  await authorization.grant({ workspace: "default", actor: { kind: "person", id: "ada", name: "ada" },
+    role: "owner", scopes: ["read", "write"], channel: "http", requestId: "speech-share" },
+    { workspace: "default", type: "transcription.transcript", id: transcript }, subject, "viewer");
   const viewing = await app.capability("transcription.transcript.get", { transcript }, visitor);
   assert.deepEqual([viewing.status, viewing.body.you], [200, { export: false, edit: false }]);
   assert.equal((await app.capability("transcription.transcript.export", args, visitor)).status, 403);
@@ -92,7 +102,16 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": authorize
     assert.equal(result.status, 200, JSON.stringify(result.body));
     return (result.body as KnowledgeSearchPage).passages;
   };
-  const [spoken] = await speechSearch("meeting");
+  const indexedSegment = async (query: string, extra: object = {}) => {
+    let hits: KnowledgeSearchPage["passages"] = [];
+    await t.waitFor(async () => {
+      hits = await speechSearch(query, extra);
+      assert.equal(hits.length, 1);
+      assert.ok(!hits[0].id.startsWith("source."));
+    }, { timeout: 20_000 });
+    return hits[0];
+  };
+  const spoken = await indexedSegment("meeting");
   assert.equal(spoken.resource.id, transcript);
   assert.equal(spoken.anchor.kind, "transcriptSegment");
   assert.equal(spoken.anchor.transcriptRevision, String(expectedRevision));
@@ -111,7 +130,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": authorize
   const first = (await app.capability("transcription.transcript.get", { transcript }, ada)).body;
   assert.deepEqual(first.segments, [{ ...originalSegment, text: winner, speaker: { ...originalSegment.speaker, confirmedUserId: "visitor" } }, overlapping, inaudible, plain]);
   assert.deepEqual([first.originalRevision, first.revision, first.edited.by], [expectedRevision, expectedRevision + 1, "ada"]);
-  const [confirmed] = await speechSearch(winner, { person: "visitor" });
+  const confirmed = await indexedSegment(winner, { person: "visitor" });
   assert.equal(confirmed.revision, String(first.revision));
   assert.deepEqual(confirmed.people, ["visitor"]);
   assert.deepEqual(await speechSearch("meeting"), [], "older corrected words are excluded from discovery");

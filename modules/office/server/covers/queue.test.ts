@@ -149,6 +149,23 @@ test("CoverQueue never persists a cover if live source becomes protected mid-ren
   queue.close();
 });
 
+test("a save during the first render publishes the latest cover without waiting for an editor to open", async t => {
+  const store = createCoverStore(memoryArea());
+  const first: CoverSource = { id: "budget", kind: "sheet", name: "Budget", revision: 1, protected: false, inTrash: false, snapshot: { title: "Draft" } };
+  const latest = { ...first, revision: 2, snapshot: { title: "Reviewed" } };
+  const queue = createCoverQueue({
+    store, concurrency: 1,
+    loadSource: async () => latest,
+    renderSource: async source => ({ bytes: source.revision === first.revision ? PNG_A : PNG_B, contentType: "image/png" }),
+  });
+  t.after(() => queue.close());
+  const cover = await queue.getOrRender("ws", first.id, first);
+  assert.equal(cover.revision, latest.revision);
+  assert.deepEqual(cover.bytes, PNG_B);
+  assert.equal(await store.read("ws", first.id, first.revision), undefined);
+  assert.deepEqual((await store.read("ws", latest.id, latest.revision))?.bytes, PNG_B);
+});
+
 test("CoverQueue renders missing covers immediately, debounces continuous saves, and deduplicates concurrent requests", async () => {
   const store = createCoverStore(memoryArea());
   let renders = 0;

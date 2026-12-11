@@ -53,14 +53,12 @@ export function AppDisplayName({ app }: { app: AppManifest }) {
  * An app's mark, named by the app or by a kind of file it makes: the app's own drawing when it has one,
  * otherwise a soft tile in a tint of the app color with the icon in a deeper shade of it.
  */
-export function ProductIcon({ kind, size = 24 }: { kind: string; size?: number }) {
+export function ProductIcon({ kind, size = 24, bare = size <= 20 }: { kind: string; size?: number; bare?: boolean }) {
   const app = appFor(kind);
   if (app?.Mark) return <span className="product-icon" style={{ width: size, height: size }} aria-hidden><app.Mark size={size}/></span>;
   const marks = currentPack()?.icons?.products;
   const color = marks && app && Object.hasOwn(marks.colors, app.id) ? marks.colors[app.id] : undefined;
   const Icon = app?.icon ?? File;
-  // In a list or a menu the mark is too small for a tile: there the glyph stands alone, in the app color.
-  const bare = size <= 20;
   const glyphSize = bare ? size : size <= 26 ? 16 : size <= 34 ? 20 : size <= 44 ? 24 : size <= 64 ? 32 : 48;
   const radius = size <= 28 ? 6 : size <= 36 ? 8 : size <= 48 ? 12 : 16;
   const borderRadius = size <= 48 ? `min(${radius}px, var(--ow-radius-md, 12px))` : `${radius}px`;

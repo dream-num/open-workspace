@@ -82,12 +82,9 @@ export function AppPanels({ current }: { current: string }) {
   const shown: AppManifest | undefined = offered.find((app) => app.id === open);
   if (!offered.length) return null;
   return <>
-    {offered.map((app) => {
-      const Icon = app.Mark ?? app.icon;
-      return <button key={app.id} type="button" className={`ow-panel-button ${open === app.id ? "open" : ""}`} aria-label={appName(app)} title={appName(app)}
+    {offered.map((app) => <button key={app.id} type="button" className={`ow-panel-button ${open === app.id ? "open" : ""}`} aria-label={appName(app)} title={appName(app)}
         aria-pressed={open === app.id} aria-controls={open === app.id ? `ow-panel-${app.id}` : undefined}
-        onClick={() => openPanel(open === app.id ? undefined : app.id, current)}><Icon size={24}/></button>;
-    })}
+        onClick={() => openPanel(open === app.id ? undefined : app.id, current)}><ProductIcon kind={app.id} size={24} bare/></button>)}
     {shown?.panel && <aside id={`ow-panel-${shown.id}`} className="ow-panel" aria-label={appName(shown)}>
       <header className="ow-panel-head">
         <ProductIcon kind={shown.id} size={24}/><h2>{appName(shown)}</h2>

@@ -410,13 +410,20 @@ test(".github/workflows/release.yml validates version, isolates dry_run, prevent
   assert.match(yaml, /INPUT_VERSION:/);
   assert.match(yaml, /-manual\./);
 
-  // NPM_TOKEN must NOT be exposed at job level; scoped strictly to Publish the typed client step.
-  const jobEnvBlock = yaml.split("steps:")[0];
-  assert.doesNotMatch(jobEnvBlock, /NPM_TOKEN/);
+  // Only the gated registry step may receive the token or publish a package.
+  const publish = yaml.match(/^      - name: Publish platform bindings and the typed client to the public registry\n(?: {8}.*\n)+/m)?.[0];
+  assert.ok(publish, "The release must publish both native bindings and the typed client.");
+  assert.doesNotMatch(yaml.replace(publish, ""), /NPM_TOKEN|NODE_AUTH_TOKEN|npm publish/);
   assert.match(
-    yaml,
-    /name:\s*Publish the typed client to the public registry\n\s+if:\s*env\.DRY_RUN != 'true' && github\.event_name == 'release'\n\s+env:\n\s+NODE_AUTH_TOKEN:\s*\$\{\{\s*secrets\.NPM_TOKEN\s*\}\}/,
+    publish,
+    /\n\s+if:\s*env\.DRY_RUN != 'true' && github\.event_name == 'release'\n\s+env:\n\s+NODE_AUTH_TOKEN:\s*\$\{\{\s*secrets\.NPM_TOKEN\s*\}\}/,
   );
+
+  // The native matrix supplies one package directory and a standalone binary per target.
+  assert.match(yaml, /pattern: engine-\*\n\s+path: engines\/dist\n\s+merge-multiple: true/);
+  assert.match(yaml, /for package in engines\/dist\/\*\/; do\n\s+npm pack "\.\/\$package" --pack-destination dist\/release/);
+  assert.match(yaml, /sha256sum .* \*\.tgz \*\.node > SHA256SUMS/);
+  assert.match(publish, /for package in dist\/release\/universpace-engine-\*\.tgz; do\n\s+npm publish "\$package" --access public\n\s+done/);
 
   // Deterministic tar.gz without wall-clock gzip headers.
   assert.match(yaml, /GZIP=-n|--use-compress-program=["']gzip -n["']/);
@@ -436,7 +443,7 @@ test(".github/workflows/release.yml validates version, isolates dry_run, prevent
   // Existing typed client workflow preserved (X3 / AGT-09).
   assert.match(yaml, /pnpm build:client/);
   assert.match(yaml, /pnpm test:client/);
-  assert.match(yaml, /npm publish packages\/client\/dist\/\*\.tgz --access public/);
+  assert.match(publish, /npm publish packages\/client\/dist\/\*\.tgz --access public/);
 
   // Required OIDC and attestation permissions, SBOM, checksums, Sigstore new bundle format, and GitHub attestations.
   assert.match(yaml, /id-token:\s*write/);

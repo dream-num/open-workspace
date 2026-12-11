@@ -54,6 +54,8 @@ jobs:
         run: node scripts/build-engines.mjs --package
       - name: Exercise the bindings
         if: matrix.platform != 'linux-x64-musl'
+        env:
+          WORKSPACE_TEST_REQUIRE_SEARCH: "1"
         run: node --experimental-strip-types --test "engines/*/index.test.ts"
       - name: Build and test against musl
         if: matrix.platform == 'linux-x64-musl'
@@ -62,7 +64,7 @@ jobs:
             apk add --no-cache nodejs build-base
             export RUSTFLAGS="-C target-feature=-crt-static"
             node scripts/build-engines.mjs --package
-            node --experimental-strip-types --test engines/*/index.test.ts'
+            WORKSPACE_TEST_REQUIRE_SEARCH=1 node --experimental-strip-types --test engines/*/index.test.ts'
       - uses: actions/upload-artifact@v4
         with:
           name: engine-${{ matrix.platform }}

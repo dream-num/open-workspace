@@ -1,10 +1,18 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test, type TestContext } from "node:test";
+import { test as nodeTest, type TestContext } from "node:test";
 import { createSearchEngine, isSearchCorruption, type SearchDocument } from "./index.ts";
+
+// A cached or installed binding must never hide a broken build in the native matrix.
+const required = process.env.WORKSPACE_TEST_REQUIRE_SEARCH === "1";
+if (required) assert.equal(typeof createRequire(import.meta.url)("./search.node").createIndex, "function");
+const probe = createSearchEngine({ directory: tmpdir() });
+const test = probe || required || process.env.npm_lifecycle_event === "test:engines" ? nodeTest : nodeTest.skip;
+await probe?.close();
 
 const workspace = "../workspace:one";
 const cursor = (version: number) => ({ version, key: version ? "drive:file:" + version : "" });

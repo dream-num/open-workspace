@@ -36,6 +36,34 @@ function setup(policy: Partial<AccessPolicy> = {}, placement = (id: string, _con
   });
   return authorization;
 }
+test("live checks share grants and settings, with an independent current decision for each principal", async () => {
+  const repository = memoryAccess();
+  let grants = 0;
+  let settings = 0;
+  const authorization = setup({}, undefined, { repository: {
+    ...repository,
+    grants(...args) { grants++; return repository.grants(...args); },
+    settings(...args) { settings++; return repository.settings(...args); },
+  } });
+  const visible = new Set(["ada", "bob"]);
+  const placement = (context: ExecutionContext): Placement => ({
+    owner: "", parents: [], boundary: visible.has(context.actor.id) ? { id: "x", role: "viewer" } : { id: "x", hidden: true },
+  });
+  authorization.register({
+    type: "test.room",
+    async resolve(_workspace, ids, context) { return new Map(ids.map(id => [id, placement(context)])); },
+    async resolveReaders(_workspace, _id, readers) { return new Map(readers.map(context => [context, placement(context)])); },
+  });
+  const readers = [as("ada"), as("bob"), as("stranger"), { ...as("ada"), workspace: "other" }];
+  const room = { workspace: "acme", type: "test.room", id: "x" };
+  assert.deepEqual(await Promise.all(authorization.readChecks!(room, readers)!), [true, true, false, false]);
+  assert.deepEqual([grants, settings], [1, 1]);
+  visible.delete("bob");
+  assert.deepEqual(await Promise.all(authorization.readChecks!(room, readers)!), [true, false, false, false]);
+  assert.deepEqual([grants, settings], [2, 2]);
+  assert.equal(authorization.readChecks!(file("notes"), readers), undefined);
+});
+
 const refused = async (work: Promise<unknown>) => {
   try { await work; } catch (error) { return { code: (error as { code: string }).code, message: (error as Error).message }; }
   assert.fail("it was allowed");

@@ -80,6 +80,8 @@ export interface ResourceResolver {
   type: string;
   /** The placement of each of these resources of the organization that exists. */
   resolve(workspace: string, ids: string[], context: ExecutionContext): Promise<Map<string, Placement>>;
+  /** The same resource for several readers in one event. An absent placement denies access. */
+  resolveReaders?(workspace: string, id: string, readers: ExecutionContext[]): Promise<Map<ExecutionContext, Placement>>;
 }
 
 /** One resource as a caller may reach it: their role and what they may do. */
@@ -133,6 +135,8 @@ export interface Authorization {
   registerSubjects?(provider: SubjectProvider): void;
   /** Refuses unless the context may do the action: `not_found` without any role, `forbidden` below the line, with what drew it. */
   check(context: ExecutionContext, resource: ResourceRef, action: Action): Promise<Reach>;
+  /** Independent read decisions in input order. Undefined asks the caller to use check for each reader. */
+  readChecks?(resource: ResourceRef, readers: ExecutionContext[]): Promise<boolean>[] | undefined;
   /**
    * The reach of many resources of one type at once, for a list (AUTH-09): only those the caller has a role on are
    * in the answer. `placements` is what the caller resolved already, to spare a second read.

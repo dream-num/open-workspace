@@ -229,22 +229,10 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
   }
 
   /** What is needed to decide about some resources: their grants and settings, and those of every folder above them. */
-  async function loaded(context: ExecutionContext, type: string, placements: Map<string, Placement>, matchGrantedSubjects = false,
-    /** Other places of the same resources, read with them: where a move would put one. */
-    also: Placement[] = []) {
-    const all = [...placements.values(), ...also];
-    const ids = [...new Set([...placements.keys(), ...all.flatMap((placement) => placement.parents)])];
+  function resourceFacts(workspace: string, type: string, resources: string[], all: Placement[]) {
+    const ids = [...new Set([...resources, ...all.flatMap((placement) => placement.parents)])];
     const defaultIds = [...new Set(all.flatMap(({ boundary }) =>
       boundary?.creatorsManage ? boundary.creators?.map(({ resource }) => resource) ?? [] : []))];
-    const grantsForResources = repository.grants(context.workspace, type, ids);
-    // An ordinary read only needs memberships for subjects named on this resource or one of its parents.
-    const memberships = matchGrantedSubjects
-      ? grantsForResources.then(rows => subjectsWithCeilings(context, new Set(rows.map(row => row.subject.kind))))
-      : subjectsWithCeilings(context);
-    const [grants, settings, { subjects, ceilings }, policy, removed, agent] = await Promise.all([
-      grantsForResources, repository.settings(context.workspace, type, ids), memberships, options.policy(context.workspace),
-      defaultIds.length ? repository.grants(context.workspace, removedDefaults(type), defaultIds) : [], agentLine(context, type),
-    ]);
     const byResource = <T extends { resource: string }>(rows: T[]) => {
       const map = new Map<string, T[]>();
       for (const row of rows) {
@@ -254,8 +242,29 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
       }
       return map;
     };
-    const subjectKeys = new Set(subjects.map(subjectKey));
-    return { grants: byResource(grants), settings: byResource(settings), subjects, subjectKeys, ceilings, policy, removed: byResource(removed), type, agent };
+    const grants = repository.grants(workspace, type, ids);
+    const facts = Promise.all([
+      grants, repository.settings(workspace, type, ids), options.policy(workspace),
+      defaultIds.length ? repository.grants(workspace, removedDefaults(type), defaultIds) : [],
+    ]).then(([rows, settings, policy, removed]) => ({
+      grants: byResource(rows), settings: byResource(settings), policy, removed: byResource(removed), type,
+    }));
+    return { grants, facts, type };
+  }
+
+  async function forReader(context: ExecutionContext, lookup: ReturnType<typeof resourceFacts>, matchGrantedSubjects: boolean) {
+    const memberships = matchGrantedSubjects
+      ? lookup.grants.then(rows => subjectsWithCeilings(context, new Set(rows.map(row => row.subject.kind))))
+      : subjectsWithCeilings(context);
+    const [facts, { subjects, ceilings }, agent] = await Promise.all([lookup.facts, memberships, agentLine(context, lookup.type)]);
+    return { ...facts, subjects, subjectKeys: new Set(subjects.map(subjectKey)), ceilings, agent };
+  }
+
+  async function loaded(context: ExecutionContext, type: string, placements: Map<string, Placement>, matchGrantedSubjects = false,
+    /** Other places of the same resources, read with them: where a move would put one. */
+    also: Placement[] = []) {
+    const facts = resourceFacts(context.workspace, type, [...placements.keys()], [...placements.values(), ...also]);
+    return forReader(context, facts, matchGrantedSubjects);
   }
   type Loaded = Awaited<ReturnType<typeof loaded>>;
 
@@ -557,6 +566,26 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
       const readable = new Set<string>();
       for (const [id, placement] of placements) if (decide(context, id, placement, data).answers.read.allowed) readable.add(id);
       return { placements, readable };
+    },
+    readChecks(resource, readers) {
+      const found = resolvers.get(resource.type);
+      if (!found?.resolveReaders || transactionReads.getStore() || !readers.length) return undefined;
+      const { workspace, type, id } = resource;
+      const local = readers.filter(context => context.workspace === workspace);
+      const shared = found.resolveReaders(workspace, id, local).then(async placements => {
+        const lookup = resourceFacts(workspace, type, [id], [...placements.values()]);
+        // Settle shared reads even when every placement is hidden.
+        await lookup.facts;
+        return { placements, lookup };
+      });
+      return readers.map(async context => {
+        const { placements, lookup } = await shared;
+        const placement = placements.get(context);
+        if (context.workspace !== workspace || !placement || placement.boundary?.hidden) return false;
+        const data = await forReader(context, lookup, true);
+        const decision = decide(context, id, placement, data);
+        return Boolean(decision.role && decision.answers.read.allowed);
+      });
     },
     async check(context, resource, action) {
       const { decision, data, placement } = await one(context, resource, action === "read" && !transactionReads.getStore());

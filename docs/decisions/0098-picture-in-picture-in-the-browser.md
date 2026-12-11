@@ -12,7 +12,7 @@ Google Meet offers picture-in-picture in Chrome on a computer: More options › 
 2. **The room draws the call there itself.** The window shows the docked call's controls (MC1's `MiniCall`) with captions added, the people and what is presented; closing it never leaves the call, and the call's end closes it.
 3. **It opens by itself as Google Meet's does**, on a tab switch through the browser's own automatic request (the media session's `enterpictureinpicture`), and on sharing a window or a screen. A browser opens the window only shortly after a click; when sharing took longer, the call says so and points to More options instead of failing silently.
 4. **The person's choice is kept in the browser**, not in the account: automatic picture-in-picture on a tab switch is a permission the browser grants the site, so the choice lives where that permission does. It is "always" until the person chooses, as in Google Meet.
-5. **The choice sits in More options**, under the item that opens the window. Google Meet keeps it in its Settings, General tab; the workspace's Meet has no settings dialog yet, and More options is where the person meets picture-in-picture.
+5. **The choice sits in Settings › General**, opened from More options, where Google Meet keeps it. (First built under the item that opens the window, while Meet had no settings dialog; moved the same day.)
 
 ## Alternatives not taken
 

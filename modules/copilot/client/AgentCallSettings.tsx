@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
+import { Phone } from "@open-workspace/client-core/ui/icons";
 import { deviceTimeZone, useLocalizationPreferences } from "@open-workspace/client-core/localization";
 import { addDays, createTimeService, icalendarDstPolicy } from "@open-workspace/intl/time";
 import type { AgentCallingSettings, AgentConversation } from "@open-workspace/copilot-contracts";
@@ -80,6 +81,6 @@ function SettingsForm() {
 export default function AgentCallSettings() {
   const t = useT(), [open, setOpen] = useState(false);
   return <details className="cp-call-settings" onToggle={e => setOpen(e.currentTarget.open)}>
-    <summary>{t("copilot.call.settings")}</summary>{open && <SettingsForm/>}
+    <summary><Phone size={16} aria-hidden="true"/><span>{t("copilot.call.settings")}</span></summary>{open && <SettingsForm/>}
   </details>;
 }

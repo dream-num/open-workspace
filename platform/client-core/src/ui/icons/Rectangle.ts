@@ -2,4 +2,4 @@
 import { symbol } from "../symbol";
 
 /** rectangle */
-export const Rectangle = /*#__PURE__*/ symbol({"name":"Rectangle","d20":"M80-160v-640h800v640H80Zm60-60h680v-520H140v520Zm0 0v-520 520Z","d24":"M80-160v-640h800v640H80Zm60-60h680v-520H140v520Zm0 0v-520 520Z"});
+export const Rectangle = /*#__PURE__*/ symbol({"name":"Rectangle","d20":"M96-192v-576h768v576H96Zm72-72h624v-432H168v432Zm0 0v-432 432Z","d24":"M80-160v-640h800v640H80Zm80-80h640v-480H160v480Zm0 0v-480 480Z"});

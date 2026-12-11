@@ -1,3 +1,4 @@
+import type { Notifications } from "@open-workspace/server-core/notifications";
 import { mirrorId, syncGoogleMeetings } from "./google-meeting-sync.ts";
 import { randomUUID } from "node:crypto";
 import { appointmentMeetingType } from "@open-workspace/calendar-contracts/booking";
@@ -530,6 +531,7 @@ export interface CalendarCoexistenceDeps {
   meetingLink?: (context: ExecutionContext, meetingId: string) => Promise<string>;
   people?: (workspace: string, ids: string[]) => Promise<{ id: string; email?: string }[]>;
   tasks?: Tasks;
+  notifications?: () => Notifications | undefined;
   meetAttendeeSync?: () => MeetAttendeeSync | undefined;
   canRunFor?: (workspace: string, person: string) => Promise<boolean>;
   cacheTtlMs?: number;
@@ -977,7 +979,7 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
         name = choice.name;
       }
       mirror = { ...(mirror ?? { id, workspace, owner: actor.id, primary: false, name: "Google · " + name, color: "#1a73e8", version: 1, createdAt: at }),
-        updatedAt: at, organization: "none", googleSync: { accountId, label: provider.accountLabel, enabled: true, cursor: mirror?.googleSync?.cursor } };
+        updatedAt: at, organization: "none", googleSync: { accountId, ...mirror?.googleSync, label: provider.accountLabel, enabled: true } };
       await calendarRepository.atomically(async store => {
         await store.putCalendar(mirror!);
         await scheduleRefresh(context, accountId);
@@ -994,7 +996,7 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
     let changed: number;
     try {
       changed = await syncGoogleMeetings({ calendar: mirror, caller: context, calendars: calendarRepository, links: repository, time, provider,
-        transport: providers.google.googleMeetings!, meetAttendeeSync: deps.meetAttendeeSync?.(), meetingLink: deps.meetingLink, people: ids => deps.people?.(workspace, ids) ?? Promise.resolve([]), permitted });
+        notifications: deps.notifications?.(), transport: providers.google.googleMeetings!, meetAttendeeSync: deps.meetAttendeeSync?.(), meetingLink: deps.meetingLink, people: ids => deps.people?.(workspace, ids) ?? Promise.resolve([]), permitted });
     } catch (error) {
       await markRejectedCredential(account, error);
       throw error;

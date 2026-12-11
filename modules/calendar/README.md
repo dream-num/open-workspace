@@ -75,3 +75,5 @@ For a new timed event on a person’s primary calendar, adding one other member 
 For personal follow-up, `calendar.scheduling.personal` finds the first free working-hour opening of a requested length on a date in the employee’s selected zone. It uses the same availability calculation as joint scheduling and needs no model. `calendar.scheduling.reserve` creates an exact private hold after checking the current clock and availability under the Calendar write fence. An occupied or past slot returns unavailable. Both operations are offered through HTTP, MCP, the CLI and Flows.
 
 Members can separately enable ongoing Google meeting synchronization on one writable Google calendar under **External calendars**. The selected calendar appears as a private native calendar. Imported meeting details, conferencing and guest responses stay on it. The default availability connection continues to cache only busy spans.
+
+A private Google calendar defers a meeting when both copies have changed. Its owner receives a Calendar notification naming the meeting. Other meetings continue to sync in both directions.

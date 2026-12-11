@@ -1,3 +1,4 @@
+import type { GoogleChange } from "./providers/google-meetings.ts";
 import type { AppointmentSchedule } from "@open-workspace/calendar-contracts/booking";
 import type { CalendarEventAgenda } from "@open-workspace/core/call-agenda";
 import type { TimeZoneId } from "@open-workspace/core/localization";
@@ -138,7 +139,7 @@ export interface CalendarRecord {
   /** Personal calendar vs shared team calendar (BP34). */
   kind?: CalendarKind;
   /** Private mirror. Its selected outside calendar cannot change while the mirror is connected. */
-  googleSync?: { accountId: string; label: string; enabled: boolean; cursor?: string };
+  googleSync?: { accountId: string; label: string; enabled: boolean; cursor?: string; conflicts?: { googleId: string; key: string; pending: GoogleChange[] }[] };
   organization: OrganizationAccess;
   version: number;
   createdAt: number;

@@ -33,6 +33,8 @@ import type { Notifications } from "@open-workspace/server-core/notifications";
 /** What the calendar tells, by language: English complete and Chinese beside it (GLB-021). */
 export const invitationTexts = {
   "en-US": {
+    "calendar.syncConflict.title": "Calendar sync conflict · {named, select, yes {{title}} other {Untitled meeting}}",
+    "calendar.syncConflict.body": "{dated, select, yes {Occurrence {occurrence}. } other {}}OWS and Google Calendar have different edits. Both copies are preserved. Other meetings continue to sync.",
     "calendar.reminder.title": "{named, select, yes {{title}} other {Calendar event}}",
     "calendar.reminder.when": "{allDay, select, yes {All day on {start}} other {Starts {start}}}",
     "calendar.invitation.new": "{actor} invited you to {hasTitle, select, yes {“{title}”} other {an event}}",
@@ -44,6 +46,8 @@ export const invitationTexts = {
     "calendar.invitation.cancelledOccurrence": "{actor} cancelled one occurrence of {hasTitle, select, yes {“{title}”} other {an event}}",
   },
   "zh-CN": {
+    "calendar.syncConflict.title": "日历同步冲突 · {named, select, yes {{title}} other {无标题会议}}",
+    "calendar.syncConflict.body": "{dated, select, yes {原定时间 {occurrence}。} other {}}OWS 和 Google 日历各有修改，两边的版本均已保留。其他会议会继续同步。",
     "calendar.reminder.title": "{named, select, yes {{title}} other {日程提醒}}",
     "calendar.reminder.when": "{allDay, select, yes {{start}，全天} other {{start}开始}}",
     "calendar.invitation.new": "{actor}邀请您参加{hasTitle, select, yes {“{title}”} other {一个活动}}",

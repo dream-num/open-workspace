@@ -72,6 +72,12 @@ test("picture-in-picture opens from More options, acts on the call, and closing 
     await expect(window).toContainText("Design review");
     await expect(window.locator('[data-participant="Hedy Lamarr"]')).toBeVisible();
     await expect(window.locator('[data-participant="Ada Lovelace"]')).toBeVisible();
+    if (!media) {
+      const portrait = host.locator('.mc-tile[data-participant="Ada Lovelace"] img.m-avatar');
+      const floatingPortrait = window.locator('[data-participant="Ada Lovelace"] img');
+      await expect(floatingPortrait).toHaveAttribute("src", (await portrait.getAttribute("src"))!);
+      await expect.poll(() => floatingPortrait.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+    }
     await floating.setViewportSize({ width: 360, height: 480 }).catch(() => {});
     const shot = info.outputPath("meet-picture-in-picture.png");
     await floating.screenshot({ path: shot });

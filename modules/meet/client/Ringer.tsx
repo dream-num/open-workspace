@@ -46,7 +46,7 @@ function IncomingCalls() {
   };
   const name = current.invitedByName || t("meet.ring.incoming");
   return <div className="meet-incoming" role="alertdialog" aria-labelledby="mr-title" aria-describedby="mr-text">
-    <Avatar name={name || "?"} size={64}/>
+    <Avatar id={current.invitedBy} name={name} picture={current.invitedByPicture} size={64}/>
     <div>
       <h2 id="mr-title">{name}</h2>
       <p id="mr-text">{t("meet.ring.incoming")}</p>

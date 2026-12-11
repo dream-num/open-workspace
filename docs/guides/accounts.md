@@ -2,6 +2,8 @@
 
 How identity works in the code today, and how to set it up. The target, with organizations, memberships and authorization per resource, is section 8 of [architecture.md](../architecture.md).
 
+Members without a profile picture receive a stable built-in 3D portrait. Administrators can switch to name initials in **Admin › Directory › Directory settings › Default member avatar**. In Edit profile or personal onboarding, members can choose from 54 portraits (24 team portraits, 15 office workers and 15 technologists), upload a photo, or return to the organization default. A personal choice or directory-provided photo takes precedence. Programs can read or change `identity.defaultAvatarStyle` with the administrative settings capabilities. To choose a portrait programmatically, pass a supported `portraitId` to `identity.account.avatar.set`. The input schema lists the ids.
+
 ## Three ways to run
 
 | `WORKSPACE_AUTH` | Meaning |

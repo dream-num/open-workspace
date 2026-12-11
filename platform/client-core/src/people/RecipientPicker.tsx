@@ -1,4 +1,5 @@
 import { useEffect, useId, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useSession } from "../account";
 import {
   RECIPIENT_SEARCH_LIMIT, recipientCapabilities, recipientSection, recipientSections, type Recipient, type RecipientKind, type RecipientPurpose,
   type RecipientSearchInput, type RecipientSearchResult, type RecipientSection,
@@ -102,13 +103,15 @@ export function useRecipientText() {
 }
 
 function RecipientAvatar({ recipient, name }: { recipient: Recipient; name: string }) {
+  const self = useSession()?.principal?.user;
   if (recipient.kind === "conversation") {
     return recipient.conversationKind === "space"
       ? <span className="pp-avatar rp-space" aria-hidden="true">{[...(name.trim() || "?")][0].toLocaleUpperCase()}</span>
       : <span className="pp-avatar group" aria-hidden="true"><Users size={20}/></span>;
   }
   if (recipient.kind === "target") return <span className="pp-avatar group" aria-hidden="true"><Globe size={20}/></span>;
-  return <Avatar entry={{ name: recipient.kind === "me" ? recipient.name : name, picture: recipient.picture, kind: "person" }}/>;
+  if (recipient.kind === "me" && self) return <Avatar entry={{ ...self, kind: "person" }}/>;
+  return <Avatar entry={{ id: recipient.kind === "member" ? recipient.id : undefined, name, picture: recipient.picture, kind: "person" }}/>;
 }
 
 /** The list, a listbox in the picker's sections whose active option the field names. Disabled options are not in `order`. */

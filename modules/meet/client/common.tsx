@@ -1,3 +1,4 @@
+import { Avatar as PersonAvatar } from "@open-workspace/client-core/PersonAvatar";
 import type { CSSProperties } from "react";
 import type { ListeningState } from "@open-workspace/core/call";
 import type { AttendeeAgentView } from "@open-workspace/core/call-agent";
@@ -50,7 +51,8 @@ export interface MeetingView {
 const colors = ["#1a73e8", "#e8710a", "#188038", "#d93025", "#9334e6", "#007b83", "#c5221f", "#a142f4"];
 export const colorOf = (name: string) => colors[[...name].reduce((sum, letter) => sum + letter.codePointAt(0)!, 0) % colors.length];
 
-export function Avatar({ name, picture, size }: { name: string; picture?: string; size: number }) {
+export function Avatar({ id, name, picture, size }: { id?: string; name: string; picture?: string; size: number }) {
+  if (id) return <PersonAvatar user={{ id, name, picture }} size={size} className="m-avatar"/>;
   const style: CSSProperties = { width: size, height: size, fontSize: Math.round(size * 0.42), background: picture ? undefined : colorOf(name) };
   return picture
     ? <img className="m-avatar" src={picture} alt="" style={style} referrerPolicy="no-referrer"/>

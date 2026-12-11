@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
+import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
 import { Readable } from "node:stream";
 import { test, type TestContext } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import { inflateRawSync } from "node:zlib";
 import { UniverInstanceType, type IDocumentData } from "@univerjs/core";
 import { UniverType } from "@univerjs/protocol";
@@ -363,8 +366,16 @@ for (const engine of ["sqlite", "postgres"] as const) {
     // Once the draft is discarded nothing names it: it is no longer in use, though it stays a part until freed.
     await ok("office.worktree.discard", { id: deck.id, worktree: worktree.id }, ada);
     const freed = await readers().inUse("default", deck.id);
-    assert.deepEqual(freed && { names: freed.names, drafts: freed.drafts }, { names: [], drafts: [] });
+    assert.deepEqual(freed && { names: freed.names, drafts: freed.drafts, keptDrafts: freed.keptDrafts }, { names: [], drafts: [], keptDrafts: [] });
     assert.deepEqual((await server.parts(deck.id, ada)).map((part) => part.name), [sha256(RED)]);
+    // A person's draft Drive keeps after a save failed (EN1) names the picture: it is in use again while the draft is kept.
+    const before = Date.now();
+    const deckContent = await server.content<{ slides: Record<string, { elements: Record<string, unknown> }> }>(deck.id, ada, () => true);
+    deckContent.slides[slide].elements[placed.element.id] = { id: placed.element.id, type: "image", source: sha256(RED), imageSourceType: "UUID" };
+    await ok("drive.draft.keep", { id: deck.id, content: deckContent, reason: "failed" }, ada);
+    const withDraft = await readers().inUse("default", deck.id);
+    assert.deepEqual(withDraft && { names: withDraft.names, keptDrafts: withDraft.keptDrafts }, { names: [sha256(RED)], keptDrafts: ["ada"] });
+    assert.ok((withDraft?.readAt ?? 0) >= before, "the answer says when its reading began");
 
     // A document whose editor never opened it is read from what Drive keeps; another organization's or kind's has no answer.
     const made = await server.call("POST", routes.files, { kind: "doc", name: "Unopened", parentId: null }, ada);
@@ -375,5 +386,53 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(await readers().inUse("elsewhere", deck.id), undefined);
     const folder = await server.call("POST", routes.files, { kind: "folder", name: "Folder", parentId: null }, ada);
     assert.equal(await readers().inUse("default", (folder.body as FileView).id), undefined);
+  });
+
+  test(`OD2-AT-18 and OD2-AT-19 on ${where}: a document made from an organization template, or translated, owns the pictures it shows`, async (context) => {
+    const server = await on(context, engine, await stores(context, engine));
+    const { ok, picture, parts, person } = server;
+    await server.database.accounts.addAdministrator("ada@example.com", Date.now());
+    const ada = await person("ada", "admin");
+    await server.database.accounts.claimAdministrator("ada@example.com", "ada");
+    const lee = await person("lee", "member");
+    const name = sha256(RED);
+    const doc = await ok("office.document.create", { kind: "doc", name: "Letterhead", text: "Header" }, ada) as FileView;
+    await ok("office.doc.image.place", { id: doc.id, expectedRevision: await server.revision(doc.id, ada), data: RED.toString("base64"), mediaType: "image/png", alt: "Logo" }, ada);
+
+    // OD2-AT-19. A translated copy owns copies of its source's parts and shows the picture under its own access.
+    const stub = spawn(process.execPath, [fileURLToPath(new URL("../../../tests/support/model-stub.mjs", import.meta.url))], { stdio: ["ignore", "pipe", "inherit"] });
+    context.after(() => { stub.kill(); });
+    const port = await new Promise<number>((resolve) => createInterface({ input: stub.stdout! }).once("line", (line) => resolve(JSON.parse(line).port)));
+    const connection = await ok("models.connection.create", { preset: "deepl", name: "DeepL", address: `http://127.0.0.1:${port}/v2`, key: "stub-key-for-tests" }, ada) as { id: string };
+    await ok("models.connection.test", { id: connection.id }, ada);
+    const { features } = await ok("models.feature.list", {}, ada) as { features: { id: string; version: number }[] };
+    const feature = features.find((entry) => entry.id === "translation.documents")!;
+    await ok("models.feature.enable", { feature: feature.id, expectedVersion: feature.version, uses: [{ use: "translation.document", model: { connection: connection.id, model: "deepl-translation" } }] }, ada);
+    const queued = await ok("translation.document.create", { id: doc.id, to: "fr", name: "Letterhead (fr)" }, ada) as { id: string };
+    let translated: string | undefined;
+    for (const deadline = Date.now() + 60_000; !translated; await wait(100)) {
+      const task = await ok("workspace.task.get", { id: queued.id }, ada) as { state: string; output?: { id: string }; error?: unknown };
+      assert.ok(task.state !== "failed" && Date.now() < deadline, JSON.stringify(task));
+      if (task.state === "done") translated = task.output!.id;
+    }
+    assert.deepEqual((await parts(translated, ada)).map((part) => part.name), [name]);
+    assert.equal((await server.call("POST", routes.fileUnit(translated), {}, ada)).status, 200);
+    assert.deepEqual((await picture(name, ada, translated)).bytes, RED);
+    assert.equal((await picture(name, lee, translated)).status, 403);
+
+    // OD2-AT-18. A template carries its source's pictures; each document made from it owns its own once opened.
+    const template = await ok("office.template.org.publish", { title: "Letterhead", sourceFileId: doc.id }, ada) as { id: string };
+    const made = await ok("office.template.org.use", { id: template.id, name: "From the template" }, ada) as FileView;
+    assert.equal((await server.call("POST", routes.fileUnit(made.id), {}, ada)).status, 200);
+    assert.deepEqual((await parts(made.id, ada)).map((part) => part.name), [name]);
+    const seen = await picture(name, ada, made.id);
+    assert.equal(seen.status, 200);
+    assert.deepEqual(seen.bytes, RED);
+    assert.equal((await picture(name, lee, made.id)).status, 403);
+    // It does not lean on the source: with the source in Trash, a new document from the template still shows it.
+    await ok("drive.file.trash", { id: doc.id }, ada);
+    const later = await ok("office.template.org.use", { id: template.id, name: "After the source went" }, ada) as FileView;
+    assert.equal((await server.call("POST", routes.fileUnit(later.id), {}, ada)).status, 200);
+    assert.deepEqual((await picture(name, ada, later.id)).bytes, RED);
   });
 }

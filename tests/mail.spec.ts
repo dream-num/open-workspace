@@ -1066,3 +1066,89 @@ test("MAT-16 and MAT-17: a member schedules a vacation reply and sends an editab
     }
   }
 });
+
+test("MAT-03, MAT-15: preview attachments and act on the same inbox row with a mouse, keyboard or phone", async ({ browser }, testInfo) => {
+  const accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
+  const [admin, owner, sender] = accounts;
+  let sheet: string | undefined;
+  try {
+    await setting(admin, "mail.stalwart.mode", "test");
+    await setting(admin, "mail.stalwart.url", await startStandIn());
+    await setting(admin, "mail.stalwart.secret", SECRET);
+    await call(admin, "mail.admin.binding.set", { user: await sessionUserId(owner), address: ALICE, bound: true });
+    await call(admin, "mail.admin.binding.set", { user: await sessionUserId(sender), address: BOB, bound: true });
+    sheet = (await call<{ id: string }>(owner, "office.document.create", { kind: "sheet", name: "Quarterly forecast", rows: [["Quarter", "Total"]] })).id;
+    const subject = "April receipts and forecast";
+    const text = "Please find the April receipts attached. ".repeat(12) + PAGE + "/#/file/" + sheet;
+    const note = "Procurement approved the April total.";
+    const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    await call(sender, "mail.message.send", { mailbox: BOB, to: [ALICE], subject, text, attachments: [
+      { name: "Receipt-April.png", type: "image/png", content: png },
+      { name: "Approval-for-the-quarter-ending-April.txt", type: "text/plain", content: Buffer.from(note).toString("base64") },
+      { name: "Totals.csv", type: "text/csv", content: Buffer.from("Month,Total\nApril,400").toString("base64") },
+    ] });
+    await visit(owner, "#/mail/" + encodeURIComponent(ALICE) + "/inbox");
+    const row = owner.getByRole("listitem").filter({ has: owner.locator(".ml-row-subject", { hasText: subject }) });
+    const image = row.getByRole("button", { name: "Receipt-April.png" });
+    const notes = row.getByRole("button", { name: /Approval-for-the-quarter/ });
+    const more = row.getByRole("button", { name: "Show 2 more files" });
+    await expect(more).toBeVisible();
+    await expect(row).toHaveClass(/unread/);
+    await image.focus();
+    await expect(owner.locator(".ml-file-cover img")).toBeVisible();
+    await owner.keyboard.press("Escape");
+    await expect(owner.locator(".ml-file-cover")).toHaveCount(0);
+    await notes.press("Enter");
+    const dialog = owner.getByRole("dialog", { name: /Approval-for-the-quarter/ });
+    await expect(dialog).toContainText(note);
+    await owner.keyboard.press("Escape");
+    await expect(notes).toBeFocused();
+    await expect(row).toHaveClass(/unread/);
+    await more.click();
+    const card = row.getByRole("link", { name: "Quarterly forecast" });
+    await expect(card).toHaveAttribute("href", PAGE + "/#/file/" + sheet);
+    const sent = await call<{ messages: { subject: string; cards?: unknown[] }[] }>(sender, "mail.message.search", { mailbox: BOB, folder: "sent", subject });
+    expect(sent.messages.find(message => message.subject === subject)?.cards ?? []).toEqual([]);
+    await row.hover();
+    const quick = row.getByRole("group", { name: "Message actions" });
+    const actions = quick.locator(".ml-quick-buttons button");
+    expect(await actions.evaluateAll(elements => elements.map(button => button.getAttribute("aria-label")))).toEqual(["Archive", "Delete", "Mark as read"]);
+    const centers = await actions.evaluateAll(elements => elements.map(button => {
+      const rect = button.querySelector("svg")!.getBoundingClientRect();
+      return rect.y + rect.height / 2;
+    }));
+    expect(Math.max(...centers) - Math.min(...centers)).toBeLessThan(1);
+    await testInfo.attach("Desktop inbox actions and files", { body: await row.screenshot(), contentType: "image/png" });
+    await quick.getByRole("button", { name: "Mark as read" }).click();
+    await expect(row).not.toHaveClass(/unread/);
+    await row.getByRole("checkbox").check();
+    await owner.locator(".ml-bulk-actions").getByRole("button", { name: "Mark as unread" }).click();
+    await expect(row).toHaveClass(/unread/);
+    for (const width of [390, 320]) {
+      await owner.setViewportSize({ width, height: 844 });
+      await expect(image).toBeInViewport();
+      expect(await row.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+      await expect(row.getByRole("button", { name: "Message actions" })).toBeVisible();
+    }
+    await testInfo.attach("Phone inbox files", { body: await row.screenshot(), contentType: "image/png" });
+    await notes.click();
+    await expect(dialog).toContainText(note);
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await row.getByRole("button", { name: "Message actions" }).click();
+    await quick.getByRole("button", { name: "Delete" }).click();
+    await expect(row).toHaveCount(0);
+    await visit(owner, "#/mail/" + encodeURIComponent(ALICE) + "/trash");
+    await row.getByRole("button", { name: "Message actions" }).click();
+    await quick.getByRole("button", { name: "Move to Inbox" }).click();
+    await expect(row).toHaveCount(0);
+    await visit(owner, "#/mail/" + encodeURIComponent(ALICE) + "/inbox");
+    await expect(image).toBeVisible();
+    await row.getByRole("button", { name: "Message actions" }).click();
+    await quick.getByRole("button", { name: "Archive" }).click();
+    await expect(row).toHaveCount(0);
+  } finally {
+    if (sheet) await remove(owner, sheet);
+    await setting(admin, "mail.stalwart.mode", "off");
+    await closeAccounts(accounts);
+  }
+});

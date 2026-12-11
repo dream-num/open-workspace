@@ -37,7 +37,11 @@ import { addressList, attachmentSize, draftsOf, reopenDraftBody, type Draft } fr
 import { mailboxAnswers } from "./scope";
 import { fullTime, sentText, whenText } from "./when";
 import { asksSomething, parseSearch, searchText, type SearchQuery } from "./search";
+import { ListFiles } from "./ListFiles";
+import { ListActions, rowActions, type ListAction } from "./ListActions";
+import AttachmentPreview, { type AttachmentTarget } from "./AttachmentPreview";
 import "./mail.css";
+import "./list.css";
 
 const UndoPreferenceDialog = lazy(() => import("./UndoPreferenceDialog.tsx"));
 const SignatureDialog = lazy(() => import("./SignatureDialog.tsx"));
@@ -329,21 +333,31 @@ function MessageStar({ message, change }: { message: MailSummary; change?: Chang
     }}><Star size={20} filled={Boolean(message.starred)} aria-hidden="true"/></button>;
 }
 
-function Row({ message, href, view, locale, labels, accountBadge, changeStar, onOpen }: { message: MailSummary; href: string; view: View; locale: string; labels?: MailLabel[]; accountBadge?: string; changeStar?: ChangeStar; onOpen?: () => void }) {
+function Row({ message, mailbox, href, view, locale, labels, accountBadge, changeStar, onOpen, onPreview, selected, onSelect, onAction, busy }: {
+  message: MailSummary; mailbox: Mailbox; href: string; view: View; locale: string; labels?: MailLabel[]; accountBadge?: string;
+  changeStar?: ChangeStar; onOpen?: () => void; onPreview(target: AttachmentTarget): void;
+  selected: boolean; onSelect(): void; onAction(action: ListAction): void; busy: boolean;
+}) {
   const t = useT();
   const zone = useReaderZone();
   const who = view === "sent" || view === "drafts" ? t("mail.web.toWhom", { to: message.to.join(", ") || t("mail.web.noRecipients") }) : message.from;
   const named = (message.labels ?? []).map((id) => labels?.find((label) => label.id === id)?.name).filter((name): name is string => Boolean(name));
-  return <li className={`ml-row ${message.unread ? "unread" : ""}`}>
+  const subject = message.subject || t("mail.web.noSubject");
+  const actions = rowActions(mailbox, view, message.unread);
+  const files = Boolean(message.attachments?.length || message.cards?.length);
+  return <li className={`ml-row ${message.unread ? "unread" : ""}`} data-selected={selected} data-actions={actions.length > 0}>
+    <label className="ml-select-hit"><input type="checkbox" aria-label={t("mail.files.select", { subject })} disabled={!actions.length} checked={selected} onChange={onSelect}/></label>
     <MessageStar message={message} change={changeStar}/>
-    <a href={href} onClick={onOpen ? (event) => { event.preventDefault(); onOpen(); } : undefined}>
+    <a className="ml-message-link" href={href} onClick={onOpen ? (event) => { event.preventDefault(); onOpen(); } : undefined}>
       <span className="ml-row-who">{view === "drafts" && <span className="ml-draft-mark">{t("mail.web.draftMark")} </span>}{who}</span>
-      <span className="ml-row-what">{accountBadge && <span className="ml-account-pill">{accountBadge}</span>}{named.map((name) => <span key={name} className="ml-chip">{name}</span>)}<span className="ml-row-subject">{message.subject || t("mail.web.noSubject")}</span>
+      <span className="ml-row-what">{accountBadge && <span className="ml-account-pill">{accountBadge}</span>}{named.map((name) => <span key={name} className="ml-chip">{name}</span>)}<span className="ml-row-subject">{subject}</span>
         {message.preview && <span className="ml-row-preview"> – {message.preview}</span>}</span>
-      {message.hasAttachment && <Paperclip size={16} aria-label={t("mail.web.withAttachment")}/>}
+      {message.hasAttachment && !files && <Paperclip className="ml-row-clip" size={16} aria-label={t("mail.web.withAttachment")}/>}
       {message.unread && <span className="ml-visually-hidden">{t("mail.web.unread")}</span>}
       <time className="ml-row-when" dateTime={new Date(message.receivedAt).toISOString()}>{whenText(message.receivedAt, locale, zone)}</time>
     </a>
+    <ListActions compact actions={actions} run={onAction} busy={busy}/>
+    {files && <ListFiles mailbox={mailbox.address} message={message} onPreview={onPreview}/>}
   </li>;
 }
 
@@ -695,6 +709,12 @@ export default function WebMail({ app, route }: AppPageProps) {
     const timer = window.setInterval(keep, WATCH_AGAIN_MS);
     return () => window.clearInterval(timer);
   }, [address, current?.state, current?.rights.read]);
+  const hasListedCards = list?.messages.some(message => message.cards?.length);
+  useLiveEvents(hasListedCards ? ["authorization.access.*", "authorization.protection.*", "files.file.changed", "files.file.deleted"] : [], event => {
+    if (event.type.startsWith("authorization.") || list?.messages.some(message => message.cards?.some(card => card.file === event.subject))) {
+      setFolderVersion(version => version + 1);
+    }
+  });
   const reread = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(reread.current), [address]);
   useLiveEvents(LIVE_TYPES, (event) => {
@@ -950,15 +970,21 @@ export default function WebMail({ app, route }: AppPageProps) {
     if (!address) return;
     void mailApi.attachment(address, message.id, file).then((answer) => download(blobOf(answer.content, answer.type), answer.name), (failure) => setNotice(errorText(failure)));
   };
-  const changeStar: ChangeStar | undefined = address && current?.abilities?.some(entry => entry.ability === "stars" && entry.available) ? async message => {
-    const starred = !message.starred;
-    try {
-      await mailApi.star(address, message.id, starred);
-      if (answers.mailbox !== address) return;
-      setList(shown => shown?.mailbox === address ? { ...shown, messages: shown.messages.map(item => item.id === message.id ? { ...item, starred } : item) } : shown);
-      setThread(shown => shown?.mailbox === address ? { ...shown, messages: shown.messages.map(item => item.id === message.id ? { ...item, starred } : item) } : shown);
-    } catch (error) { if (answers.mailbox === address) setNotice(errorText(error)); }
-  } : undefined;
+  const starAction = (owner: Mailbox | undefined): ChangeStar | undefined => {
+    if (!owner?.abilities?.some(entry => entry.ability === "stars" && entry.available) || !rowActions(owner, place.view, false).length) return;
+    return async message => {
+      const starred = !message.starred;
+      try {
+        await mailApi.star(owner.address, message.id, starred);
+        if (answers.mailbox !== address) return;
+        setList(shown => shown?.mailbox === address && shown ? { ...shown, messages: shown.messages.map(item =>
+          (item.mailbox ?? shown.mailbox) === owner.address && item.id === message.id ? { ...item, starred } : item) } : shown);
+        setThread(shown => shown?.mailbox === owner.address ? { ...shown, messages: shown.messages.map(item =>
+          item.id === message.id ? { ...item, starred } : item) } : shown);
+      } catch (error) { if (answers.mailbox === address) setNotice(errorText(error)); }
+    };
+  };
+  const changeStar = starAction(current);
   const markUnread = () => {
     if (!address || !thread) return;
     void mailApi.mark(address, [thread.messages[thread.messages.length - 1].id], false).then(() => go({ ...place, mailbox: address, message: undefined }), (failure) => setNotice(errorText(failure)));
@@ -1057,6 +1083,13 @@ export default function WebMail({ app, route }: AppPageProps) {
     </div>
   </header>;
 
+  const [previewFile, setPreviewFile] = useState<AttachmentTarget>();
+  const [selectedRows, setSelectedRows] = useState<string[]>([]);
+  const [acting, setActing] = useState(false);
+  useEffect(() => { setSelectedRows([]); setPreviewFile(undefined); }, [address, organization, me, place.message, query, position]);
+  const listScope = JSON.stringify([organization, me, address, route, position]);
+  const activeScope = useRef(listScope);
+  activeScope.current = listScope;
   if (problem) return <div className="ml-page">{bar}<p className="ml-empty" role="alert">{problem}</p></div>;
   if (!status || !mailboxes) return <div className="ml-page">{bar}<p className="ml-empty" role="status">{t("mail.web.loading")}</p></div>;
   const closeSettings = () => setSettingsDialog(undefined);
@@ -1082,6 +1115,40 @@ export default function WebMail({ app, route }: AppPageProps) {
 
   const list = listAnswer && listAnswer.mailbox === address && listAnswer.query === query && listAnswer.position === position ? listAnswer : undefined;
   const listed = list?.messages ?? [];
+  const ownerOf = (message: ListedMessage) => mailboxes?.find(box => box.address === (message.mailbox ?? address));
+  const keyOf = (message: ListedMessage) => JSON.stringify([message.mailbox ?? address, message.id]);
+  const actionable = listed.filter(message => rowActions(ownerOf(message), place.view, message.unread).length);
+  const selected = actionable.filter(message => selectedRows.includes(keyOf(message)));
+  const allSelected = Boolean(actionable.length && selected.length === actionable.length);
+  const hasUnread = selected.some(message => message.unread);
+  const batch = selected.length ? rowActions(ownerOf(selected[0]), place.view, hasUnread).filter(action =>
+    selected.every(message => rowActions(ownerOf(message), place.view, hasUnread).includes(action))) : [];
+  async function actOnRows(items: ListedMessage[], action: ListAction) {
+    if (acting) return;
+    const groups = new Map<string, string[]>();
+    for (const message of items) {
+      const box = ownerOf(message);
+      if (box) groups.set(box.address, [...(groups.get(box.address) ?? []), message.id]);
+    }
+    setActing(true);
+    const completed = new Set<string>();
+    try {
+      for (const [owner, ids] of groups) {
+        if (action === "read" || action === "unread") await mailApi.mark(owner, ids, action === "read");
+        else await mailApi.move(owner, ids, action);
+        for (const id of ids) completed.add(JSON.stringify([owner, id]));
+      }
+    } catch (failure) {
+      if (activeScope.current === listScope) setNotice(errorText(failure));
+    } finally {
+      setActing(false);
+      if (activeScope.current === listScope) {
+        setSelectedRows(keys => keys.filter(key => !completed.has(key)));
+        setFolderVersion(version => version + 1);
+      }
+    }
+  }
+
   const total = list?.total ?? 0;
   const back = routeOf({ ...place, mailbox: address, message: undefined });
   const range = total ? t("mail.web.range", { first: position + 1, last: Math.min(position + PAGE_SIZE, total), total }) : "";
@@ -1158,7 +1225,11 @@ export default function WebMail({ app, route }: AppPageProps) {
           onForward={forward} onForwardAttached={forwardAttached} onDownload={downloadFile} onDownloadMessage={downloadMessage} onUnread={markUnread} onBlockSender={blockSender}
           labels={counted?.labels} onMove={move} onLabel={labelThread} onCreateLabel={() => setNaming({ then: (label) => labelThread(label.id, true) })}/>}
         {!listProblem && !place.message && <>
-          <div className="ml-toolbar">
+          <div className="ml-toolbar ml-list-toolbar">
+            <label className="ml-select-hit"><input type="checkbox" aria-label={t("mail.files.selectPage")} checked={allSelected} disabled={!actionable.length}
+              ref={element => { if (element) element.indeterminate = selected.length > 0 && !allSelected; }}
+              onChange={() => setSelectedRows(allSelected ? [] : actionable.map(keyOf))}/></label>
+            {selected.length > 0 && <ListActions actions={batch} busy={acting} run={action => void actOnRows(selected, action)}/>}
             <button type="button" className="ml-round" aria-label={t("mail.web.refresh")} title={t("mail.web.refresh")} onClick={loadList}><RotateCw size={20}/></button>
             {place.view === "search" && <span className="ml-search-says">{t("mail.web.results", { query: place.query })}</span>}
             {place.view === "label" && <span className="ml-search-says">{counted?.labels.find((label) => label.id === place.label)?.name ?? ""}</span>}
@@ -1174,7 +1245,12 @@ export default function WebMail({ app, route }: AppPageProps) {
           {listed.length > 0 && <ul className="ml-list" aria-label={t("mail.web.messages")}>
             {listed.map((message) => {
               const ownerMailbox = unified ? (message.mailbox ?? address) : address;
-              return <Row key={`${ownerMailbox}:${message.id}`} message={message} changeStar={unified ? undefined : changeStar} view={place.view} locale={locale}
+              const owner = ownerOf(message);
+              if (!owner) return null;
+              const key = keyOf(message);
+              return <Row mailbox={owner} selected={selectedRows.includes(key)}
+                onSelect={() => setSelectedRows(keys => keys.includes(key) ? keys.filter(value => value !== key) : [...keys, key])}
+                busy={acting} onAction={action => void actOnRows([message], action)} onPreview={setPreviewFile} key={`${ownerMailbox}:${message.id}`} message={message} changeStar={unified ? starAction(owner) : changeStar} view={place.view} locale={locale}
                 href={routeOf({ ...place, mailbox: ownerMailbox, view: unified ? "inbox" : place.view, message: message.id })}
                 labels={counted?.labels} accountBadge={unified ? ownerMailbox : undefined}
                 onOpen={!unified && place.view === "drafts" && keepsDrafts && current?.rights.sendAs ? () => openDraft(message.id) : undefined}/>;
@@ -1184,6 +1260,7 @@ export default function WebMail({ app, route }: AppPageProps) {
       </main>
       {aiPanel && address && <MailAiPanel mailbox={address} messageId={selectedMessage} subject={visibleThread?.subject} assistant={status?.assistant} onClose={() => setAiPanel(false)}/>}
     </div>
+    {previewFile && !place.message && (previewFile.mailbox === address || unified) && <AttachmentPreview target={previewFile} close={() => setPreviewFile(undefined)}/>}
     {pending.map(entry => {
       const { receipt, mailbox, draft: original } = entry;
       const remove = () => {

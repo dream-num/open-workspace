@@ -1,5 +1,13 @@
 // Mail's messages in Simplified Chinese.
 export default {
+  "mail.files.noPreview": "此文件暂无可用预览。",
+  "mail.files.more": "显示另外 {count} 个文件",
+  "mail.files.fewer": "收起文件列表",
+  "mail.files.less": "收起",
+  "mail.files.actions": "邮件操作",
+  "mail.files.markRead": "标为已读",
+  "mail.files.select": "选择“{subject}”",
+  "mail.files.selectPage": "选择本页全部邮件",
   "mail.web.settings": "邮件设置",
   "mail.import.personalTitle": "导入旧邮件",
   "mail.import.toPersonal": "导入到 {address}",

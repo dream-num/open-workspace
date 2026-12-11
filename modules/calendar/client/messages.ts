@@ -565,6 +565,8 @@ export default {
   "calendar.coex.userWriteToggle": "Allow writing workspace events to this outside calendar",
   "calendar.coex.toggleUserWriteFor": "Toggle external calendar write-back for {label}",
   "calendar.coex.orgWriteOffHint": "Organization write-back is currently off; events stay in Open Workspace until an administrator enables it.",
+  "calendar.coex.newAccessToken": "New Google access token",
+  "calendar.coex.reconnectButton": "Reconnect calendar",
   "calendar.coex.connectButton": "Connect calendar",
   "calendar.coex.syncNow": "Sync busy spans",
   "calendar.coex.syncNamed": "Sync busy spans for {label}",

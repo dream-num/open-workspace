@@ -648,6 +648,10 @@ dualDb("BP81 private Google calendar requires separate consent and propagates on
     start: { dateTime: "2026-12-16T14:00:00Z" }, end: { dateTime: "2026-12-16T15:00:00Z" } };
   const google = createServer((request, reply) => {
     const url = new URL(request.url ?? "/", "http://localhost");
+    if (request.headers.authorization === "Bearer expired-fixture") {
+      reply.writeHead(401).end();
+      return;
+    }
     if (url.pathname === "/calendar/v3/users/me/calendarList") {
       reply.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ items: [{ id: "selected", summary: "Private test calendar" }] }));
     } else if (url.pathname === "/calendar/v3/calendars/selected/events" && request.method === "GET") {
@@ -678,6 +682,14 @@ dualDb("BP81 private Google calendar requires separate consent and propagates on
   assert.ok(mine);
   assert.ok([403, 404].includes((await server.capability("calendar.event.get", { event: mine.event }, owner)).status));
   assert.equal((await mcpTool("calendar.google.sync", { accountId: account.id }, owner)).refused, true);
+  await ok("calendar.externalAccount.update", { id: account.id, accessToken: "expired-fixture" }, member);
+  assert.equal((await server.capability("calendar.google.sync", { accountId: account.id }, member)).status, 412);
+  assert.equal((await ok("calendar.externalAccount.list", {}, member)).accounts[0].status, "reconnect_required");
+  const inactive = await server.capability("calendar.google.sync", { accountId: account.id }, member);
+  assert.match(JSON.stringify(inactive.body), /account_inactive/);
+  await ok("calendar.externalAccount.update", { id: account.id, accessToken: "renewed-fixture", status: "connected" }, member);
+  await ok("calendar.google.sync", { accountId: account.id }, member);
+  assert.equal((await ok("calendar.externalAccount.list", {}, member)).accounts[0].meetingSyncEnabled, true);
   await ok("calendar.event.delete", { event: mine.event }, member);
   assert.equal(deleted.length, 0);
   await ok("calendar.google.sync", { accountId: account.id }, member);

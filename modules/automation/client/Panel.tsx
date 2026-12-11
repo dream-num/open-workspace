@@ -7,7 +7,7 @@ import { Activity, Discover, MyFlows } from "./Home";
 import "./flows.css";
 
 /*
- * The Flows panel beside every app's page (FLW-001, FAT-01), as Workspace Studio's opens beside Gemini's: the app's
+ * The Flows panel beside Chat (FLW-001, FAT-01), as Workspace Studio's opens beside Gemini's: the app's
  * Discover, My flows and Activity, smaller, and the way to the app itself. A flow a person runs is run from here.
  */
 const tabs = ["discover", "mine", "activity"] as const;
@@ -26,10 +26,10 @@ export default function FlowsPanel(_props: AppPanelProps) {
           const destination = { ArrowRight: (index + 1) % tabs.length, ArrowLeft: (index + tabs.length - 1) % tabs.length, Home: 0, End: tabs.length - 1 }[event.key];
           if (destination === undefined) return;
           event.preventDefault(); setTab(tabs[destination]); buttons.current[destination]?.focus();
-        }} className={tab === each ? "on" : ""} onClick={() => setTab(each)}>{t(`flows.nav.${each}`)}</button>)}
+        }} onClick={() => setTab(each)}><span>{t(each === "mine" ? "flows.nav.label" : `flows.nav.${each}`)}</span></button>)}
     </div>
     <div role="tabpanel" id={`${prefix}-panel`} aria-labelledby={`${prefix}-${tab}`}>
-      {tab === "discover" ? <Discover compact/> : tab === "mine" ? <MyFlows compact me={me}/> : <Activity compact/>}
+      {tab === "discover" ? <Discover compact/> : tab === "mine" ? <MyFlows compact me={me} onRan={() => setTab("activity")}/> : <Activity compact/>}
     </div>
     <a className="fl-text-button fl-panel-open" href={tab === "discover" ? "#/flows" : `#/flows/${tab}`}><ExternalLink size={16}/>{t("flows.panel.openApp")}</a>
   </div>;

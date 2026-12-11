@@ -33,7 +33,9 @@ for (const upload of [true, false]) test(upload
     if (upload) {
       await page.goto(server.origin + "/#/drive");
       await page.getByLabel("File upload").setInputFiles({ name: "Weekly report.txt", mimeType: "text/plain", buffer: Buffer.from("A real upload.") });
-      await expect(page.getByText("Weekly report.txt", { exact: true }).first()).toBeVisible();
+      const report = page.getByRole("main").getByTitle("Weekly report.txt", { exact: true });
+      await expect(report).toBeVisible();
+      await expect(report).toHaveText("Weekly report");
     }
     const title = upload ? "Weekly report.txt" : "My first day with my Workspace Agent";
     await page.goto(server.origin + "/#/agent");

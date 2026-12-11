@@ -80,14 +80,17 @@ test("Grace follows Ada's spreadsheet as a viewer, comments once she may, and is
   await expect.poll(async () => firstSheet(await downloadSnapshot(grace))[0]?.[0]?.v, { timeout: 20_000 }).toBe("Shared plan");
 
   // Grace's typing changes nothing: Univer asked the workspace, which says she may only view, and it tells her so.
-  await typeInto(grace, A2, "Grace was here");
+  // The first keystroke opens the dialog. Send the next key to its confirmation button.
+  await grace.locator('.univer-host canvas[id^="univer-sheet-main-canvas_"]').click({ position: A2 });
+  await grace.keyboard.press("G");
   const refusal = grace.getByRole("dialog").filter({ hasText: "you do not have edit permission" });
   await expect(refusal).toBeVisible();
-  await refusal.getByRole("button", { name: "ok", exact: true }).click();
+  await refusal.getByRole("button", { name: "ok", exact: true }).press("Enter");
+  await expect(refusal).toBeHidden();
   expect(firstSheet(await downloadSnapshot(grace))[1]?.[0]?.v).toBeUndefined();
   const asked = await call<{ values: unknown[][] }>(ada, "office.sheet.read", { id: sheet, range: "A1:A2" });
   expect(asked.values[0]).toEqual(["Shared plan"]);
-  expect(JSON.stringify(asked.values)).not.toContain("Grace");
+  expect(asked.values[1]?.[0] ?? null).toBeNull();
 
   // Made a commenter while she has it open, Grace comments without reopening it, and Ada sees her comment: the
   // service tells her editor to ask again what she may do.

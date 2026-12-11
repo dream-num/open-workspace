@@ -46,7 +46,7 @@ The launcher draws a 24 px glyph on a 40 px tile. Dense placements draw the same
 | Chat | `#1AAB73` | Two speech bubbles | Meet | `#097F96` | Camera and play cutout |
 | Calendar | `#3267DA` | Bound calendar | Contacts | `#4F89FA` | Indexed address book |
 | Groups | `#7746C0` | Two people | Company | `#5069CA` | Roof and doorway |
-| Images | `#E878AB` | Framed landscape | Flows | `#B37AF6` | Fork and three nodes |
+| Images | `#E878AB` | Framed landscape | Flows | `#B37AF6` | Two staggered forward folds |
 | Approvals | `#148B5B` | Rubber stamp | Decisions | `#3267DA` | Solid D with a check cut into the bowl |
 | Admin | `#465979` | Shield and bars | Notifications | `#BC7510` | Ringing bell |
 | Settings | `#69799c` | Two sliders | My agents | Agent spectrum | Four-point entry star |
@@ -78,4 +78,6 @@ Use one silhouette and one palette for each file family. A format label carries 
 
 Spreadsheets group XLSX, XLS, ODS, CSV and TSV. Documents group DOCX, DOC, ODT and RTF. Presentations group PPTX, PPT, ODP and KEY. These three families use layered artwork to distinguish an original from a native app tile. Within each of the other shared color ramps, the glyph identifies the specific family, such as a waveform for audio or editable points for a vector graphic. Fine highlights use `#CFFFE6` for the spreadsheet header, `#E4FFED` and `#C4F4F0` for raster scenery, and `#FFFFFF` for reversed details. [File artwork](../../platform/client-core/src/attachment-marks.svg)
 
-On a Drive card, show the native app name or the upload's known format beside the filename. When the filename lacks a suffix, use a recognized media type. Use the neutral mark when the type is unknown. Colored format labels use 14% family ink over the theme surface and 54% family ink mixed with the theme's on-surface text color. A new extension in an existing family inherits its mark and colors. [File classification](../../platform/client-core/src/uploads.ts) · [Drive card and badge styles](../../modules/drive/client/drive.css)
+On Drive cards, rows and search suggestions, place the native app mark or upload family mark before the filename. Hide a recognized upload suffix when the mark or badge identifies the type. Use the neutral mark and full name for unknown types. A recognized media type can supply a badge when a suffix is missing. [File classification](../../platform/client-core/src/uploads.ts) · [Drive filenames](../../modules/drive/client/FileName.tsx) · [Badge styles](../../modules/drive/client/drive.css)
+
+Badge ink mixes 48% family ink with the theme's on-surface text color. XLS, DOC and PPT use solid badge ink with surface-colored text. XLSX, DOCX and PPTX use badge ink on a 14% family tint. CSV and TSV use badge ink with a 1px family outline.

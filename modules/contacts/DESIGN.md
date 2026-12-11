@@ -21,3 +21,7 @@ A duplicate suggestion requires a matching whole name, email or explicit interna
 ## Interface and provider scope
 
 The list, details, editing and review of one suggested duplicate follow the [measured Google Contacts screens](../../docs/ui/contacts.md). Import is a file operation. There is no live CardDAV, Google People or Microsoft Graph synchronization in this provider.
+
+### Recovery and personal contact management
+
+Moving a contact to Trash archives its editable fields, source IDs, version and label membership before removing it from the live catalog in the same transaction. Archived rows are scoped to the workspace and owner. Reads enforce a 30-day cutoff even between physical sweeps. A merge also records the previous survivor and resulting version so undo cannot overwrite a later edit. Recovery skips labels deleted since the snapshot. Selection mutations validate all requested versions inside a transaction. CardDAV deletion shares the archive and preserves its ETag preconditions.

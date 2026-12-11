@@ -461,12 +461,10 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 }
 @media (max-width: 720px) { .sign-in-card.consent { grid-template-columns: 1fr; row-gap: 24px; } }
 
-/* The side panels apps offer in every header (panels.tsx): a round button like the launcher's, and a panel on the
-   right of the page, as Gemini's and Workspace Studio's open in Google's apps. Not measured yet: their panels in the
-   editors are recorded as not measured in docs/ui/copilot.md and docs/ui/flows.md. */
+/* Quick panel actions inherit the header ink in both themes. */
 .ow-panel-button { display: inline-grid; place-items: center; flex: 0 0 auto; width: 40px; height: var(--ow-control-height-40); padding: 0; border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer; transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), color var(--ow-motion-duration-short) var(--ow-motion-easing); }
 .ow-panel-button:hover { background: var(--ow-color-state-hover-variant); color: var(--ow-color-on-surface); }
-.ow-panel-button.open { background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); }
+.ow-panel-button.open { background: var(--ow-color-state-hover-variant); }
 .ow-panel-button:focus-visible { outline: 2px solid var(--ow-color-focus-ring); outline-offset: 2px; }
 .ow-panel { position: fixed; z-index: 30; top: 64px; inset-inline-end: 8px; bottom: 8px; display: flex; flex-direction: column; width: min(400px, calc(100vw - 16px)); border-radius: var(--ow-radius-lg); background: var(--ow-color-page); box-shadow: var(--ow-elevation-menu); color: var(--ow-color-on-surface); }
 :root[data-theme="dark"] .ow-panel { border: 1px solid var(--ow-color-divider-soft); }

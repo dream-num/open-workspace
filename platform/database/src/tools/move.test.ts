@@ -27,6 +27,8 @@ import { postgresApps } from "../postgres/apps.ts";
 import { postgresChat } from "../postgres/chat.ts";
 import { postgresPlatformSchedules } from "../postgres/chat-platform-schedules.ts";
 import { sqlitePlatformSchedules } from "../sqlite/chat-platform-schedules.ts";
+import { sqliteContacts } from "../sqlite/contacts.ts";
+import { postgresContacts } from "../postgres/contacts.ts";
 import { postgresChatPlatforms } from "../postgres/chat-platforms.ts";
 import { postgresGlossaries } from "../postgres/glossaries.ts";
 import { sqliteGlossaries } from "../sqlite/glossaries.ts";
@@ -155,6 +157,13 @@ async function seeded() {
   await files.rememberMinutesDocument("default", "u-ada", "meeting-notes", 4, "deleted-minutes-doc");
   const accounts = sqliteAccounts(database);
   const now = 1_795_178_678_700;
+  const contacts = sqliteContacts(database);
+  await contacts.archive("default", "u-ada", {
+    reason: "deleted", deletedAt: now,
+    contact: { id: "archived-1", version: 2, name: { full: "Avery Example" }, emails: ["avery@example.test"],
+      phones: [], addresses: [], sources: [{ provider: "personal", id: "archived-1" }] },
+  });
+  await contacts.dismissPair("default", "u-ada", JSON.stringify(["contact-a", "contact-b"]));
   await files.put("default", "u-ada", { id: "folder", name: "Studio", kind: "folder", parentId: null, createdAt: now, modifiedAt: now, starred: true });
   await files.put("default", "u-ada", { id: "sheet", name: "Budget", kind: "sheet", parentId: "folder", createdAt: now + 1, modifiedAt: now + 2, savedAt: now + 2, preview: "Item\tCost" });
   await files.putContent("default", "sheet", { kind: "snapshot", body: '{"id":"sheet"}' });
@@ -1705,6 +1714,7 @@ function expectedTables() {
     { table: "todo_lists", rows: 1 }, { table: "todos", rows: 2 }, { table: "todo_people", rows: 0 },
     { table: "personal_contacts", rows: 0 },
     { table: "contact_labels", rows: 0 }, { table: "contact_label_members", rows: 0 }, { table: "other_contacts", rows: 0 }, { table: "shared_external_contacts", rows: 0 }, { table: "contact_sync_state", rows: 0 },
+    { table: "contact_trash", rows: 1 }, { table: "dismissed_contact_pairs", rows: 1 },
     { table: "translation_messages", rows: 0 }, { table: "operations_restores", rows: 0 },
     { table: "language_packs", rows: 1 },
     { table: "mail_send_holds", rows: 1 }, { table: "mail_star_operations", rows: 0 }, { table: "mail_imports", rows: 0 }, { table: "mail_bindings", rows: 0 }, { table: "mail_shared", rows: 0 }, { table: "mail_shared_members", rows: 0 }, { table: "mail_sends", rows: 0 }, { table: "mail_sign_ins", rows: 0 }, { table: "mail_delivery", rows: 0 }, { table: "mail_aliases", rows: 0 }, { table: "mail_org_rules", rows: 0 }, { table: "mail_blocked_senders", rows: 0 }, { table: "mail_import_jobs", rows: 1 }, { table: "mail_import_items", rows: 1 }, { table: "mail_external_sync", rows: 1 },
@@ -1832,6 +1842,10 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   const target = await openPostgres(url, workspaceMigrations);
   context.after(async () => { source.close(); await target.close(); });
   const schedules = postgresPlatformSchedules(target);
+  const contacts = postgresContacts(target);
+  const originalContacts = sqliteContacts(source);
+  assert.deepEqual(await contacts.archived("default", "u-ada", now - 1), await originalContacts.archived("default", "u-ada", now - 1));
+  assert.deepEqual(await contacts.dismissedPairs("default", "u-ada"), await originalContacts.dismissedPairs("default", "u-ada"));
   assert.deepEqual(await schedules.get("default", "active", "weekly"), weeklySchedule);
   assert.deepEqual(await schedules.list("default", "active"), await sqlitePlatformSchedules(source).list("default", "active"));
   assert.ok(await schedules.advance("default", "active", "weekly", "2026-11-01T00:00:00Z", "2026-11-08T00:00:00Z"));

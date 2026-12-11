@@ -282,7 +282,7 @@ test("Docs and Slides switch between review and editing controls as a phone user
       const comment = reader.getByRole("button", { name: "Insert comment", exact: true });
       await expect(reader.getByRole("button", { name: "Print", exact: true })).toBeEnabled();
       await expect(comment).toHaveCount(0);
-      await expect(host.getByRole("button", { name: /^(New Slide|Insert|Edit)$/ })).toHaveCount(0);
+      await expect(host.getByRole("button", { name: /^(New slide|Insert|Edit)$/ })).toHaveCount(0);
       await grant("commenter");
       await expect(comment).toBeEnabled();
       if (kind === "doc") {
@@ -298,7 +298,10 @@ test("Docs and Slides switch between review and editing controls as a phone user
       }
       await grant("editor");
       await expect(reader.getByRole("button", { name: "Print", exact: true })).toHaveCount(0);
-      if (kind === "slide") await expect(host.getByRole("button", { name: "New Slide", exact: true })).toBeEnabled();
+      if (kind === "slide") {
+        await expect(host.getByRole("button", { name: "Insert", exact: true })).toBeEnabled();
+        await expect(host.getByRole("button", { name: "Edit", exact: true })).toBeEnabled();
+      }
       await grant("viewer");
       await expect(reader.getByRole("button", { name: "Print", exact: true })).toBeEnabled();
       await expect(comment).toHaveCount(0);

@@ -1,6 +1,6 @@
 # Contacts, compared with Google Contacts
 
-The contacts module ([modules/contacts](../../modules/contacts/README.md)) has no interface yet. This page holds Google Contacts' measures for whoever builds it.
+The [Contacts app](../../modules/contacts/README.md) follows the Google Contacts measurements below.
 
 Read from Google Contacts on 2026-11-20 in a window 2560×1313 CSS pixels, light theme. Nothing was changed in the account and none of its content is recorded here.
 
@@ -49,9 +49,13 @@ At 1770×1033 CSS pixels. Nothing was saved or imported.
 
 ## Open Workspace personal address book
 
-The first Contacts page uses the measured 56px rows, 36px letter avatars, white 24px-radius panel and separate contact details and duplicate review. Search uses the shared product bar. A duplicate review shows both email sets and names the surviving entry before the person confirms. The editor keeps a whole display name, a separate pronunciation, optional structured name parts, multiple addresses and a month/day birthday with optional year. On narrow screens the search and actions remain reachable, and the detail screen keeps the phone numbers available.
+Desktop rows are 56px with 36px avatars. The creation control is 56px tall with 16px corners. The list has a selection toolbar, keyboard-accessible row actions, configurable density and column order. At widths up to 760px the navigation moves into a drawer. The list shows names and addresses with 48px selection targets. The primary create action remains in the list header.
 
-The [Chromium scenario](../../tests/contacts.spec.ts) exercises the page with synthetic contacts and attaches the review screen at 1440px and 390px. The measured reference above also contains labels, source synchronization and trash. The personal address-book implementation provides direct deletion and a UTF-8 vCard file import.
+The desktop detail uses a 162px avatar, a 520px information card, linked addresses and telephone numbers, and communication actions. Chat and video require a reachable workspace member and the corresponding installed service. Compact avatars are 96px. The editor occupies the content area on desktop and the viewport on phones. Save stays in its top bar, disabled until a change is made. Closing a dirty editor offers to keep editing. The full display name and optional pronunciation remain available for international names. The country selector inserts the chosen calling code without inferring a country from a person's language.
+
+Deleting a personal contact moves it into the owner's Trash for 30 days. The immediate Undo action for a merge restores the previous survivor only if its saved revision still matches. A later recovery from Trash restores the removed contact separately. Permanent deletion and emptying Trash require confirmation. See the [database scenarios](../../apps/api/src/personal-contacts.test.ts) and [desktop and compact browser scenarios](../../tests/contacts-management.spec.ts).
+
+The Google new-contact editor was rechecked on 2026-12-11 at 1440×903 CSS pixels. The top Save button measured 80×40, disabled on the blank form. OWS was exercised at 1440×900 and 390×844 CSS pixels in both color schemes. Before these changes, a single label pushed the first phone row to y=612. The account's content and the working screenshots stay outside the repository.
 
 ## Not measured
 

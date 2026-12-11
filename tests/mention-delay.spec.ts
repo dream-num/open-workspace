@@ -222,8 +222,26 @@ test("Admin: the delay and the switch for cards are the organization's, and a ca
     await expect(ada.getByRole("button", { name: "Notifications: 1 unread", exact: true })).toBeVisible({ timeout: 15_000 });
     expect(await call<{ cardsOff?: boolean; item?: unknown }>(ada, "notifications.attention.nextcard")).toMatchObject({ cardsOff: true });
     await expect(ada.getByTestId("attention-card")).toHaveCount(0);
+    // Reopening a slow settings page must never offer a default switch before the saved policy arrives.
+    const requested = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const settingsRoute = "**/capabilities/admin.setting.list";
+    await hedy.route(settingsRoute, async route => {
+      requested.resolve();
+      await release.promise;
+      await route.continue();
+    });
+    try {
+      await visit(hedy, "#/admin/p/notifications.settings");
+      await requested.promise;
+      await expect(hedy.getByTestId("admin-notifications-page").getByRole("status")).toBeVisible();
+      await expect(cards).toHaveCount(0);
+    } finally {
+      release.resolve();
+      await hedy.unroute(settingsRoute);
+    }
+    await expect(cards).not.toBeChecked();
     // Cards on again: the same mention may show as one.
-    await visit(hedy, "#/admin/p/notifications.settings");
     await hedy.getByTestId("admin-attention-cards").check();
     await expect.poll(async () => (await own("notifications.attention.cardsEnabled"))?.value).toBe(true);
     expect((await call<{ cardsOff?: boolean }>(ada, "notifications.attention.nextcard")).cardsOff).toBeUndefined();

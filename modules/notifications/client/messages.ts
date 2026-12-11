@@ -4,6 +4,7 @@ export default {
   "notifications.decisions": "Decisions",
   "notifications.settings": "Notification settings",
   "notifications.bellUnread": "{count, plural, one {Notifications: # unread} other {Notifications: # unread}}",
+  "notifications.admin.retry": "Retry",
   "notifications.loading": "Loading notifications…",
   "notifications.none": "No notifications yet. Mentions, messages, calls and invitations will show here.",
   "notifications.noneUnread": "You're all caught up.",

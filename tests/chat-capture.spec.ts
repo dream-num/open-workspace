@@ -137,7 +137,7 @@ test.describe("Captures from Chat's composer (CP1: CHAT-163 to CHAT-173)", () =>
     const stamp = Date.now();
     const room = await call<ConversationView>(ada, "chat.conversation.create", { kind: "space", name: `Capture ${stamp}`, people: [ids.grace] });
     try {
-      expect(room.capture).toEqual({ screenshots: true, screenRecording: true, screenRecordingSeconds: 180 });
+      expect(room.capture).toEqual({ screenshots: true, screenRecording: true, screenRecordingSeconds: 180, videoMessage: true, videoMessageSeconds: 180 });
       await openConversation(ada, room.id);
       const capture = ada.getByTestId("chat-capture");
       await expect(capture.getByRole("button", { name: "Screenshot", exact: true })).toBeVisible();
@@ -463,7 +463,7 @@ test.describe("Captures from Chat's composer (CP1: CHAT-163 to CHAT-173)", () =>
       await expect(capture.getByRole("button", { name: "Screenshot", exact: true })).toBeVisible();
       await expect(capture.getByRole("button", { name: "More ways to capture" })).toHaveCount(0);
       const view = await call<ConversationView>(ada, "chat.conversation.get", { conversation: room.id });
-      expect(view.capture).toEqual({ screenshots: true, screenRecording: false, screenRecordingSeconds: 10 });
+      expect(view.capture).toEqual({ screenshots: true, screenRecording: false, screenRecordingSeconds: 10, videoMessage: true, videoMessageSeconds: 180 });
 
       // Screenshots off, recording on: the main part records.
       await setting(hedy, "chat.screenRecording.enabled", true);

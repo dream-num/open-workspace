@@ -18,7 +18,7 @@ const as = (id: string, role: WorkspaceRole = "member"): ExecutionContext => ({ 
 const file = (id: string) => ({ workspace: "acme", type: "drive.file", id });
 
 function setup(policy: Partial<AccessPolicy> = {}, placement = (id: string, _context: ExecutionContext) => tree.get(id),
-  options: Partial<Pick<AuthorizationOptions, "repository" | "changed">> = {}) {
+  options: Partial<Pick<AuthorizationOptions, "repository" | "changed" | "departmentsOf" | "groupsOf">> = {}) {
   const authorization = createAuthorization({
     repository: memoryAccess(), groupsOf: async (_workspace, user) => user === "bob" ? ["finance"] : [],
     isMember: async (_workspace, user) => user !== "stranger", policy: async () => ({ floors: {}, shareWithMembers: true, ...policy }), now: () => 1000, ...options,
@@ -40,6 +40,69 @@ const refused = async (work: Promise<unknown>) => {
   try { await work; } catch (error) { return { code: (error as { code: string }).code, message: (error as Error).message }; }
   assert.fail("it was allowed");
 };
+
+test("search projects inherited grants once and expands only the caller when memberships change", async () => {
+  const users: string[] = [];
+  const authorization = setup({}, undefined, {
+    groupsOf: async (_workspace, id) => users.includes(id) ? ["finance"] : [],
+    departmentsOf: async () => ["company", "sales"],
+  });
+  authorization.registerSubjects!({
+    kind: "organization.role", exists: async () => true,
+    of: async (_workspace, id) => users.includes(id) ? [{ id: "treasurer" }] : [],
+  });
+  authorization.registerSubjects!({
+    kind: "chat.conversation", exists: async () => true,
+    of: async (_workspace, id) => users.includes(id) ? [{ id: "contracts" }] : [],
+  });
+  authorization.registerSearchMemberships!(async context => users.includes(context.actor.id) ? ["drive:accounts"] : []);
+  const ada = as("ada"), bob = as("bob"), budget = file("budget");
+  await authorization.grant(ada, file("plans"), { kind: "group", id: "finance" }, "viewer");
+  await authorization.grant(ada, budget, { kind: "organization.role", id: "treasurer" }, "viewer");
+  const projection = await authorization.indexTokensFor!(budget);
+  assert.deepEqual([...projection.allow].sort(), ["group:finance", "role:treasurer", "user:ada"]);
+  assert.equal((await authorization.callerTokensFor!(bob)).allow.some(token => projection.allow.includes(token)), false);
+  users.push("bob");
+  const tokens = await authorization.callerTokensFor!({ ...bob, actor: { ...bob.actor, agent: { id: "helper", name: "Helper" } },
+    delegation: { client: "app", grant: "grant", name: "App", rules: { blockedSensitivityLabels: [" Confidential ", "FIN"] } } });
+  assert.deepEqual([...tokens.allow].sort(), ["dept:company", "dept:sales", "drive:accounts", "group:finance", "org:acme", "public:any", "role:treasurer", "space:contracts", "user:bob"]);
+  assert.deepEqual(tokens.blockedLabels, ["label:confidential", "label:fin"]);
+  const guest = await authorization.callerTokensFor!(as("bob", "guest"));
+  assert.deepEqual([...guest.allow].sort(), ["drive:accounts", "group:finance", "public:any", "space:contracts", "user:bob"]);
+  assert.deepEqual(await authorization.indexTokensFor!(budget), projection);
+  assert.equal((await authorization.check(bob, budget, "read")).role, "viewer");
+  users.pop();
+  assert.equal((await refused(authorization.check(bob, budget, "read"))).code, "not_found");
+  assert.equal((await authorization.callerTokensFor!(bob)).allow.some(token => projection.allow.includes(token)), false);
+});
+
+test("search tokens keep guests, service accounts and administrators outside private documents", async () => {
+  const authorization = setup();
+  const bob = as("bob", "admin");
+  const service = await authorization.callerTokensFor!({ ...bob, actor: { ...bob.actor, kind: "service" } });
+  assert.deepEqual([...service.allow].sort(), ["public:any", "user:bob"]);
+  assert.deepEqual([...(await authorization.callerTokensFor!(as("bob", "guest"))).allow].sort(), ["group:finance", "public:any", "user:bob"]);
+  assert.equal((await authorization.callerTokensFor!(bob)).allow.includes("user:ada"), false);
+  const resource = file("budget");
+  authorization.registerSearchTokens!(resource.type, async () => ({ allow: ["drive:team"], labels: ["label:confidential"], parents: ["plans"] }));
+  await authorization.grant(as("ada"), file("plans"), { kind: "user", id: "bob" }, "viewer");
+  const old = await authorization.indexTokensFor!(resource);
+  assert.deepEqual(old, { allow: ["drive:team", "user:bob"], labels: ["label:confidential"] });
+  await authorization.revoke(as("ada"), file("plans"), { kind: "user", id: "bob" });
+  assert.ok(old.allow.includes("user:bob"));
+  assert.equal((await refused(authorization.check(bob, resource, "read"))).code, "not_found");
+  assert.deepEqual((await authorization.indexTokensFor!(resource)).allow, ["drive:team"]);
+  assert.deepEqual(await authorization.indexTokensFor!({ ...resource, type: "other.dynamic" }), { allow: ["public:any"], labels: [], dynamic: true });
+});
+
+test("source-qualified ids never inherit grants or audiences from a different source", async () => {
+  const authorization = setup();
+  const resource = file("budget");
+  await authorization.grant(as("ada"), resource, { kind: "user", id: "bob" }, "viewer");
+  authorization.registerSearchTokens!(resource.type, async ref => ({ allow: ["user:" + ref.source?.id], labels: [] }));
+  const source = { connection: "private", id: "cy" };
+  assert.deepEqual(await authorization.indexTokensFor!({ ...resource, source }), { allow: ["user:cy"], labels: [] });
+});
 
 test("the owner manages; someone without a role is told nothing exists", async () => {
   const authorization = setup();

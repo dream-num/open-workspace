@@ -20,6 +20,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 ## Offers to others
 
+- For keyword search (SRC-004 to SRC-006), `indexTokensFor` projects a resource's possible audience and labels. `callerTokensFor` reads current memberships and blocked labels on every search. These tokens discard unlikely candidates. Each source still decides access to its current revision before disclosure.
 - `Authorization` under the token `AUTHORIZATION` (`@open-workspace/server-core/authorization`): `check`, `reach` for many at once, `explain`, `access`, `grant`, `revoke`, `setSetting`, `sharedWith`, `forget`, and `register` for a module's resource type; stage 6 of the execution pipeline
 - The vocabulary in `@open-workspace/core/access`: roles, actions, the P0 settings, `FileCapabilities`, explanations
 - `Audiences` under the token `AUDIENCES` (`@open-workspace/server-core/audiences`): `of` a shared place, `readable` for everyone in it, and `register` and `registerReader` for the modules that own places and kinds of sources ([design](DESIGN.md#audiences-ax2))

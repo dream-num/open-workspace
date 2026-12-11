@@ -5,12 +5,12 @@ import {
   type AccessExplanation, type AccessSetting, type Action, type FileCapabilities, type Role, type SettingInEffect, type Subject,
 } from "@open-workspace/core/access";
 import { capabilityActTargets, selectCapabilityActs } from "@open-workspace/core/capability";
-import type { ExecutionContext } from "@open-workspace/core/context";
+import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { AgentLimit, AgentLimits } from "@open-workspace/server-core/agents";
-import type { AccessList, Authorization, Placement, Reach, ResourceResolver, SubjectProvider } from "@open-workspace/server-core/authorization";
+import type { AccessList, Authorization, Placement, Reach, ResourceResolver, SearchTokenResolver, SubjectProvider } from "@open-workspace/server-core/authorization";
 import { sameSubject, subjectKey, type AccessRepository, type GrantRow, type SettingRow } from "./repository.ts";
 
 /*
@@ -48,6 +48,7 @@ export interface AccessPolicy {
 export interface AuthorizationOptions {
   repository: AccessRepository;
   groupsOf(workspace: string, userId: string): Promise<string[]>;
+  departmentsOf?(workspace: string, userId: string): Promise<string[]>;
   /** Whether someone is a member of the organization at all, for a grant that names them. */
   isMember(workspace: string, userId: string): Promise<boolean>;
   /**
@@ -89,6 +90,16 @@ const agentRefusal = (verb: string, limit: AgentLimit) => new WorkspaceError("fo
 const article = (role: Role) => `${/^[aeiou]/.test(role) ? "an" : "a"} ${role}`;
 // Keep removals of default grants apart from the grants that confer a role.
 const removedDefaults = (type: string) => `${type}/removed-default-grants`;
+
+function searchSubject(workspace: string, subject: Subject) {
+  switch (subject.kind) {
+    case "members": return "org:" + workspace;
+    case "chat.conversation": return "space:" + subject.id;
+    case "organization.department": return "dept:" + subject.id;
+    case ORGANIZATION_ROLE_SUBJECT: return "role:" + subject.id;
+    default: return subjectKey(subject);
+  }
+}
 
 /** These handlers check access during execution. Ask for the same file or organization at admission. */
 export const initialAgentTargets: import("@open-workspace/server-core/capabilities").AgentResources["targets"] = (definition, type, input, context) => {
@@ -139,6 +150,8 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
   }
   const readInTransaction = repository.withTransactionReads?.bind(repository);
   const subjectProviders = new Map<string, SubjectProvider>();
+  const searchResolvers = new Map<string, SearchTokenResolver>();
+  const searchMemberships: ((context: ExecutionContext) => Promise<string[]>)[] = [];
   let agentLimits: AgentLimits | undefined;
   /** The calls whose agent was found to be its actor's and its person a member, by their request, with when. */
   const vouched = new Map<string, number>();
@@ -474,6 +487,47 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
     register(found) {
       if (resolvers.has(found.type)) throw new Error(`Two modules decide access to ${found.type}.`);
       resolvers.set(found.type, found);
+    },
+    registerSearchTokens(type, project) {
+      if (searchResolvers.has(type)) throw new Error(`Two modules project search access to ${type}.`);
+      searchResolvers.set(type, project);
+    },
+    registerSearchMemberships(provider) { searchMemberships.push(provider); },
+    async indexTokensFor(resource) {
+      const { workspace, type, id } = resource;
+      const project = searchResolvers.get(type);
+      let projection = await project?.(resource);
+      if (!project) {
+        const context: ExecutionContext = { workspace, actor: SYSTEM_ACTOR, scopes: [], channel: "automation", requestId: "search-index" };
+        const placed = (await resolvers.get(type)?.resolve(workspace, [id], context))?.get(id);
+        if (placed?.owner && !placed.boundary?.role) {
+          projection = { allow: ["user:" + placed.owner], labels: [], parents: placed.parents };
+        }
+      }
+      // Unknown or caller-dependent placement must not silently exclude a readable document.
+      if (!projection) return { allow: ["public:any"], labels: [], dynamic: true };
+      const allow = new Set(projection.allow);
+      // A source-local id, such as a contact uid, can identify another person's record in a different book.
+      if (!resource.source) {
+        const grants = await repository.grants(workspace, type, [id, ...projection.parents ?? []]);
+        for (const grant of grants) allow.add(searchSubject(workspace, grant.subject));
+      }
+      return { allow: [...allow], labels: projection.labels, ...(projection.dynamic && { dynamic: true }) };
+    },
+    async callerTokensFor(context) {
+      const blocked = context.delegation?.rules?.blockedSensitivityLabels ?? [];
+      const blockedLabels = blocked.map(label => label.trim().toLowerCase()).filter(Boolean).map(label => "label:" + label);
+      if (context.actor.kind === "system") return { allow: [], blockedLabels };
+      const allow = new Set(["public:any"]);
+      for (const subject of await subjectsOf(context)) {
+        if (context.role === "guest" && subject.kind !== "user" && subject.kind !== "group" && subject.kind !== "chat.conversation") continue;
+        allow.add(searchSubject(context.workspace, subject));
+      }
+      if (context.actor.kind !== "service" && context.role && context.role !== "guest") {
+        for (const id of await options.departmentsOf?.(context.workspace, context.actor.id) ?? []) allow.add("dept:" + id);
+      }
+      for (const provider of searchMemberships) for (const token of await provider(context)) allow.add(token);
+      return { allow: [...allow], blockedLabels };
     },
     registerAgentLimits(limits) {
       if (agentLimits) throw new Error("Two modules hold people's agents to their rules.");

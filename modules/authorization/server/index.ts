@@ -253,6 +253,7 @@ export const authorization: ServerModule = {
     const base = createAuthorization({
       repository,
       groupsOf: (workspace, userId) => memberships?.groupsOf(workspace, userId) ?? Promise.resolve([]),
+      departmentsOf: (workspace, user) => memberships?.departmentChain?.(workspace, { user }) ?? Promise.resolve([]),
       isMember: async (workspace, userId) => !memberships || (await memberships.of(userId)).some((entry) => entry.id === workspace),
       // A disabled account may still be given a role: it is refused at the door, and the role waits for it.
       isServiceAccount: async (workspace, id) => (await serviceAccounts?.of(id))?.workspace === workspace,

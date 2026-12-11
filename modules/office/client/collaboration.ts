@@ -108,6 +108,20 @@ const historyTexts: Record<string, Record<PackLanguage, Pack>> = {
     "ar-SA": () => import("@univerjs-pro/boards-history-ui/locale/ar-SA"),
   },
 };
+// The history panel itself is one package that every product but Sheets draws its history with. The products' packs
+// name their own changes only, so its words are loaded beside them.
+const historyPanelTexts: Record<PackLanguage, Pack> = {
+  "en-US": () => import("@univerjs-pro/edit-history-ui/locale/en-US"),
+  "zh-CN": () => import("@univerjs-pro/edit-history-ui/locale/zh-CN"),
+  "ja-JP": () => import("@univerjs-pro/edit-history-ui/locale/ja-JP"),
+  "zh-TW": () => import("@univerjs-pro/edit-history-ui/locale/zh-TW"),
+  "ko-KR": () => import("@univerjs-pro/edit-history-ui/locale/ko-KR"),
+  "fr-FR": () => import("@univerjs-pro/edit-history-ui/locale/fr-FR"),
+  "es-ES": () => import("@univerjs-pro/edit-history-ui/locale/es-ES"),
+  "de-DE": () => import("@univerjs-pro/edit-history-ui/locale/de-DE"),
+  "pt-BR": () => import("@univerjs-pro/edit-history-ui/locale/pt-BR"),
+  "ar-SA": () => import("@univerjs-pro/edit-history-ui/locale/ar-SA"),
+};
 const clientTexts: Record<PackLanguage, Pack> = {
   "en-US": () => import("@univerjs-pro/collaboration-client-ui/locale/en-US"),
   "zh-CN": () => import("@univerjs-pro/collaboration-client-ui/locale/zh-CN"),
@@ -125,7 +139,8 @@ const clientTexts: Record<PackLanguage, Pack> = {
 async function texts(kind: OfficeKind, locale: Locale) {
   const language = packLanguage(locale);
   const history = historyTexts[kind === "smartdoc" ? "doc" : kind]?.[language];
-  return (await Promise.all([clientTexts[language](), history?.()])).filter((pack) => pack !== undefined).map((pack) => pack!.default);
+  const panel = kind === "sheet" || kind === "pdf" ? undefined : historyPanelTexts[language];
+  return (await Promise.all([clientTexts[language](), history?.(), panel?.()])).filter((pack) => pack !== undefined).map((pack) => pack!.default);
 }
 
 /** A plugin as `createUniver` and `registerPlugin` take it: alone, or with its configuration. */

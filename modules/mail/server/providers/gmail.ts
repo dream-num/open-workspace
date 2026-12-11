@@ -167,6 +167,19 @@ export function gmailProvider(credentials: MailCredentials, options: { fetch?: F
     return undefined;
   }
 
+  // A message can disappear after Gmail lists its ID. Keep the rest of the page.
+  async function listedMessages(workspace: string, access: MailboxAccess, page: string[], projection: string) {
+    const messages = await Promise.all(page.map(async id => {
+      try {
+        return await api<GmailMessage>(workspace, access, `/messages/${encodeURIComponent(id)}?${projection}`);
+      } catch (error) {
+        if (error instanceof WorkspaceError && error.code === "not_found") return undefined;
+        throw error;
+      }
+    }));
+    return messages.filter(message => message !== undefined);
+  }
+
   const provider: MailProvider = {
     kind: "gmail",
     abilities: gmailAbilities,
@@ -178,17 +191,15 @@ export function gmailProvider(credentials: MailCredentials, options: { fetch?: F
     },
     async inboxChanges(workspace, access, limit, known) {
       const { found } = await ids(workspace, access, gmailQuery({ folder: "inbox", limit }), limit);
-      return Promise.all(found.filter(id => !known?.has(id)).map(async id => {
-        const message = await api<GmailMessage>(workspace, access, `/messages/${encodeURIComponent(id)}?format=metadata&fields=id,internalDate`);
-        return { id, receivedAt: Number(message.internalDate ?? 0) };
-      }));
+      const messages = await listedMessages(workspace, access, found.filter(id => !known?.has(id)), "format=metadata&fields=id,internalDate");
+      return messages.map(message => ({ id: message.id, receivedAt: Number(message.internalDate ?? 0) }));
     },
     async search(workspace, access, query): Promise<ProviderMailPage> {
       const position = query.position ?? 0;
       // Within a label, Gmail's labelIds narrows the list; its search leaves the Trash and spam out unless asked (support.google.com/mail/answer/7190).
       const { found, more, estimate } = await ids(workspace, access, gmailQuery(query.label ? { ...query, folder: "all" } : query), position + query.limit, query.label);
       const page = found.slice(position, position + query.limit);
-      const messages = await Promise.all(page.map((id) => api<GmailMessage>(workspace, access, `/messages/${encodeURIComponent(id)}?format=full&fields=${encodeURIComponent(listFields)}`)));
+      const messages = await listedMessages(workspace, access, page, `format=full&fields=${encodeURIComponent(listFields)}`);
       // Gmail gives an estimate of how many there are while more pages remain (developers.google.com/gmail/api).
       const fileLinkHeaders = new Map(messages.map(message => [message.id, headerOf(message.payload, fileLinksHeader) ?? ""]));
       return { messages: messages.map(summaryOf), fileLinkHeaders, total: more ? Math.max(estimate, found.length + 1) : found.length, position };

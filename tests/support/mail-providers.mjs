@@ -326,6 +326,9 @@ async function gmailApi(request, response, path, url, user) {
     const start = Number(url.searchParams.get("pageToken") ?? 0);
     const size = Number(url.searchParams.get("maxResults") ?? 100);
     const page = found.slice(start, start + size);
+    for (const message of page) {
+      if (message.removeAfterList) box.splice(box.indexOf(message), 1);
+    }
     return json(response, 200, { messages: page.map((message) => ({ id: message.id, threadId: message.threadId })), resultSizeEstimate: found.length, ...(start + size < found.length ? { nextPageToken: String(start + size) } : {}) });
   }
   if (path === "/messages/send" && request.method === "POST") {
@@ -519,6 +522,7 @@ const http = createServer(async (request, response) => {
       const raw = body.raw ? Buffer.from(body.raw, "base64") : rawMessage({ from: body.from, to: [body.to], subject: body.subject, text: body.text, file: body.file });
       if (body.provider === "gmail") {
         const message = gmailPut(body.to, raw, ["INBOX", "UNREAD"]);
+        if (body.removeAfterList) message.removeAfterList = true;
         if (body.receivedAt !== undefined) message.internalDate = String(body.receivedAt);
       } else if (body.provider === "microsoft") outlookPut(body.to, { from: who(body.from), toRecipients: [who(body.to)], subject: body.subject, body: { contentType: "text", content: body.text }, attachments: body.attachments ?? [] });
       else imapPut(body.to, "INBOX", raw);

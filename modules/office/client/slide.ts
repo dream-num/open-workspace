@@ -52,6 +52,7 @@ import { editorLocale, markContentLanguage } from "./locale";
 import { editorTheme, syncEditorTheme } from "./theme";
 import { capability, providerId } from "@open-workspace/client-core/surface";
 import type { EditorSession, MountEditor } from "./session";
+import { shapeTexts } from "./mention-shapes";
 import { phoneFor, registerForPhone } from "./phone";
 
 export { actions, menus, toolbar } from "./slide.menus";
@@ -357,6 +358,12 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, op
       api, commands: commandBridge(univer),
       readOnly: (locked) => setSlidePermissionValue(permissionService, file.id, file.id, UnitAction.Edit, !locked),
       ...(together ? { collaboration: together.collaborationState(univer, api, file.id, joined!.openHistory) } : {}),
+      // @ in a shape, a text box, a placeholder or a table's cell, on a presentation shared through the workspace server (MN2).
+      ...(together && !options.view && !options.presentation ? { mentionHost: { kind: "slide" as const, injector, shapes: () => shapeTexts(api, deck.getSlides().flatMap((slide) => [
+        ...slide.getElements(),
+        ...slide.getTables().flatMap((table) => Array.from({ length: table.getRowCount() * table.getColumnCount() }, (_, at) => table.getCell(Math.floor(at / table.getColumnCount()), at % table.getColumnCount()))
+          .filter((cell) => cell !== null)),
+      ])) } } : {}),
       focusPassage({ anchor }) {
         if (anchor.kind !== "slide") return false;
         const slide = deck.getSlideById(anchor.slideId);

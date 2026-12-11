@@ -48,7 +48,7 @@ export interface EditorSession extends Omit<shell.EditorSession, "watch"> {
    * workspace did not say, and the actions that are the person's own are disabled.
    */
   agent?: { app: string };
-  /** Where @ asks for a person (MN2, mentions.tsx): set on a document or workbook shared through the workspace server. */
+  /** Where @ asks for a person (MN2, mentions.tsx): set on a document, workbook or presentation shared through the workspace server. */
   mentionHost?: MentionHost;
 }
 

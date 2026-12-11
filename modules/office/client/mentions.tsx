@@ -15,12 +15,16 @@ import { rememberPick } from "@open-workspace/client-core/people/directory";
 import { FILE_RESOURCE_TYPE } from "@open-workspace/core/files";
 import { mentionHoldCapabilities, type PendingMention, type PendingMentions } from "@open-workspace/core/mention";
 import { officeMentionAnchorOf } from "@open-workspace/core/office-mention";
+import { onAgentPage } from "./agent-page";
+import { worktreeIn } from "./collaboration";
+import { isShapeEditor, type ShapeText } from "./mention-shapes";
 import { mentionBody, mentionQuery, mentionSpans, withoutSpan, writableName, type MentionQuery } from "./mention-text";
 import "./mentions.css";
 
 /*
  * @ in the text of the editors (MN2; decision 0094, points 1 and 4; PEO-003, PEO-004). Typing @ at the start of a word
- * in a document's body, header or footer, in a cell or in the formula bar opens the workspace's one mention panel, the
+ * in a document's body, header or footer, in a cell or in the formula bar, or in the text of a shape of any of the
+ * three editors, opens the workspace's one mention panel, the
  * people list Chat and To-dos use, filled from the directory; picking a person replaces the @ and what followed it by a
  * `FIELD` with the person's id in its instruction (mention-text.ts). In a cell that is a formula the panel does not open.
  *
@@ -32,10 +36,12 @@ import "./mentions.css";
  * taken before the editor sees them while it is open, as a list that owns them does.
  */
 
-/** Where the editors take mentions: the document's own text, or a cell's editor and the formula bar. */
+/** Where the editors take mentions: the document's own text, a cell's editor and the formula bar, and the text of shapes. */
 export interface MentionHost {
-  kind: "doc" | "sheet";
+  kind: "doc" | "sheet" | "slide";
   injector: Injector;
+  /** The texts of the document's shapes, for Undo to take a mention out of them. */
+  shapes(): ShapeText[];
 }
 
 interface Asking { editorId: string; segmentId: string; query: MentionQuery; sheetCell: boolean }
@@ -105,6 +111,16 @@ export function watchMentions(container: HTMLElement, host: MentionHost, file: {
       { componentKey: PANEL, direction: "vertical", onClickOutside: () => close() }, asking.editorId);
   }
 
+  /**
+   * The document's revision here, which holds nothing of a mention about to be written: the server reads the history
+   * from it on to tell a mention put back from one newly picked. Nothing where the page edits a worktree, whose revisions are its own.
+   */
+  function knownRevision() {
+    if (worktreeIn(file.id) || onAgentPage(file.id, window.location.hash)) return {};
+    const revision = instances.getUnit(file.id)?.getRev();
+    return revision === undefined ? {} : { revision };
+  }
+
   /** Writes the picked person in place of the question, if the question is still the one the list was for. */
   async function pick(entry: PickerEntry) {
     const asked = state.asking;
@@ -118,7 +134,7 @@ export function watchMentions(container: HTMLElement, host: MentionHost, file: {
       const done = await commands.executeCommand(ReplaceSelectionCommand.id, {
         unitId: now.editorId, segmentId: now.segmentId,
         selection: { startOffset: now.query.start, endOffset: now.query.caret, collapsed: false },
-        body: mentionBody({ id: entry.id, name: entry.name }, generateRandomId(12), file.id),
+        body: mentionBody({ id: entry.id, name: entry.name }, { unit: file.id, mentionId: generateRandomId(12), ...knownRevision() }),
       });
       // The notice asks the server what it holds for the author: the mention is held once the change is committed.
       if (done) { showNotice(); window.setTimeout(mentionMade, 100); }
@@ -168,6 +184,8 @@ export function watchMentions(container: HTMLElement, host: MentionHost, file: {
   const registered = injector.get(ComponentManager).register(PANEL, Panel);
 
   /* ---- what is typed, wherever the person types it ---- */
+  /** The shape editor that was typed in last. Its text is the shape's once the editor closes, so Undo looks there too. */
+  let shapeEditor: string | undefined;
   let pending = 0;
   const later = (editorId: string) => {
     // The selection settles after the edit that moved it.
@@ -179,7 +197,8 @@ export function watchMentions(container: HTMLElement, host: MentionHost, file: {
     if (command.id === RichTextEditingMutation.id) {
       const params = command.params as IRichTextEditingMutationParams | undefined;
       if (!params || params.isSync) return;
-      if (params.unitId === file.id ? host.kind === "doc" : host.kind === "sheet" && SHEET_EDITORS.has(params.unitId)) later(params.unitId);
+      if (isShapeEditor(params.unitId)) shapeEditor = params.unitId;
+      if (params.unitId === file.id ? host.kind === "doc" : isShapeEditor(params.unitId) || (host.kind === "sheet" && SHEET_EDITORS.has(params.unitId))) later(params.unitId);
     } else if (command.id === SetTextSelectionsOperation.id && state.asking) {
       const unitId = (command.params as { unitId?: string } | undefined)?.unitId;
       if (unitId === state.asking.editorId) later(unitId);
@@ -187,6 +206,14 @@ export function watchMentions(container: HTMLElement, host: MentionHost, file: {
   });
 
   /* ---- the notice after a mention, and Undo taking the mention out of the text ---- */
+  async function takeOutOfText(unitId: string, segmentId: string, mentionId: string) {
+    const unit = instances.getUnit<DocumentDataModel>(unitId);
+    for (const span of mentionSpans((segmentId ? unit?.getSelfOrHeaderFooterModel(segmentId) : unit)?.getBody(), mentionId)) {
+      await commands.executeCommand(ReplaceSelectionCommand.id, {
+        unitId, segmentId, selection: { startOffset: span.start, endOffset: span.end, collapsed: false }, body: { dataStream: "" },
+      });
+    }
+  }
   async function takeOut(mentions: PendingMention[]) {
     for (const mention of mentions) {
       const anchor = officeMentionAnchorOf(mention.anchor);
@@ -195,12 +222,16 @@ export function watchMentions(container: HTMLElement, host: MentionHost, file: {
       if (anchor.place === "text" && host.kind === "doc") {
         const unit = instances.getUnit<DocumentDataModel>(file.id);
         const segments = ["", ...Object.keys(unit?.getSnapshot().headers ?? {}), ...Object.keys(unit?.getSnapshot().footers ?? {})];
-        for (const segmentId of segments) {
-          for (const span of mentionSpans((segmentId ? unit?.getSelfOrHeaderFooterModel(segmentId) : unit)?.getBody(), anchor.mentionId)) {
-            await commands.executeCommand(ReplaceSelectionCommand.id, {
-              unitId: file.id, segmentId, selection: { startOffset: span.start, endOffset: span.end, collapsed: false }, body: { dataStream: "" },
-            });
-          }
+        for (const segmentId of segments) await takeOutOfText(file.id, segmentId, anchor.mentionId);
+      } else if (anchor.place === "shape") {
+        if (shapeEditor) await takeOutOfText(shapeEditor, "", anchor.mentionId);
+        for (const shape of host.shapes()) {
+          const data = shape.data();
+          let body = data?.body;
+          const spans = mentionSpans(body, anchor.mentionId);
+          if (!data || !body || !spans.length) continue;
+          for (const span of spans) body = withoutSpan(body, span.start, span.end);
+          shape.write({ ...data, body });
         }
       } else if (anchor.place === "cell" && host.kind === "sheet") {
         const workbook = instances.getUnit<Workbook>(file.id);

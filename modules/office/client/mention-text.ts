@@ -1,6 +1,6 @@
-import { CustomRangeType, DataStreamTreeTokenType, type ICustomRange, type IDocumentBody, type ITextStyle } from "@univerjs/core";
+import { CustomRangeType, DataStreamTreeTokenType, TextX, TextXActionType, type ICustomRange, type IDocumentBody, type ITextStyle } from "@univerjs/core";
 import { mentionQueryAt } from "@open-workspace/client-core/people/mentions";
-import { OFFICE_MENTION_FIELD, OFFICE_MENTION_ID, OFFICE_MENTION_PICKED_IN, officeMentionInstruction, officeMentionPerson } from "@open-workspace/core/office-mention";
+import { OFFICE_MENTION_FIELD, OFFICE_MENTION_ID, OFFICE_MENTION_STYLE, officeMentionPerson, officeMentionProperties, writableMentionName, type OfficeMentionWriting } from "@open-workspace/core/office-mention";
 
 /*
  * A mention in an editor's text, without the editor (MN2; decision 0094, point 4): where an @ asks for a person, the
@@ -25,12 +25,6 @@ export function mentionQuery(body: IDocumentBody | undefined, caret: number, she
   return { start: asked.start, caret, search: asked.query };
 }
 
-/**
- * How a mention looks in the text: the color and the tint of Google's person chip, since the SDK draws a field as
- * text only (docs/ui/editor.md, "Mentions in the text"). Kept in the document, so it reads the same for everyone.
- */
-export const MENTION_STYLE: ITextStyle = { cl: { rgb: "#0b57d0" }, bg: { rgb: "#e9eef6" } };
-
 /** Whether a range is a mention's field. */
 export const isMentionField = (range: ICustomRange) => range.rangeType === CustomRangeType.FIELD
   && (range.properties as { fieldType?: unknown } | undefined)?.fieldType === OFFICE_MENTION_FIELD
@@ -44,21 +38,21 @@ export const holdsMention = (body: IDocumentBody | undefined) => Boolean(body?.c
  * field names the document it was picked in and the mention's own id, which its copies keep: only a mention picked
  * here tells anyone (platform/core/src/office-mention.ts).
  */
-export function mentionBody(person: { id: string; name: string }, rangeId: string, pickedIn: string): IDocumentBody {
+export function mentionBody(person: { id: string; name: string }, writing: OfficeMentionWriting): IDocumentBody {
   const label = `@${person.name}`;
   const field = `${DataStreamTreeTokenType.CUSTOM_RANGE_START}${label}${DataStreamTreeTokenType.CUSTOM_RANGE_END}`;
   return {
     dataStream: `${field} `,
     customRanges: [{
-      rangeType: CustomRangeType.FIELD, rangeId, startIndex: 0, endIndex: field.length - 1, wholeEntity: false,
-      properties: { fieldType: OFFICE_MENTION_FIELD, instruction: officeMentionInstruction(person.id), sourceKind: "complex", [OFFICE_MENTION_PICKED_IN]: pickedIn, [OFFICE_MENTION_ID]: rangeId },
+      rangeType: CustomRangeType.FIELD, rangeId: writing.mentionId, startIndex: 0, endIndex: field.length - 1, wholeEntity: false,
+      properties: officeMentionProperties(person.id, writing),
     }],
-    textRuns: [{ st: 0, ed: field.length, ts: MENTION_STYLE }],
+    textRuns: [{ st: 0, ed: field.length, ts: OFFICE_MENTION_STYLE as ITextStyle }],
   };
 }
 
-/** Whether a name can be written in a field: not empty, and without control characters or line separators. */
-export const writableName = (name: string) => Boolean(name.trim()) && !/[\u0000-\u001f\u007f\u2028\u2029]/.test(name);
+/** Whether a name can be written in a field. */
+export const writableName = writableMentionName;
 
 /** The mention's own id a field carries: the one its copies keep, or its range id. */
 export const mentionIdOf = (range: ICustomRange) => {
@@ -80,14 +74,10 @@ export function mentionSpans(body: IDocumentBody | undefined, mentionId: string)
     });
 }
 
-/** A text without `[start, end)`: what follows moves back, and what lay inside goes. For a cell's own short text. */
+/** A text without `[start, end)`, as the editor takes it out: what follows moves back, and what lay inside goes. For a cell's or a shape's own text. */
 export function withoutSpan(body: IDocumentBody, start: number, end: number): IDocumentBody {
-  const cut = end - start;
-  const at = (index: number) => index < start ? index : index >= end ? index - cut : start;
-  const textRuns = (body.textRuns ?? []).map((run) => ({ ...run, st: at(run.st), ed: at(run.ed) })).filter((run) => run.ed > run.st);
-  const paragraphs = (body.paragraphs ?? []).filter((paragraph) => paragraph.startIndex < start || paragraph.startIndex >= end)
-    .map((paragraph) => ({ ...paragraph, startIndex: at(paragraph.startIndex) }));
-  const customRanges = (body.customRanges ?? []).filter((range) => range.endIndex < start || range.startIndex >= end)
-    .map((range) => ({ ...range, startIndex: at(range.startIndex), endIndex: at(range.endIndex) }));
-  return { ...body, dataStream: body.dataStream.slice(0, start) + body.dataStream.slice(end), textRuns, paragraphs, customRanges };
+  const cut = new TextX();
+  if (start > 0) cut.push({ t: TextXActionType.RETAIN, len: start });
+  cut.push({ t: TextXActionType.DELETE, len: end - start });
+  return TextX.apply(structuredClone(body), cut.serialize());
 }

@@ -11,11 +11,11 @@ export function sqliteKnowledge(database: SqliteDatabase) {
     return { query: database.prepare(source), args };
   }
   const statements = {
-    rows(source, values) {
+    rows(source: string, values: Argument[]) {
       const { query, args } = statement(source, values);
       return query.all(...args) as Row[];
     },
-    write(source, values) {
+    write(source: string, values: Argument[]) {
       const { query, args } = statement(source, values);
       query.run(...args);
     },

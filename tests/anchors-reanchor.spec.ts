@@ -72,7 +72,7 @@ test("DEC-AT-104 (Acceptance #4): quote sheet comment re-anchors after cell move
   await grid.click({ position: { x: 76, y: 35 } });
   await menu(page, "Insert", "Comment");
   await page.keyboard.type(quoteText);
-  await page.getByRole("button", { name: "Add Comment", exact: true }).click();
+  await page.getByRole("button", { name: "Add comment", exact: true }).click();
   await saved(page, 20_000);
 
   // Wait for canonical indexing of both the A1 cell and the A1 comment with normalized quotes.

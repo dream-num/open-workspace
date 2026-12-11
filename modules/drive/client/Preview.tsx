@@ -18,6 +18,7 @@ import "./drive.css";
 import type { KnowledgePassage } from "@open-workspace/core/knowledge";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { composing, limited, limitedInput, NAME_LENGTH, UserText } from "@open-workspace/client-core/text";
+import { fileLabel } from "./FileName";
 
 // The Markdown renderer and Office read-only viewer load on demand so the entry script stays small.
 // If Markdown cannot be loaded the file is still readable as the text it is.
@@ -66,6 +67,7 @@ export default function Preview({ file, files, back, returnTo }: FileViewProps) 
   const editors = editorsFor(file);
   const officePreview = isOfficePreviewable(file) && editors.length > 0;
   const format = officeFormatLabel(file);
+  const { name } = fileLabel(file);
   const awaitingBytes = waiting || (!blob && (!file.savedAt || Boolean(error)));
   const Icon = uploadIcon(file);
 
@@ -148,7 +150,7 @@ export default function Preview({ file, files, back, returnTo }: FileViewProps) 
       {returnTo ? <a className="dv-button" href={`#${returnTo.route}`} aria-label={t(returnLabel(returnTo))} title={t(returnLabel(returnTo))}><ArrowLeft size={20} className="ow-mirror"/></a>
         : <a className="dv-button" href={back} aria-label={t("drive.close")} title={t("drive.close")}><ArrowLeft size={20} className="ow-mirror"/></a>}
       <Icon size={20} className="dv-kind" aria-hidden/>
-      <h1 title={file.name}><UserText>{file.name}</UserText></h1>
+      <h1 title={file.name} aria-label={file.name}><UserText>{name}</UserText></h1>
       {file.aiDisclosure?.containsAiGenerated && <span className="dr-ai-badge" data-testid="drive-preview-ai-badge" title={t("drive.aiDisclosure.means")}>{t("drive.aiDisclosure.containsAi")}</span>}
       {format && <span className={`dv-original-badge tone-${uploadTone(file)}`} data-testid="drive-preview-original-badge" title={t("drive.preview.originalTooltip")}>
         <Lock size={16} aria-hidden/>
@@ -214,7 +216,7 @@ export default function Preview({ file, files, back, returnTo }: FileViewProps) 
           <div className="dv-office-stage">
             <div className="dv-office-loading" role="status">
               <ProgressActivity size={24} className="dv-spinner" aria-hidden/>
-              <span>{t("drive.preview.loadingOffice", { name: file.name })}</span>
+              <span>{t("drive.preview.loadingOffice", { name })}</span>
             </div>
           </div>
         }>
@@ -232,7 +234,7 @@ export default function Preview({ file, files, back, returnTo }: FileViewProps) 
         <div className="dv-office-stage">
           <div className="dv-office-loading" role="status">
             <ProgressActivity size={24} className="dv-spinner" aria-hidden/>
-            <span>{t("drive.preview.loadingOffice", { name: file.name })}</span>
+            <span>{t("drive.preview.loadingOffice", { name })}</span>
           </div>
         </div>
       )}

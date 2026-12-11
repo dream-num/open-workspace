@@ -3,7 +3,7 @@ import { api as accountsApi, call, closeAccounts, prepareAccounts, visit } from 
 import { openProduct, SERVER, startEmpty, tool } from "./support/workspace";
 
 /*
- * Flows (F1; docs/requirements-flows.md): the app and the panel in every app, the flowchart editor, its checks,
+ * Flows (F1; docs/requirements-flows.md): the app and the quick panel in Chat, the flowchart editor, its checks,
  * test runs, runs that fail and resume, sharing, and Admin. The mail, the sheet with
  * named columns and the chat of the acceptance scenarios are the stand-ins of the automation module's test fixture
  * (modules/automation/server/fixture.ts).
@@ -57,7 +57,7 @@ test.describe("Flows in a workspace of one's own", () => {
   test.beforeEach(startEmpty);
   test.afterEach(async ({ request }) => deleteFlows(request));
 
-  test("FAT-01: Flows opens from the launcher and from the Flows button in Docs, on Discover, My flows and Activity", async ({ page, request }) => {
+  test("FAT-01: Flows opens from the launcher and from the Flows button in Chat, on Discover, My flows and Activity", async ({ page, request }) => {
     await openProduct(page, "Flows");
     const nav = page.getByRole("navigation", { name: "Flows", exact: true });
     await expect(nav.getByRole("link", { name: "Discover" })).toHaveAttribute("aria-current", "page");
@@ -67,16 +67,19 @@ test.describe("Flows in a workspace of one's own", () => {
     await page.getByRole("navigation", { name: "My flows" }).getByRole("link", { name: "Activity" }).click();
     await expect(page.getByRole("heading", { name: "Activity", level: 1 })).toBeVisible();
 
-    // In Docs, the button beside the launcher opens the same app as a panel.
+    // The quick panel belongs to Chat, including when a document editor is installed.
     const doc = await tool(request, "office_document_create", { kind: "doc", name: "Minutes", text: "Agenda" });
     await page.goto(`/#/file/${doc.id}`);
+    await expect(page.getByRole("textbox", { name: "File name" })).toHaveValue("Minutes");
+    await expect(page.getByRole("button", { name: "Flows", exact: true })).toHaveCount(0);
+    await page.goto("/#/chat");
     await page.getByRole("button", { name: "Flows", exact: true }).click();
     const panel = page.getByRole("complementary", { name: "Flows" });
     await expect(panel.getByRole("tab", { name: "Discover" })).toHaveAttribute("aria-selected", "true");
     await expect(panel.getByRole("button", { name: "Start from scratch" })).toBeVisible();
     await panel.getByRole("tab", { name: "Discover" }).focus();
     await page.keyboard.press("ArrowRight");
-    await expect(panel.getByRole("tab", { name: "My flows" })).toBeFocused();
+    await expect(panel.getByRole("tab", { name: "Flows", exact: true })).toBeFocused();
     await expect(panel.getByText("No flows yet.")).toBeVisible();
     await panel.getByRole("tab", { name: "Activity" }).click();
     await expect(panel.getByRole("combobox", { name: "Flow" })).toHaveValue("");
@@ -508,18 +511,18 @@ test.describe("Flows in a workspace of one's own", () => {
       do: [{ add: { call: "flowsfixture.table.row.add:1@default", with: { table: table.id, row: { Item: "${ $workflow.input.item }" } }, export: exported("add") } }],
     } });
     await capability(request, "automation.flow.turnon", { id: flow.id, revision: flow.draftRevision });
-    const doc = await tool(request, "office_document_create", { kind: "doc", name: "Notes", text: "Notes" });
-    await page.goto(`/#/file/${doc.id}`);
+    await page.goto("/#/chat");
     await page.getByRole("button", { name: "Flows", exact: true }).click();
     const panel = page.getByRole("complementary", { name: "Flows" });
     await panel.getByRole("tab", { name: "Discover" }).focus();
     await page.keyboard.press("ArrowRight");
-    await expect(panel.getByRole("tab", { name: "My flows" })).toBeFocused();
+    await expect(panel.getByRole("tab", { name: "Flows", exact: true })).toBeFocused();
     await panel.getByRole("button", { name: "Run Add to the ledger" }).click();
     await panel.getByLabel("item *").fill("Pens");
     await panel.getByRole("button", { name: "Run", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "Add to the ledger", level: 1 })).toBeVisible();
-    await expect(page.getByRole("status").filter({ hasText: "Done" }).first()).toBeVisible();
+    await expect(panel.getByRole("tab", { name: "Activity" })).toHaveAttribute("aria-selected", "true");
+    await expect(panel.getByRole("row").filter({ hasText: "Add to the ledger" })).toContainText("Done");
+    await expect(page).toHaveURL(/#\/chat$/);
     expect((await capability<{ rows: unknown[] }>(request, "flowsfixture.table.read", { table: table.id })).rows).toEqual([{ Item: "Pens" }]);
 
     // Admin › Apps › Flows: the flow, whom it runs as and its last run; paused with a reason its owner reads.

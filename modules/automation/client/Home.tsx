@@ -19,7 +19,7 @@ import { ShareReport } from "./ShareReport";
 
 /*
  * Discover, My flows and Activity (FLW-001), after Workspace Studio's pages: start a new flow; one's own flows and those shared, on or off, with their last runs; and the runs, newest first,
- * filtered by flow and state. The same parts make the app's pages and, smaller, the panel in every app's header.
+ * filtered by flow and state. The same parts make the app's pages and, smaller, the quick panel in Chat.
  */
 
 export const open = (hash: string) => { location.hash = hash; };
@@ -195,7 +195,7 @@ export function starterLine(flow: FlowView, t: (id: string, params?: Record<stri
   return schedule?.on?.one?.with?.type ?? t("flows.starter.manual");
 }
 
-export function MyFlows({ compact, me }: { compact?: boolean; me?: string }) {
+export function MyFlows({ compact, me, onRan }: { compact?: boolean; me?: string; onRan?(): void }) {
   const t = useT();
   const locale = useLocale();
   const flows = useLoaded(() => api.flows(), []);
@@ -258,7 +258,7 @@ export function MyFlows({ compact, me }: { compact?: boolean; me?: string }) {
           </tr>;
         })}</tbody>
       </table>}
-    {running && <RunValues flow={running} onClose={() => setRunning(undefined)}/>}
+    {running && <RunValues flow={running} onStarted={onRan} onClose={() => setRunning(undefined)}/>}
     {sharing?.service && <ShareReport flow={sharing} service={sharing.service} onClose={() => setSharing(undefined)}/>}
     {importing && <ImportModal onClose={() => setImporting(false)}/>}
   </section>;
@@ -320,19 +320,23 @@ function ImportModal({ onClose }: { onClose(): void }) {
 }
 
 /** Asks for the values a manual flow needs and runs it (FLW-002). */
-export function RunValues({ flow, onClose }: { flow: FlowView; onClose(): void }) {
+export function RunValues({ flow, onClose, onStarted }: { flow: FlowView; onClose(): void; onStarted?(run: string): void }) {
   const t = useT();
   const schema = flow.definition.input?.schema?.document as { properties?: Record<string, { type?: string; description?: string }>; required?: string[] } | undefined;
   const [values, setValues] = useState<Record<string, string>>({});
   const [problem, setProblem] = useState("");
+  const [submitting, setSubmitting] = useState(false);
   const submit = async () => {
+    if (submitting) return;
+    setSubmitting(true);
     setProblem("");
     const typed = (key: string, value: string) => schema?.properties?.[key]?.type === "number" || schema?.properties?.[key]?.type === "integer" ? Number(value) : schema?.properties?.[key]?.type === "boolean" ? value === "true" : value;
     try {
       const started = await api.run({ id: flow.id, mode: "live", input: Object.fromEntries(Object.entries(values).filter(([, value]) => value !== "").map(([key, value]) => [key, typed(key, value)])) });
       onClose();
-      open(`#/flows/r/${started.run}`);
-    } catch (error) { setProblem(errorText(error)); }
+      if (onStarted) onStarted(started.run);
+      else open(`#/flows/r/${started.run}`);
+    } catch (error) { setProblem(errorText(error)); setSubmitting(false); }
   };
   return <form className="fl-run-values" aria-label={t("flows.mine.run", { name: flow.name })} onSubmit={(event) => { event.preventDefault(); void submit(); }}>
     <h2>{t("flows.mine.run", { name: flow.name })}</h2>
@@ -342,7 +346,7 @@ export function RunValues({ flow, onClose }: { flow: FlowView; onClose(): void }
       <input id={`fl-run-${flow.id}-${key}`} value={values[key] ?? ""} onChange={(event) => setValues({ ...values, [key]: event.target.value })}/>
     </div>)}
     {problem && <p className="fl-error" role="alert">{problem}</p>}
-    <div className="fl-describe-actions"><button type="button" className="fl-button" onClick={onClose}>{t("flows.cancel")}</button><button type="submit" className="fl-button primary">{t("flows.mine.runNow")}</button></div>
+    <div className="fl-describe-actions"><button type="button" className="fl-button" disabled={submitting} onClick={onClose}>{t("flows.cancel")}</button><button type="submit" className="fl-button primary" disabled={submitting}>{t("flows.mine.runNow")}</button></div>
   </form>;
 }
 

@@ -236,12 +236,10 @@ export interface AppManifest {
   sessionOverlay?: ComponentType;
   /** The parts for phones (formFactor.ts). */
   mobile?: MobileApp;
-  /**
-   * A panel the app offers beside every app's page: its button sits in every header, by the apps launcher, as Workspace
-   * Studio's sits beside Gemini's, and opens the panel on the right of whatever is open (FLW-001). The button is named
-   * with the app's name. Heavy panels are wrapped in `lazy`.
-   */
+  /** Lazy panel opened beside the current page from a named header button. */
   panel?: ComponentType<AppPanelProps>;
+  /** Hosts that offer the quick panel. Omit to offer it in every participating header. */
+  panelHosts?: readonly string[];
   /**
    * Whether the launcher offers the app to this person, for an app that is there for some and not for others, as an
    * organization's company home is for its audience: asked each time the launcher opens, and the tile stays away

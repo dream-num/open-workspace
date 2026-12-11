@@ -191,7 +191,13 @@ export function readCsvContacts(input: string, format: ContactImportCsvFormat = 
     const displayName = full || emails[0] || "";
     if (!displayName) invalid(`Row ${r + 1} is missing a contact name or email address.`);
 
+    const extraFields = [];
+    for (let n = 1; n <= 32; n++) {
+      const label = field(row, `Custom Field ${n} - Type`), value = field(row, `Custom Field ${n} - Value`);
+      if (label && value) extraFields.push({ label, value });
+    }
     const details: ContactChanges = {
+      ...(extraFields.length && { extraFields }),
       name: {
         full: displayName,
         ...(given ? { given } : {}),
@@ -218,6 +224,7 @@ export function readCsvContacts(input: string, format: ContactImportCsvFormat = 
 
 type ExportableContact = Pick<Contact | SharedExternalContact, "id" | "name" | "emails" | "phones" | "addresses" | "company" | "title" | "notes"> & {
   birthday?: Contact["birthday"];
+  extraFields?: Contact["extraFields"];
   labelIds?: string[];
 };
 
@@ -235,6 +242,8 @@ export function writeGoogleCsv(contacts: ExportableContact[], labelNamesById?: R
     "E-mail 1 - Type", "E-mail 1 - Value", "E-mail 2 - Type", "E-mail 2 - Value",
     "Phone 1 - Type", "Phone 1 - Value", "Phone 2 - Type", "Phone 2 - Value",
   ];
+  const customCount = contacts.reduce((max, row) => Math.max(max, row.extraFields?.length ?? 0), 0);
+  for (let i = 1; i <= customCount; i++) header.push(`Custom Field ${i} - Type`, `Custom Field ${i} - Value`);
   const lines = [header.map(safeCsvCell).join(",")];
   for (const c of contacts) {
     const labels = (c.labelIds ?? []).map(id => labelNamesById?.get(id)).filter((v): v is string => Boolean(v));
@@ -260,6 +269,7 @@ export function writeGoogleCsv(contacts: ExportableContact[], labelNamesById?: R
       c.phones[1]?.kind ?? (c.phones[1] ? "Other" : ""),
       c.phones[1]?.value ?? "",
     ];
+    for (let i = 0; i < customCount; i++) row.push(c.extraFields?.[i]?.label ?? "", c.extraFields?.[i]?.value ?? "");
     lines.push(row.map(safeCsvCell).join(","));
   }
   return lines.join("\r\n") + "\r\n";

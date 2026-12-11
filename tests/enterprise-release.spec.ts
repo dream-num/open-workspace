@@ -169,8 +169,9 @@ test("EAT-01: the customer's IT follows the guides from installing to a drill re
     // Ada uploads the budget and shares it with Grace as a viewer.
     await laptop.goto(`${origin}/#/files`);
     await laptop.getByLabel("File upload").setInputFiles({ name: "Budget 2027.txt", mimeType: "text/plain", buffer: Buffer.from("Budget 2027: 42") });
-    const budgetCell = laptop.getByRole("main").getByText("Budget 2027.txt", { exact: true });
+    const budgetCell = laptop.getByRole("main").getByTitle("Budget 2027.txt", { exact: true });
     await expect(budgetCell).toBeVisible({ timeout: 30_000 });
+    await expect(budgetCell).toHaveText("Budget 2027");
     await budgetCell.click({ button: "right" });
     await laptop.getByRole("menuitem", { name: "Share", exact: true }).hover();
     await laptop.getByRole("menu", { name: "Share" }).getByRole("menuitem", { name: "Share", exact: true }).click();
@@ -186,7 +187,7 @@ test("EAT-01: the customer's IT follows the guides from installing to a drill re
 
     // Grace finds it under Shared with me and downloads it in her browser.
     await grace.goto(`${origin}/#/shared`);
-    const found = grace.getByRole("main").getByText("Budget 2027.txt", { exact: true });
+    const found = grace.getByRole("main").getByTitle("Budget 2027.txt", { exact: true });
     await found.dblclick();
     await expect(grace.getByRole("heading", { name: "Budget 2027.txt" })).toBeVisible({ timeout: 30_000 });
     const downloading = grace.waitForEvent("download");
@@ -316,7 +317,9 @@ test("EAT-01: the customer's IT follows the guides from installing to a drill re
     await signIn(graceDrill, drillOrigin, "Grace Hopper");
     await graceDrill.getByRole("searchbox", { name: "Search in Drive" }).fill("Budget 2027");
     await graceDrill.getByRole("searchbox", { name: "Search in Drive" }).press("Enter");
-    await expect(graceDrill.getByRole("main").getByText("Budget 2027.txt", { exact: true })).toBeVisible({ timeout: 30_000 });
+    const restoredTitle = graceDrill.getByRole("main").getByTitle("Budget 2027.txt", { exact: true });
+    await expect(restoredTitle).toBeVisible({ timeout: 30_000 });
+    await expect(restoredTitle).toHaveText("Budget 2027");
     const restoredBudget = await graceDrill.request.get(`${drillOrigin}/workspace-api/files/${budget.id}/content`);
     expect(restoredBudget.ok()).toBe(true);
     expect(await restoredBudget.text()).toBe("Budget 2027: 42");

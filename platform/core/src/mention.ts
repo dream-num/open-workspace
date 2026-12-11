@@ -16,7 +16,8 @@ import type { ResourceRef } from "./resource.ts";
  * person is told only that they were mentioned until they may read it.
  *
  * Each module with mentions declares `<module>.mention.created` (`mentionCreatedEvent`) and publishes `MentionCreated`
- * as its data; the notifications module listens to every such type and tells each person once per place (K3).
+ * as its data, for a name newly put in; the notifications module listens to every such type and tells each person once
+ * per mention (K3). A name put in again later, once the earlier mention ended, is a new mention, told again (MN1).
  *
  * The person is told after a delay the organization sets, and not at all when the mention is taken back first (MN1,
  * decision 0094). A module therefore also declares `<module>.mention.removed` (`mentionRemovedEvent`) and publishes

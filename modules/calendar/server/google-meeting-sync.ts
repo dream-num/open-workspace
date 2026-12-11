@@ -131,7 +131,7 @@ export async function syncGoogleMeetings(options: SyncOptions) {
       person: guestId(g),
       response: g.response as "accepted" | "declined" | "tentative", at: now,
     }));
-    const record: EventRecord = { ...prior, workspace, calendar: calendar.id, id: prior?.id ?? "ge-" + digest(calendar.id + "/" + remote.id),
+    const record: EventRecord = { ...prior, workspace, calendar: calendar.id, id: prior?.id ?? link?.eventId ?? "ge-" + digest(calendar.id + "/" + remote.id),
       series, ...seriesBounds(series), title: remote.summary ?? "", description: remote.description, location: remote.location,
       visibility: "private", busy: remote.transparency !== "transparent", attachments: prior?.attachments ?? [], attendees,
       responses: [...responses, ...prior?.responses?.filter(r => r.recurrenceId) ?? []], googleMeeting: meta,

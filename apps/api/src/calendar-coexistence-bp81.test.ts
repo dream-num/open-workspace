@@ -683,4 +683,6 @@ dualDb("BP81 private Google calendar requires separate consent and propagates on
   await ok("calendar.google.sync", { accountId: account.id }, member);
   await ok("calendar.google.sync", { accountId: account.id }, member);
   assert.deepEqual(deleted, ["/calendar/v3/calendars/selected/events/remote"]);
+  await ok("calendar.provider.delete", { id: provider.id }, owner);
+  await ok("calendar.calendar.delete", { calendar: mine.calendar }, member);
 });

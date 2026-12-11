@@ -932,6 +932,12 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
     ({ definition, run: run as Capability["run"] });
 
   const runningMeetings = new Map<string, Promise<{ changed: number }>>();
+  async function pausePrivateCalendar(workspace: string, accountId: string) {
+    await calendarRepository.atomically(async store => {
+      const mirror = await store.calendar(workspace, mirrorId(accountId));
+      if (mirror?.googleSync?.enabled) await store.putCalendar({ ...mirror, googleSync: { ...mirror.googleSync, enabled: false } });
+    });
+  }
   async function syncMeetings(context: ExecutionContext, accountId: string, enabled?: boolean, selectedCalendar?: string) {
     const { workspace, actor } = context;
     const account = await repository.externalAccount(workspace, accountId);
@@ -941,7 +947,7 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
     if (mirror && (mirror.owner !== actor.id || mirror.googleSync?.accountId !== account.id)) throw new WorkspaceError("forbidden", "This calendar cannot be connected.");
     if (enabled === false) {
       if (mirror?.googleSync?.enabled) {
-        await calendarRepository.putCalendar({ ...mirror, googleSync: { ...mirror.googleSync, enabled: false } });
+        await pausePrivateCalendar(workspace, accountId);
         await events.publish(context, coexistenceEvents.meetingsSynced.type, { enabled: false, changed: 0 }, { subject: id });
       }
       return { changed: 0 };
@@ -1004,6 +1010,7 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
       async run(input: { accountId: string }, { context }) {
         const calendar = await calendarRepository.calendar(context.workspace, mirrorId(input.accountId));
         if (!calendar?.googleSync?.enabled || calendar.owner !== context.actor.id) return;
+        if (!await repository.externalAccount(context.workspace, input.accountId)) return;
         if (deps.canRunFor && !await deps.canRunFor(context.workspace, context.actor.id)) return;
         // A temporarily expired credential or provider outage must not stop future refreshes.
         await scheduleRefresh(context, input.accountId);
@@ -1164,6 +1171,7 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
       if (!existing) throw new WorkspaceError("not_found", `Calendar provider connection ${input.id} was not found.`);
       const linked = await repository.externalAccountsByConnection(context.workspace, input.id);
       for (const acct of linked) {
+        if (existing.kind === "google") await pausePrivateCalendar(context.workspace, acct.id);
         await forgetSecret(acct.credentialSealed);
         const key = winKey(context.workspace, acct.id);
         syncedWindows.delete(key);
@@ -1316,8 +1324,7 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
       const acctKey = winKey(context.workspace, existing.id);
       syncedWindows.delete(acctKey);
       failedBackoffUntil.delete(acctKey);
-      const mirror = await calendarRepository.calendar(context.workspace, mirrorId(existing.id));
-      if (mirror?.googleSync?.enabled) await calendarRepository.putCalendar({ ...mirror, googleSync: { ...mirror.googleSync, enabled: false } });
+      await pausePrivateCalendar(context.workspace, existing.id);
       const disconnected = await repository.removeExternalAccount(context.workspace, existing.id);
       return { id: existing.id, disconnected };
     }),

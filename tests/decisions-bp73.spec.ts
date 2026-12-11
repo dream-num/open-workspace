@@ -56,6 +56,55 @@ async function connectOutsideAgent(page: Page, name: string, workspace: string):
   return tokens.access_token;
 }
 
+test("the decision dashboard opens a project queue with only the caller's visible decisions", async () => {
+  const [, ada, grace] = accounts;
+  const stamp = Date.now();
+  const project = `Renewal ${stamp}`;
+  const assigned = await call<{ id: string }>(ada, "decisions.decision.create", {
+    question: "Who will review the renewal?", projectId: project,
+  });
+  await call(grace, "decisions.decision.create", { question: "Private renewal", projectId: project });
+  await visit(ada, "#/decisions");
+  await ada.getByTestId("decision-overview").getByRole("combobox").selectOption(project);
+  await expect(ada.getByTestId("decision-metric-total").locator("strong")).toHaveText("1");
+  await expect(ada.getByTestId("decision-metric-waiting").locator("strong")).toHaveText("1");
+  await ada.getByTestId("decision-metric-waiting").click();
+  await expect(ada.getByTestId(`decision-card-${assigned.id}`)).toBeVisible();
+  await expect(ada.getByText("Private renewal", { exact: true })).toHaveCount(0);
+  await ada.goBack();
+  await expect(ada.getByTestId("decision-overview").getByRole("combobox")).toHaveValue(project);
+  await ada.getByTestId("decision-metric-waiting").click();
+  await expect(ada.getByTestId(`decision-card-${assigned.id}`)).toBeVisible();
+  const queueUrl = ada.url();
+  await ada.getByTestId(`decision-card-${assigned.id}`).getByRole("link").click();
+  await ada.getByRole("button", { name: "Back to decisions", exact: true }).click();
+  await expect(ada).toHaveURL(queueUrl);
+  await expect(ada.getByTestId(`decision-card-${assigned.id}`)).toBeVisible();
+});
+
+test("the decision secretary receives the open decision by reference under the reader's own permissions", async () => {
+  const [, ada, grace] = accounts;
+  const { id } = await call<{ id: string }>(ada, "decisions.decision.create", { question: "Which policy applies?" });
+  await visit(ada, `#/decisions/${id}`);
+  await expect(ada.getByTestId("decision-detail")).toBeVisible();
+  const resolved = ada.waitForResponse(response => response.url().endsWith("/capabilities/copilot.context.resolve")
+    && response.request().postDataJSON()?.context?.providerId === "decisions.detail" && response.ok());
+  await ada.locator('button[data-panel="copilot"]').click();
+  const response = await resolved;
+  const envelope = response.request().postDataJSON().context;
+  const resource = { workspace: "default", type: "decisions.decision", id };
+  expect(envelope.resources).toEqual([resource]);
+  expect(envelope.contentRefs).toContainEqual(expect.objectContaining({ resource, capability: "decisions.decision.get", input: { id } }));
+  expect((await response.json()).resources).toContainEqual(expect.objectContaining({ ref: resource }));
+  const policyRef = { resource, capability: "decisions.policy.listPins", input: { decisionId: id }, description: "Pinned policies" };
+  const policyContext = { ...envelope, contentRefs: [policyRef] };
+  const allowed = await call<{ resources: unknown[] }>(ada, "copilot.context.resolve", { context: policyContext });
+  expect(allowed.resources).toContainEqual(expect.objectContaining({ ref: resource }));
+  const hidden = await call<{ resources: unknown[]; contentRefs: unknown[] }>(grace, "copilot.context.resolve", { context: policyContext });
+  expect(hidden.resources).toEqual([]);
+  expect(hidden.contentRefs).toEqual([]);
+});
+
 test("BP73: Decisions inbox, no-model notice without empty AI controls, quick draft, option versions, Chat Make this a decision, structured approval, and outside-agent MCP path", async ({ browser }) => {
   const [hedy, ada, grace] = accounts;
   const stamp = Date.now();

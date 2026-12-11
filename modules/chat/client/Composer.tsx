@@ -457,6 +457,8 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, micropho
   const calling = useSyncExternalStore(watchInCall, inCall);
   const place = useMemo(() => ({ conversation: conversation.id, ...(thread ? { thread } : {}) }), [conversation.id, thread]);
   const recordingHere = recordingState.phase !== "idle" && sameRecordingPlace(recordingState, place) ? recordingState : undefined;
+  // While this composer is shown, a recording made here is seen in its panel; elsewhere it stands in the dock (CAP-003).
+  useEffect(() => screenRecording.show(place), [place]);
   const [shot, setShot] = useState<{ image: HTMLCanvasElement | ImageBitmap; replaces?: QueuedAttachment }>();
   const [recordingOptions, setRecordingOptions] = useState(false);
   const capturable = canAttachFiles && postPermission.allowed && form !== "mobile" && canCapture();

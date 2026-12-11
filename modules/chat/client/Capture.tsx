@@ -1,8 +1,9 @@
 import { useT } from "@open-workspace/client-core/i18n";
+import { keep, release } from "@open-workspace/client-core/kept";
 import { Popover } from "@open-workspace/client-core/shell";
-import { ChevronDown, Pause, Play, ScreenRecord, Scissors, StopCircle, Trash2 } from "@open-workspace/client-core/ui/icons";
-import { useState } from "react";
-import { clock, COUNTDOWN_SECONDS, type ScreenRecordingState } from "./capture-recording";
+import { ChevronDown, Maximize, Pause, Play, ScreenRecord, Scissors, StopCircle, Trash2 } from "@open-workspace/client-core/ui/icons";
+import { useState, useSyncExternalStore } from "react";
+import { clock, COUNTDOWN_SECONDS, recordingHref, screenRecording, type ScreenRecordingState } from "./capture-recording";
 
 /*
  * The composer's capture button and what a screen recording shows while it is made (CHAT-172, CHAT-168;
@@ -113,4 +114,54 @@ export function RecordingPanel({ state, onPause, onResume, onStop, onDiscard, on
       </span>
     </div>
   </div>;
+}
+
+/*
+ * The recording that follows the person (CHAT-168, CAP-003): while a screen recording is made, counted in or waits for
+ * its review, the shell keeps this beside the routes, so that it stands at the foot of the page wherever the person
+ * is. Where the composer it belongs to is shown, the composer's own panel says it all and this draws nothing.
+ */
+const RECORDING_SLOT = "chat/recording";
+
+function RecordingDock() {
+  const t = useT();
+  const state = useSyncExternalStore(screenRecording.subscribe, screenRecording.state, screenRecording.state);
+  const hidden = useSyncExternalStore(screenRecording.subscribe, screenRecording.inView, screenRecording.inView);
+  if (state.phase === "idle" || hidden) return null;
+  const back = <a className="ch-capture-dock-back" href={recordingHref(state)} title={t("chat.capture.back")}>
+    <Maximize size={18} aria-hidden="true"/><span className="ch-capture-dock-label">{t("chat.capture.back")}</span>
+  </a>;
+  const discard = <button type="button" className="ch-capture-icon" aria-label={t("chat.capture.discard")} title={t("chat.capture.discard")} onClick={() => screenRecording.discard()}><Trash2 size={20}/></button>;
+  let body;
+  if (state.phase === "starting") body = <><ScreenRecord size={20} aria-hidden="true"/><span className="ch-capture-dock-text">{t("chat.capture.picking")}</span></>;
+  else if (state.phase === "countdown") body = <><span className="ch-capture-count" aria-hidden="true">{Math.min(COUNTDOWN_SECONDS, state.left)}</span>
+    <span className="ch-capture-dock-text">{t("chat.capture.countdown", { seconds: state.left })}</span></>;
+  else if (state.phase === "recording") {
+    const time = t("chat.capture.timer", { time: clock(state.seconds), limit: clock(state.maxSeconds) });
+    body = <>
+      <span className="ch-capture-dot" aria-hidden="true"/>
+      <span className="ch-capture-time" role="timer" aria-label={time}>{time}</span>
+      {state.paused
+        ? <button type="button" className="ch-capture-icon" aria-label={t("chat.capture.resume")} title={t("chat.capture.resume")} onClick={() => screenRecording.resume()}><Play size={20}/></button>
+        : <button type="button" className="ch-capture-icon" aria-label={t("chat.capture.pause")} title={t("chat.capture.pause")} onClick={() => screenRecording.pause()}><Pause size={20}/></button>}
+    </>;
+  } else body = <><ScreenRecord size={20} aria-hidden="true"/><span className="ch-capture-dock-text">{t("chat.capture.ready")}</span></>;
+  return <section className={`ch-capture-panel ch-capture-dock${state.phase === "recording" && state.paused ? " paused" : ""}`} role="region" aria-label={t("chat.capture.recording")} data-testid="chat-recording-dock">
+    {body}
+    {discard}
+    {back}
+    {state.phase === "recording" && <button type="button" className="ch-capture-go" onClick={() => screenRecording.stop()}><StopCircle size={18}/>{t("chat.capture.stop")}</button>}
+  </section>;
+}
+
+// One dock for the page, kept while there is a recording and let go when there is none.
+if (typeof document !== "undefined") {
+  let kept = false;
+  const follow = () => {
+    const idle = screenRecording.state().phase === "idle";
+    if (!idle && !kept) { keep(RECORDING_SLOT, RECORDING_SLOT, <RecordingDock/>); kept = true; }
+    else if (idle && kept) { release(RECORDING_SLOT, RECORDING_SLOT); kept = false; }
+  };
+  screenRecording.subscribe(follow);
+  follow();
 }

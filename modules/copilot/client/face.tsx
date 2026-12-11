@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { MountedAvatar } from "open-bot-avatar/dom";
 import type { AgentFace, FaceMood, FaceState } from "@open-workspace/copilot-contracts";
+import { facePresentation } from "./face-ribbons";
 import "./face.css";
 
 export type { FaceState } from "@open-workspace/copilot-contracts";
@@ -51,6 +52,8 @@ export function AgentFaceView({ face, seed, state = "idle", mood = "neutral", si
   const isStill = still || reduced;
   const [engines, setEngines] = useState({ still: stillEngine, live: liveEngine });
   const [failed, setFailed] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
   useEffect(() => {
     let gone = false;
     if (!engines.still) void loadStill().then((engine) => { if (!gone) setEngines((now) => ({ ...now, still: engine })); }, () => undefined);
@@ -58,16 +61,33 @@ export function AgentFaceView({ face, seed, state = "idle", mood = "neutral", si
     return () => { gone = true; };
   }, [isStill]);
 
+  const root = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const control = root.current?.closest("a, button");
+    if (!control) return;
+    const onFocus = () => {
+      try { setFocused(control.matches(":focus-visible")); } catch { setFocused(true); }
+    };
+    const onBlur = () => setFocused(false);
+    control.addEventListener("focus", onFocus);
+    control.addEventListener("blur", onBlur);
+    return () => {
+      control.removeEventListener("focus", onFocus);
+      control.removeEventListener("blur", onBlur);
+    };
+  }, []);
+
+  const { drawnState, ribbons } = facePresentation(state, hovered || focused, isStill);
   const live = !isStill && !failed && engines.live ? engines.live : undefined;
   const host = useRef<HTMLSpanElement>(null);
   const mounted = useRef<MountedAvatar | null>(null);
-  // The latest face, state and mood, for the mount, which runs only when the living face comes or goes.
-  const latest = useRef({ face, state, mood });
-  latest.current = { face, state, mood };
+  // The latest face, drawn state and mood, for the mount, which runs only when the living face comes or goes.
+  const latest = useRef({ face, drawnState, mood });
+  latest.current = { face, drawnState, mood };
   useEffect(() => {
     if (!live || !host.current) return;
     try {
-      mounted.current = live.mountFace(host.current, latest.current.face, latest.current.state, latest.current.mood);
+      mounted.current = live.mountFace(host.current, latest.current.face, latest.current.drawnState, latest.current.mood);
     } catch {
       setFailed(true);
       return;
@@ -75,12 +95,17 @@ export function AgentFaceView({ face, seed, state = "idle", mood = "neutral", si
     return () => { mounted.current?.destroy(); mounted.current = null; };
   }, [live]);
   useEffect(() => {
-    try { if (live) mounted.current?.update(live.optionsOf(face, state, mood)); } catch { setFailed(true); }
-  }, [live, face.shape, face.color, face.eyes, state, mood]);
+    try { if (live) mounted.current?.update(live.optionsOf(face, drawnState, mood)); } catch { setFailed(true); }
+  }, [live, face.shape, face.color, face.eyes, drawnState, mood]);
 
-  const svg = !live && engines.still ? engines.still.drawStill(face, state, mood) : "";
-  return <span className="cp-face" role="img" aria-label={label} style={{ width: size, height: size }}
-    data-shape={face.shape} data-state={state} data-mood={mood} data-still={isStill || undefined} data-seed={seed}>
+  const svg = !live && engines.still ? engines.still.drawStill(face, drawnState, mood) : "";
+  return <span ref={root} className="cp-face" role="img" aria-label={label} style={{ width: size, height: size }}
+    data-shape={face.shape} data-state={state} data-ribbons={ribbons} data-mood={mood} data-still={isStill || undefined} data-seed={seed}
+    onPointerEnter={(event) => { if (event.pointerType !== "touch") setHovered(true); }}
+    onPointerLeave={() => setHovered(false)}
+    onPointerCancel={() => setHovered(false)}
+    onFocus={() => setFocused(true)}
+    onBlur={() => setFocused(false)}>
     {live
       ? <span ref={host} key="live" className="cp-face-live" aria-hidden="true"/>
       : <span key="still" className="cp-face-still" aria-hidden="true" dangerouslySetInnerHTML={{ __html: svg }}/>}

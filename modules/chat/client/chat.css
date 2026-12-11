@@ -70,6 +70,14 @@
 .ch-new-section:hover { background: var(--ow-color-state-hover); color: var(--ow-color-on-surface); }
 .ch-nav-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ch-nav-item.unread .ch-nav-name { font-weight: var(--ow-font-weight-bold); }
+/* Agents: the person's own agent is its bare face, 24px like a person's picture, never on a tile; an organization
+   agent's composite avatar has the same 24px, and the space it is asked in follows its name, muted, on the same line. */
+.ch-agent-face, .ch-agent-avatar { display: inline-grid; place-items: center; flex: 0 0 auto; width: 24px; height: 24px; }
+.ch-agent-face > .cp-face { background: none; box-shadow: none; }
+.ch-agent-name { display: flex; align-items: baseline; gap: 6px; }
+.ch-agent-name > span:first-child { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ch-agent-space { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
+.ch-nav-item[aria-current] .ch-agent-space { color: inherit; opacity: .8; }
 .ch-nav-empty { padding: 4px 12px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
 .ch-scrim { display: none; }
 .ch-content { flex: 1; min-width: 0; display: flex; gap: 16px; padding-block: 0 16px; padding-inline: 0 16px; }
@@ -1615,3 +1623,18 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-queue-edit { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; min-width: 28px; height: var(--ow-control-height-28); padding: 0 6px; border: 0; border-radius: var(--ow-radius-8); background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer; }
 .ch-queue-edit:hover { background: var(--ow-color-state-hover); color: var(--ow-color-on-surface); }
 @media (max-width: 600px) { .ch-queue-edit { min-width: 44px; min-height: 44px; } }
+
+/* The recording that follows the person (CAP-003; docs/ui/chat.md "Capture"): the composer's recording panel, docked
+   at the start of the page's foot while the composer is not shown, as Meet's docked call is (ui/meet.md). It is drawn
+   by the shell outside .ch, so it sets what .ch would give it. */
+.ch-capture-panel.ch-capture-dock { position: fixed; z-index: 45; inset-block-end: 16px; inset-inline-start: 16px; box-sizing: border-box; flex-wrap: nowrap; gap: 12px; max-width: calc(100vw - 32px); height: var(--ow-control-height-64); margin: 0; padding-block: 0; padding-inline: 16px 12px; border: 0; border-radius: var(--ow-radius-16); background: var(--ow-color-surface-container-high); box-shadow: var(--ow-elevation-popup); }
+.ch-capture-dock *, .ch-capture-dock *::before, .ch-capture-dock *::after { box-sizing: border-box; }
+.ch-capture-dock-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ch-capture-dock-back { display: inline-flex; flex: none; align-items: center; gap: 8px; height: var(--ow-control-height-40); padding-inline: 16px 24px; border-radius: var(--ow-radius-20); background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); font-weight: var(--ow-font-weight-medium); text-decoration: none; white-space: nowrap; }
+.ch-capture-dock-back:hover { box-shadow: var(--ow-elevation-control); }
+.ch-capture-dock :focus-visible { outline: 2px solid var(--ow-color-primary); outline-offset: 2px; }
+@media (max-width: 600px) {
+  .ch-capture-panel.ch-capture-dock { inset-inline: 8px; inset-block-end: 8px; max-width: none; padding-inline: 12px 8px; gap: 8px; }
+  .ch-capture-dock-back { justify-content: center; width: var(--ow-control-height-40); padding: 0; gap: 0; }
+  .ch-capture-dock-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}

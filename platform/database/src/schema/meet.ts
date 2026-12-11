@@ -391,7 +391,7 @@ function linkedSchedules(postgres: boolean): string {
 }
 
 export const meetMigrations: Migration[] = [
-  { id: 831, name: "meet: link the organizer calendar schedule to its room", sqlite: linkedSchedules(false), postgres: linkedSchedules(true) },
+  { id: 832, name: "meet: link the organizer calendar schedule to its room", sqlite: linkedSchedules(false), postgres: linkedSchedules(true) },
   { id: 331, name: "a host's appointment of their agent to a meeting", sqlite: appointments("INTEGER"), postgres: appointments("BIGINT") },
   { id: 370, name: "meeting and call agendas for agenda-driven hosting", sqlite: agendas("INTEGER"), postgres: agendas("BIGINT") },
   { id: 121, name: "meetings and the messages of their calls", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },

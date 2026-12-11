@@ -1254,6 +1254,10 @@ export function createDecisionRightsService(options: DecisionRightsServiceOption
   async function whoDecides(
     context: ExecutionContext,
     query: DecisionRightsQuery,
+    listing?: {
+      rules: Map<string, StoredDecisionRightsRule[]>;
+      profiles?: Awaited<ReturnType<NonNullable<Memberships["memberProfiles"]>>>;
+    },
   ): Promise<ResolvedDecisionRights> {
     if (context.actor.kind !== "system" && (context.role === "guest" || context.actor.kind === "service")) {
       throw new WorkspaceError("forbidden", "Guests and service accounts cannot query workspace decision rights.");
@@ -1284,22 +1288,30 @@ export function createDecisionRightsService(options: DecisionRightsServiceOption
     const requesterUserId = query.requesterUserId?.trim() || context.actor.id;
     const at = clock();
 
+    const ruleKey = decisionTypeId.toLowerCase();
+    let candidateRules = listing?.rules.get(ruleKey);
+    if (!candidateRules) {
+      candidateRules = await repository.listRules(context.workspace, { decisionTypeId });
+      listing?.rules.set(ruleKey, candidateRules);
+    }
     let effectiveDepartmentId: string | null = query.departmentId?.trim() || null;
     let deptChain: string[] = [];
-    if (effectiveDepartmentId) {
+    if (candidateRules.length && effectiveDepartmentId) {
       deptChain = (await memberships?.departmentChain?.(context.workspace, { department: effectiveDepartmentId })) ?? [effectiveDepartmentId];
-    } else if (memberships?.departmentChain) {
+    } else if (candidateRules.length && memberships?.departmentChain) {
       deptChain = await memberships.departmentChain(context.workspace, { user: requesterUserId });
       effectiveDepartmentId = deptChain.length > 0 ? deptChain[deptChain.length - 1] : null;
     }
 
-    const candidateRules = await repository.listRules(context.workspace, { decisionTypeId });
     const matchedRules = candidateRules.filter((rule) =>
       ruleMatchesQuery(rule, query, effectiveDepartmentId, deptChain, amount, currency),
     );
 
-    const profiles = (await memberships?.memberProfiles?.(context.workspace)) ?? new Map();
-    const nameOf = (userId: string) => profiles.get(userId)?.name ?? userId;
+    const profiles = matchedRules.length
+      ? listing?.profiles ?? await memberships?.memberProfiles?.(context.workspace)
+      : undefined;
+    if (listing && profiles) listing.profiles = profiles;
+    const nameOf = (userId: string) => profiles?.get(userId)?.name ?? userId;
 
     const deciderMap = new Map<string, ResolvedDecisionRightsPerson>();
     const consultedMap = new Map<string, ResolvedDecisionRightsPerson>();
@@ -1874,6 +1886,19 @@ export function createDecisionRightsService(options: DecisionRightsServiceOption
 
   const port: DecisionRightsPort = {
     whoDecides,
+    forListing(context) {
+      const listing = { rules: new Map<string, StoredDecisionRightsRule[]>() };
+      const results = new Map<string, ResolvedDecisionRights>();
+      return async (query) => {
+        const key = JSON.stringify(query);
+        const previous = results.get(key);
+        if (previous) return previous;
+        const result = await whoDecides(context, query, listing);
+        if (results.size >= 200) results.clear();
+        results.set(key, result);
+        return result;
+      };
+    },
     canUserDecide,
     agentDecisionMode,
     checkAgentDelegation,

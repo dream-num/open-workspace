@@ -167,7 +167,14 @@ for (const viewport of [
       const ownerOrgAvatar = ownerOrgMsg.locator('[data-testid="agent-avatar"][data-composite="true"]');
       await expect(ownerOrgAvatar).toBeVisible();
       await expect(ownerOrgAvatar).toHaveAttribute("data-owner-kind", "organization");
-      await expect(ownerOrgAvatar.locator('[data-testid="agent-avatar-badge"]')).toBeVisible();
+      const ownerOrgBadge = ownerOrgAvatar.locator('[data-testid="agent-avatar-badge"]');
+      await expect(ownerOrgBadge).toBeVisible();
+      const badgeStyle = await ownerOrgBadge.evaluate((el) => {
+        const rect = el.getBoundingClientRect();
+        const style = getComputedStyle(el);
+        return { width: Math.round(rect.width), height: Math.round(rect.height), border: style.borderTopWidth, radius: style.borderTopLeftRadius };
+      });
+      expect(badgeStyle).toEqual({ width: 16, height: 16, border: "0px", radius: "50%" });
       await expect(ownerOrgAvatar.locator("img.ow-agent-avatar-img")).toHaveCount(0);
 
       // Upload a square organization mark via Admin Brand capability; the open Chat thread switches live without reload!
@@ -192,6 +199,9 @@ for (const viewport of [
       const graceOrgAvatar = graceOrgMsg.locator('[data-testid="agent-avatar"][data-composite="true"]');
       await expect(graceOrgAvatar).toHaveAttribute("data-owner-kind", "organization");
       await expect(graceOrgAvatar.locator("img.ow-agent-avatar-img")).toHaveAttribute("src", uploaded.brand.mark!.url);
+      // Without Copilot or a configured home organization agent, Grace sees no empty Agents section or blank Agent row.
+      await expect(gracePage.locator('section[data-section="agents"]')).toHaveCount(0);
+      await expect(gracePage.locator('a[href="#/chat/agent"]')).toHaveCount(0);
     } finally {
       await ownerPage.close();
       await gracePage.close();

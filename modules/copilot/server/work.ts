@@ -739,6 +739,8 @@ export function createWork(options: WorkOptions) {
     const acting = await actingFor(context, `copilot.proposal:${run.task.id}`);
     await options.agents.prepare(acting);
     const file = await eligibleFile(acting, input.id);
+    const locale = context.localization ?? await options.localize?.(subjectOf(context));
+    const copy = firstDayNoteTexts[locale?.uiLocale === "zh-CN" ? "zh-CN" : "en-US"];
     let title: string;
     if (issued) {
       // Finish linking an already published proposal even when this retry falls after the first hour. Never ask again.
@@ -762,12 +764,12 @@ export function createWork(options: WorkOptions) {
         }).catch(() => ({ allowed: true }));
         if (!checked.allowed) return;
       }
-      title = `Star “${file.name}”`;
+      title = copy.star(file.name);
     }
     const source = { workspace: context.workspace, type: FILE_RESOURCE, id: input.id };
     return propose(context, {
       capability: "drive.file.update", input: { id: input.id, starred: true }, effect: "write",
-      why: "You just uploaded this file. A star keeps it in your Starred list.", title,
+      why: copy.starReason, title,
       source: { kind: "event", name: fileSavedEvent.type, id: input.event, resource: source }, sources: [source],
     }, { run, issued });
   }

@@ -1,7 +1,8 @@
 import { chatPlace, chatRoute, DEFAULT_QUICK_REACTIONS, type ChatInvitationView, type ChatPerson, type ChatSectionView, type ConversationView, type EphemeralPolicy } from "@open-workspace/chat-contracts";
 import { snippet } from "@open-workspace/chat-contracts/text";
 import { AccountMenu } from "@open-workspace/client-core/AccountMenu";
-import { appById, appName, turnedOff, type AppPageProps } from "@open-workspace/client-core/apps";
+import { AgentAvatar } from "@open-workspace/client-core/AgentAvatar";
+import { appById, appName, turnedOff, type AppIdentity, type AppPageProps } from "@open-workspace/client-core/apps";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useSession } from "@open-workspace/client-core/account";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -12,7 +13,7 @@ import type { TranslationStatus } from "@open-workspace/core/translation";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent } from "react";
 import "./chat.css";
-import { chatApi } from "./api";
+import { chatApi, type AgentHomeSpace } from "./api";
 import { chatStorage } from "./local";
 import { Conversation, nameOf } from "./Conversation";
 import { FindChatDialog, NewConversationDialog, NewEphemeralDialog, NewSpaceDialog, SectionDialog } from "./Dialogs";
@@ -23,10 +24,14 @@ import { BrowseSpaces, EmptyPanel, HomeList, MentionsList, SearchView, StarredVi
 
 /*
  * Chat as Google Chat lays it out (docs/ui/chat.md): a bar with the product, the search field, the launcher and the
- * account; a drawer with New chat, the shortcuts Home, Mentions and Starred, then the direct messages and the spaces;
+ * account; a drawer with New chat, the shortcuts Home, Mentions and Starred, then the agents (the person's own and the
+ * organization's agents they may ask), the direct messages and the spaces;
  * and the panels: the list, or an open conversation with its thread. Everything changes live as the server tells of
  * it (K2): the lists, the unread marks, and, where the person allowed them, the browser's notifications (CHAT-033).
  */
+
+interface BuiltinCollapsed { agents: boolean; direct: boolean; spaces: boolean }
+const OPEN_SECTIONS: BuiltinCollapsed = { agents: false, direct: false, spaces: false };
 
 type Status = { configured: boolean; ready: boolean; reason?: string; ephemeral?: EphemeralPolicy; hasMailbox?: boolean; hasTasks?: boolean; quickReactions?: string[] } | { missing: string };
 
@@ -43,7 +48,8 @@ export default function Chat({ app, route, files }: AppPageProps) {
   const [status, setStatus] = useState<Status>();
   const [conversations, setConversations] = useState<ConversationView[]>();
   const [sections, setSections] = useState<ChatSectionView[]>([]);
-  const [builtinCollapsed, setBuiltinCollapsed] = useState<{ direct: boolean; spaces: boolean }>({ direct: false, spaces: false });
+  const [builtinCollapsed, setBuiltinCollapsed] = useState<BuiltinCollapsed>(OPEN_SECTIONS);
+  const [agentHome, setAgentHome] = useState<{ scope: string; spaces: AgentHomeSpace[] }>();
   const [sectionDialog, setSectionDialog] = useState<{ section?: ChatSectionView; assignConversation?: string }>();
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const draggingRef = useRef<{ id: string; kind: ConversationView["kind"]; section: string | null } | null>(null);
@@ -91,26 +97,30 @@ export default function Chat({ app, route, files }: AppPageProps) {
     return () => { live = false; };
   }, [ready, storage]);
   const offered = translation && translation.scope === storage?.scope && translation.status.message.state === "ready" ? translation.status : undefined;
+  const scope = storage?.scope;
   const load = useCallback(() => {
+    // The organization agents the person may ask, read with the lists so that a new appointment or a lost membership
+    // shows at once; the answer belongs to the account it was read for.
+    if (scope) void chatApi.agentHome().then(({ spaces }) => setAgentHome({ scope, spaces }), () => setAgentHome(undefined));
     void chatApi.conversations().then(setConversations, () => setConversations((prev) => prev ?? []));
     void chatApi.sections().then(setSections, () => undefined);
     void chatApi.invitations().then(setInvitations, () => setInvitations((prev) => prev));
-  }, []);
+  }, [scope]);
   useEffect(() => {
     if (!storage) return;
     try {
       const raw = window.localStorage.getItem(`ow.chat.sections.builtin:${storage.scope}`);
       if (raw) {
-        const parsed = JSON.parse(raw) as Partial<{ direct: boolean; spaces: boolean }>;
-        setBuiltinCollapsed({ direct: Boolean(parsed.direct), spaces: Boolean(parsed.spaces) });
+        const parsed = JSON.parse(raw) as Partial<BuiltinCollapsed>;
+        setBuiltinCollapsed({ agents: Boolean(parsed.agents), direct: Boolean(parsed.direct), spaces: Boolean(parsed.spaces) });
       } else {
-        setBuiltinCollapsed({ direct: false, spaces: false });
+        setBuiltinCollapsed(OPEN_SECTIONS);
       }
     } catch {
-      setBuiltinCollapsed({ direct: false, spaces: false });
+      setBuiltinCollapsed(OPEN_SECTIONS);
     }
   }, [storage]);
-  const toggleBuiltinCollapsed = (key: "direct" | "spaces") => {
+  const toggleBuiltinCollapsed = (key: keyof BuiltinCollapsed) => {
     setBuiltinCollapsed((prev) => {
       const next = { ...prev, [key]: !prev[key] };
       if (storage) {
@@ -263,9 +273,44 @@ export default function Chat({ app, route, files }: AppPageProps) {
     </div>
   </header>;
 
-  const agentLink = AgentPage && agentApp && <a className="ch-nav-item" href="#/chat/agent" aria-current={place.view === "agent" ? "page" : undefined}>
-    <ProductIcon kind={agentApp.id} size={24}/><span className="ch-nav-name"><AppDisplayName app={agentApp}/></span>
+  // The person's own agent: its face drawn bare at the size of a person's picture in the drawer, without the app tile
+  // ProductIcon puts around a mark (docs/ui/chat.md, "Agents in the drawer and agent avatars").
+  const AgentMark = agentApp?.Mark;
+  const agentLink = AgentPage && agentApp && <a className="ch-nav-item" href="#/chat/agent" aria-current={place.view === "agent" ? "page" : undefined} data-agent="personal">
+    {AgentMark ? <span className="ch-agent-face" aria-hidden><AgentMark size={24}/></span> : <ProductIcon kind={agentApp.id} size={24}/>}
+    <span className="ch-nav-name"><AppDisplayName app={agentApp}/></span>
   </a>;
+  const organizationAgents = agentHome && agentHome.scope === storage?.scope ? agentHome.spaces : [];
+  /*
+   * The Agents section (Google Chat's "Agents", docs/ui/chat.md): the person's own agent first, shown only once it
+   * exists, then one row for each organization agent and space they may ask it in, which opens that space with the
+   * agent chosen. With no row the section is left out.
+   */
+  const agentsSection = (identity: AppIdentity | undefined) => {
+    const personal = identity ? agentLink : undefined;
+    if (!personal && !organizationAgents.length) return null;
+    return <section className="ch-section" data-section="agents" aria-label={t("chat.agents")}>
+      <div className="ch-section-head">
+        <h2 className="ch-section-heading">
+          <button type="button" className="ch-section-toggle" aria-expanded={!builtinCollapsed.agents} onClick={() => toggleBuiltinCollapsed("agents")}>
+            {builtinCollapsed.agents ? <ChevronRight size={16}/> : <ChevronDown size={16}/>}
+            <span className="ch-section-title">{t("chat.agents")}</span>
+          </button>
+        </h2>
+      </div>
+      {!builtinCollapsed.agents && <>
+        {personal}
+        {organizationAgents.map((agent) => <a key={agent.address + "\u0000" + agent.conversation} className="ch-nav-item ch-agent-row" data-agent="organization"
+          href={"#" + chatRoute({ conversation: agent.conversation, ask: agent.address })} title={`${agent.name} \u00b7 ${agent.space}`}
+          aria-current={place.view === "conversation" && place.conversation === agent.conversation && place.ask === agent.address ? "page" : undefined}>
+          <span className="ch-agent-avatar" aria-hidden><AgentAvatar agentId={agent.address} agentName={agent.name} face={agent.face} size={24} owner={{ kind: "organization" }}/></span>
+          <span className="ch-nav-name ch-agent-name"><span>{agent.name}</span><span className="ch-agent-space">{agent.space}</span></span>
+        </a>)}
+      </>}
+    </section>;
+  };
+  const AgentIdentity = AgentPage ? agentApp?.Identity : undefined;
+  const agentsNav = AgentIdentity ? <AgentIdentity>{agentsSection}</AgentIdentity> : agentsSection(undefined);
   const privateConversation = AgentPage && agentApp && storage && <AgentPage key={storage.scope} app={agentApp} route={route} files={files}/>;
 
   // The private agent uses its own conversation service, including on an installation without a Matrix server.
@@ -275,7 +320,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
       <div className="ch-layout">
         <nav className="ch-drawer" aria-label={t("chat.navigation")}>
           <a className="ch-shortcut" href="#/chat" aria-current={place.view !== "agent" ? "page" : undefined}><House size={20} filled={place.view !== "agent"}/><span>{t("chat.home")}</span></a>
-          {agentLink && <><h2>{t("chat.directMessages")}</h2>{agentLink}</>}
+          {agentsNav}
         </nav>
         {drawer && <div className="ch-scrim" onClick={() => setDrawer(false)}/>}
         <div className={`ch-content ${place.view === "agent" && privateConversation ? "ch-agent-only" : ""}`}>
@@ -421,6 +466,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
         {navLink("#/chat", t("chat.home"), <House size={20} filled={place.view === "home"}/>, place.view === "home")}
         {navLink("#/chat/mentions", t("chat.mentions"), <AtSign size={20}/>, place.view === "mentions")}
         {navLink("#/chat/starred", t("chat.starred"), <Star size={20} filled={place.view === "starred"}/>, place.view === "starred")}
+        {agentsNav}
         {invitations.length > 0 && <section className="ch-invitations" aria-label={t("chat.invitations.title")}>
           <h2>{t("chat.invitations.title")}</h2>
           {invitationError && <p className="ch-error" role="alert">{invitationError}</p>}
@@ -467,9 +513,8 @@ export default function Chat({ app, route, files }: AppPageProps) {
           </div>
           {!builtinCollapsed.direct && <>
             {unassignedSelf && conversationLink(unassignedSelf)}
-            {agentLink}
             {direct.map(conversationLink)}
-            {!unassignedSelf && !agentLink && direct.length === 0 && <p className="ch-nav-empty">{t("chat.noDirectMessages")}</p>}
+            {!unassignedSelf && direct.length === 0 && <p className="ch-nav-empty">{t("chat.noDirectMessages")}</p>}
           </>}
         </section>
         <section

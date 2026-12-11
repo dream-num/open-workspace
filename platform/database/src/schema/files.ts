@@ -1,5 +1,5 @@
 import type { FileSource, WorkspaceFile } from "@open-workspace/core/files";
-import type { StoredContent, StoredDraft, StoredFilePart, StoredUpload } from "@open-workspace/drive-server/repository";
+import type { StoredContent, StoredDraft, StoredFilePart, StoredPartDeclaration, StoredUpload } from "@open-workspace/drive-server/repository";
 import type { Migration } from "./migration.ts";
 
 // Text ids, integer milliseconds and plain columns. PostgreSQL keeps the milliseconds as BIGINT, which the
@@ -76,6 +76,36 @@ const partsTable = (integer: string) => `
     FOREIGN KEY (workspace_id, file_id) REFERENCES files (workspace_id, id) ON DELETE CASCADE
   );
   CREATE INDEX file_parts_blob ON file_parts (blob_key);
+`;
+
+// OD2 (the owner's decision of 2026-12-10 on issue #1287): what a file's content declares of the parts it uses.
+// `file_part_declarations` holds one row per file whose content ever said which parts it uses: the revision the
+// latest declaration was made for and the oldest revision whose names are still kept. `file_part_uses` holds the
+// names the kept versions use, each with the latest revision that names it; a name needs no part, so it does not
+// refer to `file_parts`. `file_parts.unused_since` marks a part no kept version names. Nothing existing is marked
+// and no file has a declaration, so no part of today is removed until its file's content declares its parts.
+const partUsesTables = (integer: string) => `
+  CREATE TABLE file_part_declarations (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    file_id TEXT NOT NULL,
+    revision ${integer} NOT NULL,
+    kept_from ${integer} NOT NULL,
+    keeps_versions INTEGER NOT NULL DEFAULT 0,
+    declared_by TEXT NOT NULL,
+    declared_at ${integer} NOT NULL,
+    PRIMARY KEY (workspace_id, file_id),
+    FOREIGN KEY (workspace_id, file_id) REFERENCES files (workspace_id, id) ON DELETE CASCADE
+  );
+  CREATE TABLE file_part_uses (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    file_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    revision ${integer} NOT NULL,
+    PRIMARY KEY (workspace_id, file_id, name),
+    FOREIGN KEY (workspace_id, file_id) REFERENCES files (workspace_id, id) ON DELETE CASCADE
+  );
+  ALTER TABLE file_parts ADD COLUMN unused_since ${integer};
+  CREATE INDEX file_parts_unused ON file_parts (workspace_id, file_id, unused_since) WHERE unused_since IS NOT NULL;
 `;
 
 export const filesMigrations: Migration[] = [{
@@ -220,7 +250,8 @@ export const filesMigrations: Migration[] = [{
   sqlite: "ALTER TABLE files ADD COLUMN source_json TEXT;", postgres: "ALTER TABLE files ADD COLUMN source_json TEXT;",
 }, { id: 180, name: "resumable uploads", sqlite: uploadsTable("INTEGER"), postgres: uploadsTable("BIGINT") },
 { id: 219, name: "drafts kept on a conflict", sqlite: draftsTable("INTEGER"), postgres: draftsTable("BIGINT") },
-{ id: 826, name: "parts a file owns", sqlite: partsTable("INTEGER"), postgres: partsTable("BIGINT") }];
+{ id: 826, name: "parts a file owns", sqlite: partsTable("INTEGER"), postgres: partsTable("BIGINT") },
+{ id: 831, name: "the parts a file's content uses", sqlite: partUsesTables("INTEGER"), postgres: partUsesTables("BIGINT") }];
 
 /** A row of `file_contents`, as both databases hand it back. */
 export interface ContentRow { kind: StoredContent["kind"]; body: string | null; media_type: string | null; blob_key: string | null; size: number | null; sha256: string | null }
@@ -262,7 +293,7 @@ export const storedDraft = (row: DraftRow): StoredDraft => ({
 /** A row of `file_parts`, as both databases hand it back. */
 export interface PartRow {
   file_id: string; name: string; sha256: string; size: number | string; media_type: string; file_name: string | null; blob_key: string;
-  created_by: string; created_at: number | string;
+  created_by: string; created_at: number | string; unused_since?: number | string | null;
 }
 export const partColumns = ["workspace_id", "file_id", "name", "sha256", "size", "media_type", "file_name", "blob_key", "created_by", "created_at"];
 export const partValues = (workspace: string, part: StoredFilePart) =>
@@ -270,6 +301,19 @@ export const partValues = (workspace: string, part: StoredFilePart) =>
 export const storedPart = (row: PartRow): StoredFilePart => ({
   fileId: row.file_id, name: row.name, sha256: row.sha256, size: Number(row.size), mediaType: row.media_type,
   ...(row.file_name !== null ? { fileName: row.file_name } : {}), blob: row.blob_key, createdBy: row.created_by, createdAt: Number(row.created_at),
+  ...(row.unused_since !== null && row.unused_since !== undefined ? { unusedSince: Number(row.unused_since) } : {}),
+});
+
+/** A row of `file_part_declarations`, as both databases hand it back. */
+export interface PartDeclarationRow {
+  file_id: string; revision: number | string; kept_from: number | string; keeps_versions: number; declared_by: string; declared_at: number | string;
+}
+export const partDeclarationColumns = ["workspace_id", "file_id", "revision", "kept_from", "keeps_versions", "declared_by", "declared_at"];
+export const partDeclarationValues = (workspace: string, declaration: StoredPartDeclaration) =>
+  [workspace, declaration.fileId, declaration.revision, declaration.keptFrom, declaration.keepsVersions ? 1 : 0, declaration.declaredBy, declaration.declaredAt];
+export const storedPartDeclaration = (row: PartDeclarationRow): StoredPartDeclaration => ({
+  fileId: row.file_id, revision: Number(row.revision), keptFrom: Number(row.kept_from), keepsVersions: Number(row.keeps_versions) === 1,
+  declaredBy: row.declared_by, declaredAt: Number(row.declared_at),
 });
 
 /** A row of `files`, as both databases hand it back. */

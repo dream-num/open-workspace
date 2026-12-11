@@ -41,6 +41,31 @@
 .dc-error { color: var(--ow-color-error); font-size: var(--ow-font-size-14); margin: 8px 0; }
 .dc-status { color: var(--ow-color-on-success-container); background: var(--ow-color-success-container); padding: 10px 14px; border-radius: var(--ow-radius-12); font-size: var(--ow-font-size-13); margin: 8px 0 14px; }
 
+.dc-overview { margin-block-end: 28px; }
+.dc-overview .dc-panel-head { align-items: end; }
+.dc-project-summary { margin-block-start: 22px; }
+.dc-project-summary table { width: 100%; border-collapse: collapse; font-size: var(--ow-font-size-14); font-variant-numeric: tabular-nums; }
+.dc-project-summary :is(th, td) { padding: 10px 12px; border-bottom: 1px solid var(--ow-color-outline-variant); text-align: end; }
+.dc-project-summary th:first-child { text-align: start; overflow-wrap: anywhere; }
+.dc-project-summary thead th { background: var(--ow-color-surface-tonal); color: var(--ow-color-on-surface-variant); font-weight: var(--ow-font-weight-medium); }
+.dc-project-summary a { color: var(--ow-color-primary); text-underline-offset: 3px; }
+@media (max-width: 500px) {
+  .dc-project-summary :is(th, td) { padding: 10px 5px; }
+}
+.dc-project-select { min-width: 160px; max-width: 100%; }
+.dc-project-name { margin-inline-start: 12px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-14); }
+.dc-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 12px; }
+.dc-metric {
+  display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 14px; padding: 18px 20px;
+  border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-16);
+  color: var(--ow-color-on-surface); background: var(--ow-color-surface-tonal); text-decoration: none;
+}
+.dc-metric > span { grid-column: 1 / -1; display: flex; gap: 8px; align-items: center; font-size: var(--ow-font-size-14); }
+.dc-metric > strong { font-family: var(--ow-font-family-display); font-size: 32px; line-height: 1.15; font-weight: var(--ow-font-weight-medium); }
+.dc-metric svg { color: var(--ow-color-primary); }
+.dc-metric-waiting { background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
+.dc-metric:hover, .dc-metric:focus-visible { border-color: var(--ow-color-primary); box-shadow: var(--ow-elevation-control); }
+
 .dc-no-model-notice {
   display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px;
   padding: 12px 16px; margin-bottom: 16px; border-radius: var(--ow-radius-16);
@@ -60,10 +85,11 @@
 .dc-panel button:disabled, .dc-modal button:disabled { opacity: 0.4; cursor: default; }
 
 .dc-filters {
-  display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; margin-bottom: 18px;
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 12px; align-items: end; margin-bottom: 20px;
   padding: 12px 14px; border-radius: var(--ow-radius-16); background: var(--ow-color-surface-tonal);
 }
-.dc-filters label { display: grid; gap: 4px; font-size: var(--ow-font-size-12); color: var(--ow-color-on-surface-variant); }
+.dc-filters select, .dc-filters input { width: 100%; min-width: 0; }
+.dc-filters label { display: grid; gap: 6px; font-size: var(--ow-font-size-13); color: var(--ow-color-on-surface-variant); }
 .dc-filters select, .dc-filters input,
 .dc-field select, .dc-field input:not([type="checkbox"]):not([type="radio"]), .dc-field textarea {
   height: var(--ow-control-height-36); padding: 0 10px; border: 1px solid var(--ow-color-outline);
@@ -73,9 +99,9 @@
 .dc-field select, .dc-field input:not([type="checkbox"]):not([type="radio"]), .dc-field textarea { width: 100%; min-width: 0; }
 .dc-field textarea { height: auto; padding: 8px 10px; min-height: 76px; resize: vertical; }
 
-.dc-list { display: grid; gap: 10px; }
+.dc-list { display: grid; gap: 12px; }
 .dc-card {
-  display: grid; gap: 8px; padding: 14px 16px; border-radius: var(--ow-radius-16);
+  display: grid; gap: 10px; padding: 16px 20px; border-radius: var(--ow-radius-16);
   border: 1px solid var(--ow-color-outline-variant); background: var(--ow-color-surface);
   transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing);
 }
@@ -108,7 +134,7 @@
 .dc-detail-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(260px, 1fr); gap: 20px; align-items: start; }
 .dc-stack { display: grid; gap: 16px; min-width: 0; }
 .dc-section-box {
-  padding: 16px 18px; border-radius: var(--ow-radius-16);
+  padding: clamp(16px, 2vw, 24px); line-height: 1.5; overflow-wrap: anywhere; border-radius: var(--ow-radius-16);
   border: 1px solid var(--ow-color-outline-variant); background: var(--ow-color-surface);
   display: grid; gap: 12px;
 }
@@ -200,7 +226,7 @@
 .dc-rights-self { background: var(--ow-color-success-container) !important; color: var(--ow-color-on-success-container) !important; font-weight: var(--ow-font-weight-medium); }
 .dc-rights-other { background: var(--ow-color-primary-container) !important; color: var(--ow-color-on-primary-container) !important; font-weight: var(--ow-font-weight-medium); }
 .dc-agent-card {
-  display: grid; gap: 8px; padding: 14px 16px; border-radius: var(--ow-radius-16);
+  display: grid; gap: 10px; padding: 16px 20px; border-radius: var(--ow-radius-16);
   border: 1px solid var(--ow-color-outline-variant); background: var(--ow-color-surface);
 }
 .dc-agent-pending { border-color: var(--ow-color-primary); background: var(--ow-color-surface-tonal); }
@@ -319,9 +345,14 @@
 .dc-extraction-basis-list { margin: 0; padding-inline-start: 18px; display: grid; gap: 2px; }
 .dc-extraction-redacted { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-size: var(--ow-font-size-13); }
 
+@media (max-width: 1120px) { .dc-detail-grid { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 860px) {
   .dc-layout { grid-template-columns: 1fr; padding: 4px 10px 16px; }
-  .dc-nav { flex-direction: row; flex-wrap: wrap; align-items: center; }
+  .dc-nav { flex-direction: row; overflow-x: auto; align-items: center; padding-block: 4px; }
+  .dc-nav button { flex: none; white-space: nowrap; }
+  .dc-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dc-metric { padding: 14px; }
+  .dc-detail-tabs { border-radius: var(--ow-radius-16); }
   .dc-nav .dc-create { margin: 0; height: var(--ow-control-height-40); }
   .dc-detail-grid { grid-template-columns: 1fr; }
 }

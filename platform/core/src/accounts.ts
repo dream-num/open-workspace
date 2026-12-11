@@ -335,10 +335,9 @@ export const profileViewSchema: JsonSchema = {
 
 export const setAvatarInputSchema: JsonSchema & { type: "object" } = {
   type: "object",
-  oneOf: [
-    { required: ["mediaType", "dataBase64"], not: { required: ["portraitId"] } },
-    { required: ["portraitId"], not: { anyOf: [{ required: ["mediaType"] }, { required: ["dataBase64"] }] } },
-  ],
+  if: { required: ["portraitId"] },
+  then: { properties: { mediaType: false, dataBase64: false } },
+  else: { required: ["mediaType", "dataBase64"] },
   additionalProperties: false,
   properties: {
     portraitId: { type: "integer", enum: [...memberPortraitIds], description: "A built-in member portrait id. Send this alone to choose a portrait." },

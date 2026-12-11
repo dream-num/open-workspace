@@ -774,6 +774,9 @@ for (const engine of ENGINES) {
     assert.equal((await ws.call("GET", "/workspace-api/identity/avatar/bob", undefined, carol)).status, 404);
     assert.equal((await ws.capability("identity.account.avatar.set", { portraitId: 9999 }, bob)).status, 400);
     assert.equal((await ws.capability("identity.account.avatar.set", { portraitId: 62, mediaType: "image/png" }, bob)).status, 400);
+    assert.equal((await ws.capability("identity.account.avatar.set", { portraitId: 62, dataBase64: "AAAA" }, bob)).status, 400);
+    assert.equal((await ws.capability("identity.account.avatar.set", { mediaType: "image/png" }, bob)).status, 400);
+    assert.equal((await ws.capability("identity.account.avatar.set", {}, bob)).status, 400);
 
     // Admin locks identity.memberCanEditAvatar = false -> set and remove are both refused with forbidden.
     await ws.setOrgSetting(accountProfileSettings.memberCanEditAvatar, false, admin);

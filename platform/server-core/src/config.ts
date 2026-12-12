@@ -25,6 +25,8 @@ export interface Config {
   data: string;
   /** Local keyword ranking. A configured external cluster still takes precedence. */
   searchEngine?: "tantivy" | "database";
+  /** Operator-provisioned loopback listeners. An organization can select a tier but cannot supply a host. */
+  localOcr?: { tiny?: number; small?: number; medium?: number; region?: string };
   /** The built render page that draws file covers (`pnpm build:render`). */
   renderPage: string;
   /** Deployment-selected optional service that draws file covers. */
@@ -457,6 +459,21 @@ export function serviceLanHttps(env: NodeJS.ProcessEnv = process.env, file?: Con
   return (fromEnv ?? fromFile) === true;
 }
 
+function localOcr(env: NodeJS.ProcessEnv): Config["localOcr"] {
+  const ports: NonNullable<Config["localOcr"]> = {};
+  for (const tier of ["tiny", "small", "medium"] as const) {
+    const key = `WORKSPACE_OCR_${tier.toUpperCase()}_PORT`;
+    const value = env[key]?.trim();
+    if (!value) continue;
+    if (!/^[1-9]\d{0,4}$/.test(value) || Number(value) > 65535) throw new Error(key + " must be a port from 1 to 65535.");
+    if (Object.values(ports).includes(Number(value))) throw new Error(key + " must use a separate OCR listener.");
+    ports[tier] = Number(value);
+  }
+  if (!Object.keys(ports).length) return undefined;
+  if (env.WORKSPACE_OCR_REGION?.trim()) ports.region = env.WORKSPACE_OCR_REGION.trim();
+  return ports;
+}
+
 export function readConfig(given: NodeJS.ProcessEnv = process.env): Config {
   // A machine that joined a cluster was given its settings then; what the environment sets still wins.
   const node = readNodeFile(resolve(given.WORKSPACE_DATA ?? ".data"));
@@ -472,6 +489,7 @@ export function readConfig(given: NodeJS.ProcessEnv = process.env): Config {
     port: Number(env.PORT ?? 3010),
     data: resolve(env.WORKSPACE_DATA ?? ".data"),
     searchEngine,
+    localOcr: localOcr(env),
     renderPage: env.WORKSPACE_RENDER_PAGE ?? resolve(import.meta.dirname, "../../../dist-render"),
     coversUrl: env.WORKSPACE_COVERS_URL?.trim() || (typeof deploymentFile?.["workspace.coversUrl"] === "string" ? deploymentFile["workspace.coversUrl"].trim() : undefined),
     coversDebounceSeconds: (() => {

@@ -296,8 +296,10 @@
 @media (max-width: 720px) {
   .fl-variable-menu .popover-items { width: min(320px, calc(100vw - 64px), var(--available-width)); }
   .fl-body { flex-direction: column; }
-  .fl-nav { flex-direction: row; width: auto; padding: 0 8px; overflow-x: auto; }
-  .fl-create { margin: 0 8px 0 0; height: var(--ow-control-height-40); }
+  .fl-nav { flex-direction: row; align-items: center; width: auto; padding: 8px; overflow-x: auto; gap: 4px; }
+  .fl-nav > a, .fl-nav > .fl-create { flex: none; white-space: nowrap; gap: 6px; padding-inline: 12px; height: var(--ow-control-height-44); border-radius: var(--ow-radius-pill); }
+  .fl-nav > .fl-create { margin: 0; }
+  .fl-nav > .fl-create-menu { flex: none; }
   .fl-main { margin: 0; padding: 16px; border-radius: 0; }
   .fl-editor-body { flex-direction: column; margin: 0 8px 8px; }
   .fl-side { width: auto; }
@@ -598,6 +600,9 @@
 .fl-studio-discover .fl-describe textarea { box-sizing: border-box; min-height: 40px; padding: 8px 0; background: transparent; border: 0; resize: vertical; }
 .fl-studio-discover .fl-describe:focus-within { border-color: var(--ow-color-primary); }
 .fl-studio-discover .fl-describe:focus-within textarea { min-height: 76px; }
+@media (max-width: 720px) {
+  .fl-studio-discover .fl-describe textarea { min-height: calc(2lh + 16px); }
+}
 .fl-prompt-examples, .fl-category-filter { display: flex; flex-wrap: wrap; gap: 8px; }
 .fl-prompt-examples { display: none; }
 .fl-describe:focus-within .fl-prompt-examples { display: flex; }

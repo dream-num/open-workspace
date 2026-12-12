@@ -51,8 +51,8 @@
 .ph .nt-tabs a[aria-current], .nt-tabs a[aria-current] { border-bottom-color: var(--ow-color-primary); color: var(--ow-color-primary); }
 .nt-card { margin: 0 0 16px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-16); background: var(--ow-color-surface); overflow: hidden; }
 .nt-card > h2 { margin: 0; padding: 16px 24px 4px; font: var(--ow-font-weight-regular) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
-.nt-card > .nt-head { padding-block: 0; padding-inline: 16px 12px; }
-.nt-filter { display: flex; flex: 1; gap: 6px; min-width: 0; }
+.nt-card > .nt-head { flex-wrap: wrap; padding-block: 10px; padding-inline: 16px 12px; }
+.nt-filter { display: flex; flex: 1 0 max-content; flex-wrap: wrap; gap: 6px; max-width: 100%; }
 .popover-items .nt-filter button, .nt-filter button { display: inline-flex; align-items: center; justify-content: center; width: auto; height: var(--ow-control-height-32); padding: 0 12px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-8); background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer;
   font: var(--ow-font-weight-medium) var(--ow-font-size-13)/var(--ow-font-line-20) var(--ow-font-family-display); white-space: nowrap; }
 .popover-items .nt-filter button:hover, .nt-filter button:hover { background: var(--ow-color-state-hover); }
@@ -130,6 +130,14 @@ body.panel-open .nt-at-card { inset-inline-end: clamp(16px, calc(var(--side-pane
 .nt-at-card-mute { margin-inline: -6px auto; }
 .nt-at-card-snooze { border-block-start: 1px solid var(--ow-color-divider-soft); padding-top: 12px; }
 .nt-at-card-snooze .ow-material-button { flex: 1 1 auto; --md-outlined-button-leading-space: 12px; --md-outlined-button-trailing-space: 12px; }
+@media (max-width: 600px) {
+  .nt-card > .nt-head { padding: 12px; gap: 6px 4px; justify-content: space-between; }
+  .nt-card .nt-filter { flex-basis: 100%; gap: 4px; }
+  .nt-card .nt-filter button { flex: 1 0 auto; height: var(--ow-control-height-40); padding-inline: 8px; border: 0; border-radius: var(--ow-radius-pill); }
+  .nt-card .nt-kind-select { height: var(--ow-control-height-40); font-size: var(--ow-font-size-13); }
+  .nt-card .nt-text-button { padding-inline: 8px; font-size: var(--ow-font-size-13); }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .nt-at-card { transition: none; animation: none; }
 }

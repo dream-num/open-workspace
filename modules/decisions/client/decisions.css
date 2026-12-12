@@ -349,11 +349,15 @@
 
 @media (max-width: 1120px) { .dc-detail-grid { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 860px) {
-  .dc-layout { grid-template-columns: 1fr; padding: 4px 10px 16px; }
+  .dc-layout { grid-template-columns: minmax(0, 1fr); padding: 4px 10px 16px; }
   .dc-nav { flex-direction: row; overflow-x: auto; align-items: center; padding-block: 4px; }
   .dc-nav button { flex: none; white-space: nowrap; }
-  .dc-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .dc-metric { padding: 14px; }
+  .dc-overview { margin-block-end: 16px; }
+  .dc-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .dc-metric { padding: 12px; gap: 6px; align-items: center; }
+  .dc-metric > span { grid-column: auto; gap: 6px; }
+  .dc-metric > strong { font-size: var(--ow-font-size-20); }
+  .dc-metric > svg { display: none; }
   .dc-detail-tabs { border-radius: var(--ow-radius-16); }
   .dc-nav .dc-create { margin: 0; height: var(--ow-control-height-40); }
   .dc-detail-grid { grid-template-columns: 1fr; }

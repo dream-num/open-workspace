@@ -266,7 +266,7 @@ export function createClusterService(options: ClusterOptions) {
         await audit(workspace, JOIN, refusalCodes[refusal], { ...said, refusal, ...(tokenId ? { token: tokenId } : {}) });
         throw new JoinRefused(refusal, message);
       };
-      if (!name || name.length > 120 || !roles.length || roles.some((role) => !clusterRoles.includes(role)) || !/^[^\s/]+:\d{1,5}$/.test(claims.address)) {
+      if (!name || name.length > 120 || (roles.includes("search") && roles.length > 1) || !roles.length || roles.some((role) => !clusterRoles.includes(role)) || !/^[^\s/]+:\d{1,5}$/.test(claims.address)) {
         throw new WorkspaceError("invalid_input", `A machine joins with a name, one or more of the roles ${clusterRoles.join(", ")}, and the host:port the others reach it at.`);
       }
       if (request.cluster !== cluster.id) return refuse("cluster_mismatch", "The token was made by another cluster. Make one in Admin › Cluster of the cluster this machine should join.");

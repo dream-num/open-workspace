@@ -12,11 +12,11 @@ import type { EventDefinition } from "./event.ts";
  * them. Joining itself is not a capability: a machine presents a token, not a person a request (`routes.join`).
  */
 
-/** What a machine can run. The first three share the database, the object store and the bus. */
-export const clusterRoles = ["api", "collab", "worker", "media", "recorder", "speech", "chat", "llm", "mail", "gateway"] as const;
+/** What a machine can run. The first four share the database, the object store and the bus. */
+export const clusterRoles = ["api", "collab", "worker", "search", "media", "recorder", "speech", "chat", "llm", "mail", "gateway"] as const;
 export type ClusterRole = (typeof clusterRoles)[number];
 /** The roles that are given the shared stores and the secret key (design, section 8, "Least privilege per role"). */
-export const storeRoles: readonly ClusterRole[] = ["api", "collab", "worker"];
+export const storeRoles: readonly ClusterRole[] = ["api", "collab", "worker", "search"];
 export const holdsStores = (roles: readonly string[]) => roles.some((role) => (storeRoles as readonly string[]).includes(role));
 
 /** A machine writes its heartbeat this often, and one silent for `UNREACHABLE_MS` is shown unreachable and given no new work. */

@@ -141,6 +141,12 @@ test("a machine that joined runs the roles it joined for, and only those", async
     assert.deepEqual(readConfig({ WORKSPACE_DATA: data, WORKSPACE_ROLES: "worker" }).roles, ["worker"]);
     assert.deepEqual(readConfig({ WORKSPACE_DATA: data, WORKSPACE_WORKER: "off" }).roles, ["api"]);
     assert.throws(() => readConfig({ WORKSPACE_DATA: data, WORKSPACE_ROLES: "collab" }), /joined its cluster for api, worker, not collab/);
+    node(["search"]);
+    assert.deepEqual(readConfig({ WORKSPACE_DATA: data }).roles, ["search"]);
+    assert.equal(readConfig({ WORKSPACE_DATA: data }).worker, "off");
+    assert.throws(() => readConfig({ WORKSPACE_DATA: data, WORKSPACE_ROLES: "api" }), /joined/);
+    assert.throws(() => readConfig({ WORKSPACE_ROLES: "search" }), /dedicated/);
+    assert.equal(readConfig({ WORKSPACE_SEARCH_ENGINE: "replicas" }).searchEngine, "replicas");
     node(["gateway"]);
     assert.deepEqual(readConfig({ WORKSPACE_DATA: data }).roles, ["gateway"]);
   } finally {

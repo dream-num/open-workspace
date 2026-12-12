@@ -132,6 +132,7 @@
     "./cluster": "./src/cluster/service.ts",
     "./cluster/capabilities": "./src/cluster/capabilities.ts",
     "./cluster/balancers": "./src/cluster/balancers.ts",
+    "./search-replicas": "./src/search-replicas.ts",
     "./cluster/control": "./src/cluster/control.ts",
     "./cluster/gateway": "./src/cluster/gateway.ts",
     "./cluster/join": "./src/cluster/join.ts",

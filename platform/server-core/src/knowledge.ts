@@ -65,12 +65,15 @@ export interface NativeKnowledgeHit extends SourcePassage {
 }
 export interface NativeKnowledgeSource {
   module: string;
+  /** A live source can opt a container out without copying its content into the index. */
+  indexingPlace?: IndexedSource["indexingPlace"];
   /** An indexed product may still need a live provider for outside or occurrence-specific content. */
   route?(input: KnowledgeSearchInput): "index" | "native" | "both";
   /** Only providers that support the requested container receive a scoped query. */
   placeTypes?: readonly string[];
-  search(context: ExecutionContext, input: KnowledgeSearchInput): Promise<{ hits: NativeKnowledgeHit[]; nextCursor?: string }>;
-  get(context: ExecutionContext, resource: ResourceRef, key: string): Promise<NativeKnowledgeHit | undefined>;
+  /** Check a specific place before sending queries or opening originals at a provider. */
+  search(context: ExecutionContext, input: KnowledgeSearchInput, allowed?: LinkedSourceAllowed): Promise<{ hits: NativeKnowledgeHit[]; nextCursor?: string }>;
+  get(context: ExecutionContext, resource: ResourceRef, key: string, allowed?: LinkedSourceAllowed): Promise<NativeKnowledgeHit | undefined>;
 }
 
 /** A product whose committed content may advance before its Drive snapshot arrives. Drafts never enter this reader. */

@@ -23,6 +23,8 @@ type Native = ReturnType<typeof createTantivyCandidateStore>;
 type Page = { results: ChatMessage[]; cursor?: string };
 type Call = <T>(name: string, input: object) => Promise<T>;
 const report = (record: object) => console.log(JSON.stringify(record));
+const useEditIndex = process.env.CHAT_BENCH_EDIT_INDEX === "1";
+const editIndexSql = "CREATE INDEX chat_bench_edit_event ON chat_messages (workspace_id, edit_event) WHERE edit_event IS NOT NULL";
 function option(name: string, fallback: number, min = 1) {
   const value = Number(process.env[name] ?? fallback);
   assert.ok(Number.isSafeInteger(value) && value >= min, name + " must be an integer >= " + min);
@@ -303,7 +305,7 @@ test("compare authenticated Chat search against one PostgreSQL corpus", async t 
     await native.commit();
   }
   try {
-    report({ event: "configuration", rooms, perRoom, samples, timeoutMs, backends, scopes, node: process.version });
+    report({ event: "configuration", rooms, perRoom, samples, timeoutMs, backends, scopes, useEditIndex, node: process.version });
     await owner("chat.policy.update", { messageTakeBack: "recall" });
     if (!fixture) {
       const imageId = await sharedImage(address, ownerSession, owner);
@@ -329,6 +331,11 @@ test("compare authenticated Chat search against one PostgreSQL corpus", async t 
       "SELECT event_id FROM chat_provider_events WHERE workspace_id='default' AND event_type='message' ORDER BY seq DESC LIMIT 51");
     const events = sample.map(row => row.event_id);
     report({ event: "message_lookup", editIndex: false, plan: await measureMessageLookup(database.pool, events) });
+    if (useEditIndex) {
+      const start = performance.now();
+      await database.pool.query(editIndexSql);
+      report({ event: "edit_index_ready", buildMs: decimal(performance.now() - start) });
+    }
 
     for (const backend of backends) {
       const start = performance.now();
@@ -361,8 +368,8 @@ test("compare authenticated Chat search against one PostgreSQL corpus", async t 
       const { rows: [room] } = await database.pool.query("SELECT count(*) AS messages FROM chat_messages WHERE workspace_id='default' AND conversation_id=$1 AND notice IS NULL", [conversation]);
       await liveChecks(backend, repository, writer, reader, control, conversation, Number(room.messages), publish);
     }
-    // This experiment runs only after every timed HTTP request and touches only the disposable database.
-    await database.pool.query("CREATE INDEX chat_bench_edit_event ON chat_messages (workspace_id, edit_event) WHERE edit_event IS NOT NULL");
+    // The baseline keeps the migrated schema through every timed request.
+    if (!useEditIndex) await database.pool.query(editIndexSql);
     report({ event: "message_lookup", editIndex: true, plan: await measureMessageLookup(database.pool, events) });
     report({ event: "complete", cells: 9 * scopes.length * backends.length, samplesPerCell: samples });
   } catch (error) {

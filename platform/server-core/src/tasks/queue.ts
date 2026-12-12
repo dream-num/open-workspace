@@ -250,7 +250,7 @@ export function createTasks(options: TaskOptions): Tasks {
   let draining = false;
   let timer: NodeJS.Timeout | undefined;
   let passing: Promise<void> | undefined;
-  let wanted = false;
+  let pending = new Set<string>();
 
   let agentCheck: ((context: ExecutionContext, reach: TaskReach) => Promise<void>) | undefined;
   const resolveContext = options.contextOf ?? (async (task: TaskRecord): Promise<ExecutionContext> => ({
@@ -413,9 +413,10 @@ export function createTasks(options: TaskOptions): Tasks {
     await repository.reschedule(task.id, task.leaseOwner!, { state: "retrying", runAfter: now() + backoff(task.attempts), error: refusal });
   }
 
-  async function pass() {
+  async function pass(requested: ReadonlySet<string>) {
     if (draining) return;
     for (const queue of queues.values()) {
+      if (!requested.has(queue.name)) continue;
       const state = breaker(queue.name);
       if (state.restingUntil && state.restingUntil > now()) continue;
       if (state.restingUntil) { state.restingUntil = undefined; state.failures = 0; }
@@ -464,23 +465,38 @@ export function createTasks(options: TaskOptions): Tasks {
       });
       for (const task of taken) {
         runningHere.set(queue.name, (runningHere.get(queue.name) ?? 0) + 1);
-        started.get(queue.name)?.push(now()) ?? started.set(queue.name, [now()]);
+        // Only queues with a rate limit keep a rolling window of start times.
+        started.get(queue.name)?.push(now());
         const work: Promise<void> = attempt(task).catch(() => undefined).finally(() => {
           runningHere.set(queue.name, (runningHere.get(queue.name) ?? 1) - 1);
           inFlight.delete(work);
           // A slot came free: what waits for it need not wait for the next pass.
-          if (timer) soon();
+          if (timer) soon(queue.name);
         });
         inFlight.add(work);
       }
     }
   }
 
-  async function tick() {
-    if (passing) { wanted = true; return passing; }
-    passing = pass().finally(() => { passing = undefined; });
+  async function runPending() {
+    if (passing) return passing;
+    if (!pending.size) return;
+    const requested = pending;
+    pending = new Set();
+    passing = pass(requested).finally(() => { passing = undefined; });
     await passing;
-    if (wanted) { wanted = false; await tick(); }
+    // A wake-up that fired during pass() left its queues for us. Otherwise yield to its scheduled turn.
+    if (pending.size && !scheduled) await runPending();
+  }
+
+  // Full polls discover work from other processes, elapsed waits and expired leases.
+  function requestAll() {
+    for (const name of queues.keys()) pending.add(name);
+  }
+
+  function tick() {
+    requestAll();
+    return runPending();
   }
 
   // A wake-up asked for inside someone's transaction must not run in it: the work it starts is nobody's transaction.
@@ -488,12 +504,14 @@ export function createTasks(options: TaskOptions): Tasks {
   const outside = AsyncResource.bind((work: () => void) => work());
   // One pass fills every free slot. A callback per enqueue or completion can monopolize the event loop on SQLite.
   let scheduled = false;
-  function soon() {
+  function soon(queue?: string) {
+    if (queue === undefined) requestAll();
+    else pending.add(queue);
     if (scheduled) return;
     scheduled = true;
     setImmediate(() => {
       scheduled = false;
-      if (timer) outside(() => void tick().catch(() => undefined));
+      if (timer) outside(() => void runPending().catch(() => undefined));
     });
   }
 
@@ -561,7 +579,7 @@ export function createTasks(options: TaskOptions): Tasks {
         }
         return added;
       });
-      if (timer) soon();
+      if (timer) soon(task.queue);
       return view(task);
     },
     async ownedTask(id, caller, required = "read") {
@@ -609,7 +627,7 @@ export function createTasks(options: TaskOptions): Tasks {
     },
     async retry(id) {
       const after = await repository.retry(id, now());
-      if (after && timer) soon();
+      if (after && timer) soon(after.queue);
       return after && view(after);
     },
     async wake(id, expectedReason) {

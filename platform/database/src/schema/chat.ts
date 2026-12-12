@@ -1001,6 +1001,10 @@ const readOf = (user: string) => `COALESCE((SELECT r.position FROM chat_reads r 
 /** What marks a message as a mention for a person is held back until the organization's delay has ended (MN1; chat_mention_holds). Names the person twice in `mentionsUser`. */
 const markShown = (user: string) => `NOT EXISTS (SELECT 1 FROM chat_mention_holds h WHERE h.workspace_id = m.workspace_id AND h.message_id = m.id AND h.user_id = ${user})`;
 const mentionsUser = (user: string) => `((m.everyone = 1 OR EXISTS (SELECT 1 FROM chat_mentions x WHERE x.workspace_id = m.workspace_id AND x.message_id = m.id AND x.user_id = ${user})) AND ${markShown(user)})`;
+const threadStats = (root: string, total: Row, senders: Row[], last: Row[]) => {
+  const repliers = senders.filter((row) => row.thread_id === root).sort((left, right) => Number(right.latest) - Number(left.latest)).slice(0, 3).map((row) => String(row.sender));
+  return { root, replies: Number(total.replies), lastAt: Number(last.find((row) => row.thread_id === root)?.sent_at ?? 0), lastPosition: Number(total.last_position), repliers };
+};
 
 export const chatStatements: ChatStatements = {
   *pins(workspace, conversation) {
@@ -1751,10 +1755,48 @@ export const chatStatements: ChatStatements = {
       workspace, conversation, ...totals.map((row) => Number(row.last_position)));
     return roots.flatMap((root) => {
       const total = totals.find((row) => row.thread_id === root);
-      if (!total) return [];
-      const repliers = senders.filter((row) => row.thread_id === root).sort((left, right) => Number(right.latest) - Number(left.latest)).slice(0, 3).map((row) => String(row.sender));
-      return [{ root, replies: Number(total.replies), lastAt: Number(last.find((row) => row.thread_id === root)?.sent_at ?? 0), lastPosition: Number(total.last_position), repliers }];
+      return total ? [threadStats(root, total, senders, last)] : [];
     });
+  },
+  *threadDetails(workspace, user, roots, now) {
+    if (!roots.length) return { threads: [], unread: [], follows: [], resolutions: [] };
+    // Keep each floor with its root. Explicit room/thread pairs also give PostgreSQL a narrow timeline
+    // index range per root even when nearly every message belongs to the main timeline.
+    const page = `WITH page(conversation_id, thread_id, first_position) AS (VALUES ${roots.map(() => "(?, ?, CAST(? AS BIGINT))").join(", ")})`;
+    const values = roots.flatMap(({ conversation, root, from }) => [conversation, root, from]);
+    const replies = `FROM page p JOIN chat_messages m ON m.conversation_id = p.conversation_id AND m.thread_id = p.thread_id AND m.position >= p.first_position`;
+    const pairs = roots.map(() => "(m.conversation_id = ? AND m.thread_id = ?)").join(" OR ");
+    const visible = `m.workspace_id = ? AND (${pairs}) AND m.removed_at IS NULL AND (m.expires_at IS NULL OR m.expires_at > ?)`;
+    const scope = [workspace, ...roots.flatMap(({ conversation, root }) => [conversation, root]), now];
+    const unseen = `m.notice IS NULL AND m.position > COALESCE(r.position, 0) AND (COALESCE(r.marked_unread, 0) = 1 OR m.app IS NOT NULL OR m.sender <> ?)`;
+    const rows = yield q(`${page}, totals AS (
+      SELECT m.thread_id, COUNT(*) AS replies, MAX(m.position) AS last_position,
+        SUM(CASE WHEN ${unseen} THEN 1 ELSE 0 END) AS unread,
+        SUM(CASE WHEN ${unseen} AND ${mentionsUser("?")} THEN 1 ELSE 0 END) AS mentions
+      ${replies}
+      LEFT JOIN chat_reads r ON r.workspace_id = m.workspace_id AND r.conversation_id = m.conversation_id AND r.user_id = ? AND r.thread_id = m.thread_id
+      WHERE ${visible} GROUP BY m.thread_id
+    )
+    SELECT p.thread_id, t.replies, t.last_position, t.unread, t.mentions, f.following, f.at AS followed_at, s.resolved_by, s.at AS resolved_at
+    FROM page p LEFT JOIN totals t ON t.thread_id = p.thread_id
+    LEFT JOIN chat_follows f ON f.workspace_id = ? AND f.conversation_id = p.conversation_id AND f.thread_id = p.thread_id AND f.user_id = ?
+    LEFT JOIN chat_thread_resolutions s ON s.workspace_id = ? AND s.conversation_id = p.conversation_id AND s.thread_id = p.thread_id`,
+    ...values, user, user, user, user, user, ...scope, workspace, user, workspace);
+    const active = rows.filter((row) => row.replies);
+    const senders = active.length ? yield q(`${page} SELECT m.thread_id, m.sender, MAX(m.position) AS latest ${replies}
+      WHERE ${visible} AND m.app IS NULL GROUP BY m.thread_id, m.sender`, ...values, ...scope) : [];
+    const last = active.length ? yield q(`SELECT thread_id, sent_at FROM chat_messages WHERE workspace_id = ? AND position IN (${list(active)})`,
+      workspace, ...active.map((row) => Number(row.last_position))) : [];
+    const byRoot = new Map(rows.map((row) => [row.thread_id, row]));
+    const threads = [], unread = [], follows = [], resolutions = [];
+    for (const { conversation, root } of roots) {
+      const row = byRoot.get(root)!;
+      if (row.replies) threads.push(threadStats(root, row, senders, last));
+      unread.push({ root, unread: Number(row.unread ?? 0), mentions: Number(row.mentions ?? 0) });
+      if (row.following != null) follows.push({ workspace, conversation, thread: root, user, following: Boolean(Number(row.following)), at: Number(row.followed_at) });
+      if (row.resolved_by != null) resolutions.push({ workspace, conversation, thread: root, by: String(row.resolved_by), at: Number(row.resolved_at) });
+    }
+    return { threads, unread, follows, resolutions };
   },
   *unread(workspace, user, now) {
     // A joined read marker gives the timeline index one starting position, even for a long, mostly read room.

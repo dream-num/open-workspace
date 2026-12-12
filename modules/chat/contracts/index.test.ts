@@ -85,6 +85,7 @@ test("a selected short name never claims the beginning of a different mention", 
 test("version 1 Chat events declare only change metadata and keep personal updates scoped to the inbox", () => {
   const events = Object.fromEntries(chatEvents.map(event => [event.type, event]));
   const personal = [
+    "chat.emoji.changed",
     "chat.message.forwarded", "chat.message.starred", "chat.read.changed", "chat.notification.created", "chat.preference.changed",
     "chat.section.changed", "chat.membership.changed", "chat.invitation.created", "chat.invitation.responded", "chat.conversation.cleared",
   ];
@@ -96,6 +97,7 @@ test("version 1 Chat events declare only change metadata and keep personal updat
     assert.equal(event.data.additionalProperties, false);
   }
   const fields = (type: string) => Object.keys(events[type].data.properties as object).sort();
+  assert.deepEqual(fields("chat.emoji.changed"), ["emoji", "status"]);
   assert.deepEqual(fields("chat.message.created"), ["conversation", "message", "sender", "thread"]);
   assert.deepEqual(fields("chat.message.edited"), ["conversation", "message", "thread"]);
   assert.deepEqual(fields("chat.message.removed"), ["by", "conversation", "kind", "message", "thread"]);

@@ -45,7 +45,7 @@ test("an administrator sees the cluster, makes a token for a media machine that 
 
   await page.getByRole("button", { name: "Make a join token" }).click();
   const dialog = page.getByRole("dialog", { name: "Make a join token" });
-  const storeRoles = ["api", "collab", "worker"];
+  const storeRoles = ["api", "collab", "worker", "search"];
   for (const role of storeRoles) await expect(dialog.getByRole("checkbox", { name: role, exact: true })).toBeEnabled({ enabled: shared });
   await expect(dialog.getByText("Needs PostgreSQL and an object store shared by every machine")).toHaveCount(shared ? 0 : storeRoles.length);
   await expect(dialog.getByRole("button", { name: "Make token" })).toBeDisabled();

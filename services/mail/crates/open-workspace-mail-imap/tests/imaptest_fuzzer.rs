@@ -1084,3 +1084,16 @@ async fn imaptest_randomized_multi_client_shadow_model_seed_2() {
 async fn imaptest_randomized_multi_client_shadow_model_seed_3() {
     run_fuzz_seed(0x51A7_E001_F00D_0003, 200).await;
 }
+
+#[tokio::test]
+async fn imaptest_extended_seed_sweep() {
+    let count = std::env::var("WORKSPACE_TEST_MAIL_SEEDS")
+        .map(|s| s.parse::<u64>().expect("number of seeds"))
+        .unwrap_or(4);
+    assert!((1..=128).contains(&count));
+    for n in 1..=count {
+        let seed = n.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        eprintln!("IMAP shadow model seed {n}: {seed:#x}");
+        run_fuzz_seed(seed, 500).await;
+    }
+}

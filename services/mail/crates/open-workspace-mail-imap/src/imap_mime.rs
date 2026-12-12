@@ -101,7 +101,7 @@ pub fn build_envelope_from_message(msg: MessageRef<'_>) -> Envelope<'static> {
         .get(HeaderName::Date)
         .and_then(|h| std::str::from_utf8(h.raw_value()).ok())
         .map(|s| s.trim().to_string());
-    let subject = msg.subject().map(|s| s.to_string());
+    let subject = msg.subject().map(open_workspace_mail_mime::display_subject);
     let from = convert_imap_addresses(msg.from());
     let mut sender = convert_imap_addresses(msg.sender());
     if sender.is_empty() {

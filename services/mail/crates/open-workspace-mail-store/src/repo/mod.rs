@@ -1797,13 +1797,29 @@ impl MailStore {
 
         let id = Uuid::new_v4().to_string();
         let now = Self::now_ms();
-        let uid_validity = ((now / 1000).max(1) & 0x7fff_ffff) as i32;
+        // A name can be reused within a second, even after the old row was
+        // deleted. Reserve a generation on the durable mailbox clock, above
+        // the legacy timestamp range. Roll the reservation back on failure.
+        let floor = (now / 1000).max(existing.iter().map(|f| f.uid_validity).max().unwrap_or(0));
+        let reserve = "UPDATE mail_mailboxes
+                       SET modseq = CASE WHEN modseq > $1 THEN modseq ELSE $1 END + 1, updated_at = $2
+                       WHERE workspace_id = $3 AND id = $4 RETURNING modseq";
         let role_str = req.role.map(|r| folder_role_to_str(r).to_string());
 
         let sql = "INSERT INTO mail_folders (id, workspace_id, mailbox_id, name, role, parent_id, uid_validity, next_uid, total_count, unread_count, created_at)
                    VALUES ($1, $2, $3, $4, $5, $6, $7, 1, 0, 0, $8)";
         match &self.db {
             DbPool::Sqlite(pool) => {
+                let mut tx = pool.begin().await.map_err(db_err)?;
+                let generation: i64 = sqlx::query_scalar(reserve)
+                    .bind(floor)
+                    .bind(now)
+                    .bind(workspace_id)
+                    .bind(mailbox_id)
+                    .fetch_one(&mut *tx)
+                    .await
+                    .map_err(db_err)?;
+                let uid_validity = folder_uid_validity(generation);
                 sqlx::query(sql)
                     .bind(&id)
                     .bind(workspace_id)
@@ -1813,11 +1829,22 @@ impl MailStore {
                     .bind(&req.parent_id)
                     .bind(uid_validity as i64)
                     .bind(now)
-                    .execute(pool)
+                    .execute(&mut *tx)
                     .await
                     .map_err(map_conflict_err)?;
+                tx.commit().await.map_err(db_err)?;
             }
             DbPool::Postgres(pool) => {
+                let mut tx = pool.begin().await.map_err(db_err)?;
+                let generation: i64 = sqlx::query_scalar(reserve)
+                    .bind(floor)
+                    .bind(now)
+                    .bind(workspace_id)
+                    .bind(mailbox_id)
+                    .fetch_one(&mut *tx)
+                    .await
+                    .map_err(db_err)?;
+                let uid_validity = folder_uid_validity(generation);
                 sqlx::query(sql)
                     .bind(&id)
                     .bind(workspace_id)
@@ -1827,9 +1854,10 @@ impl MailStore {
                     .bind(&req.parent_id)
                     .bind(uid_validity)
                     .bind(now)
-                    .execute(pool)
+                    .execute(&mut *tx)
                     .await
                     .map_err(map_conflict_err)?;
+                tx.commit().await.map_err(db_err)?;
             }
         }
 
@@ -2180,6 +2208,11 @@ fn decode_mailbox_row_pg(row: &sqlx::postgres::PgRow) -> Result<MailboxRecord, M
         created_at: row.get("created_at"),
         updated_at: row.get("updated_at"),
     })
+}
+
+// Both databases use positive, signed 32-bit folder generations.
+fn folder_uid_validity(generation: i64) -> i32 {
+    ((generation - 1) % i64::from(i32::MAX) + 1) as i32
 }
 
 pub(crate) fn decode_folder_row(row: &sqlx::sqlite::SqliteRow) -> FolderRecord {

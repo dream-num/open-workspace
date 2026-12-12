@@ -601,18 +601,18 @@ async fn run_full_store_suite(store: &MailStore) {
     assert_eq!(dup.message_id, m_r1.message_id);
 
     // 7. Labels, move, star, mark, draft, signature, vacation
+    // Dovecot imaptest uidvalidity and uidvalidity-rename. Reusing a
+    // path cannot make cached UIDs refer to a different mailbox.
+    let urgent = CreateFolderRequest {
+        name: "Urgent".to_string(),
+        role: None,
+        parent_id: None,
+    };
     let lbl = store
-        .create_label_folder(
-            "ws-1",
-            &alice_new.id,
-            &CreateFolderRequest {
-                name: "Urgent".to_string(),
-                role: None,
-                parent_id: None,
-            },
-        )
+        .create_label_folder("ws-1", &alice_new.id, &urgent)
         .await
         .unwrap();
+    let original_validity = lbl.uid_validity;
     let lbl = store
         .rename_label_folder(
             "ws-1",
@@ -624,6 +624,23 @@ async fn run_full_store_suite(store: &MailStore) {
         )
         .await
         .unwrap();
+    assert_eq!(lbl.uid_validity, original_validity);
+    let mut last_validity = original_validity;
+    for _ in 0..3 {
+        let fresh = store
+            .create_label_folder("ws-1", &alice_new.id, &urgent)
+            .await
+            .unwrap();
+        assert!(
+            fresh.uid_validity > last_validity,
+            "UIDVALIDITY reused on recreation"
+        );
+        last_validity = fresh.uid_validity;
+        store
+            .delete_label_folder("ws-1", &alice_new.id, &fresh.id)
+            .await
+            .unwrap();
+    }
     store
         .label_messages(
             "ws-1",
@@ -991,11 +1008,68 @@ async fn run_full_store_suite(store: &MailStore) {
         .await
         .unwrap();
     assert_eq!(copied.len(), 1);
+    let copy = store
+        .imap_fetch_uids(&alice_new.id, &archive.id, None)
+        .await
+        .unwrap();
+    let destination = copy.iter().find(|m| m.imap_uid == copied[0].1).unwrap();
+    assert!(destination.modseq > updated.modseq);
     let moved = store
         .imap_move_uids("ws-1", &alice_new.id, &inbox.id, &archive.id, &[uids[0]])
         .await
         .unwrap();
-    assert_eq!(moved.len(), 1);
+    assert_eq!(moved, copied);
+
+    // Two sessions selected Archive before either issued UID MOVE. Exactly one
+    // can consume the source membership, including when both see the same UID.
+    let trash = store
+        .get_folder_by_role("ws-1", &alice_new.id, FolderRole::Trash)
+        .await
+        .unwrap()
+        .unwrap();
+    let source = [moved[0].1];
+    // Fail destination allocation after taking the source row. The failed
+    // transaction must restore both the row and the mailbox clock.
+    let before = store.current_modseq("ws-1", &alice_new.id).await.unwrap();
+    assert!(store
+        .imap_move_uids(
+            "ws-1",
+            &alice_new.id,
+            &archive.id,
+            "missing-folder",
+            &source
+        )
+        .await
+        .is_err());
+    assert_eq!(
+        store.current_modseq("ws-1", &alice_new.id).await.unwrap(),
+        before
+    );
+    let (a, b) = tokio::join!(
+        store.imap_move_uids("ws-1", &alice_new.id, &archive.id, &inbox.id, &source),
+        store.imap_move_uids("ws-1", &alice_new.id, &archive.id, &trash.id, &source)
+    );
+    let (a, b) = (a.unwrap(), b.unwrap());
+    assert_eq!(a.len() + b.len(), 1, "two sessions moved the same UID");
+    assert_eq!(
+        store.current_modseq("ws-1", &alice_new.id).await.unwrap(),
+        before + 1
+    );
+    for (folder, pairs) in [
+        (&inbox, a.as_slice()),
+        (&trash, b.as_slice()),
+        (&archive, &[]),
+    ] {
+        let rows = store
+            .imap_fetch_uids(&alice_new.id, &folder.id, None)
+            .await
+            .unwrap();
+        let current = rows.iter().find(|m| m.message_id == updated.message_id);
+        assert_eq!(
+            current.map(|m| m.imap_uid),
+            pairs.first().map(|pair| pair.1)
+        );
+    }
 
     // 10. Gate 2 Regression checks (SQLite + PostgreSQL):
     // 10a. Store & read back > 64 KiB repetitive payload (> 10:1 compressible) without self-rejection.

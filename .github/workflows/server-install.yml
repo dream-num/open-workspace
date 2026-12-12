@@ -12,7 +12,7 @@ on:
     types: [opened, reopened, synchronize, ready_for_review, converted_to_draft, edited]
     paths:
       - "apps/server/**"
-      - "apps/api/src/mail-client-interop.test.ts"
+      - "apps/api/src/mail-client-*.test.ts"
       - "apps/api/src/mail-native-e2e.test.ts"
       - "apps/api/src/testing-mail-native.ts"
       - "apps/api/src/testing-mail-clients.ts"
@@ -108,7 +108,7 @@ jobs:
           WORKSPACE_TEST_REQUIRE_MAIL=1 node --experimental-strip-types --test --test-concurrency=1 \
             apps/server/mail-native.test.ts \
             apps/api/src/mail-native-e2e.test.ts \
-            apps/api/src/mail-client-interop.test.ts
+            apps/api/src/mail-client-*.test.ts
       - uses: actions/upload-artifact@v4
         with:
           name: server-install

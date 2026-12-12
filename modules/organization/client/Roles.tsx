@@ -95,14 +95,14 @@ export default function Roles({ delegatedScopes, roleAssignments }: AdminPagePro
   return <>
     <Heading title={t("organization.roles.title")} lead={t("organization.roles.lead")}/>
     <Failure text={members.failure}/>
-    <div className="ad-scroll"><table className="ad-table og-table" aria-label={t("organization.roles.title")}>
+    <div className="ad-scroll"><table className="ad-table ad-records og-table og-roles" aria-label={t("organization.roles.title")}>
       <thead><tr><th>{t("organization.role")}</th><th>{t("organization.roles.may")}</th><th>{t("organization.roles.held")}</th></tr></thead>
       <tbody>{workspaceRoles.map((role) => {
         const who = holders(role);
         return <tr key={role}>
           <td><strong>{roleName(role)}</strong></td>
           <td>{t(`organization.roles.${role}`)}</td>
-          <td>{!members.answer ? "…" : role === "owner" || role === "admin"
+          <td className="og-role-holders" data-label={t("organization.roles.held")}>{!members.answer ? "…" : role === "owner" || role === "admin"
             ? who.map((member) => member.name).join(", ") || "—"
             : t("organization.roles.count", { count: who.length })}</td>
         </tr>;
@@ -122,7 +122,7 @@ export default function Roles({ delegatedScopes, roleAssignments }: AdminPagePro
       </div>
       <Failure text={adminRoles.failure || actionError}/>
       {!adminRoles.answer && !adminRoles.failure && <p className="ad-message" role="status">{t("organization.loading")}</p>}
-      {adminRoles.answer && <div className="ad-scroll"><table className="ad-table og-table" aria-label={t("organization.adminroles.title")}>
+      {adminRoles.answer && <div className="ad-scroll"><table className="ad-table ad-records og-table og-roles" aria-label={t("organization.adminroles.title")}>
         <thead><tr>
           <th>{t("organization.name")}</th>
           <th>{t("organization.adminroles.scope")}</th>
@@ -137,12 +137,12 @@ export default function Roles({ delegatedScopes, roleAssignments }: AdminPagePro
               : <span className="og-dept-badge primary">{t("organization.adminroles.customBadge")}</span>}
             {role.description && <span className="og-reading">{role.description}</span>}
           </td>
-          <td>
+          <td data-label={t("organization.adminroles.scope")}>
             <span className="og-dept-badge">
               {role.departmentScopable ? t("organization.adminroles.scopeOrgOrDept") : t("organization.adminroles.scopeOrgOnly")}
             </span>
           </td>
-          <td>
+          <td data-label={t("organization.adminscopes.privileges")}>
             {role.allPrivileges || role.privileges.includes("*")
               ? <span className="og-dept-badge primary">{t("organization.adminroles.allPrivileges")}</span>
               : <div className="og-chip-list">

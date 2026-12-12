@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSession } from "@open-workspace/client-core/account";
 import { callCapability as capability } from "@open-workspace/client-core/capabilities";
+import { ChevronDown } from "@open-workspace/client-core/ui/icons";
 import { Dialog } from "@open-workspace/client-core/home/dialogs";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
@@ -286,9 +287,23 @@ export function Audit({ route }: { route?: string } = {}) {
   const [changeKind, setChangeKind] = useState(() => initial.get("changeKind") ?? "");
   const [exporting, setExporting] = useState(false);
   const [inspecting, setInspecting] = useState<AuditRecord>();
+  const [advanced, setAdvanced] = useState(false);
+  const advancedCount = [outcome, search, kind, actedBy, person, file, task, operation, grant].filter((value) => value.trim()).length;
+  const clearAdvanced = () => {
+    setOutcome("");
+    setSearch("");
+    setKind("");
+    setActedBy("");
+    setPerson("");
+    setFile("");
+    setTask("");
+    setOperation("");
+    setGrant("");
+  };
   useEffect(() => {
     if (!route) return;
     const params = parseAuditRoute(route);
+    setAdvanced(["outcome", "capability", "kind", "actedBy", "actor", "resource", "task", "operation", "grant"].some((key) => params.get(key)));
     setOutcome(params.get("outcome") ?? "");
     setSearch(params.get("capability") ?? "");
     setQueryText(params.get("query") ?? "");
@@ -361,43 +376,34 @@ export function Audit({ route }: { route?: string } = {}) {
   return <>
     <h1>{t("admin.audit.title")}</h1>
     <p className="ad-lead">{t("admin.audit.lead")}</p>
-    <div className="ad-family-tabs" role="tablist" aria-label={t("admin.audit.families")}>
-      {FAMILY_TABS.map(([id, label]) => (
-        <button
-          key={id || "all"}
-          type="button"
-          role="tab"
-          aria-selected={family === id}
-          className={`ad-family-tab${family === id ? " active" : ""}`}
-          onClick={() => selectFamily(id)}
-        >
-          {t(label)}
-        </button>
-      ))}
+    <div className="ad-audit-tools">
+      <div className="ad-family-tabs" role="tablist" aria-label={t("admin.audit.families")}>
+        {FAMILY_TABS.map(([id, label]) => (
+          <button
+            key={id || "all"}
+            type="button"
+            role="tab"
+            aria-selected={family === id}
+            className={`ad-family-tab${family === id ? " active" : ""}`}
+            onClick={() => selectFamily(id)}
+          >
+            {t(label)}
+          </button>
+        ))}
+      </div>
+      <div className="ad-audit-export">
+        <button type="button" className="ad-button" disabled={exporting} onClick={() => download("csv")}>{t("admin.audit.exportCsv")}</button>
+        <button type="button" className="ad-button" disabled={exporting} onClick={() => download("json")}>{t("admin.audit.exportJson")}</button>
+      </div>
     </div>
     <form className="ad-filters ad-audit-filters" onSubmit={(event) => { event.preventDefault(); load(); }}>
       <label className="ad-field">{t("admin.audit.from")}<input className="ad-input" aria-label={t("admin.audit.from")} type="date" value={from} max={to || undefined} onChange={(event) => setFrom(event.target.value)}/></label>
       <label className="ad-field">{t("admin.audit.to")}<input className="ad-input" aria-label={t("admin.audit.to")} type="date" value={to} min={from || undefined} onChange={(event) => setTo(event.target.value)}/></label>
-      <label className="ad-field">{t("admin.audit.actedBy")}<select className="ad-input" aria-label={t("admin.audit.actedBy")} value={actedBy} onChange={(event) => setActedBy(parseActedBy(event.target.value))}>
-        <option value="">{t("admin.audit.actedBy.all")}</option>
-        <option value="person">{t("admin.audit.actedBy.person")}</option>
-        <option value="agent">{t("admin.audit.actedBy.agent")}</option>
-      </select></label>
-      <label className="ad-field">{t("admin.audit.person")}<input className="ad-input" aria-label={t("admin.audit.person")} placeholder={t("admin.audit.personHint")} value={person} onChange={(event) => setPerson(event.target.value)}/></label>
-      <label className="ad-field">{t("admin.audit.file")}<input className="ad-input" aria-label={t("admin.audit.file")} placeholder={t("admin.audit.fileHint")} value={file} onChange={(event) => setFile(event.target.value)}/></label>
-      <label className="ad-field">{t("admin.audit.task")}<input className="ad-input" aria-label={t("admin.audit.task")} placeholder={t("admin.audit.taskHint")} value={task} onChange={(event) => setTask(event.target.value)}/></label>
-      <label className="ad-field">{t("admin.audit.operation")}<input className="ad-input" aria-label={t("admin.audit.operation")} placeholder={t("admin.audit.operationHint")} value={operation} onChange={(event) => setOperation(event.target.value)}/></label>
-      <label className="ad-field">{t("admin.audit.grant")}<input className="ad-input" aria-label={t("admin.audit.grant")} placeholder={t("admin.audit.grantHint")} value={grant} onChange={(event) => setGrant(event.target.value)}/></label>
-      <label className="ad-field">{t("admin.audit.kind")}<select className="ad-input" aria-label={t("admin.audit.kind")} value={kind} onChange={(event) => setKind(event.target.value)}>
-        <option value="">{t("admin.audit.anyKind")}</option>
-        {KINDS.map(([prefix, label]) => <option key={prefix} value={prefix}>{t(label)}</option>)}
-      </select></label>
       <label className="ad-field">{t("admin.audit.search")}<input className="ad-input" aria-label={t("admin.audit.search")} placeholder={t("admin.audit.searchHint")} value={queryText} onChange={(event) => setQueryText(event.target.value)}/></label>
-      <label className="ad-field">{t("admin.audit.capability")}<input className="ad-input" aria-label={t("admin.audit.capability")} placeholder={t("admin.audit.capabilityHint")} value={search} onChange={(event) => setSearch(event.target.value)}/></label>
-      <label className="ad-field">{t("admin.audit.outcome")}<select className="ad-input" aria-label={t("admin.audit.outcome")} value={outcome} onChange={(event) => setOutcome(event.target.value)}>
-        <option value="">{t("admin.audit.anyOutcome")}</option>
-        {["done", "forbidden", "invalid_input", "not_found", "conflict", "unavailable", "internal"].map((code) => <option key={code} value={code}>{t(`admin.outcome.${code}`)}</option>)}
-      </select></label>
+      <button type="button" className="ad-button ad-audit-toggle" aria-expanded={advanced} onClick={() => setAdvanced(!advanced)}>
+        {advancedCount ? t("admin.audit.activeFilters", { count: advancedCount }) : t("admin.audit.moreFilters")}
+        <ChevronDown size={18}/>
+      </button>
       {family === "email" && <>
         <label className="ad-field">{t("admin.audit.mail.sender")}<input className="ad-input" aria-label={t("admin.audit.mail.sender")} placeholder={t("admin.audit.mail.senderHint")} value={sender} onChange={(event) => setSender(event.target.value)}/></label>
         <label className="ad-field">{t("admin.audit.mail.recipient")}<input className="ad-input" aria-label={t("admin.audit.mail.recipient")} placeholder={t("admin.audit.mail.recipientHint")} value={recipient} onChange={(event) => setRecipient(event.target.value)}/></label>
@@ -438,21 +444,39 @@ export function Audit({ route }: { route?: string } = {}) {
           {TAKEOUT_SCOPE_OPTIONS.map(([code, label]) => <option key={code} value={code}>{t(label)}</option>)}
         </select></label>
       </>}
-      <div className="ad-audit-export">
-        <button type="button" className="ad-button" disabled={exporting} onClick={() => download("csv")}>{t("admin.audit.exportCsv")}</button>
-        <button type="button" className="ad-button" disabled={exporting} onClick={() => download("json")}>{t("admin.audit.exportJson")}</button>
-      </div>
+      {advanced && <div className="ad-audit-advanced">
+        <label className="ad-field">{t("admin.audit.actedBy")}<select className="ad-input" aria-label={t("admin.audit.actedBy")} value={actedBy} onChange={(event) => setActedBy(parseActedBy(event.target.value))}>
+          <option value="">{t("admin.audit.actedBy.all")}</option>
+          <option value="person">{t("admin.audit.actedBy.person")}</option>
+          <option value="agent">{t("admin.audit.actedBy.agent")}</option>
+        </select></label>
+        <label className="ad-field">{t("admin.audit.person")}<input className="ad-input" aria-label={t("admin.audit.person")} placeholder={t("admin.audit.personHint")} value={person} onChange={(event) => setPerson(event.target.value)}/></label>
+        <label className="ad-field">{t("admin.audit.file")}<input className="ad-input" aria-label={t("admin.audit.file")} placeholder={t("admin.audit.fileHint")} value={file} onChange={(event) => setFile(event.target.value)}/></label>
+        <label className="ad-field">{t("admin.audit.task")}<input className="ad-input" aria-label={t("admin.audit.task")} placeholder={t("admin.audit.taskHint")} value={task} onChange={(event) => setTask(event.target.value)}/></label>
+        <label className="ad-field">{t("admin.audit.operation")}<input className="ad-input" aria-label={t("admin.audit.operation")} placeholder={t("admin.audit.operationHint")} value={operation} onChange={(event) => setOperation(event.target.value)}/></label>
+        <label className="ad-field">{t("admin.audit.grant")}<input className="ad-input" aria-label={t("admin.audit.grant")} placeholder={t("admin.audit.grantHint")} value={grant} onChange={(event) => setGrant(event.target.value)}/></label>
+        <label className="ad-field">{t("admin.audit.kind")}<select className="ad-input" aria-label={t("admin.audit.kind")} value={kind} onChange={(event) => setKind(event.target.value)}>
+          <option value="">{t("admin.audit.anyKind")}</option>
+          {KINDS.map(([prefix, label]) => <option key={prefix} value={prefix}>{t(label)}</option>)}
+        </select></label>
+        <label className="ad-field">{t("admin.audit.capability")}<input className="ad-input" aria-label={t("admin.audit.capability")} placeholder={t("admin.audit.capabilityHint")} value={search} onChange={(event) => setSearch(event.target.value)}/></label>
+        <label className="ad-field">{t("admin.audit.outcome")}<select className="ad-input" aria-label={t("admin.audit.outcome")} value={outcome} onChange={(event) => setOutcome(event.target.value)}>
+          <option value="">{t("admin.audit.anyOutcome")}</option>
+          {["done", "forbidden", "invalid_input", "not_found", "conflict", "unavailable", "internal"].map((code) => <option key={code} value={code}>{t(`admin.outcome.${code}`)}</option>)}
+        </select></label>
+        <button type="button" className="ad-text-button" disabled={!advancedCount} onClick={clearAdvanced}>{t("admin.audit.clearAdvanced")}</button>
+      </div>}
     </form>
     <p className="ad-hint">{t("admin.audit.copiesLeft")}</p>
     {failure && <p className="ad-error" role="alert">{failure}</p>}
     {!records && !failure && <p className="ad-message" role="status">{t("admin.loading")}</p>}
-    {records && (records.length === 0 ? <p className="ad-message">{t("admin.audit.none")}</p> : <div className="ad-scroll"><table className="ad-table" aria-label={t("admin.audit.title")}>
+    {records && (records.length === 0 ? <p className="ad-message">{t("admin.audit.none")}</p> : <div className="ad-scroll"><table className="ad-table ad-records ad-audit-table" aria-label={t("admin.audit.title")}>
       <thead><tr><th>{t("admin.audit.when")}</th><th>{t("admin.audit.who")}</th><th>{t("admin.audit.capability")}</th><th>{t("admin.audit.about")}</th><th>{t("admin.audit.ids")}</th><th>{t("admin.audit.through")}</th><th>{t("admin.audit.outcome")}</th><th><span className="ad-hidden">{t("admin.audit.details")}</span></th></tr></thead>
       <tbody>{records.map((record) => {
         const attr = auditAttributionOf(record);
         const knownKind = attr.agentKind && (AGENT_KINDS as readonly string[]).includes(attr.agentKind) ? attr.agentKind : undefined;
         return <tr key={record.id}>
-        <td>{when(record.at)}</td>
+        <td className="ad-record-title">{when(record.at)}</td>
         <td>
           <div className="ad-actor-cell">
             <span>{record.actor.kind === "system" ? t("admin.audit.system") : record.delegation ? t("admin.audit.byApp", { person: record.actor.name, app: record.delegation.name })
@@ -476,19 +500,19 @@ export function Audit({ route }: { route?: string } = {}) {
         </td>
         <td><code className="ad-code" title={record.correlationId ? t("admin.audit.chain", { id: record.correlationId }) : undefined}>{record.capability}</code></td>
         <td>
-          {record.operation?.resource && <button type="button" className="ad-link" onClick={() => setFile(record.operation!.resource!.id)}><code className="ad-code">{record.operation.resource.id}</code></button>}
+          {record.operation?.resource && <button type="button" className="ad-link" onClick={() => { setFile(record.operation!.resource!.id); setAdvanced(true); }}><code className="ad-code">{record.operation.resource.id}</code></button>}
           {recordMetaSummary(record) && <div className="ad-audit-meta">{recordMetaSummary(record)}</div>}
         </td>
         <td className="ad-audit-ids">
-          {record.task && <button type="button" className="ad-link" aria-label={t("admin.audit.taskOf", { id: record.task })} title={t("admin.audit.taskOf", { id: record.task })} onClick={() => setTask(record.task!)}><code className="ad-code">{record.task}</code></button>}
-          {record.operationId && <button type="button" className="ad-link" aria-label={t("admin.audit.operationOf", { id: record.operationId })} title={t("admin.audit.operationOf", { id: record.operationId })} onClick={() => setOperation(record.operationId!)}><code className="ad-code">{record.operationId}</code></button>}
+          {record.task && <button type="button" className="ad-link" data-label={t("admin.audit.task")} aria-label={t("admin.audit.taskOf", { id: record.task })} title={t("admin.audit.taskOf", { id: record.task })} onClick={() => { setTask(record.task!); setAdvanced(true); }}><code className="ad-code">{record.task}</code></button>}
+          {record.operationId && <button type="button" className="ad-link" data-label={t("admin.audit.operation")} aria-label={t("admin.audit.operationOf", { id: record.operationId })} title={t("admin.audit.operationOf", { id: record.operationId })} onClick={() => { setOperation(record.operationId!); setAdvanced(true); }}><code className="ad-code">{record.operationId}</code></button>}
           {(record.delegation?.grant ?? record.operation?.appointment) && (() => {
             const grantId = (record.delegation?.grant ?? record.operation?.appointment)!;
-            return <button type="button" className="ad-link" aria-label={t("admin.audit.grantOf", { id: grantId })} title={t("admin.audit.grantOf", { id: grantId })} onClick={() => setGrant(grantId)}><code className="ad-code">{grantId}</code></button>;
+            return <button type="button" className="ad-link" data-label={t("admin.audit.grant")} aria-label={t("admin.audit.grantOf", { id: grantId })} title={t("admin.audit.grantOf", { id: grantId })} onClick={() => { setGrant(grantId); setAdvanced(true); }}><code className="ad-code">{grantId}</code></button>;
           })()}
         </td>
-        <td>{t(`admin.channel.${record.channel}`)}</td>
-        <td><span className={`ad-status${record.outcome === "done" ? "" : " refused"}`}>{t(`admin.outcome.${record.outcome}`)}</span></td>
+        <td className="ad-channel">{t(`admin.channel.${record.channel}`)}</td>
+        <td className="ad-record-status"><span className={`ad-status${record.outcome === "done" ? "" : " refused"}`}>{t(`admin.outcome.${record.outcome}`)}</span></td>
         <td className="ad-row-actions"><button type="button" className="ad-button" onClick={() => setInspecting(record)}>{t("admin.audit.inspect")}</button></td>
       </tr>;
       })}</tbody>
@@ -580,14 +604,14 @@ export function Tasks() {
     {failure && <p className="ad-error" role="alert">{failure}</p>}
     {queues && <section className="ad-section">
       <h2>{t("admin.tasks.queues")}</h2>
-      <table className="ad-table" aria-label={t("admin.tasks.queues")}>
+      <table className="ad-table ad-records ad-queues" aria-label={t("admin.tasks.queues")}>
         <thead><tr><th>{t("admin.tasks.queue")}</th><th>{t("admin.tasks.waiting")}</th><th>{t("admin.tasks.running")}</th><th>{t("admin.tasks.failed")}</th><th>{t("admin.tasks.limits")}</th></tr></thead>
         <tbody>{queues.map(({ queue, counts, restingUntil }) => <tr key={queue.name}>
           <td><code className="ad-code">{queue.name}</code>{restingUntil && <span className="ad-status refused">{t("admin.tasks.resting")}</span>}</td>
-          <td>{(counts.queued ?? 0) + (counts.waiting ?? 0) + (counts.retrying ?? 0)}</td>
-          <td>{counts.running ?? 0}</td>
-          <td>{counts.failed ?? 0}</td>
-          <td>{t("admin.tasks.limitsOf", { concurrency: queue.concurrency, share: queue.organizationShare, waiting: queue.maxWaiting })}</td>
+          <td className="ad-queue-count" data-label={t("admin.tasks.waiting")}>{(counts.queued ?? 0) + (counts.waiting ?? 0) + (counts.retrying ?? 0)}</td>
+          <td className="ad-queue-count" data-label={t("admin.tasks.running")}>{counts.running ?? 0}</td>
+          <td className="ad-queue-count" data-label={t("admin.tasks.failed")}>{counts.failed ?? 0}</td>
+          <td className="ad-queue-limits">{t("admin.tasks.limitsOf", { concurrency: queue.concurrency, share: queue.organizationShare, waiting: queue.maxWaiting })}</td>
         </tr>)}</tbody>
       </table>
     </section>}

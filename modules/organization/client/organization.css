@@ -65,6 +65,29 @@ div.og-row-actions { display: flex; justify-content: flex-end; align-items: cent
 .og-transfer { margin: 8px 0 0; padding: 16px 0 0; border: 0; border-top: 1px solid var(--ow-color-outline-variant); }
 .og-transfer legend { padding: 0; margin-bottom: 12px; color: var(--ow-color-on-surface); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); }
 .og-hint { margin: 0 0 8px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); }
+@container admin-content (max-width: 680px) {
+  .og-heading { flex-direction: column; gap: 12px; margin-bottom: 20px; }
+  .og-heading .ad-lead { margin: 0; }
+  .og-heading-actions { max-width: 100%; }
+  .og-heading-actions .ad-button, .og-tabs .ad-button { height: var(--ow-control-height-40); }
+}
+@container admin-content (max-width: 760px) {
+  .og-roles .og-role-holders { color: var(--ow-color-on-surface-variant); }
+  .og-roles .og-chip-list { margin-top: 6px; }
+  .og-roles .og-dept-badge { max-width: 100%; white-space: normal; }
+  .og-roles .og-row-actions { text-align: start; white-space: normal; }
+  .og-users-table.ad-records {
+    .og-person { max-width: 100%; white-space: normal; gap: 8px; }
+    .og-person > span { min-width: 0; }
+    .og-person .og-icon { flex: none; }
+    .og-joined { white-space: normal; }
+    .og-select { width: auto; min-width: 100px; height: var(--ow-control-height-40); }
+    .og-row-actions { text-align: start; }
+    .og-users-actions { justify-content: flex-start; gap: 8px; }
+    .og-users-actions .ad-button { height: var(--ow-control-height-40); }
+  }
+}
+
 /* The reading under a name (PE1), in the console's secondary text. */
 .og-reading { display: block; color: var(--ow-color-on-surface-muted); font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); }
 .og-inline .pp-field { min-width: 320px; }

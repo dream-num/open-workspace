@@ -23,13 +23,17 @@ test("the audit shows who downloaded a file, filtered by kind and file, and expo
   await page.goto("/#/admin");
   await openAdminPage(page, "Reporting", "Audit and investigation");
   await expect(page.getByText("A copy someone downloaded or printed cannot be taken back.", { exact: false })).toBeVisible();
+  await page.getByRole("button", { name: "More filters", exact: true }).click();
   await page.getByLabel("Kind", { exact: true }).selectOption({ label: "Downloads" });
   const log = page.getByRole("table", { name: "Audit and investigation" });
   const record = log.getByRole("row").filter({ hasText: "drive.file.download" }).filter({ hasText: file.id });
   await expect(record.first()).toBeVisible();
+  await page.getByRole("button", { name: "More filters (1)", exact: true }).click();
+  await expect(page.getByLabel("Kind", { exact: true })).toBeHidden();
   // The file a record is about filters the log to it.
   await record.first().getByRole("button", { name: file.id }).click();
   await expect(page.getByLabel("File", { exact: true })).toHaveValue(file.id);
+  await page.getByRole("button", { name: "More filters (2)", exact: true }).click();
   await expect(log.getByRole("row").filter({ hasText: "drive.file.download" })).not.toHaveCount(0);
   await expect(log.getByRole("row").filter({ hasText: "drive.folder.create" })).toHaveCount(0);
   // A period that ended yesterday holds none of it.
@@ -45,6 +49,10 @@ test("the audit shows who downloaded a file, filtered by kind and file, and expo
   expect(content).toContain(`,drive.file.download,done,drive.file,${file.id},`);
   const [json] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Export JSON", exact: true }).click()]);
   expect(json.suggestedFilename()).toMatch(/\.json$/);
+  await page.getByRole("button", { name: "More filters (2)", exact: true }).click();
+  await page.getByRole("button", { name: "Clear advanced filters" }).click();
+  await expect(page.getByLabel("File", { exact: true })).toHaveValue("");
+  await expect(page.getByLabel("Kind", { exact: true })).toHaveValue("");
 });
 
 test("removing a member transfers their files to a successor first, with links kept and each file audited", async ({ browser }) => {

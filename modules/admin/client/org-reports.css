@@ -28,3 +28,8 @@
 
 :root[data-form-factor="mobile"] .rp-toolbar-end { margin-inline-start: 0; }
 :root[data-form-factor="mobile"] .rp-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+.rp-private { display: flex; align-items: flex-start; gap: 12px; max-width: 720px; padding: 20px; border-radius: var(--ow-radius-12); background: var(--ow-color-surface-tonal); color: var(--ow-color-on-surface); }
+.rp-private svg { flex: none; color: var(--ow-color-primary); }
+.rp-private strong { font-weight: var(--ow-font-weight-medium); }
+.rp-private p { margin: 6px 0 0; color: var(--ow-color-on-surface-variant); line-height: var(--ow-font-line-20); }

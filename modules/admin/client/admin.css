@@ -28,7 +28,7 @@
 .ad-nav a[aria-current="page"]::before {
   content: ""; position: absolute; inset-block: 0; inset-inline-start: 0; width: 4px; background: currentColor;
 }
-.ad-main { flex: 1; min-width: 0; overflow-y: auto; padding: 24px 32px 48px; background: var(--ow-color-surface); color: var(--ow-color-on-surface); }
+.ad-main { container: admin-content / inline-size; flex: 1; min-width: 0; overflow-y: auto; padding: 24px 32px 48px; background: var(--ow-color-surface); color: var(--ow-color-on-surface); }
 :root:not([data-form-factor="mobile"]) .ad-shell:not(.ad-full-page) {
   background: var(--ow-color-surface-tonal);
   .ph-bar { flex: none; border-bottom: none; }
@@ -122,7 +122,15 @@ select.ad-input { padding-inline-end: 36px; }
 .ad-filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; max-width: 1040px; }
 .ad-filters .ad-input { flex: 1; max-width: 320px; }
 /* The audit's filters (ENT-015): labelled fields that wrap, after Reporting › Audit and investigation's search row. */
-.ad-audit-filters { flex-wrap: wrap; align-items: flex-end; gap: 12px; margin-bottom: 16px; padding: 16px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface); }
+.ad-audit-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; max-width: 1040px; margin-bottom: 12px; }
+.ad-audit-tools .ad-family-tabs { margin-bottom: 0; padding-block: 4px; }
+.ad-audit-filters { gap: 12px; margin-bottom: 16px; padding: 16px; border-radius: var(--ow-radius-12); background: var(--ow-color-page); }
+.ad-audit-filters > .ad-field:nth-child(3) { max-width: none; flex-grow: 3; }
+.ad-audit-filters .ad-audit-toggle { height: var(--ow-control-height-40); background: var(--ow-color-surface); }
+.ad-audit-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+.ad-audit-advanced { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); flex: 1 0 100%; align-items: end; gap: 12px; }
+.ad-audit-advanced .ad-field { min-width: 0; max-width: none; }
+.ad-audit-advanced .ad-text-button:disabled { color: var(--ow-color-on-surface-disabled); cursor: default; }
 .ad-field { display: flex; flex-direction: column; gap: 4px; min-width: 150px; flex: 1 1 160px; max-width: 220px; color: var(--ow-color-on-surface-variant); font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-display); }
 .ad-field .ad-input { flex: 0 0 auto; width: 100%; max-width: none; height: var(--ow-control-height-40); }
 .ad-audit-export { display: flex; flex-wrap: wrap; gap: 8px; margin-inline-start: auto; }
@@ -162,13 +170,18 @@ select.ad-input { padding-inline-end: 36px; }
 .ad-drawer .ad-nav { width: 100%; padding: 0; }
 .ad-drawer .ad-nav :is(a, summary) { min-height: var(--ow-control-height-48); border-radius: 0; }
 :root[data-form-factor="mobile"] .ad-shell {
-  .ph-bar { flex: none; height: var(--ow-control-height-56); padding: 4px 8px; column-gap: 4px; grid-template-columns: minmax(0, 1fr) auto auto; }
+  .ph-bar { flex: none; height: var(--ow-control-height-56); padding: 4px 8px; gap: 4px; grid-template: 1fr / minmax(0, 1fr) auto auto; }
   .ph-bar-start { gap: 4px; }
-  .ph-bar-end { gap: 4px; padding: 0; }
-  .ph-search { position: relative; width: 42px; height: var(--ow-control-height-46); }
+  .ph-bar .ph-bar-end { grid-column: 3; gap: 4px; padding: 0; }
+  .ph-bar .ph-logo > span:last-child { display: none; }
+  .ph-bar .ph-search { grid-area: 1 / 2; position: relative; width: 42px; height: var(--ow-control-height-46); }
   .ph-search button { margin: 0; }
   .ph-search:not(:focus-within) input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
-  .ph-search:focus-within { position: absolute; z-index: 1; inset-inline: 8px; width: auto; }
+  .ph-bar .ph-search:focus-within { grid-area: auto; position: absolute; z-index: 1; inset-inline: 8px; width: auto; }
+  @media (max-width: 360px) {
+    .ph-bar, .ph-bar .ph-bar-start, .ph-bar .ph-bar-end { gap: 0; padding-inline: 0; }
+    .ph-search:not(:focus-within) { width: 40px; }
+  }
   .ad-main { padding: 16px 16px 32px; background: var(--ow-color-page); overflow-wrap: anywhere; }
   .ad-cards { grid-template-columns: minmax(0, 1fr); width: 100%; margin-inline: auto; }
   .ad-card { border-radius: var(--ow-radius-12); background: var(--ow-color-surface); }
@@ -178,10 +191,39 @@ select.ad-input { padding-inline-end: 36px; }
   .ad-actions, .ad-filters { flex-wrap: wrap; }
   .ad-field { max-width: none; flex-basis: 100%; }
   .ad-audit-export { margin-inline-start: 0; }
+  .ad-audit-filters { gap: 10px; padding: 12px; background: var(--ow-color-surface); }
+  .ad-audit-filters > .ad-field:nth-child(-n+2) { min-width: 0; flex: 1 0 128px; }
+  .ad-audit-filters .ad-input { min-width: 0; padding-inline: 8px; }
   .ad-table { display: block; width: fit-content; max-width: 100%; overflow-x: auto; }
   .ad-table th, .ad-table td { padding-inline: 12px; }
   .ad-task-bar { gap: 4px; padding: 4px 8px; }
   .ad-task-bar a { width: 48px; height: var(--ow-control-height-48); }
+}
+@container admin-content (max-width: 760px) {
+  :root .ad-shell .ad-main {
+    /* Keep the table headings for assistive technology while wrapping each record in a narrow panel. */
+    .ad-records, .ad-records tbody { display: block; box-sizing: border-box; width: 100%; }
+    .ad-records thead { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+    .ad-records tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px 8px; padding: 16px; }
+    .ad-records tr + tr { border-top: 1px solid var(--ow-color-outline-variant); }
+    .ad-records tbody td { display: block; grid-column: 1 / -1; min-width: 0; padding: 0; border: 0; overflow-wrap: anywhere; }
+    .ad-records tbody td:empty { display: none; }
+    .ad-records .ad-record-title { grid-area: 1 / 1; font-weight: var(--ow-font-weight-medium); }
+    .ad-records .ad-record-status { grid-area: 1 / 2; justify-self: end; }
+    .ad-records td[data-label]::before { content: attr(data-label); margin-inline-end: 12px; font-size: var(--ow-font-size-13); color: var(--ow-color-on-surface-variant); }
+    .ad-audit-table .ad-actor-cell { flex-flow: row wrap; align-items: center; gap: 8px; }
+    .ad-audit-table .ad-audit-ids { max-width: none; }
+    .ad-audit-table .ad-audit-ids .ad-link { display: flex; gap: 8px; align-items: center; min-height: var(--ow-control-height-32); }
+    .ad-audit-table .ad-audit-ids .ad-link::before { content: attr(data-label); flex: none; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-13); }
+    .ad-audit-table .ad-audit-ids .ad-code { color: inherit; overflow: hidden; text-overflow: ellipsis; }
+    .ad-audit-table .ad-channel { grid-column: 1; color: var(--ow-color-on-surface-variant); }
+    .ad-audit-table .ad-row-actions { grid-column: 2; }
+    .ad-queues tbody tr { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .ad-queues tbody .ad-queue-count { grid-column: auto; font-size: var(--ow-font-size-18); }
+    .ad-queues td.ad-queue-count[data-label]::before { display: block; margin: 0; }
+    .ad-queues .ad-code { font-size: var(--ow-font-size-14); font-weight: var(--ow-font-weight-medium); }
+    .ad-queues .ad-queue-limits { font-size: var(--ow-font-size-13); color: var(--ow-color-on-surface-variant); line-height: var(--ow-font-line-20); }
+  }
 }
 /* Why can or cannot (EN3): each reason on a line of its own, its kind as a chip as in the reports' tables. */
 .ad-reasons { margin: 0; padding: 0; list-style: none; }

@@ -151,7 +151,7 @@ export default function Users() {
     </div>}
     {members.answer && (visibleMembers.length === 0
       ? <p className="ad-message">{t("organization.users.noneMatching")}</p>
-      : <div className="og-table-wrap"><table className="ad-table og-table og-users-table" aria-label={t("organization.users.title")}>
+      : <div className="og-table-wrap"><table className="ad-table ad-records og-table og-users-table" aria-label={t("organization.users.title")}>
       <thead><tr>
         <th>{t("organization.name")}</th><th>{t("organization.email")}</th><th>{t("organization.role")}</th>
         <th>{t("organization.departments.manager")}</th>
@@ -163,28 +163,28 @@ export default function Users() {
         const locked = !reader.owner && member.role === "owner";
         const manager = member.managerId ? membersById.get(member.managerId) : undefined;
         return <tr key={member.userId} className={member.state === "suspended" ? "og-suspended" : undefined}>
-          <td><span className="og-person"><Avatar user={{ id: member.userId, name: member.name, picture: member.picture }} size={32}/>
+          <td className="ad-record-title"><span className="og-person"><Avatar user={{ id: member.userId, name: member.name, picture: member.picture }} size={32}/>
             <span><PersonName id={member.userId} entry={member}/>{self && <em>{t("organization.you")}</em>}
               {member.hiddenFromDirectory && <span className="ad-status og-suspended">{t("organization.users.hiddenBadge")}</span>}
               {member.reading && <small className="og-reading">{member.reading}</small>}</span>
             {(self || reader.administers) && member.state === "active" && <button type="button" className="ad-button og-icon" title={t("organization.users.setReading")}
               aria-label={t("organization.users.readingOf", { name: member.name })} onClick={() => setReading(member)}><PenLine size={16}/></button>}</span></td>
-          <td>{member.email ?? "—"}</td>
-          <td>{reader.administers && !locked
+          <td data-label={t("organization.email")}>{member.email ?? "—"}</td>
+          <td data-label={t("organization.role")}>{reader.administers && !locked
             ? <select className="ad-input og-select" aria-label={t("organization.roleOf", { name: member.name })} value={member.role}
               onChange={(event) => change(member, { role: event.target.value as WorkspaceRole })}>
               {offered.map((role) => <option key={role} value={role}>{roleName(role)}</option>)}
             </select>
             : roleName(member.role)}</td>
-          <td>
+          <td data-label={t("organization.departments.manager")}>
             {manager
               ? <PersonName id={manager.userId} entry={{ name: manager.name }}/>
               : member.role === "guest"
                 ? "—"
                 : <span className="og-dept-badge">{t("organization.departments.noManager")}</span>}
           </td>
-          <td><span className={`ad-status og-${member.state}`}>{t(`organization.state.${member.state}`)}</span></td>
-          <td className="og-joined">{date(member.joinedAt)}</td>
+          <td className="ad-record-status"><span className={`ad-status og-${member.state}`}>{t(`organization.state.${member.state}`)}</span></td>
+          <td className="og-joined" data-label={t("organization.joined")}>{date(member.joinedAt)}</td>
           {reader.administers && <td className="og-row-actions"><div className="og-users-actions">
             {member.state === "active" && member.role !== "guest" && !locked && (
               <button type="button" className="ad-button" onClick={() => setAssigningManager(member)}>

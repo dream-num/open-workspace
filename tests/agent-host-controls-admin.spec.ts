@@ -174,6 +174,7 @@ test("Admin configures Meetings & Spaces agent controls, budgets, Activity + Und
 
   // 7. Open Reporting › Audit and investigation and verify new kind filter options + recorded undo.
   await visit(hedy, "#/admin/p/console.audit");
+  await hedy.getByRole("button", { name: "More filters", exact: true }).click();
   const kindSelect = hedy.getByLabel("Kind");
   await expect(kindSelect).toBeVisible();
   await expect(kindSelect.locator("option", { hasText: "Meeting hosting agents" })).toHaveCount(1);

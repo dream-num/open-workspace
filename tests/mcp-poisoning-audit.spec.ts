@@ -121,6 +121,7 @@ test.describe("BP66 MCP tool poisoning defense, verified presets, and audit acto
       // 3. Open Admin › Reporting › Audit and investigation and verify `Acted by` filter + Person/Agent attribution.
       await openAdminPage(page, "Reporting", "Audit and investigation");
       await expect(page.getByRole("heading", { name: "Audit and investigation", exact: true })).toBeVisible();
+      await page.getByRole("button", { name: "More filters", exact: true }).click();
       const actedBySelect = page.getByRole("combobox", { name: "Acted by" });
       await expect(actedBySelect).toBeVisible();
       await actedBySelect.selectOption("person");

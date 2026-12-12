@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { callCapability as capability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { Lock } from "@open-workspace/client-core/ui/icons";
 import { errorText } from "@open-workspace/client-core/shell";
 import {
   adminReportCapabilities,
@@ -46,6 +47,16 @@ function auditHref(params: Record<string, string | undefined>): string {
   }
   const encoded = search.toString();
   return encoded ? `#/admin/p/console.audit/q?${encoded}` : "#/admin/p/console.audit";
+}
+
+function PrivateReport({ minimum }: { minimum?: number }) {
+  const t = useT();
+  return <div className="rp-private" role="status">
+    <Lock size={22}/>
+    <div><strong>{t("admin.reports.private")}</strong>
+      {minimum !== undefined && <p>{t("admin.reports.threshold", { count: minimum })}</p>}
+    </div>
+  </div>;
 }
 
 export default function OrganizationReports() {
@@ -177,7 +188,9 @@ export default function OrganizationReports() {
     {failure && <p className="ad-error" role="alert">{failure}</p>}
     {loading && <p className="ad-message" role="status">{t("admin.loading")}</p>}
 
-    {tab === "trends" && trends && !loading && (trends.suppressed || !trends.totals || !trends.series
+    {tab === "trends" && trends && !loading && (trends.suppressed
+      ? <PrivateReport minimum={trends.minimumGroupSize}/>
+      : !trends.totals || !trends.series
       ? <p className="ad-message" role="status">{trends.message ?? t("admin.loading")}</p>
       : <>
       <div className="rp-metrics" aria-label={t("admin.reports.summaryHeading")}>
@@ -239,7 +252,7 @@ export default function OrganizationReports() {
 
     {tab === "apps" && apps && !loading && (
       <section className="ad-section">
-        {apps.suppressed || !apps.apps ? (
+        {apps.suppressed ? <PrivateReport minimum={apps.minimumGroupSize}/> : !apps.apps ? (
           <p className="ad-message" role="status">{apps.message ?? t("admin.loading")}</p>
         ) : <>
         <p className="ad-hint">{t("admin.reports.appsSummary", { active: apps.activeMembers ?? 0, total: apps.totalMembers })}</p>

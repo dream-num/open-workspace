@@ -92,6 +92,7 @@ test("an administrator configures SAML 2.0 SSO and OIDC SSO apps in Admin, a mem
     // 4. Hedy verifies the SAML sign-in audit record in Admin › Reporting › Audit and investigation.
     await openAdminPage(hedy, "Reporting", "Audit and investigation");
     await expect(hedy.getByRole("heading", { name: "Audit and investigation", level: 1 })).toBeVisible();
+    await hedy.getByRole("button", { name: "More filters", exact: true }).click();
     await hedy.getByLabel("Kind", { exact: true }).selectOption({ label: "SAML sign-in" });
     const auditTable = hedy.getByRole("table", { name: "Audit and investigation" });
     await expect(auditTable).toContainText("identity.saml.signin.succeeded");

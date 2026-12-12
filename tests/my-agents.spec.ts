@@ -95,6 +95,7 @@ test("Grace sees what her agent may do and what it did, undoes an act, narrows a
   expect([record.task, record.operationId, record.delegation.grant, record.capability]).toEqual([taskId, operationId, grantId, "drive.folder.create"]);
   await visit(hedy, "#/admin");
   await openAdminPage(hedy, "Reporting", "Audit and investigation");
+  await hedy.getByRole("button", { name: "More filters", exact: true }).click();
   await hedy.getByLabel("Operation", { exact: true }).fill(operationId);
   const audited = hedy.getByRole("table", { name: "Audit and investigation" }).getByRole("row").filter({ hasText: "drive.folder.create" });
   await expect(audited).toHaveCount(1);

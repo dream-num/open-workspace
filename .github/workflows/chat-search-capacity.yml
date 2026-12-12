@@ -1,6 +1,11 @@
 name: Chat search capacity
 on:
   workflow_dispatch:
+    inputs:
+      edit_index:
+        description: Measure HTTP requests with an index on edited message event IDs
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -133,6 +138,7 @@ jobs:
           CHAT_BENCH_SNAPSHOT_IMPORT: ${{ runner.temp }}/chat-search-corpus
           CHAT_BENCH_BACKEND: ${{ matrix.backend }}
           CHAT_BENCH_SCOPE: ${{ matrix.scope }}
+          CHAT_BENCH_EDIT_INDEX: ${{ inputs.edit_index && '1' || '0' }}
         run: |
           timeout --kill-after=30s 335m node --test --test-reporter=spec scripts/chat-search-bench/run.ts | tee "$RUNNER_TEMP/chat-search-$CHAT_BENCH_BACKEND.log"
           cells=18

@@ -47,12 +47,14 @@ test("only the composing person in the same organization restores drafts and que
   assert.deepEqual(ada.outbox.all(), []);
   assert.equal(ada.drafts.get("space", "root"), undefined);
 
-  // What the microphone sends is each person's own choice, text until they choose otherwise (VOI-034).
-  assert.equal(ada.microphone.get(), "text");
-  ada.microphone.set("message");
-  assert.equal(chatStorage("acme", "ada").microphone.get(), "message");
-  assert.equal(chatStorage("acme", "grace").microphone.get(), "text");
-  assert.equal(chatStorage("studio", "ada").microphone.get(), "text");
+  // A previous microphone mode must not affect a draft or reappear as a composer preference.
+  const legacyMode = `open-workspace.chat.microphone.${ada.scope}`;
+  values.set(legacyMode, JSON.stringify("message"));
+  assert.equal(ada.voiceMode.get(), "record");
+  ada.voiceMode.set("dictate");
+  assert.equal(chatStorage("acme", "ada").voiceMode.get(), "dictate");
+  assert.equal(chatStorage("acme", "grace").voiceMode.get(), "record");
+  assert.equal(chatStorage("studio", "ada").voiceMode.get(), "record");
   const suggestion = { workspace: "acme", user: "ada", conversation: "private", thread: "request", revision: "rev1", text: "Draft reply" };
   ada.drafts.set("private", "request", { text: "My existing draft", picked: [], quote: "original" });
   assert.equal(prepareChatDraft(suggestion), "/chat/c/private/t/request");
@@ -63,8 +65,7 @@ test("only the composing person in the same organization restores drafts and que
   assert.equal(ada.drafts.get("private", "request")?.quote, "original");
   assert.equal(chatStorage("acme", "grace").drafts.get("private", "request"), undefined);
   assert.equal(ada.outbox.all().some(item => item.conversation === "private"), false);
-  ada.microphone.set("text");
-  assert.equal(chatStorage("acme", "ada").microphone.get(), "text");
+  assert.equal(values.get(legacyMode), JSON.stringify("message"));
 });
 
 const ref = (id: string) => ({ kind: "person" as const, id, resource: { workspace: "acme", type: "chat.conversation", id: "space" } });

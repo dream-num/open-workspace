@@ -18,7 +18,7 @@ import type { ResolvedCard, StoredResourceLink } from "@open-workspace/core/reso
 import { capability, provideSurface } from "@open-workspace/client-core/surface";
 import { createFile } from "@open-workspace/client-core/storage";
 import { composing as isComposing } from "@open-workspace/client-core/text";
-import { Bold, Check, Code, Copy, Crop, FolderOpen, Italic, List, ListOrdered, Paperclip, Plus, ProgressActivity, RefreshCw, ScreenRecord, Scissors, Send, Smile, Strikethrough, Type, Upload, Video, X } from "@open-workspace/client-core/ui/icons";
+import { Bold, Check, ChevronDown, Code, Copy, Crop, FolderOpen, Italic, List, ListOrdered, Mic, Paperclip, Plus, ProgressActivity, RefreshCw, ScreenRecord, Scissors, Send, Smile, SpeechToText, Strikethrough, Type, Upload, Video, X } from "@open-workspace/client-core/ui/icons";
 import { shortcutText } from "@open-workspace/client-core/ui/menu";
 import { uploadIcon, viewerFor } from "@open-workspace/client-core/uploads";
 import { VOICE_LIMITS, type VoiceEnding } from "@open-workspace/core/voice";
@@ -38,7 +38,7 @@ import { formatSelection } from "./formatting";
 import { RichEditor, placeRange, readRange, type EditorRange } from "./RichEditor";
 import { changeRich, readRich, styled, toggleMark, writeRich, type RichDraft } from "./rich-draft";
 import { pastedRich } from "./rich-clipboard";
-import type { ChatStorage, MicrophoneSends } from "./local";
+import type { ChatStorage, VoiceMode } from "./local";
 import { createInputHistory, editMessage, readDraft, replaceText, spokenInto, type ComposerDraft, type TextSelection } from "./mentions";
 import { Avatar, External } from "./Message";
 import { canSendAttachments, createUploadRunner, MAX_CONCURRENT_UPLOADS, readyAttachmentIds, type QueuedAttachment, type UploadRunner } from "./upload-queue";
@@ -50,10 +50,8 @@ import { OutsideLinkPreviewCard } from "./OutsideLinkPreviewCard";
  * What is being written is kept on this device until it is sent, so that coming back from a file finds it (CAT-12).
  * Files go into the sender's Drive first, and before a card is sent the sender is told who cannot open it (CHAT-041).
  *
- * The microphone is the workspace's shared voice input with Chat's use (V3; docs/design/voice-input.md, section 8):
- * what is said comes back as the composer's whole text and is sent through the composer's own path, so a spoken
- * message is a typed one in every respect (VOI-030). On a phone it stands where Send is while the composer is empty
- * (VOI-031). Its menu holds Chat's own choice: the microphone sends text, or records a voice message (VOI-034).
+ * The microphone records an audio message. Dictation adds text to this draft, including thread replies,
+ * and only the ordinary send action posts it (VOI-030 to VOI-034).
  */
 
 /** The shared voice input and Chat's recorder, each a chunk of its own, fetched when a composer shows it (VOI-053). */
@@ -73,8 +71,9 @@ function hasDraggedFiles(transfer: DataTransfer | null): boolean {
   return [...transfer.types].includes("Files");
 }
 
-export function Composer({ workspace, activeSurface, appPicker, drafts, microphone, conversation, thread, me, people, editing, quotePick, reedit, onReeditApplied, onSend, onVoice, onEdit, onCancelEdit, onNotice, label, placeholder }: {
-  appPicker?: RefObject<(() => void) | null>; workspace: string; activeSurface: boolean; drafts: ChatStorage["drafts"]; microphone: ChatStorage["microphone"]; conversation: ConversationView; thread?: string; me: string; people: ChatPerson[];
+export function Composer({ workspace, activeSurface, appPicker, drafts, voiceMode, onVoiceMode, conversation, thread, me, people, editing, quotePick, reedit, onReeditApplied, onSend, onVoice, onEdit, onCancelEdit, onNotice, label, placeholder }: {
+  appPicker?: RefObject<(() => void) | null>; workspace: string; activeSurface: boolean; drafts: ChatStorage["drafts"]; conversation: ConversationView; thread?: string; me: string; people: ChatPerson[];
+  voiceMode: VoiceMode; onVoiceMode(mode: VoiceMode): void;
   quotePick?: { message: ChatMessage }; editing?: ChatMessage; reedit?: { key: number; draft: RecalledText }; onReeditApplied?(): void; onSend(draft: Draft): Promise<void>; onVoice(clip: VoiceDraft): Promise<void>; onEdit(message: ChatMessage, draft: Draft): Promise<void>; onCancelEdit(): void;
   /** Says something short to the person without taking the focus, as the conversation's own notices do. */
   onNotice?(text: string): void;
@@ -780,20 +779,13 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, micropho
   const uploadsSettled = canSendAttachments(attached);
   const empty = !text.trim() && !attached.length && !meeting;
 
-  // What the microphone sends, by the person's choice on this device; a voice message only where one may be sent.
-  const [sends, setSends] = useState<MicrophoneSends>(microphone.get);
-  // How often the composer itself sent what was said and kept to review: the voice input is made anew then, so that
-  // its last word, "ready to review", does not outlive the text it was about.
-  const [typedSends, setTypedSends] = useState(0);
-  const reviewing = useRef(false);
-  const voiceMessages = !postPermission.allowed ? (postReason ?? postPermission.reason)
-    : conversation.encrypted ? t("chat.voice.encrypted")
-    : conversation.may.voiceMessage && !conversation.may.voiceMessage.allowed ? t(`chat.why.${conversation.may.voiceMessage.why}`) : undefined;
-  const records = sends === "message" && !voiceMessages;
+  const voice = !isEphemeral && !editing && postPermission.allowed;
+  const canRecordVoice = voice && !conversation.encrypted && conversation.may.voiceMessage?.allowed !== false;
+  const [canDictate, setCanDictate] = useState(false);
+  const dictating = !canRecordVoice || (canDictate && voiceMode === "dictate");
   // Names likely to be said, for engines that take hints: the conversation's people (VOI-009).
   const hints = people.map((person) => person.name.slice(0, VOICE_LIMITS.hintLength)).filter(Boolean).slice(0, VOICE_LIMITS.hints);
-  /** What the voice input hands back: the composer's whole text, to send now or to keep for review. */
-  function heard(next: string, ending: VoiceEnding, cursor: number) {
+  function heard(next: string, _ending: VoiceEnding, cursor: number) {
     if (!postPermission.allowed) return;
     const transcript = view.read(next, cursor);
     let said = spokenInto(model, transcript.text.slice(0, MESSAGE_LIMIT));
@@ -802,14 +794,11 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, micropho
       const to = model.text.length - (transcript.text.length - transcript.caret);
       said = writeRich(editedRange(from, to, transcript.text.slice(from, transcript.caret)));
       if (said.text.length > MESSAGE_LIMIT) return;
-      nextSelection.current = { start: transcript.caret, end: transcript.caret, direction: "none" };
     }
-    if (ending === "send") { void submit(draftOf(said), false, said, true); return; }
-    reviewing.current = true;
-    write(said);
+    saveEdit(said, { start: transcript.caret, end: transcript.caret, direction: "none" });
   }
 
-  async function submit(draft = draftOf(), checked = false, sentText = writing, spoken = false) {
+  async function submit(draft = draftOf(), checked = false, sentText = writing) {
     if (busy) return;
     if (!uploadsSettled) {
       setError(t("chat.upload.waitBeforeSend"));
@@ -852,7 +841,6 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, micropho
     redo.current = [];
     setComposing({ text: "", picked: [] });
     completion.close();
-    if (!spoken && reviewing.current) { reviewing.current = false; setTypedSends((count) => count + 1); }
     setMention(undefined);
     setAttached([]);
     setDismissedLinks(new Set());
@@ -926,14 +914,6 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, micropho
       void submit();
     }
   }
-
-  const choice = <label className="ch-mic-choice">{t("chat.voice.sends")}
-    <select value={records ? "message" : "text"} onChange={(event) => { const next = event.target.value as MicrophoneSends; microphone.set(next); setSends(next); }}>
-      <option value="text">{t("chat.voice.sendsText")}</option>
-      <option value="message" disabled={Boolean(voiceMessages)}>{t("chat.voice.sendsMessage")}</option>
-    </select>
-    {voiceMessages && <small>{voiceMessages}</small>}
-  </label>;
 
   const currentStyle = pending ?? (rich ? activeStyle : "");
   const controls = completion.selected ? completion.id : active >= 0 ? pickerId : undefined;
@@ -1084,7 +1064,7 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, micropho
           <button type="button" disabled={!meetReady} title={meetReady ? undefined : t("chat.meetingWaits")}
             onClick={() => setMeeting({ title: t("chat.meeting"), link: "#/meet" })}><Video size={20}/>{t("chat.videoMeeting")}</button>
           {/* A composer too narrow for the capture button keeps its two entries here (CHAT-172). */}
-          {offer.screenshot && <button type="button" className="ch-narrow-only" onClick={() => void takeScreenshot()}><Scissors size={20}/>{t("chat.capture.screenshot")}</button>}
+          {offer.screenshot && <button type="button" className="ch-narrow-only" onClick={() => void takeScreenshot()}><Scissors className="ch-screenshot-icon" size={20}/>{t("chat.capture.screenshot")}</button>}
           {offer.recording && <button type="button" className="ch-narrow-only" disabled={Boolean(offer.recordingReason)} title={offer.recordingReason} onClick={() => setRecordingOptions(true)}><ScreenRecord size={20}/>{t("chat.capture.recording")}</button>}
         </Popover>}
         <button type="button" className={formatting ? "on" : undefined} aria-pressed={formatting} aria-expanded={formatting} aria-controls={formatting ? toolbarId : undefined} aria-label={t("chat.formatting")} title={t("chat.formatting")} onClick={() => setFormatting(!formatting)}><Type size={24}/></button>
@@ -1093,17 +1073,40 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, micropho
           {emoji && <EmojiPicker trigger={emojiTrigger} onPick={(value) => { setEmoji(false); insert(value); }} onClose={() => setEmoji(false)}/>}
         </span>
         {!isEphemeral && <button type="button" className="ch-device-attachment" aria-label={t("chat.uploadFromDevice")} title={shareFilesReason ?? t("chat.uploadFromDevice")} disabled={!canAttachFiles} onClick={() => upload.current?.click()}><Paperclip size={24}/></button>}
-        {!isEphemeral && <button type="button" aria-label={t("chat.addFromDrive")} title={shareFilesReason ?? t("chat.addFromDrive")} disabled={!canAttachFiles} onClick={() => setPicking(true)}><FolderOpen size={24}/></button>}
+        {!isEphemeral && <button type="button" className="ch-drive-attachment" aria-label={t("chat.addFromDrive")} title={shareFilesReason ?? t("chat.addFromDrive")} disabled={!canAttachFiles} onClick={() => setPicking(true)}><FolderOpen size={24}/></button>}
         {!isEphemeral && !editing && <CaptureButton offer={offer}
           {...(recordingHere?.phase === "recording" ? { running: { seconds: recordingHere.seconds } } : {})}
           onScreenshot={() => void takeScreenshot()} onRecording={() => setRecordingOptions(true)} onStop={screenRecording.stop}/>}
         {!isEphemeral && !editing && videoMessages && <button type="button" className="ch-video-message" aria-label={t("chat.video.record")} title={t("chat.video.record")}
-          onClick={() => { setError(""); setVideo(true); }}><Video size={20}/></button>}
-        {!isEphemeral && !editing && postPermission.allowed && <Suspense fallback={null}>
-          {records
-            ? <VoiceRecorder maxSeconds={conversation.voiceMessageSeconds ?? VOICE_MESSAGE_SECONDS} onSend={async clip => { await onVoice({ ...clip, ...(quoteId && { quote: quoteId }) }); setQuoteId(current => current === quoteId ? undefined : current); }}>{choice}</VoiceRecorder>
-            : <VoiceInput key={typedSends} use={CHAT_VOICE_USE} editor={field} onText={heard} {...(hints.length ? { hints } : {})} {...(conversation.encrypted ? { encrypted: true } : {})}>{choice}</VoiceInput>}
-        </Suspense>}
+          onClick={() => { setError(""); setVideo(true); }}>
+          <svg width="24" height="24" viewBox="0 0 36 36" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="3">
+            <rect x="3" y="9" width="19.5" height="18" rx="4"/>
+            <path d="M27 16q0-1 .7-1.7l3.6-3.6a1 1 0 0 1 1.7.7v13.2a1 1 0 0 1-1.7.7l-3.6-3.6Q27 21 27 20Z"/>
+          </svg>
+        </button>}
+        {voice && <div className="ch-voice-tools">
+          {canRecordVoice && <Suspense fallback={null}>
+            <VoiceRecorder selected={!dictating} maxSeconds={conversation.voiceMessageSeconds ?? VOICE_MESSAGE_SECONDS} onSend={async clip => {
+              await onVoice({ ...clip, ...(quoteId && { quote: quoteId }) });
+              setQuoteId(current => current === quoteId ? undefined : current);
+            }}/>
+          </Suspense>}
+          <Suspense fallback={null}>
+            <VoiceInput use={CHAT_VOICE_USE} editor={field} onText={heard}
+              dictation={{ label: t("chat.voice.dictate"), editor, selected: dictating, onAvailable: setCanDictate }}
+              {...(hints.length ? { hints } : {})} {...(conversation.encrypted ? { encrypted: true } : {})}/>
+          </Suspense>
+          {canRecordVoice && canDictate && <Popover className="ch-voice-more" label={t("chat.voice.choose")} icon={<ChevronDown size={16}/>}>
+            <button type="button" aria-pressed={!dictating} onClick={() => onVoiceMode("record")}>
+              <Mic size={20}/><span>{t("chat.voice.messageMode")}<small>{t("chat.voice.messageHelp")}</small></span>
+              {!dictating && <Check size={18}/>}
+            </button>
+            <button type="button" aria-pressed={dictating} onClick={() => onVoiceMode("dictate")}>
+              <SpeechToText size={20}/><span>{t("chat.voice.dictate")}<small>{t("chat.voice.dictateHelp")}</small></span>
+              {dictating && <Check size={18}/>}
+            </button>
+          </Popover>}
+        </div>}
         <span className="ch-grow"/>
         <button type="button" className="ch-send" aria-label={editing ? t("chat.saveEdit") : t("chat.send")} title={postReason ?? (editing ? t("chat.saveEdit") : t("chat.send"))}
           disabled={!postPermission.allowed || empty || busy || !uploadsSettled} onClick={() => void submit()}>{editing ? <Check size={24}/> : <Send size={24} filled={!empty}/>}</button>

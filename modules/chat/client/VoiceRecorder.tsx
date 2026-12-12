@@ -1,15 +1,15 @@
 import { VOICE_AUDIO } from "@open-workspace/core/voice";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
-import { CirclePause, Mic, Play, RotateCcw, Send, Settings, Stop, Trash2 } from "@open-workspace/client-core/ui/icons";
+import { CirclePause, Mic, Play, RotateCcw, Send, Stop, Trash2 } from "@open-workspace/client-core/ui/icons";
 import { openMicrophone, type Microphone } from "@open-workspace/client-core/voice/capture";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { VoiceDraft } from "./api";
 import { Bars } from "./Message";
 import { barsOf, clock, RECORDING_TYPE, wavOf } from "./recording";
 
 /*
- * The composer's microphone when the person chose to send voice messages (V3; VOI-033, VOI-034): record with a meter
+ * The composer's voice message recorder (V3; VOI-033, VOI-034): record with a meter
  * and a timer, listen, record again or delete, and send. It records with the capture the shared voice input uses, so
  * the microphone, its permission and its failures are the same; nothing reaches the server until Send. On a phone the
  * gestures are the voice input's: hold and release sends, a slide away deletes, a slide up locks (VOI-012).
@@ -33,13 +33,12 @@ const base64 = (bytes: Uint8Array) => new Promise<string>((resolve, reject) => {
 
 export interface VoiceRecorderProps {
   /** The longest recording, in seconds: reached, it stops and waits to be heard or sent. */
+  selected?: boolean;
   maxSeconds: number;
   onSend(clip: VoiceDraft, id: string): Promise<void>;
-  /** The composer's own choices for the microphone's menu. */
-  children?: ReactNode;
 }
 
-export function VoiceRecorder({ maxSeconds, onSend, children }: VoiceRecorderProps) {
+export function VoiceRecorder({ selected = true, maxSeconds, onSend }: VoiceRecorderProps) {
   const t = useT();
   const [phase, setPhase] = useState<Phase>();
   const [status, setStatus] = useState("");
@@ -166,6 +165,8 @@ export function VoiceRecorder({ maxSeconds, onSend, children }: VoiceRecorderPro
     else audio.pause();
   }
 
+  // A change of mode in another composer must not discard a recording in progress.
+  if (!selected && !phase) return null;
   const recording = phase === "starting" || phase === "recording";
   const label = recording ? t("chat.voice.stop") : t("chat.voice.record");
   return <div ref={root} className="ch-rec" data-phase={phase ?? "idle"}
@@ -199,10 +200,6 @@ export function VoiceRecorder({ maxSeconds, onSend, children }: VoiceRecorderPro
         if (suppressClick.current) { suppressClick.current = false; return; }
         if (recording) void finish("review"); else start();
       }}><Mic aria-hidden="true" size={24} filled={recording}/></button>}
-    {!phase && children && <details className="ch-rec-settings">
-      <summary aria-label={t("chat.voice.settings")} title={t("chat.voice.settings")}><Settings aria-hidden="true" size={24}/></summary>
-      <div>{children}</div>
-    </details>}
     {recording && <>
       <span className="ch-rec-meter" aria-hidden="true"><i style={{ transform: `scaleY(${Math.min(1, .15 + level * 5)})` }}/></span>
       <span className="ch-rec-time" aria-hidden="true">{clock(seconds)}</span>

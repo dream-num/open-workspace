@@ -407,18 +407,27 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-grow { flex: 1; }
 .ch-tools > .ch-send:not(:disabled) { background: var(--ow-color-primary); color: var(--ow-color-on-primary); }
 .ch-tools > .ch-send:hover:not(:disabled) { background: color-mix(in srgb, var(--ow-color-primary) 92%, var(--ow-color-primary-shade)); }
-/* The microphone (V3, docs/ui/chat.md "Voice messages"): the shared voice input, or the recorder of voice messages, laid out as
+/* The microphone and dictation (V3, docs/ui/chat.md "Voice messages") are laid out as
    the row's own buttons. While it listens or records, the row is its own: the meter, the time, then its ways out. */
 .ch-tools { flex-wrap: wrap; }
-.ch-tools .ow-voice, .ch-tools .ch-rec { display: contents; }
+.ch-voice-tools, .ch-tools .ow-voice, .ch-tools .ch-rec { display: contents; }
+.ch-voice-tools:has(.ch-voice-more):not(:has(.ow-voice-mic[aria-pressed="true"], .ch-rec:not([data-phase="idle"]), .ch-rec-status:not(:empty), .ow-voice-status:not(:empty))) { display: inline-flex; align-items: center; flex: none; }
+.ch .ch-voice-more .popover-items { min-width: 236px; border-radius: var(--ow-radius-12); }
+.ch .ch-voice-more .popover-items > button { gap: 12px; line-height: var(--ow-font-line-20); }
+.ch-voice-more .popover-items > button > span { flex: 1; }
+.ch-voice-more .popover-items > button[aria-pressed="true"] { color: var(--ow-color-primary); }
+.ch-voice-more .popover-items small { line-height: var(--ow-font-line-16); }
 .ch-tools .ow-voice button, .ch-rec button { display: grid; place-items: center; flex: none; width: var(--ch-tool-target); height: var(--ch-tool-target); padding: 0; border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer; }
 .ch-tools .ow-voice button:hover:not(:disabled, [aria-disabled="true"]), .ch-rec button:hover:not(:disabled) { background: var(--ow-color-state-hover-variant); }
 .ch-rec button:focus-visible { outline: 2px solid var(--ow-color-primary); outline-offset: 2px; }
 .ch-rec button:disabled { color: var(--ow-color-on-surface-disabled); cursor: default; }
 .ch-rec .ch-rec-mic, .ch-tools .ow-voice-mic { touch-action: none; user-select: none; -webkit-touch-callout: none; }
 .ch-tools .ow-voice .ow-voice-mic[aria-pressed="true"], .ch-rec .ch-rec-mic[aria-pressed="true"], .ch-rec button[aria-pressed="true"] { background: var(--ow-color-primary-container); color: var(--ow-color-primary); }
-.ch-tools .ow-voice .ow-voice-send, .ch-rec .ch-rec-send { background: var(--ow-color-primary); color: var(--ow-color-on-primary); }
-.ch-tools:has(.ow-voice-mic[aria-pressed="true"]) > :not(.ow-voice), .ch-tools:has(.ch-rec:not([data-phase="idle"])) > :not(.ch-rec) { display: none; }
+.ch-rec .ch-rec-send { background: var(--ow-color-primary); color: var(--ow-color-on-primary); }
+.ch-tools:has(.ow-voice-mic[aria-pressed="true"], .ch-rec:not([data-phase="idle"])) > :not(.ch-voice-tools),
+.ch-voice-tools:has(.ow-voice-mic[aria-pressed="true"]) > :not(.ow-voice),
+.ch-voice-tools:has(.ch-rec:not([data-phase="idle"])) > :not(.ch-rec) { display: none; }
+.ch-voice-tools:has(.ch-voice-more) :is(.ch-rec-mic, .ow-voice-mic)[aria-pressed="false"] { width: 32px; padding-inline-start: 8px; border-radius: var(--ow-radius-18); border-start-end-radius: var(--ow-radius-4); border-end-end-radius: var(--ow-radius-4); }
 .ch-tools .ow-voice-words { order: -1; flex: 0 0 100%; box-sizing: border-box; padding: 0 12px 4px; color: var(--ow-color-on-surface-variant); }
 .ch-tools .ow-voice-words:empty { display: none; }
 .ch-tools .ow-voice-meter, .ch-rec-meter { display: flex; align-items: center; height: 22px; margin-inline: 8px 4px; }
@@ -426,24 +435,18 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-tools .ow-voice-time, .ch-rec-time { margin-inline-end: auto; padding-inline: 4px; color: var(--ow-color-on-surface-variant); font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); font-variant-numeric: tabular-nums; }
 .ch-tools .ow-voice-status, .ch-rec-status { order: 9; flex: 0 0 100%; box-sizing: border-box; padding: 0 12px 2px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
 .ch-rec-status:empty { display: none; }
-/* A microphone that cannot listen says why as its tooltip; the same words under every composer would shout. They stay for a screen reader. */
-.ch-tools .ow-voice:has(.ow-voice-mic[aria-disabled="true"]) .ow-voice-status { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.ch-rec-settings { position: relative; }
-.ch-tools :is(.ow-voice-settings, .ch-rec-settings) summary { display: grid; place-items: center; width: var(--ch-tool-target); height: var(--ch-tool-target); border-radius: var(--ow-radius-circle); color: var(--ow-color-on-surface-variant); cursor: pointer; list-style: none; }
-.ch-rec-settings summary::-webkit-details-marker { display: none; }
-.ch-tools .ow-voice-settings > div, .ch-rec-settings > div { position: absolute; z-index: 30; bottom: calc(100% + 8px); inset-inline-start: 0; display: grid; gap: 8px; width: max-content; max-width: 280px; padding: 12px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-12); background: var(--ow-color-surface); box-shadow: var(--ow-elevation-menu); }
-.ch-mic-choice { display: grid; gap: 3px; }
-.ch-mic-choice small { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
 /* On a phone the microphone stands where Send is while the composer is empty, a target for a finger (VOI-031, decision 0062). */
 :root[data-form-factor="mobile"] .ch-field { --ch-tool-target: var(--ow-control-height-44); }
 :root[data-form-factor="mobile"] .ch-tools .ch-plus .popover-trigger { width: var(--ch-tool-target); height: var(--ch-tool-target); }
 :root[data-form-factor="mobile"] .ch-tools > .ch-grow { order: 1; }
-:root[data-form-factor="mobile"] .ch-tools :is(.ow-voice-settings, .ch-rec-settings) { order: 2; }
-:root[data-form-factor="mobile"] .ch-tools :is(.ow-voice-mic, .ch-rec-mic) { order: 3; width: 48px; height: var(--ow-control-height-48); }
+:root[data-form-factor="mobile"] .ch-tools:has(.ch-voice-more) { column-gap: 0; }
+:root[data-form-factor="mobile"] .ch-tools .ch-voice-tools { order: 3; }
+:root[data-form-factor="mobile"] .ch-tools .ch-voice-tools :is(.ch-rec-mic, .ow-voice-mic) { order: 3; width: 48px; height: var(--ow-control-height-48); }
+:root[data-form-factor="mobile"] .ch-tools .ch-voice-more { order: 3; }
+:root[data-form-factor="mobile"] .ch-tools .ch-voice-more .popover-trigger { width: 32px; height: var(--ow-control-height-48); padding-inline-end: 12px; }
 :root[data-form-factor="mobile"] .ch-tools > .ch-send { order: 4; }
-:root[data-form-factor="mobile"] .ch-tools[data-empty="true"]:has(.ow-voice-mic, .ch-rec-mic) > .ch-send { display: none; }
-:root[data-form-factor="mobile"] .ch-tools[data-empty="false"] :is(.ow-voice-mic[aria-pressed="false"], .ch-rec-mic[aria-pressed="false"], .ow-voice-settings, .ch-rec-settings) { display: none; }
-:root[data-form-factor="mobile"] .ch-tools :is(.ow-voice-settings, .ch-rec-settings) > div { inset-inline: auto 0; }
+:root[data-form-factor="mobile"] .ch-tools[data-empty="true"]:has(.ch-rec-mic, .ow-voice-mic) > .ch-send { display: none; }
+:root[data-form-factor="mobile"] .ch-tools[data-empty="false"] .ch-voice-tools:not(:has(.ch-voice-more)) .ch-rec-mic[aria-pressed="false"] { display: none; }
 /* A voice message in the timeline: play, its waveform, how long it is, and its transcript under a text button. */
 .ch-voice { display: grid; gap: 4px; max-width: 320px; margin-top: 4px; }
 .ch-voice-row { display: flex; align-items: center; gap: 8px; height: var(--ow-control-height-48); padding: 0 12px 0 4px; border-radius: var(--ow-radius-24); background: var(--ow-color-surface-tonal); }
@@ -1711,13 +1714,16 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
    a control that is not square never takes the circle radius, which is a percentage and draws an ellipse on it; common
    buttons are 40px high with the button radius (full at this height, and whatever a pack's shape says elsewhere); one
    filled button for a panel's main action, an outlined one for its second, text buttons for the rest.
-   The capture button is a split button: full corners outside, small ones where its two parts meet, 2px apart. */
-.ch-capture { display: inline-flex; align-items: center; flex: none; gap: 2px; }
-.ch-capture .ch-capture-main, .ch-capture-more .popover-trigger { display: grid; place-items: center; height: var(--ch-tool-target); padding: 0; border: 0; background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer; transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing); }
+   The two capture targets meet edge to edge, with the icons grouped toward their shared edge. */
+.ch-capture { display: inline-flex; align-items: center; flex: none; }
+.ch-screenshot-icon { transform: rotate(-90deg); }
+.ch-capture .ch-capture-main, :is(.ch-capture-more, .ch-voice-more) .popover-trigger { display: grid; place-items: center; height: var(--ch-tool-target); padding: 0; border: 0; background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer; transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing); }
 .ch-capture .ch-capture-main { width: var(--ch-tool-target); border-start-start-radius: var(--ow-radius-18); border-end-start-radius: var(--ow-radius-18); border-start-end-radius: var(--ow-radius-4); border-end-end-radius: var(--ow-radius-4); }
-.ch-capture-more .popover-trigger { width: 24px; border-start-start-radius: var(--ow-radius-4); border-end-start-radius: var(--ow-radius-4); border-start-end-radius: var(--ow-radius-18); border-end-end-radius: var(--ow-radius-18); }
+.ch-capture .ch-capture-main:not(:only-child) { width: 32px; padding-inline-start: 8px; }
+:is(.ch-capture-more, .ch-voice-more) .popover-trigger { width: 24px; padding-inline-end: 8px; border-start-start-radius: var(--ow-radius-4); border-end-start-radius: var(--ow-radius-4); border-start-end-radius: var(--ow-radius-18); border-end-end-radius: var(--ow-radius-18); }
 .ch-capture .ch-capture-main:only-child { border-radius: var(--ow-radius-18); }
-.ch-capture .ch-capture-main:hover:not(:disabled), .ch-capture-more .popover-trigger:hover, .ch-capture-more.open .popover-trigger { background: var(--ow-color-state-hover-variant); color: var(--ow-color-on-surface); }
+.ch-capture:has(.ch-capture-more) + .ch-video-message { width: calc(var(--ch-tool-target) - 6px); padding-inline-end: 6px; }
+.ch-capture .ch-capture-main:hover:not(:disabled), :is(.ch-capture-more, .ch-voice-more) .popover-trigger:hover, :is(.ch-capture-more, .ch-voice-more).open .popover-trigger { background: var(--ow-color-state-hover-variant); color: var(--ow-color-on-surface); }
 .ch-capture .ch-capture-main:disabled { color: var(--ow-color-on-surface-disabled); cursor: default; }
 .ch-capture button:focus-visible, .ch-capture-panel button:focus-visible, .ch-queue-edit:focus-visible { outline: 2px solid var(--ow-color-focus-ring); outline-offset: 2px; }
 /* While a recording runs the button is a chip that says so: the error container's pair, as wide as its time. */
@@ -1731,6 +1737,13 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 @container (max-width: 419.98px) {
   .ch-tools > .ch-capture { display: none; }
   .ch-plus .ch-narrow-only { display: flex; }
+}
+/* Keep Send on the same line as the split control. Both attachment actions remain in Add. */
+@container (max-width: 359px) {
+  :root[data-form-factor="mobile"] .ch-tools:has(.ch-voice-more) > .ch-device-attachment { display: none; }
+}
+@container (max-width: 315px) {
+  :root[data-form-factor="mobile"] .ch-tools:has(.ch-voice-more) > .ch-drive-attachment { display: none; }
 }
 @container (max-width: 339px) {
   .ch-tools > .ch-device-attachment { display: none; }

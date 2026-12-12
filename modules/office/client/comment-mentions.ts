@@ -78,6 +78,7 @@ export function settlingMentions(source: IThreadCommentDataSource, options: { un
   }
   return Object.assign(Object.create(source) as IThreadCommentDataSource, {
     addComment: (comment: IThreadComment) => settled(comment, undefined, (each) => source.addComment(each)),
-    updateComment: (comment: IThreadComment) => settled(comment, options.former(comment), (each) => source.updateComment(each)),
+    updateComment: (...[comment, ...updates]: Parameters<IThreadCommentDataSource["updateComment"]>) =>
+      settled(comment, options.former(comment), (each) => source.updateComment(each, ...updates)),
   });
 }

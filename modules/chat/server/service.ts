@@ -1,7 +1,7 @@
 import { createHmac, randomUUID } from "node:crypto";
 import {
   imageEmojiUrl, TODO_REMINDER_MESSAGE_PREFIX, VIDEO_MESSAGE_SECONDS, type MessageClip,
-  CHAT_COLLAGE_MAX_MEMBERS, CHAT_SECTION_MAX_COUNT, CHAT_SECTION_MAX_NAME, CHAT_VOICE_MESSAGE_USE, chatConversationAvatarUrl, chatRoute, chosenHistory, conversationKinds, CONVERSATION, CONVERSATION_SUBJECT, DEFAULT_QUICK_REACTIONS, defaultSpaceSettings, describeHistory, extractFirstOutsideUrl, INBOX, MESSAGE,
+  CHAT_COLLAGE_MAX_MEMBERS, CHAT_SECTION_MAX_COUNT, CHAT_SECTION_MAX_NAME, CHAT_VOICE_MESSAGE_USE, chatConversationAvatarUrl, chatRoute, chosenHistory, conversationKinds, CONVERSATION, CONVERSATION_SUBJECT, DEFAULT_QUICK_REACTIONS, normalizeQuickReactions, defaultSpaceSettings, describeHistory, extractFirstOutsideUrl, INBOX, MESSAGE,
   quoteOf, validateEphemeralTimers, type MessageQuote, type AnswerKept, type AgentAnswerState, type BridgeRecallWarning, type ChatApprovalCard, type ChatAuthor, type ChatConnector, type ChatInvitationView, type ChatSectionView, type ConversationAgent, type ChatMessage, type ChatNotification, type ChatPerson, type ConversationKind, type ConversationRole, type ConversationView,
   type EphemeralConversationView, type FileCard, type HistoryGrant, type MeetingCard, type Mention, type MessageEditDeletePolicy, type MessageTakeBackMode, type Notice, type NotifyLevel, type OutsideLinkPreview, type Permission, type RecalledText, type RemovalKind, type RemoveMessageResult, type RetentionSweepResult, type SharedRole, type SpaceSettings, type StarredMessageView, type TakeBackPolicy, type ThreadState, type TodoReminderCard,
 } from "@open-workspace/chat-contracts";
@@ -194,26 +194,14 @@ export function createChat(deps: ChatDeps) {
   /** Messages sent in the last minute, by person: the rate limit of CHAT-015. */
   const recent = new Map<string, number[]>();
 
-  function normalizeQuickReactions(raw: readonly unknown[] | undefined): string[] {
-    const out: string[] = [];
-    for (const item of raw ?? []) {
-      if (typeof item !== "string") continue;
-      const clean = item.trim();
-      if (!clean || ([...clean].length > 8 && !imageEmojiUrl(clean)) || out.includes(clean)) continue;
-      out.push(clean);
-      if (out.length === 3) break;
-    }
-    for (const fallback of DEFAULT_QUICK_REACTIONS) {
-      if (out.length === 3) break;
-      if (!out.includes(fallback)) out.push(fallback);
-    }
-    return out;
-  }
-
   async function getQuickReactions(context: ExecutionContext): Promise<string[]> {
     if (!deps.configuration || context.actor.kind !== "person") return [...DEFAULT_QUICK_REACTIONS];
     const value = await deps.configuration.value<string[]>("chat.quickReactions", placesOf(context.workspace, context.actor.id)).catch(() => undefined);
-    return normalizeQuickReactions(value);
+    const recent = normalizeQuickReactions(value);
+    // A saved shortcut can outlive its approval. Only check the three visible slots.
+    if (!recent.some(token => token.startsWith(":org_"))) return recent;
+    const available = await Promise.all(recent.map(token => !token.startsWith(":org_") || emojiService.available(context.workspace, token)));
+    return normalizeQuickReactions(recent.filter((_, index) => available[index]));
   }
 
   async function saveQuickReactions(context: ExecutionContext, emojis: string[]): Promise<void> {

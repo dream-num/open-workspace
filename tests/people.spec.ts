@@ -62,7 +62,11 @@ test("the group page finds people as one types, by name and by reading, and name
     await expect(card).toContainText("grace@example.com");
     await expect(card).toContainText("Ge Lei Si");
     await expect(card).toContainText("Free or busy isn't shown");
-    await expect(card.getByRole("button", { name: "Copy email" })).toBeVisible();
+    const copy = card.getByRole("button", { name: "Copy email" });
+    await expect(copy).toBeVisible();
+    await expect(copy).toHaveText("");
+    await copy.hover();
+    await expect(hedy.getByRole("tooltip")).toHaveText("Copy email");
     await hedy.keyboard.press("Escape");
     await expect(card).toBeHidden();
     await members.getByRole("row", { name: /Katherine Johnson/ }).getByText("Katherine Johnson", { exact: true }).hover();

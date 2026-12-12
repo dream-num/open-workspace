@@ -13,7 +13,6 @@ import { editorLocale, markContentLanguage } from "./locale";
 import { docLocales, docPlugins, docPresets } from "./doc.plugins";
 import { resolveLicense } from "./license";
 import { editorTheme, syncEditorTheme } from "./theme";
-import { registerCollaborativeDocComment } from "./doc-comment";
 import { documentSurface } from "./doc-surface";
 import { extractDocParagraphFromStream, type ExtractedDocParagraph } from "./evidence-anchor";
 import type { EditorSession, MountEditor } from "./session";
@@ -68,10 +67,10 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
   });
 
   const stopTheme = syncEditorTheme(univerAPI);
-  dressComments(univer, container, locale);
+  const isCommentEditor = dressComments(univer, univerAPI, container, locale);
 
   try {
-    if (together) await together.prepare(univer, kind, options, file, container);
+    if (together) await together.prepare(univer, univerAPI, kind, options, file, container);
     const loaded = together && await together.loadUnit(univer, kind, file.id, !options.view) ? univerAPI.getDocument(file.id) : null;
     if (together && !loaded) throw new Error("The workspace server could not give this document.");
     const document = loaded || univerAPI.createDocument({
@@ -91,7 +90,6 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
 
     const pageless = () => model?.getDocumentStyle().documentFlavor !== DocumentFlavor.TRADITIONAL;
     const injector = univer.__getInjector();
-    if (together && !options.view && !options.presentation) registerCollaborativeDocComment(injector);
     const selections = injector.get(DocSelectionManagerService);
     const permissionService = injector.get(IPermissionService);
     if (options.readOnly) setDocumentPermissionValue(permissionService, file.id, file.id, UnitAction.Edit, false);
@@ -172,7 +170,7 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
       },
       save: () => document.save(), dispose: () => { stopTheme(); univer.dispose(); },
       // @ in the body, a header, a footer or a shape, on a document shared through the workspace server (MN2).
-      ...(together && !options.view && !options.presentation ? { mentionHost: { kind: "doc" as const, injector, shapes: () => shapeTexts(univerAPI, document.getShapes()) } } : {}),
+      ...(together && !options.view && !options.presentation ? { mentionHost: { kind: "doc" as const, isCommentEditor, injector, shapes: () => shapeTexts(univerAPI, document.getShapes()) } } : {}),
       // Typing reaches the document's changes a moment after it is shown; what was typed last goes before a save.
       prepareSave: () => univer.__getInjector().get(DocStateChangeManagerService).flushPendingChanges(file.id),
       exchange: {

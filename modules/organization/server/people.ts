@@ -178,40 +178,68 @@ export function peopleDirectory(repository: OrganizationRepository, sources: Dir
     return texts;
   }
 
-  /** Which field of an entry a question finds, or `undefined`. An empty question finds every entry by its name. */
-  function matched(entry: DirectoryEntry, asked: string, language: LocaleTag): Field | undefined {
-    if (!asked) return "name";
-    if (asked.includes("@")) return entry.email?.toLowerCase().startsWith(asked.toLowerCase()) ? "email" : undefined;
-    const hit = searchQuery(asked).match(textsOf(entry, language));
-    return hit?.field as Field | undefined;
-  }
-
   async function search(input: PeopleSearchInput, context: ExecutionContext): Promise<PeopleSearchResult> {
+    const wanted = input.ids && [...new Set(input.ids)].slice(0, GET_LIMIT);
+    if (wanted && !wanted.length) return { results: [], more: false };
     const seen = await sight(context);
     const language = context.localization?.uiLocale ?? "en-US";
     const kinds = new Set<DirectoryKind>(input.kinds?.length ? input.kinds : ["person", "group", "agent"]);
     const limit = Math.min(Math.max(1, input.limit ?? DEFAULT_LIMIT), SEARCH_LIMIT);
-    const asked = (input.query ?? "").trim();
+    const offset = Math.max(0, input.offset ?? 0);
+    const end = offset + limit;
+    const query = searchQuery(input.query ?? "");
+    const emailPrefix = query.text.includes("@") ? query.text.toLowerCase() : undefined;
     const among = new Set(input.among ?? []);
     const recent = new Map((input.recent ?? []).map((id, index) => [id, index] as const));
 
-    const rules = sources.directorySettings ? await sources.directorySettings(context.workspace).catch(() => undefined) : undefined;
-    const hideExternalEmail = context.role === "guest" && rules?.externalSharing === "none";
-    const candidates: DirectoryEntry[] = [];
-    const members = kinds.has("person") || kinds.has("agent") ? await people(context, seen) : [];
-    if (kinds.has("person")) candidates.push(...members.map((member) => personEntry(member, hideExternalEmail && member.userId !== context.actor.id)));
-    if (kinds.has("group") && seen.organization) {
-      const visibleDepts = await sources.visibleDepartments?.(context);
-      const visibleGroups = (await repository.groups(context.workspace))
-        .filter((group) => group.kind !== "department" || !group.departmentId || !visibleDepts || visibleDepts.has(group.departmentId));
-      candidates.push(...visibleGroups.map(groupEntry));
+    function matched(entry: DirectoryEntry): Field | undefined {
+      if (query.empty) return "name";
+      if (emailPrefix) return entry.email?.toLowerCase().startsWith(emailPrefix) ? "email" : undefined;
+      return query.match(textsOf(entry, language))?.field as Field | undefined;
     }
-    if (kinds.has("agent") && seen.organization) {
-      const active = new Map(members.map((member) => [member.userId, member]));
-      for (const agent of await agents(context, seen)) {
+
+    const collator = intlTextProvider.collator(language, { usage: "sort", sensitivity: "base" });
+    type Scored = { entry: DirectoryEntry; tier: number; quality: number };
+    const compare = (left: Scored, right: Scored) => KIND_ORDER[left.entry.kind] - KIND_ORDER[right.entry.kind] || left.tier - right.tier
+      || left.quality - right.quality || collator.compare(left.entry.name, right.entry.name) || left.entry.id.localeCompare(right.entry.id);
+    const scored: Scored[] = [];
+    function consider(entry: DirectoryEntry) {
+      const field = matched(entry);
+      if (!field) return;
+      // Ranking stays within what the rule lets the caller find: `among` and `recent` only order it.
+      const rank: DirectoryRank = entry.kind === "person" && among.has(entry.id) ? "place" : entry.kind === "person" && recent.has(entry.id) ? "recent" : "directory";
+      const tier = rank === "place" ? 0 : rank === "recent" ? 1 + (recent.get(entry.id) ?? 0) / 1000 : 2;
+      scored.push({ entry: { ...entry, rank }, tier, quality: QUALITY[field] });
+      // Retain the best prefix and one extra match for `more` instead of sorting the whole directory.
+      if (scored.length >= 2 * (end + 1)) {
+        scored.sort(compare);
+        scored.length = end + 1;
+      }
+    }
+
+    // Kinds sort before rank, so later kinds cannot change a page that already has a further match.
+    const members = kinds.has("person") ? await people(context, seen, wanted) : [];
+    if (members.length) {
+      const rules = context.role === "guest" ? await sources.directorySettings?.(context.workspace).catch(() => undefined) : undefined;
+      for (const member of members) consider(personEntry(member, rules?.externalSharing === "none" && member.userId !== context.actor.id));
+    }
+    if (scored.length <= end && kinds.has("group") && seen.organization) {
+      const visibleDepts = await sources.visibleDepartments?.(context);
+      for (const group of await repository.groups(context.workspace, wanted)) {
+        if (group.kind === "department" && group.departmentId && visibleDepts && !visibleDepts.has(group.departmentId)) continue;
+        consider(groupEntry(group));
+      }
+    }
+    if (scored.length <= end && kinds.has("agent") && seen.organization) {
+      const choices = await agents(context, seen);
+      const selected = wanted ? choices.filter((agent) => wanted.includes(agent.id)) : choices;
+      // An agent id may be requested without its owner's id. Apply the same visibility check to the owner.
+      const owners = !wanted && kinds.has("person") ? members : await people(context, seen, [...new Set(selected.map((agent) => agent.of))]);
+      const active = new Map(owners.map((member) => [member.userId, member]));
+      for (const agent of selected) {
         const person = active.get(agent.of);
         if (person) {
-          candidates.push({
+          consider({
             kind: "agent",
             id: agent.id,
             name: agent.name,
@@ -225,20 +253,8 @@ export function peopleDirectory(repository: OrganizationRepository, sources: Dir
         }
       }
     }
-
-    const collator = intlTextProvider.collator(language, { usage: "sort", sensitivity: "base" });
-    const scored: { entry: DirectoryEntry; tier: number; quality: number }[] = [];
-    for (const entry of candidates) {
-      const field = matched(entry, asked, language);
-      if (!field) continue;
-      // Ranking stays within what the rule lets the caller find: `among` and `recent` only order it.
-      const rank: DirectoryRank = entry.kind === "person" && among.has(entry.id) ? "place" : entry.kind === "person" && recent.has(entry.id) ? "recent" : "directory";
-      const tier = rank === "place" ? 0 : rank === "recent" ? 1 + (recent.get(entry.id) ?? 0) / 1000 : 2;
-      scored.push({ entry: { ...entry, rank }, tier, quality: QUALITY[field] });
-    }
-    scored.sort((left, right) => KIND_ORDER[left.entry.kind] - KIND_ORDER[right.entry.kind] || left.tier - right.tier
-      || left.quality - right.quality || collator.compare(left.entry.name, right.entry.name) || left.entry.id.localeCompare(right.entry.id));
-    return { results: scored.slice(0, limit).map(({ entry }) => entry), more: scored.length > limit };
+    scored.sort(compare);
+    return { results: scored.slice(offset, end).map(({ entry }) => entry), more: scored.length > end };
   }
 
   /**

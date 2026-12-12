@@ -105,14 +105,22 @@ test("officeCanonicalPassages captures comment quotes and excludes unanchored pr
       return { targetRevision: 3, snapshot: {}, sheetBlocks: [], changesets: [] };
     },
   };
+  let reads = 0;
+  let currentText = commentQuote;
+  let fail = false;
+  let onRead: (() => void) | undefined;
   const fakeComments = {
     async listThreads() {
+      reads++;
+      if (fail) throw new Error("Comment storage unavailable");
+      const text = currentText;
+      onRead?.();
       return [
         {
           threadID: "thread-main",
           replyID: "reply-1",
           generation: 1,
-          content: JSON.stringify({ dataStream: `${commentQuote}\r\n` }),
+          content: JSON.stringify({ dataStream: `${text}\r\n` }),
           solved: 0,
         },
         // Unanchored thread living only in a private agent worktree must stay excluded!
@@ -132,11 +140,19 @@ test("officeCanonicalPassages captures comment quotes and excludes unanchored pr
     async () => snapshot,
   );
   const resource = { workspace: "default", type: "drive.file", id: "file-quote" };
-  const revisions = await canonical.revisions("default", ["file-quote"]);
+  const readRevision = () => canonical.threadRevision("default", "file-quote", "thread-main");
+  const [revisions, visible, hidden, other] = await Promise.all([
+    canonical.revisions("default", ["file-quote"]),
+    Promise.all(Array.from({ length: 1000 }, readRevision)),
+    canonical.threadRevision("default", "file-quote", "thread-private-worktree"),
+    canonical.threadRevision("other", "file-quote", "thread-main"),
+  ]);
   const rev = revisions.get("file-quote");
   assert.ok(rev);
-  assert.equal(await canonical.threadRevision("default", "file-quote", "thread-main"), rev);
-  assert.equal(await canonical.threadRevision("default", "file-quote", "thread-private-worktree"), undefined);
+  assert.ok(visible.every(version => version === rev));
+  assert.equal(hidden, undefined);
+  assert.equal(other, undefined);
+  assert.equal(reads, 1);
 
   const passages = await canonical.read(resource, rev);
   const comments = passages.filter((p) => p.field === "comment");
@@ -150,6 +166,21 @@ test("officeCanonicalPassages captures comment quotes and excludes unanchored pr
     quote: { exact: commentQuote },
   });
   assert.equal(passages.some((p) => p.text.includes("Secret worktree")), false);
+  assert.equal(reads, 2);
+  fail = true;
+  await assert.rejects(readRevision(), /storage unavailable/);
+  fail = false;
+  // A write arriving during an in-flight read must observe a new snapshot.
+  let afterEdit: ReturnType<typeof readRevision> | undefined;
+  onRead = () => {
+    onRead = undefined;
+    currentText = "An edit in the next batch";
+    afterEdit = readRevision();
+  };
+  assert.equal(await readRevision(), rev);
+  assert.ok(afterEdit);
+  assert.notEqual(await afterEdit, rev);
+  await assert.rejects(canonical.read(resource, rev), { code: "precondition_failed" });
 
   const cells = passages.filter((p) => p.anchor.kind === "cell");
   assert.equal(cells.length, 1);

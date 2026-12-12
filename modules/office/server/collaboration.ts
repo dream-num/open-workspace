@@ -26,6 +26,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { fileLockRefusalMessage } from "@open-workspace/core/drive-approvals";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { agentCall } from "@open-workspace/server-core/agents";
+import type { EmojiCatalog } from "@open-workspace/server-core/emoji";
 import type { AiDisclosurePort } from "@open-workspace/server-core/ai-disclosure";
 import { reviewHeld, type DocumentReview } from "@open-workspace/server-core/document-review";
 import type { Caller, Documents } from "@open-workspace/server-core/documents";
@@ -33,6 +34,7 @@ import { isPresentableKind } from "@open-workspace/core/call-presentation";
 import type { CallPresentations, PresentationCollab, PresentationPageContent } from "@open-workspace/server-core/call-presentations";
 import { mergeBaseRecordLocks, type BaseRecordLocks } from "@open-workspace/server-core/office-tables";
 import type { Memberships } from "@open-workspace/server-core/memberships";
+import { collectJson1Leaves, type Json1Leaf } from "./base-operations.ts";
 import { peopleOf } from "./people.ts";
 import { officeParts, paramsOf, REVERT, type OfficeParts } from "./parts.ts";
 import type { Authorization } from "@open-workspace/server-core/authorization";
@@ -157,6 +159,7 @@ export interface CollaborationOptions {
   brandedBlank?: (workspace: string, kind: string, id: string, name: string) => Promise<unknown | undefined>;
   /** BP65 (W.1/W.2): clears inline AI text marks on human edits and logs AI-authored document comments. */
   aiDisclosure?: () => AiDisclosurePort | undefined;
+  emojiCatalog?: () => EmojiCatalog | undefined;
   /** Records a protection changed inside a document in the audit, as the capability it stands for (PP1). */
   recordPart?(context: ExecutionContext, capability: string, part: string, outcome: "done" | WorkspaceError["code"]): Promise<void>;
   /**
@@ -192,34 +195,6 @@ export async function reviewedRevision(context: { customData: CustomData; expect
 }
 
 const denied = (message: string) => new CollabError("PERMISSION_DENIED", message);
-
-interface Json1Leaf {
-  path: (string | number)[];
-  op: Record<string, unknown>;
-}
-
-/** Flattens a JSON1 operation tree into leaf path+component entries; returns false if malformed so callers fail closed. */
-function collectJson1Leaves(node: unknown, prefix: (string | number)[], out: Json1Leaf[]): boolean {
-  if (!Array.isArray(node) || node.length === 0) return false;
-  const currentPath = [...prefix];
-  let i = 0;
-  while (i < node.length && (typeof node[i] === "string" || typeof node[i] === "number")) {
-    currentPath.push(node[i] as string | number);
-    i += 1;
-  }
-  if (i >= node.length) return false;
-  for (; i < node.length; i += 1) {
-    const item = node[i];
-    if (Array.isArray(item)) {
-      if (!collectJson1Leaves(item, currentPath, out)) return false;
-    } else if (item !== null && typeof item === "object") {
-      out.push({ path: currentPath, op: item as Record<string, unknown> });
-    } else {
-      return false;
-    }
-  }
-  return true;
-}
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -701,14 +676,21 @@ export function setUpCollaboration(options: CollaborationOptions) {
         }
       }
     }
-    if (changeset.type === UniverType.UNIVER_DOC && await attachDocCommentAnchors(changeset, async () => {
-      const loaded = await service.getUnitLoadDataWithBlocks({ unitID: changeset.unitID, type: changeset.type, revision: changeset.baseRev },
-        { userID: ctx.userID, customData: { trusted: true } });
-      return await dataOf(changeset.type, loaded) as IDocumentData;
-    }, async threadID => {
-      const { comments: threads } = await comments.listComments({ unitID: changeset.unitID, threadIDs: [threadID] }, ctx);
-      return threads[threadID]?.replies.some(reply => reply.replyId === threadID && reply.userId === ctx.userID) ?? false;
-    })) ctx.customData.docCommentOnly = action === "comment";
+    if (changeset.type === UniverType.UNIVER_DOC) {
+      await attachDocCommentAnchors(changeset, {
+        userID: ctx.userID,
+        async readDocument(unitID, revision) {
+          const loaded = await service.getUnitLoadDataWithBlocks({ unitID, type: changeset.type, revision },
+            { userID: ctx.userID, customData: { trusted: true } });
+          return await dataOf(changeset.type, loaded) as IDocumentData;
+        },
+        async ownsRootComment(unitID, threadID, commentID, userID) {
+          const { comments: threads } = await comments.listComments({ unitID, threadIDs: [threadID] }, ctx);
+          const root = threads[threadID]?.replies[0];
+          return root?.replyId === commentID && root.userId === userID;
+        },
+      });
+    }
     await next();
     // BP65 (W.2): when a human person edits a document directly, clear active visual AI text marks while preserving provenance history.
     if (action === "edit" && context && !agentCall(context) && context.actor.kind === "person" && !ctx.customData.trusted) {
@@ -726,7 +708,7 @@ export function setUpCollaboration(options: CollaborationOptions) {
         context.workspace !== unit.metadata.workspace || unit.type !== UniverType.UNIVER_BASE)) {
       throw denied("Approval reporting requires an admitted caller in the Base file's workspace.");
     }
-    if (!parts || !context || !isFileUnit(unit.metadata) || ctx.customData.docCommentOnly === true || isCommentOnlyChangeset(changeset)) return next();
+    if (!parts || !context || !isFileUnit(unit.metadata) || isCommentOnlyChangeset(changeset)) return next();
     const mutations = changeset.mutations ?? [];
     const restored = mutations.find(({ id }) => id === REVERT);
     const at = async (revision: number, beyond: readonly IChangeset[] = []) => (await contentAt(unit.unitID, revision, beyond))?.data;
@@ -856,10 +838,18 @@ export function setUpCollaboration(options: CollaborationOptions) {
     }
     await next();
   });
-  const commenting = async (ctx: { customData: CustomData; request: { unitID: string } }, next: () => Promise<void>) => {
+  const commenting = async (ctx: { customData: CustomData; request: { unitID: string; attachments?: readonly string[] } }, next: () => Promise<void>) => {
     await require(ctx.customData, ctx.request.unitID, "comment", "You cannot comment on this document.");
-    await next();
     const context = contextIn(ctx.customData);
+    if (ctx.request.attachments?.length) {
+      if (!documents || !context) throw denied("Attaching files requires access to Drive.");
+      const caller = callerOf(context);
+      for (const id of ctx.request.attachments) {
+        const file = await documents.find(caller, id);
+        if (!file || file.kind === "folder") throw denied("An attachment is unavailable in Drive.");
+      }
+    }
+    await next();
     if (context && (agentCall(context) || context.actor.kind === "service")) {
       void options.aiDisclosure?.()?.recordDisclosure({
         workspace: context.workspace,
@@ -874,6 +864,25 @@ export function setUpCollaboration(options: CollaborationOptions) {
       }).catch(() => undefined);
     }
   };
+  // Older service packages have no reaction action. Register its policy as soon as that action is available.
+  if ("setCommentReaction" in comments && typeof comments.setCommentReaction === "function") {
+    type Reaction = { customData: CustomData; request: { unitID: string; emoji: string; active: boolean } };
+    const service = comments as unknown as {
+      use(action: "setCommentReaction", policy: (ctx: Reaction, next: () => Promise<void>) => Promise<void>): void;
+    };
+    const unicode = new RegExp("^\\p{RGI_Emoji}$", "v");
+    service.use("setCommentReaction", (ctx, next) => commenting(ctx, async () => {
+      const { emoji, active } = ctx.request;
+      // Removals remain possible after an organization withdraws an image or disables its catalog.
+      if (active && !unicode.test(emoji) && !unicode.test(emoji + "\uFE0F")) {
+        const context = contextIn(ctx.customData);
+        if (!context || !await options.emojiCatalog?.()?.available(context.workspace, emoji)) {
+          throw denied("This reaction is not available in this workspace.");
+        }
+      }
+      await next();
+    }));
+  }
   comments.use("addComment", commenting);
   comments.use("replyComment", commenting);
   comments.use("editComment", commenting);
@@ -1088,10 +1097,11 @@ export function setUpCollaboration(options: CollaborationOptions) {
       skipVersionTracking: lastContentRevision === undefined,
     });
   }
-  service.on("changesetCommitted", ({ changeset, customData, userID }) => {
+  service.on("changesetCommitted", ({ changeset, customData, userID, requiredUnitPermissions }) => {
     const context = contextIn(customData);
     const unitID = changeset.unitID;
-    const commentOnly = customData?.docCommentOnly === true || isCommentOnlyChangeset(changeset);
+    const commentOnly = isCommentOnlyChangeset(changeset) || (changeset.type === UniverType.UNIVER_DOC &&
+      requiredUnitPermissions.length > 0 && requiredUnitPermissions.every((entry) => entry.action === UnitAction.Comment));
     const before = waiting.get(unitID);
     if (before) clearTimeout(before.timer);
     const by: Caller = context ? callerOf(context) : before?.by ?? { workspace: "", user: userID };

@@ -35,6 +35,7 @@ import { randomUUID } from "node:crypto";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { agentCall } from "@open-workspace/server-core/agents";
+import { EMOJI_CATALOG } from "@open-workspace/server-core/emoji";
 import { AI_DISCLOSURE_PORT, inspectAiProvenance, MAX_AI_INSPECT_BYTES } from "@open-workspace/server-core/ai-disclosure";
 import { BUS } from "@open-workspace/server-core/bus";
 import { CAPABILITIES, contextFor } from "@open-workspace/server-core/capabilities";
@@ -44,9 +45,11 @@ import { callerOf, DOCUMENTS, EDITOR_SNAPSHOTS, PARTS_IN_USE } from "@open-works
 import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { toolChanges } from "./tool-changes.ts";
+import { officeEvents } from "./tools/events.ts";
 import { watchCommentMentions } from "./comment-mentions.ts";
 import { OFFICE_COMMENTS, officeComments } from "./comments.ts";
 import { registerCommentDelivery } from "./knowledge-comment-delivery.ts";
+import { assignmentEvents } from "./base-assignments.ts";
 import { registerCommitDelivery } from "./commit-delivery.ts";
 import { OFFICE_REPOSITORY } from "./locale/repository.ts";
 import { WORKTREE_ENGINE } from "./review/engine.ts";
@@ -107,7 +110,8 @@ const settings: ConfigDefinition[] = [officeLicenseSetting, {
  */
 export const exchange: ServerModule = {
   manifest: {
-    id: "exchange", version: "0.1.0", platform: 1, requires: [COLLABORATION_STORAGE, CONFIGURATION], optional: [DOCUMENTS, BLOB_STORAGE, PARTS_IN_USE, MEMBERSHIPS, SERVICE_ACCOUNTS, TASKS, EVENTS, PASSAGE_SOURCES, BUS, OFFICE_REPOSITORY, CAPABILITIES, SERVER_SKILLS, { ...CALL_PRESENTATIONS, lookup: "on-use" }, { ...PENDING_CHANGES_PORT, lookup: "on-use" }, { ...BASE_RECORD_LOCKS, lookup: "on-use" }, { ...APPROVAL_BASE_RECORD_LOCKS, lookup: "on-use" }, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }, AUTHORIZATION, AUDIT_LOG],
+    id: "exchange", version: "0.1.0", platform: 1, requires: [COLLABORATION_STORAGE, CONFIGURATION], optional: [DOCUMENTS, EMOJI_CATALOG, BLOB_STORAGE, PARTS_IN_USE, MEMBERSHIPS, SERVICE_ACCOUNTS, TASKS, EVENTS, PASSAGE_SOURCES, BUS, OFFICE_REPOSITORY, CAPABILITIES, SERVER_SKILLS, { ...CALL_PRESENTATIONS, lookup: "on-use" }, { ...PENDING_CHANGES_PORT, lookup: "on-use" }, { ...BASE_RECORD_LOCKS, lookup: "on-use" }, { ...APPROVAL_BASE_RECORD_LOCKS, lookup: "on-use" }, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }, AUTHORIZATION, AUDIT_LOG],
+    events: Object.values(assignmentEvents),
     provides: [COLLABORATION, OFFICE_COMMENTS, DOCUMENT_EXPORT, EDITOR_SNAPSHOTS, WORKTREE_ENGINE, PDF_PASSAGES, PRESENTATION_COLLAB, EMBEDDED_FILES], configuration: translateSettings(settings, { "zh-CN": settingsZhCN }),
     privileges: [
       {
@@ -319,6 +323,7 @@ export const exchange: ServerModule = {
       baseRecordLocks: () => services.find(BASE_RECORD_LOCKS),
       approvalRecordLocks: () => services.find(APPROVAL_BASE_RECORD_LOCKS),
       aiDisclosure: () => services.find(AI_DISCLOSURE_PORT),
+      emojiCatalog: () => services.find(EMOJI_CATALOG),
       authorization: services.find(AUTHORIZATION), recordPart,
       brandedBlank: async (workspace, kind, id, name) => {
         const defaults = await readBrandingDefaults(configuration, workspace);
@@ -426,10 +431,18 @@ export const exchange: ServerModule = {
         await services.find(PENDING_CHANGES_PORT)?.markWorktreeEditedByPerson(workspace, worktreeId).catch(() => undefined);
       },
     });
+    if (events && "supportsCommentReactions" in commentService && commentService.supportsCommentReactions === true) {
+      type Changed = { unitID: string; threadID: string; replyID: string; customData: Readonly<Record<string, unknown>> };
+      const reactions = commentService as unknown as { on(event: "commentReactionChanged", listener: (change: Changed) => Promise<void>): void };
+      reactions.on("commentReactionChanged", async ({ unitID, threadID, replyID, customData }) => {
+        const context = customData.context as ExecutionContext | undefined;
+        if (context) await events.publish(context, officeEvents.reactionChanged.type, { id: unitID, threadId: threadID, commentId: replyID }, { subject: unitID });
+      });
+    }
     if (events && tasks) {
       // Mentions in the text are read from what each commit holds (MN2), and told to members who may read the file.
       registerCommitDelivery(service, worktreeService, storage.worktrees, collaborating.dataOf, events, tasks, (error) => app.log.error(error),
-        { ...(memberships ? { memberships } : {}), capabilities: () => services.find(CAPABILITIES) });
+        { ...(memberships ? { memberships } : {}), capabilities: () => services.find(CAPABILITIES), configuration, authorization: services.find(AUTHORIZATION) });
       registerCommentDelivery(commentService, canonical, events, tasks);
       commentMentions.tell({
         events, tasks, ...(memberships ? { memberships } : {}), capabilities: () => services.find(CAPABILITIES), log: (error) => app.log.error(error),

@@ -176,7 +176,7 @@ Needs: PE1, W8, MN1. Decision [0094](../../docs/decisions/0094-mentions-held-the
 
 Needs: MN1, MN2. Decision [0094](../../docs/decisions/0094-mentions-held-then-told-and-in-the-editors.md), points 1, 5 and 6 (the `notice` and `discuss` stages); requirements PEO-003 to PEO-007 in [requirements-people-and-mentions.md](../../docs/requirements-people-and-mentions.md). Issue [#1292](https://github.com/dream-num/open-workspace/issues/1292).
 
-1. Checked, not rebuilt: someone who may only comment starts, answers, edits and deletes their own threads in Docs (`client/doc-comment.ts`, `server/doc-comment-anchor.ts`).
+1. Docs uses the native comment command and the collaboration SDK's range anchoring for commenters (`client/doc.plugins.ts`, `server/doc-comment-anchor.ts`).
 2. The server reads the `MENTION` ranges of each comment as it is committed and publishes `office.mention.created` and `office.mention.removed` through MN1's contract, with an anchor per comment and person (`server/comment-mentions.ts`). Built
 3. Programs: comments listed, started, answered, edited and deleted, with the people they mention; `office.mention.list` with the mentions in comments (`server/comments.ts`, `server/tools/comment.tools.ts`). Built
 4. The page: the panel of MN2 on the SDK's default comment editor, the notice and its Undo (`client/comment-mention-field.ts`). Built

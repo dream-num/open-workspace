@@ -38,10 +38,8 @@ const workbooks: UnitKind<Workbook> = {
   type: kinds.sheet, open: (api, file, snapshot) => openWorkbook(api, file.id, file.name, snapshot), save: (workbook) => workbook.save(), preview: sheetPreview,
 };
 
-const KINDS = ["doc", "smartdoc", "sheet", "slide"];
-/** A smart table and a board keep no mentions in their text yet; their comments do. */
-const COMMENTED = ["base", "board"];
-const mentioningKind = (kind: string): MentioningKind => kind === "sheet" ? "sheet" : kind === "slide" ? "slide" : "doc";
+const WRITABLE = ["doc", "smartdoc", "sheet", "slide"];
+const mentioningKind = (kind: string): MentioningKind => kind === "sheet" || kind === "slide" || kind === "board" ? kind : "doc";
 
 interface MentionCreate {
   id: string; person: string;
@@ -66,13 +64,13 @@ export function mentionTools({ kit, authorization, snapshots, names, findable, c
     capability<{ id: string }>({
       ...query, id: officeMentionCapabilities.list,
       acts: [{ act: "read", resource: "drive.file", target: "id" }],
-      description: "Lists the people mentioned in the text of a doc, a smart doc, a spreadsheet or a presentation, and in the comments of any document of the editors, as they are saved: for each mention the person's id and their name now, its anchor as office.mention.created and office.mention.removed name it, and where it is (the segment of a document; the sheet's id and the cell of a spreadsheet; the slide and the element of a presentation; the shape in any of them; for a comment, its thread and its own id). A mention is one picked with @ in the editor, or written with office.mention.create or the office.comment capabilities; text that only looks like one is not listed.",
+      description: "Lists the people mentioned in the text of a doc, a smart doc, a spreadsheet, a presentation or a board, and in the comments of any document of the editors, as they are saved. Each mention includes the person's id and their name now, its anchor as office.mention.created and office.mention.removed name it, and where it is (document segment, sheet and cell, page and element of a presentation or board, shape, or comment and thread). A mention is one picked with @ in the editor, or written with office.mention.create or the office.comment capabilities. Text that only looks like one is not listed.",
       input: { type: "object", required: ["id"], properties: { id } },
       output: { type: "object", required: ["id", "revision", "mentions"], properties: { id: { type: "string" }, revision: { type: "integer" }, mentions: { type: "array", items: officeMentionSchema } } },
     }, async ({ id: given }, context): Promise<OfficeMentions> => {
-      const file = await kit.fileOf(context, given, ...KINDS, ...COMMENTED);
+      const file = await kit.fileOf(context, given, ...WRITABLE, "board", "base");
       const { snapshot, revision } = await snapshots.read(callerOf(context), file.id);
-      const found: FoundMention[] = KINDS.includes(file.kind) ? mentionsOf(mentioningKind(file.kind), file.id, snapshot) : [];
+      const found: FoundMention[] = file.kind === "base" ? [] : mentionsOf(mentioningKind(file.kind), file.id, snapshot);
       for (const thread of await comments?.threads(context, file.id) ?? []) {
         for (const comment of thread.comments) {
           for (const { person, label, withoutNotifying } of commentMentions(file.id, comment.content).values()) {
@@ -103,7 +101,7 @@ export function mentionTools({ kit, authorization, snapshots, names, findable, c
       output: { type: "object", required: ["id", "mention"], properties: { id: { type: "string" }, mention: officeMentionSchema } },
     }, async (input, context): Promise<{ id: string; mention: OfficeMention }> => {
       if (input.replace !== undefined && input.text !== undefined) throw new ToolInputError("Give either `replace` or `text`.");
-      const file = await kit.fileOf(context, input.id, ...KINDS);
+      const file = await kit.fileOf(context, input.id, ...WRITABLE);
       if (input.share && input.withoutNotifying) throw new ToolInputError("Choose either share or withoutNotifying.");
       const role = input.share;
       const { name, needsShare } = await named(context, file.id, input.person, input.withoutNotifying, Boolean(role));

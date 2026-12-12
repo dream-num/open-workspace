@@ -36,7 +36,7 @@ export interface FilePickerProps extends FilePickerOptions {
    * Where Upload puts files: the app's place in the uploader's Drive, given by the app's own capability, as Chat's
    * upload preparation. Without it there is no Upload tab.
    */
-  uploadFolder?: () => Promise<string>;
+  uploadFolder?: () => Promise<string | null>;
   /** The tab it opens on. Recent by default. */
   initialTab?: PickerTab;
   onPick(result: FilePickerResult<WorkspaceFile>): void;
@@ -201,7 +201,7 @@ export function FilePicker(props: FilePickerProps) {
   }
 
   async function bring(entries: Uploading[]) {
-    let target: string;
+    let target: string | null;
     try {
       target = await uploadFolder!();
     } catch (error) {

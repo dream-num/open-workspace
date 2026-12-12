@@ -55,10 +55,10 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, op
   });
 
   const stopTheme = syncEditorTheme(univerAPI);
-  dressComments(univer, container, locale);
+  const isCommentEditor = dressComments(univer, univerAPI, container, locale);
 
   try {
-    if (together) await together.prepare(univer, "sheet", options, file, container);
+    if (together) await together.prepare(univer, univerAPI, "sheet", options, file, container);
     const loaded = together && await together.loadUnit(univer, "sheet", file.id, !options.view) ? univerAPI.getWorkbook(file.id) : null;
     if (together && !loaded) throw new Error("The workspace server could not give this spreadsheet.");
     const workbook = loaded || univerAPI.createWorkbook({ ...data as IWorkbookData | undefined, id: file.id, name: file.name });
@@ -160,7 +160,7 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, op
       },
       save: () => workbook.save(), dispose: () => { stopTheme(); aiFormula.dispose(); formulaGuard?.dispose(); univer.dispose(); },
       // @ in a cell, in the formula bar and in a shape, on a workbook shared through the workspace server (MN2).
-      ...(together && !options.view && !options.presentation ? { mentionHost: { kind: "sheet" as const, injector: univer.__getInjector(), shapes: () => shapeTexts(univerAPI, workbook.getSheets().flatMap((sheet) => sheet.getShapes())) } } : {}),
+      ...(together && !options.view && !options.presentation ? { mentionHost: { kind: "sheet" as const, isCommentEditor, injector: univer.__getInjector(), shapes: () => shapeTexts(univerAPI, workbook.getSheets().flatMap((sheet) => sheet.getShapes())) } } : {}),
       exchange: {
         imports: ["xlsx", "xls", "csv", "tsv"],
         importFile: (source) => univerAPI.importSheetToSnapshotAsync(source),

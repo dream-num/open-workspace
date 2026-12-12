@@ -195,10 +195,10 @@ interface RecalledDraft extends RecalledText {
   expiresAt: number;
 }
 
-export function Conversation({ storage, id, thread, message, ask, me, catalog, translation, pauseDurations, ephemeralPolicy, onStartEphemeral, quickReactions, onQuickReactionUsed, hasMailbox, hasTasks, onLeft, onChanged }: {
+export function Conversation({ storage, id, thread, message, ask, me, catalog, translation, pauseDurations, ephemeralPolicy, onStartEphemeral, quickReactions, onQuickReactionUsed, onQuickReactionUnavailable, hasMailbox, hasTasks, onLeft, onChanged }: {
   storage: ChatStorage; id: string; thread?: string; message?: string; ask?: string; me: string; catalog: WorkspaceFile[]; translation?: TranslationOffer;
   pauseDurations?: readonly number[]; ephemeralPolicy?: EphemeralPolicy; onStartEphemeral?(person: ChatPerson): void;
-  quickReactions?: readonly string[]; onQuickReactionUsed?(emoji: string): void; hasMailbox?: boolean; hasTasks?: boolean;
+  quickReactions?: readonly string[]; onQuickReactionUsed?(emoji: string): void; onQuickReactionUnavailable?(emoji: string): void; hasMailbox?: boolean; hasTasks?: boolean;
   onLeft(): void; onChanged(): void;
 }) {
   const t = useT();
@@ -904,9 +904,10 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
       ...(automatic ? { automatic } : {}),
     } : {}),
     quickReactions,
+    onQuickReactionUnavailable,
     react: (entry, emoji, on) => {
-      if (on) onQuickReactionUsed?.(emoji);
       void chatApi.react(id, entry.id, emoji, on).then((fresh) => {
+        if (on) onQuickReactionUsed?.(emoji);
         applyMessage(fresh);
       }, (failure) => setError(errorText(failure)));
     },

@@ -26,6 +26,8 @@ import type { EditorContext, EditorSession, MountEditor } from "./session";
 import { commandEntry, exportEntry, fileMenu, fullScreen, helpMenu, undoRedo, watermarkMenu } from "./shared";
 import { session as readAccountSession } from "@open-workspace/client-core/account";
 import { callCapability } from "@open-workspace/client-core/capabilities";
+import { translate } from "@open-workspace/client-core/i18n";
+import { recentPeople, searchPeople } from "@open-workspace/client-core/people/directory";
 import {
   hasDecisionEvidencePicker,
   openDecisionEvidencePicker,
@@ -36,6 +38,7 @@ import { ClipboardList } from "@open-workspace/client-core/ui/icons";
 import type { MenuGroup } from "@open-workspace/client-core/ui/menu";
 import type { ToolEntry } from "@open-workspace/client-core/ui/Toolbar";
 import { buildBaseRecordEvidenceTarget, formatBaseRecordSummary } from "./evidence-anchor";
+import { basePeopleProvider } from "./base-people";
 import { phoneFor } from "./phone";
 
 const localePacks = {
@@ -130,8 +133,14 @@ export const mount: MountEditor<BaseSession> = async (container, file, data, opt
     univer.registerPlugin(UniverBasesPlugin);
     // A collaborated Base has one save status, the shell's (collaboration.css), and keeps attachments on the server,
     // through the collaboration client.
+    const account = together ? await readAccountSession().catch(() => undefined) : undefined;
     univer.registerPlugin(UniverBasesUIPlugin, {
-      workbench: { footer: false, collaborationStatus: !together }, ...(together ? { override: [[IAttachmentIoService, null]] } : {}),
+      workbench: { footer: false, collaborationStatus: !together },
+      ...(together ? {
+        override: [[IAttachmentIoService, null]],
+        peopleProvider: basePeopleProvider(searchPeople, recentPeople, translate("workspace.people.guest", locale),
+          account ? account.defaultAvatarStyle : "initials"),
+      } : {}),
     });
     univer.registerPlugin(UniverBaseDashboardUIPlugin);
     univer.registerPlugin(UniverBasesThreadCommentUIPlugin);
@@ -141,9 +150,9 @@ export const mount: MountEditor<BaseSession> = async (container, file, data, opt
 
     const api = newAPI();
     stopTheme = syncEditorTheme(api);
-    dressComments(univer, container, locale);
+    const isCommentEditor = dressComments(univer, api, container, locale);
     type Snapshot = NonNullable<Parameters<typeof api.createBase>[0]>;
-    if (together) await together.prepare(univer, "base", options, file, container);
+    if (together) await together.prepare(univer, api, "base", options, file, container);
     const loaded = together && await together.loadUnit(univer, "base", file.id, !options.view) ? api.getBase(file.id) : null;
     if (together && !loaded) throw new Error("The workspace server could not give this smart table.");
     const base = loaded || api.createBase({ ...(data as Snapshot | undefined ?? getBasesEmptySnapshot(file.id)), id: file.id, name: file.name });
@@ -167,7 +176,7 @@ export const mount: MountEditor<BaseSession> = async (container, file, data, opt
       },
       ...(together ? { collaboration: together.collaborationState(univer, api, file.id, joined!.openHistory) } : {}),
       // @ in a comment, on a smart table shared through the workspace server (MN3).
-      ...(together && !options.view ? { mentionHost: { kind: "base" as const, injector: univer.__getInjector() } } : {}),
+      ...(together && !options.view ? { mentionHost: { kind: "base" as const, isCommentEditor, injector: univer.__getInjector() } } : {}),
       async focusPassage({ anchor }) {
         if (anchor.kind !== "baseRecord" || !base.getTableById(anchor.tableId)?.getRecordById(anchor.recordId)) return false;
         const ui = api.getBaseUI();

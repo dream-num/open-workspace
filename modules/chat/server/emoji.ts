@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { CHAT_EMOJI_BYTES, CHAT_EMOJI_NAME, CHAT_EMOJI_PATH, imageEmojiPattern, type ChatEmoji, type ChatEmojiList } from "@open-workspace/chat-contracts";
+import { CHAT_EMOJI_BYTES, CHAT_EMOJI_NAME, CHAT_EMOJI_PATH, imageEmojiPattern, imageEmojiUrl, type ChatEmoji, type ChatEmojiList } from "@open-workspace/chat-contracts";
 import { blocks, type Inline, type Mention } from "@open-workspace/chat-contracts/text";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -36,6 +36,12 @@ export function createEmojiService(repository: ChatRepository, settings: ChatSet
   }
 
   return {
+    async available(workspace: string, token: string) {
+      if (!imageEmojiUrl(token)) return false;
+      if (!token.startsWith(":org_")) return true;
+      return (await repository.emoji(workspace, token.slice(5, -1)))?.status === "approved";
+    },
+
     async list(context: ExecutionContext): Promise<ChatEmojiList> {
       const rows = await repository.emojis(context.workspace, context.actor.id, administers(context.role));
       const items: ChatEmoji[] = [];

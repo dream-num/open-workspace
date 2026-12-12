@@ -1,11 +1,14 @@
 import type { ImageCategory, ImagePack } from "@open-workspace/chat-contracts";
+import type { EmojiPickerProps } from "@open-workspace/client-core/emoji";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { composing } from "@open-workspace/client-core/text";
 import { Search, Star, X } from "@open-workspace/client-core/ui/icons";
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { animatedEmoji, EmojiGlyph } from "./AnimatedEmoji";
 import { EmojiUpload, useOrganizationEmoji } from "./OrganizationEmoji";
 import type { EmojiGroup } from "./emoji-catalog";
+
+import "./emoji-picker.css";
 
 const packs = [["unicode", "chat.emoji.standard"], ["anim", "chat.emoji.animated"], ["3d", "chat.emoji.threeD"], ["org", "chat.emoji.org"]] as const;
 type Pack = "unicode" | ImagePack | "org";
@@ -27,7 +30,7 @@ const popular = [
 ];
 type Catalog = typeof import("./emoji-catalog");
 
-export function EmojiPicker({ trigger, onPick, onClose }: { trigger: RefObject<HTMLButtonElement | null>; onPick: (emoji: string) => void; onClose: () => void }) {
+export function EmojiPicker({ trigger, onPick, onClose, beside, unicodeOnly = false }: EmojiPickerProps) {
   const t = useT();
   const locale = useLocale();
   const panel = useRef<HTMLDivElement>(null);
@@ -41,14 +44,15 @@ export function EmojiPicker({ trigger, onPick, onClose }: { trigger: RefObject<H
   const [imageGroup, setImageGroup] = useState<ImageCategory | "featured">("featured");
   const [limit, setLimit] = useState(pageSize);
   const needle = query.trim().toLowerCase();
-  const { list, reload } = useOrganizationEmoji(pack === "org" || Boolean(needle));
+  const { list, reload } = useOrganizationEmoji(!unicodeOnly && (pack === "org" || Boolean(needle)));
   const org = list?.items.filter(item => item.status === "approved").map(item => `:org_${item.name}:`) ?? [];
   const featured = pack === "unicode" && group === "featured" && !needle;
   const large = !needle && (pack === "3d" || pack === "anim");
   let results: string[];
   if (needle) {
     const term = needle.replaceAll(" ", "_");
-    results = [...(catalog?.findEmoji(group, needle) ?? []), ...org.filter(token => token.includes(term))];
+    const matches = catalog?.findEmoji(group, needle) ?? [];
+    results = unicodeOnly ? matches.filter(value => !value.startsWith(":")) : [...matches, ...org.filter(token => token.includes(term))];
   } else if (pack === "org") results = org;
   else if (pack !== "unicode") results = catalog?.imagePage(pack, imageGroup) ?? [];
   else results = featured ? [...animatedEmoji, ...popular] : catalog?.findEmoji(group, "") ?? [];
@@ -64,16 +68,26 @@ export function EmojiPicker({ trigger, onPick, onClose }: { trigger: RefObject<H
     element.showPopover?.();
     const viewport = window.visualViewport;
     function position() {
-      const anchor = trigger.current?.getBoundingClientRect();
-      if (!anchor) return;
+      const button = trigger.current;
+      if (!button) return;
+      const anchor = button.getBoundingClientRect();
+      const card = beside?.(button)?.getBoundingClientRect();
+      const left = viewport?.offsetLeft ?? 0;
       const top = viewport?.offsetTop ?? 0;
       const height = viewport?.height ?? window.innerHeight;
       const width = viewport?.width ?? window.innerWidth;
       element.style.maxHeight = `${height - 16}px`;
+      const maxX = left + width - element.offsetWidth - 8;
+      const maxY = top + height - element.offsetHeight - 8;
       const above = anchor.top - element.offsetHeight - 8;
-      const y = above >= top + 8 ? above : Math.min(anchor.bottom + 8, top + height - element.offsetHeight - 8);
-      element.style.top = `${Math.max(top + 8, y)}px`;
-      element.style.left = `${Math.max(8, Math.min(anchor.left - 12, width - element.offsetWidth - 8))}px`;
+      let x = anchor.left - 12;
+      let y = above >= top + 8 ? above : anchor.bottom + 8;
+      if (card && (card.left >= left + element.offsetWidth + 16 || card.right + 8 <= maxX)) {
+        x = card.left >= left + element.offsetWidth + 16 ? card.left - element.offsetWidth - 8 : card.right + 8;
+        y = (anchor.top + anchor.bottom - element.offsetHeight) / 2;
+      }
+      element.style.top = `${Math.max(top + 8, Math.min(y, maxY))}px`;
+      element.style.left = `${Math.max(left + 8, Math.min(x, maxX))}px`;
     }
     position();
     if (window.matchMedia("(pointer: coarse)").matches) panel.current?.focus({ preventScroll: true });
@@ -86,7 +100,7 @@ export function EmojiPicker({ trigger, onPick, onClose }: { trigger: RefObject<H
       window.removeEventListener("scroll", position, true);
       viewport?.removeEventListener("resize", position);
     };
-  }, [trigger]);
+  }, [beside, trigger]);
   useEffect(() => {
     const away = (event: Event) => {
       const target = event.target as Node;
@@ -144,10 +158,10 @@ export function EmojiPicker({ trigger, onPick, onClose }: { trigger: RefObject<H
       </select>}
       <button type="button" aria-label={t("chat.close")} onClick={() => { onClose(); trigger.current?.focus(); }}><X size={18}/></button>
     </div>
-    <div className="ch-emoji-packs" role="group" aria-label={t("chat.emoji.categories")}>
+    {!unicodeOnly && <div className="ch-emoji-packs" role="group" aria-label={t("chat.emoji.categories")}>
       {packs.map(([id, label]) => <button key={id} type="button" aria-pressed={pack === id && !needle}
         onClick={() => { setPack(id); setImageGroup("featured"); setQuery(""); }}>{t(label)}</button>)}
-    </div>
+    </div>}
     {large && <div className="ch-emoji-categories ch-emoji-topics" role="group" aria-label={t("chat.emoji.categories")}>
       {imageCategories.map(([id, label, icon]) => <button type="button" key={id} aria-label={t(label)} title={t(label)}
         aria-pressed={imageGroup === id} onClick={() => setImageGroup(id)}>

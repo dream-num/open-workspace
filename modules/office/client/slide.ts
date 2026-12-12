@@ -256,8 +256,8 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, op
 
     const api = FUniver.newAPI(univer);
     stopTheme = syncEditorTheme(api);
-    dressComments(univer, container, locale);
-    if (together) await together.prepare(univer, "slide", options, file, container);
+    const isCommentEditor = dressComments(univer, api, container, locale);
+    if (together) await together.prepare(univer, api, "slide", options, file, container);
     const loaded = together && await together.loadUnit(univer, "slide", file.id, !options.view) ? api.getPresentation(file.id) : null;
     if (together && !loaded) throw new Error("The workspace server could not give this presentation.");
     const template = localTemplate(file.templateId, locale);
@@ -361,7 +361,7 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, op
       readOnly: (locked) => setSlidePermissionValue(permissionService, file.id, file.id, UnitAction.Edit, !locked),
       ...(together ? { collaboration: together.collaborationState(univer, api, file.id, joined!.openHistory) } : {}),
       // @ in a shape, a text box, a placeholder or a table's cell, on a presentation shared through the workspace server (MN2).
-      ...(together && !options.view && !options.presentation ? { mentionHost: { kind: "slide" as const, injector, shapes: () => shapeTexts(api, deck.getSlides().flatMap((slide) => [
+      ...(together && !options.view && !options.presentation ? { mentionHost: { kind: "slide" as const, isCommentEditor, injector, shapes: () => shapeTexts(api, deck.getSlides().flatMap((slide) => [
         ...slide.getElements(),
         ...slide.getTables().flatMap((table) => Array.from({ length: table.getRowCount() * table.getColumnCount() }, (_, at) => table.getCell(Math.floor(at / table.getColumnCount()), at % table.getColumnCount()))
           .filter((cell) => cell !== null)),

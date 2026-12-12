@@ -95,6 +95,78 @@ test("PAT-01: the people in the place first, then recent ones, then the director
   assert.equal(empty.more, true);
 });
 
+test("directory pages keep the search order and count only visible matches", async () => {
+  const { directory } = await setup();
+  const ada = context("ada", "owner");
+  const search = { query: "gr", among: ["greta"], limit: 2 };
+  const first = await directory.search(search, ada);
+  assert.deepEqual(ids(first.results), ["person:greta", "person:bob"]);
+  assert.equal(first.more, true);
+  const next = await directory.search({ ...search, offset: 2 }, ada);
+  assert.deepEqual(ids(next.results), ["person:grace", "group:g-sales"]);
+  assert.equal(next.more, false);
+  assert.deepEqual(await directory.search({ offset: 1 }, context("vera", "guest")), { results: [], more: false });
+});
+
+test("exact directory matches honor visibility, kind and search filters without returning an agent's owner", async () => {
+  const { repository } = await setup();
+  await repository.updateDirectoryProfile("default", "bob", { hiddenFromDirectory: true });
+  await repository.putGroup({ workspace: "default", id: "dept", name: "Department", kind: "department", departmentId: "hidden", createdAt: 1 });
+  const directory = peopleDirectory(repository, {
+    places: () => [{ module: "chat", peopleSharedWith: async () => ["grace"] }],
+    agents: () => [{ module: "copilot", agents: async () => [
+      { id: "ag", name: "Grace's agent", of: "grace" }, { id: "ab", name: "Bob's agent", of: "bob" },
+    ] }],
+    visibleDepartments: async () => new Set(),
+  });
+  const member = context("wen", "member");
+  const input = { ids: ["ag", "ab", "sam", "olga", "missing", "bob", "dept", "g-sales", "g-sales"], among: ["grace"] };
+  assert.deepEqual(ids((await directory.search(input, member)).results), ["group:g-sales", "agent:ag"]);
+  assert.deepEqual(await directory.search({ ...input, query: "growth", kinds: ["person"] }, member), { results: [], more: false });
+  assert.deepEqual(ids((await directory.search({ ...input, ids: [...input.ids, "grace", "greta"] }, context("vera", "guest"))).results), ["person:grace"]);
+  assert.deepEqual(ids((await directory.search({ ids: ["bob"] }, context("ada", "owner"))).results), ["person:bob"]);
+});
+
+test("exact directory requests batch only the requested ids and never read a whole directory for an empty list", async () => {
+  const { repository } = await setup();
+  const calls: (string[] | undefined)[] = [];
+  const directory = peopleDirectory({
+    ...repository,
+    members: (workspace, selected) => { calls.push(selected); return repository.members(workspace, selected); },
+    groups: (workspace, selected) => { calls.push(selected); return repository.groups(workspace, selected); },
+  }, { places: () => [], agents: () => [] });
+  const member = context("wen", "member");
+  assert.deepEqual(await directory.search({ ids: [] }, member), { results: [], more: false });
+  assert.deepEqual(ids((await directory.search({ kinds: ["person"], ids: ["grace", "grace", "sam"] }, member)).results), ["person:grace"]);
+  assert.deepEqual(ids((await directory.search({ kinds: ["group"], ids: ["g-sales"] }, member)).results), ["group:g-sales"]);
+  assert.deepEqual(calls, [["grace", "sam"], ["g-sales"]]);
+});
+
+test("directory paging retains late ranking matches and skips later kinds when a person page has more", async () => {
+  const { repository } = await setup();
+  const grace = (await repository.member("default", "grace"))!;
+  const entries = Array.from({ length: 10_000 }, (_, i) => {
+    const id = String(9999 - i).padStart(4, "0");
+    return { ...grace, userId: id, name: `Member ${id}` };
+  });
+  let groupsRead = 0;
+  const directory = peopleDirectory({
+    ...repository,
+    members: async () => entries,
+    groups: async () => { groupsRead++; return []; },
+  }, { places: () => [], agents: () => [] });
+  const input = { among: ["7000"], recent: ["8000"], limit: 3 };
+  const member = context("wen", "member");
+  const first = await directory.search(input, member);
+  assert.deepEqual(ids(first.results), ["person:7000", "person:8000", "person:0000"]);
+  assert.equal(first.more, true);
+  assert.deepEqual(ids((await directory.search({ ...input, offset: 3 }, member)).results), ["person:0001", "person:0002", "person:0003"]);
+  assert.equal(groupsRead, 0);
+  const last = await directory.search({ ...input, offset: 9999 }, member);
+  assert.deepEqual(ids(last.results), ["person:9999"]);
+  assert.equal(last.more, false);
+});
+
 test("PAT-02: a guest finds only the people they share a place with, and themselves; no group, no agent; no place, nobody else", async () => {
   const agents: AgentSource[] = [{ module: "copilot", agents: async () => [{ id: "agent-grace", name: "Grace's agent", of: "grace" }] }];
   const alone = await setup([], agents);

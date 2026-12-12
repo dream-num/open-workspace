@@ -1,4 +1,5 @@
 import { CustomRangeType, type ICellData, type IDocumentBody, type IDocumentData, type IMutationInfo, type IWorkbookData } from "@univerjs/core";
+import type { IBoardData, IBoardPageElement } from "@univerjs-pro/boards";
 import { RevertRevisionMutation } from "@univerjs-pro/collaboration";
 import type { ISlideData } from "@univerjs-pro/slides";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -12,6 +13,7 @@ import { GET_LIMIT, peopleCapabilities } from "@open-workspace/core/people";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
+import { visibleBoardPages } from "./knowledge-comments.ts";
 
 /*
  * Mentions in the text of Office documents, read on the server (MN2; decision 0094, points 4 and 6). A mention is a
@@ -22,7 +24,7 @@ import type { Memberships } from "@open-workspace/server-core/memberships";
  * mention is taken for it: the page only writes the field, as it writes any text.
  *
  * The same form is read wherever the editors keep text: a document's segments, a workbook's cells, and the text of shapes,
- * which Slides keeps in the slide's elements and Docs and Sheets in a resource of the snapshot.
+ * which Slides and Boards keep in page elements and Docs and Sheets in a resource of the snapshot.
  *
  * Before anyone is told, the person named must be a member of the organization and may read the document; the
  * notifications module asks the second again when the delay ends. A field forced into a formula is refused where a
@@ -176,11 +178,41 @@ export function presentationMentions(unit: string, data: ISlideData | undefined)
   return found;
 }
 
+/** Board text boxes and shape labels keep their rich text in different places. */
+export function boardTextBody(element: IBoardPageElement | null): IDocumentBody | undefined {
+  if (element?.type === "text") return element.textData?.body;
+  if (element?.type === "shape") {
+    const text = element.shapeData?.shapeText;
+    if (text && typeof text === "object" && "dataModel" in text) return text.dataModel?.doc?.body;
+  }
+}
+
+/** Only the rich text of visible board shapes and text boxes can hold a picked mention. */
+function boardMentions(unit: string, data: IBoardData | undefined): FoundMention[] {
+  if (!data) return [];
+  const found: FoundMention[] = [];
+  for (const [pageId, page] of visibleBoardPages(data)) {
+    for (const elementId of page.elementOrder ?? []) {
+      const element = page.elements?.[elementId];
+      if (!element || element.visible === false) continue;
+      const body = boardTextBody(element);
+      if (body) found.push(...mentionsIn(unit, body, "shape", { pageId, elementId }));
+    }
+  }
+  return found;
+}
+
 /** The kinds of document whose text is read for mentions. */
-export type MentioningKind = "doc" | "sheet" | "slide";
+export type MentioningKind = "doc" | "sheet" | "slide" | "board";
 /** A document's mentions, of the kind its unit is. */
-export const mentionsOf = (kind: MentioningKind, unit: string, data: unknown): FoundMention[] =>
-  kind === "doc" ? documentMentions(unit, data as IDocumentData) : kind === "sheet" ? workbookMentions(unit, data as IWorkbookData) : presentationMentions(unit, data as ISlideData);
+export function mentionsOf(kind: MentioningKind, unit: string, data: unknown): FoundMention[] {
+  switch (kind) {
+    case "doc": return documentMentions(unit, data as IDocumentData);
+    case "sheet": return workbookMentions(unit, data as IWorkbookData);
+    case "slide": return presentationMentions(unit, data as ISlideData);
+    case "board": return boardMentions(unit, data as IBoardData);
+  }
+}
 
 /**
  * One mention once per person and anchor, the unit and the mention's id: a field copied into a second cell, pasted, put
@@ -201,6 +233,7 @@ export function compareMentions(before: readonly FoundMention[], after: readonly
 const SHEET_REMOVALS = new Set(["sheet.mutation.set-range-values", "sheet.mutation.remove-rows", "sheet.mutation.remove-col", "sheet.mutation.remove-sheet",
   "sheet.mutation.move-range", "sheet.mutation.remove-shape", "sheet.mutation.update-shape-data"]);
 const DOC_REMOVALS = new Set(["doc.mutation.remove-shape", "doc.mutation.update-shape-data"]);
+const BOARD_REMOVALS = new Set(["board.mutation.update-element", "board.mutation.remove-element", "board.mutation.remove-element-only"]);
 /** A presentation's mutations that touch no text of an element: where it is, what is in view, how the deck looks. */
 const SLIDE_ASIDE = new Set(["slide.mutation.add-slide-page", "slide.mutation.move-slide-page", "slide.mutation.set-element-order", "slide.mutation.set-group", "slide.mutation.cancel-group",
   "slide.mutation.set-slide-page-size", "slide.mutation.set-slide-speaker-notes", "slide.mutation.set-theme", "slide.mutation.set-slide-transition",
@@ -218,6 +251,7 @@ export function mayChangeMentions(kind: MentioningKind, mutations: readonly IMut
     if (text.includes(OFFICE_MENTION_FIELD)) return true;
     if (kind === "sheet" && SHEET_REMOVALS.has(mutation.id)) return true;
     if (kind === "doc" && DOC_REMOVALS.has(mutation.id)) return true;
+    if (kind === "board" && BOARD_REMOVALS.has(mutation.id)) return true;
     // A document's edits: a deletion, or a JSON1 removal or replacement of a part of the document.
     if (kind === "doc" && mutation.id === "doc.mutation.rich-text-editing" && /"t":"d"|"r":/.test(text)) return true;
     if (kind === "slide" && !SLIDE_ASIDE.has(mutation.id)) {
@@ -363,7 +397,7 @@ export interface MentionTelling {
  * author: a field written by hand with any member's id names nobody the author could not have picked. Without the
  * capability, the members of the organization; without the directory, nobody.
  */
-export async function findable(telling: Omit<MentionTelling, "events">, author: Omit<ExecutionContext, "scopes">, people: string[]): Promise<Set<string>> {
+export async function findable(telling: Omit<MentionTelling, "events">, author: Omit<ExecutionContext, "scopes">, people: string[], kind: "person" | "group" = "person"): Promise<Set<string>> {
   if (!people.length) return new Set();
   const registry = telling.capabilities?.();
   if (registry && registry.definitions().some((definition) => definition.id === PEOPLE_GET)) {
@@ -375,7 +409,7 @@ export async function findable(telling: Omit<MentionTelling, "events">, author: 
       const found = new Set<string>();
       for (let at = 0; at < people.length; at += GET_LIMIT) {
         const { people: cards } = await registry.execute(PEOPLE_GET, { ids: people.slice(at, at + GET_LIMIT) }, { ...author, role, scopes: ["read"], channel: "automation" }) as { people: { id: string; kind?: string }[] };
-        for (const card of cards) if (card.kind === undefined || card.kind === "person") found.add(card.id);
+        for (const card of cards) if ((card.kind ?? "person") === kind) found.add(card.id);
       }
       return found;
     } catch (error) {
@@ -384,7 +418,7 @@ export async function findable(telling: Omit<MentionTelling, "events">, author: 
       throw error;
     }
   }
-  if (!telling.memberships) return new Set();
+  if (kind === "group" || !telling.memberships) return new Set();
   return new Set((await telling.memberships.people(author.workspace, people)).map((person) => person.id));
 }
 

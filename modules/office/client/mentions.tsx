@@ -6,16 +6,19 @@ import {
 } from "@univerjs/core";
 import { DocSelectionManagerService, RichTextEditingMutation, SetTextSelectionsOperation, type IRichTextEditingMutationParams } from "@univerjs/docs";
 import { DocCanvasPopManagerService, IEditorService, ReplaceSelectionCommand } from "@univerjs/docs-ui";
-import { ComponentManager, IShortcutService, KeyCode } from "@univerjs/ui";
+import type { FUniver } from "@univerjs/core/facade";
+import { IShortcutService, KeyCode, MetaKeys } from "@univerjs/ui";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { MentionNotice, mentionMade } from "@open-workspace/client-core/people/MentionNotice";
 import { PeopleList, usePeopleSearch, type PickerEntry } from "@open-workspace/client-core/people/PeoplePicker";
+import { Bell, BellOff } from "@open-workspace/client-core/ui/icons";
 import { rememberPick } from "@open-workspace/client-core/people/directory";
 import { FILE_RESOURCE_TYPE } from "@open-workspace/core/files";
 import { mentionHoldCapabilities, type PendingMention, type PendingMentions } from "@open-workspace/core/mention";
 import { officeMentionAnchorOf } from "@open-workspace/core/office-mention";
 import { watchMentionCards } from "./mention-cards";
+import { watchMentionSetting, type MentionSetting } from "./mention-preference";
 import { mentionAccess } from "./mention-access";
 import { commentMentionField } from "./comment-mention-field";
 import { isShapeEditor, type ShapeText } from "./mention-shapes";
@@ -25,7 +28,7 @@ import "./mentions.css";
 /*
  * @ in the text of the editors (MN2; decision 0094, points 1 and 4; PEO-003, PEO-004). Typing @ at the start of a word
  * in a document's body, header or footer, in a cell or in the formula bar, or in the text of a shape of any of the
- * three editors, opens the workspace's one mention panel, the
+ * four editors, opens the workspace's one mention panel, the
  * people list Chat and To-dos use, filled from the directory; picking a person replaces the @ and what followed it by a
  * `FIELD` with the person's id in its instruction (mention-text.ts). In a cell that is a formula the panel does not open.
  *
@@ -42,23 +45,26 @@ import "./mentions.css";
 
 /**
  * Where the editors take mentions: the document's own text, a cell's editor and the formula bar, the text of shapes, and
- * the comments of all five. A smart table and a whiteboard take them in comments alone.
+ * the comments of all five.
  */
 export interface MentionHost {
   kind: "doc" | "sheet" | "slide" | "base" | "board";
   injector: Injector;
+  isCommentEditor(editorId: string): boolean;
+  /** Hosts that reuse one editor for other types of content can narrow which shapes accept mentions. */
+  isShapeEditor?(editorId: string): boolean;
   /** The texts of the document's shapes, for Undo to take a mention out of them. */
   shapes?(): ShapeText[];
 }
 
 interface Asking { editorId: string; segmentId: string; query: MentionQuery; sheetCell: boolean }
-interface PanelState { asking?: Asking; active: number; results: PickerEntry[] }
+interface PanelState { setting?: MentionSetting; asking?: Asking; active: number; results: PickerEntry[] }
 
 const PANEL = "workspace.office.mention-panel";
 const SHEET_EDITORS = new Set([DOCS_NORMAL_EDITOR_UNIT_ID_KEY, DOCS_FORMULA_BAR_EDITOR_UNIT_ID_KEY]);
 
 /** The panel and the notice for one open document; answers how to stop them. */
-export function watchMentions(container: HTMLElement, host: MentionHost, file: { id: string }): () => void {
+export function watchMentions(container: HTMLElement, host: MentionHost, file: { id: string }, api: FUniver): () => void {
   const { injector } = host;
   const access = mentionAccess(container, file.id);
   const commands = injector.get(ICommandService);
@@ -71,6 +77,7 @@ export function watchMentions(container: HTMLElement, host: MentionHost, file: {
   let state: PanelState = { active: 0, results: [] };
   const listeners = new Set<() => void>();
   const set = (next: Partial<PanelState>) => { state = { ...state, ...next }; for (const listener of [...listeners]) listener(); };
+  const preference = watchMentionSetting(api, (setting) => set({ setting }));
   const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
   /** The @ a person closed the panel on with Escape: it stays closed until they type another. */
   let dismissed: { editorId: string; segmentId: string; at: number } | undefined;
@@ -134,26 +141,38 @@ export function watchMentions(container: HTMLElement, host: MentionHost, file: {
     if (!asked || entry.kind !== "person" || !writableName(entry.name)) return;
     const now = askingIn(asked.editorId);
     if (!now || now.query.start !== asked.query.start || now.segmentId !== asked.segmentId) { close(); return; }
+    const inComment = host.isCommentEditor(now.editorId);
     const person = { id: entry.id, name: entry.name };
+    const quiet = state.setting?.quiet ?? true;
+    // A person may keep typing while Drive checks access. Only replace the original query.
+    const original = caretIn(now.editorId)?.body?.dataStream;
     const choice = await access.choose(person, close, () => {
       const current = state.asking;
       return current?.editorId === now.editorId && current.segmentId === now.segmentId
-        && current.query.start === now.query.start && current.query.caret === now.query.caret && current.query.search === now.query.search;
+        && current.query.start === now.query.start && current.query.search.startsWith(now.query.search);
     });
     if (choice === "cancel") return;
+    if (inComment && !host.isCommentEditor(now.editorId)) { close(); return; }
     const unit = instances.getUnit<DocumentDataModel>(now.editorId);
     const model = now.segmentId ? unit?.getSelfOrHeaderFooterModel(now.segmentId) : unit;
     const current = mentionQuery(model?.getBody(), now.query.caret, now.sheetCell);
     if (!current || current.start !== now.query.start || current.search !== now.query.search) { close(); return; }
+    const at = caretIn(now.editorId);
+    const extra = at && at.segmentId === now.segmentId ? at.caret - now.query.caret : 0;
+    if (extra > 0 && (original === undefined || at?.body?.dataStream.slice(at.caret) !== original.slice(now.query.caret))) {
+      close();
+      return;
+    }
     rememberPick(entry);
     writing = true;
     try {
-      const inComment = comments.holds(now.editorId);
-      const withoutNotifying = choice === "quiet";
+      const withoutNotifying = quiet || choice === "quiet";
+      const body = inComment ? comments.body(person, withoutNotifying) : mentionBody(person, { unit: file.id, mentionId: generateRandomId(12), withoutNotifying });
+      const end = now.query.start + body.dataStream.length + extra;
       const done = await commands.executeCommand(ReplaceSelectionCommand.id, {
         unitId: now.editorId, segmentId: now.segmentId,
         selection: { startOffset: now.query.start, endOffset: now.query.caret, collapsed: false },
-        body: inComment ? comments.body(person, withoutNotifying) : mentionBody(person, { unit: file.id, mentionId: generateRandomId(12), withoutNotifying }),
+        body, textRanges: extra > 0 ? [{ startOffset: end, endOffset: end, collapsed: true, segmentId: now.segmentId }] : undefined,
       });
       // A draft mentions nobody: the notice waits until the comment is sent.
       if (inComment || withoutNotifying) return;
@@ -174,7 +193,9 @@ export function watchMentions(container: HTMLElement, host: MentionHost, file: {
   const keyed = (key: string) => {
     if (!state.asking) return false;
     const { results, active } = state;
-    if (key === "ArrowDown" || key === "ArrowUp") {
+    if (key === "Alt+M") {
+      if (state.setting) void preference.toggle();
+    } else if (key === "ArrowDown" || key === "ArrowUp") {
       if (results.length) set({ active: (active + (key === "ArrowDown" ? 1 : results.length - 1)) % results.length });
     } else if (key === "Escape") {
       const { editorId, segmentId, query } = state.asking;
@@ -185,9 +206,9 @@ export function watchMentions(container: HTMLElement, host: MentionHost, file: {
   };
   const shortcuts = injector.get(IShortcutService);
   const keys: IDisposable[] = [commands.registerCommand({ id: KEY_COMMAND, type: CommandType.OPERATION, handler: (_accessor, params?: { key?: string }) => keyed(params?.key ?? "") }),
-    ...([[KeyCode.ENTER, "Enter"], [KeyCode.TAB, "Tab"], [KeyCode.ARROW_UP, "ArrowUp"], [KeyCode.ARROW_DOWN, "ArrowDown"], [KeyCode.ESC, "Escape"]] as const).map(([binding, key]) =>
+    ...([[KeyCode.ENTER, "Enter"], [KeyCode.TAB, "Tab"], [KeyCode.ARROW_UP, "ArrowUp"], [KeyCode.ARROW_DOWN, "ArrowDown"], [KeyCode.ESC, "Escape"], [MetaKeys.ALT | KeyCode.M, "Alt+M"]] as const).map(([binding, key]) =>
       shortcuts.registerShortcut({ id: KEY_COMMAND, binding, priority: 100_000, staticParameters: { key },
-        preconditions: () => Boolean(state.asking) && (key === "Escape" || key.startsWith("Arrow") ? true : Boolean(state.results[state.active])) }))];
+        preconditions: () => Boolean(state.asking) && (key === "Escape" || key === "Alt+M" || key.startsWith("Arrow") ? true : Boolean(state.results[state.active])) }))];
 
   /** The panel, in the SDK's popup: the workspace's own list of people. */
   function Panel() {
@@ -198,22 +219,31 @@ export function watchMentions(container: HTMLElement, host: MentionHost, file: {
     const results = found.results.filter((entry) => entry.kind === "person");
     useEffect(() => { set({ results, active: Math.min(state.active, Math.max(0, results.length - 1)) }); }, [found.results]); // eslint-disable-line react-hooks/exhaustive-deps
     if (!shown.asking) return null;
+    const setting = shown.setting;
+    const Icon = setting?.quiet ? BellOff : Bell;
     // The SDK's outside-click handler otherwise returns focus from the draft to its host editor after a mouse pick.
     return <div className="pp-popup office-mention-panel" data-testid="office-mention-panel" onClick={(event) => event.stopPropagation()}>
       <PeopleList id={`${id}-people`} label={t("workspace.people.mention")} results={results} active={shown.active} loading={found.loading} failed={found.failed}
         more={found.more} onPick={(entry) => void pick(entry)} onActive={(index) => set({ active: index })}/>
+      <button type="button" role="switch" className="office-mention-quiet" aria-checked={setting?.quiet ?? false}
+        aria-labelledby={`${id}-quiet`} aria-describedby={`${id}-hint`} aria-keyshortcuts="Alt+M" disabled={!setting || setting.saving}
+        onMouseDown={(event) => event.preventDefault()} onClick={() => void preference.toggle()}>
+        <Icon size={20} aria-hidden/>
+        <span><span id={`${id}-quiet`}>{t("office.mention.quiet")}</span>
+          <span id={`${id}-hint`} role={setting?.failed ? "alert" : undefined}>{t(setting?.failed ? "office.mention.quietError" : "office.mention.quietHint")}</span></span>
+      </button>
     </div>;
   }
-  const registered = injector.get(ComponentManager).register(PANEL, Panel);
+  const registered = api.registerComponent(PANEL, Panel);
 
   /* ---- comments, whose mentions are made when they are sent ---- */
   const comments = commentMentionField(injector, file, () => { showNotice(); window.setTimeout(mentionMade, 100); });
 
-  const stopCards = watchMentionCards(injector, file.id, comments.personOf);
+  const stopCards = watchMentionCards(injector, file.id, (unit, range) => host.isCommentEditor(unit) ? comments.personOf(range) : undefined);
 
   /* ---- what is typed, wherever the person types it ---- */
-  const inText = host.kind === "doc" || host.kind === "sheet" || host.kind === "slide";
-  const takes = (unitId: string) => comments.holds(unitId) || (inText && (unitId === file.id ? host.kind === "doc" : isShapeEditor(unitId) || (host.kind === "sheet" && SHEET_EDITORS.has(unitId))));
+  const shapeEditorForHost = host.isShapeEditor ?? isShapeEditor;
+  const takes = (unitId: string) => host.isCommentEditor(unitId) || (host.kind === "doc" && unitId === file.id) || (host.kind === "sheet" && SHEET_EDITORS.has(unitId));
   /** The shape editor that was typed in last. Its text is the shape's once the editor closes, so Undo looks there too. */
   let shapeEditor: string | undefined;
   let pending = 0;
@@ -228,8 +258,9 @@ export function watchMentions(container: HTMLElement, host: MentionHost, file: {
       const params = command.params as IRichTextEditingMutationParams | undefined;
       if (!params || params.isSync) return;
       forgetDismissed(params.unitId);
-      if (isShapeEditor(params.unitId)) shapeEditor = params.unitId;
-      if (takes(params.unitId)) later(params.unitId);
+      const shape = host.shapes && shapeEditorForHost(params.unitId);
+      if (shape) shapeEditor = params.unitId;
+      if (shape || takes(params.unitId)) later(params.unitId);
     } else if (command.id === SetTextSelectionsOperation.id && state.asking) {
       const unitId = (command.params as { unitId?: string } | undefined)?.unitId;
       if (unitId === state.asking.editorId) later(unitId);
@@ -299,7 +330,9 @@ export function watchMentions(container: HTMLElement, host: MentionHost, file: {
     root = createRoot(holder);
     root.render(<MentionNotice app="office" resource={{ type: FILE_RESOURCE_TYPE, id: file.id }} onUndone={(mentions) => void takeOut(mentions)}/>);
   };
-  void callCapability<PendingMentions>(mentionHoldCapabilities.pending)
+  // Base's native field picker does not open the text editor. Listen for its committed assignments too.
+  if (host.kind === "base") showNotice();
+  else void callCapability<PendingMentions>(mentionHoldCapabilities.pending)
     .then((answer) => { if (answer.mentions.some((mention) => mention.resource?.id === file.id)) showNotice(); })
     .catch(() => { /* Without the notifications module nothing is held, and there is nothing to show. */ });
 
@@ -308,6 +341,7 @@ export function watchMentions(container: HTMLElement, host: MentionHost, file: {
     for (const key of keys) key.dispose();
     typing.dispose();
     stopCards();
+    preference.stop();
     access.stop();
     comments.stop();
     close();

@@ -141,12 +141,16 @@ export interface PeopleSearchInput {
   query?: string;
   /** What the place accepts. All kinds when absent. */
   kinds?: DirectoryKind[];
+  /** Restrict matches to these visible directory IDs. An empty array matches nothing. */
+  ids?: string[];
   /** The people already in the place: the conversation, the document, the to-do. Ranked first; never widens what the caller finds. */
   among?: string[];
   /** The people the caller worked with recently, most recent first. Ranked next; never widens what the caller finds. */
   recent?: string[];
   /** At most this many, up to 50. 20 when absent. */
   limit?: number;
+  /** Skip this many visible matches in the same search order. */
+  offset?: number;
 }
 
 export interface PeopleSearchResult {
@@ -245,9 +249,11 @@ export const peopleCapabilities = {
       properties: {
         query: { type: "string", maxLength: 200, description: "What was typed. Empty lists the place, then recent people, then the directory." },
         kinds: { type: "array", items: { enum: [...directoryKinds] }, description: "What the place accepts; every kind when absent." },
+        ids: ids("Only match visible entries with these ids. An empty list matches nothing.", GET_LIMIT),
         among: ids("User ids of the people already in the place, ranked first. Never widens what the caller may find.", 500),
         recent: ids("User ids the caller worked with recently, most recent first, ranked next. Never widens what the caller may find.", 50),
         limit: { type: "integer", minimum: 1, maximum: SEARCH_LIMIT, description: "At most this many; 20 when absent." },
+        offset: { type: "integer", minimum: 0, description: "Skip this many visible matches in the same search order. Defaults to zero." },
       },
     },
     output: { type: "object", required: ["results", "more"], properties: { results: { type: "array", items: directoryEntrySchema }, more: { type: "boolean" } } },

@@ -124,6 +124,7 @@ const resourceKindFlags = {
   "office.worktree": true, // A branch of an Office document that can be edited and submitted for merge.
   "office.export": true, // The provenance and format of an exported Office file.
   "office.branding": true, // An organization's default document branding and themes.
+  "office.preference": true, // The caller's personal Office editor preferences.
   "office.template": true, // An organization template in the template gallery.
   "sites.site": true, // A Site with its files, draft, previews, releases and publication audience.
   "sites.binding": true, // A Site's binding to a spreadsheet, including the records it exposes.

@@ -1,4 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import * as commentUi from "@univerjs/thread-comment-ui";
+import { UniverCommentService } from "@univerjs-pro/collaboration-comment-service";
 import { api, call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
 import { menu, saved } from "./support/workspace";
 
@@ -11,7 +13,7 @@ import { menu, saved } from "./support/workspace";
  */
 
 interface Listed { notifications: { title: string; app: string; category: string }[] }
-interface Threads { threads: { threadId: string; comments: { commentId: string; author: { id: string }; text: string; mentions: { person: { id: string } }[] }[] }[] }
+interface Threads { threads: { threadId: string; comments: { commentId: string; replyToCommentId?: string; author: { id: string }; text: string; mentions: { person: { id: string } }[] }[] }[] }
 
 const DELAY_KEY = "notifications.mention.delaySeconds";
 const DELAY_SECONDS = 12;
@@ -51,18 +53,31 @@ async function reply(thread: Locator, text: string) {
 }
 
 let accounts: Page[];
+const originallyQuiet: Page[] = [];
 let ada: string, grace: string;
 test.beforeAll(async ({ browser }, info) => {
   info.setTimeout(120_000);
   accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
   const [hedy, adaPage, gracePage] = accounts;
+  // These notification assertions require opt-in even when the test directory retained an earlier choice.
+  for (const page of [adaPage, gracePage]) {
+    if ((await call<{ quiet: boolean }>(page, "office.mention.preference.get")).quiet) {
+      originallyQuiet.push(page);
+      await call(page, "office.mention.preference.set", { quiet: false });
+    }
+  }
   ada = await idOf(adaPage);
   grace = await idOf(gracePage);
   await call(hedy, "admin.setting.change", { key: DELAY_KEY, value: DELAY_SECONDS, expectedVersion: await version(hedy) });
 });
 test.afterAll(async () => {
   if (accounts?.[0]) await call(accounts[0], "admin.setting.change", { key: DELAY_KEY, expectedVersion: await version(accounts[0]) }).catch(() => {});
-  await closeAccounts(accounts ?? []);
+  try {
+    for (const page of originallyQuiet) await call(page, "office.mention.preference.set", { quiet: true });
+  } finally {
+    originallyQuiet.length = 0;
+    await closeAccounts(accounts ?? []);
+  }
 });
 
 test("Docs: someone who may only comment mentions a person in a new thread; the panel's keys send nothing and keep the draft, nobody is told before it is sent, and the mention reaches the other's editor", async () => {
@@ -124,7 +139,20 @@ test("Docs: someone who may only comment mentions a person in a new thread; the 
     await visit(page, `#/file/${doc.id}`);
     await saved(page, 60_000);
     await openComments(page);
-    await expect(card(page, "Ask").locator("span.univer-text-primary-600")).toHaveText(/^@Ada Lovelace\s*$/, { timeout: 20_000 });
+    const thread = card(page, "Ask");
+    if ("THREAD_COMMENT_EDITOR_COMPONENT" in commentUi) {
+      const mention = thread.getByRole("button", { name: "@Ada Lovelace", exact: true });
+      const profile = page.getByRole("dialog", { name: "Ada Lovelace", exact: true });
+      if (page === adaPage) await mention.hover();
+      else await mention.focus();
+      await expect(profile.locator(".pc-name")).toHaveText("Ada Lovelace");
+      await expect(mention).toHaveAttribute("aria-expanded", "true");
+      await mention.press("Escape");
+      await expect(profile).toHaveCount(0);
+      await expect(mention).toHaveAttribute("aria-expanded", "false");
+    } else {
+      await expect(thread.locator("span.univer-text-primary-600")).toHaveText(/^@Ada Lovelace\s*$/, { timeout: 20_000 });
+    }
   }
   const author = card(adaPage, "Ask").getByRole("button", { name: "Grace Hopper", exact: true }).first();
   await author.hover();
@@ -138,6 +166,168 @@ test("Docs: someone who may only comment mentions a person in a new thread; the 
   await card(gracePage, "Ask").getByRole("button", { name: "More options", exact: true }).first().click();
   await gracePage.getByRole("button", { name: "Delete", exact: true }).filter({ visible: true }).first().click();
   await expect.poll(() => kept(adaPage, doc.id), { timeout: 20_000 }).toEqual([]);
+});
+
+test("Silent mentions follow the author across Office files and keep the choice made on insertion", async () => {
+  test.setTimeout(150_000);
+  const [, author, reader] = accounts;
+  const preference = (page: Page) => call<{ quiet: boolean }>(page, "office.mention.preference.get", {});
+  const original = await preference(author);
+  const toggle = panel(author).getByRole("switch", { name: "Silent mentions" });
+  const mentions = async (id: string) => (await call<{ mentions: { withoutNotifying?: true }[] }>(author, "office.mention.list", { id })).mentions;
+  await clear(reader);
+  try {
+    await call(author, "office.mention.preference.set", { quiet: false });
+    const doc = await call<{ id: string }>(author, "office.document.create", { kind: "doc", name: "Site plan" });
+    await call(author, "drive.access.grant", { id: doc.id, subject: { kind: "user", id: grace }, role: "viewer" });
+    await visit(author, `#/file/${doc.id}`);
+    await saved(author, 90_000);
+    await author.locator(".univer-host canvas:visible").last().click({ position: { x: 600, y: 200 } });
+    await author.keyboard.type("Reviewed by @gra");
+    await expect(person(author, /Grace Hopper/)).toBeVisible({ timeout: 15_000 });
+    await expect(toggle).not.toBeChecked();
+    await toggle.click();
+    await expect(toggle).toBeChecked();
+    await expect(toggle).toBeEnabled();
+    await author.keyboard.press("Enter");
+    await expect.poll(() => mentions(doc.id), { timeout: 15_000 }).toMatchObject([{ withoutNotifying: true }]);
+    expect(await preference(author)).toEqual({ quiet: true });
+    expect(await preference(reader)).toEqual({ quiet: false });
+
+    const sheet = await call<{ id: string }>(reader, "office.document.create", { kind: "sheet", name: "Visit schedule", rows: [["Date"]] });
+    await call(reader, "drive.access.grant", { id: sheet.id, subject: { kind: "user", id: ada }, role: "commenter" });
+    await call(reader, "office.comment.add", { id: sheet.id, cell: "A1", text: "Who can attend?" });
+    await visit(author, `#/file/${sheet.id}`);
+    await saved(author, 90_000);
+    await openComments(author);
+    const thread = author.locator('[id^="PANEL-"]').filter({ hasText: "Who can attend?" }).first();
+    const root = thread.locator("[data-comment-id]").first();
+    const send = thread.locator('button[data-u-comp="button"]').filter({ hasText: /^Reply$/ });
+    await root.hover();
+    await root.getByRole("button", { name: "Reply", exact: true }).click();
+    await expect(send).toBeEnabled();
+    await author.keyboard.type("I can attend. @gra");
+    await expect(toggle).toBeChecked();
+    await author.keyboard.press("Alt+m");
+    await expect(toggle).not.toBeChecked();
+    await expect(toggle).toBeEnabled();
+    await author.keyboard.press("Escape");
+    for (const _ of "@gra") await author.keyboard.press("Backspace");
+    await send.click();
+    await expect.poll(() => mentions(sheet.id)).toMatchObject([{ withoutNotifying: true }]);
+    await pastTheDelay(author);
+    expect(await told(reader)).toEqual([]);
+
+    await visit(author, `#/file/${sheet.id}`);
+    await saved(author, 90_000);
+    await openComments(author);
+    await root.hover();
+    await root.getByRole("button", { name: "Reply", exact: true }).click();
+    await expect(send).toBeEnabled();
+    await thread.locator("canvas:visible").last().click();
+    await author.keyboard.press("ControlOrMeta+a");
+    await author.keyboard.type("Please confirm @gra");
+    await expect(person(author, /Grace Hopper/)).toBeVisible();
+    await expect(toggle).not.toBeChecked();
+    // Keep typing while the real access check is in flight.
+    const resume = Promise.withResolvers<void>();
+    await author.route(api("capabilities/drive.file.access.check"), async (route) => {
+      await resume.promise;
+      await route.continue();
+    }, { times: 1 });
+    try {
+      await person(author, /Grace Hopper/).click();
+      await author.keyboard.type("today");
+    } finally { resume.resolve(); }
+    await expect(panel(author)).toHaveCount(0);
+    await author.keyboard.type(".");
+    await send.click();
+    await expect.poll(async () => (await kept(author, sheet.id))[0].at(-1)).toEqual({ text: "Please confirm @Grace Hopper today.", mentions: [grace] });
+    await expect.poll(() => told(reader), { timeout: 40_000 }).toEqual(["Ada Lovelace mentioned you in a comment"]);
+  } finally {
+    await call(author, "office.mention.preference.set", original);
+  }
+});
+
+test("Sheets: the owner can resolve and reopen a thread after another person's reply", async () => {
+  test.setTimeout(120_000);
+  const [owner, commenter] = accounts;
+  const { id } = await call<{ id: string }>(owner, "office.document.create", { kind: "sheet", name: "Visit estimates", rows: [["Rail"]] });
+  await call(owner, "drive.access.grant", { id, subject: { kind: "user", id: ada }, role: "commenter" });
+  const { threadId } = await call<{ threadId: string }>(owner, "office.comment.add", { id, cell: "A1", text: "Both trips?" });
+  await call(commenter, "office.comment.reply", { id, threadId, text: "Yes, both trips." });
+
+  await visit(owner, `#/file/${id}`);
+  await saved(owner, 60_000);
+  await openComments(owner);
+  const thread = owner.locator(`[id^="PANEL-"][id$="-${threadId}"]`);
+  const resolve = thread.getByRole("button", { name: "Mark as resolved and hide discussion", exact: true });
+  const reopen = thread.getByRole("button", { name: "Re-open", exact: true });
+  const resolved = async () => (await call<{ threads: { resolved: boolean }[] }>(commenter, "office.comment.list", { id, threadId })).threads[0].resolved;
+  await expect(resolve.locator("svg")).toBeVisible();
+  await resolve.hover();
+  await expect(owner.getByRole("tooltip").filter({ hasText: "Mark as resolved" })).toHaveCount(1);
+  await resolve.click();
+  await expect(reopen.locator("svg")).toBeVisible();
+  await expect.poll(resolved).toBe(true);
+  await reopen.click();
+  await expect(resolve).toBeVisible();
+  await expect.poll(resolved).toBe(false);
+});
+
+test("Sheets: another account and a fresh page show the exact reply being answered, even after removing the prefilled mention", async () => {
+  test.skip(!("supportsReplyToCommentId" in UniverCommentService.prototype), "Requires the comment SDK with addressed replies.");
+  test.setTimeout(150_000);
+  const [hedy, adaPage, gracePage] = accounts;
+  const { id } = await call<{ id: string }>(hedy, "office.document.create", { kind: "sheet", name: "Cost review", rows: [["Estimate"]] });
+  for (const user of [ada, grace]) await call(hedy, "drive.access.grant", { id, subject: { kind: "user", id: user }, role: "commenter" });
+  const { threadId } = await call<{ threadId: string }>(hedy, "office.comment.add", { id, cell: "A1", text: "Cost review" });
+  await call(hedy, "office.comment.add", { id, cell: "B2", text: "Other review" });
+  const first = await call<{ commentId: string }>(adaPage, "office.comment.reply", { id, threadId, text: "First estimate" });
+  const second = await call<{ commentId: string }>(adaPage, "office.comment.reply", { id, threadId, text: "Second estimate" });
+  async function open(page: Page) {
+    await visit(page, `#/file/${id}`);
+    await saved(page, 60_000);
+    await openComments(page);
+  }
+  const thread = (page: Page) => page.locator(`[id^="PANEL-"][id$="-${threadId}"]`);
+  for (const page of [adaPage, gracePage]) await open(page);
+  const selected = thread(gracePage).locator(`[data-comment-id="${second.commentId}"]`);
+  await selected.hover();
+  await selected.getByRole("button", { name: "Reply", exact: true }).click();
+  await thread(gracePage).locator("canvas").last().click();
+  await gracePage.keyboard.press(process.platform === "darwin" ? "Meta+a" : "Control+a");
+  await gracePage.keyboard.type("Approved estimate");
+  await thread(gracePage).getByRole("button", { name: "Reply", exact: true }).last().click();
+  const comments = async () => (await call<Threads>(adaPage, "office.comment.list", { id, threadId })).threads[0].comments;
+  await expect.poll(async () => (await comments()).at(-1)).toMatchObject({ author: { id: grace }, text: "Approved estimate", mentions: [], replyToCommentId: second.commentId });
+  const { commentId } = (await comments()).at(-1)!;
+  const row = (page: Page) => thread(page).locator(`[data-comment-id="${commentId}"]`);
+  const quote = (page: Page) => row(page).locator(`[data-reply-to-comment-id="${second.commentId}"]`);
+  await expect(quote(adaPage)).toContainText("Second estimate");
+  await open(gracePage);
+  await expect(quote(gracePage)).toContainText("Second estimate");
+  if ("THREAD_COMMENT_REPLY_ATTACHMENT_COMPONENT" in commentUi) {
+    await quote(gracePage).click();
+    await expect(selected).toHaveAttribute("data-reply-highlight", "true");
+    await expect(thread(gracePage).locator("[data-reply-highlight]")).toHaveCount(1);
+    await expect(thread(gracePage).locator("[data-comment-id]")).toHaveCount(4);
+  }
+  await call(adaPage, "office.comment.delete", { id, threadId, commentId: second.commentId });
+  await open(gracePage);
+  await expect(quote(gracePage)).toContainText("Deleted comment");
+  await expect(quote(gracePage).locator("[data-reply-jump]")).toHaveCount(0);
+  await expect(row(gracePage)).toContainText("Approved estimate");
+
+  const abandoned = thread(gracePage).locator(`[data-comment-id="${first.commentId}"]`);
+  await abandoned.hover();
+  await abandoned.getByRole("button", { name: "Reply", exact: true }).click();
+  await card(gracePage, "Other review").getByText("Other review", { exact: true }).click();
+  await reply(thread(gracePage), "Cost review");
+  await gracePage.keyboard.type("General update");
+  await thread(gracePage).getByRole("button", { name: "Reply", exact: true }).last().click();
+  await expect.poll(async () => (await comments()).at(-1)?.text).toBe("General update");
+  expect((await comments()).at(-1)?.replyToCommentId).toBeUndefined();
 });
 
 test("Sheets: a person picked with the mouse in a new thread is taken back by Undo and not told; one picked in a reply is told once", async () => {

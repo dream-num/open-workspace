@@ -114,6 +114,7 @@ import { createRedisBus } from "@open-workspace/server-core/bus/redis";
 import { createSubscriptions, subscriptionSettings } from "@open-workspace/server-core/subscriptions";
 import { subscriptionCapabilities } from "@open-workspace/server-core/subscriptions/capabilities";
 import { taskCapabilities } from "@open-workspace/server-core/tasks/capabilities";
+import { searchReplicas, SEARCH_REPLICAS } from "@open-workspace/server-core/search-replicas";
 import { createClusterService } from "@open-workspace/server-core/cluster";
 import { clusterCapabilities } from "@open-workspace/server-core/cluster/capabilities";
 import { clusterEvents } from "@open-workspace/core/cluster";
@@ -240,7 +241,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   const loaded = config.modules ? buildable.filter((module) => config.modules!.includes(module.manifest.id)) : [...buildable];
 
   // A machine that joined for a role without the stores runs that service's own package, not this server (N2).
-  if (config.node && !config.node.roles.some((role) => ["api", "collab", "worker"].includes(role))) {
+  if (config.node && !config.node.roles.some((role) => ["api", "collab", "worker", "search"].includes(role))) {
     throw new SettingError(`This machine joined its cluster as ${config.node.roles.join(", ")}, which the workspace server does not run: start that service with the node file in ${config.data}.`);
   }
   const storage = openBlobStores(config.storage, config.data);
@@ -560,6 +561,8 @@ export async function compose(config: Config, available: ServerModule[] = instal
     outside = chatFixtureTransport(outside);
   }
   let monitoring: ReturnType<typeof createMonitoring> | undefined;
+  const replicas = config.node && (config.roles.includes("search") || config.searchEngine === "replicas")
+    ? searchReplicas(cluster, config.node) : undefined;
   const bindings = new Bindings()
     .bind(SERVICE_LABELS, { workspace: workspaceDisplay, ...serviceLabels })
     .bind(MONITORING_HEALTH, { snapshot: () => monitoring!.snapshot() })
@@ -850,6 +853,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(CONFIGURATION, configuration)
     .bind(ACCESS_REASONS, accessReasons())
     .bind(SERVER_SKILLS, skills);
+  if (replicas) bindings.bind(SEARCH_REPLICAS, replicas);
   // The Univer Server SDK's storage, in the same database, for the modules that use it.
   const uses = (module: ServerModule) => [...module.manifest.requires ?? [], ...module.manifest.optional ?? []].some((token) => token.key === COLLABORATION_STORAGE.key);
   if (loaded.some(uses)) {
@@ -1364,6 +1368,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
         for (const [name, value] of Object.entries(running.measures?.() ?? {})) if (Number.isFinite(value)) counted[`${module.manifest.id}.${name}`] = value;
       } catch { /* A module that cannot count now is left out of this reading. */ }
     }
+    for (const [name, value] of Object.entries(replicas?.stats() ?? {})) counted[`search.${name}`] = value;
     return counted;
   };
   // A machine removed while it runs stops serving and taking tasks; the others refuse it already (CL-04).
@@ -1377,7 +1382,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     machineDraining = state === "draining";
     // A machine that leaves its cluster hands its kept connections over at once, as a clean stop does.
     if (machineDraining) void keptOpen.stop();
-  }, measures).catch(async (error: unknown) => {
+  }, () => ({ ...measures(), ...replicas?.stats() }), replicas?.serving ? replicas.execute : undefined).catch(async (error: unknown) => {
     await live.close();
     await keptOpen.stop();
     await worker?.stop();
@@ -1469,6 +1474,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
       await keptOpen.stop();
       await worker?.drain(left());
       // Out of the roster only now: until here it was a machine whose tasks were in hand.
+      replicas?.close();
       await member?.close();
       await journal?.flush();
       stopCallStages?.();

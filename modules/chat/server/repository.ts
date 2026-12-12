@@ -811,6 +811,10 @@ export interface ChatRepository {
   timeline(workspace: string, conversation: string, query: { thread: string; from: number; before?: number; after?: number; author?: string; limit: number; order: "asc" | "desc"; now?: number }): Promise<StoredMessage[]>;
   /** What each of these roots' threads holds from `from` on, not counting removed or expired replies. */
   threads(workspace: string, conversation: string, roots: string[], from: number, now?: number): Promise<ThreadStats[]>;
+  /** Search page roots are unique within the workspace. Each keeps its conversation's readable floor. */
+  threadDetails(workspace: string, user: string, roots: { conversation: string; root: string; from: number }[], now: number): Promise<{
+    threads: ThreadStats[]; unread: ThreadUnread[]; follows: Follow[]; resolutions: ThreadResolution[];
+  }>;
 
   /**
    * For each conversation the person is an active member of: unread messages of the main timeline, unread messages

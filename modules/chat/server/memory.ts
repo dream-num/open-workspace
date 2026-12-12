@@ -564,6 +564,18 @@ export function memoryChat(): ChatRepository {
           return [{ root, replies: replies.length, lastAt: replies[0].sentAt, lastPosition: replies[0].position, repliers }];
         });
       },
+      async threadDetails(workspace, user, roots, now) {
+        const threads = [], unread = [], follows = [], resolutions = [];
+        for (const { conversation, root, from } of roots) {
+          threads.push(...await repository.threads(workspace, conversation, [root], from, now));
+          unread.push(...await repository.threadUnread(workspace, user, conversation, [root], from, now));
+          const follow = t().follows.get(key(workspace, conversation, root, user));
+          if (follow) follows.push(copy(follow));
+          const resolution = await repository.resolution(workspace, root);
+          if (resolution?.conversation === conversation) resolutions.push(resolution);
+        }
+        return { threads, unread, follows, resolutions };
+      },
       async unread(workspace, user, now) {
         const active = [...t().members.values()].filter((entry) => entry.workspace === workspace && entry.user === user && entry.state === "active");
         return active.map((member) => {

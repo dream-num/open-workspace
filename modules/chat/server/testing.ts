@@ -464,6 +464,41 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
     assert.deepEqual(await store.reads("default", "grace", "c1"), [{ ...marker, at: attempts.indexOf(true) }]);
   });
 
+  test(`${name}: search batches thread state with a separate history floor and read marker for each room`, async () => {
+    const store = await make();
+    for (const id of ["c1", "c2"]) await store.putConversation(conversation(id));
+    await store.putMessage(message("m1", 1));
+    await store.putMessage(message("m2", 2, { conversation: "c2" }));
+    await store.putMessage(message("m3", 3));
+    await store.putMessage(message("r1", 4, { thread: "m1", mentions: ["grace"] }));
+    await store.putMessage(message("r2", 5, { conversation: "c2", thread: "m2", mentions: ["grace"] }));
+    await store.putMessage(message("r3", 6, { thread: "m1", sender: "grace" }));
+    await store.putMessage(message("r4", 7, { conversation: "c2", thread: "m2", sender: "bob", everyone: true }));
+    await store.putMessage(message("r5", 8, { thread: "m1", expiresAt: 100 }));
+    await store.putMessage(message("r6", 9, { conversation: "c2", thread: "m2", removedAt: 95, removedBy: "author" }));
+    await store.putRead({ workspace: "default", conversation: "c1", thread: "m1", user: "grace", position: 4, at: 50 });
+    const follow = { workspace: "default", conversation: "c1", user: "grace", thread: "m3", following: true, at: 51 };
+    const resolution = { workspace: "default", conversation: "c2", thread: "m2", by: "ada", at: 52 };
+    await store.putFollow(follow);
+    await store.putFollow({ ...follow, user: "ada", thread: "m1" });
+    await store.putResolution(resolution);
+    const roots = [{ conversation: "c2", root: "m2", from: 6 }, { conversation: "c1", root: "m1", from: 1 }, { conversation: "c1", root: "m3", from: 1 }];
+    const details = await store.threadDetails("default", "grace", roots, 100);
+    assert.deepEqual(details, {
+      threads: [
+        { root: "m2", replies: 1, lastAt: 70, lastPosition: 7, repliers: ["bob"] },
+        { root: "m1", replies: 2, lastAt: 60, lastPosition: 6, repliers: ["grace", "ada"] },
+      ],
+      unread: [{ root: "m2", unread: 1, mentions: 1 }, { root: "m1", unread: 0, mentions: 0 }, { root: "m3", unread: 0, mentions: 0 }],
+      follows: [follow], resolutions: [resolution],
+    });
+    const empty = { threads: [], unread: [], follows: [], resolutions: [] };
+    assert.deepEqual(await store.threadDetails("default", "grace", [], 100), empty);
+    const missing = { ...empty, unread: [{ root: "m2", unread: 0, mentions: 0 }] };
+    assert.deepEqual(await store.threadDetails("default", "grace", [{ conversation: "c1", root: "m2", from: 1 }], 100), missing);
+    assert.deepEqual(await store.threadDetails("other", "grace", roots.slice(0, 1), 100), missing);
+  });
+
   test(`${name}: unread counts keep the main timeline, mentions and followed threads apart`, async () => {
     const store = await make();
     await store.putConversation(conversation("c1"));

@@ -37,3 +37,6 @@
   .id-copy { grid-template-columns: 1fr; }
   .id-auth-card { padding: 16px; }
 }
+
+.id-unavailable { display: flex; align-items: flex-start; gap: 10px; }
+.id-unavailable svg { flex: none; color: var(--ow-color-primary); }

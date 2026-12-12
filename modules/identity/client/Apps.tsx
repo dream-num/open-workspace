@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import type { OAuthClientPolicyRules } from "@open-workspace/core/api";
-import { callCapability } from "@open-workspace/client-core/capabilities";
+import { serviceAccountCapabilities } from "@open-workspace/core/service-account";
+import { Info } from "@open-workspace/client-core/ui/icons";
+import { capabilityCatalog, callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import ServiceAccounts from "./ServiceAccounts";
@@ -26,6 +28,43 @@ const toCsv = (values?: readonly string[]) => (values ?? []).join(", ");
  */
 export default function Apps() {
   const t = useT();
+  const [available, setAvailable] = useState<{ clients: boolean; accounts: boolean } | null>();
+  const [attempt, setAttempt] = useState(0);
+
+  // Personal installations may have neither list. A failed catalog lookup is not proof of that.
+  useEffect(() => {
+    let live = true;
+    setAvailable(undefined);
+    void capabilityCatalog().then((entries) => {
+      if (!live) return;
+      const capability = (id: string) => entries.some((entry) => entry.id === id
+        && entry.availability.state !== "not_enabled" && entry.availability.state !== "unsupported");
+      setAvailable(entries.length ? {
+        clients: capability("identity.client.list"),
+        accounts: capability(serviceAccountCapabilities.list.id),
+      } : null);
+    }, () => { if (live) setAvailable(null); });
+    return () => { live = false; };
+  }, [attempt]);
+
+  return <>
+    <h1>{t("identity.apps.title")}</h1>
+    {available === undefined && <p className="ad-message" role="status">{t("identity.sa.loading")}</p>}
+    {available === null && <>
+      <p className="ad-error" role="alert">{t("identity.apps.checkFailed")}</p>
+      <button type="button" className="ad-button" onClick={() => setAttempt(attempt + 1)}>{t("identity.apps.retry")}</button>
+    </>}
+    {available && !available.clients && !available.accounts && <section className="ad-section id-auth-card">
+      <h2 className="id-unavailable"><Info size={22}/>{t("identity.apps.off")}</h2>
+      <p className="ad-lead">{t("identity.apps.offHint")}</p>
+    </section>}
+    {available?.clients && <AppClients/>}
+    {available?.accounts && <ServiceAccounts/>}
+  </>;
+}
+
+function AppClients() {
+  const t = useT();
   const locale = useLocale();
   const [clients, setClients] = useState<Client[]>();
   const [failure, setFailure] = useState("");
@@ -40,6 +79,7 @@ export default function Apps() {
   const [savingRules, setSavingRules] = useState(false);
 
   const load = useCallback(() => {
+    setFailure("");
     callCapability<Client[]>("identity.client.list").then(setClients, (error: unknown) => setFailure(t(errorText(error))));
   }, [t]);
   useEffect(load, [load]);
@@ -124,11 +164,12 @@ export default function Apps() {
   }
 
   return <>
-    <h1>{t("identity.apps.title")}</h1>
     <section className="ad-section" aria-labelledby="id-apps-title">
     <h2 id="id-apps-title">{t("identity.apps.people.title")}</h2>
     <p className="ad-lead">{t("identity.apps.lead")}</p>
     {failure && <p className="ad-error" role="alert">{failure}</p>}
+    {!clients && failure && <button type="button" className="ad-button" onClick={load}>{t("identity.apps.retry")}</button>}
+    {!clients && !failure && <p className="ad-message" role="status">{t("identity.sa.loading")}</p>}
     {clients && !clients.length && <p className="ad-message">{t("identity.apps.none")}</p>}
     {clients && clients.length > 0 && <table className="ad-table" aria-label={t("identity.apps.title")}>
       <thead><tr><th>{t("identity.apps.app")}</th><th>{t("identity.apps.people")}</th><th>{t("identity.apps.registered")}</th><th>{t("identity.apps.rules")}</th><th>{t("identity.apps.access")}</th></tr></thead>
@@ -195,6 +236,5 @@ export default function Apps() {
         </div>
       </form>
     </Modal>}
-    <ServiceAccounts/>
   </>;
 }

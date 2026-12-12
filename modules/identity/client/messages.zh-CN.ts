@@ -1,5 +1,9 @@
 // The identity module's Admin page in Chinese.
 export default {
+  "identity.apps.off": "当前工作区未启用应用访问管理",
+  "identity.apps.offHint": "此工作区未提供应用授权和服务账号功能。如需使用，请联系管理员确认部署设置。",
+  "identity.apps.checkFailed": "无法获取当前工作区的应用访问设置。",
+  "identity.apps.retry": "重试",
   "identity.admin.security.apps.name": "应用访问权限控制",
   "identity.apps.access": "访问权限",
   "identity.apps.accessOf": "{app} 的访问权限",
@@ -866,7 +870,7 @@ export default {
   "identity.auth.groupsLead": "群组可以比组织要求更多，但不能更少：成员所在的任何群组的要求都适用于该成员。",
   "identity.auth.group": "群组",
   "identity.auth.chooseGroup": "选择群组",
-  "identity.auth.noGroups": "组织还没有群组。请在“目录 › 群组”中创建。",
+  "identity.auth.noGroups": "组织还没有群组。请在“组织与成员 › 群组”中创建。",
   "identity.auth.groupTwoStep": "{group} 的两步验证",
   "identity.auth.groupKey": "{group} 的安全密钥",
   "identity.auth.help": "帮助被锁定的成员",

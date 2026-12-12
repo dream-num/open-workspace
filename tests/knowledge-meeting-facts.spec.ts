@@ -82,7 +82,7 @@ test("an organizer enables meeting extraction and opens a cited decision at its 
     await call("admin.setting.change", { key: "knowledge.expertise", value: true, expectedVersion: 0 });
     await expect.poll(async () => (await call("knowledge.expertise.search", { query: "budget" })).entries.length).toBe(1);
     await page.goto(server.origin + "/#/copilot");
-    await page.getByRole("tab", { name: "Your agent", exact: true }).click();
+    await page.getByRole("tab", { name: "Personalization", exact: true }).click();
     const profile = page.getByRole("region", { name: "My knowledge contributions" });
     const statement = profile.getByRole("listitem").filter({ has: page.getByRole("link", { name: decision, exact: true }) });
     await statement.getByRole("button", { name: "Hide from suggestions" }).click();

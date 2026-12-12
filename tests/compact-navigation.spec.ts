@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
+import { turnOff } from "./support/features";
 import { resetPreferences, setLanguage } from "./support/localization";
-import { startEmpty } from "./support/workspace";
+import { SERVER, startEmpty } from "./support/workspace";
 
 test.beforeEach(startEmpty);
 test.beforeEach(async ({ page, request }) => {
@@ -175,7 +176,38 @@ test("app access distinguishes a failed lookup from unsupported services and ret
   await page.unroute("**/workspace-api/capabilities");
   await page.getByRole("button", { name: "重试", exact: true }).click();
   await expect(page.getByRole("heading", { name: "当前工作区未启用应用访问管理" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "服务账号" })).toContainText("启用后管理员可在这里创建");
   await expect(page.getByRole("button", { name: "创建服务账号" })).toHaveCount(0);
+});
+
+test("Copilot opens personal work, schedules and history on a phone", async ({ page, request }) => {
+  // The shared test server may already have a chat model from an earlier scenario.
+  await turnOff(async (id, input) => {
+    const response = await request.post(`${SERVER}/workspace-api/capabilities/${id}`, { data: input });
+    expect(response.ok()).toBeTruthy();
+    return response.json();
+  }, ["copilot.assistant", "copilot.agentWork"]);
+  await page.goto("/#/copilot");
+  await expect(page.getByRole("alert")).toContainText("组织尚未启用智能助手");
+  await expect(page.getByRole("alert")).toContainText("AI 模型与策略");
+  const menu = page.getByRole("button", { name: "智能助手菜单" });
+  const dialog = page.getByRole("dialog", { name: "智能助手菜单" });
+  await menu.click();
+  await dialog.getByRole("tab", { name: "自主任务" }).click();
+  await expect(page.getByRole("main", { name: "自主任务" }).getByRole("heading", { name: "当前", exact: true })).toBeVisible();
+  await menu.click();
+  await dialog.getByRole("tab", { name: "定时操作" }).click();
+  await expect(page.getByRole("region", { name: "定时操作" })).toContainText("组织尚未启用自主任务");
+  await page.reload();
+  await expect(page.getByRole("region", { name: "定时操作" })).toBeVisible();
+  await menu.click();
+  await dialog.getByRole("tab", { name: "历史对话" }).click();
+  await dialog.getByRole("button", { name: "新对话" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page).toHaveURL(/#\/copilot$/);
+  await page.getByRole("button", { name: "仅限当前组织" }).click();
+  await expect(page.getByText(/助手只能访问当前组织/)).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 });
 
 test("an administrator can go straight to templates when none is published", async ({ page }) => {

@@ -48,7 +48,8 @@ export const copilot: AppManifest = {
  */
 export const agent: AppManifest = {
   id: "agent",
-  name: "Agent",
+  name: "Autonomous tasks",
+  namedLabel: "copilot.work.named",
   messages: "copilot",
   service: "copilot",
   color: "#0b57d0",

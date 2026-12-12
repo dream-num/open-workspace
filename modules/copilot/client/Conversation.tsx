@@ -412,7 +412,7 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
   const who = useSession();
   const conversation = useConversation();
   const available = useAvailability();
-  const chatOff = available === translate("copilot.chatOff", "en-US");
+  const notice = ["copilot.chatOff", "copilot.chatNoModel"].find(key => available === translate(key, "en-US"));
   const active = useActiveContext(!setupStore && !privateThread);
   // A presentation from instructions (BP19), in a presentation: offered where the person may edit it and it is saved on
   // the collaboration service, and shown disabled with the reason otherwise. The form, once open, keeps the
@@ -1169,8 +1169,8 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
       </div>}
       <div ref={end}/>
     </div>
-    {typeof available === "string" && <p className="cp-unavailable" role="alert" data-off={chatOff || undefined}>
-      <strong>{t("copilot.unavailable")}</strong> {chatOff ? t("copilot.chatOff") : available}
+    {typeof available === "string" && <p className="cp-unavailable" role="alert" data-off={notice ? true : undefined}>
+      <strong>{t("copilot.unavailable")}</strong> {notice ? t(notice) : available}
     </p>}
     {conversation.error && <p className="cp-error" role="alert">{conversation.error}
       <button type="button" aria-label={t("copilot.dismiss")} title={t("copilot.dismiss")} onClick={dismissError}><X size={18}/></button></p>}

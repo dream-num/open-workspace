@@ -183,6 +183,7 @@ export function ScheduledActions() {
     }
   };
 
+  const notice = ["copilot.scheduled.featureOff", "copilot.scheduled.noModel"].find(key => data?.availability.reason === translate(key, "en-US"));
   return <section className="ag-section ag-scheduled" aria-labelledby="ag-scheduled-heading">
     <div className="ag-scheduled-head">
       <div>
@@ -198,8 +199,7 @@ export function ScheduledActions() {
     </div>
 
     {data && !ready && <p className="ag-scheduled-disabled" role="status">
-      {data.availability.reason === translate("copilot.scheduled.featureOff", "en-US") ? t("copilot.scheduled.featureOff")
-        : data.availability.reason ?? t("copilot.scheduled.unavailable")}
+      {notice ? t(notice) : data.availability.reason ?? t("copilot.scheduled.unavailable")}
     </p>}
     {atLimit && ready && <p className="ag-detail" role="note">{t("copilot.scheduled.limitReached", { limit: String(data!.limit) })}</p>}
     {problem && <p className="cp-error" role="alert">{problem}</p>}

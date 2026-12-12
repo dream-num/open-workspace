@@ -11,7 +11,12 @@ interface CommentPermalinkProps {
   commentId: string;
 }
 
-export function CommentPermalink({ unitId, subUnitId, threadId }: CommentPermalinkProps) {
+// A permalink carries only the thread address, never the sender's return route or file access token.
+export function commentPermalink({ unitId, subUnitId, threadId }: CommentPermalinkProps) {
+  return `${window.location.origin}/#${documentRoute(unitId)}?${commentLinkQuery(subUnitId, threadId)}`;
+}
+
+export function CommentPermalink(comment: CommentPermalinkProps) {
   const t = useT();
   const [notice, setNotice] = useState<"workspace.linkCopied" | "office.comments.copyFailed">();
   useEffect(() => {
@@ -21,10 +26,8 @@ export function CommentPermalink({ unitId, subUnitId, threadId }: CommentPermali
   }, [notice]);
 
   async function copy() {
-    // A permalink carries only the thread address, never the sender's return route or file access token.
-    const url = `${window.location.origin}/#${documentRoute(unitId)}?${commentLinkQuery(subUnitId, threadId)}`;
     try {
-      await navigator.clipboard.writeText(url);
+      await navigator.clipboard.writeText(commentPermalink(comment));
       setNotice("workspace.linkCopied");
     } catch {
       setNotice("office.comments.copyFailed");

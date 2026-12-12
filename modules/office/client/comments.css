@@ -147,7 +147,21 @@
 [data-comment-actions] > span { display: flex; }
 [data-comment-actions] > button.univer-size-6 { opacity: 1; }
 @media (hover: hover) {
-  [data-comment-id]:not(:hover, :focus-within):not(:has([aria-expanded="true"], .popover.open)) [data-comment-actions] { opacity: 0; }
+  [data-comment-thread-id]:not([data-comment-active="true"]) [data-comment-id]:not(:hover, :focus-within):not(:has([aria-expanded="true"], .popover.open)) [data-comment-actions]:not(:has(.office-comment-copy-notice)) { opacity: 0; }
+}
+[data-comment-menu] li > button:hover { background: var(--ow-color-state-hover-variant); }
+.office-comment-copy-notice {
+  position: absolute;
+  inset-inline-end: 0;
+  inset-block-start: 28px;
+  z-index: 2;
+  padding: 4px 8px;
+  border-radius: var(--ow-radius-8);
+  background: var(--ow-color-surface);
+  color: var(--ow-color-on-surface);
+  box-shadow: var(--ow-elevation-menu);
+  font-size: var(--ow-font-size-12);
+  pointer-events: none;
 }
 .office-comment-name {
   overflow: hidden;

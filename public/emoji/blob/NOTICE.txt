@@ -1,0 +1,5 @@
+Blob Emoji — https://blobs.gg/
+Source: https://files.lostluma.net/blobs.zip (animated/ablob<name>.webp)
+Licensed under the Apache License, Version 2.0. See LICENSE.txt.
+Open Workspace modified all WebP files in this directory by resizing them
+to 96 × 96, sampling animation frames and re-encoding for use in Chat.

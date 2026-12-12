@@ -76,6 +76,8 @@ The installed server command uses `uqr` 0.1.3 (MIT) to encode a private certific
 
 Sites loads the filled tonal, outlined and text buttons from `@material/web` 2.5.0 (Apache-2.0) in its editor. The three button modules with their runtime measure about 15 KB minified and gzipped in isolation. Material Web uses Lit (BSD-3-Clause) and the existing tslib runtime (0BSD).
 
+Native mail interoperability tests use `imapflow` 2.12.2 (MIT) and `nodemailer` 10.6.6 (MIT-0), each a devDependency only with bundled types. They exercise real IMAP and SMTP clients on Node 24 and are excluded from the production client and server. The dual-licensed `@zone-eu/mailsplit` is used under MIT.
+
 Accessibility end-to-end verification (BP47) uses `@axe-core/playwright` 4.14.1 (MPL-2.0, devDependency only), which brings `axe-core` 4.14.1 (MPL-2.0) with no other dependencies. Both are used unmodified as published ([decision 0019](decisions/0019-licenses.md)) and never enter the production client or server build.
 
 ## Planned

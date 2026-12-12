@@ -270,6 +270,8 @@
     "@univer-cli/univer-render-page": "1.7.0-alpha.1",
     "@vitejs/plugin-react": "^5.1.4",
     "embedded-postgres": "18.7.0-beta.19",
+    "imapflow": "2.12.2",
+    "nodemailer": "10.6.6",
     "openapi-typescript": "7.13.0",
     "tailwindcss": "^4.3.5",
     "tsrs": "7.1.0-rc.3",

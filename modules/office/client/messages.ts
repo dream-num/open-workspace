@@ -9,6 +9,7 @@ export default {
   "office.comments.attach": "Attach",
   "office.comments.insertEmoji": "Insert emoji",
   "office.comments.emojiInsertFailed": "The emoji could not be inserted.",
+  "office.comments.reactionsUnavailable": "Reactions are unavailable for this comment.",
   "office.comments.addReaction": "Add reaction",
   "office.comments.reaction": "{emoji} {count}",
   "office.mention.share": "Share and mention",

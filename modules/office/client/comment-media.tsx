@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ComponentManager } from "@univerjs/ui";
-import type { Univer } from "@univerjs/core";
+import type { FUniver } from "@univerjs/core/facade";
 import * as commentUi from "@univerjs/thread-comment-ui";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { FilePicker } from "@open-workspace/client-core/files/FilePicker";
@@ -23,9 +22,10 @@ interface ToolsProps {
   setPending(pending: boolean): void;
 }
 interface ItemProps {
-  unitId: string; threadId: string; commentId: string; attachments: readonly string[]; canReply: boolean; resolved: boolean;
+  unitId: string; subUnitId: string; threadId: string; commentId: string; attachments: readonly string[]; canReply: boolean; resolved: boolean;
 }
 interface Reaction { emoji: string; count: number; mine: boolean }
+type SetReaction = (options: Pick<ItemProps, "unitId" | "subUnitId" | "threadId" | "commentId"> & { emoji: string; active: boolean }) => Promise<{ supported: boolean }>;
 type Attachment = { state: "restricted" } | { state: "available"; id: string; name: string; kind: string; mimeType?: string };
 interface CommentDetails {
   commentId: string; reactions?: Reaction[]; attachments?: Attachment[];
@@ -136,7 +136,7 @@ function ComposerTools({ tools, read }: { tools: ToolsProps; read: ReadThread })
   </div>;
 }
 
-function CommentFooter({ row, read }: { row: ItemProps; read: ReadThread }) {
+function CommentFooter({ row, read, setReaction }: { row: ItemProps; read: ReadThread; setReaction?: SetReaction }) {
   const t = useT();
   const { details, refresh } = useThread(read, row.unitId, row.threadId, row.attachments);
   const [choosing, setChoosing] = useState(false);
@@ -146,14 +146,16 @@ function CommentFooter({ row, read }: { row: ItemProps; read: ReadThread }) {
   const comment = details?.threads[0]?.comments.find((each) => each.commentId === row.commentId);
   const reactions = comment?.reactions ?? [];
   const attachments = comment?.attachments ?? [];
-  const enabled = details?.supportsCommentReactions && row.canReply && !row.resolved;
+  const enabled = setReaction && details?.supportsCommentReactions && row.canReply && !row.resolved;
   async function react(emoji: string) {
     if (!enabled || saving) return;
     setChoosing(false);
     setSaving(true);
     setError("");
     try {
-      await callCapability("office.comment.reaction.set", { id: row.unitId, threadId: row.threadId, commentId: row.commentId, emoji, active: !reactions.some((each) => each.emoji === emoji && each.mine) });
+      const { unitId, subUnitId, threadId, commentId } = row;
+      const result = await setReaction({ unitId, subUnitId, threadId, commentId, emoji, active: !reactions.some((each) => each.emoji === emoji && each.mine) });
+      if (!result.supported) { setError(t("office.comments.reactionsUnavailable")); return; }
       await refresh(true);
     } catch (cause) { setError(errorText(cause)); }
     finally { setSaving(false); }
@@ -174,7 +176,7 @@ function CommentFooter({ row, read }: { row: ItemProps; read: ReadThread }) {
 }
 
 /** All mounted views of the same SDK thread share its in-flight request for this reader. */
-export function registerCommentMedia(univer: Univer, file: string) {
+export function registerCommentMedia(api: Pick<FUniver, "registerComponent"> & { setCommentReactionAsync?: SetReaction }, file: string) {
   const sdk: Partial<{ THREAD_COMMENT_EDITOR_TOOLS_COMPONENT: string; THREAD_COMMENT_ITEM_FOOTER_COMPONENT: string }> = commentUi as object;
   if (!sdk.THREAD_COMMENT_EDITOR_TOOLS_COMPONENT || !sdk.THREAD_COMMENT_ITEM_FOOTER_COMPONENT) return;
   const pending = new Map<string | undefined, Promise<ThreadDetails>>();
@@ -188,7 +190,7 @@ export function registerCommentMedia(univer: Univer, file: string) {
     pending.set(threadId, request);
     return request;
   };
-  const components = univer.__getInjector().get(ComponentManager);
-  components.register(sdk.THREAD_COMMENT_EDITOR_TOOLS_COMPONENT, (tools: ToolsProps) => <ComposerTools tools={tools} read={read}/>);
-  components.register(sdk.THREAD_COMMENT_ITEM_FOOTER_COMPONENT, (row: ItemProps) => <CommentFooter row={row} read={read}/>);
+  const setReaction = api.setCommentReactionAsync?.bind(api);
+  api.registerComponent(sdk.THREAD_COMMENT_EDITOR_TOOLS_COMPONENT, (tools: ToolsProps) => <ComposerTools tools={tools} read={read}/>);
+  api.registerComponent(sdk.THREAD_COMMENT_ITEM_FOOTER_COMPONENT, (row: ItemProps) => <CommentFooter row={row} read={read} setReaction={setReaction}/>);
 }

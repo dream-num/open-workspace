@@ -195,7 +195,7 @@ export const mount: MountEditor<BoardSession> = async (container, file, data, op
     dressComments(univer, container, locale);
     type Data = NonNullable<Parameters<typeof api.createBoard>[0]>;
     if (together) {
-      await together.prepare(univer, "board", options, file, container);
+      await together.prepare(univer, api, "board", options, file, container);
       if (!options.readOnly && !options.view && !options.presentation) {
         // The board starts in Viewing while its permissions load. The SDK checks edit permission again when entering Editing.
         const permissions = univer.__getInjector().get(ObjectPermissionService);

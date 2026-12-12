@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
+import { CommentUpdateEventType, type ICollaMsg } from "@univerjs/protocol";
 import { UniverCommentService } from "@univerjs-pro/collaboration-comment-service";
 import { api, call, closeAccounts, make, prepareAccounts, visit } from "./support/accounts";
 import { menu, saved } from "./support/workspace";
@@ -17,6 +18,16 @@ test("Office comments keep uploaded media and Drive permissions, emoji at the ca
   const accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
   const [hedy, ada, grace] = accounts;
   try {
+    const reactionUpdates: NonNullable<ICollaMsg["commentUpdateEvent"]>[] = [];
+    grace.on("websocket", (socket) => {
+      if (!socket.url().includes("/universer-api/")) return;
+      socket.on("framereceived", ({ payload }) => {
+        if (typeof payload !== "string") return;
+        const { collaMsg } = JSON.parse(payload) as { collaMsg?: ICollaMsg };
+        const update = collaMsg?.commentUpdateEvent;
+        if (collaMsg?.eventID === "comment_update" && update && "Reaction" in CommentUpdateEventType && update.type === CommentUpdateEventType.Reaction) reactionUpdates.push(update);
+      });
+    });
     const personId = async (page: Page) => (await (await page.request.get(api("session"))).json()).principal.user.id as string;
     const stamp = Date.now();
     const folder = await make(ada, "folder", "Review files " + stamp);
@@ -128,7 +139,14 @@ test("Office comments keep uploaded media and Drive permissions, emoji at the ca
     await open(ada);
     await panel(ada);
     await row(ada).getByRole("button", { name: "Add reaction", exact: true }).click();
-    await ada.getByRole("dialog", { name: "Emoji" }).getByRole("button", { name: "🎉", exact: true }).click();
+    const [reaction] = await Promise.all([
+      ada.waitForResponse((response) => response.url().endsWith("/universer-api/comment/unit/" + id + "/reaction") && response.request().method() === "POST"),
+      ada.getByRole("dialog", { name: "Emoji" }).getByRole("button", { name: "🎉", exact: true }).click(),
+    ]);
+    expect(reaction.ok()).toBe(true);
+    expect((await reaction.json()).reactions).toEqual([{ emoji: "🎉", count: 1, mine: true }]);
+    await expect.poll(() => reactionUpdates.some((event) => event.unitId === id && event.threadId === threadId && event.replyId === replyId)).toBe(true);
+    expect(reaction.request().postDataJSON()).toMatchObject({ unitId: id, threadId, replyId, emoji: "🎉", active: true });
     await expect(row(grace).getByRole("button", { name: "🎉 1" })).toHaveAttribute("aria-pressed", "false");
     await row(grace).getByRole("button", { name: "🎉 1" }).click();
     await expect(row(ada).getByRole("button", { name: "🎉 2" })).toHaveAttribute("aria-pressed", "true");
@@ -143,5 +161,18 @@ test("Office comments keep uploaded media and Drive permissions, emoji at the ca
     await panel(hedy);
     await expect(row(hedy).getByRole("button", { name: "🎉 1" })).toBeDisabled();
     await expect(row(hedy).getByRole("button", { name: "Add reaction", exact: true })).toHaveCount(0);
+
+    await row(grace).hover();
+    await row(grace).getByRole("button", { name: "More options", exact: true }).click();
+    await grace.getByRole("button", { name: "Edit", exact: true }).filter({ visible: true }).first().click();
+    await grace.getByRole("button", { name: "Remove " + responseFile, exact: true }).click();
+    await grace.getByRole("button", { name: "Save", exact: true }).click();
+    await expect.poll(async () => (await list(grace)).threads[0].comments.find((entry) => entry.commentId === replyId)).toMatchObject({
+      text: "Looks 👍good", attachments: [], replyToCommentId: root.commentId,
+    });
+    await open(grace);
+    await panel(grace);
+    await expect(row(grace).getByRole("button", { name: "🎉 1" })).toBeVisible();
+    await expect(row(grace).getByRole("link", { name: responseFile })).toHaveCount(0);
   } finally { await closeAccounts(accounts); }
 });

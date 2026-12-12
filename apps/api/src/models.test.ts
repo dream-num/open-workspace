@@ -91,7 +91,7 @@ test("one connection is added and tested, five defaults are chosen and proposed,
   assert.deepEqual(presets.map((preset) => preset.id), ["openai", "anthropic", "google", "deepl", "openrouter", "deepseek", "qwen", "openai-compatible", "self-hosted"]);
   // Before anything is connected, the fixture's feature says why it cannot run.
   const before = ((await call("GET", "/workspace-api/capabilities")).body as { id: string; availability: { state: string; reason?: string } }[]).find((entry) => entry.id === "modelsfixture.text.summarize")!;
-  assert.deepEqual(before.availability, { state: "not_enabled", reason: "Test summaries is turned off for your organization. An administrator can turn it on in Admin › Apps › AI models › Features." });
+  assert.deepEqual(before.availability, { state: "not_enabled", reason: "Test summaries is turned off for your organization. An administrator can turn it on in Admin › Apps › AI models and policies › Features." });
 
   assert.equal((await capability("models.connection.create", { preset: "openai", key: "" })).status, 400);
   assert.equal((await capability("models.connection.create", { preset: "openai-compatible" })).status, 400, "a server of one's own needs its address");
@@ -212,7 +212,7 @@ test("a use turned off within a feature that is on: what is built on it is not o
 
   const off = await capability("models.use.update", { use: "modelsfixture.summary", expectedVersion: 1, enabled: false });
   assert.deepEqual([off.status, off.body.enabled, off.body.availability.state], [200, false, "not_enabled"]);
-  const reason = "Test summaries is turned off for your organization. An administrator can turn it on in Admin › Apps › AI models › Features.";
+  const reason = "Test summaries is turned off for your organization. An administrator can turn it on in Admin › Apps › AI models and policies › Features.";
   const entry = ((await call("GET", "/workspace-api/capabilities")).body as { id: string; availability: object }[]).find((each) => each.id === "modelsfixture.text.summarize")!;
   assert.deepEqual(entry.availability, { state: "not_enabled", reason });
   const refused = await capability("modelsfixture.text.summarize", { text: "Minutes" });

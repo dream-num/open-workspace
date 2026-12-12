@@ -97,7 +97,7 @@ copilotScenario("V5-05: a speech model reads where one is configured, else the d
   // Nothing is configured: no model reads, and a device without a voice of its own has nothing to read with.
   const nothing = await state();
   assert.deepEqual([nothing.state, nothing.engine, nothing.engines, nothing.maxCharacters], ["unavailable", undefined, ["server", "device"], 4096]);
-  assert.match(nothing.reason!, /Copilot answers read aloud is turned off for your organization\. An administrator can turn it on in Admin › Apps › AI models › Features\. This device has no voice of its own/);
+  assert.match(nothing.reason!, /Copilot answers read aloud is turned off for your organization\. An administrator can turn it on in Admin › Apps › AI models and policies › Features\. This device has no voice of its own/);
   assert.equal(await offered("copilot.run.speak"), "not_enabled");
   assert.ok(!(await tools()).includes("copilot_run_speak"));
   // The device's own voice reads without any model, since the organization allows engines on the device unless it turns them off.

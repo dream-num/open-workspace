@@ -22,7 +22,17 @@ export default {
   },
   "knowledge.ocrEnabled": {
     label: "使用 OCR 索引扫描件和图片",
-    description: "将符合条件的未受保护文件发送给配置好的识别服务。搜索结果遵循原文件权限。",
+    description: "旧版远程 OCR 开关。首次选择 OCR 模式后失效。",
+  },
+  "knowledge.ocrMode": {
+    label: "OCR 模式",
+    description: "识别图片和扫描页中的文字。远程模式会将符合条件的文件发送到配置的 Read API。本地模式仅在本机识别。关闭后仍可搜索 PDF 中可选取的文字。",
+    options: { off: "关闭", remote: "远程", local: "本地" },
+  },
+  "knowledge.ocrLocalTier": {
+    label: "本地 OCR 模型",
+    description: "所选档位需要部署对应的 PP-OCRv6 本地服务。服务不可用时，文件仍保留在本机。",
+    options: { tiny: "Tiny（轻量）", small: "Small（均衡）", medium: "Medium（高精度）" },
   },
   "knowledge.ocrRegion": {
     label: "OCR 处理区域",

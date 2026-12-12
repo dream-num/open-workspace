@@ -203,6 +203,8 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
           allowed.add(passageVersionKey(p));
           continue;
         }
+        // Retained document versions cannot prove that the current OCR mode still allows a derived excerpt.
+        if (p.resource.type === "drive.file" && p.anchor.kind === "page" && p.id === passageId(p.resource, "ocr:" + p.anchor.page)) continue;
         const retained = retainedByFileId?.get(p.resource.id);
         const docVer = p.documentVersion ?? p.revision;
         if (retained === undefined || retained === "all" || retained.has(docVer)) {

@@ -1,5 +1,7 @@
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import type {
+  OccurrenceTimeChoice,
+  OccurrenceTimeConflict,
   CalendarExternalAccountView,
   CalendarProviderAbilities,
   CalendarProviderCatalogEntry,
@@ -202,6 +204,8 @@ export const calendarApi = {
   }) => callCapability<CalendarProviderConnectionView>("calendar.provider.update", input),
   deleteProvider: (id: string) => callCapability<{ id: string; deleted: boolean }>("calendar.provider.delete", { id }),
   googleCalendars: (accountId: string) => callCapability<{ id: string; name: string }[]>("calendar.google.list", { accountId }),
+  occurrenceConflict: (event: string, recurrenceId: string) => callCapability<Partial<OccurrenceTimeConflict>>("calendar.conflict.get", { event, recurrenceId }),
+  resolveOccurrence: (input: OccurrenceTimeChoice & { accountId: string }) => callCapability<{ changed: number }>("calendar.conflict.resolve", input),
   syncMeetings: (accountId: string, enabled?: boolean, calendarId?: string) => callCapability<{ changed: number }>("calendar.google.sync", { accountId, enabled, calendarId }),
   externalAccounts: () =>
     callCapability<{ accounts: CalendarExternalAccountView[] }>("calendar.externalAccount.list").then((a) => a.accounts),

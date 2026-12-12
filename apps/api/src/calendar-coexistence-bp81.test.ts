@@ -647,7 +647,10 @@ dualDb("BP81 private Google calendar requires separate consent and propagates on
   const event = { id: "remote", etag: '"v1"', organizer: { self: true }, summary: "Private Google review",
     start: { dateTime: "2026-12-16T14:00:00Z" }, end: { dateTime: "2026-12-16T15:00:00Z" } };
   let items = [event];
-  const google = createServer((request, reply) => {
+  let master = event, instance = event;
+  const patched: string[] = [];
+  let masterUnavailable = false;
+  const google = createServer(async (request, reply) => {
     const url = new URL(request.url ?? "/", "http://localhost");
     if (request.headers.authorization === "Bearer expired-fixture") {
       reply.writeHead(401).end();
@@ -657,6 +660,24 @@ dualDb("BP81 private Google calendar requires separate consent and propagates on
       reply.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ items: [{ id: "selected", summary: "Private test calendar" }] }));
     } else if (url.pathname === "/calendar/v3/calendars/selected/events" && request.method === "GET") {
       reply.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ items: url.searchParams.has("syncToken") ? items.filter(item => item !== event) : items, nextSyncToken: "cursor" }));
+    } else if (url.pathname.endsWith("/weekly/instances")) {
+      reply.writeHead(200).end(JSON.stringify({ items: [instance] }));
+    } else if (url.pathname.endsWith("/weekly") || url.pathname.endsWith("/exception")) {
+      if (url.pathname.endsWith("/weekly") && masterUnavailable) {
+        reply.writeHead(503).end();
+        return;
+      }
+      if (request.method === "PATCH") {
+        assert.ok(url.pathname.endsWith("/exception"));
+        assert.equal(request.headers["if-match"], instance.etag);
+        let json = "";
+        for await (const chunk of request) json += chunk;
+        const fields = JSON.parse(json);
+        assert.deepEqual(Object.keys(fields).sort(), ["end", "start"]);
+        instance = { ...instance, ...fields, etag: "acknowledged" };
+        patched.push(instance.id);
+      }
+      reply.writeHead(200).end(JSON.stringify(url.pathname.endsWith("/weekly") ? master : instance));
     } else if (url.pathname === "/calendar/v3/calendars/selected/events/remote" && request.method === "DELETE" && request.headers["if-match"] === event.etag) {
       deleted.push(url.pathname);
       reply.writeHead(204).end();
@@ -697,6 +718,7 @@ dualDb("BP81 private Google calendar requires separate consent and propagates on
   await ok("calendar.google.sync", { accountId: account.id }, member);
   assert.deepEqual(deleted, ["/calendar/v3/calendars/selected/events/remote"]);
   const weekly = { ...event, id: "weekly", summary: "Weekly review", recurrence: ["RRULE:FREQ=WEEKLY;COUNT=2"] };
+  master = weekly;
   items = [weekly];
   await ok("calendar.google.sync", { accountId: account.id }, member);
   const occurrences = async () => (await ok("calendar.event.list", range, member)).occurrences as { event: string; title: string; start: string; recurrenceId: string }[];
@@ -720,6 +742,45 @@ dualDb("BP81 private Google calendar requires separate consent and propagates on
   assert.equal(mineOnly.length, 1);
   assert.match(mineOnly[0].title, /Weekly review/);
   assert.equal((await notices(owner)).length, 0);
+  const target = { event: first.event, recurrenceId: first.recurrenceId };
+  const following = { from: "2026-12-23T00:00:00Z", to: "2026-12-24T00:00:00Z" };
+  const nextTime = async () => (await ok("calendar.event.list", following, member)).occurrences.find((o: { event: string }) => o.event === first.event).start;
+  const nextStart = await nextTime();
+  instance = remoteMove;
+  const checked = await ok("calendar.conflict.get", target, member);
+  assert.equal(checked.googleStart, remoteMove.start.dateTime);
+  assert.deepEqual(await ok("calendar.conflict.get", target, owner), {});
+  const choice = { ...target, accountId: account.id, revision: checked.revision, keep: "ows" };
+  assert.equal((await mcpTool("calendar.conflict.resolve", choice, owner)).refused, true);
+  assert.equal((await mcpTool("calendar.conflict.resolve", { ...choice, revision: "stale" }, member)).refused, true);
+  // A lost acknowledgement cannot let an opposite choice escape from another API process.
+  masterUnavailable = true;
+  assert.equal((await mcpTool("calendar.conflict.resolve", choice, member)).refused, true);
+  assert.deepEqual(await ok("calendar.conflict.get", target, member), { pending: true });
+  assert.equal((await mcpTool("calendar.conflict.resolve", { ...choice, keep: "google" }, member)).refused, true);
+  items = [{ ...event, id: "during-retry", summary: "While retrying" }];
+  await ok("calendar.google.sync", { accountId: account.id }, member);
+  assert.ok((await occurrences()).some(row => row.title === "While retrying"));
+  masterUnavailable = false;
+  assert.equal((await mcpTool("calendar.conflict.resolve", choice, member)).refused, false);
+  assert.equal(Date.parse(instance.start.dateTime), Date.parse(localStart));
+  assert.deepEqual(patched, ["exception"]);
+  items = [];
+  await ok("calendar.google.sync", { accountId: account.id }, member);
+  assert.deepEqual(await ok("calendar.conflict.get", target, member), {});
+  assert.equal(await nextTime(), nextStart);
+  await ok("calendar.event.update", { ...target, expectedVersion: (await ok("calendar.event.get", { event: first.event }, member)).version,
+    scope: "this", time: { kind: "zoned", start: "2026-12-16T17:00:00", end: "2026-12-16T18:00:00", timeZone: "UTC" } }, member);
+  instance = { ...remoteMove, etag: "second-move" };
+  items = [instance];
+  await ok("calendar.google.sync", { accountId: account.id }, member);
+  const second = (await mcpTool("calendar.conflict.get", target, member)).output;
+  await ok("calendar.conflict.resolve", { ...choice, revision: second.revision, keep: "google" }, member);
+  await ok("calendar.google.sync", { accountId: account.id }, member);
+  assert.equal(Date.parse((await occurrences()).find(o => o.event === first.event)!.start), Date.parse(remoteMove.start.dateTime));
+  assert.equal(await nextTime(), nextStart);
+  assert.deepEqual(patched, ["exception"]);
+  assert.deepEqual(await ok("calendar.conflict.get", target, member), {});
   await ok("calendar.provider.delete", { id: provider.id }, owner);
   await ok("calendar.calendar.delete", { calendar: mine.calendar }, member);
 });

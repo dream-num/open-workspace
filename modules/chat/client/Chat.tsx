@@ -8,7 +8,7 @@ import { useSession } from "@open-workspace/client-core/account";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { AppPanels } from "@open-workspace/client-core/panels";
 import { useLiveEvents } from "@open-workspace/client-core/live";
-import { AppDisplayName, AppsLauncher, appPath, errorText, Popover, ProductIcon } from "@open-workspace/client-core/shell";
+import { AppsLauncher, appPath, errorText, Popover, ProductIcon } from "@open-workspace/client-core/shell";
 import { ArrowDown, ArrowUp, AtSign, Check, ChevronDown, ChevronRight, Clock3, EllipsisVertical, FolderInput, House, Menu, MessageSquarePlus, Moon, Pencil, Pin, Plus, Search, Settings, Star, Trash2, X } from "@open-workspace/client-core/ui/icons";
 import type { TranslationStatus } from "@open-workspace/core/translation";
 import type { EventEnvelope } from "@open-workspace/core/event";
@@ -285,10 +285,6 @@ export default function Chat({ app, route, files }: AppPageProps) {
   // The person's own agent: its face drawn bare at the size of a person's picture in the drawer, without the app tile
   // ProductIcon puts around a mark (docs/ui/chat.md, "Agents in the drawer and agent avatars").
   const AgentMark = agentApp?.Mark;
-  const agentLink = AgentPage && agentApp && <a className="ch-nav-item" href="#/chat/agent" aria-current={place.view === "agent" ? "page" : undefined} data-agent="personal">
-    {AgentMark ? <span className="ch-agent-face" aria-hidden><AgentMark size={24}/></span> : <ProductIcon kind={agentApp.id} size={24}/>}
-    <span className="ch-nav-name"><AppDisplayName app={agentApp}/></span>
-  </a>;
   const organizationAgents = agentHome && agentHome.scope === storage?.scope ? agentHome.spaces : [];
   /*
    * The Agents section (Google Chat's "Agents", docs/ui/chat.md): the person's own agent first, shown only once it
@@ -296,7 +292,11 @@ export default function Chat({ app, route, files }: AppPageProps) {
    * agent chosen. With no row the section is left out.
    */
   const agentsSection = (identity: AppIdentity | undefined) => {
-    const personal = identity ? agentLink : undefined;
+    // This link opens a conversation, so use the agent's name without the task page label.
+    const personal = identity && agentApp && <a className="ch-nav-item" href="#/chat/agent" aria-current={place.view === "agent" ? "page" : undefined} data-agent="personal">
+      {AgentMark ? <span className="ch-agent-face" aria-hidden><AgentMark size={24}/></span> : <ProductIcon kind={agentApp.id} size={24}/>}
+      <span className="ch-nav-name">{identity.name}</span>
+    </a>;
     if (!personal && !organizationAgents.length) return null;
     return <section className="ch-section" data-section="agents" aria-label={t("chat.agents")}>
       <div className="ch-section-head">

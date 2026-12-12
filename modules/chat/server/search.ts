@@ -84,12 +84,9 @@ export function chatSearch(chat: Chat, repository: ChatRepository, provider: Cha
       if (group) group.push(message);
       else byConversation.set(message.conversation, [message]);
     }
-    const views = new Map<string, ChatMessage>();
-    for (const [id, messages] of byConversation) {
-      const { conversation, member } = readable.get(id)!;
-      for (const view of await chat.messageViews(context, conversation, member, messages)) views.set(view.id, view);
-    }
-    return views;
+    const groups = Array.from(byConversation, ([id, messages]) => ({ ...readable.get(id)!, messages }));
+    const views = await chat.messageViewsAcross(context, groups);
+    return new Map(views.map(view => [view.id, view]));
   }
 
   /** Provider I/O and lookahead can outlive a grant, edit or expiry. Recheck the small result set together. */

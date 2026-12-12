@@ -1451,9 +1451,55 @@ impl MailStore {
         dst_folder_id: &str,
         uids: &[i64],
     ) -> Result<Vec<(i64, i64)>, MailError> {
+        self.imap_transfer_uids(
+            workspace_id,
+            mailbox_id,
+            src_folder_id,
+            dst_folder_id,
+            uids,
+            false,
+        )
+        .await
+    }
+
+    pub async fn imap_move_uids(
+        &self,
+        workspace_id: &str,
+        mailbox_id: &str,
+        src_folder_id: &str,
+        dst_folder_id: &str,
+        uids: &[i64],
+    ) -> Result<Vec<(i64, i64)>, MailError> {
+        self.imap_transfer_uids(
+            workspace_id,
+            mailbox_id,
+            src_folder_id,
+            dst_folder_id,
+            uids,
+            src_folder_id != dst_folder_id,
+        )
+        .await
+    }
+
+    async fn imap_transfer_uids(
+        &self,
+        workspace_id: &str,
+        mailbox_id: &str,
+        src_folder_id: &str,
+        dst_folder_id: &str,
+        uids: &[i64],
+        remove_source: bool,
+    ) -> Result<Vec<(i64, i64)>, MailError> {
         if uids.is_empty() {
             return Ok(Vec::new());
         }
+        // Take the source membership under the same mailbox lock as the
+        // destination UID allocation. A failed insert rolls back both changes.
+        let source_sql = if remove_source {
+            "DELETE FROM mail_message_folders WHERE mailbox_id = $1 AND folder_id = $2 AND imap_uid = $3 RETURNING message_id"
+        } else {
+            "SELECT message_id FROM mail_message_folders WHERE mailbox_id = $1 AND folder_id = $2 AND imap_uid = $3"
+        };
         let now = Self::now_ms();
         let mut pairs = Vec::new();
         let modseq: i64;
@@ -1472,15 +1518,13 @@ impl MailStore {
                 .map_err(db_err)?;
 
                 for &uid in uids {
-                    let msg_id: Option<String> = sqlx::query_scalar(
-                        "SELECT message_id FROM mail_message_folders WHERE mailbox_id = $1 AND folder_id = $2 AND imap_uid = $3",
-                    )
-                    .bind(mailbox_id)
-                    .bind(src_folder_id)
-                    .bind(uid)
-                    .fetch_optional(&mut *tx)
-                    .await
-                    .map_err(db_err)?;
+                    let msg_id: Option<String> = sqlx::query_scalar(source_sql)
+                        .bind(mailbox_id)
+                        .bind(src_folder_id)
+                        .bind(uid)
+                        .fetch_optional(&mut *tx)
+                        .await
+                        .map_err(db_err)?;
                     let Some(mid) = msg_id else { continue };
 
                     let existing_dst_uid: Option<i64> = sqlx::query_scalar(
@@ -1514,9 +1558,22 @@ impl MailStore {
                         .execute(&mut *tx)
                         .await
                         .map_err(db_err)?;
+                        sqlx::query("UPDATE mail_messages SET modseq = $1 WHERE id = $2")
+                            .bind(modseq)
+                            .bind(&mid)
+                            .execute(&mut *tx)
+                            .await
+                            .map_err(db_err)?;
                         u
                     };
                     pairs.push((uid, new_uid));
+                }
+                if pairs.is_empty() {
+                    tx.rollback().await.map_err(db_err)?;
+                    return Ok(pairs);
+                }
+                if remove_source {
+                    recompute_folder_counts_sqlite(&mut tx, src_folder_id).await?;
                 }
                 recompute_folder_counts_sqlite(&mut tx, dst_folder_id).await?;
                 tx.commit().await.map_err(db_err)?;
@@ -1534,15 +1591,13 @@ impl MailStore {
                 .map_err(db_err)?;
 
                 for &uid in uids {
-                    let msg_id: Option<String> = sqlx::query_scalar(
-                        "SELECT message_id FROM mail_message_folders WHERE mailbox_id = $1 AND folder_id = $2 AND imap_uid = $3",
-                    )
-                    .bind(mailbox_id)
-                    .bind(src_folder_id)
-                    .bind(uid as i32)
-                    .fetch_optional(&mut *tx)
-                    .await
-                    .map_err(db_err)?;
+                    let msg_id: Option<String> = sqlx::query_scalar(source_sql)
+                        .bind(mailbox_id)
+                        .bind(src_folder_id)
+                        .bind(uid as i32)
+                        .fetch_optional(&mut *tx)
+                        .await
+                        .map_err(db_err)?;
                     let Some(mid) = msg_id else { continue };
 
                     let existing_dst_uid: Option<i32> = sqlx::query_scalar(
@@ -1576,45 +1631,36 @@ impl MailStore {
                         .execute(&mut *tx)
                         .await
                         .map_err(db_err)?;
+                        sqlx::query("UPDATE mail_messages SET modseq = $1 WHERE id = $2")
+                            .bind(modseq)
+                            .bind(&mid)
+                            .execute(&mut *tx)
+                            .await
+                            .map_err(db_err)?;
                         u as i64
                     };
                     pairs.push((uid, new_uid));
+                }
+                if pairs.is_empty() {
+                    tx.rollback().await.map_err(db_err)?;
+                    return Ok(pairs);
+                }
+                if remove_source {
+                    recompute_folder_counts_pg(&mut tx, src_folder_id).await?;
                 }
                 recompute_folder_counts_pg(&mut tx, dst_folder_id).await?;
                 tx.commit().await.map_err(db_err)?;
             }
         }
 
+        let mut folder_ids = vec![dst_folder_id.to_string()];
+        if remove_source {
+            folder_ids.push(src_folder_id.to_string());
+        }
         let _ = self
             .events
-            .publish_modseq(
-                mailbox_id,
-                &ModseqEvent {
-                    folder_ids: vec![dst_folder_id.to_string()],
-                    modseq,
-                },
-            )
+            .publish_modseq(mailbox_id, &ModseqEvent { folder_ids, modseq })
             .await;
-        Ok(pairs)
-    }
-
-    pub async fn imap_move_uids(
-        &self,
-        workspace_id: &str,
-        mailbox_id: &str,
-        src_folder_id: &str,
-        dst_folder_id: &str,
-        uids: &[i64],
-    ) -> Result<Vec<(i64, i64)>, MailError> {
-        let pairs = self
-            .imap_copy_uids(workspace_id, mailbox_id, src_folder_id, dst_folder_id, uids)
-            .await?;
-        if src_folder_id == dst_folder_id || pairs.is_empty() {
-            return Ok(pairs);
-        }
-        let copied_old_uids: Vec<i64> = pairs.iter().map(|(old, _)| *old).collect();
-        self.imap_expunge_uids(workspace_id, mailbox_id, src_folder_id, &copied_old_uids)
-            .await?;
         Ok(pairs)
     }
 

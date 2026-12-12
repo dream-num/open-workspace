@@ -318,6 +318,13 @@ pub fn extract_preview(text: &str, max_chars: usize) -> String {
     out
 }
 
+/// Decode-time controls can be introduced by RFC 2047 even if the raw
+/// header contains only printable ASCII. Use one projection for storage
+/// and IMAP ENVELOPE, leaving the original message bytes untouched.
+pub fn display_subject(subject: &str) -> String {
+    subject.replace(|ch: char| ch.is_ascii_control() && ch != '\t', "\u{fffd}")
+}
+
 /// Strips CR, LF, and NUL characters to prevent SMTP/RFC 5322 header injection.
 pub fn sanitize_header_value(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
@@ -606,6 +613,12 @@ pub fn parse_rfc5322(raw_bytes: &[u8], limits: &MimeLimits) -> Result<ParsedMess
         }
     }
 
+    // PostgreSQL text cannot store NUL. Apply the same replacement on
+    // both databases before indexing and deriving the preview.
+    if body_text.contains('\0') {
+        body_text = body_text.replace('\0', "\u{fffd}");
+    }
+
     let from = convert_address_list(parsed.from());
     let to = convert_address_list(parsed.to());
     let cc = convert_address_list(parsed.cc());
@@ -637,7 +650,7 @@ pub fn parse_rfc5322(raw_bytes: &[u8], limits: &MimeLimits) -> Result<ParsedMess
         })
         .unwrap_or_default();
 
-    let subject = parsed.subject().unwrap_or_default().to_string();
+    let subject = display_subject(parsed.subject().unwrap_or_default());
     let preview = extract_preview(&body_text, 240);
 
     let sent_at = parsed.date().map(|dt| dt.to_timestamp() * 1_000);

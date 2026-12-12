@@ -1,7 +1,5 @@
 name: Chat search capacity
 on:
-  push:
-    branches: [bench/chat-search-capacity]
   workflow_dispatch:
 
 permissions:

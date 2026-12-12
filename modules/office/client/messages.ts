@@ -3,6 +3,10 @@
 export default {
   "office.comments.previous": "Previous comment",
   "office.comments.next": "Next comment",
+  "office.comments.copyText": "Copy text",
+  "office.comments.copyThreadLink": "Copy thread link",
+  "office.comments.textCopied": "Text copied",
+  "office.comments.copyTextFailed": "Couldn’t copy text",
   "office.comments.copyFailed": "Couldn’t copy link",
   "office.comments.translate": "Translate into {language}",
   "office.comments.translating": "Translating…",

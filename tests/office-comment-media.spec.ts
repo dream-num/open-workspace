@@ -3,7 +3,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { CommentUpdateEventType, type ICollaMsg } from "@univerjs/protocol";
 import * as commentUi from "@univerjs/thread-comment-ui";
 import { UniverCommentService } from "@univerjs-pro/collaboration-comment-service";
-import { api, call, closeAccounts, make, prepareAccounts, remove, sessionUserId, visit } from "./support/accounts";
+import { PAGE, api, call, closeAccounts, make, prepareAccounts, remove, sessionUserId, visit } from "./support/accounts";
 import { menu, saved } from "./support/workspace";
 
 type Attachment = { state: "available"; id: string; name: string } | { state: "restricted" };
@@ -204,8 +204,19 @@ test("Office comments keep uploaded media and Drive permissions, emoji at the ca
     await expect(row(hedy).getByRole("button", { name: "🎉 1" })).toBeDisabled();
     await expect(row(hedy).getByRole("button", { name: "Add reaction", exact: true })).toHaveCount(0);
 
+    await hedy.bringToFront();
+    await hedy.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: PAGE });
+    await row(hedy).hover();
+    await row(hedy).locator("[data-comment-more]").click();
+    const readerMenu = hedy.locator("[data-comment-menu]:visible");
+    await expect(readerMenu.getByRole("button", { name: /^(Edit|Delete)$/ })).toHaveCount(0);
+    await readerMenu.getByRole("button", { name: "Copy text", exact: true }).click();
+    await expect.poll(() => hedy.evaluate(() => navigator.clipboard.readText())).toBe("Looks 👍good");
+
+    await grace.bringToFront();
     await row(grace).hover();
     await row(grace).getByRole("button", { name: "More options", exact: true }).click();
+    await expect(grace.locator("[data-comment-menu]:visible").getByRole("button", { name: "Delete", exact: true })).toBeVisible();
     await grace.getByRole("button", { name: "Edit", exact: true }).filter({ visible: true }).first().click();
     await grace.getByRole("button", { name: "Remove " + responseFile, exact: true }).click();
     await grace.getByRole("button", { name: "Save", exact: true }).click();

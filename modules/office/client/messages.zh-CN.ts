@@ -3,6 +3,10 @@
 export default {
   "office.comments.previous": "上一条评论",
   "office.comments.next": "下一条评论",
+  "office.comments.copyText": "复制文本",
+  "office.comments.copyThreadLink": "复制评论组链接",
+  "office.comments.textCopied": "已复制文本",
+  "office.comments.copyTextFailed": "无法复制文本",
   "office.comments.copyFailed": "无法复制链接",
   "office.comments.translate": "翻译为{language}",
   "office.comments.translating": "正在翻译…",

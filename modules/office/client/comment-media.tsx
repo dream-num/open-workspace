@@ -17,6 +17,7 @@ import { routes } from "@open-workspace/core/api";
 import { OFFICE_COMMENT_REACTION_CHANGED } from "@open-workspace/core/office-mention";
 import { documentRoute } from "@open-workspace/core/navigation";
 import { CommentTranslationMenu, CommentTranslationResult, useCommentTranslationAvailable } from "./comment-translation";
+import { commentPermalink } from "./comment-permalink";
 import { CommentFileIcon } from "./comment-file-icon";
 
 /** The optional public slots on the comment SDK. Older installations keep using the default editor. */
@@ -247,8 +248,32 @@ type MenuProps = Pick<ItemProps, "unitId" | "subUnitId" | "threadId" | "commentI
 };
 
 function CommentMenu({ renderMenu, ...comment }: MenuProps) {
+  const t = useT();
   const available = useCommentTranslationAvailable();
-  return renderMenu(available && comment.text.trim() ? <CommentTranslationMenu {...comment}/> : undefined);
+  const hasText = Boolean(comment.text.trim());
+  const [notice, setNotice] = useState("");
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(""), 2000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(hasText ? comment.text : commentPermalink(comment));
+      setNotice(t(hasText ? "office.comments.textCopied" : "workspace.linkCopied"));
+    } catch {
+      setNotice(t(hasText ? "office.comments.copyTextFailed" : "office.comments.copyFailed"));
+    }
+  }
+
+  return <>
+    {renderMenu(<>
+      <li><button type="button" onClick={() => { void copy(); }}>{t(hasText ? "office.comments.copyText" : "office.comments.copyThreadLink")}</button></li>
+      {available && hasText && <CommentTranslationMenu {...comment}/>}
+    </>)}
+    {notice && <span className="office-comment-copy-notice" role="status">{notice}</span>}
+  </>;
 }
 
 function ReactionButtons({ reactions, disabled, react }: { reactions: Reaction[]; disabled: boolean; react(value: string): Promise<void> }) {

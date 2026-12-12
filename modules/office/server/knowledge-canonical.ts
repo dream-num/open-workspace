@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import type { IWorkbookData } from "@univerjs/core";
 import { parseProtocolChangeset } from "@univerjs-pro/collaboration";
 import type { ICommentDatabaseAdapter, CommentRecord } from "@univerjs-pro/collaboration-comment-service";
@@ -60,6 +61,21 @@ export function officeCanonicalPassages(service: UniverCollabService, comments: 
     const anchored = rows.filter(row => threads?.has(row.threadID));
     return { unit, kind: unit.metadata.kind, snapshot, threads, rows: anchored, version: revision(unit.headRevision, anchored) };
   }
+  // Concurrent writes each check the document revision before and after committing. Read the
+  // anchored rows once per batch. Close the batch BEFORE the read starts so a later commit
+  // cannot reuse a snapshot that predates it. Content reads still verify their own revision.
+  const pending = new Map<string, ReturnType<typeof state>>();
+  function queuedState(workspace: string, file: string) {
+    const key = JSON.stringify([workspace, file]);
+    const queued = pending.get(key);
+    if (queued) return queued;
+    const batch = nextTurn().then(() => {
+      pending.delete(key);
+      return state(workspace, file);
+    });
+    pending.set(key, batch);
+    return batch;
+  }
   async function current(resource: ResourceRef, expected: string) {
     const source = await state(resource.workspace, resource.id);
     if (!source || source.version !== expected) throw stale();
@@ -69,13 +85,13 @@ export function officeCanonicalPassages(service: UniverCollabService, comments: 
   return {
     events: [officeEvents.committed.type, officeEvents.commentsChanged.type],
     async threadRevision(workspace, file, thread) {
-      const source = await state(workspace, file);
+      const source = await queuedState(workspace, file);
       if (source?.threads?.has(thread)) return source.version;
     },
     async revisions(workspace, ids) {
       const versions = new Map<string, string>();
       for (const id of new Set(ids)) {
-        const source = await state(workspace, id);
+        const source = await queuedState(workspace, id);
         if (source) versions.set(id, source.version);
       }
       return versions;

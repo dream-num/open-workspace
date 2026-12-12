@@ -61,6 +61,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       // 1. HAT-96: Create poll via UI, vote live as Bob & Ada, close poll.
       // -----------------------------------------------------------------------------------------------------------
       await page.locator(".ch-conversation-head").getByRole("button", { name: "More options" }).click();
+      await page.locator(".ch-conversation-menu").getByText("Conversation tools", { exact: true }).click();
       await page.getByRole("button", { name: "Create poll" }).click();
       const pollDialog = page.getByRole("dialog", { name: "Create a poll" });
       await expect(pollDialog).toBeVisible();
@@ -92,6 +93,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       // 2. HAT-97: Create anonymous survey, submit private answers as Ada & Bob, compile, verify no author leak.
       // -----------------------------------------------------------------------------------------------------------
       await page.locator(".ch-conversation-head").getByRole("button", { name: "More options" }).click();
+      await page.locator(".ch-conversation-menu").getByText("Conversation tools", { exact: true }).click();
       await page.getByRole("button", { name: "Create survey" }).click();
       const surveyDialog = page.getByRole("dialog", { name: "Create a short survey" });
       await expect(surveyDialog).toBeVisible();
@@ -149,6 +151,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       });
 
       await page.locator(".ch-conversation-head").getByRole("button", { name: "More options" }).click();
+      await page.locator(".ch-conversation-menu").getByText("Conversation tools", { exact: true }).click();
       await page.getByRole("button", { name: "Daily stand-up" }).click();
       const standupDialog = page.getByRole("dialog", { name: "Daily stand-up" });
       await expect(standupDialog).toBeVisible();

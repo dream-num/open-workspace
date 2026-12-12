@@ -1,7 +1,7 @@
 import type { FileCard } from "@open-workspace/chat-contracts";
 import { useT } from "@open-workspace/client-core/i18n";
 import { formatBytes } from "@open-workspace/client-core/model";
-import { Download, ExternalLink, FileVideo, Fit, Play, X, ZoomIn, ZoomOut } from "@open-workspace/client-core/ui/icons";
+import { Download, ExternalLink, Fit, Play, X, ZoomIn, ZoomOut } from "@open-workspace/client-core/ui/icons";
 import { routes } from "@open-workspace/core/api";
 import { useCallback, useEffect, useRef, useState, type PointerEvent, type RefObject } from "react";
 import { createPortal } from "react-dom";
@@ -290,7 +290,7 @@ export function ImageLightbox({ card, driveHref, triggerRef, onClose }: {
 }
 
 export function InlineVideoCard({ card, driveHref }: {
-  card: FileCard;
+  card: Pick<FileCard, "id" | "name" | "preview" | "size">;
   driveHref: string;
 }) {
   const t = useT();
@@ -352,35 +352,17 @@ export function InlineVideoCard({ card, driveHref }: {
       data-range-supported={rangeUnsupported ? "false" : "true"}
     >
       {!playing ? (
-        <div className="ch-video-poster">
-          {card.preview
-            ? <img className="ch-video-thumb" src={card.preview} alt={name} loading="lazy" draggable={false}/>
-            : <div className="ch-video-placeholder" aria-hidden="true"><FileVideo size={40}/></div>}
-          <button
-            type="button"
-            className="ch-video-play"
-            aria-label={t("chat.media.playVideo", { name })}
-            title={t("chat.media.playVideo", { name })}
-            onClick={startPlayback}
-          >
-            <Play size={24} aria-hidden="true"/>
-          </button>
+        <button type="button" className="ch-video-poster" aria-label={t("chat.media.playVideo", { name })} onClick={startPlayback}>
+          {card.preview && <img className="ch-video-thumb" src={card.preview} alt="" loading="lazy" draggable={false}/>}
+          <span className="ch-video-play"><Play size={24} filled aria-hidden="true"/></span>
           {card.size !== undefined && <span className="ch-video-size">{formatBytes(card.size)}</span>}
-        </div>
+        </button>
       ) : (
         <div className="ch-video-stage">
-          <div className="ch-video-bar">
-            <span className="ch-video-bar-name" title={name}>{name}</span>
-            <button
-              type="button"
-              className="ch-video-close"
-              aria-label={t("chat.media.closeVideo")}
-              title={t("chat.media.closeVideo")}
-              onClick={closePlayback}
-            >
-              <X size={18} aria-hidden="true"/>
-            </button>
-          </div>
+          <button type="button" className="ch-video-close" aria-label={t("chat.media.closeVideo")}
+            title={t("chat.media.closeVideo")} onClick={closePlayback}>
+            <X size={18} aria-hidden="true"/>
+          </button>
           {playbackError ? (
             <div className="ch-video-error" role="alert">
               <p>{t("chat.media.videoError")}</p>

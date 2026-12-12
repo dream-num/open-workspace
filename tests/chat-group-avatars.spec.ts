@@ -160,6 +160,7 @@ test("group collage sizing, stable order, cover upload/restore, manager inherita
 
   // 2. Ordinary member Grace sees "Change cover" disabled with localized refusal tooltip.
   await grace.locator(".ch-conversation > header").getByRole("button", { name: "More options" }).click();
+  await grace.locator(".ch-conversation-menu").getByText("Manage conversation", { exact: true }).click();
   const graceChangeBtn = grace.locator(".popover-items").getByRole("button", { name: "Change cover" });
   await expect(graceChangeBtn).toBeDisabled();
   await expect(graceChangeBtn).toHaveAttribute("title", /group manager|organization administrator/i);
@@ -258,6 +259,7 @@ test("group collage sizing, stable order, cover upload/restore, manager inherita
   cleanupSpaces.push(space.id);
   await openConversation(ada, space.id);
   await ada.locator(".ch-conversation > header").getByRole("button", { name: "More options" }).click();
+  await ada.locator(".ch-conversation-menu").getByText("Manage conversation", { exact: true }).click();
   await ada.locator(".popover-items").getByRole("button", { name: "Space settings" }).click();
   const settingsDialog = ada.getByRole("dialog", { name: "Space settings" });
   await expect(settingsDialog).toBeVisible();

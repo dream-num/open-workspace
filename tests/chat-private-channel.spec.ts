@@ -74,6 +74,7 @@ test("BRG-014: an opted-in private Slack post shows its original author in Chat 
       const space = await call("chat.conversation.create", { kind: "space", name: "RSC decisions", people: [] });
       await page.goto(origin + "/#/chat/c/" + space.id);
       await page.locator(".ch-conversation-head").getByRole("button", { name: "More options" }).click();
+      await page.locator(".ch-conversation-menu").getByText("Manage conversation", { exact: true }).click();
       await page.getByRole("button", { name: "Space settings" }).click();
       await page.getByRole("dialog", { name: "Space settings" }).getByRole("button", { name: "Automatic forwarding" }).click();
       const rules = page.getByRole("dialog", { name: "Automatic forwarding" });
@@ -108,6 +109,7 @@ test("BRG-014: an opted-in private Slack post shows its original author in Chat 
     const room = await call("chat.conversation.create", { kind: "space", name: "Receiving space", people: [] });
     await page.goto(origin + "/#/chat/c/" + room.id);
     await page.locator(".ch-conversation-head").getByRole("button", { name: "More options" }).click();
+    await page.locator(".ch-conversation-menu").getByText("Manage conversation", { exact: true }).click();
     await page.getByRole("button", { name: "Space settings" }).click();
     await page.getByRole("dialog", { name: "Space settings" }).getByRole("button", { name: "Automatic forwarding" }).click();
     const rules = page.getByRole("dialog", { name: "Automatic forwarding" });

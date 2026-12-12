@@ -16,10 +16,11 @@ import { PersonName } from "@open-workspace/client-core/people/PersonCard";
 import { ResourceCard } from "@open-workspace/client-core/ResourceCard";
 import { DRIVE_FILE_TYPE, DRIVE_FOLDER_TYPE, isDriveFileCardType } from "@open-workspace/client-core/resource-links";
 import { errorText, ProductIcon } from "@open-workspace/client-core/shell";
-import { Bookmark, Check, CircleCheck, CirclePause, Clock3, EllipsisVertical, File, Globe, Link as LinkIcon, ListChecks, Mail, MessageCircleReply, MoveToInbox, Pencil, Pin, Play, Reply, SmilePlus, Star, StarFilled, Trash2, Undo2, Users, Video } from "@open-workspace/client-core/ui/icons";
-import { uploadIcon, viewerFor } from "@open-workspace/client-core/uploads";
+import { Bookmark, Check, CircleCheck, CirclePause, Clock3, EllipsisVertical, Globe, Link as LinkIcon, ListChecks, Mail, MessageCircleReply, MoveToInbox, Pencil, Pin, Play, Reply, SmilePlus, Star, StarFilled, Trash2, Undo2, Users, Video } from "@open-workspace/client-core/ui/icons";
+import { viewerFor } from "@open-workspace/client-core/uploads";
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { chatApi } from "./api";
+import { EmojiGlyph, isSingleEmoji } from "./AnimatedEmoji";
 import { EmojiPicker } from "./Emoji";
 import { FileCardAccess } from "./FileCardAccess";
 import { ImageLightbox, InlineVideoCard } from "./MediaViewer";
@@ -198,7 +199,6 @@ function MediaAttachmentCard({ card, message, conversation, me, viewer }: { card
   const [live, setLive] = useState<ResolvedCard>(() => cardFromFile(card));
   useEffect(() => setLive(cardFromFile(card)), [card]);
   const imageTriggerRef = useRef<HTMLButtonElement>(null);
-  const Icon = uploadIcon({ name: card.name ?? "", mediaType: card.mediaType }) ?? File;
   const image = viewer === "image";
   const video = viewer === "video";
   const driveHref = fileLink(message, card.id);
@@ -217,13 +217,7 @@ function MediaAttachmentCard({ card, message, conversation, me, viewer }: { card
     )}
     {video && message.clip && <p className="ch-clip-label"><Video size={16} aria-hidden="true"/>{t("chat.video.label", { time: clock(message.clip.seconds) })}</p>}
     {video && <InlineVideoCard card={card} driveHref={driveHref}/>}
-    <a className="ch-card-row" href={driveHref}>
-      <Icon size={20} className="ch-card-icon"/>
-      <span className="ch-card-name">{name}</span>
-      {card.aiDisclosure?.containsAiGenerated && <span className="ch-chip ch-ai-disclosure" data-testid="chat-attachment-ai-badge" title={t("chat.aiDisclosure.fileMeans")}>{t("chat.aiDisclosure.containsAi")}</span>}
-      {card.shared && <span className="ch-chip ch-card-shared">{t(`chat.shared.${card.shared}`)}</span>}
-      <span className="ch-card-open">{t("chat.open")}</span>
-    </a>
+    {card.aiDisclosure?.containsAiGenerated && <span className="ch-chip ch-ai-disclosure" data-testid="chat-attachment-ai-badge" title={t("chat.aiDisclosure.fileMeans")}>{t("chat.aiDisclosure.containsAi")}</span>}
     {live.state === "ok" && conversation && me !== undefined && (
       <div className="ch-media-access" onClick={(event) => event.stopPropagation()}>
         <FileCardAccess card={live as ResolvedCardOk} conversation={conversation} me={me} onCardUpdated={setLive}/>
@@ -751,7 +745,6 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
         : undefined;
   const quickEmojis = actions.quickReactions?.length ? actions.quickReactions.slice(0, 3) : [...DEFAULT_QUICK_REACTIONS];
   const canEdit = Boolean(mine && actions.edit && !message.voice && !message.unavailable);
-  const threadInline = Boolean(actions.reply);
 
   type MoreItem = {
     key: string;
@@ -764,7 +757,7 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
     testId?: string;
   };
   const group1: MoreItem[] = [];
-  if (actions.reply && !threadInline) {
+  if (actions.reply) {
     group1.push({ key: "replyInThread", label: t("chat.replyInThread"), icon: <MessageCircleReply size={18}/>, onSelect: () => actions.reply!(message) });
   }
   if (actions.quote && !message.unavailable) {
@@ -930,6 +923,9 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
       </p> : <p className="ch-removed">{t("chat.messageRemoved")}</p>) : <>
         <div className={(() => {
           const agentSender = message.sender.kind === "app" && Boolean(message.sender.personalAgent || message.sender.organizationAgent);
+          if (!app && !message.quote && !message.forwarded && isSingleEmoji(translation && !original ? translation.text : message.text)) {
+            return "ch-emoji-only";
+          }
           if ((!app || agentSender) && !message.voice && !message.unavailable && (message.text || message.quote)) {
             return agentSender ? "ch-bubble ch-bubble-agent" : "ch-bubble";
           }
@@ -982,7 +978,7 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
         {message.reactions.length > 0 && <div className="ch-reactions">
           {message.reactions.map((reaction) => <button key={reaction.emoji} type="button" className={reaction.mine ? "mine" : ""} aria-pressed={reaction.mine}
             title={names(reaction.people)} aria-label={t("chat.reaction", { emoji: reaction.emoji, count: reaction.count })}
-            onClick={() => actions.react(message, reaction.emoji, !reaction.mine)}>{reaction.emoji} <span>{reaction.count}</span></button>)}
+            onClick={() => actions.react(message, reaction.emoji, !reaction.mine)}><EmojiGlyph value={reaction.emoji}/> <span>{reaction.count}</span></button>)}
         </div>}
         {stanceTarget && <DecisionStanceSlot target={stanceTarget}/>}
       </>}
@@ -994,20 +990,14 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
           const pressed = message.reactions.some((reaction) => reaction.emoji === emoji && reaction.mine);
           const label = t("chat.quickReaction", { emoji });
           return <button key={emoji} type="button" data-testid="chat-quick-reaction" aria-label={label} title={label} aria-pressed={pressed}
-            onClick={() => actions.react(message, emoji, !pressed)}>{emoji}</button>;
+            onClick={() => actions.react(message, emoji, !pressed)}><EmojiGlyph value={emoji}/></button>;
         })}
       </div>
       <div className="ch-actions-pill ch-actions-tools" role="group" aria-label={t("chat.moreMessageActions")}>
         <button ref={emojiTrigger} type="button" aria-expanded={reacting} aria-label={t("chat.addReaction")} title={t("chat.addReaction")} onClick={() => { setMoreOpen(false); setReacting(!reacting); }}><SmilePlus size={18}/></button>
-        {mine ? <>
-          {canEdit && (editDisabledReason
-            ? <button type="button" disabled aria-label={t("chat.edit")} title={editDisabledReason} aria-description={editDisabledReason}><Pencil size={18}/></button>
-            : <button type="button" aria-label={t("chat.edit")} title={t("chat.edit")} onClick={() => actions.edit!(message)}><Pencil size={18}/></button>)}
-          {actions.reply && <button type="button" aria-label={t("chat.replyInThread")} title={t("chat.replyInThread")} onClick={() => actions.reply!(message)}><MessageCircleReply size={18}/></button>}
-        </> : <>
-          {actions.reply && <button type="button" aria-label={t("chat.replyInThread")} title={t("chat.replyInThread")} onClick={() => actions.reply!(message)}><MessageCircleReply size={18}/></button>}
-          {actions.quote && !message.unavailable && <button type="button" aria-label={t("chat.reply")} title={t("chat.reply")} onClick={() => actions.quote!(message)}><Reply size={18}/></button>}
-        </>}
+        {canEdit && (editDisabledReason
+          ? <button type="button" disabled aria-label={t("chat.edit")} title={editDisabledReason} aria-description={editDisabledReason}><Pencil size={18}/></button>
+          : <button type="button" aria-label={t("chat.edit")} title={t("chat.edit")} onClick={() => actions.edit!(message)}><Pencil size={18}/></button>)}
         {moreGroups.length > 0 && <div className="ch-more-wrap">
           <button ref={moreTriggerRef} type="button" className="ch-more-trigger" aria-label={t("chat.moreOptions")} title={t("chat.moreOptions")}
             aria-haspopup="menu" aria-expanded={moreOpen}
@@ -1044,20 +1034,19 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
             const pressed = message.reactions.some((reaction) => reaction.emoji === emoji && reaction.mine);
             const label = t("chat.quickReaction", { emoji });
             return <button key={emoji} type="button" aria-label={label} title={label} aria-pressed={pressed}
-              onClick={() => { setSheetOpen(false); actions.react(message, emoji, !pressed); }}>{emoji}</button>;
+              onClick={() => { setSheetOpen(false); actions.react(message, emoji, !pressed); }}><EmojiGlyph value={emoji}/></button>;
           })}
           <button type="button" aria-label={t("chat.addReaction")} title={t("chat.addReaction")}
             onClick={() => { setSheetOpen(false); setReacting(true); }}><SmilePlus size={20}/></button>
         </div>
         <div className="ch-sheet-items">
-          {(canEdit || actions.reply) && <div className="ch-sheet-group">
-            {canEdit && (editDisabledReason
+          {canEdit && <div className="ch-sheet-group">
+            {editDisabledReason
               ? <button type="button" disabled title={editDisabledReason} aria-description={editDisabledReason}><Pencil size={20}/><span className="ch-more-label"><span>{t("chat.edit")}</span><small className="ch-more-reason">{editDisabledReason}</small></span></button>
-              : <button type="button" onClick={() => { setSheetOpen(false); actions.edit!(message); }}><Pencil size={20}/><span>{t("chat.edit")}</span></button>)}
-            {actions.reply && <button type="button" onClick={() => { setSheetOpen(false); actions.reply!(message); }}><MessageCircleReply size={20}/><span>{t("chat.replyInThread")}</span></button>}
+              : <button type="button" onClick={() => { setSheetOpen(false); actions.edit!(message); }}><Pencil size={20}/><span>{t("chat.edit")}</span></button>}
           </div>}
           {moreGroups.map((group, groupIndex) => <div key={groupIndex} className="ch-sheet-group">
-            {(groupIndex > 0 || canEdit || actions.reply) && <hr className="ch-more-divider" role="separator"/>}
+            {(groupIndex > 0 || canEdit) && <hr className="ch-more-divider" role="separator"/>}
             {group.map((item) => <button key={item.key} type="button" className={item.danger ? "danger" : undefined}
               data-action={item.key} disabled={item.disabled} title={item.reason} aria-description={item.reason}
               onClick={() => {

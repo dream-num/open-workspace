@@ -46,7 +46,12 @@ test("BRG-012: a person writes to themselves, finds it first in the list, replie
   const heading = ada.getByRole("heading", { name: "Ada Lovelace (you)", exact: true });
   await expect(heading).toBeVisible();
   await expect(ada.locator(".ch-conversation-head")).toContainText("Only you can see this conversation");
+  const options = ada.locator(".ch-conversation-head").getByRole("button", { name: "More options" });
+  await expect(ada.getByRole("button", { name: "Add people" })).toHaveCount(0);
+  await options.click();
+  await ada.locator(".ch-conversation-menu").getByText("People", { exact: true }).click();
   await expect(ada.getByRole("button", { name: "Add people" })).toBeDisabled();
+  await ada.keyboard.press("Escape");
   // The address holds the id as a path segment, encoded: one's own conversation's id has a colon.
   const own = decodeURIComponent(/#\/chat\/c\/([^/?]+)/.exec(ada.url())![1]);
 
@@ -253,6 +258,7 @@ test("BAT-05: space managers set a standing destination, members see it and an a
   await Promise.all([visit(manager, `#/chat/c/${source.id}`), visit(member, `#/chat/c/${source.id}`)]);
   const managerHeader = manager.locator(".ch-conversation-head");
   await managerHeader.getByRole("button", { name: "More options" }).click();
+  await manager.locator(".ch-conversation-menu").getByText("Manage conversation", { exact: true }).click();
   await manager.getByRole("button", { name: "Space settings" }).click();
   await manager.getByRole("dialog", { name: "Space settings" }).getByRole("button", { name: "Automatic forwarding" }).click();
   const panel = manager.getByRole("dialog", { name: "Automatic forwarding" });

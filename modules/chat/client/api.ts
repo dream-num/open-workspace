@@ -1,5 +1,5 @@
 import type {
-  MessageClip,
+  ChatEmoji, ChatEmojiList, MessageClip,
   CatchUp, ChatInvitationView, ChatPolicyView, ChatSectionView, ConversationSummary, DigestDelivery, DigestFrequency, DigestView, EphemeralPolicy,
   ExternalPolicy, FaqEntry, FileSharingPolicy, FlagView, HistoryDefault, HistoryToggleRole, InactiveMemberView, MessageTakeBackMode, PinView,
   RemoveMessageResult, RetentionSweepResult, SearchMessageType, SharedRole, SpaceTodoBoardItem, SpaceTodoBoardView, ThirdPartyAppsPolicy,
@@ -99,7 +99,7 @@ export const chatApi = {
     callCapability<TranslatedMessages>("translation.message.translate", { conversation, messages, to }),
   setAutomatic: (value: boolean | null, expectedVersion: number) =>
     callCapability<AutomaticTranslation>("translation.automatic.set", { value, expectedVersion }),
-  status: () => callCapability<{ configured: boolean; ready: boolean; reason?: string; ephemeral?: EphemeralPolicy; hasMailbox?: boolean; hasTasks?: boolean; quickReactions?: string[] }>("chat.status.get"),
+  status: () => callCapability<{ configured: boolean; ready: boolean; reason?: string; notificationPauseMinutes?: number[]; ephemeral?: EphemeralPolicy; hasMailbox?: boolean; hasTasks?: boolean; quickReactions?: string[] }>("chat.status.get"),
   conversations: (filter: { kind?: ConversationKind; unread?: boolean; starred?: boolean } = {}) => callCapability<ConversationView[]>("chat.conversation.list", filter),
   conversation: (conversation: string) => callCapability<ConversationView>("chat.conversation.get", { conversation }),
   findDirect: (user: string) => callCapability<{ conversation?: string }>("chat.direct.find", { user }),
@@ -129,6 +129,9 @@ export const chatApi = {
   reorderSections: (sections: string[]) => callCapability<ChatSectionView[]>("chat.section.reorder", { sections }),
   assignSection: (conversation: string, section: string | null) =>
     callCapability<{ conversation: string; section: string | null }>("chat.section.assign", { conversation, section }),
+  emojis: () => callCapability<ChatEmojiList>("chat.emoji.list", {}),
+  uploadEmoji: (name: string, content: string) => callCapability<ChatEmoji>("chat.emoji.upload", { name, content }),
+  reviewEmoji: (id: string, action: "approve" | "reject" | "remove") => callCapability("chat.admin.emoji.review", { id, action }),
   policy: () => callCapability<ChatPolicyView>("chat.policy.get", {}),
   updatePolicy: (input: Partial<{
     historyDefault: HistoryDefault;
@@ -136,6 +139,8 @@ export const chatApi = {
     historyToggleAllowedBy: HistoryToggleRole;
     historyOffExpiryHours: number;
     messageExpiryDays: number;
+    emojiUploads: boolean;
+    emojiReview: boolean;
     autoAcceptInvitations: boolean;
     externalMessaging: ExternalPolicy;
     externalSpaces: ExternalPolicy;
@@ -191,7 +196,7 @@ export const chatApi = {
   setRole: (conversation: string, user: string, role: ConversationRole) => callCapability("chat.member.update", { conversation, user, role }),
   /** Starts a call from the conversation, or answers the one that runs there; the card is posted by the server. */
   startCall: (conversation: string) => callCapability<{ call: { id: string }; message: string }>("chat.call.start", { conversation }),
-  preference: (input: { conversation?: string; starred?: boolean; pinned?: boolean; muted?: boolean; notify?: NotifyLevel; pausedUntil?: number | null; outsideLinkPreviews?: boolean; quickReactions?: string[] }) =>
+  preference: (input: { conversation?: string; starred?: boolean; pinned?: boolean; muted?: boolean; notify?: NotifyLevel; conversationPausedUntil?: number | null; pausedUntil?: number | null; outsideLinkPreviews?: boolean; quickReactions?: string[] }) =>
     callCapability<{ pausedUntil: number | null; outsideLinkPreviews?: boolean; quickReactions?: string[] }>("chat.preference.update", input),
   previewLink: (url: string, conversation?: string) =>
     callCapability<{ preview: OutsideLinkPreview | null }>("chat.link.preview", { url, ...(conversation ? { conversation } : {}) }),

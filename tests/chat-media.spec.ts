@@ -300,6 +300,9 @@ test.describe("Chat inline media and multi-file upload queue (CL2: CHAT-AT-151, 
       await imageRow.scrollIntoViewIfNeeded();
       const imageTrigger = imageRow.getByRole("button", { name: `View image ${imageName}` });
       await expect(imageTrigger).toBeVisible();
+      const imageCard = imageRow.getByRole("group", { name: `File: ${imageName}`, exact: true });
+      await expect(imageCard.getByText(imageName, { exact: true })).toHaveCount(0);
+      await expect(imageCard.getByText("Open", { exact: true })).toHaveCount(0);
 
       const scrollBefore = await timeline(grace).evaluate((el) => el.scrollTop);
       const maxScroll = await timeline(grace).evaluate((el) => el.scrollHeight - el.clientHeight);
@@ -426,6 +429,11 @@ test.describe("Chat inline media and multi-file upload queue (CL2: CHAT-AT-151, 
       for (const name of [videoName, nonRangeName, corruptName, secretImageName]) {
         await expect(queue.locator(`[data-file-name="${name}"]`)).toHaveAttribute("data-upload-state", "ready", { timeout: 30_000 });
       }
+      const draftVideo = queue.locator(`[data-file-name="${videoName}"]`);
+      await expect(draftVideo.getByText(videoName, { exact: true })).toHaveCount(0);
+      await draftVideo.getByRole("button", { name: `Play video ${videoName}` }).click();
+      await expect(draftVideo.locator("video")).toBeVisible();
+      await draftVideo.getByRole("button", { name: "Close video player" }).click();
       const msgText = `Video showcase ${stamp}`;
       await ada.getByRole("textbox", { name: "Message", exact: true }).fill(msgText);
       await ada.getByRole("button", { name: "Send message", exact: true }).click();
@@ -471,6 +479,12 @@ test.describe("Chat inline media and multi-file upload queue (CL2: CHAT-AT-151, 
         await expect(videoCard).toBeVisible();
         await expect(videoCard.locator(".ch-video-card")).toHaveAttribute("data-video-state", "poster");
         await expect(videoCard.locator("video")).toHaveCount(0);
+        await expect(videoCard.getByText(videoName, { exact: true })).toHaveCount(0);
+        await expect(videoCard.getByText("Open", { exact: true })).toHaveCount(0);
+        const surface = await videoCard.locator(".ch-video-poster").boundingBox();
+        const play = await videoCard.locator(".ch-video-play").boundingBox();
+        expect(Math.abs(play!.x + play!.width / 2 - surface!.x - surface!.width / 2)).toBeLessThan(1);
+        expect(Math.abs(play!.y + play!.height / 2 - surface!.y - surface!.height / 2)).toBeLessThan(1);
 
         // CRITICAL: Zero requests to original video bytes before clicking Play!
         await grace.waitForTimeout(400);
@@ -484,6 +498,7 @@ test.describe("Chat inline media and multi-file upload queue (CL2: CHAT-AT-151, 
         await videoCard.getByRole("button", { name: `Play video ${videoName}` }).click();
         expect(await grace.evaluate(() => location.hash)).toBe(hashBefore);
         const videoEl = videoCard.locator("video.ch-video-player");
+        await expect(videoCard.getByText(videoName, { exact: true })).toHaveCount(0);
         await expect(videoEl).toBeVisible();
 
         // Wait for metadata, then seek near the end to trigger HTTP 206 Partial Content byte range.

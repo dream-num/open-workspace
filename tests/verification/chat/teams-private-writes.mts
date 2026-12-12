@@ -84,6 +84,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       await page.goto("about:blank");
       await page.goto(origin + "/#/chat/c/" + room.id);
       await page.locator(".ch-conversation-head").getByRole("button", { name: "More options" }).click();
+      await page.locator(".ch-conversation-menu").getByText("Manage conversation", { exact: true }).click();
       await page.getByRole("button", { name: "Space settings" }).click();
       await page.getByRole("dialog", { name: "Space settings" }).getByRole("button", { name: "Automatic forwarding" }).click();
       const rules = page.getByRole("dialog", { name: "Automatic forwarding" });

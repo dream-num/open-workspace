@@ -78,6 +78,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await page.goto(href);
       await expect(page.locator(".ch-conversation-head h1")).toHaveText("Platform");
       await menu(page).click();
+      await page.locator(".ch-conversation-menu").getByText("Manage conversation", { exact: true }).click();
       await page.getByRole("button", { name: "Space settings" }).click();
       const settingsDialog = page.getByRole("dialog", { name: "Space settings" });
       await settingsDialog.getByRole("checkbox", { name: /Require manager approval to join/ }).check();
@@ -86,6 +87,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
 
       // 2. Appoint Mochi with welcoming + housekeeping, written rules, and welcome intro/startHere.
       await menu(page).click();
+      await page.locator(".ch-conversation-menu").getByText("Manage conversation", { exact: true }).click();
       await page.getByRole("button", { name: "Agent for this space" }).click();
       const appoint = page.getByRole("dialog", { name: "Agent for this space" });
       await appoint.getByRole("checkbox", { name: /Welcoming new members/ }).check();
@@ -124,9 +126,9 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       const pinsPanel = page.locator(".ch-side");
       await expect(pinsPanel).toContainText("Release calendar is updated every Monday.");
       await pinsPanel.getByRole("button", { name: "Close" }).click();
-      const phone = viewport.width <= 600;
-      const pinsBtnBox = await (phone ? menu(page) : pinsBtn).boundingBox();
-      if (phone) await menu(page).click();
+      const pinsBtnBox = await menu(page).boundingBox();
+      await menu(page).click();
+      await page.locator(".ch-conversation-menu").getByText("Conversation tools", { exact: true }).click();
       await pinsBtn.click();
       await expect(pinsPanel).toContainText("Release calendar is updated every Monday.");
       const pinsPanelBox = await pinsPanel.boundingBox();

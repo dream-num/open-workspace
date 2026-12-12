@@ -30,8 +30,14 @@ import { sameRecordingPlace, screenRecording } from "./capture-recording";
 import { FilePicker } from "@open-workspace/client-core/files/FilePicker";
 import { ConversationFileAccess } from "./Dialogs";
 import { EmojiPicker } from "./Emoji";
+import { InlineVideoCard } from "./MediaViewer";
+import { animatedEmoji, EmojiGlyph } from "./AnimatedEmoji";
+import { useEmojiCompletion } from "./EmojiCompletion";
+import { draftPattern, emojiDraft, emojiSpace } from "./emoji-draft";
 import { formatSelection } from "./formatting";
-import { MessageText } from "./Text";
+import { RichEditor, placeRange, readRange, type EditorRange } from "./RichEditor";
+import { changeRich, readRich, styled, toggleMark, writeRich, type RichDraft } from "./rich-draft";
+import { pastedRich } from "./rich-clipboard";
 import type { ChatStorage, MicrophoneSends } from "./local";
 import { createInputHistory, editMessage, readDraft, replaceText, spokenInto, type ComposerDraft, type TextSelection } from "./mentions";
 import { Avatar, External } from "./Message";
@@ -56,6 +62,8 @@ const VoiceRecorder = lazy(() => import("./VoiceRecorder"));
 const VideoMessage = lazy(() => import("./VideoMessage").then((module) => ({ default: module.VideoMessage })));
 /** The annotator opens only when a picture was captured or is edited: a chunk of its own. */
 const ImageAnnotator = lazy(() => import("@open-workspace/client-core/annotator"));
+
+const emojiPattern = draftPattern(animatedEmoji);
 
 interface MentionOption extends ChatPerson { kind: "person" | "connector" | "organizationAgent" | "agent" | "everyone"; detail?: string; disabled?: boolean; face?: AgentFace; owner?: AgentOwnerBadge; personalAgent?: boolean; organizationAgent?: boolean }
 
@@ -111,7 +119,7 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, micropho
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [mention, setMention] = useState<{ query: string; start: number; index: number }>();
-  const [model, setModel] = useState<"checking" | "ready" | "missing" | "off" | "unavailable">("checking");
+  const [modelStatus, setModel] = useState<"checking" | "ready" | "missing" | "off" | "unavailable">("checking");
   const checksModel = Boolean(mention && conversation.mentionableConnectors.some((app) => app.kind === "mcp"));
   useEffect(() => {
     if (!checksModel) { setModel("checking"); return; }
@@ -127,6 +135,24 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, micropho
   const pickerId = useId();
   const toolbarId = useId();
   const field = useRef<HTMLTextAreaElement>(null);
+  const overlay = useRef<HTMLDivElement>(null);
+  const composingText = useRef(false);
+  const editor = useRef<HTMLDivElement>(null);
+  const saved = useRef<EditorRange>({ start: 0, end: 0, direction: "none" });
+  const [pending, setPending] = useState<string>();
+  const [activeStyle, setActiveStyle] = useState("");
+  const model = useMemo(() => readRich(writing), [writing]);
+  const rich = styled(model) || pending !== undefined;
+  const view = useMemo(() => emojiDraft(model.text, emojiPattern), [model.text]);
+  const undo = useRef<ComposerDraft[]>([]);
+  const redo = useRef<ComposerDraft[]>([]);
+  function focusEditor() { (editor.current ?? field.current)?.focus(); }
+  const completion = useEmojiCompletion(insert);
+  function selection(): EditorRange {
+    if (editor.current) return readRange(editor.current) ?? saved.current;
+    const element = field.current!;
+    return { start: view.toSource(element.selectionStart), end: view.toSource(element.selectionEnd), direction: element.selectionDirection };
+  }
   const upload = useRef<HTMLInputElement>(null);
   const currentDraft = useRef(composing);
   currentDraft.current = composing;
@@ -144,13 +170,13 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, micropho
       const next = replaceText(draft, end, end, (end ? "\n\n" : "") + reply);
       if (next.text.length > MESSAGE_LIMIT) return false;
       setComposing(next);
-      field.current?.focus();
+      focusEditor();
       return true;
     } : undefined);
   }, [activeSurface, workspace, me, conversation.id, conversation.encrypted, thread, canDraft]);
   const meetReady = Boolean(appById("meet") && appById("meet")!.state !== "planned");
 
-  const [trackInput] = useState(createInputHistory);
+  const [trackInput] = useState(() => createInputHistory(source => emojiDraft(source, emojiPattern).value));
   const beforeInput = useRef<TextSelection | undefined>(undefined);
   useEffect(() => {
     const element = field.current!;
@@ -165,7 +191,10 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, micropho
     setMention(undefined);
     setLinkPreview(editing?.linkPreview);
     setDismissedPreviewUrl(undefined);
-    if (editing) field.current?.focus();
+    undo.current = [];
+    redo.current = [];
+    setPending(undefined);
+    if (editing) focusEditor();
   }, [editing?.id]);
 
   // Detect the first outside https URL (excluding workspace links) after a 500 ms typing pause (CHAT-131).
@@ -201,7 +230,7 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, micropho
     if (!quotePick) return;
     setQuoteId(quotePick.message.id);
     setQuotePreview(quoteOf(quotePick.message));
-    field.current?.focus();
+    focusEditor();
   }, [quotePick]);
   useEffect(() => {
     if (!reedit) return;
@@ -219,7 +248,8 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, micropho
     requestAnimationFrame(() => {
       if (!field.current) return;
       field.current.focus();
-      field.current.setSelectionRange(end, end);
+      const at = field.current.value.length;
+      field.current.setSelectionRange(at, at);
     });
     onReeditApplied?.();
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -237,11 +267,14 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, micropho
     drafts.set(conversation.id, thread, { ...composing, ...(quoteId && { quote: quoteId }) });
   }, [drafts, composing, conversation.id, thread, quoteId, isEphemeral]);
   // The field grows with what is written, up to a third of the window.
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = field.current;
     if (!element) return;
+    const top = element.scrollTop;
     element.style.height = "auto";
     element.style.height = `${Math.min(element.scrollHeight, Math.round(window.innerHeight / 3))}px`;
+    element.scrollTop = top;
+    if (overlay.current) overlay.current.scrollTop = element.scrollTop;
   }, [text]);
 
   const options: MentionOption[] = [];
@@ -268,9 +301,9 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, micropho
     }
     for (const app of isEphemeral ? [] : conversation.mentionableConnectors) {
       if (!app.name.toLowerCase().includes(query)) continue;
-      const disabled = app.kind === "mcp" && model !== "ready";
-      const detail = !disabled ? app.description : model === "checking" ? t("chat.loading")
-        : model === "missing" ? t("chat.task.noModel") : model === "off" ? t("chat.task.modelOff") : t("chat.task.agentUnavailable");
+      const disabled = app.kind === "mcp" && modelStatus !== "ready";
+      const detail = !disabled ? app.description : modelStatus === "checking" ? t("chat.loading")
+        : modelStatus === "missing" ? t("chat.task.noModel") : modelStatus === "off" ? t("chat.task.modelOff") : t("chat.task.agentUnavailable");
       options.push({ kind: "connector", id: app.id, name: app.name, detail, disabled });
     }
   }
@@ -281,7 +314,8 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, micropho
   }, [active, pickerId]);
 
   function suggest(value: string, caret: number, end = caret) {
-    if (end !== caret) { setMention(undefined); return; }
+    if (composingText.current || end !== caret) { setMention(undefined); completion.close(); return; }
+    completion.suggest(value, caret);
     const before = value.slice(0, caret);
     const found = /(^|\s)@([^\s@]{0,30})$/.exec(before);
     if (!found) { setMention(undefined); return; }
@@ -294,64 +328,127 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, micropho
     if (!mention || option.disabled) return;
     const name = option.kind === "everyone" ? EVERYONE.slice(1) : option.name;
     const caret = mention.start + mention.query.length + 1;
-    const next = replaceText(writing, mention.start, caret, `@${name} `);
+    const next = editedRange(mention.start, caret, `@${name} `);
     const ref = option.kind === "everyone" ? undefined : { kind: option.kind, id: option.id, resource: { workspace, type: CONVERSATION, id: conversation.id } };
     next.picked.push({ ref, start: mention.start, length: name.length + 1 });
     const at = mention.start + name.length + 2;
-    nextSelection.current = { start: at, end: at, direction: "none" };
-    write(next);
+    commit(next, at);
     setMention(undefined);
   }
 
-  const nextSelection = useRef<{ start: number; end: number; direction: HTMLTextAreaElement["selectionDirection"] } | undefined>(undefined);
+  const nextSelection = useRef<{ start: number; end: number; direction: HTMLTextAreaElement["selectionDirection"]; nativeValue?: string } | undefined>(undefined);
   useLayoutEffect(() => {
     const range = nextSelection.current;
     if (!range || !field.current) return;
     nextSelection.current = undefined;
+    if (editor.current) {
+      saved.current = range;
+      placeRange(editor.current, range);
+      return;
+    }
+    if (range.nativeValue === view.value) return;
     field.current.focus();
-    field.current.setSelectionRange(range.start, range.end, range.direction);
-  }, [text]);
-  function wrap(mark: InlineMark) {
-    const element = field.current!;
-    const result = formatSelection(writing, element.selectionStart, element.selectionEnd, mark);
-    if (!result) return;
-    nextSelection.current = { start: result.start, end: result.end, direction: element.selectionDirection };
-    write(result.draft);
-    setMention(undefined);
+    field.current.setSelectionRange(view.toField(range.start), view.toField(range.end), range.direction);
+  }, [view, writing, rich, pending]);
+  function commit(next: RichDraft, start: number, end = start, direction: EditorRange["direction"] = "none") {
+    saveEdit(writeRich(next), { start, end, direction });
   }
+
+  function saveEdit(encoded: ComposerDraft, range: EditorRange) {
+    if (encoded.text.length > MESSAGE_LIMIT) return;
+    undo.current.push(writing);
+    if (undo.current.length > 100) undo.current.shift();
+    redo.current = [];
+    nextSelection.current = range;
+    write(encoded);
+    setMention(undefined);
+    completion.close();
+  }
+
+  function editedRange(start: number, end: number, value: string, styles?: string[]) {
+    const style = pending ?? model.styles[start > 0 ? start - 1 : start] ?? "";
+    return changeRich(model, start, end, value, styles ?? Array<string>(value.length).fill(style));
+  }
+
+  function editRich(start: number, end: number, value: string) {
+    if (model.text.length - (end - start) + value.length > MESSAGE_LIMIT) return;
+    const next = editedRange(start, end, value);
+    if (!next.text) setPending(undefined);
+    else if (!value && model.styles[start]) setPending(model.styles[start]);
+    const at = start + value.length;
+    commit(next, at);
+    suggest(next.text, at);
+  }
+
+  function wrap(mark: InlineMark) {
+    const { start, end, direction } = selection();
+    if (start === end) {
+      const style = pending ?? model.styles[Math.max(0, start - 1)] ?? "";
+      if (style === "pre") return;
+      nextSelection.current = { start, end, direction };
+      setPending(style.includes(mark) ? style.replace(mark, "") : mark === "`" ? mark : style.replace("`", "") + mark);
+      return;
+    }
+    if (!rich) {
+      const result = formatSelection(writing, start, end, mark);
+      if (result) saveEdit(result.draft, { start, end, direction });
+      return;
+    }
+    setPending(undefined);
+    commit(toggleMark(model, start, end, mark), start, end, direction);
+  }
+
   function listify(ordered: boolean) {
-    const element = field.current!;
-    const start = text.lastIndexOf("\n", element.selectionStart - 1) + 1;
-    const end = element.selectionEnd;
-    const lines = text.slice(start, end).split("\n");
-    let next = writing;
+    const selected = selection();
+    const start = model.text.lastIndexOf("\n", selected.start - 1) + 1;
+    const lines = model.text.slice(start, selected.end).split("\n");
+    const prefixes = lines.map(line => /^(?:[-*•]|\d+[.)]) +/.exec(line)?.[0] ?? "");
+    const remove = prefixes.every(prefix => prefix && /\d/.test(prefix) === ordered);
+    let next = model;
     let offset = start;
     for (const [index, line] of lines.entries()) {
-      const prefix = ordered ? `${index + 1}. ` : "- ";
-      next = replaceText(next, offset, offset, prefix);
-      offset += prefix.length + line.length + 1;
+      const prefix = remove ? "" : ordered ? `${index + 1}. ` : "- ";
+      next = changeRich(next, offset, offset + prefixes[index].length, prefix, Array<string>(prefix.length).fill(""));
+      offset += prefix.length + line.length - prefixes[index].length + 1;
+    }
+    commit(next, start === selected.end ? offset - 1 : start, offset - 1);
+  }
+
+  function insert(value: string, start = selection().start, end = selection().end) {
+    if (model.text.length - (end - start) + value.length > MESSAGE_LIMIT) return;
+    commit(editedRange(start, end, value), start + value.length);
+  }
+
+  function copySelection(event: ClipboardEvent<HTMLTextAreaElement>) {
+    if (!view.slots.length) return;
+    const { start, end } = selection();
+    if (start === end) return;
+    event.preventDefault();
+    event.clipboardData.setData("text/plain", text.slice(start, end));
+    if (event.type === "cut") insert("", start, end);
+  }
+
+  function typed(element: HTMLTextAreaElement, type: string) {
+    const input = view.read(element.value, element.selectionStart, beforeInput.current);
+    beforeInput.current = undefined;
+    if (input.text.length > MESSAGE_LIMIT) return;
+    const next = trackInput(writing, input.text, input.caret, type, input.range);
+    redo.current = [];
+    // Keep the browser's own caret and scroll unless rendering collapsed a newly typed or pasted token.
+    if (!composingText.current) {
+      nextSelection.current = { start: input.caret, end: input.caret, direction: "none", nativeValue: element.value };
     }
     write(next);
-    setMention(undefined);
-    requestAnimationFrame(() => element.focus());
-  }
-  function insert(value: string) {
-    const element = field.current!;
-    const { selectionStart: start, selectionEnd: end } = element;
-    write(replaceText(writing, start, end, value));
-    setMention(undefined);
-    requestAnimationFrame(() => { element.focus(); element.setSelectionRange(start + value.length, start + value.length); });
+    suggest(input.text, input.caret);
   }
 
   useEffect(() => {
     if (!appPicker || !activeSurface) return;
     appPicker.current = () => {
-      const at = writing.text.length;
-      const prefix = at && !/\s$/.test(writing.text) ? " @" : "@";
-      const next = replaceText(writing, at, at, prefix);
-      nextSelection.current = { start: next.text.length, end: next.text.length, direction: "none" };
-      write(next);
-      suggest(next.text, next.text.length);
+      const at = model.text.length;
+      const prefix = at && !/\s$/.test(model.text) ? " @" : "@";
+      insert(prefix, at, at);
+      suggest(model.text + prefix, at + prefix.length);
     };
     return () => { appPicker.current = null; };
   }, [activeSurface, appPicker, editing, writing]);
@@ -538,7 +635,7 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, micropho
       enqueueFiles([new File([blob], captureFileName(t("chat.capture.screenshotName"), new Date(), "png"), { type: "image/png" })], "screenshot");
       onNotice?.(t((await copied) ? "chat.capture.addedAndCopied" : "chat.capture.addedNotCopied"));
     }).catch(() => setError(t("chat.capture.problem.failed")));
-    field.current?.focus();
+    focusEditor();
   }
 
   async function editPicture(entry: QueuedAttachment) {
@@ -571,7 +668,7 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, micropho
     const link = new Promise<string>((resolve, reject) => uploadWaiters.current.set(key, { resolve: (id) => resolve(fileLink(id)), reject }));
     link.catch(() => {});
     void workspaceClipboard().copyFile(file, link).then((copied) => onNotice?.(t(copied ? "chat.capture.addedLinkCopied" : "chat.capture.addedNotCopied")));
-    field.current?.focus();
+    focusEditor();
   }
 
   function copyRecordingLink(entry: QueuedAttachment) {
@@ -579,7 +676,19 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, micropho
     void workspaceClipboard().copyFile(entry.file, fileLink(entry.id)).then((copied) => onNotice?.(t(copied ? "chat.capture.linkCopied" : "chat.capture.notCopied")));
   }
 
-  function pasted(event: ClipboardEvent<HTMLTextAreaElement>) {
+  function pasted(event: ClipboardEvent<HTMLElement>) {
+    const content = pastedRich(event.clipboardData.getData("text/html"));
+    const plain = event.clipboardData.getData("text/plain").replaceAll("\r\n", "\n");
+    const imported = content && (styled(content) || !plain || /https?:\/\//i.test(content.text)) ? content : undefined;
+    if (imported || (rich && plain)) {
+      event.preventDefault();
+      const { start, end } = selection();
+      const value = imported?.text ?? plain;
+      if (model.text.length - (end - start) + value.length <= MESSAGE_LIMIT) {
+        commit(editedRange(start, end, value, imported?.styles), start + value.length);
+      }
+      return;
+    }
     if (isEphemeral || editing) return;
     const fromFiles = [...event.clipboardData.files].filter((file) => file.type.startsWith("image/"));
     const fromItems = fromFiles.length ? [] : [...event.clipboardData.items]
@@ -684,9 +793,17 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, micropho
   // Names likely to be said, for engines that take hints: the conversation's people (VOI-009).
   const hints = people.map((person) => person.name.slice(0, VOICE_LIMITS.hintLength)).filter(Boolean).slice(0, VOICE_LIMITS.hints);
   /** What the voice input hands back: the composer's whole text, to send now or to keep for review. */
-  function heard(next: string, ending: VoiceEnding) {
+  function heard(next: string, ending: VoiceEnding, cursor: number) {
     if (!postPermission.allowed) return;
-    const said = spokenInto(writing, next.slice(0, MESSAGE_LIMIT));
+    const transcript = view.read(next, cursor);
+    let said = spokenInto(model, transcript.text.slice(0, MESSAGE_LIMIT));
+    if (rich) {
+      const from = Math.min(selection().start, transcript.caret);
+      const to = model.text.length - (transcript.text.length - transcript.caret);
+      said = writeRich(editedRange(from, to, transcript.text.slice(from, transcript.caret)));
+      if (said.text.length > MESSAGE_LIMIT) return;
+      nextSelection.current = { start: transcript.caret, end: transcript.caret, direction: "none" };
+    }
     if (ending === "send") { void submit(draftOf(said), false, said, true); return; }
     reviewing.current = true;
     write(said);
@@ -729,7 +846,12 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, micropho
         setBusy(false);
       }
     }
+    if (editor.current) nextSelection.current = { start: 0, end: 0, direction: "none" };
+    setPending(undefined);
+    undo.current = [];
+    redo.current = [];
     setComposing({ text: "", picked: [] });
+    completion.close();
     if (!spoken && reviewing.current) { reviewing.current = false; setTypedSends((count) => count + 1); }
     setMention(undefined);
     setAttached([]);
@@ -754,9 +876,24 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, micropho
     }
   }
 
-  function keyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+  function keyDown(event: KeyboardEvent<HTMLElement>) {
     // While the microphone listens, Enter and Escape end the listening and are the voice input's: it has taken the key already.
-    if (isComposing(event) || event.defaultPrevented) return;
+    if (composingText.current || isComposing(event) || event.defaultPrevented) return;
+    if (completion.keyDown(event)) return;
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z" && (rich || redo.current.length)) {
+      const from = event.shiftKey ? redo : undo;
+      const to = event.shiftKey ? undo : redo;
+      const entry = from.current.pop();
+      if (entry) {
+        event.preventDefault();
+        to.current.push(writing);
+        const end = readRich(entry).text.length;
+        nextSelection.current = { start: end, end, direction: "none" };
+        setPending(undefined);
+        write(entry);
+      }
+      return;
+    }
     if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey) {
       const key = event.key.toLowerCase();
       if (key === "b" || key === "i") {
@@ -798,7 +935,9 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, micropho
     {voiceMessages && <small>{voiceMessages}</small>}
   </label>;
 
-  const preview = formatting && text.trim() ? draftOf() : undefined;
+  const currentStyle = pending ?? (rich ? activeStyle : "");
+  const controls = completion.selected ? completion.id : active >= 0 ? pickerId : undefined;
+  const selected = completion.selected ?? (active >= 0 ? `${pickerId}-${active}` : undefined);
   return <div
     className={`ch-composer ${editing ? "editing" : ""} ${dragging ? "drag-over" : ""}`}
     data-drag-over={dragging ? "true" : undefined}
@@ -809,9 +948,10 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, micropho
   >
     {!editing && quoteId && <div className="ch-draft-quote">
       {quotePreview && <Quote quote={quotePreview} conversation={conversation.id} me={me}/>}
-      <button type="button" aria-label={t("chat.quote.cancel")} onClick={() => { setQuoteId(undefined); setQuotePreview(undefined); field.current?.focus(); }}><X size={16}/></button>
+      <button type="button" aria-label={t("chat.quote.cancel")} onClick={() => { setQuoteId(undefined); setQuotePreview(undefined); focusEditor(); }}><X size={16}/></button>
     </div>}
     {editing && <div className="ch-editing">{t("chat.editingMessage")}<button type="button" onClick={onCancelEdit}>{t("chat.cancel")}</button></div>}
+    {completion.menu}
     {mention && options.length > 0 && <div className="ch-mentions" role="listbox" id={pickerId} aria-label={t("chat.mentionSomeone")}>
       {options.map((option, index) => {
         const heading = index === firstApp ? "chat.mentionApps" : index === 0 ? "chat.people" : undefined;
@@ -827,11 +967,11 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, micropho
       })}
     </div>}
     <div className="ch-field">
-      {formatting && <div id={toolbarId} className="ch-format" role="toolbar" aria-label={t("chat.formatting")}>
-        <button type="button" aria-label={t("chat.bold")} aria-keyshortcuts="Control+B Meta+B" title={`${t("chat.bold")} (${shortcutText("Mod+B")})`} onClick={() => wrap("*")}><Bold size={20}/></button>
-        <button type="button" aria-label={t("chat.italic")} aria-keyshortcuts="Control+I Meta+I" title={`${t("chat.italic")} (${shortcutText("Mod+I")})`} onClick={() => wrap("_")}><Italic size={20}/></button>
-        <button type="button" aria-label={t("chat.strikethrough")} title={t("chat.strikethrough")} onClick={() => wrap("~")}><Strikethrough size={20}/></button>
-        <button type="button" aria-label={t("chat.code")} title={t("chat.code")} onClick={() => wrap("`")}><Code size={20}/></button>
+      {formatting && <div id={toolbarId} className="ch-format" onMouseDown={event => event.preventDefault()} role="toolbar" aria-label={t("chat.formatting")}>
+        <button type="button" aria-label={t("chat.bold")} aria-keyshortcuts="Control+B Meta+B" title={`${t("chat.bold")} (${shortcutText("Mod+B")})`} aria-pressed={currentStyle.includes("*")} onClick={() => wrap("*")}><Bold size={20}/></button>
+        <button type="button" aria-label={t("chat.italic")} aria-keyshortcuts="Control+I Meta+I" title={`${t("chat.italic")} (${shortcutText("Mod+I")})`} aria-pressed={currentStyle.includes("_")} onClick={() => wrap("_")}><Italic size={20}/></button>
+        <button type="button" aria-label={t("chat.strikethrough")} title={t("chat.strikethrough")} aria-pressed={currentStyle.includes("~")} onClick={() => wrap("~")}><Strikethrough size={20}/></button>
+        <button type="button" aria-label={t("chat.code")} title={t("chat.code")} aria-pressed={currentStyle.includes("`")} onClick={() => wrap("`")}><Code size={20}/></button>
         <button type="button" aria-label={t("chat.bulletedList")} title={t("chat.bulletedList")} onClick={() => listify(false)}><List size={20}/></button>
         <button type="button" aria-label={t("chat.numberedList")} title={t("chat.numberedList")} onClick={() => listify(true)}><ListOrdered size={20}/></button>
       </div>}
@@ -839,16 +979,17 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, micropho
       {(attached.length > 0 || meeting) && <div className="ch-attached" role="list" aria-label={t("chat.attachmentsQueue")}>
         {attached.map((entry) => {
           const Icon = uploadIcon({ name: entry.name, mediaType: entry.file?.type });
+          const videoId = entry.state === "ready" && viewerFor({ name: entry.name, mediaType: entry.file?.type }) === "video" ? entry.id : undefined;
           return <div key={entry.key} role="listitem" className={`ch-queue-item ${entry.state}`} data-upload-state={entry.state} data-file-name={entry.name}>
-            <span className="ch-queue-thumb" aria-hidden="true">
+            {videoId ? <InlineVideoCard card={{ id: videoId, name: entry.name, preview: entry.preview }} driveHref={fileLink(videoId)}/> : <span className="ch-queue-thumb" aria-hidden="true">
               {entry.preview
                 ? <img src={entry.preview} alt="" draggable={false}/>
                 : entry.state === "uploading"
                   ? <ProgressActivity size={16} className="ch-spin"/>
                   : <Icon size={16}/>}
-            </span>
+            </span>}
             <span className="ch-queue-meta">
-              <span className="ch-queue-name" title={entry.name}>{entry.name}</span>
+              {!videoId && <span className="ch-queue-name" title={entry.name}>{entry.name}</span>}
               {entry.state === "uploading" && <small className="ch-queue-status" role="status">{t("chat.uploading")}</small>}
               {entry.state === "ready" && <small className="ch-queue-status ready">{t("chat.upload.ready")}</small>}
               {entry.state === "failed" && <small className="ch-queue-status failed" role="alert">{entry.error || t("chat.upload.failed")}</small>}
@@ -875,20 +1016,38 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, micropho
         })}
         {meeting && <span className="ch-chip file" role="listitem"><Video size={14}/>{t("chat.meeting")}<button type="button" aria-label={t("chat.removeMeeting")} onClick={() => setMeeting(undefined)}><X size={14}/></button></span>}
       </div>}
-      <textarea ref={field} rows={1} aria-label={label} placeholder={postReason ?? placeholder} value={text} maxLength={MESSAGE_LIMIT} disabled={!postPermission.allowed}
-        aria-autocomplete="list" aria-controls={active >= 0 ? pickerId : undefined} aria-activedescendant={active >= 0 ? `${pickerId}-${active}` : undefined}
-        onBlur={() => setMention(undefined)}
-        onInput={(event) => {
-          const { value, selectionStart } = event.currentTarget;
-          write(trackInput(writing, value, selectionStart, (event.nativeEvent as InputEvent).inputType, beforeInput.current));
-          beforeInput.current = undefined;
-          suggest(value, selectionStart);
-        }} onKeyDown={keyDown} onPaste={pasted}
-        onSelect={(event) => suggest(event.currentTarget.value, event.currentTarget.selectionStart, event.currentTarget.selectionEnd)}/>
-      {preview && <section className="ch-format-preview" aria-label={t("chat.formatPreview")}>
-        <small>{t("chat.formatPreview")}</small>
-        <MessageText text={preview.text} mentions={preview.mentions ?? []} everyone={preview.everyone ?? false} people={new Map(people.map((person) => [person.id, person]))} me={me}/>
-      </section>}
+      <div className="ch-draft">
+        {rich && <RichEditor editor={editor} draft={model} slots={view.slots} label={label} disabled={!postPermission.allowed}
+          composing={composingText} controls={controls} selected={selected} onKeyDown={keyDown} onPaste={pasted}
+          onEdit={editRich} onSelect={range => {
+            const moved = saved.current.start !== range.start || saved.current.end !== range.end;
+            if (moved && styled(model)) setPending(undefined);
+            saved.current = range;
+            setActiveStyle(model.styles[range.start === range.end ? Math.max(0, range.start - 1) : range.start] ?? "");
+            field.current?.setSelectionRange(view.toField(range.start), view.toField(range.end));
+            suggest(model.text, range.start, range.end);
+          }} onBlur={() => { setMention(undefined); completion.close(); }}/>}
+        <textarea hidden={rich} ref={field} rows={1} aria-label={label} placeholder={postReason ?? placeholder} value={view.value}
+          maxLength={MESSAGE_LIMIT - (text.length - view.value.length)} disabled={!postPermission.allowed}
+          aria-autocomplete="list" aria-controls={controls} aria-activedescendant={selected}
+          onBlur={() => { setMention(undefined); completion.close(); }}
+          onCompositionStart={() => { composingText.current = true; setMention(undefined); completion.close(); }}
+          onCompositionEnd={event => {
+            composingText.current = false;
+            suggest(text, view.toSource(event.currentTarget.selectionStart));
+          }}
+          onInput={event => typed(event.currentTarget, (event.nativeEvent as InputEvent).inputType)}
+          onCopy={copySelection} onCut={copySelection} onPaste={pasted} onKeyDown={keyDown}
+          onScroll={event => { if (overlay.current) overlay.current.scrollTop = event.currentTarget.scrollTop; }}
+          onSelect={() => { const { start, end } = selection(); suggest(text, start, end); }}/>
+        {!rich && view.slots.length > 0 && <div className="ch-draft-art" ref={overlay} aria-hidden="true">
+          {view.slots.map(({ at, token }, index) => <Fragment key={index}>
+            {view.value.slice(index ? view.slots[index - 1].at + 1 : 0, at)}
+            <span className="ch-draft-slot">{emojiSpace}<EmojiGlyph value={token}/></span>
+          </Fragment>)}
+          {view.value.slice(view.slots[view.slots.length - 1].at + 1)}{"\u200b"}
+        </div>}
+      </div>
       {activeLinks.length > 0 && (
         <div className="ch-composer-links" data-testid="composer-link-previews">
           {activeLinks.map((link) => {
@@ -928,7 +1087,7 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, micropho
           {offer.screenshot && <button type="button" className="ch-narrow-only" onClick={() => void takeScreenshot()}><Scissors size={20}/>{t("chat.capture.screenshot")}</button>}
           {offer.recording && <button type="button" className="ch-narrow-only" disabled={Boolean(offer.recordingReason)} title={offer.recordingReason} onClick={() => setRecordingOptions(true)}><ScreenRecord size={20}/>{t("chat.capture.recording")}</button>}
         </Popover>}
-        <button type="button" className={`ch-format-toggle${formatting ? " on" : ""}`} aria-pressed={formatting} aria-expanded={formatting} aria-controls={formatting ? toolbarId : undefined} aria-label={t("chat.formatting")} title={t("chat.formatting")} onClick={() => setFormatting(!formatting)}><Type size={24}/><span>{t("chat.format")}</span></button>
+        <button type="button" className={formatting ? "on" : undefined} aria-pressed={formatting} aria-expanded={formatting} aria-controls={formatting ? toolbarId : undefined} aria-label={t("chat.formatting")} title={t("chat.formatting")} onClick={() => setFormatting(!formatting)}><Type size={24}/></button>
         <span className="ch-emoji-holder">
           <button ref={emojiTrigger} type="button" aria-expanded={emoji} aria-label={t("chat.addEmoji")} title={t("chat.addEmoji")} onClick={() => setEmoji(!emoji)}><Smile size={24}/></button>
           {emoji && <EmojiPicker trigger={emojiTrigger} onPick={(value) => { setEmoji(false); insert(value); }} onClose={() => setEmoji(false)}/>}
@@ -957,7 +1116,7 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, micropho
       <VideoMessage maxSeconds={allowed?.videoMessageSeconds ?? VIDEO_MESSAGE_SECONDS} onSend={sendVideoMessage} onClose={() => setVideo(false)}/>
     </Suspense>}
     {shot && <Suspense fallback={null}>
-      <ImageAnnotator image={shot.image} {...(shot.replaces ? {} : { confirmLabel: t("chat.capture.addToMessage") })} onDone={annotated} onCancel={() => { setShot(undefined); field.current?.focus(); }}/>
+      <ImageAnnotator image={shot.image} {...(shot.replaces ? {} : { confirmLabel: t("chat.capture.addToMessage") })} onDone={annotated} onCancel={() => { setShot(undefined); focusEditor(); }}/>
     </Suspense>}
     {/* The workspace's one picker (OD3): a message carries at most 20 files, those still uploading among them; uploads go to Chat/<conversation>. */}
     {picking && <FilePicker title={t("chat.addFromDrive")} action={t("chat.insert")} multiple protectedFiles limit={Math.max(0, 20 - attached.filter((entry) => !entry.id).length)}

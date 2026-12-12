@@ -120,7 +120,8 @@ test("VAT-04 and VAT-09: what is said in a thread is sent there as a typed reply
 
   // Grace opens the thread and speaks into its composer; finishing sends, with no second step (VOI-002).
   await message(timeline(grace), "When do we ship?").hover();
-  await message(timeline(grace), "When do we ship?").getByRole("button", { name: "Reply in thread" }).click();
+  await message(timeline(grace), "When do we ship?").getByRole("button", { name: "More options" }).click();
+  await message(timeline(grace), "When do we ship?").getByRole("menuitem", { name: "Reply in thread" }).click();
   await expect(thread(grace)).toBeVisible();
   await speak(thread(grace), "We ship on Friday.");
   // While it listens the row is the voice input's: its Send is the one Send.
@@ -345,7 +346,8 @@ test("VAT-17: a voice message is recorded, heard, recorded again and sent; membe
     // It is a message like any other: replied to in a thread, which its sender sees under it.
     const spoken = timeline(ada).getByRole("article", { name: /^Message from / }).filter({ has: ada.getByRole("group", { name: "Voice message" }) });
     await spoken.hover();
-    await spoken.getByRole("button", { name: "Reply in thread" }).click();
+    await spoken.getByRole("button", { name: "More options" }).click();
+    await spoken.getByRole("menuitem", { name: "Reply in thread" }).click();
     await expect(thread(ada).getByRole("group", { name: "Voice message" })).toBeVisible();
     const reply = ada.getByRole("textbox", { name: "Reply in thread", exact: true });
     await reply.fill("Noted, I moved my calendar");

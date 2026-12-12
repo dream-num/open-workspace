@@ -60,6 +60,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await page.goto(href);
       await expect(page.locator(".ch-conversation-head h1")).toHaveText("Sales");
       await menu(page).click();
+      await page.locator(".ch-conversation-menu").getByText("Manage conversation", { exact: true }).click();
       await page.getByRole("button", { name: "Agent for this space" }).click();
       const appoint = page.getByRole("dialog", { name: "Agent for this space" });
       await expect(appoint.getByText("This space has no agent.")).toBeVisible();
@@ -79,6 +80,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await expect(notices.last()).toHaveText("Ada Lovelace appointed Mochi · Ada Lovelace’s agent to this space. It acts when a member mentions it.");
       // The member list shows it first, apart from the people.
       await menu(page).click();
+      await page.locator(".ch-conversation-menu").getByText("People", { exact: true }).click();
       await page.getByRole("button", { name: "View members" }).click();
       const members = page.getByRole("dialog", { name: /^Members/ });
       const listed = members.getByRole("list", { name: "This space’s agent" });
@@ -130,6 +132,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await page.goto(origin + "/#/chat/c/" + secret.id);
       await expect(page.locator(".ch-conversation-head h1")).toHaveText("Secret");
       await menu(page).click();
+      await page.locator(".ch-conversation-menu").getByText("Manage conversation", { exact: true }).click();
       const sealed = page.getByRole("button", { name: "Agent for this space" });
       await expect(sealed).toBeDisabled();
       await expect(sealed).toHaveAttribute("title", "An encrypted space has no agent: the workspace cannot read what is written here for one.");
@@ -137,7 +140,9 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       const group = await call<ConversationView>(page, "chat.conversation.create", { kind: "group", people: ["grace", "bob"] });
       await page.goto(origin + "/#/chat/c/" + group.id);
       await menu(page).click();
+      await page.locator(".ch-conversation-menu").getByText("People", { exact: true }).click();
       await expect(page.getByRole("button", { name: "View members" })).toBeVisible();
+      await page.locator(".ch-conversation-menu").getByText("Manage conversation", { exact: true }).click();
       await expect(page.getByRole("button", { name: "Agent for this space" })).toHaveCount(0);
       await page.keyboard.press("Escape");
 
@@ -148,6 +153,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await expect(grace.locator('[data-notice="agent"]').last()).toHaveText(/^Mochi.* no longer acts in this space: whoever appointed it left or is no longer a manager\.$/, { timeout: 30_000 });
       await expect(grace.getByRole("button", { name: /^Mochi, this space’s agent/ })).toHaveCount(0);
       await menu(grace).click();
+      await grace.locator(".ch-conversation-menu").getByText("Manage conversation", { exact: true }).click();
       await grace.getByRole("button", { name: "Agent for this space" }).click();
       const next = grace.getByRole("dialog", { name: "Agent for this space" });
       await expect(next.getByRole("radio", { name: "Pico, your agent" })).toBeChecked();

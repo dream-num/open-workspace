@@ -238,7 +238,8 @@ export function peopleDirectory(repository: OrganizationRepository, sources: Dir
     }
     scored.sort((left, right) => KIND_ORDER[left.entry.kind] - KIND_ORDER[right.entry.kind] || left.tier - right.tier
       || left.quality - right.quality || collator.compare(left.entry.name, right.entry.name) || left.entry.id.localeCompare(right.entry.id));
-    return { results: scored.slice(0, limit).map(({ entry }) => entry), more: scored.length > limit };
+    const offset = Math.max(0, input.offset ?? 0);
+    return { results: scored.slice(offset, offset + limit).map(({ entry }) => entry), more: scored.length > offset + limit };
   }
 
   /**

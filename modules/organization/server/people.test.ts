@@ -95,6 +95,19 @@ test("PAT-01: the people in the place first, then recent ones, then the director
   assert.equal(empty.more, true);
 });
 
+test("directory pages keep the search order and count only visible matches", async () => {
+  const { directory } = await setup();
+  const ada = context("ada", "owner");
+  const search = { query: "gr", among: ["greta"], limit: 2 };
+  const first = await directory.search(search, ada);
+  assert.deepEqual(ids(first.results), ["person:greta", "person:bob"]);
+  assert.equal(first.more, true);
+  const next = await directory.search({ ...search, offset: 2 }, ada);
+  assert.deepEqual(ids(next.results), ["person:grace", "group:g-sales"]);
+  assert.equal(next.more, false);
+  assert.deepEqual(await directory.search({ offset: 1 }, context("vera", "guest")), { results: [], more: false });
+});
+
 test("PAT-02: a guest finds only the people they share a place with, and themselves; no group, no agent; no place, nobody else", async () => {
   const agents: AgentSource[] = [{ module: "copilot", agents: async () => [{ id: "agent-grace", name: "Grace's agent", of: "grace" }] }];
   const alone = await setup([], agents);

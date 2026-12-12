@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
+import { CHAT_REPOSITORY, type ChatRepository } from "@open-workspace/chat-server/repository";
 import { toolName } from "@open-workspace/core/capability";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { EVENTS, type Events } from "@open-workspace/server-core/events";
@@ -93,6 +94,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     let clockMs = Date.now();
     let events!: Events;
     let tasks!: Tasks;
+    let chat!: ChatRepository;
     const published: { type: string; subject?: string; data: Record<string, unknown> }[] = [];
 
     const fixture: ServerModule = {
@@ -102,11 +104,12 @@ for (const engine of ["sqlite", "postgres"] as const) {
         platform: PLATFORM_API,
         testing: true,
         provides: [TIME],
-        requires: [EVENTS, TASKS],
+        requires: [EVENTS, TASKS, CHAT_REPOSITORY],
       },
       async start(_host, services) {
         events = services.get(EVENTS);
         tasks = services.get(TASKS);
+        chat = services.get(CHAT_REPOSITORY);
         services.provide(TIME, { now: () => new Date(clockMs).toISOString() } as never);
         events.subscribe({
           name: "cl3fixture.capture",
@@ -743,6 +746,63 @@ for (const engine of ["sqlite", "postgres"] as const) {
       }, ada);
       assert.equal(reset.messageEditEnabled, true);
       assert.equal(reset.messageDeleteEnabled, true);
+    });
+
+    await t.test("keyword search batches message bodies and rechecks membership, recalls and expiry before returning", async race => {
+      const room = (name: string) => okHttp<ConversationView>("chat.conversation.create", { kind: "space", name, people: ["bob"] }, ada);
+      const shared = await room("Shared search"), revoked = await room("Revoked search");
+      const query = "tourmaline";
+      const send = (conversation: string, text: string) =>
+        okHttp<ChatMessage & { expiresAt?: number }>("chat.message.send", { conversation, text: query + " " + text }, ada);
+      await okHttp("chat.policy.update", { messageTakeBack: "recall" }, ada);
+      await okHttp("chat.conversation.history.set", { conversation: shared.id, historyEnabled: false }, ada);
+      const expiring = await send(shared.id, "expires");
+      assert.ok(expiring.expiresAt);
+      await okHttp("chat.conversation.history.set", { conversation: shared.id, historyEnabled: true }, ada);
+      clockMs = expiring.expiresAt - 1;
+      const recalled = await send(shared.id, "recalled"), lost = await send(revoked.id, "lost access");
+      const keep = await send(shared.id, "still visible");
+      const expected = [expiring, recalled, lost, keep].map(message => message.id);
+      const before = await okHttp<SearchResultView>("chat.message.search", { query }, bob);
+      assert.deepEqual(before.results.map(message => message.id).sort(), [...expected].sort());
+
+      const originals = await chat.messagesById("default", expected);
+      const unread = new Set(originals.map(message => message.eventId));
+      const read = chat.providerEventsByIds.bind(chat);
+      let scanning = false, largestBatch = 0;
+      const candidates = chat.messagesByEvents.bind(chat);
+      race.mock.method(chat, "messagesByEvents", async (workspace: string, ids: string[]) => {
+        const rows = await candidates(workspace, ids);
+        scanning = true;
+        return rows;
+      });
+      let changed: Promise<void> | undefined;
+      async function changeVisibility() {
+        const removal = await okHttp<{ mode: string }>("chat.message.remove", { conversation: shared.id, message: recalled.id }, ada);
+        assert.equal(removal.mode, "recall");
+        await okHttp("chat.member.remove", { conversation: revoked.id, user: "bob" }, ada);
+        clockMs = expiring.expiresAt!;
+      }
+      // Change the real sources after the provider has read every candidate body, while the search is still in flight.
+      race.mock.method(chat, "providerEventsByIds", async (workspace: string, roomId: string, ids: string[]) => {
+        const rows = await read(workspace, roomId, ids);
+        if (scanning && unread.size) {
+          const remaining = unread.size;
+          for (const row of rows) unread.delete(row.eventId);
+          largestBatch = Math.max(largestBatch, remaining - unread.size);
+          if (!unread.size) {
+            changed = changeVisibility();
+            await changed;
+          }
+        }
+        return rows;
+      });
+      const result = await okHttp<SearchResultView>("chat.message.search", { query }, bob);
+      assert.ok(changed, "the reader reached all four candidate bodies");
+      await changed;
+      assert.equal(largestBatch, 3, "the provider reads all three messages from the shared room together");
+      assert.deepEqual(result.results.map(message => message.id), [keep.id]);
+      assert.equal(result.cursor, undefined);
     });
   });
 }

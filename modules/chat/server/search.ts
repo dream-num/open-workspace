@@ -31,7 +31,7 @@ export interface SearchInput {
   limit?: number;
 }
 
-/** How many batches/provider pages one call reads at most, so a sparse result stays a bounded scan. */
+/** Maximum pages for finding results and, once the page fills, for finding a continuation. */
 const PAGES = 8;
 
 type QueryCursorState = { mode: "query"; next?: string; skip: number };
@@ -72,134 +72,46 @@ export function chatSearch(chat: Chat, repository: ChatRepository, provider: Cha
 
   type ReadableEntry = { conversation: StoredConversation; member: StoredMember };
   type ReadableByConv = Map<string, ReadableEntry>;
-  type ReadableByRoom = Map<string, ReadableEntry>;
+  type Candidate = { message: StoredMessage; after?: CursorState };
+  type Match = Candidate & { view: ChatMessage };
+  type Page = { candidates: Candidate[]; next?: CursorState };
 
-  async function hydrateOne(context: ExecutionContext, entry: ReadableEntry, message: StoredMessage): Promise<ChatMessage | undefined> {
-    const [view] = await chat.messageViews(context, entry.conversation, entry.member, [message]);
-    return view;
-  }
-
-  /** Batch-hydrates messages grouped by conversation, preserving the caller's exact input order. */
-  async function hydrateBatch(context: ExecutionContext, readable: ReadableByConv, messages: StoredMessage[]): Promise<Map<string, ChatMessage>> {
+  /** Resolve only the rows needed for this page and one potential continuation, once per conversation. */
+  async function hydrateBatch(context: ExecutionContext, readable: ReadableByConv, candidates: Candidate[]) {
     const byConversation = new Map<string, StoredMessage[]>();
-    for (const message of messages) {
-      const list = byConversation.get(message.conversation) ?? [];
-      list.push(message);
-      byConversation.set(message.conversation, list);
+    for (const { message } of candidates) {
+      const group = byConversation.get(message.conversation);
+      if (group) group.push(message);
+      else byConversation.set(message.conversation, [message]);
     }
     const views = new Map<string, ChatMessage>();
-    for (const [conversationId, batch] of byConversation) {
-      const entry = readable.get(conversationId);
-      if (!entry) continue;
-      for (const view of await chat.messageViews(context, entry.conversation, entry.member, batch)) {
-        views.set(view.id, view);
-      }
+    for (const [id, messages] of byConversation) {
+      const { conversation, member } = readable.get(id)!;
+      for (const view of await chat.messageViews(context, conversation, member, messages)) views.set(view.id, view);
     }
     return views;
   }
 
-  /** Type-only scan reading indexed rows via `repository.searchByType` without touching provider full-text search. */
-  async function scanByType(
-    context: ExecutionContext,
-    input: SearchInput & { type: SearchMessageType },
-    readable: ReadableByConv,
-    from: TypeCursorState,
-    limit: number,
-    at: number,
-  ): Promise<{ kept: ChatMessage[]; rest?: TypeCursorState }> {
-    const conversations = [...readable.keys()];
-    const floors: Record<string, number> = {};
-    for (const [id, { member }] of readable) floors[id] = readableFloor(member);
-    let beforePosition = from.beforePosition;
-    const kept: ChatMessage[] = [];
-    const seen = new Set<string>();
-    const batchSize = Math.min(Math.max(limit * 2, 20), 100);
-
-    for (let page = 0; page < PAGES; page++) {
-      const candidates = await repository.searchByType(context.workspace, {
-        conversations,
-        floors,
-        type: input.type,
-        ...(input.sender ? { sender: input.sender } : {}),
-        ...(input.after !== undefined ? { after: input.after } : {}),
-        ...(input.before !== undefined ? { before: input.before } : {}),
-        ...(beforePosition !== undefined ? { beforePosition } : {}),
-        now: at,
-        limit: batchSize,
-      });
-      if (!candidates.length) return { kept, rest: undefined };
-      const eligible = candidates.filter((message) => {
-        const entry = readable.get(message.conversation);
-        return Boolean(entry && !message.notice && canReadMessage(entry.member, message, at));
-      });
-      const hydrated = await hydrateBatch(context, readable, eligible);
-      let lastExaminedPosition = beforePosition;
-      for (const message of candidates) {
-        lastExaminedPosition = message.position;
-        if (seen.has(message.id)) continue;
-        const view = hydrated.get(message.id);
-        if (!view || !viewMatchesType(view, input.type)) continue;
-        seen.add(message.id);
-        kept.push(view);
-        if (kept.length === limit) {
-          return { kept, rest: { mode: "type", beforePosition: message.position } };
-        }
-      }
-      if (candidates.length < batchSize) return { kept, rest: undefined };
-      beforePosition = lastExaminedPosition;
-    }
-    return { kept, rest: beforePosition !== undefined ? { mode: "type", beforePosition } : undefined };
-  }
-
-  /** Keyword (or combined keyword + type) scan over `provider.search` candidates. */
-  async function scanByQuery(
-    context: ExecutionContext,
-    input: SearchInput,
-    term: string,
-    rooms: ReadableByRoom,
-    from: QueryCursorState,
-    limit: number,
-    at: number,
-  ): Promise<{ kept: ChatMessage[]; rest?: QueryCursorState }> {
-    let state = from;
-    const kept: ChatMessage[] = [];
-    const seen = new Set<string>();
-
-    for (let page = 0; page < PAGES; page++) {
-      const found = await provider.search(context.workspace, [...rooms.keys()], term, state.next);
-      const hits = found.hits.slice(state.skip);
-      const messages = await repository.messagesByEvents(context.workspace, hits.map((hit) => hit.eventId));
-      let used = state.skip;
-      for (const hit of hits) {
-        used++;
-        const message = messages.find((entry) => entry.eventId === hit.eventId || entry.editEvent === hit.eventId);
-        const where = rooms.get(hit.room);
-        // Only the text in effect, in a conversation the caller reads, within readable floor, not removed and not expired.
-        if (!message || !where || message.conversation !== where.conversation.id || message.notice) continue;
-        if ((message.editEvent ?? message.eventId) !== hit.eventId || !canReadMessage(where.member, message, at)) continue;
-        if (input.sender && message.sender !== input.sender) continue;
-        if (input.after !== undefined && message.sentAt < input.after) continue;
-        if (input.before !== undefined && message.sentAt >= input.before) continue;
-        if (seen.has(message.id)) continue;
-        if (input.type && !storedMatchesType(message, input.type)) continue;
-        const view = await hydrateOne(context, where, message);
-        if (!view || view.removed || view.unavailable) continue;
-        if (input.type && !viewMatchesType(view, input.type)) continue;
-        seen.add(message.id);
-        kept.push(view);
-        if (kept.length === limit) break;
-      }
-      if (kept.length === limit) {
-        const rest: QueryCursorState | undefined = used < found.hits.length
-          ? { mode: "query", ...(state.next ? { next: state.next } : {}), skip: used }
-          : found.next ? { mode: "query", next: found.next, skip: 0 } : undefined;
-        return { kept, rest };
-      }
-      if (!found.next) return { kept, rest: undefined };
-      state = { mode: "query", next: found.next, skip: 0 };
-    }
-    // The scan is bounded: what is left is read on the next call.
-    return { kept, rest: state };
+  /** Provider I/O and lookahead can outlive a grant, edit or expiry. Recheck the small result set together. */
+  async function stillReadable(context: ExecutionContext, original: ReadableByConv, matches: Match[]) {
+    if (!matches.length) return [];
+    const ids = [...new Set(matches.map(({ message }) => message.conversation))];
+    const [memberships, messages] = await Promise.all([
+      chat.searchConversations(context, ids),
+      repository.messagesById(context.workspace, matches.map(({ message }) => message.id)),
+    ]);
+    const readable = new Map(memberships.map(entry => [entry.conversation.id, entry]));
+    const rows = new Map(messages.map(row => [row.id, row]));
+    const at = chat.now();
+    return matches.filter(({ message }) => {
+      const row = rows.get(message.id);
+      const current = readable.get(message.conversation);
+      const before = original.get(message.conversation)!;
+      // A quote or thread summary rendered with an earlier history grant can include an older message.
+      return current && row && row.conversation === message.conversation && !row.notice &&
+        current.conversation.room === before.conversation.room && readableFloor(current.member) <= readableFloor(before.member) &&
+        row.eventId === message.eventId && row.editEvent === message.editEvent && canReadMessage(current.member, row, at);
+    });
   }
 
   return async function search(context: ExecutionContext, input: SearchInput): Promise<{ results: ChatMessage[]; cursor?: string }> {
@@ -209,54 +121,88 @@ export function chatSearch(chat: Chat, repository: ChatRepository, provider: Cha
       throw new WorkspaceError("invalid_input", `Unsupported search type: ${input.type}.`);
     }
     const limit = Math.min(Math.max(input.limit ?? 20, 1), 50);
-    const at = chat.now();
-    // The conversations the caller reads now, excluding ephemeral conversations (CHAT-161).
+    const entries = input.conversation ? [await chat.within(context, input.conversation)] : await chat.searchConversations(context);
     const readable: ReadableByConv = new Map();
-    if (input.conversation) {
-      const { conversation, member } = await chat.within(context, input.conversation);
-      if (conversation.kind !== "ephemeral") readable.set(conversation.id, { conversation, member });
-    } else {
-      for (const view of await chat.conversations(context)) {
-        if (view.kind === "ephemeral") continue;
-        const { conversation, member } = await chat.within(context, view.id);
-        if (conversation.kind !== "ephemeral") readable.set(conversation.id, { conversation, member });
-      }
+    const rooms = new Map<string, string>();
+    for (const { conversation, member } of entries) {
+      if (conversation.kind === "ephemeral" || !conversation.room) continue;
+      readable.set(conversation.id, { conversation, member });
+      rooms.set(conversation.room, conversation.id);
     }
-    const rooms: ReadableByRoom = new Map(
-      [...readable.values()]
-        .filter(({ conversation }) => Boolean(conversation.room))
-        .map((entry) => [entry.conversation.room!, entry]),
-    );
     if (!rooms.size) return { results: [] };
     const scope = scopeOf(context, input, term);
+    const initial: CursorState = term ? { mode: "query", skip: 0 } : { mode: "type" };
+    let state: CursorState | undefined = input.cursor ? open(scope, input.cursor) : initial;
+    if (state.mode !== initial.mode) throw new WorkspaceError("invalid_input", "That continuation belongs to another search. Search again.");
 
-    if (!term && input.type) {
-      const start: TypeCursorState = input.cursor
-        ? (() => {
-          const opened = open(scope, input.cursor);
-          if (opened.mode !== "type") throw new WorkspaceError("invalid_input", "That continuation belongs to another search. Search again.");
-          return opened;
-        })()
-        : { mode: "type" };
-      const { kept, rest } = await scanByType(context, { ...input, type: input.type }, readable, start, limit, at);
-      let more = Boolean(rest);
-      if (rest && kept.length === limit) {
-        more = (await scanByType(context, { ...input, type: input.type }, readable, rest, 1, at)).kept.length > 0;
+    const roomIds = [...rooms.keys()];
+    const conversationIds = [...readable.keys()];
+    const floors = Object.fromEntries([...readable].map(([id, entry]) => [id, readableFloor(entry.member)]));
+    async function load(from: CursorState): Promise<Page> {
+      if (from.mode === "type") {
+        const size = Math.min(Math.max((limit + 1) * 2, 20), 100);
+        const rows = await repository.searchByType(context.workspace, { conversations: conversationIds, floors, type: input.type!,
+          sender: input.sender, after: input.after, before: input.before, beforePosition: from.beforePosition, now: chat.now(), limit: size });
+        const candidates = rows.map(message => ({ message, after: { mode: "type", beforePosition: message.position } as TypeCursorState }));
+        return { candidates, next: rows.length === size ? candidates.at(-1)!.after : undefined };
       }
-      return { results: kept, ...(more && rest ? { cursor: seal(scope, rest) } : {}) };
+
+      const found = await provider.search(context.workspace, roomIds, term, from.next);
+      const hits = found.hits.slice(from.skip);
+      const rows = await repository.messagesByEvents(context.workspace, hits.map(hit => hit.eventId));
+      const byEvent = new Map(rows.map(message => [message.editEvent ?? message.eventId, message]));
+      const next: QueryCursorState | undefined = found.next ? { mode: "query", next: found.next, skip: 0 } : undefined;
+      const candidates: Candidate[] = [];
+      const pageEvents = new Set<string>();
+      for (const [offset, hit] of found.hits.entries()) {
+        const message = byEvent.get(hit.eventId);
+        if (!message || message.conversation !== rooms.get(hit.room) || pageEvents.has(hit.eventId)) continue;
+        pageEvents.add(hit.eventId);
+        if (offset < from.skip) continue;
+        const skip = offset + 1;
+        candidates.push({ message, after: skip < found.hits.length ? { ...from, skip } : next });
+      }
+      return { candidates, next };
     }
 
-    const start: QueryCursorState = input.cursor
-      ? (() => {
-        const opened = open(scope, input.cursor);
-        if (opened.mode !== "query") throw new WorkspaceError("invalid_input", "That continuation belongs to another search. Search again.");
-        return opened;
-      })()
-      : { mode: "query", skip: 0 };
-    const { kept, rest } = await scanByQuery(context, input, term, rooms, start, limit, at);
-    let more = Boolean(rest);
-    // A full page promises more only once another result the caller may see is found (decision 0039, item 3).
-    if (rest && kept.length === limit) more = (await scanByQuery(context, input, term, rooms, rest, 1, at)).kept.length > 0;
-    return { results: kept, ...(more && rest ? { cursor: seal(scope, rest) } : {}) };
+    let matches: Match[] = [];
+    let pages = PAGES;
+    const seen = new Set<string>();
+    for (let page = 0; state && page < pages; page++) {
+      const { candidates, next } = await load(state);
+      const at = chat.now();
+      const eligible = candidates.filter(({ message }) => {
+        const entry = readable.get(message.conversation);
+        if (!entry || message.notice || !canReadMessage(entry.member, message, at) || seen.has(message.id)) return false;
+        if (input.sender && input.sender !== message.sender) return false;
+        if (input.after !== undefined && message.sentAt < input.after) return false;
+        if (input.before !== undefined && message.sentAt >= input.before) return false;
+        if (input.type && !storedMatchesType(message, input.type)) return false;
+        seen.add(message.id);
+        return true;
+      });
+      for (let offset = 0; offset < eligible.length;) {
+        const batch = eligible.slice(offset, offset + limit + 1 - matches.length);
+        offset += batch.length;
+        const views = await hydrateBatch(context, readable, batch);
+        for (const candidate of batch) {
+          const view = views.get(candidate.message.id);
+          if (!view || view.removed || view.unavailable || input.type && !viewMatchesType(view, input.type)) continue;
+          matches.push({ ...candidate, view });
+          // A full page gets the same bounded lookahead, continuing from this batch rather than fetching it again.
+          if (matches.length === limit && pages === PAGES) pages = page + PAGES + 1;
+        }
+        if (matches.length > limit) {
+          matches = await stillReadable(context, readable, matches);
+          if (matches.length > limit) {
+            const rest = matches[limit - 1].after!;
+            return { results: matches.slice(0, limit).map(match => match.view), cursor: seal(scope, rest) };
+          }
+        }
+      }
+      state = next;
+    }
+    matches = await stillReadable(context, readable, matches);
+    return { results: matches.map(match => match.view), ...(state && matches.length < limit ? { cursor: seal(scope, state) } : {}) };
   };
 }

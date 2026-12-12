@@ -34,7 +34,7 @@ import { ruleStoppedMessages } from "./forward-rule-notices.ts";
 import { privateChannelInbox } from "./private-channel-inbox.ts";
 import { chatForwardRules } from "./forward-rules.ts";
 import { chatForwarding } from "./forward.ts";
-import { CHAT_CATCH_UP_USE, CHAT_SPACE_ASYNC_USE, CHAT_SPACE_SUMMARIES_USE, CHAT_SPACE_TODOS_USE, CHAT_VOICE_MESSAGE_USE, CHAT_VOICE_USE, chatEvents, CONVERSATION, imageEmojiUrl, MESSAGE } from "@open-workspace/chat-contracts";
+import { CHAT_CATCH_UP_USE, CHAT_SPACE_ASYNC_USE, CHAT_SPACE_SUMMARIES_USE, CHAT_SPACE_TODOS_USE, CHAT_VOICE_MESSAGE_USE, CHAT_VOICE_USE, chatEvents, CONVERSATION, MESSAGE } from "@open-workspace/chat-contracts";
 import type { ChatPollView, ChatSurveyView } from "@open-workspace/core/space-async";
 import { POLL_CLOSE_TASK, pollEvents, spacePolls, type PollCloseTask } from "./polls.ts";
 import { SURVEY_CLOSE_TASK, surveyEvents, spaceSurveys, type SurveyCloseTask } from "./surveys.ts";
@@ -360,9 +360,7 @@ export const chat: ServerModule = {
     registerEmojiRoute({ app, allow }, service.emoji);
     services.provide(EMOJI_CATALOG, {
       async available(workspace, value) {
-        if (!imageEmojiUrl(value) || !await isOn(workspace, { fresh: true })) return false;
-        if (!value.startsWith(":org_")) return true;
-        return (await repository.emoji(workspace, value.slice(5, -1)))?.status === "approved";
+        return await isOn(workspace, { fresh: true }) && service.emoji.available(workspace, value);
       },
     });
     registerConversationAvatarRoute(

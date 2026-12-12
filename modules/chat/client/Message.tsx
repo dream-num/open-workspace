@@ -501,6 +501,7 @@ export interface MessageActions {
   automatic?(message: ChatMessage): Promise<Translation | undefined>;
   /** The caller's three recent quick-reaction emoji (CHAT-139). */
   quickReactions?: readonly string[];
+  onQuickReactionUnavailable?(emoji: string): void;
   react(message: ChatMessage, emoji: string, on: boolean): void;
   reply?(message: ChatMessage): void;
   edit?(message: ChatMessage): void;
@@ -990,6 +991,7 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
           const pressed = message.reactions.some((reaction) => reaction.emoji === emoji && reaction.mine);
           const label = t("chat.quickReaction", { emoji });
           return <button key={emoji} type="button" data-testid="chat-quick-reaction" aria-label={label} title={label} aria-pressed={pressed}
+            onErrorCapture={() => actions.onQuickReactionUnavailable?.(emoji)}
             onClick={() => actions.react(message, emoji, !pressed)}><EmojiGlyph value={emoji}/></button>;
         })}
       </div>
@@ -1034,6 +1036,7 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
             const pressed = message.reactions.some((reaction) => reaction.emoji === emoji && reaction.mine);
             const label = t("chat.quickReaction", { emoji });
             return <button key={emoji} type="button" aria-label={label} title={label} aria-pressed={pressed}
+              onErrorCapture={() => actions.onQuickReactionUnavailable?.(emoji)}
               onClick={() => { setSheetOpen(false); actions.react(message, emoji, !pressed); }}><EmojiGlyph value={emoji}/></button>;
           })}
           <button type="button" aria-label={t("chat.addReaction")} title={t("chat.addReaction")}

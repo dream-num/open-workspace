@@ -1200,3 +1200,42 @@ async fn postgres_store_full_lifecycle_if_available() {
         .await;
     let () = result;
 }
+
+#[tokio::test]
+async fn sqlite_concurrent_outbound_submissions_queue_each_send_once() {
+    let (store, _dir) = setup_sqlite_store().await;
+    let blob = store
+        .store_blob("message/rfc822", b"Subject: test\r\n\r\nbody")
+        .await
+        .unwrap();
+    let request = |id: &str| EnqueueOutboundRequest {
+        workspace_id: "ws-1".to_string(),
+        send_id: Some(id.to_string()),
+        mailbox_id: None,
+        rfc_message_id: format!("{id}@example.test"),
+        env_id: id.to_string(),
+        mail_from: "alice@example.test".to_string(),
+        recipients: vec!["bob@remote.test".to_string()],
+        raw_blob_key: blob.blob_key.clone(),
+        next_retry_at: 1000,
+        expires_at: 100_000,
+    };
+    let first = request("first");
+    let second = request("second");
+    let (a, b, replay) = tokio::try_join!(
+        store.enqueue_outbound(&first),
+        store.enqueue_outbound(&second),
+        store.enqueue_outbound(&first),
+    )
+    .unwrap();
+    assert_ne!(a[0].id, b[0].id);
+    assert_eq!(a[0].id, replay[0].id);
+    assert_eq!(
+        store
+            .claim_outbox_batch("node", 2000, 60_000, 10)
+            .await
+            .unwrap()
+            .len(),
+        2
+    );
+}

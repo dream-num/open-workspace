@@ -1928,7 +1928,7 @@ impl MailStore {
 
         match &self.db {
             DbPool::Sqlite(pool) => {
-                let mut tx = pool.begin().await.map_err(db_err)?;
+                let mut tx = begin_sqlite_write(pool).await?;
                 let lone_msg_ids: Vec<String> = sqlx::query_scalar(
                     "SELECT mf.message_id FROM mail_message_folders mf
                      WHERE mf.folder_id = $1
@@ -2232,6 +2232,23 @@ pub(crate) fn is_sqlite_busy(e: &sqlx::Error) -> bool {
         || msg.contains("SQLITE_BUSY")
         || msg.contains("(code: 5)")
         || msg.contains("(code: 517)")
+}
+
+/// Reserve the writer before reading a send ID or folder membership. A deferred
+/// transaction cannot upgrade a stale WAL snapshot after another writer commits.
+/// Keep SQLx's rollback-on-drop guard on early returns and cancelled commands.
+async fn begin_sqlite_write(
+    pool: &sqlx::SqlitePool,
+) -> Result<sqlx::Transaction<'static, sqlx::Sqlite>, MailError> {
+    pool.begin_with("BEGIN IMMEDIATE").await.map_err(|err| {
+        if is_sqlite_busy(&err) {
+            let mut busy = MailError::new(ErrorCode::Unavailable, "Mail storage is busy");
+            busy.retryable = Some(true);
+            busy
+        } else {
+            db_err(err)
+        }
+    })
 }
 
 pub(crate) async fn acquire_sqlite_immediate(

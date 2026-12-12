@@ -2,8 +2,9 @@
 //! `BEGIN IMMEDIATE`), delivery events, and IMAP folder/UID helpers.
 
 use super::{
-    acquire_sqlite_immediate, db_err, decode_mailbox_meta, recompute_folder_counts_pg,
-    recompute_folder_counts_sqlite, MailStore, VACATION_DEDUP_WINDOW_MS,
+    acquire_sqlite_immediate, begin_sqlite_write, db_err, decode_mailbox_meta,
+    recompute_folder_counts_pg, recompute_folder_counts_sqlite, MailStore,
+    VACATION_DEDUP_WINDOW_MS,
 };
 use crate::db::DbPool;
 use open_workspace_mail_model::api::{
@@ -456,7 +457,7 @@ impl MailStore {
 
         match &self.db {
             DbPool::Sqlite(pool) => {
-                let mut tx = pool.begin().await.map_err(db_err)?;
+                let mut tx = begin_sqlite_write(pool).await?;
                 if let Some(ref sid) = req.send_id {
                     let rows = sqlx::query(
                         "SELECT * FROM mail_outbox_queue WHERE workspace_id = $1 AND send_id = $2 ORDER BY created_at ASC",

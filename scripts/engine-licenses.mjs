@@ -30,7 +30,8 @@ function notices(root, pkg, packages) {
     // https://github.com/napi-rs/napi-rs/blob/3aec61ffbbb72d9da45dbd2a7b84dfb8aef3836b/LICENSE
     return [read(join(root, "engines/napi-rs-LICENSE.txt"))];
   }
-  if (pkg.name === "htmlescape") return [read(join(root, "LICENSE"))];
+  // htmlescape declares Apache-2.0 as a licensing option and ships no license file.
+  if (pkg.name === "htmlescape") return [read(join(root, "engines/Apache-2.0.txt"))];
   if (pkg.name === "r-efi") {
     const authors = read(join(path, "AUTHORS"));
     return [authors.slice(authors.indexOf("COPYRIGHT:"), authors.indexOf("AUTHORS:")),

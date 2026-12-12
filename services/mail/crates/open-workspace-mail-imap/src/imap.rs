@@ -2569,9 +2569,11 @@ fn build_capabilities(tls_active: bool, loopback_plain_allowed: bool) -> Vec1<Ca
     if !tls_active && !loopback_plain_allowed {
         caps.push(Capability::StartTls);
         caps.push(Capability::LoginDisabled);
+    } else {
+        caps.push(Capability::Auth(AuthMechanism::Plain));
+        caps.push(Capability::Auth(AuthMechanism::OAuthBearer));
     }
-    caps.push(Capability::Auth(AuthMechanism::Plain));
-    caps.push(Capability::Auth(AuthMechanism::OAuthBearer));
+    caps.push(Capability::LiteralPlus);
     caps.push(Capability::Idle);
     caps.push(Capability::Namespace);
     if let Ok(su) = Capability::try_from("SPECIAL-USE") {
@@ -3130,5 +3132,6 @@ mod tests {
         let pre_rendered: Vec<String> = pre_tls.as_ref().iter().map(|c| c.to_string()).collect();
         assert!(pre_rendered.iter().any(|r| r == "STARTTLS"));
         assert!(pre_rendered.iter().any(|r| r == "LOGINDISABLED"));
+        assert!(!pre_rendered.iter().any(|r| r.starts_with("AUTH=")));
     }
 }

@@ -12,6 +12,10 @@ on:
     types: [opened, reopened, synchronize, ready_for_review, converted_to_draft, edited]
     paths:
       - "apps/server/**"
+      - "apps/api/src/mail-client-interop.test.ts"
+      - "apps/api/src/mail-native-e2e.test.ts"
+      - "apps/api/src/testing-mail-native.ts"
+      - "apps/api/src/testing-mail-clients.ts"
       - "engines/**"
       - "services/mail/**"
       - "scripts/*engines*.mjs"
@@ -101,7 +105,10 @@ jobs:
           # Exercise the same native API and local fallback against both database adapters.
           node --input-type=module -e 'import { chmodSync, copyFileSync } from "node:fs"; import { engineFilename, engines } from "./scripts/engines.mjs"; for (const e of engines()) { const f = engineFilename(e, "linux-x64-gnu"); const dst = e.dir + "/" + f; copyFileSync(process.env.RUNNER_TEMP + "/engines/" + e.name + "-linux-x64-gnu/" + f, dst); if (e.kind === "binary") chmodSync(dst, 0o755); }'
           node --experimental-strip-types --test --test-concurrency=1 apps/api/src/knowledge-{tantivy,opensearch,graph}.test.ts
-          WORKSPACE_TEST_REQUIRE_MAIL=1 node --experimental-strip-types --test --test-concurrency=1 apps/server/mail-native.test.ts apps/api/src/mail-native-e2e.test.ts
+          WORKSPACE_TEST_REQUIRE_MAIL=1 node --experimental-strip-types --test --test-concurrency=1 \
+            apps/server/mail-native.test.ts \
+            apps/api/src/mail-native-e2e.test.ts \
+            apps/api/src/mail-client-interop.test.ts
       - uses: actions/upload-artifact@v4
         with:
           name: server-install

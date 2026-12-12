@@ -24,6 +24,7 @@ pub const IMAP_CAPABILITIES: &[&str] = &[
     "MOVE",
     "CONDSTORE",
     "UIDPLUS",
+    "LITERAL+",
     "ID",
 ];
 

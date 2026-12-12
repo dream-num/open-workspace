@@ -148,6 +148,44 @@ fn parse_optional_addr(raw: &str, name: &str) -> Result<Option<SocketAddr>, Mail
     Ok(Some(addr))
 }
 
+#[derive(Default, Debug, PartialEq)]
+struct ClientBinds {
+    tls: Option<SocketAddr>,
+    starttls: Option<SocketAddr>,
+}
+
+fn client_binds(
+    raw: &str,
+    name: &str,
+    implicit_tls: impl Fn(u16) -> bool,
+) -> Result<ClientBinds, MailError> {
+    let mut binds = ClientBinds::default();
+    for part in raw.split(',').map(str::trim) {
+        let (addr, tls) = if let Some(addr) = part.strip_prefix("tls://") {
+            (addr, Some(true))
+        } else if let Some(addr) = part.strip_prefix("starttls://") {
+            (addr, Some(false))
+        } else {
+            (part, None)
+        };
+        let Some(addr) = parse_optional_addr(addr, name)? else {
+            if tls.is_some() {
+                return Err(MailError::new(
+                    ErrorCode::InvalidInput,
+                    format!("Expected a socket address in {name}={part}"),
+                ));
+            }
+            continue;
+        };
+        if tls.unwrap_or_else(|| implicit_tls(addr.port())) {
+            binds.tls = Some(addr);
+        } else {
+            binds.starttls = Some(addr);
+        }
+    }
+    Ok(binds)
+}
+
 impl ServiceConfig {
     pub fn from_cli_and_env(args: &CliArgs) -> Result<Self, MailError> {
         let test_mode = args.test || parse_bool_env("WORKSPACE_TESTING");
@@ -267,47 +305,23 @@ impl ServiceConfig {
             }
         };
 
-        let mut submission_starttls_bind = None;
-        let mut submission_tls_bind = None;
-        match env_non_empty("WORKSPACE_MAIL_SUBMISSION_BIND") {
-            Some(raw) => {
-                for part in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-                    if let Some(addr) = parse_optional_addr(part, "WORKSPACE_MAIL_SUBMISSION_BIND")?
-                    {
-                        if addr.port() == 465 {
-                            submission_tls_bind = Some(addr);
-                        } else {
-                            submission_starttls_bind = Some(addr);
-                        }
-                    }
-                }
-            }
-            None if !test_mode => {
-                submission_starttls_bind = Some("0.0.0.0:587".parse().unwrap());
-                submission_tls_bind = Some("0.0.0.0:465".parse().unwrap());
-            }
-            None => {}
-        }
-
-        let mut imap_tls_bind = None;
-        let mut imap_starttls_bind = None;
-        match env_non_empty("WORKSPACE_MAIL_IMAP_BIND") {
-            Some(raw) => {
-                for part in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-                    if let Some(addr) = parse_optional_addr(part, "WORKSPACE_MAIL_IMAP_BIND")? {
-                        if addr.port() == 143 {
-                            imap_starttls_bind = Some(addr);
-                        } else {
-                            imap_tls_bind = Some(addr);
-                        }
-                    }
-                }
-            }
-            None if !test_mode => {
-                imap_tls_bind = Some("0.0.0.0:993".parse().unwrap());
-            }
-            None => {}
-        }
+        let submission = env_non_empty("WORKSPACE_MAIL_SUBMISSION_BIND");
+        let imap = env_non_empty("WORKSPACE_MAIL_IMAP_BIND");
+        let submission = client_binds(
+            submission.as_deref().unwrap_or(if test_mode {
+                ""
+            } else {
+                "0.0.0.0:587,0.0.0.0:465"
+            }),
+            "WORKSPACE_MAIL_SUBMISSION_BIND",
+            |port| port == 465,
+        )?;
+        let imap = client_binds(
+            imap.as_deref()
+                .unwrap_or(if test_mode { "" } else { "0.0.0.0:993" }),
+            "WORKSPACE_MAIL_IMAP_BIND",
+            |port| port != 143,
+        )?;
 
         let proxy_protocol = parse_bool_env("WORKSPACE_MAIL_PROXY_PROTOCOL");
         let tls_cert = env_non_empty("WORKSPACE_MAIL_TLS_CERT").map(PathBuf::from);
@@ -363,10 +377,10 @@ impl ServiceConfig {
             internal_secret,
             gateway_url,
             smtp_bind,
-            submission_starttls_bind,
-            submission_tls_bind,
-            imap_tls_bind,
-            imap_starttls_bind,
+            submission_starttls_bind: submission.starttls,
+            submission_tls_bind: submission.tls,
+            imap_tls_bind: imap.tls,
+            imap_starttls_bind: imap.starttls,
             proxy_protocol,
             tls_cert,
             tls_key,
@@ -378,5 +392,35 @@ impl ServiceConfig {
             secret_key_b64,
             ehlo_domain,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn client_listeners_infer_bare_ports_and_honor_explicit_transports() {
+        let submission = |s: &str| client_binds(s, "WORKSPACE_MAIL_SUBMISSION_BIND", |p| p == 465);
+        let imap = |s: &str| client_binds(s, "WORKSPACE_MAIL_IMAP_BIND", |p| p != 143);
+        assert_eq!(
+            submission("127.0.0.1:465,127.0.0.1:1587").unwrap(),
+            submission("tls://127.0.0.1:465, starttls://127.0.0.1:1587").unwrap()
+        );
+        assert_eq!(
+            imap("[::1]:143,[::1]:1993").unwrap(),
+            imap("starttls://[::1]:143,tls://[::1]:1993").unwrap()
+        );
+        let custom = "tls://127.0.0.1:1465,starttls://127.0.0.1:1143";
+        let expected = ClientBinds {
+            tls: Some("127.0.0.1:1465".parse().unwrap()),
+            starttls: Some("127.0.0.1:1143".parse().unwrap()),
+        };
+        assert_eq!(submission(custom).unwrap(), expected);
+        assert_eq!(imap(custom).unwrap(), expected);
+        assert_eq!(imap("off").unwrap(), ClientBinds::default());
+        assert!(imap("starttls://").is_err());
+        assert!(submission("tls://off").is_err());
+        assert!(submission("plain://127.0.0.1:587").is_err());
     }
 }

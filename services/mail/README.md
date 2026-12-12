@@ -36,8 +36,8 @@ Clean-room Apache-2.0 implementation. No code may be copied or ported from AGPL-
 | `WORKSPACE_MAIL_INTERNAL_SECRET` | Shared bearer secret authenticating internal API and gateway callbacks between the API and `open-workspace-mail`. |
 | `WORKSPACE_MAIL_GATEWAY_URL` | Base URL where `open-workspace-mail` reaches the API's `/internal/mail-gateway/v1/*` callbacks. |
 | `WORKSPACE_MAIL_SMTP_BIND` | Inbound SMTP listener bind address (default `0.0.0.0:25`). |
-| `WORKSPACE_MAIL_SUBMISSION_BIND` | Client SMTP submission listener bind addresses (e.g. `0.0.0.0:587,0.0.0.0:465`). |
-| `WORKSPACE_MAIL_IMAP_BIND` | Client IMAPS listener bind address (default `0.0.0.0:993`). |
+| `WORKSPACE_MAIL_SUBMISSION_BIND` | SMTP submission addresses. Bare port 465 uses implicit TLS, other ports use STARTTLS. |
+| `WORKSPACE_MAIL_IMAP_BIND` | IMAP addresses (default `0.0.0.0:993`). Bare port 143 uses STARTTLS, other ports use implicit TLS. |
 | `WORKSPACE_MAIL_PROXY_PROTOCOL` | Enable PROXY Protocol v2 parsing on inbound SMTP/IMAP listeners (`true` or `false`). |
 | `WORKSPACE_MAIL_TLS_CERT` | PEM certificate file path for SMTP STARTTLS/TLS and IMAPS listeners. |
 | `WORKSPACE_MAIL_TLS_KEY` | PEM private key file path paired with `WORKSPACE_MAIL_TLS_CERT`. |
@@ -45,6 +45,8 @@ Clean-room Apache-2.0 implementation. No code may be copied or ported from AGPL-
 | `WORKSPACE_MAIL_RSPAMD_FAIL_MODE` | Behavior when Rspamd is unreachable: `open` (default) or `closed` (`451` temporary failure). |
 | `WORKSPACE_MAIL_CLAMAV_ADDR` | Optional ClamAV daemon address (`host:port`) for `zINSTREAM` malware scanning. |
 | `WORKSPACE_MAIL_TEST_PEER_ADDR` | Test-only loopback SMTP outbound peer override (honored only when `WORKSPACE_TESTING=1`). |
+
+Both client bind settings accept comma-separated addresses, one per transport. Prefix an address with `tls://` or `starttls://` to choose the transport independently of the port, for example `starttls://127.0.0.1:1587,tls://127.0.0.1:1465`. Clients must negotiate TLS before authenticating, including on loopback in `--test` mode.
 
 ## Commands
 

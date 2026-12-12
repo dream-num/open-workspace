@@ -761,10 +761,12 @@ for (const engine of ["sqlite", "postgres"] as const) {
       await okHttp("chat.conversation.history.set", { conversation: shared.id, historyEnabled: true }, ada);
       clockMs = expiring.expiresAt - 1;
       const recalled = await send(shared.id, "recalled"), lost = await send(revoked.id, "lost access");
-      const keep = await send(shared.id, "still visible");
+      const quoted = await okHttp<ChatMessage>("chat.message.send", { conversation: shared.id, text: "Original quoted text" }, ada);
+      const keep = await okHttp<ChatMessage>("chat.message.send", { conversation: shared.id, text: query + " still visible", quote: quoted.id }, ada);
       const expected = [expiring, recalled, lost, keep].map(message => message.id);
       const before = await okHttp<SearchResultView>("chat.message.search", { query }, bob);
       assert.deepEqual(before.results.map(message => message.id).sort(), [...expected].sort());
+      assert.equal(before.results.find(message => message.id === keep.id)?.quote?.state, "available");
 
       const originals = await chat.messagesById("default", expected);
       const unread = new Set(originals.map(message => message.eventId));
@@ -797,12 +799,57 @@ for (const engine of ["sqlite", "postgres"] as const) {
         }
         return rows;
       });
+      // The quoted message does not match the query. Recall it after its preview has been rendered for the surviving hit.
+      const currentRows = chat.messagesById.bind(chat);
+      let quoteRecall: Promise<{ mode: string }> | undefined;
+      race.mock.method(chat, "messagesById", async (workspace: string, ids: string[]) => {
+        if (!quoteRecall && ids.includes(keep.id)) {
+          assert.ok(ids.includes(quoted.id), "the rendered quote is included in the final visibility check");
+          quoteRecall = okHttp("chat.message.remove", { conversation: shared.id, message: quoted.id }, ada);
+          await quoteRecall;
+        }
+        return currentRows(workspace, ids);
+      });
       const result = await okHttp<SearchResultView>("chat.message.search", { query }, bob);
       assert.ok(changed, "the reader reached all four candidate bodies");
       await changed;
       assert.equal(largestBatch, 3, "the provider reads all three messages from the shared room together");
       assert.deepEqual(result.results.map(message => message.id), [keep.id]);
+      assert.equal((await quoteRecall)?.mode, "recall");
+      assert.deepEqual(result.results[0].quote, { state: "unavailable" });
       assert.equal(result.cursor, undefined);
     });
+
+    for (const scenario of [
+      { change: { state: "suspended" }, userId: "carol", reader: carol, filter: { query: "moonstone" } },
+      { change: { role: "guest" }, userId: "bob", reader: bob, filter: { type: "text" } },
+    ]) {
+      await t.test("search withholds a fetched body when the reader becomes " + (scenario.change.state ?? scenario.change.role), async race => {
+        const room = await okHttp<ConversationView>("chat.conversation.create", {
+          kind: "space", name: "Members only", people: [scenario.userId], allowsGuests: false,
+        }, ada);
+        const sent = await okHttp<ChatMessage>("chat.message.send", { conversation: room.id, text: "moonstone" }, ada);
+        const input = { conversation: room.id, ...scenario.filter };
+        const search = () => okHttp<SearchResultView>("chat.message.search", input, scenario.reader);
+        assert.deepEqual((await search()).results.map(message => message.id), [sent.id]);
+        const original = await chat.message("default", sent.id);
+        assert.ok(original);
+        const read = chat.providerEventsByIds.bind(chat);
+        let update: Promise<unknown> | undefined;
+        race.mock.method(chat, "providerEventsByIds", async (workspace: string, roomId: string, ids: string[]) => {
+          const rows = await read(workspace, roomId, ids);
+          if (!update && rows.some(row => row.eventId === original.eventId)) {
+            update = okHttp("organization.member.update", { userId: scenario.userId, ...scenario.change }, ada);
+            await update;
+          }
+          return rows;
+        });
+        const result = await search();
+        assert.ok(update, "the membership changed after the body was read");
+        await update;
+        assert.deepEqual(result.results, []);
+        assert.equal(result.cursor, undefined);
+      });
+    }
   });
 }

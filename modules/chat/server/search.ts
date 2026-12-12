@@ -95,23 +95,40 @@ export function chatSearch(chat: Chat, repository: ChatRepository, provider: Cha
   /** Provider I/O and lookahead can outlive a grant, edit or expiry. Recheck the small result set together. */
   async function stillReadable(context: ExecutionContext, original: ReadableByConv, matches: Match[]) {
     if (!matches.length) return [];
+    // A view rendered before a workspace role change can contain fields the reader may no longer see.
+    const reader = await chat.currentReader(context);
+    if (!reader || reader.role !== context.role) return [];
     const ids = [...new Set(matches.map(({ message }) => message.conversation))];
+    const messageIds = new Set(matches.map(({ message }) => message.id));
+    for (const { view } of matches) if (view.quote?.state === "available") messageIds.add(view.quote.message);
     const [memberships, messages] = await Promise.all([
-      chat.searchConversations(context, ids),
-      repository.messagesById(context.workspace, matches.map(({ message }) => message.id)),
+      chat.searchConversations(reader, ids),
+      repository.messagesById(context.workspace, [...messageIds]),
     ]);
     const readable = new Map(memberships.map(entry => [entry.conversation.id, entry]));
     const rows = new Map(messages.map(row => [row.id, row]));
     const at = chat.now();
-    return matches.filter(({ message }) => {
+    const kept: Match[] = [];
+    for (const match of matches) {
+      const { message, view } = match;
       const row = rows.get(message.id);
       const current = readable.get(message.conversation);
       const before = original.get(message.conversation)!;
+      if (!current || current.conversation.room !== before.conversation.room) continue;
       // A quote or thread summary rendered with an earlier history grant can include an older message.
-      return current && row && row.conversation === message.conversation && !row.notice &&
-        current.conversation.room === before.conversation.room && readableFloor(current.member) <= readableFloor(before.member) &&
-        row.eventId === message.eventId && row.editEvent === message.editEvent && canReadMessage(current.member, row, at);
-    });
+      if (readableFloor(current.member) > readableFloor(before.member)) continue;
+      if (!row || row.notice || row.conversation !== message.conversation || !canReadMessage(current.member, row, at)) continue;
+      if (row.eventId !== message.eventId || row.editEvent !== message.editEvent) continue;
+      if (view.quote?.state === "available") {
+        const source = rows.get(view.quote.message);
+        if (!source || source.conversation !== row.conversation || source.notice || !canReadMessage(current.member, source, at)) {
+          kept.push({ ...match, view: { ...view, quote: { state: "unavailable" } } });
+          continue;
+        }
+      }
+      kept.push(match);
+    }
+    return kept;
   }
 
   return async function search(context: ExecutionContext, input: SearchInput): Promise<{ results: ChatMessage[]; cursor?: string }> {

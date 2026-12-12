@@ -701,8 +701,8 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
       canWrite,
       ...(grant && { autoRefresh: true }),
       ...(grant?.renewedAt && { renewedAt: instant(grant.renewedAt) }),
-      ...(mirror?.googleSync?.enabled && { pendingMeetings: mirror.googleSync.conflicts?.length ?? 0 }),
-      meetingSyncEnabled: Boolean(mirror?.googleSync?.enabled), ...(mirror?.googleSync && { meetingCalendarId: mirror.googleSync.label, meetingCalendarName: mirror.name }),
+      ...(record.userWriteEnabled && mirror?.googleSync?.enabled && { pendingMeetings: mirror.googleSync.conflicts?.length ?? 0 }),
+      meetingSyncEnabled: record.userWriteEnabled && Boolean(mirror?.googleSync?.enabled), ...(mirror?.googleSync && { meetingCalendarId: mirror.googleSync.label, meetingCalendarName: mirror.name }),
       status: record.status,
       ...(record.lastSyncedAt !== undefined ? { lastSyncedAt: instant(record.lastSyncedAt) } : {}),
       cachedBusyCount,
@@ -1110,6 +1110,12 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
     ({ definition, run: run as Capability["run"] });
 
   const runningMeetings = new Map<string, { request: Promise<{ changed: number }>; resolving: boolean }>();
+  // The account's write opt-out is the durable stop. The mirror belongs to a
+  // different store. If pausing it fails, finish that step before any later
+  // write opt-in so granting access alone can never resume private sync.
+  async function beforeWriteOptIn(account: CalendarExternalAccountRecord, write: boolean) {
+    if (write && !account.userWriteEnabled) await pausePrivateCalendar(account.workspace, account.id);
+  }
   async function pausePrivateCalendar(workspace: string, accountId: string) {
     await calendarRepository.atomically(async store => {
       const mirror = await store.calendar(workspace, mirrorId(accountId));
@@ -1215,6 +1221,7 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
     capability<GoogleAuthorization>(ops.googleAuthorize, (input, context) => oauth.start(context, input)),
     capability<{ state: string; code: string }>(ops.googleFinish, async (input, context) => {
       const { account, connection, grant } = await oauth.finish(context, input.state, input.code);
+      if (account) await beforeWriteOptIn(account, grant.write);
       const at = now();
       const ref = await sealText(JSON.stringify({ google: grant }));
       const record: CalendarExternalAccountRecord = { id: account?.id ?? randomUUID(), workspace: context.workspace,
@@ -1226,7 +1233,7 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
           if (!provider?.enabled || provider.updatedAt !== connection.updatedAt) throw new WorkspaceError("conflict", "Google configuration changed.");
           if (account) {
             const current = await store.externalAccount(context.workspace, account.id);
-            if (!current || current.updatedAt !== account.updatedAt || current.credentialSealed !== account.credentialSealed) throw new WorkspaceError("conflict", "The Google account changed.");
+            if (!current || current.updatedAt !== account.updatedAt || current.userWriteEnabled !== account.userWriteEnabled || current.credentialSealed !== account.credentialSealed) throw new WorkspaceError("conflict", "The Google account changed.");
           }
           await store.putExternalAccount(record);
           await scheduleRefresh(context, record.id);
@@ -1547,9 +1554,10 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
         status: input.status ?? existing.status,
         updatedAt: now(),
       };
+      await beforeWriteOptIn(existing, updated.userWriteEnabled);
       await repository.atomically(async store => {
         const current = await store.externalAccount(context.workspace, existing.id);
-        if (!current || current.credentialSealed !== existing.credentialSealed || current.status !== existing.status) {
+        if (!current || current.credentialSealed !== existing.credentialSealed || current.status !== existing.status || current.userWriteEnabled !== existing.userWriteEnabled) {
           throw new WorkspaceError("conflict", "The calendar account changed.");
         }
         if (replacement) updated.credentialSealed = await sealText(JSON.stringify(replacement));
@@ -1558,7 +1566,7 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
         if (previousGrant && updated.status === "connected") await scheduleRefresh(context, updated.id);
       });
       if (replacement) await forgetSecret(existing.credentialSealed);
-      if (existing.userWriteEnabled && !updated.userWriteEnabled) await pausePrivateCalendar(context.workspace, existing.id);
+      if (input.userWriteEnabled === false) await pausePrivateCalendar(context.workspace, existing.id);
       const acctKey = winKey(context.workspace, updated.id);
       if (input.accessToken !== undefined || input.username !== undefined || input.password !== undefined || input.status !== undefined) {
         failedBackoffUntil.delete(acctKey);

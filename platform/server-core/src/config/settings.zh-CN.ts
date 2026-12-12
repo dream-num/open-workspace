@@ -90,6 +90,14 @@ export default {
     label: "数据库",
     description: "存放工作区数据的数据库。",
   },
+  "workspace.ocrPort": {
+    label: "本地 OCR 端口",
+    description: "可选的 OCR 服务在本机回环地址上监听此端口。",
+  },
+  "workspace.ocrRegion": {
+    label: "本地 OCR 区域",
+    description: "本地服务处理上传图片和扫描页所在的区域。",
+  },
   "workspace.searchEngine": {
     label: "本地关键词搜索",
     description: "在内置 Tantivy 索引可用时使用该索引，或直接搜索工作区数据库。",

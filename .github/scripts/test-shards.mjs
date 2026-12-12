@@ -2,6 +2,7 @@ import { globSync, writeFileSync } from "node:fs";
 import { relative, sep } from "node:path";
 import { run } from "node:test";
 import { spec } from "node:test/reporters";
+import { unitTestPatterns } from "../../scripts/unit-tests.ts";
 import times from "./test-times.json" with { type: "json" };
 
 // Seconds from successful Playwright cases on #1347 and #1354, and mean unit file times
@@ -32,7 +33,7 @@ const drills = new Set([
 
 export function discover(suite) {
   const patterns = suite === "unit"
-    ? ["{platform,modules,protocols,connectors,apps}/**/*.test.ts", "{platform,apps}/**/__tests__/*.spec.ts", "scripts/*.test.mjs", "scripts/__tests__/*.spec.mjs"]
+    ? unitTestPatterns
     : ["tests/**/*.@(spec|test).?(c|m)[jt]s?(x)"];
   return globSync(patterns, { exclude: ["**/node_modules/**"] })
     .map(file => file.replaceAll(sep, "/")).filter(file => !drills.has(file));

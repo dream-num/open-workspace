@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import type { OccurrenceTimeChoice } from "@open-workspace/calendar-contracts/coexistence";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { TimeZoneId } from "@open-workspace/core/localization";
 import { occurrenceTimeAt, overrideOccurrence, type EventSeries } from "@open-workspace/intl/recurrence";
@@ -8,7 +9,7 @@ import { googleDates, googleGuests, googleMetadata, googleRecurrence, googleRecu
 import type { GoogleChange, GoogleDate, GoogleMeeting, GoogleMutation, GoogleMeetingTransport } from "./providers/google-meetings.ts";
 import type { CalendarProviderContext } from "./providers/types.ts";
 import type { CalendarCoexistenceRepository, GoogleEventLink } from "./coexistence-repository.ts";
-import type { CalendarRecord, CalendarRepository, EventRecord, EventResponseRecord } from "./repository.ts";
+import type { CalendarRecord, CalendarRepository, EventRecord, EventResponseRecord, GoogleSeriesConflict, GoogleTimeDecision } from "./repository.ts";
 import type { MeetAttendeeSync } from "@open-workspace/server-core/calls";
 import type { NotificationRequest } from "@open-workspace/core/notification";
 import type { Notifications } from "@open-workspace/server-core/notifications";
@@ -23,13 +24,33 @@ const statusOf = (error: unknown) => {
 };
 class MeetingConflict extends Error {
   occurrence?: string;
-  constructor(occurrence?: string) { super("This meeting changed in both calendars."); this.occurrence = occurrence; }
+  observed?: GoogleChange;
+  constructor(occurrence?: string, observed?: GoogleChange) {
+    super("This meeting changed in both calendars.");
+    this.occurrence = occurrence;
+    this.observed = observed;
+  }
 }
 const isReply = (status: string): status is "accepted" | "declined" | "tentative" => ["accepted", "declined", "tentative"].includes(status);
 
 function sameDate(a: GoogleDate | undefined, b: GoogleDate | undefined, zone: string) {
   if (a?.date) return a.date === b?.date;
   return Boolean(a?.dateTime && b?.dateTime && Date.parse(a.dateTime) === Date.parse(b.dateTime) && (a.timeZone ?? zone) === (b.timeZone ?? zone));
+}
+
+/** Only offer a time choice when both copies describe the same active occurrence. */
+export function occurrenceConflict(time: ITimeService, calendar: CalendarRecord, record: EventRecord, googleId: string, recurrenceId: string) {
+  const binding = calendar.googleSync;
+  const checkpoint = binding?.conflicts?.find(item => item.googleId === googleId);
+  const local = record.series.overrides?.find(item => item.recurrenceId === recurrenceId);
+  if (!binding?.enabled || !checkpoint || checkpoint.decision || !local?.time || local.cancelled || record.series.exdates?.includes(recurrenceId)) return;
+  const remote = checkpoint.pending.find(item => item.recurringEventId === googleId && item.originalStartTime && originalId(time, item.originalStartTime, record.series.time) === recurrenceId);
+  if (!remote?.etag || remote.status === "cancelled" || !remote.start || !remote.end || record.googleMeeting?.organizer !== true) return;
+  const zone = calendar.timeZone ?? "UTC";
+  const dates = googleDates(time, local.time, zone);
+  if (sameDate(dates.start, remote.start, zone) && sameDate(dates.end, remote.end, zone)) return;
+  const revision = digest(JSON.stringify([checkpoint.key, record.id, record.version, recurrenceId, remote.id, remote.etag]));
+  return { revision, remote, dates, local, checkpoint };
 }
 
 interface SyncOptions {
@@ -39,11 +60,23 @@ interface SyncOptions {
   notifications?: Pick<Notifications, "notify">;
   meetAttendeeSync?: MeetAttendeeSync;
   meetingLink?: (caller: ExecutionContext, id: string) => Promise<string>;
-  permitted: () => Promise<void>;
+  permitted: (store?: CalendarRepository) => Promise<void>;
 }
 
 /** Only a dedicated, owner-only native calendar participates. Free/busy reads never enter this function. */
 export async function syncGoogleMeetings(options: SyncOptions) {
+  // A process can stop after the owner chose a time or after Google accepted the patch.
+  for (const entry of options.calendar.googleSync?.conflicts ?? []) {
+    if (!entry.decision) continue;
+    try { await finishTimeDecision(options, entry, entry.decision); }
+    catch (error) {
+      // A transient failure on one instance leaves its decision queued for the next poll.
+      if (!(error instanceof WorkspaceError && error.toBody().retryable)) throw error;
+    }
+    const current = await options.calendars.calendar(options.calendar.workspace, options.calendar.id);
+    if (!current?.googleSync?.enabled) throw staleChoice();
+    options = { ...options, calendar: current };
+  }
   const { calendars, links, time, transport, provider, calendar, caller, permitted } = options;
   const workspace = calendar.workspace, actor = calendar.owner;
   const binding = calendar.googleSync!;
@@ -184,52 +217,13 @@ export async function syncGoogleMeetings(options: SyncOptions) {
     const link = byLocal.get(record.id);
     if (link?.version === record.version) return;
     await permitted();
-    const addresses = new Map((await options.people(record.attendees.filter(id => !id.startsWith("google-guest:")))).map(p => [p.id, p.email]));
-    const guests = record.attendees.map(id => {
-      const email = id.startsWith("google-guest:") ? id.slice(13) : addresses.get(id) ?? (id === actor ? record.googleMeeting?.guests.find(g => g.self)?.email : undefined);
-      if (!email) throw new WorkspaceError("precondition_failed", "An invited workspace member needs an email address to receive a Google invitation.", { detail: { googleMeetingIssue: "address" } });
-      return { email, responseStatus: record.responses?.find(r => !r.recurrenceId && r.person === id)?.response ?? "needsAction" };
-    });
     const owner = record.googleMeeting?.organizer !== false;
-    let description = record.description ?? "";
-    const meet = record.attachments.find(a => a.type === "meet.meeting");
-    if (meet && options.meetingLink) {
-      const join = await options.meetingLink(caller, meet.id);
-      if (!description.includes(join)) description = [description, join].filter(Boolean).join("\n\n");
-    }
     const ownGuest = record.googleMeeting?.guests.find(g => g.self);
-    const fields: GoogleMutation = owner ? { summary: record.title, location: record.location ?? "", description,
-      ...googleDates(time, record.series.time, zone), recurrence: googleRecurrenceLines(record.series),
-      attendees: guests, transparency: record.busy ? "opaque" : "transparent" } :
-      { attendeesOmitted: true, attendees: [{ email: ownGuest?.email ?? "", responseStatus: record.responses?.find(r => r.person === actor && !r.recurrenceId)?.response ?? "needsAction" }] };
     let remote: GoogleMeeting;
     if (link) {
       const current = await transport.get(provider, link.googleId);
       if (current.etag !== link.etag) throw new MeetingConflict();
-      const normalizedGuests = (items: GoogleMeeting["attendees"]) => JSON.stringify((items ?? []).map(g => [g.email.toLowerCase(), g.responseStatus ?? "needsAction"]).sort());
-      if (owner) {
-        if (fields.summary === (current.summary ?? "")) delete fields.summary;
-        if (fields.location === (current.location ?? "")) delete fields.location;
-        if (fields.description === (current.description ?? "")) delete fields.description;
-        if (fields.transparency === (current.transparency ?? "opaque")) delete fields.transparency;
-        const currentTime = googleTime(time, current.start, current.end, zone);
-        const currentRule = googleRecurrence(time, current, currentTime);
-        const lines = googleRecurrenceLines({ uid: record.series.uid, time: currentTime, ...currentRule });
-        if (JSON.stringify(fields.recurrence) === JSON.stringify(lines)) delete fields.recurrence;
-        if (current.attendeesOmitted || record.googleMeeting?.guestsIncomplete) {
-          const known = record.googleMeeting?.guests.filter(g => !g.self).map(g => g.email.toLowerCase()).sort();
-          if (JSON.stringify(guests.map(g => g.email.toLowerCase()).sort()) !== JSON.stringify(known)) {
-            throw new WorkspaceError("precondition_failed", "Google shared a partial guest list. Edit guests in Google Calendar.", { detail: { googleMeetingIssue: "roster" } });
-          }
-          delete fields.attendees;
-        } else if (normalizedGuests(fields.attendees) === normalizedGuests(current.attendees)) delete fields.attendees;
-        for (const key of ["start", "end"] as const) {
-          const a = fields[key], b = current[key];
-          if (sameDate(a, b, zone)) delete fields[key];
-        }
-      } else if (fields.attendees?.[0]?.responseStatus === ownGuest?.response) {
-        delete fields.attendees; delete fields.attendeesOmitted;
-      }
+      const fields = await masterFields(options, record, zone, current);
       remote = current;
       if (Object.keys(fields).length) {
         await permitted();
@@ -238,6 +232,7 @@ export async function syncGoogleMeetings(options: SyncOptions) {
     }
     else {
       const id = digest(record.id);
+      const fields = await masterFields(options, record, zone);
       await permitted();
       try { remote = await transport.create(provider, { id, ...fields }); }
       catch (error) {
@@ -284,11 +279,11 @@ export async function syncGoogleMeetings(options: SyncOptions) {
       if (cancelled || Object.keys(patch).length) {
         // A first lookup is not a baseline. Check the original slot before trusting its ETag.
         if (cached) {
-          if (cached.id !== instance.id || cached.etag !== instance.etag) throw new MeetingConflict(rid);
+          if (cached.id !== instance.id || cached.etag !== instance.etag) throw new MeetingConflict(rid, instance);
         } else {
-          if (patch.attendees && (instance.attendees?.find(g => g.self)?.responseStatus ?? "needsAction") !== (ownGuest?.response ?? "needsAction")) throw new MeetingConflict(rid);
+          if (patch.attendees && (instance.attendees?.find(g => g.self)?.responseStatus ?? "needsAction") !== (ownGuest?.response ?? "needsAction")) throw new MeetingConflict(rid, instance);
           const expected = googleDates(time, occurrenceTimeAt(record.series, rid), zone);
-          if (!sameDate(expected.start, instance.start, zone) || !sameDate(expected.end, instance.end, zone)) throw new MeetingConflict(rid);
+          if (!sameDate(expected.start, instance.start, zone) || !sameDate(expected.end, instance.end, zone)) throw new MeetingConflict(rid, instance);
         }
         await permitted();
         try {
@@ -299,7 +294,11 @@ export async function syncGoogleMeetings(options: SyncOptions) {
           }
           acknowledged = await transport.patch(provider, instance.id, instance.etag, patch);
         } catch (error) {
-          if (statusOf(error) === 412) throw new MeetingConflict(rid);
+          if (statusOf(error) === 412) {
+            await permitted();
+            const latest = await transport.instance(provider, remote.id, value);
+            throw new MeetingConflict(rid, latest.items?.find(item => item.id === instance.id));
+          }
           throw error;
         }
       }
@@ -326,6 +325,11 @@ export async function syncGoogleMeetings(options: SyncOptions) {
   }
   for (const record of local.values()) if (byLocal.get(record.id)?.version !== record.version) group(byLocal.get(record.id)?.googleId ?? digest(record.id));
   for (const [googleId, items] of groups) {
+    const held = previous.get(googleId);
+    if (held?.decision) {
+      conflicts.push({ ...held, pending: [...items.values()] });
+      continue;
+    }
     const master = items.get(googleId);
     let occurrence: string | undefined;
     let issue: "address" | "recurrence" | "roster" | undefined;
@@ -342,7 +346,10 @@ export async function syncGoogleMeetings(options: SyncOptions) {
       const reason = detail && typeof detail === "object" && detail.googleMeetingIssue;
       if (reason === "address" || reason === "recurrence" || reason === "roster") issue = reason;
       if (!(error instanceof MeetingConflict) && !issue && ![404, 410, 412].includes(Number(statusOf(error)))) throw error;
-      if (error instanceof MeetingConflict) occurrence = error.occurrence;
+      if (error instanceof MeetingConflict) {
+        occurrence = error.occurrence;
+        if (error.observed?.recurringEventId === googleId) items.set(error.observed.id, error.observed);
+      }
     }
     const link = byGoogle.get(googleId);
     const record = link ? local.get(link.eventId) : generated.get(googleId);
@@ -385,4 +392,158 @@ export async function syncGoogleMeetings(options: SyncOptions) {
     await store.putCalendar({ ...current, googleSync: { ...current.googleSync, cursor: next, conflicts: conflicts.length ? conflicts : undefined }, timeZone: zone });
   });
   return changed;
+}
+
+async function masterFields(options: SyncOptions, record: EventRecord, zone: TimeZoneId, current?: GoogleMeeting) {
+  const { caller, time } = options;
+  const actor = options.calendar.owner;
+  const addresses = new Map((await options.people(record.attendees.filter(id => !id.startsWith("google-guest:")))).map(p => [p.id, p.email]));
+  const guests = record.attendees.map(id => {
+    const email = id.startsWith("google-guest:") ? id.slice(13) : addresses.get(id) ?? (id === actor ? record.googleMeeting?.guests.find(g => g.self)?.email : undefined);
+    if (!email) throw new WorkspaceError("precondition_failed", "An invited workspace member needs an email address to receive a Google invitation.", { detail: { googleMeetingIssue: "address" } });
+    return { email, responseStatus: record.responses?.find(r => !r.recurrenceId && r.person === id)?.response ?? "needsAction" };
+  });
+  const owner = record.googleMeeting?.organizer !== false;
+  let description = record.description ?? "";
+  const meet = record.attachments.find(a => a.type === "meet.meeting");
+  if (meet && options.meetingLink) {
+    const join = await options.meetingLink(caller, meet.id);
+    if (!description.includes(join)) description = [description, join].filter(Boolean).join("\n\n");
+  }
+  const ownGuest = record.googleMeeting?.guests.find(g => g.self);
+  const fields: GoogleMutation = owner ? { summary: record.title, location: record.location ?? "", description,
+    ...googleDates(time, record.series.time, zone), recurrence: googleRecurrenceLines(record.series),
+    attendees: guests, transparency: record.busy ? "opaque" : "transparent" } :
+    { attendeesOmitted: true, attendees: [{ email: ownGuest?.email ?? "", responseStatus: record.responses?.find(r => r.person === actor && !r.recurrenceId)?.response ?? "needsAction" }] };
+  return current ? changedMasterFields(time, zone, record, current, fields) : fields;
+}
+
+function changedMasterFields(time: ITimeService, zone: TimeZoneId, record: EventRecord, current: GoogleMeeting, fields: GoogleMutation) {
+  const normalizedGuests = (items: GoogleMeeting["attendees"]) => JSON.stringify((items ?? []).map(g => [g.email.toLowerCase(), g.responseStatus ?? "needsAction"]).sort());
+  if (record.googleMeeting?.organizer !== false) {
+    if (fields.summary === (current.summary ?? "")) delete fields.summary;
+    if (fields.location === (current.location ?? "")) delete fields.location;
+    if (fields.description === (current.description ?? "")) delete fields.description;
+    if (fields.transparency === (current.transparency ?? "opaque")) delete fields.transparency;
+    const currentTime = googleTime(time, current.start, current.end, zone);
+    const currentRule = googleRecurrence(time, current, currentTime);
+    const lines = googleRecurrenceLines({ uid: record.series.uid, time: currentTime, ...currentRule });
+    if (JSON.stringify(fields.recurrence) === JSON.stringify(lines)) delete fields.recurrence;
+    if (current.attendeesOmitted || record.googleMeeting?.guestsIncomplete) {
+      const known = record.googleMeeting?.guests.filter(g => !g.self).map(g => g.email.toLowerCase()).sort();
+      if (JSON.stringify((fields.attendees ?? []).map(g => g.email.toLowerCase()).sort()) !== JSON.stringify(known)) {
+        throw new WorkspaceError("precondition_failed", "Google shared a partial guest list. Edit guests in Google Calendar.", { detail: { googleMeetingIssue: "roster" } });
+      }
+      delete fields.attendees;
+    } else if (normalizedGuests(fields.attendees) === normalizedGuests(current.attendees)) delete fields.attendees;
+    for (const key of ["start", "end"] as const) {
+      const a = fields[key], b = current[key];
+      if (sameDate(a, b, zone)) delete fields[key];
+    }
+  } else if (fields.attendees?.[0]?.responseStatus === record.googleMeeting?.guests.find(guest => guest.self)?.response) {
+    delete fields.attendees; delete fields.attendeesOmitted;
+  }
+  return fields;
+}
+
+const staleChoice = () => new WorkspaceError("conflict", "This occurrence changed. Refresh the calendar and review its times again.");
+
+export async function resolveOccurrenceTime(options: SyncOptions, choice: OccurrenceTimeChoice) {
+  const { calendar, calendars, links, time, transport, provider, caller, permitted } = options;
+  const workspace = calendar.workspace;
+  const binding = calendar.googleSync!;
+  const record = await calendars.event(workspace, choice.event);
+  if (!record?.googleMeeting || record.calendar !== calendar.id) throw staleChoice();
+  const link = (await links.googleEventLinks(workspace, binding.accountId)).find(item => item.eventId === record.id);
+  if (!link) throw staleChoice();
+  const previous = binding.conflicts?.find(entry => entry.googleId === link.googleId);
+  if (previous?.decision) {
+    if (previous.decision.revision !== choice.revision || previous.decision.keep !== choice.keep || previous.decision.recurrenceId !== choice.recurrenceId) throw staleChoice();
+    if (!await finishTimeDecision(options, previous, previous.decision)) throw staleChoice();
+    return 1;
+  }
+  const candidate = occurrenceConflict(time, calendar, record, link.googleId, choice.recurrenceId);
+  if (!candidate || candidate.revision !== choice.revision) throw staleChoice();
+  const { remote, dates, checkpoint } = candidate;
+  await permitted();
+  const instance = await transport.get(provider, remote.id);
+  if (instance.status === "cancelled" || instance.id !== remote.id || instance.etag !== remote.etag || !instance.originalStartTime ||
+    instance.recurringEventId !== link.googleId || originalId(time, instance.originalStartTime, record.series.time) !== choice.recurrenceId) throw staleChoice();
+  const zone = calendar.timeZone ?? "UTC";
+  const selected = choice.keep === "ows" ? candidate.local.time : googleTime(time, instance.start, instance.end, zone);
+  const series = overrideOccurrence(record.series, { ...candidate.local, recurrenceId: choice.recurrenceId, time: selected });
+  const decision: GoogleTimeDecision = { event: record.id, recurrenceId: choice.recurrenceId, revision: choice.revision, keep: choice.keep,
+    instanceId: instance.id, etag: instance.etag, ...(choice.keep === "ows" ? dates : { start: instance.start!, end: instance.end! }) };
+  await calendars.atomically(async store => {
+    const current = await store.event(workspace, record.id, "update");
+    const mirror = await store.calendar(workspace, calendar.id);
+    const sync = mirror?.googleSync;
+    const entry = sync?.conflicts?.find(item => item.googleId === link.googleId);
+    if (!mirror || !sync?.enabled || current?.version !== record.version || JSON.stringify(entry) !== JSON.stringify(checkpoint)) throw staleChoice();
+    await permitted(store);
+    const updated = { ...record, series, ...seriesBounds(series), version: record.version + 1, updatedAt: epochMilliseconds(time.now()) };
+    await store.putEvent(updated);
+    await syncAttachedMeetings(options.meetAttendeeSync, caller, updated);
+    await store.putCalendar({ ...mirror, googleSync: { ...sync, conflicts: sync.conflicts!.map(item => item === entry ? { ...item, decision } : item) } });
+  });
+  if (!await finishTimeDecision(options, checkpoint, decision)) throw staleChoice();
+  return 1;
+}
+
+/** Provider requests run outside database locks. A retry can only finish the same decision. */
+async function finishTimeDecision(options: SyncOptions, checkpoint: GoogleSeriesConflict, decision: GoogleTimeDecision) {
+  const { calendar, calendars, links, transport, provider, permitted, time } = options;
+  const { workspace } = calendar;
+  const zone = calendar.timeZone ?? "UTC";
+  const record = await calendars.event(workspace, decision.event);
+  const link = (await links.googleEventLinks(workspace, calendar.googleSync!.accountId)).find(item => item.eventId === decision.event);
+  let acknowledged = false;
+  let agrees = false;
+  let instance: GoogleChange | undefined;
+  let master: GoogleMeeting | undefined;
+  if (record?.calendar === calendar.id && link?.googleId === checkpoint.googleId) {
+    await permitted();
+    try {
+      instance = await transport.get(provider, decision.instanceId);
+      const sameInstance = instance.id === decision.instanceId && instance.recurringEventId === link.googleId && instance.originalStartTime &&
+        originalId(time, instance.originalStartTime, record.series.time) === decision.recurrenceId;
+      if (!sameInstance) throw staleChoice();
+      const matches = (value: GoogleChange) => value.status !== "cancelled" && sameDate(decision.start, value.start, zone) && sameDate(decision.end, value.end, zone);
+      if (!matches(instance) && decision.keep === "ows" && instance.status !== "cancelled" && instance.etag === decision.etag) {
+        await permitted();
+        try { instance = await transport.patch(provider, decision.instanceId, decision.etag, { start: decision.start, end: decision.end }); }
+        catch (error) {
+          if (statusOf(error) !== 412) throw error;
+          instance = await transport.get(provider, decision.instanceId);
+        }
+      }
+      acknowledged = matches(instance);
+      master = await transport.get(provider, link.googleId);
+      if (master.status !== "cancelled") {
+        try { agrees = !Object.keys(await masterFields(options, record, zone, master)).length; }
+        catch (error) {
+          const detail = error instanceof WorkspaceError && error.toBody().detail;
+          if (!detail || typeof detail !== "object" || !["address", "roster", "recurrence"].includes(String(detail.googleMeetingIssue))) throw error;
+        }
+      }
+    } catch (error) {
+      if (![404, 410].includes(Number(statusOf(error)))) throw error;
+    }
+  }
+  await calendars.atomically(async store => {
+    const current = await store.event(workspace, decision.event, "update");
+    const mirror = await store.calendar(workspace, calendar.id);
+    const sync = mirror?.googleSync;
+    const entry = sync?.conflicts?.find(item => item.googleId === checkpoint.googleId);
+    if (!mirror || !sync?.enabled || entry?.decision?.revision !== decision.revision) return;
+    await permitted(store);
+    const acceptMaster = agrees && current?.version === record?.version;
+    if (acceptMaster && master && link) await links.putGoogleEventLink({ ...link, etag: master.etag });
+    const pending = entry.pending.filter(item => item.id !== decision.instanceId && !(acceptMaster && item.id === checkpoint.googleId));
+    if (!acknowledged && instance) pending.push(instance);
+    const conflicts = sync.conflicts!.filter(item => item.googleId !== checkpoint.googleId);
+    if (pending.length || !acceptMaster) conflicts.push({ googleId: entry.googleId, key: entry.key, pending });
+    await store.putCalendar({ ...mirror, googleSync: { ...sync, conflicts: conflicts.length ? conflicts : undefined } });
+  });
+  return acknowledged;
 }

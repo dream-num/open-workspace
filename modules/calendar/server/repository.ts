@@ -1,4 +1,5 @@
-import type { GoogleChange } from "./providers/google-meetings.ts";
+import type { OccurrenceTimeChoice } from "@open-workspace/calendar-contracts/coexistence";
+import type { GoogleChange, GoogleDate } from "./providers/google-meetings.ts";
 import type { AppointmentSchedule } from "@open-workspace/calendar-contracts/booking";
 import type { CalendarEventAgenda } from "@open-workspace/core/call-agenda";
 import type { TimeZoneId } from "@open-workspace/core/localization";
@@ -123,6 +124,20 @@ export interface EventMailSource {
   category: MailEventCategory;
 }
 
+/** A chosen occurrence is durable before sending its conditional Google write. */
+export interface GoogleTimeDecision extends OccurrenceTimeChoice {
+  instanceId: string;
+  etag: string;
+  start: GoogleDate;
+  end: GoogleDate;
+}
+export interface GoogleSeriesConflict {
+  googleId: string;
+  key: string;
+  pending: GoogleChange[];
+  decision?: GoogleTimeDecision;
+}
+
 export interface CalendarRecord {
   id: string;
   workspace: string;
@@ -139,7 +154,7 @@ export interface CalendarRecord {
   /** Personal calendar vs shared team calendar (BP34). */
   kind?: CalendarKind;
   /** Private mirror. Its selected outside calendar cannot change while the mirror is connected. */
-  googleSync?: { accountId: string; label: string; enabled: boolean; cursor?: string; conflicts?: { googleId: string; key: string; pending: GoogleChange[] }[] };
+  googleSync?: { accountId: string; label: string; enabled: boolean; cursor?: string; conflicts?: GoogleSeriesConflict[] };
   organization: OrganizationAccess;
   version: number;
   createdAt: number;

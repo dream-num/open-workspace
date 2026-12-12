@@ -1,7 +1,7 @@
 import { Avatar } from "@open-workspace/client-core/people/PeoplePicker";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { appointmentMeetingType } from "@open-workspace/calendar-contracts/booking";
-import { callCapability } from "@open-workspace/client-core/capabilities";
+import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useSession } from "@open-workspace/client-core/account";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { composing } from "@open-workspace/client-core/text";
@@ -10,11 +10,12 @@ import { MaterialButton } from "@open-workspace/client-core/ui/MaterialButton";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { AlignLeft, Bell, Building, CalendarDays, Check, Lock, Mail, Monitor, Paperclip, Pencil, Repeat, Trash2, Users, Video, X } from "@open-workspace/client-core/ui/icons";
 import { MeetingAttachment } from "./MeetingAttachment";
-import type { TimeZoneId } from "@open-workspace/core/localization";
+import type { Instant, PlainDate, TimeZoneId } from "@open-workspace/core/localization";
+import type { OccurrenceTimeConflict } from "@open-workspace/calendar-contracts/coexistence";
 import { TARGET_AUDIENCE_SUBJECT } from "@open-workspace/core/groups";
 import { calendarApi, members, shareAudiences, shareGroups, type AccessLevel, type AccessList, type CalendarKind, type CalendarView, type EventView, type Member, type Occurrence, type Response, type Scope, type ShareAudience, type ShareGroup } from "./api";
 import { ReminderField, ScopeDialog } from "./EventDialog";
-import { ownTimeText, whenText } from "./format";
+import { appointmentTime, ownTimeText, whenText } from "./format";
 import { anchoredPopoverPosition, type AnchorRect } from "./layout";
 
 /*
@@ -84,6 +85,57 @@ function PersonalBrief({ occurrence, offer }: { occurrence: Occurrence; offer: b
       : <MaterialButton variant="outlined" disabled={busy} onClick={() => void enable()}>{t("calendar.prep.enable")}</MaterialButton>}
     {error && <p role="alert">{error}</p>}
   </div></div>;
+}
+
+function OccurrenceConflictActions({ occurrence, zone, saved }: { occurrence: Occurrence; zone: TimeZoneId; saved(message: string): void }) {
+  const t = useT();
+  const locale = useLocale();
+  const [conflict, setConflict] = useState<Partial<OccurrenceTimeConflict>>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let active = true;
+    void calendarApi.occurrenceConflict(occurrence.event, occurrence.recurrenceId).then(result => {
+      if (active) setConflict(result);
+    }, failure => { if (active) setError(errorText(failure)); });
+    return () => { active = false; };
+  }, [occurrence.event, occurrence.recurrenceId]);
+  if (conflict?.pending) return <p role="status" className="cal-occurrence-conflict">{t("calendar.coex.timePending")}</p>;
+  if (!conflict?.accountId || !conflict.revision || !conflict.owsStart || !conflict.owsEnd || !conflict.googleStart || !conflict.googleEnd) return error ? <p role="alert" className="cal-problem">{error}</p> : null;
+  const { accountId, revision, googleStart, googleEnd } = conflict;
+  function timeLabel(start: string, end: string) {
+    if (start.length === 10) return whenText({ time: { kind: "allDay", start: start as PlainDate, end: end as PlainDate },
+      start: occurrence.start, end: occurrence.end }, zone, locale);
+    return appointmentTime({ start: start as Instant, end: end as Instant }, zone, locale, true);
+  }
+  const googleTime = timeLabel(googleStart, googleEnd);
+  const localTime = timeLabel(conflict.owsStart, conflict.owsEnd);
+  async function choose(keep: "ows" | "google") {
+    setBusy(true);
+    setError("");
+    try {
+      await calendarApi.resolveOccurrence({ accountId, event: occurrence.event, recurrenceId: occurrence.recurrenceId, revision, keep });
+      saved(t("calendar.coex.timeSaved"));
+    } catch (failure) {
+      if (failure instanceof CapabilityRefusal && failure.code === "conflict") {
+        try {
+          await calendarApi.syncMeetings(accountId);
+          setConflict(await calendarApi.occurrenceConflict(occurrence.event, occurrence.recurrenceId));
+          setError(t("calendar.coex.reviewTimes"));
+        } catch (refreshError) { setError(errorText(refreshError)); }
+      } else {
+        setError(errorText(failure));
+        const latest = await calendarApi.occurrenceConflict(occurrence.event, occurrence.recurrenceId).catch(() => undefined);
+        if (latest?.pending) setConflict(latest);
+      }
+    } finally { setBusy(false); }
+  }
+  return <section className="cal-occurrence-conflict" aria-label={t("calendar.coex.chooseTime")}>
+    <strong>{t("calendar.coex.chooseTime")}</strong>
+    <div><span>{localTime}</span><MaterialButton variant="outlined" disabled={busy} onClick={() => void choose("ows")}>{t("calendar.coex.keepOws")}</MaterialButton></div>
+    <div><span>{googleTime}</span><MaterialButton variant="outlined" disabled={busy} onClick={() => void choose("google")}>{t("calendar.coex.keepGoogle")}</MaterialButton></div>
+    {error && <p role="alert" className="cal-problem">{error}</p>}
+  </section>;
 }
 
 export function EventDetails({ occurrence, anchor, highlighted, calendars, zone, onClose, onEdit, onDeleted }: {
@@ -216,6 +268,7 @@ export function EventDetails({ occurrence, anchor, highlighted, calendars, zone,
         {occurrence.applied && occurrence.applied !== "exact" && <p className="cal-muted">{t(`calendar.applied.${occurrence.applied}`)}</p>}
       </div>
     </div>
+    {occurrence.recurring && occurrence.canEdit && calendar?.owner.id === me && <OccurrenceConflictActions key={occurrence.id} occurrence={occurrence} zone={zone} saved={onDeleted}/>}
     {event?.reminderMinutes !== undefined && !occurrence.hidden && <PersonalReminder key={event.id} event={event} saved={reminderMinutes => setEvent({ ...event, reminderMinutes })}/>}
     {!occurrence.hidden && <PersonalBrief key={occurrence.id} occurrence={occurrence}
       offer={Boolean(event?.attachments.some(item => item.type === appointmentMeetingType) && Date.parse(occurrence.start) > Date.now() &&

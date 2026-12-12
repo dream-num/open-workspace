@@ -99,3 +99,21 @@ export function isExternalCalendarProviderKind(value: string): value is External
 export function isExternalBusyKind(value: string): value is ExternalBusyKind {
   return (externalBusyKinds as readonly string[]).includes(value);
 }
+
+/** The two revisions of one recurring occurrence that the owner can choose between. */
+export interface OccurrenceTimeChoice {
+  event: string;
+  recurrenceId: string;
+  revision: string;
+  keep: "ows" | "google";
+}
+
+export interface OccurrenceTimeConflict {
+  pending?: boolean;
+  accountId: string;
+  revision: string;
+  owsStart: string;
+  owsEnd: string;
+  googleStart: string;
+  googleEnd: string;
+}

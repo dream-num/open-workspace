@@ -251,6 +251,8 @@
 
 /* The event's details: 496px on surface-tonal, radius 28px, 40px round actions at the top end. */
 .app-dialog.cal-details, .cal-floating-popover.cal-details { width: min(496px, calc(100vw - 32px)); padding: 8px 8px 24px; border-radius: var(--ow-radius-28); background: var(--ow-color-surface-tonal); }
+.cal-occurrence-conflict { margin: 8px 16px; padding: 16px; border-radius: var(--ow-radius-16); background: var(--ow-color-surface); }
+.cal-occurrence-conflict > div { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .cal-details-actions { display: flex; justify-content: flex-end; gap: 4px; }
 .cal-details-title { display: flex; gap: 24px; padding-block: 0 8px; padding-inline: 28px 24px; }
 .cal-swatch { flex: none; width: 14px; height: var(--ow-control-height-14); margin-top: 7px; border-radius: var(--ow-radius-4); }

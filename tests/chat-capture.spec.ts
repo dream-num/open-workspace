@@ -274,9 +274,11 @@ test.describe("Captures from Chat's composer (CP1: CHAT-163 to CHAT-173)", () =>
 
       await review.getByRole("button", { name: "Add to message" }).click();
       await expect(review).toBeHidden();
-      const queued = ada.locator(".ch-queue-item").filter({ hasText: /^Screen recording \d{4}-\d{2}-\d{2} \d{2}\.\d{2}\.\d{2}\.(mp4|webm)/ });
+      const queued = ada.locator('.ch-queue-item[data-file-name^="Screen recording "]');
+      await expect(queued).toHaveAttribute("data-file-name", /^Screen recording \d{4}-\d{2}-\d{2} \d{2}\.\d{2}\.\d{2}\.(mp4|webm)$/);
       await expect(queued).toHaveAttribute("data-upload-state", "ready", { timeout: 60_000 });
-      const queuedName = queued.getAttribute("data-file-name");
+      await expect(queued.getByRole("button", { name: /^Play video Screen recording / })).toBeVisible();
+      const queuedName = await queued.getAttribute("data-file-name");
       await expect(ada.getByText("Added to your message. Link copied")).toBeVisible({ timeout: 15_000 });
       const link = await ada.evaluate(() => navigator.clipboard.readText());
       expect(link).toMatch(new RegExp(`^${PAGE.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/#/file/[^/]+$`));
@@ -331,7 +333,7 @@ test.describe("Captures from Chat's composer (CP1: CHAT-163 to CHAT-173)", () =>
       expect(Math.abs(played.duration - reviewed.duration)).toBeLessThan(0.5);
       expect(played.at).toBeGreaterThan(0.5);
       expect([played.width, played.height]).toEqual([1280, 720]);
-      console.log("[chat-capture] recording as the reader's player reads it:", JSON.stringify({ name: await queuedName, ...played }));
+      console.log("[chat-capture] recording as the reader's player reads it:", JSON.stringify({ name: queuedName, ...played }));
 
       // And the bubble's own player plays it: after Play its time moves, and it shows no error. The conversation goes
       // on meanwhile: another message arrives and the bubble is drawn again, and the player keeps its file. What the

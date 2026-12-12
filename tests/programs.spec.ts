@@ -194,6 +194,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "chat_conversation_browse", "chat_conversation_clear", "chat_conversation_create", "chat_conversation_delete", "chat_conversation_get",
     "chat_conversation_history_set", "chat_conversation_join", "chat_conversation_leave", "chat_conversation_list",
     "chat_conversation_self", "chat_conversation_update", "chat_digest_get", "chat_digest_subscribe", "chat_direct_find",
+    "chat_emoji_list", "chat_emoji_upload",
     "chat_ephemeral_create", "chat_ephemeral_display", "chat_ephemeral_end", "chat_ephemeral_timer_set",
     "chat_faq_list", "chat_faq_update", "chat_file_check", "chat_file_grant", "chat_file_list",
     "chat_flag_list", "chat_flag_resolve", "chat_flowmessage_preview", "chat_forward_preview",

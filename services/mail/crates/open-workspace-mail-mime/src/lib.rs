@@ -213,25 +213,25 @@ pub fn normalize_subject(raw: &str) -> String {
     ];
     let mut current = raw.trim();
     loop {
-        let lower = current.to_lowercase();
         let mut stripped = None;
         for prefix in PREFIXES {
-            if let Some(after_prefix) = lower.strip_prefix(prefix) {
-                let offset = current.len() - after_prefix.len();
-                let mut rest = current[offset..].trim_start();
-                if let Some(after_bracket) = rest.strip_prefix('[') {
-                    if let Some(close) = after_bracket.find(']') {
-                        if after_bracket[..close].chars().all(|c| c.is_ascii_digit()) {
-                            rest = after_bracket[close + 1..].trim_start();
+            if let Some(head) = current.get(..prefix.len()) {
+                if head.eq_ignore_ascii_case(prefix) {
+                    let mut rest = current[prefix.len()..].trim_start();
+                    if let Some(after_bracket) = rest.strip_prefix('[') {
+                        if let Some(close) = after_bracket.find(']') {
+                            if after_bracket[..close].chars().all(|c| c.is_ascii_digit()) {
+                                rest = after_bracket[close + 1..].trim_start();
+                            }
                         }
                     }
-                }
-                if let Some(after_colon) = rest
-                    .strip_prefix(':')
-                    .or_else(|| rest.strip_prefix('\u{ff1a}'))
-                {
-                    stripped = Some(after_colon.trim_start());
-                    break;
+                    if let Some(after_colon) = rest
+                        .strip_prefix(':')
+                        .or_else(|| rest.strip_prefix('\u{ff1a}'))
+                    {
+                        stripped = Some(after_colon.trim_start());
+                        break;
+                    }
                 }
             }
         }
@@ -676,7 +676,15 @@ pub fn parse_rfc5322(raw_bytes: &[u8], limits: &MimeLimits) -> Result<ParsedMess
     }
 
     let mut attachments = Vec::new();
-    for part in parsed.attachments() {
+    let mut seen_part_ids = HashSet::new();
+    for part in parsed.attachments().chain(
+        parsed
+            .parts()
+            .filter(|p| p.is_inline() && p.content_id().is_some()),
+    ) {
+        if !seen_part_ids.insert(part.id()) {
+            continue;
+        }
         let bytes = part.decoded().into_owned();
         let ct = part
             .content_type()
@@ -923,7 +931,14 @@ pub fn build_rfc5322(input: &BuildMessageInput) -> Result<Vec<u8>, MailError> {
                     .map(|c| sanitize_header_value(&normalize_message_id(c)))
                     .filter(|c| !c.is_empty())
                     .unwrap_or_else(|| Uuid::new_v4().to_string());
-                builder = builder.inline(ct, cid, att.bytes.clone());
+                let mut part = MimePart::new(ct, att.bytes.clone()).inline().cid(cid);
+                if !filename.is_empty() {
+                    part = part.header(
+                        "Content-Disposition",
+                        BuilderContentType::new("inline").attribute("filename", filename),
+                    );
+                }
+                builder.attachments.get_or_insert_with(Vec::new).push(part);
             } else {
                 builder = builder.attachment(ct, filename, att.bytes.clone());
             }
@@ -940,7 +955,8 @@ pub fn build_rfc5322(input: &BuildMessageInput) -> Result<Vec<u8>, MailError> {
                         method
                     },
                 );
-            let part = MimePart::new(ct, BodyPart::Text(cal.content.clone().into()));
+            let part = MimePart::new(ct, BodyPart::Text(cal.content.clone().into()))
+                .attachment("invite.ics");
             builder.attachments.get_or_insert_with(Vec::new).push(part);
         }
     }
@@ -955,7 +971,11 @@ pub fn build_rfc5322(input: &BuildMessageInput) -> Result<Vec<u8>, MailError> {
 /// or `Auto-Submitted` is set to anything other than `no`).
 pub fn build_dsn(input: &DsnInput) -> Result<Option<Vec<u8>>, MailError> {
     let orig_sender = input.original_mail_from.trim();
-    if orig_sender.is_empty() || orig_sender == "<>" {
+    let bare_sender = orig_sender
+        .trim_matches(|c| c == '<' || c == '>')
+        .trim()
+        .to_ascii_lowercase();
+    if bare_sender.is_empty() || bare_sender.starts_with("mailer-daemon@") {
         return Ok(None);
     }
     if let Some(ref auto_sub) = input.original_auto_submitted {

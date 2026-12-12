@@ -51,6 +51,10 @@ Clean-room Apache-2.0 implementation. No code may be copied or ported from AGPL-
 ```bash
 cd services/mail
 cargo check --workspace
-cargo test --workspace
-cargo deny check licenses advisories
+cargo test --workspace --locked -- --test-threads=1
+cargo deny check licenses advisories bans sources
 ```
+
+## Protocol Conformance and Interoperability
+
+See [docs/guides/mail-interop-acceptance.md](../../docs/guides/mail-interop-acceptance.md) for the full RFC conformance test matrix (MIME/RFC 2047/2231, SMTP/SPF/DKIM/DMARC/DSN, IMAP4rev1/CONDSTORE/UIDPLUS/MOVE/IDLE, Submission 587), the built-in multi-client black-box stress suite, the optional `imaptest` runner (`scripts/run-imaptest.sh`), and the desktop client / public MX acceptance checklist.

@@ -95,10 +95,10 @@
   inset-block-start: 42px;
   inset-inline-end: calc(8px + var(--office-comment-more, 0px));
 }
-:is([id^="PANEL-"], [id^="CELL-"]):has(> .univer-max-h-80 > div:first-child button[aria-haspopup]) > .univer-mb-4 > .univer-flex-shrink-0 { inset-inline-end: 40px; }
+:is([id^="PANEL-"], [id^="CELL-"]):has(> .univer-max-h-80 > div:first-child > .univer-h-6 button[aria-haspopup]) > .univer-mb-4 > .univer-flex-shrink-0 { inset-inline-end: 40px; }
 /* Deleting the thread is in that menu too. The bin stays only where there is no menu: on a resolved thread. */
-:is([id^="PANEL-"], [id^="CELL-"]):has(> .univer-max-h-80 > div:first-child button[aria-haspopup]) > .univer-mb-4 .univerjs-icon-delete-icon { display: none; }
-:is([id^="PANEL-"], [id^="CELL-"]):has(> .univer-max-h-80 > div:first-child button[aria-haspopup]) > .univer-mb-4 button:has(.univerjs-icon-delete-icon) { display: none; }
+:is([id^="PANEL-"], [id^="CELL-"]):has(> .univer-max-h-80 > div:first-child > .univer-h-6 button[aria-haspopup]) > .univer-mb-4 .univerjs-icon-delete-icon { display: none; }
+:is([id^="PANEL-"], [id^="CELL-"]):has(> .univer-max-h-80 > div:first-child > .univer-h-6 button[aria-haspopup]) > .univer-mb-4 button:has(.univerjs-icon-delete-icon) { display: none; }
 
 /* The panel scrolls, and a card beside a cell scrolls as a whole; a list never scrolls inside a thread. */
 :is([id^="PANEL-"], [id^="CELL-"]) > .univer-max-h-80 { max-height: none; margin-inline: 0; padding-inline: 0; overflow: visible; }
@@ -258,3 +258,22 @@
 .ow-office-comment-buttons > button:hover { background: var(--ow-color-primary-hover); }
 .ow-office-comment-buttons > [type="submit"] { padding: 0 16px; background: var(--ow-color-primary); color: var(--ow-color-on-primary); }
 .ow-office-comment-buttons > [type="submit"]:disabled { background: var(--ow-color-surface-disabled); color: var(--ow-color-on-surface-disabled); cursor: default; }
+
+.office-comment-tools, .office-comment-footer { position: relative; color: var(--ow-color-on-surface); }
+.office-comment-tools ul, .office-comment-reactions, .office-comment-tool-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 0; margin: 4px 0; }
+.office-comment-tools li, .office-comment-attachment a { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; overflow-wrap: anywhere; }
+.office-comment-tools li { padding-inline-start: 6px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); }
+.office-comment-tools button, .office-comment-reactions button { display: inline-flex; align-items: center; justify-content: center; min-width: 28px; min-height: 28px; padding: 2px 4px; border: 0; border-radius: var(--ow-radius-8); background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer; }
+.office-comment-tools button:hover, .office-comment-reactions button:hover { background: var(--ow-color-state-hover); }
+.office-comment-reactions button[aria-pressed] { border: 1px solid var(--ow-color-outline-variant); padding-inline: 6px; }
+.office-comment-reactions button[aria-pressed="true"] { background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); }
+.office-comment-tools > .ow-emoji-picker, .office-comment-footer > .ow-emoji-picker { position: relative; inset: auto; display: grid; width: fit-content; max-width: 100%; grid-template-columns: repeat(6, minmax(24px, 1fr)); }
+.office-comment-tools .ow-emoji-picker button, .office-comment-footer .ow-emoji-picker button { width: 100%; }
+.office-comment-attachments, .office-comment-attachment { display: grid; gap: 4px; }
+.office-comment-attachments { margin-block: 6px; }
+.office-comment-attachment a { width: fit-content; color: var(--ow-color-primary); }
+.office-comment-attachment img, .office-comment-attachment video { display: block; max-width: 100%; max-height: 160px; border-radius: var(--ow-radius-8); }
+.office-comment-unavailable { color: var(--ow-color-on-surface-variant); }
+@media (pointer: coarse) {
+  .office-comment-tool-row button, .office-comment-reactions button, .office-comment-tools li button { min-width: 44px; min-height: 44px; }
+}

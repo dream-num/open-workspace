@@ -422,7 +422,7 @@ export function watchCommentStances(
       : document.getElementById(`PANEL-${thread}`) ?? document.getElementById(`CELL-${thread}`));
 
     const first = (card: Element) => card.querySelector(".univer-max-h-80 > :first-child");
-    const sdkMore = (card: Element) => first(card)?.querySelector<HTMLElement>("button[aria-haspopup]");
+    const sdkMore = (card: Element) => first(card)?.querySelector<HTMLElement>(":scope > .univer-h-6 button[aria-haspopup]");
     const nameOf = (card: Element) => card.id.slice(card.id.indexOf("-") + 1);
     const opened = cards.find((card) => sdkMore(card)?.dataset.state === "open");
     openMore = opened ? sdkMore(opened) ?? null : null;

@@ -1,0 +1,10 @@
+{
+  "name": "@open-workspace/ocr-service",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.29.0",
+  "engines": { "node": ">=24" },
+  "scripts": { "start": "node main.ts", "test": "node --test" },
+  "dependencies": { "@hyzyla/pdfium": "3.0.1" }
+}

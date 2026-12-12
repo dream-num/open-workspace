@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Request } from "@playwright/test";
 import { api, call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
 import { downloadSnapshot, menu, saved } from "./support/workspace";
 
@@ -481,14 +481,24 @@ test("Base: Person and Group picks persist and notify the reader, silent assignm
     await expect(ada.getByText("Field title", { exact: true })).toHaveCount(0);
     await saved(ada, 20_000);
   };
+  const lookups: { kinds: string[]; ids?: string[]; query?: string; offset?: number }[] = [];
+  const recordLookup = (request: Request) => {
+    if (request.url() === api("capabilities/organization.people.search")) lookups.push(request.postDataJSON());
+  };
+  ada.on("request", recordLookup);
   const choose = async (member: boolean, row: number) => {
+    const start = lookups.length;
     const search = ada.getByPlaceholder("Select or add an option");
     // After reload the save indicator can be ready before the grid accepts input.
     await expect(async () => {
       if (!await search.isVisible()) await ada.mouse.dblclick(member ? 540 : 710, 202 + 42 * row);
       await expect(search).toBeVisible({ timeout: 2000 });
     }).toPass({ timeout: 20_000 });
-    await search.fill(member ? "Grace" : name);
+    const query = member ? "Grace" : name;
+    await search.fill(query);
+    await expect.poll(() => lookups.slice(start)).toContainEqual(expect.objectContaining({
+      kinds: [member ? "person" : "group"], query, offset: 0,
+    }));
     const option = ada.getByRole("option", { name: member ? "Grace Hopper" : name, exact: true });
     await expect(option).toBeVisible();
     if (member) await expect.poll(() => option.locator("img").evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
@@ -499,6 +509,7 @@ test("Base: Person and Group picks persist and notify the reader, silent assignm
     await call(ada, "office.mention.preference.set", { quiet: false });
     await visit(ada, `#/file/${id}`);
     await saved(ada, 90_000);
+    expect(lookups).toEqual([]);
     await addField("Person", "Owner", 510);
     await addField("Group", "Team", 670);
     await choose(true, 0);
@@ -511,8 +522,14 @@ test("Base: Person and Group picks persist and notify the reader, silent assignm
     await expect.poll(() => officeMentions(reader, id), { timeout: 40_000 }).toHaveLength(2);
 
     await call(ada, "office.mention.preference.set", { quiet: true });
+    lookups.length = 0;
     await ada.reload();
     await saved(ada, 60_000);
+    await expect.poll(() => lookups).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kinds: ["person"], ids: [grace] }),
+      expect.objectContaining({ kinds: ["group"], ids: [group.id] }),
+    ]));
+    expect(lookups.every(input => input.ids?.length === 1)).toBe(true);
     await choose(true, 1);
     await expect.poll(async () => (await rows())[1].values.Owner).toBe(grace);
     await choose(false, 1);
@@ -521,6 +538,7 @@ test("Base: Person and Group picks persist and notify the reader, silent assignm
     expect(await officeMentions(reader, id)).toHaveLength(2);
     expect(await officeMentions(hedy, id)).toEqual([]);
   } finally {
+    ada.off("request", recordLookup);
     await call(ada, "office.mention.preference.set", { quiet: original.quiet });
   }
 });

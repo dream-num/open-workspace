@@ -61,7 +61,7 @@ export default {
   },
   "models.features.withheld": {
     label: "不提供的 AI 功能",
-    description: "本部署的任何组织都不能开启的 AI 功能，按 ID 列出（例如 copilot.assistant）。已开启的此类功能会停止服务。其他功能均由各组织在 管理 › 应用 › AI 模型 › 功能 中自行开启。",
+    description: "本部署的任何组织都不能开启的 AI 功能，按 ID 列出（例如 copilot.assistant）。已开启的此类功能会停止服务。其他功能均由各组织在 管理 › 应用 › AI 模型与策略 › 功能 中自行开启。",
   },
   "models.traces.retentionDays": {
     label: "模型调用追踪保留天数",

@@ -235,7 +235,7 @@ export default {
   "flows.editor.tools": "Flow tools",
   "flows.add.noMatches": "No matching steps",
   "flows.describe.title": "Describe a flow",
-  "flows.describe.off": "Flows from words is turned off for your organization. An administrator can turn it on in Admin › Apps › AI models › Features.",
+  "flows.describe.off": "Flows from words is turned off for your organization. An administrator can turn it on in Admin › Apps › AI models and policies › Features.",
   "flows.describe.unavailable": "Describing a flow in words is not available here.",
   "flows.discover.scratch": "Start from scratch",
   "flows.discover.untitled": "Untitled flow",

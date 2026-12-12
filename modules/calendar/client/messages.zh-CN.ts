@@ -489,7 +489,7 @@ export default {
   "calendar.ai.promptPlaceholder": "例如：明天下午安排 1 小时评审并预订会议室",
   "calendar.ai.needRoom": "同时推荐可用会议室",
   "calendar.ai.findSlots": "查找最佳时段",
-  "calendar.ai.unavailable": "请在管理后台 › 应用 › AI 模型中配置排程模型。",
+  "calendar.ai.unavailable": "请在管理后台 › 应用 › AI 模型与策略中配置排程模型。",
   "calendar.ai.suggestions": "推荐会议时段",
   "calendar.ai.roomRecommended": "推荐会议室：{name} {building}",
   "calendar.ai.useSlot": "使用此时段",

@@ -568,8 +568,8 @@ export function Audit({ route }: { route?: string } = {}) {
           </>}
         </dl>
         <div className="ad-actions">
-          <button type="button" className="ad-button" onClick={() => { setPerson(inspecting.actor.id); setInspecting(undefined); }}>{t("admin.audit.filterActor")}</button>
-          {inspecting.operation?.resource && <button type="button" className="ad-button" onClick={() => { setFile(inspecting.operation!.resource!.id); setInspecting(undefined); }}>{t("admin.audit.filterResource")}</button>}
+          <button type="button" className="ad-button" onClick={() => { setPerson(inspecting.actor.id); setAdvanced(true); setInspecting(undefined); }}>{t("admin.audit.filterActor")}</button>
+          {inspecting.operation?.resource && <button type="button" className="ad-button" onClick={() => { setFile(inspecting.operation!.resource!.id); setAdvanced(true); setInspecting(undefined); }}>{t("admin.audit.filterResource")}</button>}
           <button type="button" className="ad-button primary" onClick={() => setInspecting(undefined)}>{t("admin.dataExport.close")}</button>
         </div>
       </Dialog>

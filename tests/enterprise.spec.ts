@@ -49,8 +49,11 @@ test("the audit shows who downloaded a file, filtered by kind and file, and expo
   expect(content).toContain(`,drive.file.download,done,drive.file,${file.id},`);
   const [json] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Export JSON", exact: true }).click()]);
   expect(json.suggestedFilename()).toMatch(/\.json$/);
-  await page.getByRole("button", { name: "More filters (2)", exact: true }).click();
+  await record.first().getByRole("button", { name: "Inspect" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Filter by actor" }).click();
+  await expect(page.getByLabel("Person", { exact: true })).toHaveValue(/.+/);
   await page.getByRole("button", { name: "Clear advanced filters" }).click();
+  await expect(page.getByLabel("Person", { exact: true })).toHaveValue("");
   await expect(page.getByLabel("File", { exact: true })).toHaveValue("");
   await expect(page.getByLabel("Kind", { exact: true })).toHaveValue("");
 });

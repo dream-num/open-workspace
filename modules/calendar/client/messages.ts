@@ -486,7 +486,7 @@ export default {
   "calendar.ai.promptPlaceholder": "e.g. 1-hour review tomorrow afternoon with a room",
   "calendar.ai.needRoom": "Find an available conference room",
   "calendar.ai.findSlots": "Find optimal times",
-  "calendar.ai.unavailable": "Configure a scheduling model in Admin › Apps › AI models.",
+  "calendar.ai.unavailable": "Configure a scheduling model in Admin › Apps › AI models and policies.",
   "calendar.ai.suggestions": "Recommended meeting slots",
   "calendar.ai.roomRecommended": "Room: {name} {building}",
   "calendar.ai.useSlot": "Use this slot",

@@ -670,7 +670,7 @@ export default {
   "mail.admin.gateway.save": "Save gateway",
   "mail.admin.gateway.test": "Test gateway",
   // BP24: Mail AI — compose refinements, thread summary, meeting time suggestions, contextual replies, side panel & CRM context.
-  "mail.ai.unavailable": "Mail AI assistant is unavailable. An administrator can enable it in Admin › Apps › AI models.",
+  "mail.ai.unavailable": "Mail AI assistant is unavailable. An administrator can enable it in Admin › Apps › AI models and policies.",
   "mail.ai.threadActions": "Mail AI thread actions",
   "mail.ai.refine.title": "Refine draft",
   "mail.ai.refine.formalize": "Formalize",

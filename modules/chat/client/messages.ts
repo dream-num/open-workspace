@@ -628,7 +628,7 @@ export default {
   "chat.why.agentEncrypted": "An encrypted space has no agent: the workspace cannot read what is written here for one.",
   "chat.why.agentsNotInstalled": "Agents for spaces are not installed in this workspace.",
   "chat.why.agentsOff": "Agents for spaces, or the AI feature they need, are turned off for your organization. An administrator turns them on in Admin.",
-  "chat.why.agentsNoModel": "No model is chosen for space agents. An administrator chooses one in Admin › Apps › AI models.",
+  "chat.why.agentsNoModel": "No model is chosen for space agents. An administrator chooses one in Admin › Apps › AI models and policies.",
   "chat.why.agentsUnavailable": "Agents for spaces are unavailable right now. Try again in a moment.",
   "chat.answer.feedback": "Was this answer right?",
   "chat.answer.helpful": "Helpful",

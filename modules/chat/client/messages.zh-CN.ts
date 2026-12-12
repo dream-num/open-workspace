@@ -631,7 +631,7 @@ export default {
   "chat.why.agentEncrypted": "加密的聊天室没有智能体：工作区无法为它读取这里的内容。",
   "chat.why.agentsNotInstalled": "此工作区未安装聊天室智能体。",
   "chat.why.agentsOff": "贵组织已关闭聊天室智能体或其所需的 AI 功能。管理员可在管理控制台中开启。",
-  "chat.why.agentsNoModel": "尚未为聊天室智能体选择模型。管理员可在“管理 › 应用 › AI 模型”中选择。",
+  "chat.why.agentsNoModel": "尚未为聊天室智能体选择模型。管理员可在“管理 › 应用 › AI 模型与策略”中选择。",
   "chat.why.agentsUnavailable": "聊天室智能体暂时不可用。请稍后重试。",
   "chat.answer.feedback": "这个回答对吗？",
   "chat.answer.helpful": "有帮助",

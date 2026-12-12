@@ -673,7 +673,7 @@ export default {
   "mail.admin.gateway.save": "保存网关配置",
   "mail.admin.gateway.test": "测试网关",
   // BP24: Mail AI — compose refinements, thread summary, meeting time suggestions, contextual replies, side panel & CRM context.
-  "mail.ai.unavailable": "邮件 AI 助手当前不可用。管理员可在“管理 › 应用 › AI 模型”中启用。",
+  "mail.ai.unavailable": "邮件 AI 助手当前不可用。管理员可在“管理 › 应用 › AI 模型与策略”中启用。",
   "mail.ai.threadActions": "邮件 AI 会话操作",
   "mail.ai.refine.title": "润色草稿",
   "mail.ai.refine.formalize": "更正式",

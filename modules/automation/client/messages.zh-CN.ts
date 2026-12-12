@@ -215,7 +215,7 @@ export default {
   "flows.editor.tools": "流程工具",
   "flows.add.noMatches": "没有匹配的步骤",
   "flows.describe.title": "描述一个流程",
-  "flows.describe.off": "组织尚未启用文字生成流程。管理员可在“AI 模型”的“功能”中启用。",
+  "flows.describe.off": "组织尚未启用文字生成流程。管理员可在“AI 模型与策略”的“功能”中启用。",
   "flows.describe.unavailable": "此处无法用文字描述流程。",
   "flows.discover.scratch": "从头开始",
   "flows.discover.untitled": "未命名流程",

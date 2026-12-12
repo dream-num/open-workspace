@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type APIRequestContext } from "@playwright/test";
 import { turnOff } from "./support/features";
 import { resetPreferences, setLanguage } from "./support/localization";
 import { SERVER, startEmpty } from "./support/workspace";
@@ -9,6 +9,14 @@ test.beforeEach(async ({ page, request }) => {
   await page.setViewportSize({ width: 390, height: 844 });
 });
 test.afterEach(resetPreferences);
+
+async function disableFeatures(request: APIRequestContext, ids: string[]) {
+  await turnOff(async (id, input) => {
+    const response = await request.post(`${SERVER}/workspace-api/capabilities/${id}`, { data: input });
+    expect(response.ok()).toBeTruthy();
+    return response.json();
+  }, ids);
+}
 
 test("phone notification filters and the last launcher row have separate hit areas", async ({ page }) => {
   await page.goto("/#/notifications");
@@ -66,8 +74,10 @@ test("empty directories and mailbox setup keep the next action reachable on a ph
   await expect(page.getByRole("dialog")).toBeVisible();
 });
 
-test("phone navigation keeps flow links and one request action on each approval page", async ({ page }) => {
+test("phone navigation keeps flow links and one request action on each approval page", async ({ page, request }) => {
+  await disableFeatures(request, ["automation.flowDrafts"]);
   await page.goto("/#/flows");
+  await expect(page.getByText("组织尚未启用文字生成流程。管理员可在“AI 模型与策略”的“功能”中启用。", { exact: true })).toBeVisible();
   const create = page.getByRole("button", { name: "新建流程", exact: true });
   await expect(create).toBeVisible();
   expect(await create.evaluate(el => el.scrollHeight <= el.clientHeight)).toBe(true);
@@ -182,11 +192,7 @@ test("app access distinguishes a failed lookup from unsupported services and ret
 
 test("Copilot opens personal work, schedules and history on a phone", async ({ page, request }) => {
   // The shared test server may already have a chat model from an earlier scenario.
-  await turnOff(async (id, input) => {
-    const response = await request.post(`${SERVER}/workspace-api/capabilities/${id}`, { data: input });
-    expect(response.ok()).toBeTruthy();
-    return response.json();
-  }, ["copilot.assistant", "copilot.agentWork"]);
+  await disableFeatures(request, ["copilot.assistant", "copilot.agentWork"]);
   await page.goto("/#/copilot");
   await expect(page.getByRole("alert")).toContainText("组织尚未启用智能助手");
   await expect(page.getByRole("alert")).toContainText("AI 模型与策略");

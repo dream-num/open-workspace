@@ -134,6 +134,8 @@
   font: var(--ow-font-weight-medium) var(--ow-font-size-14)/18px var(--ow-font-family-display);
 }
 .office-comment-time { color: var(--ow-color-on-surface-variant); font: var(--ow-font-weight-regular) var(--ow-font-size-12)/14px var(--ow-font-family-body); }
+/* The reply preview quotes the author and text in a single line. */
+[data-reply-to-comment-id] .office-comment-time { display: none; }
 /* The name's own line says when (comment-look.tsx); the SDK's says it again in digits. */
 :is([id^="PANEL-"], [id^="CELL-"]) time { display: none; }
 :is([id^="PANEL-"], [id^="CELL-"]) > .univer-max-h-80 > div > :last-child:not(.univer-h-6) { margin-inline-start: -44px; }

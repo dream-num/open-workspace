@@ -227,7 +227,7 @@ export const knowledge: ServerModule = {
         // A pending operation has a durable provider receipt. An outage schedules only one extra attempt per source revision.
         const id = JSON.stringify(["ocr.retry", resource.id, version, pending ? Math.floor(runAfter / 30_000) : "outage"]);
         await services.get(TASKS).enqueue("knowledge.resource.index", resource, syncContext(resource.workspace, id), { idempotencyKey: id, runAfter });
-      });
+      }, host.config.localOcr);
     services.provide(UPLOAD_PASSAGES, uploads.port);
     const now = host.now ?? Date.now;
     let bitemporalRef: ReturnType<typeof createBitemporalKnowledge> | undefined;
@@ -577,6 +577,9 @@ export const knowledge: ServerModule = {
       if (scope !== "organization" || !at.organization) return;
       const ocrChanges = changes.filter(change => Object.values(ocrKeys).includes(change.key));
       if (ocrChanges.length) {
+        if (ocrChanges.some(change => change.key === ocrKeys.enabled) &&
+          ((await reader.stored(ocrKeys.mode, "organization", at)).version || (await reader.resolve(ocrKeys.mode, at)).source !== "default"))
+          throw new WorkspaceError("conflict", "Use the OCR mode setting for this organization.");
         if (ocrChanges.some(change => [ocrKeys.credential, ocrKeys.region, ocrKeys.address].includes(change.key)) &&
           (context?.actor.kind !== "person" || context.actor.agent || context.delegation || !context.scopes.includes("admin")))
           throw new WorkspaceError("forbidden", "Only a deployment administrator configures an OCR connection.");

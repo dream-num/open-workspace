@@ -7,6 +7,82 @@ import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { accountsServer } from "./testing.ts";
 import { knowledgePdf } from "./knowledge-pdf.testing.ts";
 
+for (const engine of ["sqlite", "postgres"] as const) test(engine + ": local OCR isolates tiers, credentials and document permissions", async t => {
+  const calls: string[] = [];
+  const local = createServer(async (req, res) => {
+    assert.equal(req.headers["x-workspace-ocr"], "1");
+    assert.equal(req.headers["ocp-apim-subscription-key"], undefined);
+    const tier = req.url?.slice("/ocr/".length);
+    res.setHeader("Content-Type", "application/json");
+    if (req.method === "GET") { res.end(JSON.stringify({ tier })); return; }
+    for await (const _part of req) { /* Consume the upload. */ }
+    calls.push(req.url!);
+    if (tier === "medium") { res.writeHead(503).end(); return; }
+    const pdf = req.headers["content-type"] === "application/pdf";
+    const page = pdf ? 3 : 1;
+    assert.equal(req.headers["x-ocr-pages"], String(page));
+    assert.equal(req.headers["x-ocr-page-count"], String(page));
+    res.end(JSON.stringify({ tier, pages: [{ page, text: (pdf ? "Scanned" : "Receipt") + tier }] }));
+  });
+  await new Promise<void>(resolve => local.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise<void>(done => local.close(() => done())));
+  const pg = engine === "postgres" ? await startTestPostgres() : undefined;
+  const site = await accountsServer(t, { WORKSPACE_TESTING: "1", WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50",
+    WORKSPACE_OCR_PORT: String((local.address() as AddressInfo).port),
+    WORKSPACE_MODULES: "organization,authorization,admin,region,files,drive,office,exchange,knowledge,models", WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process",
+    ...(pg ? { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() } : {}) }).finally(() => { if (pg) t.after(() => pg.stop()); });
+  const owner = await site.person("ada", "owner"), bob = await site.person("bob", "member");
+  await site.database.accounts.addAdministrator("ada@example.com", Date.now());
+  await site.database.accounts.claimAdministrator("ada@example.com", "ada");
+  const ok = async (id: string, input: object = {}, reader = owner) => {
+    const res = await site.capability(id, input, reader);
+    assert.equal(res.status, 200, id + " " + JSON.stringify(res.body));
+    return res.body;
+  };
+  const configure = (key: string, value: unknown, expectedVersion = 0) => ok("admin.setting.change", { key: "knowledge." + key, value, expectedVersion });
+  const search = async (query: string, reader = owner) => (await ok("knowledge.search", { query, type: "drive.file", ranking: "keyword" }, reader)).passages;
+  const upload = async (name: string, mediaType: string, bytes: Buffer) => {
+    const row = await site.call("POST", routes.files, { name, kind: "upload", parentId: null, size: bytes.length, mediaType }, owner);
+    assert.equal(row.status, 201);
+    assert.equal((await site.call("PUT", routes.fileBytes(row.body.id), bytes, { ...owner, "content-type": "application/octet-stream" })).status, 200);
+    return row.body.id;
+  };
+  await configure("ocrUrl", "http://127.0.0.1:" + (local.address() as AddressInfo).port);
+  await configure("ocrCredential", "fixture-remote-only");
+  await ok("admin.setting.change", { key: "models.policy.privateData", value: ["files"], expectedVersion: 0 });
+  await configure("ocrEnabled", true);
+  assert.deepEqual(await ok("knowledge.ocr.test"), { state: "unavailable" });
+  await configure("ocrMode", "local");
+  assert.deepEqual(await ok("knowledge.ocr.test"), { state: "ready" });
+  const id = await upload("Document.png", "image/png", Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aC7cAAAAASUVORK5CYII=", "base64"));
+  await t.waitFor(async () => assert.equal((await search("Receiptsmall")).length, 1), { timeout: 20000 });
+  assert.deepEqual(await search("Receiptsmall", bob), []);
+  const subject = { kind: "user", id: "bob" };
+  await ok("drive.access.grant", { id, subject, role: "viewer" });
+  const [hit] = await search("Receiptsmall", bob);
+  assert.equal(hit.resource.id, id);
+  await ok("drive.access.revoke", { id, subject });
+  assert.deepEqual(await search("Receiptsmall", bob), []);
+  await configure("ocrLocalTier", "tiny");
+  assert.equal((await site.capability("knowledge.passage.get", { id: hit.id }, owner)).status, 404);
+  await t.waitFor(async () => assert.equal((await search("Receipttiny")).length, 1), { timeout: 20000 });
+  const historical = { query: "Receipttiny", type: "drive.file", asOf: Date.now() };
+  assert.equal((await ok("knowledge.search", historical)).passages.length, 1);
+  await upload("Mixed.pdf", "application/pdf", Buffer.from(knowledgePdf()));
+  await t.waitFor(async () => assert.deepEqual((await search("Scannedtiny"))[0]?.anchor, { kind: "page", page: 3 }), { timeout: 20000 });
+  await configure("ocrLocalTier", "medium", 1);
+  assert.deepEqual((await ok("knowledge.search", historical)).passages, []);
+  await t.waitFor(() => assert.ok(calls.includes("/ocr/medium")), { timeout: 20000 });
+  assert.deepEqual(await search("Receipttiny"), []);
+  await configure("ocrMode", "off", 1);
+  assert.deepEqual((await ok("knowledge.search", historical)).passages, []);
+  assert.deepEqual(await ok("knowledge.ocr.test"), { state: "not_configured" });
+  await configure("ocrMode", undefined, 2);
+  assert.deepEqual(await ok("knowledge.ocr.test"), { state: "not_configured" }, "reset cannot revive the old remote switch");
+  assert.equal((await site.capability("admin.setting.change", { key: "knowledge.ocrEnabled", value: true, expectedVersion: 1 }, owner)).status, 409);
+  await t.waitFor(async () => assert.ok((await search("February")).length), { timeout: 20000 });
+});
+
 for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a configured OCR service recognizes an upload only within its current indexing and access rules", async t => {
   let address = "", submitted = 0, polls = 0, requests = 0, online = true;
   const postedPages: (string | null)[] = [];
@@ -53,7 +129,8 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a configu
   assert.equal((await site.capability("admin.setting.change", { key: "knowledge.ocrUrl", value: address, expectedVersion: 0 }, admin)).status, 403);
   await configure("ocrUrl", address);
   await configure("ocrCredential", "local-fixture");
-  assert.deepEqual(await ok("knowledge.ocr.test"), { state: "ready" });
+  assert.deepEqual(await ok("knowledge.ocr.test"), { state: "not_configured" });
+  assert.equal(requests, 0, "off does not contact the configured service");
   assert.equal(submitted, 0);
   const bytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aC7cAAAAASUVORK5CYII=", "base64");
   const row = await site.call("POST", routes.files, { name: "Invoice scan", kind: "upload", parentId: null, size: bytes.length, mediaType: "image/png" }, owner);
@@ -64,6 +141,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a configu
   assert.deepEqual(await search("Jasperite"), []);
   assert.equal(submitted, 0);
   await configure("ocrEnabled", true);
+  assert.deepEqual(await ok("knowledge.ocr.test"), { state: "ready" });
   await t.waitFor(async () => assert.ok((await search("Jasperite")).length), { timeout: 20000 });
   const [hit] = await search("Jasperite");
   assert.deepEqual(hit.anchor, { kind: "page", page: 1 }); assert.equal(hit.resource.id, id); assert.equal(submitted, 1); assert.ok(polls >= 1);

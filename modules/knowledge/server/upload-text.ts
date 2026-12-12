@@ -3,10 +3,11 @@ import { setTimeout as pause } from "node:timers/promises";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
-import { knowledgeOcrSettings as keys, type SourcePassage } from "@open-workspace/core/knowledge";
+import { knowledgeOcrMode, knowledgeOcrSettings as keys, type SourcePassage } from "@open-workspace/core/knowledge";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { PRIVATE_DATA_SETTING, privateDataRefuses } from "@open-workspace/server-core/data-policy";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
+import type { Config } from "@open-workspace/server-core/config";
 import type { UploadPassages } from "@open-workspace/server-core/knowledge";
 import { RetryLater } from "@open-workspace/server-core/tasks";
 import type { KnowledgeRepository } from "./repository.ts";
@@ -14,8 +15,14 @@ import type { RegionPolicyService } from "@open-workspace/server-core/region";
 
 const base = { version: 1, retainResetVersion: true, scopes: ["organization"], effect: "live" } as const;
 export const ocrSettings: ConfigDefinition[] = [
+  { ...base, scopes: ["organization"], key: keys.mode, type: "enum", default: "off", options: ["off", "remote", "local"],
+    optionLabels: { off: "Off", remote: "Remote", local: "Local" }, label: "OCR mode",
+    description: "Recognize text in images and scanned pages. Remote sends eligible files to the configured Read API. Local only uses this machine. Off keeps selectable PDF text." },
+  { ...base, scopes: ["organization"], key: keys.tier, type: "enum", default: "small", options: ["tiny", "small", "medium"],
+    optionLabels: { tiny: "Tiny", small: "Small", medium: "Medium" }, label: "Local OCR model",
+    description: "PP-OCRv6 requires a local service for the selected model. If it is unavailable, files stay on this machine." },
   { ...base, scopes: ["organization"], key: keys.enabled, type: "boolean", default: false, label: "Index scanned pages and images with OCR",
-    description: "Send eligible unprotected uploads to the deployment's configured Read service. The original file permissions apply to every result." },
+    description: "Legacy remote OCR switch. Applies only until the first OCR mode selection." },
   { ...base, scopes: ["organization"], key: keys.address, type: "url", label: "Document Intelligence endpoint", description: "The deployment-approved HTTPS origin for the prebuilt-read model." },
   { ...base, scopes: ["organization"], key: keys.region, type: "string", label: "OCR processing region", description: "The provider region used for data residency checks." },
   { ...base, scopes: ["organization"], key: keys.credential, type: "secret", label: "OCR subscription key", description: "A sealed credential for this service origin. Clear it before changing the endpoint." },
@@ -69,17 +76,31 @@ async function json(response: Response) {
 }
 export function uploadText(configuration: ConfigurationService, policy: RegionPolicyService | undefined, pdf: () => Pdf | undefined,
   receipts: Pick<KnowledgeRepository, "claimOcr" | "recordOcr" | "forgetOcr">, indexing: (workspace: string, places: readonly ResourceRef[]) => Promise<boolean>,
-  retry: (resource: ResourceRef, version: string, pending: boolean) => Promise<void>) {
+  retry: (resource: ResourceRef, version: string, pending: boolean) => Promise<void>, local?: Config["localOcr"]) {
   async function settings(workspace: string) {
     const at = { organization: workspace }, reader = await configuration.snapshot(at);
     const versions: number[] = [];
-    for (const key of Object.values(keys)) versions.push((await reader.stored(key, "organization", at)).version);
+    // Preserve the revision of existing uploads until an administrator changes the OCR settings.
+    for (const key of [keys.enabled, keys.address, keys.region, keys.credential, keys.maxMiB])
+      versions.push((await reader.stored(key, "organization", at)).version);
+    const selected = await reader.resolve(keys.mode, at);
+    const modeVersion = (await reader.stored(keys.mode, "organization", at)).version;
+    const mode = knowledgeOcrMode(selected, modeVersion, (await reader.resolve(keys.enabled, at)).value === true);
+    const model = (await reader.resolve(keys.tier, at)).value;
+    const tier = model === "tiny" || model === "medium" ? model : "small";
+    const tierVersion = (await reader.stored(keys.tier, "organization", at)).version;
     const privateKinds = configuration.definition(PRIVATE_DATA_SETTING) ? (await reader.resolve(PRIVATE_DATA_SETTING, at)).value as string[] | undefined : undefined;
-    const refusal = privateDataRefuses(["files"], privateKinds, { name: "the OCR service", private: false });
-    const version = versions.join(".") + (refusal ? ":private-files" : "");
-    return { version, refusal, enabled: (await reader.resolve(keys.enabled, at)).value === true, address: (await reader.resolve(keys.address, at)).value,
-      region: (await reader.resolve(keys.region, at)).value as string | undefined, credential: (await reader.resolve(keys.credential, at)).set,
-      maxBytes: Number((await reader.resolve(keys.maxMiB, at)).value ?? 16) * 1024 * 1024 };
+    const refusal = privateDataRefuses(["files"], privateKinds, { name: "the OCR service", private: mode === "local" });
+    let version = versions.join(".") + (refusal ? ":private-files" : "");
+    if (modeVersion || tierVersion || selected.source !== "default")
+      version += `:${mode}.${modeVersion}.${tierVersion}` + (mode === "local" ? "." + tier : "");
+    const maxBytes = Number((await reader.resolve(keys.maxMiB, at)).value ?? 16) * 1024 * 1024;
+    if (mode === "local") {
+      return { version, refusal, mode, tier, maxBytes, address: local ? "http://127.0.0.1:" + local.port : undefined, region: local?.region };
+    }
+    const credential = (await reader.resolve(keys.credential, at)).set;
+    return { version, refusal, mode, tier, maxBytes, address: credential ? (await reader.resolve(keys.address, at)).value : undefined,
+      region: (await reader.resolve(keys.region, at)).value as string | undefined };
   }
   type Binding = Awaited<ReturnType<typeof settings>>;
   async function request(binding: Binding, context: ExecutionContext, path: string, current: () => Promise<boolean>, init: RequestInit = {}) {
@@ -90,19 +111,27 @@ export function uploadText(configuration: ConfigurationService, policy: RegionPo
       if (action !== "send" && !binding.region && (await policy?.decide(context, action, target))?.limited) throw unavailable();
       await policy?.check(context, action, target);
     }
-    const credential = await configuration.secret(keys.credential, { organization: context.workspace });
+    const credential = binding.mode === "remote" ? await configuration.secret(keys.credential, { organization: context.workspace }) : undefined;
     const latest = await settings(context.workspace);
-    if (!credential || latest.address !== binding.address || latest.version !== binding.version || !await current())
+    if (binding.mode === "off" || binding.mode === "remote" && !credential || latest.address !== binding.address ||
+      latest.version !== binding.version || !await current())
       throw new WorkspaceError("precondition_failed", "The OCR source, its permissions or its connection changed.");
     try {
-      return await fetch(origin + path, { ...init, headers: { ...init.headers, "Ocp-Apim-Subscription-Key": credential },
-        redirect: "error", signal: AbortSignal.timeout(8000) });
+      const headers = new Headers(init.headers);
+      if (credential) headers.set("Ocp-Apim-Subscription-Key", credential);
+      if (binding.mode === "local") headers.set("X-Workspace-OCR", "1");
+      const timeout = binding.mode === "local" && init.method === "POST" ? 30_000 : 8000;
+      return await fetch(origin + path, { ...init, headers, redirect: "error", signal: AbortSignal.timeout(timeout) });
     } catch { throw unavailable(); }
   }
   async function test(context: ExecutionContext) {
     const binding = await settings(context.workspace);
-    if (!binding.address || !binding.credential) return { state: "not_configured" };
+    if (binding.mode === "off" || !binding.address) return { state: "not_configured" };
     try {
+      if (binding.mode === "local") {
+        const model = await json(await request(binding, context, "/ocr/" + binding.tier, async () => true));
+        return { state: model?.tier === binding.tier ? "ready" : "unavailable" };
+      }
       const model = await json(await request(binding, context, api + "?" + versionQuery, async () => true));
       return { state: model.modelId === "prebuilt-read" ? "ready" : "unavailable" };
     } catch { return { state: "unavailable" }; }
@@ -115,7 +144,8 @@ export function uploadText(configuration: ConfigurationService, policy: RegionPo
       const current = async () => await indexing(resource.workspace, places) && await input.current();
       if (input.version !== binding.version || input.size <= 0 || input.size > binding.maxBytes || !await current()) return [];
       const readPdf = mediaType === "application/pdf" ? pdf() : undefined;
-      if (!readPdf && (binding.refusal || !binding.enabled || !binding.address || !binding.credential || mediaType === "application/pdf")) return [];
+      const recognize = binding.mode !== "off" && binding.address && !binding.refusal;
+      if (!readPdf && (!recognize || mediaType === "application/pdf")) return [];
       const bytes = await input.bytes();
       if (bytes.byteLength !== input.size || !await current()) return [];
       if (!readPdf && !isImage(bytes, mediaType)) return [];
@@ -125,11 +155,28 @@ export function uploadText(configuration: ConfigurationService, policy: RegionPo
         catch { return []; } // An unreadable PDF keeps its filename; only parsed pages are eligible for recognition.
       }
       const passages = native?.passages ?? [];
-      if (binding.refusal || !binding.enabled || !binding.address || !binding.credential || native && (native.redacted || !native.ocrPages.length)) return passages;
+      if (!recognize || native && (native.redacted || !native.ocrPages.length)) return passages;
       try {
         const context: ExecutionContext = { workspace: resource.workspace, actor: SYSTEM_ACTOR, channel: "automation", scopes: ["read"],
           requestId: "knowledge.ocr:" + resource.id };
         const pages = native ? new Set(native.ocrPages) : undefined;
+        if (binding.mode === "local") {
+          if (!native && !["image/png", "image/jpeg", "image/bmp"].includes(mediaType)) return passages;
+          const requested = pages ? [...pages] : [1];
+          const response = await request(binding, context, "/ocr/" + binding.tier, current, {
+            method: "POST", body: Buffer.from(bytes), headers: { "Content-Type": mediaType,
+              "X-OCR-Pages": requested.join(","), "X-OCR-Page-Count": String(native?.pageCount ?? 1) },
+          });
+          if (response.status === 429) throw new RetryLater("The local OCR service is busy.", 2000);
+          const result = await json(response);
+          if (result?.tier !== binding.tier || !Array.isArray(result.pages) || result.pages.length !== requested.length ||
+            requested.some((page, index) => result.pages[index]?.page !== page || typeof result.pages[index].text !== "string")) throw unavailable();
+          if (!await current() || (await settings(resource.workspace)).version !== binding.version) return [];
+          for (const { page, text } of result.pages as { page: number; text: string }[]) {
+            if (text.trim()) passages.push({ key: "ocr:" + page, text: text.trim(), language: "und", anchor: { kind: "page", page } });
+          }
+          return passages;
+        }
         const query = new URLSearchParams(versionQuery);
         if (pages) query.set("pages", [...pages].join(","));
         const job = [resource.workspace, resource.id, input.revision + ":" + binding.version] as const;

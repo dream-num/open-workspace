@@ -209,7 +209,7 @@ export async function syncGoogleMeetings(options: SyncOptions) {
     const cancelled = remote.status === "cancelled";
     // A full representation may arrive after a partial page with the same ETag.
     const dirty = parent.version !== link.version;
-    const fillsRoster = !dirty && (cached?.extraEmails === undefined || (cached.guestsIncomplete && !remote.attendeesOmitted));
+    const fillsRoster = !dirty && (cached?.guestsIncomplete === undefined || (cached.guestsIncomplete && !remote.attendeesOmitted));
     if (cached?.id === remote.id && Boolean(cached.cancelled) === cancelled && (cancelled || (remote.etag && cached.etag === remote.etag && !fillsRoster))) return;
     if (dirty) {
       // A prior attempt may have written this occurrence before another occurrence failed.
@@ -398,7 +398,7 @@ export async function syncGoogleMeetings(options: SyncOptions) {
         // details, once, after local writes so a backfill cannot acknowledge a dirty edit.
         const saved = local.get(record.id);
         for (const [rid, cached] of Object.entries(saved?.googleMeeting?.instances ?? {})) {
-          if (cached.cancelled || cached.extraEmails !== undefined) continue;
+          if (cached.cancelled || cached.guestsIncomplete !== undefined) continue;
           await permitted();
           const detail = await transport.get(provider, cached.id);
           if (detail.id !== cached.id || detail.recurringEventId !== googleId || !detail.originalStartTime ||

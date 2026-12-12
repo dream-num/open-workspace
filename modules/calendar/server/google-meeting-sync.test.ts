@@ -331,7 +331,7 @@ for (const replay of [true, false]) {
     const [record] = await f.records();
     const cached = record.googleMeeting!.instances![rid];
     await f.calendars.putEvent({ ...record, occurrences: [], googleMeeting: { ...record.googleMeeting!,
-      instances: { [rid]: { id: cached.id, etag: cached.etag, guests: cached.guests, cancelled: false } } } });
+      instances: { [rid]: { id: cached.id, etag: cached.etag, guests: cached.guests, ...(replay ? {} : { extraEmails: [] }), cancelled: false } } } });
     let reads = 0;
     f.transport.get = async (_, id) => {
       assert.equal(id, first.id);

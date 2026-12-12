@@ -44,6 +44,7 @@ import { callerOf, DOCUMENTS, EDITOR_SNAPSHOTS, PARTS_IN_USE } from "@open-works
 import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { toolChanges } from "./tool-changes.ts";
+import { officeEvents } from "./tools/events.ts";
 import { watchCommentMentions } from "./comment-mentions.ts";
 import { OFFICE_COMMENTS, officeComments } from "./comments.ts";
 import { registerCommentDelivery } from "./knowledge-comment-delivery.ts";
@@ -426,6 +427,14 @@ export const exchange: ServerModule = {
         await services.find(PENDING_CHANGES_PORT)?.markWorktreeEditedByPerson(workspace, worktreeId).catch(() => undefined);
       },
     });
+    if (events && "supportsCommentReactions" in commentService && commentService.supportsCommentReactions === true) {
+      type Changed = { unitID: string; threadID: string; replyID: string; customData: Readonly<Record<string, unknown>> };
+      const reactions = commentService as unknown as { on(event: "commentReactionChanged", listener: (change: Changed) => Promise<void>): void };
+      reactions.on("commentReactionChanged", async ({ unitID, threadID, replyID, customData }) => {
+        const context = customData.context as ExecutionContext | undefined;
+        if (context) await events.publish(context, officeEvents.reactionChanged.type, { id: unitID, threadId: threadID, commentId: replyID }, { subject: unitID });
+      });
+    }
     if (events && tasks) {
       // Mentions in the text are read from what each commit holds (MN2), and told to members who may read the file.
       registerCommitDelivery(service, worktreeService, storage.worktrees, collaborating.dataOf, events, tasks, (error) => app.log.error(error),

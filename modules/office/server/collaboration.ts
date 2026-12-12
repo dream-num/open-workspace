@@ -856,10 +856,18 @@ export function setUpCollaboration(options: CollaborationOptions) {
     }
     await next();
   });
-  const commenting = async (ctx: { customData: CustomData; request: { unitID: string } }, next: () => Promise<void>) => {
+  const commenting = async (ctx: { customData: CustomData; request: { unitID: string; attachments?: readonly string[] } }, next: () => Promise<void>) => {
     await require(ctx.customData, ctx.request.unitID, "comment", "You cannot comment on this document.");
-    await next();
     const context = contextIn(ctx.customData);
+    if (ctx.request.attachments?.length) {
+      if (!documents || !context) throw denied("Attaching files requires access to Drive.");
+      const caller = callerOf(context);
+      for (const id of ctx.request.attachments) {
+        const file = await documents.find(caller, id);
+        if (!file || file.kind === "folder") throw denied("An attachment is unavailable in Drive.");
+      }
+    }
+    await next();
     if (context && (agentCall(context) || context.actor.kind === "service")) {
       void options.aiDisclosure?.()?.recordDisclosure({
         workspace: context.workspace,
@@ -874,6 +882,11 @@ export function setUpCollaboration(options: CollaborationOptions) {
       }).catch(() => undefined);
     }
   };
+  // Older service packages have no reaction action. Register its policy as soon as that action is available.
+  if ("supportsCommentReactions" in comments && comments.supportsCommentReactions === true) {
+    const service = comments as unknown as { use(action: "setCommentReaction", policy: typeof commenting): void };
+    service.use("setCommentReaction", commenting);
+  }
   comments.use("addComment", commenting);
   comments.use("replyComment", commenting);
   comments.use("editComment", commenting);

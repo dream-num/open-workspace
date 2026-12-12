@@ -1,6 +1,8 @@
 import type { JsonSchema } from "./capability.ts";
 import type { MentionAnchor } from "./mention.ts";
 
+export const OFFICE_COMMENT_REACTION_CHANGED = "office.comment.reaction.changed";
+
 /*
  * A mention in the text of an Office document (MN2; decision 0094, points 4 and 6; PEO-003 to PEO-007). What the
  * Office editors in the page and the Office module on the server both read, so that both read a mention alike.

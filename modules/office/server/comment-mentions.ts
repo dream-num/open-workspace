@@ -172,6 +172,8 @@ export function watchCommentMentions(store: ICommentDatabaseAdapter) {
 
   const watched: ICommentDatabaseAdapter = {
     ...("supportsReplyToCommentId" in store ? { supportsReplyToCommentId: store.supportsReplyToCommentId === true } : {}),
+    ...("supportsCommentAttachments" in store ? { supportsCommentAttachments: store.supportsCommentAttachments === true } : {}),
+    ...("setCommentReaction" in store && typeof store.setCommentReaction === "function" ? { setCommentReaction: store.setCommentReaction.bind(store) } : {}),
     createRoot: (input, context) => told(context, input, [{ id: input.threadID }], input.content, () => store.createRoot(input, context), (result) => result.status === "created"),
     createReply: (input, context) => told(context, input, [{ id: input.replyID }], input.content, () => store.createReply(input, context), (result) => result.status === "created"),
     async editComment(input, context) {

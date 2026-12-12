@@ -1,4 +1,5 @@
 import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
+import { openAdminPage } from "./support/admin";
 import { call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
 
 /*
@@ -473,7 +474,7 @@ test.describe("with accounts, default conferencing policy", () => {
     try {
       // (a) Admin enables calendar.defaultConferencing in Admin › Calendar.
       await visit(hedy, "#/admin");
-      await hedy.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Calendar", exact: true }).click();
+      await openAdminPage(hedy, "Apps", "Mail, chat & calendar", "Calendar");
       const setting = hedy.getByRole("region", { name: "Default video conferencing" });
       await expect(setting).toBeVisible();
       await setting.getByRole("button", { name: "Change" }).click();

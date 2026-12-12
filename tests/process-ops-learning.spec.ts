@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openAdminPage } from "./support/admin";
 import { closeAccounts, call as accountsCall, prepareAccounts, visit, workTogetherInNewOrganization } from "./support/accounts";
 import { SERVER, startEmpty } from "./support/workspace";
 
@@ -234,7 +235,7 @@ test("Admin inspects Process Map bottlenecks, AI task participation, 6 measures,
 
     await hedy.setViewportSize({ width: 1440, height: 900 });
     await visit(hedy, "#/admin");
-    await hedy.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Processes", exact: true }).click();
+    await openAdminPage(hedy, "Reporting", "Processes");
     const procPage = hedy.getByRole("region", { name: "Processes", exact: true });
     await expect(procPage).toBeVisible();
 

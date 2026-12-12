@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openAdminPage } from "./support/admin";
 import { call, closeAccounts, prepareAccounts, visit, workIn } from "./support/accounts";
 
 /*
@@ -21,7 +22,7 @@ test("an administrator configures retention rules, places and releases a legal h
 
     // Open Admin › Security › Retention.
     await visit(hedy, "#/admin");
-    await hedy.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Retention", exact: true }).click();
+    await openAdminPage(hedy, "Security", "Data protection", "Retention");
     await expect(hedy.getByRole("heading", { name: "Retention", level: 1 })).toBeVisible();
     await expect(hedy.getByText("No retention rules have been configured yet.")).toBeVisible();
     await expect(hedy.getByText("No legal holds have been placed yet.")).toBeVisible();

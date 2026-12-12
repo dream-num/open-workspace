@@ -1,5 +1,6 @@
 import { createHmac, randomBytes } from "node:crypto";
 import { expect, test, type Browser, type Page } from "@playwright/test";
+import { openAdminPage } from "./support/admin";
 import { securityKey, useSecurityKey, type Device } from "./support/authenticator";
 import { api, call, closeAccounts, PAGE, prepareAccounts, visit } from "./support/accounts";
 
@@ -56,7 +57,7 @@ async function forget(hedy: Page, groupId: string, key: string) {
 }
 async function authentication(hedy: Page) {
   await visit(hedy, "#/admin");
-  await hedy.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Authentication", exact: true }).click();
+  await openAdminPage(hedy, "Security", "Sign-in & accounts", "Authentication");
   await expect(hedy.getByRole("heading", { name: "Authentication", level: 1 })).toBeVisible();
 }
 /** Signs in on the sign-in page with the address and the password. */

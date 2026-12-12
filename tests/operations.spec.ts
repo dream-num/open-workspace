@@ -1,4 +1,5 @@
 import { expect, test, type APIRequestContext } from "@playwright/test";
+import { openAdminPage } from "./support/admin";
 import { SERVER, startEmpty } from "./support/workspace";
 
 /*
@@ -22,8 +23,7 @@ async function upload(request: APIRequestContext, name: string, text: string) {
 
 test("Backup and restore says the deployment was never restored, how to back it up, and that it writes no journal (ENT-042, ENT-043)", async ({ page }) => {
   await page.goto("/#/admin");
-  const nav = page.getByRole("navigation", { name: "Admin" });
-  await nav.getByRole("link", { name: "Backup and restore", exact: true }).click();
+  await openAdminPage(page, "Reporting", "Backup and restore");
   await expect(page.getByRole("heading", { name: "Backup and restore", exact: true, level: 1 })).toBeVisible();
   await expect(page.getByText("This deployment was never restored from a backup.")).toBeVisible();
   await expect(page.getByText("ows backup --to /backups/nightly --key-file /etc/workspace/backup.key")).toBeVisible();
@@ -36,7 +36,7 @@ test("Backup and restore says the deployment was never restored, how to back it 
 test("Why can or cannot explains, for a person and a file, each of open, change, download and share with its reasons (ENT-045)", async ({ page, request }) => {
   const id = await upload(request, "Budget 2027.txt", "Budget: 42");
   await page.goto("/#/admin");
-  await page.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Why can or cannot", exact: true }).click();
+  await openAdminPage(page, "Security", "Access policies", "Why can or cannot");
   await expect(page.getByRole("heading", { name: "Why can or cannot", exact: true, level: 1 })).toBeVisible();
   const form = page.getByRole("form", { name: "Ask about a person and a file" });
   await expect(form.getByRole("button", { name: "Explain" })).toBeDisabled();

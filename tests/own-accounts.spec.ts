@@ -1,5 +1,6 @@
 import { createHmac, randomBytes } from "node:crypto";
 import { expect, test, type Browser, type Page } from "@playwright/test";
+import { openAdminPage } from "./support/admin";
 import { api, closeAccounts, PAGE, prepareAccounts, signInAs, workIn } from "./support/accounts";
 
 /*
@@ -44,7 +45,7 @@ async function users(browser: Browser) {
   await signInAs(hedy, "Hedy Lamarr");
   await workIn(hedy);
   await hedy.goto(`${PAGE}/#/admin`);
-  await hedy.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Users", exact: true }).click();
+  await openAdminPage(hedy, "Directory", "Users");
   await expect(hedy.getByRole("table", { name: "Users" })).toBeVisible();
   return hedy;
 }

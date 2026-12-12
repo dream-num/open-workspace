@@ -4,6 +4,7 @@ import { createServer, type IncomingHttpHeaders } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createInterface } from "node:readline";
 import { expect, test, type Page } from "@playwright/test";
+import { openAdminPage } from "./support/admin";
 import type { LocalizationPreferencesView } from "@open-workspace/core/localization-settings";
 import { signaturePage } from "./support/signature-page";
 import { vacationPage } from "./support/vacation-page";
@@ -26,7 +27,7 @@ test("MAT-01: an administrator sees Mail not configured in Admin, and a member c
   try {
     const [hedy, grace] = accounts;
     await visit(hedy, "#/admin");
-    await hedy.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Mail", exact: true }).click();
+    await openAdminPage(hedy, "Apps", "Mail, chat & calendar", "Mail");
     await expect(hedy).toHaveURL(/#\/admin\/p\/mail\.settings$/);
     await expect(hedy.getByRole("heading", { name: "Mail", level: 1 })).toBeVisible();
     const status = hedy.getByRole("region", { name: "Status" });

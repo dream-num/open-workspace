@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openAdminPage } from "./support/admin";
 import { call, closeAccounts, prepareAccounts, visit, workIn } from "./support/accounts";
 
 /*
@@ -42,7 +43,7 @@ test("STG-AT-03: an administrator manages pooled 5 TB storage, expands the pool,
     // 1. Open Admin › Billing › Storage at desktop 1440×900.
     await hedy.setViewportSize({ width: 1440, height: 900 });
     await visit(hedy, "#/admin");
-    await hedy.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Storage", exact: true }).click();
+    await openAdminPage(hedy, "Billing", "Storage");
     await expect(hedy.getByRole("heading", { name: "Storage", level: 1 })).toBeVisible();
 
     // Verify 5 TB pool gauge, app breakdown (Drive, Mail, Chat, Meet), users table, shared drives table, and cleanup section.

@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import type { TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
+import { openAdminPage } from "./support/admin";
 import { api, call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
 import { CORE, freshServer, makeAdministrator } from "./support/first-run";
 import { device, mediaStandIn, opus, signalingClient, track, vp8 } from "../apps/api/src/rtc-media.testing.ts";
@@ -86,7 +87,7 @@ test("an administrator investigates all qualified audit event families in Admin,
 
     // Open Admin › Reporting › Audit and investigation in Chrome and verify every family filter!
     await visit(hedy, "#/admin");
-    await hedy.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Audit and investigation", exact: true }).click();
+    await openAdminPage(hedy, "Reporting", "Audit and investigation");
     await expect(hedy.getByRole("heading", { name: "Audit and investigation", exact: true })).toBeVisible();
 
     const kindSelect = hedy.getByLabel("Kind", { exact: true });
@@ -155,7 +156,7 @@ test("an administrator investigates all qualified audit event families in Admin,
         if (row.userId && row.action === "create") importedUserIds.push(row.userId);
       }
     }
-    await hedy.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Reports", exact: true }).click();
+    await openAdminPage(hedy, "Reporting", "Reports");
     await expect(hedy.getByRole("heading", { name: "Reports", exact: true })).toBeVisible();
     await hedy.getByRole("tab", { name: "App adoption", exact: true }).click();
     await expect(hedy.getByRole("table", { name: "App adoption" }).getByRole("row").filter({ hasText: "Drive" }).first()).toBeVisible();
@@ -273,7 +274,7 @@ test("an administrator audits meeting recordings stored in Drive in Admin › Re
 
     // Open Admin › Reporting › Audit and investigation and filter recording events + export CSV.
     await page.goto(`${server.origin}/#/admin`);
-    await page.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Audit and investigation", exact: true }).click();
+    await openAdminPage(page, "Reporting", "Audit and investigation");
     await expect(page.getByRole("heading", { name: "Audit and investigation", exact: true })).toBeVisible();
     const table = page.getByRole("table", { name: "Audit and investigation" });
     const searchInput = page.getByRole("textbox", { name: "Search", exact: true });
@@ -384,7 +385,7 @@ test("an administrator audits interactive OAuth authorizations and workspace pas
 
     // 4. Open Admin › Reporting › Audit and investigation in Chrome and verify OAuth & password sign-in records.
     await page.goto(`${server.origin}/#/admin`);
-    await page.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Audit and investigation", exact: true }).click();
+    await openAdminPage(page, "Reporting", "Audit and investigation");
     await expect(page.getByRole("heading", { name: "Audit and investigation", exact: true })).toBeVisible();
 
     const kindSelect = page.getByLabel("Kind", { exact: true });
@@ -440,7 +441,7 @@ test("an administrator audits interactive OAuth authorizations and workspace pas
       data: { csv: cohortCsv, dryRun: false },
     });
     expect(cohortRes.ok(), await cohortRes.text()).toBe(true);
-    await page.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Reports", exact: true }).click();
+    await openAdminPage(page, "Reporting", "Reports");
     await expect(page.getByRole("heading", { name: "Reports", exact: true })).toBeVisible();
     const metrics = page.locator(".rp-metric");
     const signInsText = await metrics.filter({ hasText: /^Sign-ins/ }).locator(".rp-metric-value").textContent();

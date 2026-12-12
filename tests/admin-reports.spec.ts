@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
+import { openAdminPage } from "./support/admin";
 import { api, call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
 import { SERVER, startEmpty } from "./support/workspace";
 
@@ -26,7 +27,7 @@ test("an administrator reviews organization trends, app adoption, and member act
 
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/#/admin");
-  await page.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Reports", exact: true }).click();
+  await openAdminPage(page, "Reporting", "Reports");
 
   // 1. Organization trend summary tab: single-user local workspace (< S.1 minimum group size 10) suppresses aggregate trends.
   await expect(page.getByRole("heading", { name: "Reports", exact: true })).toBeVisible();
@@ -93,7 +94,7 @@ test("an administrator reviews full trends and app adoption tables when organiza
 
     await hedy.setViewportSize({ width: 1440, height: 900 });
     await visit(hedy, "#/admin");
-    await hedy.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Reports", exact: true }).click();
+    await openAdminPage(hedy, "Reporting", "Reports");
     await expect(hedy.getByRole("heading", { name: "Reports", exact: true })).toBeVisible();
     await expect(hedy.getByLabel("Organization trend summary")).toBeVisible();
     await expect(hedy.getByRole("table", { name: "Daily trend" })).toBeVisible();
@@ -121,7 +122,7 @@ test("an administrator evaluates and triages security alerts in Alert center and
 
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/#/admin");
-  await page.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Alert center", exact: true }).click();
+  await openAdminPage(page, "Security", "Alert center");
   await expect(page.getByRole("heading", { name: "Alert center", exact: true })).toBeVisible();
 
   // Evaluate on demand so the alert appears immediately regardless of worker polling cadence.

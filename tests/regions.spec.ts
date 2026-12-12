@@ -1,4 +1,5 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { expandAdmin, openAdminPage } from "./support/admin";
 import { resetPreferences, setLanguage } from "./support/localization";
 import { SERVER } from "./support/workspace";
 
@@ -47,10 +48,10 @@ const setting = (page: Page, name: string) => page.locator(".ad-setting").filter
 test("an administrator sees where the organization's data lives, registers a region, limits where data may go, and a refusal is in the audit log", async ({ page, request }) => {
   const frankfurt = `e2e-frankfurt-${Date.now().toString(36)}`;
   await page.goto("/#/admin");
-  const nav = page.getByRole("navigation", { name: "Admin" });
+  const nav = await expandAdmin(page, "Account");
   // The place the console kept for it is taken: the page is built.
   await expect(nav.getByRole("link", { name: "Data regions", exact: true })).not.toHaveClass(/planned/);
-  await nav.getByRole("link", { name: "Data regions", exact: true }).click();
+  await openAdminPage(page, "Account", "Data regions");
   await expect(page.getByRole("heading", { name: "Data regions", exact: true, level: 1 })).toBeVisible();
 
   // A deployment on one machine is local-primary, and nothing limits where its data goes until someone says so.
@@ -93,14 +94,14 @@ test("an administrator sees where the organization's data lives, registers a reg
   expect((await call<{ handled: number }>(request, "regionfixture.data.count")).handled).toBe(before + 2);
 
   // The refusal is in the organization's audit log.
-  await nav.getByRole("link", { name: "Audit and investigation", exact: true }).click();
+  await openAdminPage(page, "Reporting", "Audit and investigation");
   await page.getByLabel("Action", { exact: true }).fill("region.residency.check");
   await page.getByLabel("Action", { exact: true }).press("Enter");
   const log = page.getByRole("table", { name: "Audit and investigation" });
   await expect(log.getByRole("row").filter({ hasText: "region.residency.check" }).first()).toContainText("Not allowed");
 
   // A region nobody belongs to is removed again; the policy that still names it says that it matches nothing now.
-  await nav.getByRole("link", { name: "Data regions", exact: true }).click();
+  await openAdminPage(page, "Account", "Data regions");
   await regions.getByRole("row").filter({ hasText: frankfurt }).getByRole("button", { name: "Remove Frankfurt", exact: true }).click();
   await expect(regions.getByRole("row").filter({ hasText: frankfurt })).toHaveCount(0);
   await expect(page.getByText(`The policy names ${frankfurt}, which nobody registered.`)).toBeVisible({ timeout: 15_000 });
@@ -179,7 +180,7 @@ test("a plan that a check blocks says why and cannot be started", async ({ page,
 
 test("the operations view says what the server runs on, and which shortcomings only show and which stop work (GAT-32)", async ({ page }) => {
   await page.goto("/#/admin");
-  await page.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Operations", exact: true }).click();
+  await openAdminPage(page, "Reporting", "Operations");
   await expect(page.getByRole("heading", { name: "Operations", exact: true, level: 1 })).toBeVisible();
   const check = (name: string) => page.getByRole("table", { name: "Checks" }).getByRole("row").filter({ has: page.getByRole("cell", { name, exact: true }) });
   // What decides whether work goes on works or does not; it is never merely degraded.

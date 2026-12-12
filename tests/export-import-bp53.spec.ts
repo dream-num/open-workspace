@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { expect, test } from "@playwright/test";
+import { openAdminPage } from "./support/admin";
 import { api, call, closeAccounts, PAGE, prepareAccounts, sessionUserId, visit, workIn } from "./support/accounts";
 import { createZipArchive } from "../platform/server-core/src/data-export.ts";
 
@@ -191,7 +192,7 @@ test("BP53: member self-service Google Takeout & admin-for-member Feishu imports
     // -------------------------------------------------------------------------
     await hedy.setViewportSize({ width: 1440, height: 900 });
     await visit(hedy, "#/admin");
-    await hedy.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Data import", exact: true }).click();
+    await openAdminPage(hedy, "Security", "Data protection", "Data import");
     await expect(hedy.getByRole("heading", { name: "Data import", level: 1 })).toBeVisible();
 
     // Select Feishu / Lark source and target Grace Hopper.
@@ -230,12 +231,12 @@ test("BP53: member self-service Google Takeout & admin-for-member Feishu imports
     expect(graceContactsAfterFeishu.some((c) => c.name.full === "\u5f20\u660e")).toBe(true);
 
     // Check Admin Audit and investigation shows the admin-for-member import!
-    await hedy.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Audit and investigation", exact: true }).click();
+    await openAdminPage(hedy, "Reporting", "Audit and investigation");
     await expect(hedy.getByRole("heading", { name: "Audit and investigation", level: 1 })).toBeVisible();
     await expect(hedy.locator("table")).toContainText("admin.import.complete");
 
     // Return to Data import and verify desktop 1440x900 + mobile 390x844 zero horizontal overflow!
-    await hedy.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Data import", exact: true }).click();
+    await openAdminPage(hedy, "Security", "Data protection", "Data import");
     await expect(hedy.getByRole("heading", { name: "Data import", level: 1 })).toBeVisible();
     expect(await hedy.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)).toBe(false);
 

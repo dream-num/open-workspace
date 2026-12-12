@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openAdminPage } from "./support/admin";
 import { api, call, closeAccounts, make, prepareAccounts, remove, sessionUserId, visit } from "./support/accounts";
 
 /*
@@ -22,7 +23,7 @@ test("an administrator protects a shared drive in Admin; Drive marks its files a
 
     // Admin › Security › Protected files.
     await visit(hedy, "#/admin");
-    await hedy.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Protected files", exact: true }).click();
+    await openAdminPage(hedy, "Security", "Data protection", "Protected files");
     await expect(hedy.getByRole("heading", { name: "Protected files", level: 1 })).toBeVisible();
     await hedy.getByLabel("Shared drive, folder or spreadsheet", { exact: true }).selectOption(drive.id);
     await expect(hedy.getByLabel("Verify again after (hours)", { exact: true })).toHaveValue("16");

@@ -80,7 +80,7 @@ The Admin page contribution point is `AdminPage` in `platform/client-core/src/ad
 
 The sections are `adminSections` there: Google's console's, and Connections after Apps (the owner, 2026-11-28), where identity's Chat platforms (`identity.platforms`) and automation's Outside services and agents (`automation.connectors`) sit, since what the workspace connects to outside it has no section in Google's. A section holds what modules contribute to it and needs no page of its own.
 
-The organization and delegated consoles share the product bar and navigation layout. At the mobile form factor, the header opens the shared modal phone drawer. The drawer contains the links available to that administrator and the organization console groups them by section.
+The organization and delegated consoles share the product bar and navigation layout. At the mobile form factor, the header opens the shared modal phone drawer. The drawer and desktop column share the same section disclosures. The organization console groups long sections and searches page names after filtering contributions by access, suite and model availability. The [navigation measures](../../docs/ui/admin.md#navigation-and-search-2026-12-12) cover both widths.
 
 The rule for following a Google product, and the screens to capture, are in [docs/ui/references.md](../../docs/ui/references.md).
 

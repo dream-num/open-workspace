@@ -1,5 +1,6 @@
 import { deflateSync } from "node:zlib";
 import { expect, test } from "@playwright/test";
+import { openAdminPage } from "./support/admin";
 import { turnOff, turnOnWithDefaults } from "./support/features";
 import { freshServer, makeAdministrator, WITH_AI } from "./support/first-run";
 import { STUB_KEY, startModelStub } from "./support/model-stub.mjs";
@@ -279,7 +280,7 @@ test("DRV-BP-AT-05..07: Shared-drive per-drive storage quotas, limits, cross-dri
 
     // 2. Open Admin › Manage shared drives -> Engineering Drive -> verify Storage and limits card & set 3 KB quota!
     await page.goto(`${site.origin}/#/admin`);
-    await page.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Manage shared drives" }).click();
+    await openAdminPage(page, "Apps", "Files & documents", "Manage shared drives");
     const table = page.getByRole("table", { name: "Manage shared drives" });
     await table.getByRole("button", { name: "Engineering Drive", exact: true }).click();
     const limitsRegion = page.getByRole("region", { name: "Storage and limits" });

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { expect, test } from "@playwright/test";
+import { openAdminPage } from "./support/admin";
 import { api, call, closeAccounts, make, prepareAccounts, visit, workIn } from "./support/accounts";
 import { readZipArchive } from "../platform/server-core/src/data-export.ts";
 
@@ -32,7 +33,7 @@ test("an administrator exports Drive and Chat in Admin, downloads the archive, a
 
     // Open Admin › Security › Data export.
     await visit(hedy, "#/admin");
-    await hedy.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Data export", exact: true }).click();
+    await openAdminPage(hedy, "Security", "Data protection", "Data export");
     await expect(hedy.getByRole("heading", { name: "Data export", level: 1 })).toBeVisible();
     await expect(hedy.getByText("No data exports have been requested yet.")).toBeVisible();
 
@@ -90,13 +91,13 @@ test("an administrator exports Drive and Chat in Admin, downloads the archive, a
     expect(entries.has("chat/conversations.json")).toBe(true);
 
     // Check Reporting › Audit and investigation shows both the export request and the download.
-    await hedy.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Audit and investigation", exact: true }).click();
+    await openAdminPage(hedy, "Reporting", "Audit and investigation");
     await expect(hedy.getByRole("heading", { name: "Audit and investigation", level: 1 })).toBeVisible();
     await expect(hedy.locator("table")).toContainText("admin.export.create");
     await expect(hedy.locator("table")).toContainText("admin.export.download");
 
     // Return to Data export, verify mobile layout does not overflow, and delete the export.
-    await hedy.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Data export", exact: true }).click();
+    await openAdminPage(hedy, "Security", "Data protection", "Data export");
     await expect(row).toContainText("Ready");
 
     await hedy.setViewportSize({ width: 390, height: 844 });

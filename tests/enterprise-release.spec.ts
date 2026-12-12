@@ -6,6 +6,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { expect, test, type Browser, type Page } from "@playwright/test";
+import { openAdminPage } from "./support/admin";
 import { startTestPostgres, type TestPostgres } from "../platform/database/src/testing/postgres.ts";
 import { securityKey, useSecurityKey, type Device } from "./support/authenticator";
 
@@ -114,11 +115,11 @@ async function call<T>(page: Page, origin: string, id: string, input: object = {
   return response.json() as Promise<T>;
 }
 
-async function adminPage(page: Page, origin: string, name: string) {
+async function adminPage(page: Page, origin: string, ...path: string[]) {
   await page.goto("about:blank");
   await page.goto(`${origin}/#/admin`);
-  await page.getByRole("navigation", { name: "Admin" }).getByRole("link", { name, exact: true }).click();
-  await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
+  await openAdminPage(page, ...path);
+  await expect(page.getByRole("heading", { name: path.at(-1), level: 1 })).toBeVisible();
 }
 
 test("EAT-01: the customer's IT follows the guides from installing to a drill restore, and every step holds", async ({ browser }) => {
@@ -141,7 +142,7 @@ test("EAT-01: the customer's IT follows the guides from installing to a drill re
     const hedy = await browserOf(browser);
     pages.push(hedy);
     await signIn(hedy, origin, "Hedy Lamarr");
-    await adminPage(hedy, origin, "Users");
+    await adminPage(hedy, origin, "Directory", "Users");
     for (const address of ["ada@example.com", "grace@example.com"]) {
       await hedy.getByRole("button", { name: "Invite new user" }).click();
       await hedy.getByRole("dialog").getByLabel("Email", { exact: true }).fill(address);
@@ -149,7 +150,7 @@ test("EAT-01: the customer's IT follows the guides from installing to a drill re
       await expect(hedy.getByRole("table", { name: "Invitations" }).getByRole("row", { name: new RegExp(address.replace(/\./g, "\\.")) })).toContainText("Member");
     }
     // The journal is written and whole (operations.md section 1, step 3).
-    await adminPage(hedy, origin, "Backup and restore");
+    await adminPage(hedy, origin, "Reporting", "Backup and restore");
     await expect(hedy.getByRole("heading", { name: "Journal of revocations", level: 2 })).toBeVisible();
     await expect(hedy.getByText(places.journal).first()).toBeVisible();
 
@@ -208,7 +209,7 @@ test("EAT-01: the customer's IT follows the guides from installing to a drill re
     const finance = await call<{ id: string }>(hedy, origin, "drive.drive.create", { name: "Finance" });
     await call(hedy, origin, "drive.drive.member.add", { id: finance.id, userId: adaId, role: "contentManager" });
     const sheet = await call<{ id: string }>(laptop, origin, "office.document.create", { kind: "sheet", name: "Finance sheet", folder: finance.id, rows: [["Item", "Cost"], ["Audit", 1200]] });
-    await adminPage(hedy, origin, "Protected files");
+    await adminPage(hedy, origin, "Security", "Data protection", "Protected files");
     await hedy.getByLabel("Shared drive, folder or spreadsheet", { exact: true }).selectOption(finance.id);
     await hedy.getByRole("button", { name: "Protect", exact: true }).click();
     await expect(hedy.getByRole("table", { name: "Protected places" }).getByRole("row").filter({ hasText: "Finance" })).toBeVisible();
@@ -222,7 +223,7 @@ test("EAT-01: the customer's IT follows the guides from installing to a drill re
     const browsers = laptop.getByRole("region", { name: "Browsers for protected files" });
     await browsers.getByRole("button", { name: "Ask for approval", exact: true }).click();
     await expect(browsers.getByRole("status")).toHaveText("Asked. An approver will approve this browser.", { timeout: 30_000 });
-    await adminPage(hedy, origin, "Protected files");
+    await adminPage(hedy, origin, "Security", "Data protection", "Protected files");
     await hedy.getByRole("button", { name: /^Approve Ada Lovelace, / }).click();
     await expect(hedy.getByRole("table", { name: "Browsers" }).getByRole("row").filter({ hasText: "Ada Lovelace" })).toContainText("Approved");
     await laptop.goto("about:blank");
@@ -257,7 +258,7 @@ test("EAT-01: the customer's IT follows the guides from installing to a drill re
     expect(revocations.length).toBeGreaterThan(0);
 
     // Hedy suspends Ada in Directory › Users, then removes her with Google's "Transfer data" step: all of hers to Grace.
-    await adminPage(hedy, origin, "Users");
+    await adminPage(hedy, origin, "Directory", "Users");
     const users = hedy.getByRole("table", { name: "Users" });
     await users.getByRole("row", { name: /Ada Lovelace/ }).getByRole("button", { name: "Suspend", exact: true }).click();
     await expect(users.getByRole("row", { name: /Ada Lovelace/ })).toContainText("Suspended");
@@ -297,7 +298,7 @@ test("EAT-01: the customer's IT follows the guides from installing to a drill re
     const hedyDrill = await browserOf(browser);
     pages.push(hedyDrill);
     await signIn(hedyDrill, drillOrigin, "Hedy Lamarr");
-    await adminPage(hedyDrill, drillOrigin, "Backup and restore");
+    await adminPage(hedyDrill, drillOrigin, "Reporting", "Backup and restore");
     await expect(hedyDrill.getByText("Restored apart for a drill and held.", { exact: false })).toBeVisible();
     const facts = hedyDrill.getByRole("table", { name: "What the restore did" });
     await expect(facts).toContainText(drillOrigin);

@@ -1,4 +1,5 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
+import { openAdminPage } from "./support/admin";
 import { api, call, closeAccounts, PAGE, prepareAccounts, signInAs, visit, workIn } from "./support/accounts";
 
 /*
@@ -19,7 +20,7 @@ const askedToSignIn = (page: Page) => page.getByRole("link", { name: "Continue w
 
 async function openSessionControl(hedy: Page) {
   await visit(hedy, "#/admin");
-  await hedy.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Session control", exact: true }).click();
+  await openAdminPage(hedy, "Security", "Sign-in & accounts", "Session control");
   await expect(hedy.getByRole("heading", { name: "Session control", level: 1 })).toBeVisible();
 }
 /** A second device of someone: a browser of its own, signed in and working in the first organization. */

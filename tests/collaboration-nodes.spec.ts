@@ -33,5 +33,5 @@ test("Admin › Apps › Office import and export says how collaboration runs ac
 
   // The console lists the module once, under its page's name.
   await page.goto("/#/admin");
-  await expect(page.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Office import and export", exact: true })).toHaveCount(1);
+  await expect(page.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Office import and export", exact: true, includeHidden: true })).toHaveCount(1);
 });

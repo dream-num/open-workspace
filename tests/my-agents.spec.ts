@@ -1,4 +1,5 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { openAdminPage } from "./support/admin";
 import { api, call, closeAccounts, organizationName, PAGE, prepareAccounts, visit } from "./support/accounts";
 
 /*
@@ -93,7 +94,7 @@ test("Grace sees what her agent may do and what it did, undoes an act, narrows a
   const [record] = await call<{ task: string; operationId: string; delegation: { grant: string }; capability: string }[]>(hedy, "admin.audit.list", { operation: operationId });
   expect([record.task, record.operationId, record.delegation.grant, record.capability]).toEqual([taskId, operationId, grantId, "drive.folder.create"]);
   await visit(hedy, "#/admin");
-  await hedy.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Audit and investigation", exact: true }).click();
+  await openAdminPage(hedy, "Reporting", "Audit and investigation");
   await hedy.getByLabel("Operation", { exact: true }).fill(operationId);
   const audited = hedy.getByRole("table", { name: "Audit and investigation" }).getByRole("row").filter({ hasText: "drive.folder.create" });
   await expect(audited).toHaveCount(1);
@@ -176,7 +177,7 @@ test("an administrator reads what a service account did from where service accou
 
   await hedy.setViewportSize({ width: 1440, height: 900 });
   await visit(hedy, "#/admin");
-  await hedy.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "App access control", exact: true }).click();
+  await openAdminPage(hedy, "Security", "Access policies", "App access control");
   await hedy.getByRole("button", { name: `Activity of ${name}`, exact: true }).click();
   const dialog = hedy.getByRole("dialog", { name: `Activity of ${name}` });
   const tasks = dialog.getByRole("list", { name: `Activity of ${name}`, exact: true });

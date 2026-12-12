@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { expect, test, type Browser, type Page } from "@playwright/test";
+import { openAdminPage } from "./support/admin";
 import { api, call, closeAccounts, PAGE, prepareAccounts, visit } from "./support/accounts";
 
 /*
@@ -55,7 +56,7 @@ test("an administrator raises the least length, a member's short password must c
   const omar = await member(browser, hedy, "Omar Short", madePassword(14));
   try {
     await visit(hedy, "#/admin");
-    await hedy.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Password management", exact: true }).click();
+    await openAdminPage(hedy, "Security", "Sign-in & accounts", "Password management");
     await expect(hedy.getByRole("heading", { name: "Password management", level: 1 })).toBeVisible();
     await expect(hedy.getByLabel("Minimum length", { exact: true })).toHaveValue("8");
     await expect(hedy.getByRole("checkbox", { name: /Enforce strong password/ })).toBeChecked();

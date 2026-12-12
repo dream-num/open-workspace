@@ -1,4 +1,5 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { openAdminPage } from "./support/admin";
 import { STUB_KEY, startModelStub } from "./support/model-stub.mjs";
 import { SERVER } from "./support/workspace";
 
@@ -55,7 +56,7 @@ const summarize = (request: APIRequestContext, text = "The team agreed to ship o
 
 async function openAiModels(page: Page) {
   await page.goto("/#/admin");
-  await page.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "AI models", exact: true }).click();
+  await openAdminPage(page, "Apps", "AI & knowledge", "AI models");
   await expect(page.getByRole("heading", { name: "AI models", level: 1 })).toBeVisible();
 }
 const tab = (page: Page, name: string) => page.getByRole("tab", { name, exact: true });

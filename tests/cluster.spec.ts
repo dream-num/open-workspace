@@ -1,4 +1,5 @@
 import { expect, test, type APIRequestContext } from "@playwright/test";
+import { openAdminPage } from "./support/admin";
 import type { ClusterView } from "@open-workspace/core/cluster";
 import { SERVER } from "./support/workspace";
 
@@ -29,8 +30,7 @@ test("an administrator sees the cluster, makes a token for a media machine that 
   const shared = cluster.stores.database === "postgres" && cluster.stores.objects === "s3";
   expect(cluster.stores.shared).toBe(shared);
   await page.goto("/#/admin");
-  const nav = page.getByRole("navigation", { name: "Admin" });
-  await nav.getByRole("link", { name: "Cluster", exact: true }).click();
+  await openAdminPage(page, "Account", "Cluster");
   await expect(page.getByRole("heading", { name: "Cluster", exact: true, level: 1 })).toBeVisible();
 
   const about = page.getByRole("table", { name: "This cluster" });

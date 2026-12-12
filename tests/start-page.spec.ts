@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openAdminPage } from "./support/admin";
 import { call, closeAccounts, PAGE, prepareAccounts, visit } from "./support/accounts";
 
 /*
@@ -33,7 +34,7 @@ test("HP1 Admin Start page, Settings personal choice, root landing, and deep-lin
 
     // Step 1. Admin opens Admin › Account › Start page and sets org default to Chat + Sales group override to Mail.
     await visit(hedy, "#/admin");
-    await hedy.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Start page", exact: true }).click();
+    await openAdminPage(hedy, "Account", "Start page");
     await expect(hedy.getByRole("heading", { name: "Start page", level: 1 })).toBeVisible();
     await expect(hedy.getByText("Where people land after signing in")).toBeVisible();
 

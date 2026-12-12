@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { openAdminPage } from "./support/admin";
 import { crc32, deflateSync } from "node:zlib";
 import { api, call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
 
@@ -54,7 +55,7 @@ test("EXT-10 an administrator makes the workspace the company's own in Admin ›
 
     // Step 1. The administrator opens Admin › Account › Brand.
     await visit(hedy, "#/admin");
-    await hedy.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Brand", exact: true }).click();
+    await openAdminPage(hedy, "Account", "Brand");
     await expect(hedy.getByRole("heading", { name: "Brand", level: 1 })).toBeVisible();
     const preview = hedy.getByRole("region", { name: "Preview" });
     const sample = preview.getByText("Button", { exact: true });

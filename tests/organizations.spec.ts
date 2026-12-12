@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { expandAdmin, openAdminPage } from "./support/admin";
 import { api, call, closeAccounts, PAGE, prepareAccounts, visit, workIn } from "./support/accounts";
 
 /*
@@ -70,7 +71,7 @@ test("a deployment's administrator makes an organization, and its owner runs it 
 
     // In Admin, under Account › Organizations, Hedy makes one and invites Ada to own it.
     await hedyPage.goto(`${PAGE}/#/admin`);
-    await hedyPage.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Organizations", exact: true }).click();
+    await openAdminPage(hedyPage, "Account", "Organizations");
     await expect(hedyPage.getByRole("heading", { name: "Organizations", exact: true })).toBeVisible();
     await hedyPage.getByRole("button", { name: "Create organization" }).click();
     const dialog = hedyPage.getByRole("dialog");
@@ -113,9 +114,9 @@ test("a deployment's administrator makes an organization, and its owner runs it 
     // She owns it, so Admin is in her launcher; the deployment's organizations are not in her console.
     await adaPage.getByLabel("Apps").click();
     await adaPage.locator(".apps-card").getByRole("link", { name: "Admin", exact: true }).click();
-    const navigation = adaPage.getByRole("navigation", { name: "Admin" });
+    const navigation = await expandAdmin(adaPage, "Directory");
     await expect(navigation.getByRole("link", { name: "Users", exact: true })).toBeVisible();
-    await expect(navigation.getByRole("link", { name: "Organizations", exact: true })).toHaveCount(0);
+    await expect(navigation.getByRole("link", { name: "Organizations", exact: true, includeHidden: true })).toHaveCount(0);
     expect((await adaPage.request.post(api("capabilities/organization.organization.create"), { data: { name: "Not hers" } })).status()).toBe(403);
 
     // Directory › Users: Hedy and Ada own it. Ada invites Katherine as a member.
@@ -143,7 +144,7 @@ test("a deployment's administrator makes an organization, and its owner runs it 
     await expect(adaPage.getByRole("table", { name: "Members" }).getByRole("row", { name: /Hedy Lamarr/ })).toBeVisible();
 
     // Account › Account settings: the organization's name, and who joins; everyone who signs in is not hers to choose.
-    await navigation.getByRole("link", { name: "Account settings", exact: true }).click();
+    await openAdminPage(adaPage, "Account", "Account settings");
     await expect(adaPage.getByLabel("Organization name")).toHaveValue(name);
     await expect(adaPage.getByRole("radio", { name: /^Only invited people/ })).toBeChecked();
     await expect(adaPage.getByRole("radio", { name: /^Everyone who can sign in/ })).toBeDisabled();
@@ -192,7 +193,7 @@ test("a deployment's administrator makes an organization, and its owner runs it 
     const toFirst = waiting.find((entry) => entry.workspace === "default")!;
     expect((await katherinePage.request.post(api(`invitations/${toFirst.id}`))).ok()).toBe(true);
     await workIn(katherinePage, made.id);
-    await adaPage.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Users", exact: true }).click();
+    await openAdminPage(adaPage, "Directory", "Users");
     const row = adaPage.getByRole("table", { name: "Users" }).getByRole("row", { name: /Katherine Johnson/ });
     await row.getByRole("button", { name: "Suspend" }).click();
     await expect(row).toContainText("Suspended");

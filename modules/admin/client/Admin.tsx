@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type FormEvent, type ReactNode } from "react";
+import { Activity, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type FormEvent, type ReactNode } from "react";
 import { frequencies, parseRepeatInterval, repeatIntervalLabel, type Frequency } from "@open-workspace/intl/recurrence";
 import { routes } from "@open-workspace/core/api";
 import type { ConfigLayer, ConfigValue, EffectiveSetting, GroupExceptionOrder, ServiceDisplay, SettingTranslation, StoredSettingState } from "@open-workspace/core/configuration";
@@ -16,8 +16,9 @@ import { ProductBar } from "@open-workspace/client-core/home/bar";
 import { pickLocalized, useLocale, useT, type Locale } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { askSecretary, provideAdminSurface } from "@open-workspace/client-core/surface";
-import { ArrowLeft, House, Lock, Menu, Sparkles } from "@open-workspace/client-core/ui/icons";
+import { ArrowLeft, Lock, Menu, Sparkles } from "@open-workspace/client-core/ui/icons";
 import { entries, entryName, Overview, overview, Planned, sectionName, settingsModuleOf, settingsPageOf } from "./console";
+import { Navigation, NavigationSection, SectionCard } from "./navigation";
 import { IncidentsSummary } from "./incidents";
 import { SetupList } from "./setup-list";
 import OntologyMappings, { type OntologyFocusRequest } from "./ontology-mappings";
@@ -475,25 +476,32 @@ function DeploymentLanguage() {
   </>;
 }
 
-function ConsoleShell({ app, search, navigation, children }: {
+function ConsoleShell({ app, search, navigation, page, children }: {
   app: AppPageProps["app"]; search?: ComponentProps<typeof ProductBar>["search"];
-  navigation: ReactNode; children: ReactNode;
+  navigation: ReactNode; page: string; children: ReactNode;
 }) {
   const t = useT();
   const phone = useFormFactor() === "mobile";
   const [open, setOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+  const main = useRef<HTMLElement>(null);
+  const searching = !!search?.value.trim();
+  useLayoutEffect(() => { main.current?.scrollTo(0, 0); }, [page, searching]);
   const button = useRef<HTMLButtonElement>(null);
   useEffect(() => { if (!phone) setOpen(false); }, [phone]);
   const close = () => { setOpen(false); button.current?.focus(); };
   const nav = navigation && <nav className="ad-nav" aria-label={t("admin.navigation")} onClick={(event) => {
-    if (phone && (event.target as Element).closest("a[href]")) close();
+    if (!(event.target as Element).closest("a[href]")) return;
+    if (search?.value) search.onChange("");
+    if (phone) close();
   }}>{navigation}</nav>;
   return <div className="ph ad-shell">
-    <ProductBar app={app} search={search} drawer={phone && nav && <button ref={button} type="button" className="ph-icon-button"
-      aria-label={t("workspace.mainMenu")} title={t("workspace.mainMenu")} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}><Menu size={24}/></button>}/>
+    <ProductBar app={app} search={search} drawer={nav && <button ref={button} type="button" className="ph-icon-button"
+      aria-label={t("workspace.mainMenu")} title={t("workspace.mainMenu")} aria-haspopup={phone ? "dialog" : undefined}
+      aria-expanded={phone ? open : !collapsed} onClick={() => phone ? setOpen(true) : setCollapsed(!collapsed)}><Menu size={24}/></button>}/>
     <div className="ad-body">
-      {phone ? nav && <div className="ad-drawer"><PhoneDrawer open={open} onClose={close}>{nav}</PhoneDrawer></div> : nav}
-      <main className="ad-main">{children}</main>
+      {phone ? nav && <div className="ad-drawer"><PhoneDrawer open={open} onClose={close}>{nav}</PhoneDrawer></div> : !collapsed && nav}
+      <main ref={main} className="ad-main">{children}</main>
     </div>
   </div>;
 }
@@ -501,7 +509,6 @@ function ConsoleShell({ app, search, navigation, children }: {
 function OrganizationConsole({ app, route }: AppPageProps) {
   const t = useT();
   const locale = useLocale();
-  const phone = useFormFactor() === "mobile";
   const [ontologyRevision, setOntologyRevision] = useState(0);
   const [ontologyExternalRevision, setOntologyExternalRevision] = useState(0);
   const [ontologyFocus, setOntologyFocus] = useState<OntologyFocusRequest>();
@@ -592,8 +599,11 @@ function OrganizationConsole({ app, route }: AppPageProps) {
   const hiddenBySuite = pageId && !contributed && !hiddenByNoModel
     ? adminPages().find((entry) => entry.id === pageId && entry.requiresSuite && !isSuiteEnabled(who, entry.requiresSuite) && (deployment || !entry.deployment))
     : undefined;
-  const here = (entry: { id: string; href: string }) => !words && (entry.href === `#${routePath.replace(/\/$/, "")}` || (Boolean(pageId) && entry.id === pageId));
-  const name = (entry: (typeof pages)[number]) => entry.href.startsWith("#/admin/p/") ? entryName(entry) : moduleName(entry.href.split("/")[2]);
+  const current = page ?? pages.find((entry) => entry.href === `#/admin/${settingGroup(module)}`);
+  const name = (entry: (typeof pages)[number]) => {
+    if (entry.href === "#/admin/p/contacts.external") return t("admin.nav.sharedContacts");
+    return entry.href.startsWith("#/admin/p/") ? entryName(entry) : moduleName(entry.href.split("/")[2]);
+  };
 
   const routeQuery = route.includes("?") ? route.slice(route.indexOf("?")) : "";
   const pageSubpath = routePath.split("/").slice(4).join("/");
@@ -607,21 +617,12 @@ function OrganizationConsole({ app, route }: AppPageProps) {
     </div>;
   }
 
-  const navigation = <>
-    <a href="#/admin" aria-current={!module && !words ? "page" : undefined}><House size={20} filled={!module && !words}/>{t("admin.home")}</a>
-    {adminSections.map((section) => {
-      const items = pages.filter((entry) => entry.section === section);
-      const links = items.map((entry) => <a key={entry.id} href={entry.href}
-        className={entry.planned !== undefined ? "planned" : undefined} aria-current={here(entry) ? "page" : undefined}>{name(entry)}</a>);
-      return phone ? <details key={section} open={items.some((entry) => here(entry) || entry.id === pageId)}>
-        <summary>{sectionName(section)}</summary>{links}
-      </details> : <div key={section} className="ad-nav-section"><h2>{sectionName(section)}</h2>{links}</div>;
-    })}
-  </>;
+  const matches = words ? pages.filter((entry) => name(entry).toLowerCase().includes(words)) : [];
+  const navigation = <Navigation key={current?.id} pages={pages} name={name} current={words ? undefined : current} home={!module && !words}/>;
   const nonAdminKnowledgeReview = module === "knowledge" && !words && !pageId && Boolean(principal?.workspace) && !settings && forbiddenSettings;
-  return <ConsoleShell app={app} search={{ label: t("admin.searchSettings"), value: query, onChange: setQuery }} navigation={navigation}>
-    {failure && !pageId && !nonAdminKnowledgeReview && <p className="ad-message" role="alert">{failure}</p>}
-    {!failure && !settings && !pageId && <p className="ad-message" role="status">{t("admin.loading")}</p>}
+  return <ConsoleShell app={app} page={routePath} search={{ label: t("admin.searchSettings"), value: query, onChange: setQuery }} navigation={navigation}>
+    {failure && (!pageId || words) && !nonAdminKnowledgeReview && <p className="ad-message" role="alert">{failure}</p>}
+    {!failure && !settings && (!pageId || words) && <p className="ad-message" role="status">{t("admin.loading")}</p>}
     {nonAdminKnowledgeReview && principal?.workspace && <>
       <h1>{moduleName(module)}</h1>
       <KnowledgeConflicts workspace={principal.workspace.id}/>
@@ -632,38 +633,41 @@ function OrganizationConsole({ app, route }: AppPageProps) {
       <IncidentsSummary/>
       <SetupList/>
       <div className="ad-cards">
-        {adminSections.map((section) => <section key={section} className="ad-card">
-          <h2>{sectionName(section)}</h2>
-          <ul>{pages.filter((entry) => entry.section === section).map((entry) => <li key={entry.id}>
-            <a href={entry.href} className={entry.planned !== undefined ? "planned" : undefined}>{name(entry)}</a>
-            {entry.href.startsWith("#/admin/p/") ? null : <span>{t("admin.settingCount", { count: (settings ?? []).filter((setting) => settingGroup(setting.module) === entry.href.split("/")[2]).length })}</span>}
-          </li>)}</ul>
-        </section>)}
+        {adminSections.map((section) => <SectionCard key={section} section={section} name={name}
+          pages={pages.filter((entry) => entry.section === section)}
+          count={(id) => settings.filter((setting) => settingGroup(setting.module) === id).length}/>)}
       </div>
     </>}
-    {pageId && (contributed ? <contributed.Page route={pageRoute}/>
-      : hiddenByNoModel ? <section className="ad-section" data-testid="admin-no-model-page">
-          <h1>{entryName({ id: hiddenByNoModel.id, name: hiddenByNoModel.name, messages: hiddenByNoModel.messages })}</h1>
-          <p className="ad-message" role="status">{t("admin.noModelPage.body")}</p>
-          <p><a className="ad-button primary" href="#/admin/p/models.ai/connections">{t("admin.noModelPage.action")}</a></p>
-        </section>
-      : hiddenBySuite ? <section className="ad-section" data-testid="admin-disabled-suite-page">
-          <h1>{entryName({ id: hiddenBySuite.id, name: hiddenBySuite.name, messages: hiddenBySuite.messages })}</h1>
-          <p className="ad-message" role="status">{t("admin.disabledSuitePage.body", { suite: hiddenBySuite.requiresSuite ?? "" })}</p>
-          <p><a className="ad-button primary" href="#/admin/p/workspace.featureSuites">{t("admin.disabledSuitePage.action")}</a></p>
-        </section>
-      : pageId === overview.id ? <Overview/>
-      : page ? <Planned entry={page}/>
-      : <p className="ad-message">{t("admin.noPage")}</p>)}
-    {/* A module's own settings page: what it contributes, then its settings as the console draws any module's. */}
-    {contributed && settings && settingsModuleOf(contributed.id) && settings.filter((setting) => settingGroup(setting.module) === settingsModuleOf(contributed.id) && !contributed.managedSettings?.includes(setting.key) && !minuteFallbacks.has(setting.key))
-      .map((setting) => <SettingRow key={`${setting.key}:${setting.own?.version ?? 0}:${JSON.stringify(setting.effective)}`}
-        setting={setting} onSaved={load} workspace={principal?.workspace?.id} page={contributed.id} onSelect={setFocusedSetting}/>)}
-    {pageId === groupPageId && groupFromRoute(route) && <GroupPolicy key={route} groupId={groupFromRoute(route)!} workspace={principal?.workspace?.id}/>}
-    {pageId === departmentPageId && departmentFromRoute(route) && <DepartmentPolicy key={route} departmentId={departmentFromRoute(route)!} workspace={principal?.workspace?.id}/>}
-    {deploymentLanguages && !words && <DeploymentLanguage/>}
-    {settings && !pageId && (!deploymentLanguages || words) && (module || words) && <>
+    <Activity mode={words ? "hidden" : "visible"}>
+      {pageId && (contributed ? <contributed.Page route={pageRoute}/>
+        : hiddenByNoModel ? <section className="ad-section" data-testid="admin-no-model-page">
+            <h1>{entryName({ id: hiddenByNoModel.id, name: hiddenByNoModel.name, messages: hiddenByNoModel.messages })}</h1>
+            <p className="ad-message" role="status">{t("admin.noModelPage.body")}</p>
+            <p><a className="ad-button primary" href="#/admin/p/models.ai/connections">{t("admin.noModelPage.action")}</a></p>
+          </section>
+        : hiddenBySuite ? <section className="ad-section" data-testid="admin-disabled-suite-page">
+            <h1>{entryName({ id: hiddenBySuite.id, name: hiddenBySuite.name, messages: hiddenBySuite.messages })}</h1>
+            <p className="ad-message" role="status">{t("admin.disabledSuitePage.body", { suite: hiddenBySuite.requiresSuite ?? "" })}</p>
+            <p><a className="ad-button primary" href="#/admin/p/workspace.featureSuites">{t("admin.disabledSuitePage.action")}</a></p>
+          </section>
+        : pageId === overview.id ? <Overview/>
+        : page ? <Planned entry={page}/>
+        : <p className="ad-message">{t("admin.noPage")}</p>)}
+      {/* A module's own settings page: what it contributes, then its settings as the console draws any module's. */}
+      {contributed && settings && settingsModuleOf(contributed.id) && settings.filter((setting) => settingGroup(setting.module) === settingsModuleOf(contributed.id) && !contributed.managedSettings?.includes(setting.key) && !minuteFallbacks.has(setting.key))
+        .map((setting) => <SettingRow key={`${setting.key}:${setting.own?.version ?? 0}:${JSON.stringify(setting.effective)}`}
+          setting={setting} onSaved={load} workspace={principal?.workspace?.id} page={contributed.id} onSelect={setFocusedSetting}/>)}
+      {pageId === groupPageId && groupFromRoute(route) && <GroupPolicy key={route} groupId={groupFromRoute(route)!} workspace={principal?.workspace?.id}/>}
+      {pageId === departmentPageId && departmentFromRoute(route) && <DepartmentPolicy key={route} departmentId={departmentFromRoute(route)!} workspace={principal?.workspace?.id}/>}
+      {deploymentLanguages && <DeploymentLanguage/>}
+    </Activity>
+    {settings && (words || (!pageId && !deploymentLanguages && module)) && <>
       <h1>{words ? t("admin.searchResults") : moduleName(module)}</h1>
+      {matches.length > 0 && <ul className="ad-page-results">
+        {matches.map((entry) => <li key={entry.id}><a href={entry.href} onClick={() => setQuery("")}>
+          <span>{sectionName(entry.section)}</span>{name(entry)}
+        </a></li>)}
+      </ul>}
       {module === "localization" && !words && deployment && <a className="ad-button" href="#/admin/localization/deployment">{t("admin.deploymentLanguages")}</a>}
       {module === "knowledge" && !words && principal?.workspace && <div key={principal.workspace.id}>
         {listed.length > 0 && <>
@@ -687,7 +691,7 @@ function OrganizationConsole({ app, route }: AppPageProps) {
       {module === "workspace" && !words && <p className="ad-lead">{t("admin.serverLead")}</p>}
       {listed.length ? listed.map((setting) => <SettingRow key={`${setting.key}:${setting.own?.version ?? 0}:${JSON.stringify(setting.effective)}`}
         setting={setting} onSaved={load} workspace={principal?.workspace?.id} page={module || "settings"} onSelect={setFocusedSetting}/>)
-        : <p className="ad-message">{t("admin.noSettings")}</p>}
+        : !matches.length && <p className="ad-message">{t("admin.noSettings")}</p>}
     </>}
   </ConsoleShell>;
 }
@@ -937,15 +941,13 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
   const hasReportingNav = canOpenAudit || canOpenModelsProcesses || canOpenDecisionsReporting;
 
   const navigation = hasAnyGrant && <>
-    {deptPage && <div className="ad-nav-section">
-      <h2>{sectionName("directory")}</h2>
+    {deptPage && <NavigationSection section="directory">
       <a href={`#${departmentPath}`} aria-current={activePageId === departmentPageId ? "page" : undefined}>{t("organization.departments.title")}</a>
       {orgChartPage && <a href={`#${orgChartPath}`} aria-current={activePageId === orgChartPageId ? "page" : undefined}>{t("organization.orgchart.title")}</a>}
       {canOpenOrgRoles && <a href={`#/admin/p/${orgRolesPageId}`} aria-current={activePageId === orgRolesPageId ? "page" : undefined}>{t("organization.orgRoles.title")}</a>}
       {canOpenDecisionRights && <a href={`#/admin/p/${decisionRightsPageId}`} aria-current={activePageId === decisionRightsPageId ? "page" : undefined}>{t("admin.admin.authorization.decisionRights.name")}</a>}
-    </div>}
-    {hasAppsNav && <div className="ad-nav-section">
-      <h2>{sectionName("apps")}</h2>
+    </NavigationSection>}
+    {hasAppsNav && <NavigationSection section="apps">
       {canOpenDataSync && <a href={`#/admin/p/${dataSyncPageId}`} aria-current={activePageId === dataSyncPageId ? "page" : undefined}>{t("admin.dataSync.title")}</a>}
       {canOpenModelsAi && modelsAiPage && <a href={`#/admin/p/${modelsAiPageId}`} aria-current={activePageId === modelsAiPageId ? "page" : undefined}>{entryName({ id: modelsAiPage.id, name: modelsAiPage.name, messages: modelsAiPage.messages })}</a>}
       {canOpenModelsDisclosure && modelsDisclosurePage && <a href={`#/admin/p/${modelsDisclosurePageId}`} aria-current={activePageId === modelsDisclosurePageId ? "page" : undefined}>{entryName({ id: modelsDisclosurePage.id, name: modelsDisclosurePage.name, messages: modelsDisclosurePage.messages })}</a>}
@@ -953,22 +955,19 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
       {canOpenNotificationsSettings && notificationsSettingsPage && <a href={`#/admin/p/${notificationsSettingsPageId}`} aria-current={activePageId === notificationsSettingsPageId ? "page" : undefined}>{entryName({ id: notificationsSettingsPage.id, name: notificationsSettingsPage.name, messages: notificationsSettingsPage.messages })}</a>}
       {canOpenCalendarSettings && calendarSettingsPage && <a href={`#/admin/p/${calendarSettingsPageId}`} aria-current={activePageId === calendarSettingsPageId ? "page" : undefined}>{entryName({ id: calendarSettingsPage.id, name: calendarSettingsPage.name, messages: calendarSettingsPage.messages })}</a>}
       {canOpenDecisionsApps && decisionsAppsPage && <a href={`#/admin/p/${decisionsAppsPageId}`} aria-current={activePageId === decisionsAppsPageId ? "page" : undefined}>{t("admin.admin.decisions.apps.name")}</a>}
-    </div>}
-    {canOpenRoles && <div className="ad-nav-section">
-      <h2>{sectionName("account")}</h2>
+    </NavigationSection>}
+    {canOpenRoles && <NavigationSection section="account">
       <a href={`#/admin/p/${rolesPageId}`} aria-current={activePageId === rolesPageId ? "page" : undefined}>{t("organization.roles.title")}</a>
-    </div>}
-    {(canOpenAccessReview || canOpenAlerts) && <div className="ad-nav-section">
-      <h2>{sectionName("security")}</h2>
+    </NavigationSection>}
+    {(canOpenAccessReview || canOpenAlerts) && <NavigationSection section="security">
       {canOpenAlerts && <a href={`#/admin/p/${alertsPageId}`} aria-current={activePageId === alertsPageId ? "page" : undefined}>{t("admin.alerts.title")}</a>}
       {canOpenAccessReview && <a href={`#/admin/p/${accessReviewPageId}`} aria-current={activePageId === accessReviewPageId ? "page" : undefined}>{t("organization.accessReview.title")}</a>}
-    </div>}
-    {hasReportingNav && <div className="ad-nav-section">
-      <h2>{sectionName("reporting")}</h2>
+    </NavigationSection>}
+    {hasReportingNav && <NavigationSection section="reporting">
       {canOpenAudit && <a href={`#/admin/p/${auditPageId}`} aria-current={activePageId === auditPageId ? "page" : undefined}>{t("admin.audit.title")}</a>}
       {canOpenDecisionsReporting && decisionsReportingPage && <a href={`#/admin/p/${decisionsReportingPageId}`} aria-current={activePageId === decisionsReportingPageId ? "page" : undefined}>{t("admin.admin.decisions.reporting.name")}</a>}
       {canOpenModelsProcesses && modelsProcessesPage && <a href={`#/admin/p/${modelsProcessesPageId}`} aria-current={activePageId === modelsProcessesPageId ? "page" : undefined}>{entryName({ id: modelsProcessesPage.id, name: modelsProcessesPage.name, messages: modelsProcessesPage.messages })}</a>}
-    </div>}
+    </NavigationSection>}
   </>;
 
   const allowedPage = activePageId === departmentPageId ? deptPage
@@ -1004,7 +1003,7 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
     || undefined
   );
 
-  return <ConsoleShell app={app} navigation={navigation}>
+  return <ConsoleShell app={app} page={activePageId} navigation={navigation}>
     {isKnowledgeConflictsRoute && workspace ? <>
       <h1>{t("admin.conflicts.title")}</h1>
       <KnowledgeConflicts workspace={workspace}/>

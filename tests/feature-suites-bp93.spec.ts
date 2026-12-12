@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { expandAdmin } from "./support/admin";
 import { openWorkspaceDatabase } from "../platform/database/src/open.ts";
 import { CORE, freshServer, makeAdministrator, skipStarterPack } from "./support/first-run.ts";
 
@@ -161,8 +162,11 @@ test("BP93: Out-of-the-box clean Decisions UI, Admin Feature Suites toggles, Gov
     await expect(govToggle).not.toBeChecked();
     await govToggle.click();
     await expect(govToggle).toBeChecked({ timeout: 15_000 });
+    await expandAdmin(page, "Directory");
     await expect(adminNav.locator('a[href="#/admin/p/authorization.decisionRights"]')).toBeVisible({ timeout: 15_000 });
+    await expandAdmin(page, "Apps", "Automation & decisions");
     await expect(adminNav.locator('a[href="#/admin/p/decisions.apps"]')).toBeVisible();
+    await expandAdmin(page, "Reporting");
     await expect(adminNav.locator('a[href="#/admin/p/decisions.reporting"]')).toBeVisible();
 
     // Decision detail now shows My inferred positions, Explain lineage, As known at, and Context completeness

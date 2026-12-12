@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { openAdminPage } from "./support/admin";
 import { api, call, closeAccounts, make, prepareAccounts, remove, visit } from "./support/accounts";
 import { menuItem } from "./support/workspace";
 
@@ -33,7 +34,7 @@ test("Hedy locks a setting of Ada's file from Admin, removes Grace's access and 
 
   // Admin › Apps › Files: Hedy finds it by a part of its name.
   await visit(hedy, "#/admin");
-  await hedy.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Files", exact: true }).click();
+  await openAdminPage(hedy, "Apps", "Files & documents", "Files");
   await expect(hedy.getByRole("heading", { name: "Files", level: 1 })).toBeVisible();
   await hedy.getByRole("textbox", { name: "Name" }).fill(name);
   await hedy.getByRole("main").getByRole("button", { name: "Search", exact: true }).click();

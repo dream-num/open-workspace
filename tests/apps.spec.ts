@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
+import { openAdminPage } from "./support/admin";
 import { organizationDetails, api, call, closeAccounts, make, PAGE, prepareAccounts, remove, visit, organizationName } from "./support/accounts";
 
 /*
@@ -283,7 +284,7 @@ test("Grace selects the acts and their durations (AGP-030, AGP-032), allows an a
   // Its token is taken; it was allowed to read the organization, not to list files, and is told so (403, not 401).
   expect((await program.get(api("files"))).status()).toBe(403);
   await visit(hedy, "#/admin");
-  await hedy.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "App access control", exact: true }).click();
+  await openAdminPage(hedy, "Security", "Access policies", "App access control");
   await hedy.getByRole("combobox", { name: `Access of Workspace CLI ${stamp}`, exact: true }).selectOption("blocked");
   await expect.poll(async () => (await program.get(api("files"))).status()).toBe(401);
   await call(hedy, "identity.client.policy", { id: cli.client_id, policy: null });

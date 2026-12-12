@@ -1,4 +1,5 @@
-import { expect, test, type Page, type Route } from "@playwright/test";
+import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
+import { expandAdmin, openAdminPage } from "./support/admin";
 import type { CatalogEntry } from "@open-workspace/core/capability";
 import type { DeliveryView, SubscriptionView } from "@open-workspace/core/subscription";
 import type { TaskView } from "@open-workspace/core/task";
@@ -23,6 +24,7 @@ test("the compact Admin drawer keeps focus and gives the page the full window wi
 
   await menu.click();
   await expect(drawer).toHaveCSS("width", "256px");
+  await expect(navigation.locator('[aria-current="page"]')).toHaveCSS("min-height", "48px");
   const close = drawer.getByRole("button", { name: "Close" });
   await close.focus();
   await page.keyboard.press("Shift+Tab");
@@ -44,10 +46,70 @@ test("the compact Admin drawer keeps focus and gives the page the full window wi
   await expect(page.getByRole("heading", { name: "Welcome to the Admin console" })).toBeVisible();
   await expect(navigation).toHaveCount(0);
 
-  const search = page.getByRole("searchbox", { name: "Search settings" });
+  const search = page.getByRole("searchbox", { name: "Search pages and settings" });
   await search.click();
   await search.fill("upload");
   await expect(page.getByRole("heading", { name: "Search results" })).toBeVisible();
+});
+
+test("Admin opens the current section and subgroup on direct visits and history changes (ADM-02)", async ({ page }) => {
+  await page.goto("/#/admin/files");
+  const nav = page.getByRole("navigation", { name: "Admin", exact: true });
+  const current = nav.locator('a[aria-current="page"]');
+  await expect(current).toBeInViewport();
+  await expect(current).toHaveText("Drive");
+  await expect(nav.locator("details[open]")).toHaveCount(2);
+  const menu = page.getByRole("button", { name: "Main menu" });
+  await menu.click();
+  await expect(nav).toHaveCount(0);
+  await menu.click();
+  await expect(current).toBeVisible();
+
+  const directory = nav.locator("summary").filter({ hasText: "Directory" });
+  await directory.press("Enter");
+  await expect(nav.getByRole("link", { name: "Drive", exact: true })).toHaveCount(0);
+  await nav.getByRole("link", { name: "Users", exact: true }).click();
+  await expect(current).toHaveText("Users");
+  const search = page.getByRole("searchbox", { name: "Search pages and settings" });
+  await search.fill("data export");
+  await expect(page.getByRole("heading", { name: "Search results" })).toBeVisible();
+  await page.getByRole("main").getByRole("link", { name: /Data export/ }).click();
+  await expect(search).toHaveValue("");
+  await expect(current).toHaveText("Data export");
+  await expect(current).toBeVisible();
+  await page.goBack();
+  await expect(current).toHaveText("Users");
+  await expect(current).toBeVisible();
+});
+
+test("Admin Home previews each section and keeps the full catalog reachable (ADM-02)", async ({ page }) => {
+  await page.goto("/#/admin");
+  const nav = page.getByRole("navigation", { name: "Admin", exact: true });
+  await expect(nav.getByRole("link")).toHaveCount(1);
+  const apps = page.getByRole("main").locator(".ad-card").filter({ has: page.getByRole("heading", { name: "Apps", exact: true }) });
+  await expect(apps.getByRole("link")).toHaveCount(3);
+  await apps.getByRole("button", { name: /View all/ }).click();
+  await expect(apps.getByRole("link", { name: "Drive", exact: true })).toBeVisible();
+  await apps.getByRole("button", { name: "Show less" }).click();
+  await expect(apps.getByRole("link")).toHaveCount(3);
+
+  // Each registered destination must be reachable exactly once through the disclosures.
+  const cards = page.locator(".ad-cards");
+  for (const button of await cards.getByRole("button").all()) await button.click();
+  const hrefs = (links: Locator) => links.evaluateAll((elements) => elements.map((link) => link.getAttribute("href")!));
+  const catalog = await hrefs(cards.getByRole("link"));
+  const destinations: string[] = [];
+  for (const section of await nav.locator(".ad-nav-section").all()) {
+    await section.locator(":scope > summary").click();
+    for (const group of await section.locator(".ad-nav-group").all()) {
+      await group.locator("summary").click();
+      await expect(group.getByRole("link").first()).toBeVisible();
+      destinations.push(...await hrefs(group.getByRole("link")));
+    }
+    destinations.push(...await hrefs(section.locator(":scope > a:visible")));
+  }
+  expect(new Set(destinations).size).toBe(destinations.length);
+  expect(destinations.sort()).toEqual(catalog.sort());
 });
 
 const setting = (page: Page, name: string) => page.locator(".ad-setting").filter({ has: page.getByRole("heading", { name, exact: true }) });
@@ -60,7 +122,7 @@ test("an administrator finds every module's settings and changes the organizatio
   await page.locator(".apps-card").getByRole("link", { name: "Admin", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Welcome to the Admin console" })).toBeVisible();
   // The files module declared its setting; Admin lists it under Drive without having been told.
-  await page.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Drive", exact: true }).click();
+  await openAdminPage(page, "Apps", "Files & documents", "Drive");
   const uploads = setting(page, "Largest upload");
   await expect(uploads.locator(".ad-value")).toHaveText("1024");
   await expect(uploads.locator(".ad-source")).toContainText("Default");
@@ -99,7 +161,7 @@ test("the server's own settings are shown as its environment set them, and are n
   await expect(address).toHaveText(postgres && process.env.WORKSPACE_DATABASE_URL ? "Set" : "Not set");
   if (process.env.WORKSPACE_DATABASE_URL) await expect(page.locator("body")).not.toContainText(process.env.WORKSPACE_DATABASE_URL);
   // Search finds a setting by its name or what it does, in every module.
-  await page.getByLabel("Search settings").fill("upload");
+  await page.getByLabel("Search pages and settings").fill("upload");
   await expect(page.getByRole("heading", { name: "Search results" })).toBeVisible();
   await expect(setting(page, "Largest upload")).toBeVisible();
 });
@@ -110,33 +172,36 @@ test("the console is laid out as Google's, with what is not built yet greyed and
   for (const section of ["Directory", "Devices", "Apps", "Connections", "Security", "Reporting", "Billing", "Account"]) {
     await expect(nav.getByRole("heading", { name: section, exact: true })).toBeVisible();
   }
+  await expandAdmin(page, "Billing");
   // Billing subscriptions are not built: the place is kept, greyed, and says so.
   await expect(nav.getByRole("link", { name: "Subscriptions", exact: true })).toHaveClass(/planned/);
   await nav.getByRole("link", { name: "Subscriptions", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Subscriptions", exact: true })).toBeVisible();
   await expect(page.getByText("No work package brings it yet.")).toBeVisible();
+  await expandAdmin(page, "Directory");
   // Users are the organization module's page, which took the place's id: a workspace of one's own has its one person.
   await expect(nav.getByRole("link", { name: "Users", exact: true })).not.toHaveClass(/planned/);
   await nav.getByRole("link", { name: "Users", exact: true }).click();
   await expect(page.getByRole("table", { name: "Users" }).getByRole("row", { name: /Local user/ })).toContainText("Owner");
   // Apps › Overview lists what this server has: what runs, and what is coming.
-  await nav.getByRole("link", { name: "Overview", exact: true }).click();
+  await openAdminPage(page, "Apps", "Overview");
   const row = (name: string) => page.getByRole("row").filter({ has: page.getByRole("cell", { name, exact: true }) });
   for (const name of ["Drive", "Calendar", "Contacts", "AI models test fixture"]) {
     await expect(row(name).getByRole("cell", { name: "On", exact: true })).toBeVisible();
   }
   // A module's settings are a page under Apps, the server's under Account.
+  await expandAdmin(page, "Account");
   await expect(nav.locator(".ad-nav-section").filter({ hasText: "Account" }).getByRole("link", { name: "Server", exact: true })).toBeVisible();
   // Chat appears once under Apps as "Chat" (never duplicated or labeled with Google's trademark).
+  await expandAdmin(page, "Apps", "Mail, chat & calendar");
   const appsNav = nav.locator(".ad-nav-section").filter({ has: page.getByRole("heading", { name: "Apps", exact: true }) });
   await expect(appsNav.getByRole("link", { name: "Chat", exact: true })).toHaveCount(1);
   await expect(appsNav.getByRole("link", { name: "Google Chat", exact: true })).toHaveCount(0);
 });
 
 test("Developer tools shows the live capability schemas and why a service is unavailable (AGT-01, AGT-08)", async ({ page, request }) => {
-  const admin = page.getByRole("navigation", { name: "Admin", exact: true });
   await page.goto("/#/admin");
-  await admin.getByRole("link", { name: "Developer tools" }).click();
+  await openAdminPage(page, "Security", "Developer tools");
   const catalog = page.getByRole("table", { name: "Capabilities" });
   const search = page.getByRole("searchbox", { name: "Search capabilities" });
   await search.fill("drive.folder.create");
@@ -177,11 +242,11 @@ test("Developer tools shows the live capability schemas and why a service is una
   const reason = `turned ${service.module} off`;
   const turn = (on: boolean) => request.post(`${SERVER}/workspace-api/capabilities/workspace.module.turn`, { data: { module: service.module, on } });
   try {
-    await admin.getByRole("link", { name: "Overview", exact: true }).click();
+    await openAdminPage(page, "Apps", "Overview");
     const row = page.getByRole("row").filter({ has: page.getByRole("cell", { name: service.label, exact: true }) });
     await row.getByRole("switch").click();
     await expect(row).toContainText("Off for everyone");
-    await admin.getByRole("link", { name: "Developer tools" }).click();
+    await openAdminPage(page, "Security", "Developer tools");
     await search.fill(service.id);
     const unavailable = catalog.getByRole("row").filter({ has: page.getByText(service.id, { exact: true }) });
     await expect(unavailable).toContainText("Turned off");

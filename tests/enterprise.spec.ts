@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
+import { openAdminPage } from "./support/admin";
 import { api as accountsApi, call, closeAccounts, prepareAccounts, remove, visit } from "./support/accounts";
 import { SERVER, startEmpty } from "./support/workspace";
 
@@ -20,7 +21,7 @@ test("the audit shows who downloaded a file, filtered by kind and file, and expo
   expect(downloaded.headers()["cache-control"]).toBe("private, no-store");
 
   await page.goto("/#/admin");
-  await page.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Audit and investigation", exact: true }).click();
+  await openAdminPage(page, "Reporting", "Audit and investigation");
   await expect(page.getByText("A copy someone downloaded or printed cannot be taken back.", { exact: false })).toBeVisible();
   await page.getByLabel("Kind", { exact: true }).selectOption({ label: "Downloads" });
   const log = page.getByRole("table", { name: "Audit and investigation" });
@@ -61,7 +62,7 @@ test("removing a member transfers their files to a successor first, with links k
 
     // Hedy removes her in Directory › Users, transferring her Drive to Ada.
     await visit(hedy, "#/admin");
-    await hedy.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Users", exact: true }).click();
+    await openAdminPage(hedy, "Directory", "Users");
     await hedy.getByRole("button", { name: "Remove Katherine Johnson from the organization", exact: true }).click();
     const dialog = hedy.getByRole("dialog", { name: "Remove Katherine Johnson?" });
     await expect(dialog.getByRole("group", { name: "Transfer data" })).toBeVisible();

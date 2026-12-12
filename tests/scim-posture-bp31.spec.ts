@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openAdminPage } from "./support/admin";
 import { call, closeAccounts, prepareAccounts, visit, workIn } from "./support/accounts";
 
 const SCIM_CONTENT_TYPE = "application/scim+json";
@@ -38,7 +39,7 @@ test("BP31: an administrator manages SCIM 2.0 tokens, runs a bulk CSV import wit
     // 1. Admin › Security › SCIM provisioning (desktop 1440x900)
     await hedy.setViewportSize({ width: 1440, height: 900 });
     await visit(hedy, "#/admin");
-    await hedy.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "SCIM provisioning", exact: true }).click();
+    await openAdminPage(hedy, "Security", "Sign-in & accounts", "SCIM provisioning");
     await expect(hedy.getByRole("heading", { name: "SCIM provisioning", level: 1 })).toBeVisible();
     await expect(hedy.getByLabel("SCIM 2.0 base URL", { exact: true })).toContainText(SCIM_BASE);
     await expect(hedy.getByRole("heading", { name: "Department tree ownership" })).toBeVisible();
@@ -94,7 +95,7 @@ test("BP31: an administrator manages SCIM 2.0 tokens, runs a bulk CSV import wit
     expect(afterRevokeRes.status()).toBe(401);
 
     // 2. Admin › Directory › Bulk CSV import wizard
-    await hedy.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Bulk CSV import", exact: true }).click();
+    await openAdminPage(hedy, "Directory", "Bulk CSV import");
     await expect(hedy.getByRole("heading", { name: "Bulk CSV import", level: 1 })).toBeVisible();
     await assertNoOverflow(hedy);
 
@@ -124,7 +125,7 @@ test("BP31: an administrator manages SCIM 2.0 tokens, runs a bulk CSV import wit
     await expect(usersTable).toContainText("CSV Onboarded User");
 
     // 3. Admin › Security › Security posture dashboard
-    await hedy.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Security posture", exact: true }).click();
+    await openAdminPage(hedy, "Security", "Security posture");
     await expect(hedy.getByRole("heading", { name: "Security posture", level: 1 })).toBeVisible();
     await assertNoOverflow(hedy);
 

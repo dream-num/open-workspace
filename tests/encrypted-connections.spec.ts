@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openAdminPage } from "./support/admin";
 import { api, call, closeAccounts, prepareAccounts, visit, workIn } from "./support/accounts";
 
 /*
@@ -19,7 +20,7 @@ test("an administrator requires encrypted connections in Admin, and an unencrypt
     await workIn(hedy, organization.id);
 
     await visit(hedy, "#/admin");
-    await hedy.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Encrypted connections", exact: true }).click();
+    await openAdminPage(hedy, "Security", "Data protection", "Encrypted connections");
     await expect(hedy.getByRole("heading", { name: "Encrypted connections", level: 1 })).toBeVisible();
 
     const posture = hedy.getByRole("table", { name: "Current connection and trusted proxies" });

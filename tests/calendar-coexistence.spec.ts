@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { expect, test } from "@playwright/test";
+import { openAdminPage } from "./support/admin";
 import { api, call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
 import { resetPreferences, setLanguage } from "./support/localization";
 import { startEmpty } from "./support/workspace";
@@ -92,9 +93,7 @@ test("Admin › Apps › Calendar setup, personal link + write opt-in, and leak-
   try {
     // 1. Admin (Hedy) opens Admin › Apps › Calendar and configures a Microsoft 365 provider connection.
     await visit(hedy, "#/admin");
-    const adminNav = hedy.getByRole("navigation", { name: "Admin" });
-    const appsSection = adminNav.locator(".ad-nav-section").filter({ has: hedy.getByRole("heading", { name: "Apps", exact: true }) });
-    await appsSection.getByRole("link", { name: "Calendar", exact: true }).click();
+    await openAdminPage(hedy, "Apps", "Mail, chat & calendar", "Calendar");
     await expect(hedy.getByRole("heading", { name: "Calendar providers", exact: true })).toBeVisible();
 
     // Verify all 4 declared providers appear in the capabilities matrix.

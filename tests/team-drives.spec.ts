@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { openAdminPage } from "./support/admin";
 import type { FileView } from "@open-workspace/core/files";
 import type { TeamDrive } from "@open-workspace/core/team-drives";
 import { api, call, closeAccounts, make, prepareAccounts, remove, visit } from "./support/accounts";
@@ -150,7 +151,7 @@ test("a shared drive retains files when its last manager leaves and an administr
   expect((await ada.request.get(api(`files/${document}`))).status()).toBe(404);
 
   await visit(hedy, "#/admin");
-  await hedy.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Manage shared drives" }).click();
+  await openAdminPage(hedy, "Apps", "Files & documents", "Manage shared drives");
   await hedy.getByRole("searchbox", { name: "Name" }).fill(projectName);
   await hedy.getByRole("checkbox", { name: "No managers" }).check();
   const results = hedy.getByRole("table", { name: "Manage shared drives" });
@@ -290,7 +291,7 @@ test("an administrator turns shared drive creation off and on while a member use
   const [admin, member] = accounts;
   const name = `Research ${Date.now()}`;
   await visit(admin, "#/admin");
-  await admin.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Drive", exact: true }).click();
+  await openAdminPage(admin, "Apps", "Files & documents", "Drive");
   const setting = admin.getByRole("region", { name: "Allow shared drive creation" });
   await setting.getByRole("button", { name: "Change" }).click();
   await setting.getByRole("checkbox").uncheck();

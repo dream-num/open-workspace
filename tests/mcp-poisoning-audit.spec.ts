@@ -1,4 +1,5 @@
 import { expect, test, type APIRequestContext } from "@playwright/test";
+import { openAdminPage } from "./support/admin";
 import { CLIENT_ID, CLIENT_SECRET, startMcpService } from "./support/mcp-service.mjs";
 import { SERVER, startEmpty } from "./support/workspace";
 
@@ -118,7 +119,7 @@ test.describe("BP66 MCP tool poisoning defense, verified presets, and audit acto
       await expect(alertBanner).toHaveCount(0);
 
       // 3. Open Admin › Reporting › Audit and investigation and verify `Acted by` filter + Person/Agent attribution.
-      await page.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Audit and investigation", exact: true }).click();
+      await openAdminPage(page, "Reporting", "Audit and investigation");
       await expect(page.getByRole("heading", { name: "Audit and investigation", exact: true })).toBeVisible();
       const actedBySelect = page.getByRole("combobox", { name: "Acted by" });
       await expect(actedBySelect).toBeVisible();

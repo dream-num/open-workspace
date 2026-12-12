@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { expect, test, type Browser, type Page } from "@playwright/test";
+import { openAdminPage } from "./support/admin";
 import { api, call, closeAccounts, PAGE, prepareAccounts, visit, workIn } from "./support/accounts";
 
 /*
@@ -40,7 +41,7 @@ test("an administrator limits sharing and guest invitations to trusted domains, 
 
     // Open Admin › Security › Trusted domains, add partner.example, and turn on enforcement.
     await visit(hedy, "#/admin");
-    await hedy.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Trusted domains", exact: true }).click();
+    await openAdminPage(hedy, "Security", "Access policies", "Trusted domains");
     await expect(hedy.getByRole("heading", { name: "Trusted domains", level: 1 })).toBeVisible();
     await expect(hedy.getByText("No trusted partner domains are listed yet.")).toBeVisible();
 

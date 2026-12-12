@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openAdminPage } from "./support/admin";
 import { api, call, closeAccounts, PAGE, prepareAccounts, visit, workIn } from "./support/accounts";
 import { startStandInSamlIdp } from "./support/saml-idp";
 
@@ -31,7 +32,7 @@ test("an administrator configures SAML 2.0 SSO and OIDC SSO apps in Admin, a mem
 
     // Open Admin › Security › Single sign-on.
     await visit(hedy, "#/admin");
-    await hedy.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Single sign-on", exact: true }).click();
+    await openAdminPage(hedy, "Security", "Sign-in & accounts", "Single sign-on");
     await expect(hedy.getByRole("heading", { name: "Single sign-on", level: 1 })).toBeVisible();
 
     // 1. Configure a company SAML 2.0 identity provider.
@@ -89,7 +90,7 @@ test("an administrator configures SAML 2.0 SSO and OIDC SSO apps in Admin, a mem
     await expect(sam.getByRole("button", { name: /^Account: Sam Acme/ })).toBeVisible({ timeout: 20_000 });
 
     // 4. Hedy verifies the SAML sign-in audit record in Admin › Reporting › Audit and investigation.
-    await hedy.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Audit and investigation", exact: true }).click();
+    await openAdminPage(hedy, "Reporting", "Audit and investigation");
     await expect(hedy.getByRole("heading", { name: "Audit and investigation", level: 1 })).toBeVisible();
     await hedy.getByLabel("Kind", { exact: true }).selectOption({ label: "SAML sign-in" });
     const auditTable = hedy.getByRole("table", { name: "Audit and investigation" });

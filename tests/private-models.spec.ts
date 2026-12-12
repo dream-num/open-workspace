@@ -1,4 +1,5 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { openAdminPage } from "./support/admin";
 import { LLM_STUB_KEY, startLlmStub } from "./support/llm-stub.mjs";
 import { clearAttention, SERVER } from "./support/workspace";
 
@@ -51,7 +52,7 @@ async function clean(request: APIRequestContext) {
 
 async function openAiModels(page: Page) {
   await page.goto("/#/admin");
-  await page.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "AI models", exact: true }).click();
+  await openAdminPage(page, "Apps", "AI & knowledge", "AI models");
   await expect(page.getByRole("heading", { name: "AI models", level: 1 })).toBeVisible();
 }
 

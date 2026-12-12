@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
+import { openAdminPage } from "./support/admin";
 import { organizationDetails, api, call, closeAccounts, make, PAGE, prepareAccounts, remove, visit, workIn } from "./support/accounts";
 
 /*
@@ -128,7 +129,7 @@ test("Hedy creates the service account Invoices import in Admin, sees its secret
   try {
     // Security › App access control shows the apps people use and the service accounts apart.
     await visit(hedy, "#/admin");
-    await hedy.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "App access control", exact: true }).click();
+    await openAdminPage(hedy, "Security", "Access policies", "App access control");
     await expect(hedy.getByRole("heading", { name: "App access control", level: 1 })).toBeVisible();
     await expect(hedy.getByRole("heading", { name: "Apps people use", level: 2 })).toBeVisible();
     const section = hedy.getByRole("region", { name: "Service accounts" });
@@ -294,7 +295,7 @@ test("a shared drive manager picks a service account, manages its role, and sees
 
     // Admin › Apps › Manage shared drives also lets an administrator pick and add a service account.
     await visit(hedy, "#/admin");
-    await hedy.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Manage shared drives", exact: true }).click();
+    await openAdminPage(hedy, "Apps", "Files & documents", "Manage shared drives");
     await hedy.getByRole("searchbox", { name: "Name" }).fill(driveName);
     await hedy.getByRole("table", { name: "Manage shared drives" }).getByRole("button", { name: driveName, exact: true }).click();
     const adminPicker = hedy.getByRole("combobox", { name: "Choose a person or service account to add" });

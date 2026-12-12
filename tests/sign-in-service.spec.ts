@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { expect, test, type Browser, type Page } from "@playwright/test";
+import { openAdminPage } from "./support/admin";
 import { call, closeAccounts, PAGE, prepareAccounts, signInAs, visit, workIn } from "./support/accounts";
 import { startRelyingParty, type RelyingParty } from "./support/relying-party";
 
@@ -22,7 +23,7 @@ async function admin(browser: Browser) {
   await signInAs(hedy, "Hedy Lamarr");
   await workIn(hedy);
   await visit(hedy, "#/admin");
-  await hedy.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Web and mobile apps", exact: true }).click();
+  await openAdminPage(hedy, "Apps", "Web and mobile apps");
   await expect(hedy.getByRole("heading", { name: "Web and mobile apps", level: 1 })).toBeVisible();
   return hedy;
 }

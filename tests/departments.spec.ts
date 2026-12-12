@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { expect, test, type Browser, type Page } from "@playwright/test";
+import { openAdminPage } from "./support/admin";
 import { api, call, closeAccounts, PAGE, prepareAccounts, visit, workIn } from "./support/accounts";
 
 /*
@@ -38,7 +39,7 @@ test("DAT-04: an administrator builds a 3-level department tree, assigns heads, 
 
     // Open Admin › Directory › Departments
     await visit(hedy, "#/admin");
-    await hedy.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Departments", exact: true }).click();
+    await openAdminPage(hedy, "Directory", "Departments");
     await expect(hedy.getByRole("heading", { name: "Departments", level: 1 })).toBeVisible();
     await expect(hedy.getByText("No departments yet.")).toBeVisible();
 

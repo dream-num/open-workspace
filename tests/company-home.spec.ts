@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { openAdminPage } from "./support/admin";
 import { api, call, closeAccounts, PAGE, prepareAccounts, remove, visit } from "./support/accounts";
 
 /*
@@ -54,7 +55,7 @@ test("SAT-13 an administrator sets the company home in Admin › Sites, and its 
 
     // Step 1. The administrator designates it in Admin › Apps › Sites: the organization owns it from then on.
     await visit(hedy, "#/admin");
-    await hedy.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Sites", exact: true }).click();
+    await openAdminPage(hedy, "Apps", "Files & documents", "Sites");
     await expect(hedy.getByRole("heading", { name: "Sites", level: 1 })).toBeVisible();
     const home = row(hedy, "Company home");
     await home.getByRole("button", { name: /^Designate/ }).click();

@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { expandAdmin, openAdminPage } from "./support/admin";
 import { SERVER, startEmpty } from "./support/workspace";
 
 /*
@@ -26,7 +27,7 @@ test("a flow runs when its event happens, and Admin's reports show its run, the 
 
     // Admin › Reporting › Tasks: the delivery of the event and the flow's run, both done, and the queues.
     await page.goto("/#/admin");
-    const navigation = page.getByRole("navigation", { name: "Admin" });
+    const navigation = await expandAdmin(page, "Reporting");
     await navigation.getByRole("link", { name: "Tasks", exact: true }).click();
     const tasks = page.getByRole("table", { name: "Tasks" });
     await expect(tasks.getByRole("row").filter({ hasText: "automation.run.execute" }).first()).toContainText("Done");
@@ -73,7 +74,7 @@ test("Admin reports show the document tool and its bounded worker queue", async 
   const append = await request.post(api("office.doc.write"), { data: { id, text: "Recorded" } });
   expect(await append.json()).toBe("Draft\nRecorded");
   await page.goto("/#/admin");
-  await page.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Tasks", exact: true }).click();
+  await openAdminPage(page, "Reporting", "Tasks");
   const tasks = page.getByRole("table", { name: "Tasks" });
   await expect(tasks.getByRole("row").filter({ hasText: "office.doc.write" }).first()).toContainText("Done");
   const queues = page.getByRole("table", { name: "Queues" });

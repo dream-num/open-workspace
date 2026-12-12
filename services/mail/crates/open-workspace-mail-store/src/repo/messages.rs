@@ -96,16 +96,6 @@ impl MailStore {
             return Ok(dup);
         }
 
-        // Store raw .eml and attachments in content-addressed blob storage.
-        let raw_blob = self.store_blob("message/rfc822", &input.raw_bytes).await?;
-        let mut att_blobs = Vec::with_capacity(parsed.attachments.len());
-        let mut stored_blob_keys = vec![raw_blob.blob_key.clone()];
-        for att in &parsed.attachments {
-            let b = self.store_blob(&att.content_type, &att.bytes).await?;
-            stored_blob_keys.push(b.blob_key.clone());
-            att_blobs.push((att, b));
-        }
-
         let from_json = serde_json::to_string(&parsed.from).map_err(json_err)?;
         let to_json = serde_json::to_string(&parsed.to).map_err(json_err)?;
         let cc_json = serde_json::to_string(&parsed.cc).map_err(json_err)?;
@@ -120,6 +110,22 @@ impl MailStore {
         let msg_uuid = Uuid::new_v4().to_string();
         let now = Self::now_ms();
         let raw_size = input.raw_bytes.len() as i64;
+
+        // Store raw .eml and attachments in content-addressed blob storage.
+        let raw_blob = self.store_blob("message/rfc822", &input.raw_bytes).await?;
+        let mut att_blobs = Vec::with_capacity(parsed.attachments.len());
+        let mut stored_blob_keys = vec![raw_blob.blob_key.clone()];
+        for att in &parsed.attachments {
+            let b = match self.store_blob(&att.content_type, &att.bytes).await {
+                Ok(blob) => blob,
+                Err(error) => {
+                    let _ = self.release_blob_refs(&stored_blob_keys, now).await;
+                    return Err(error);
+                }
+            };
+            stored_blob_keys.push(b.blob_key.clone());
+            att_blobs.push((att, b));
+        }
 
         let mut candidate_refs: Vec<String> = Vec::new();
         for r in parsed.in_reply_to.iter().chain(parsed.references.iter()) {
@@ -139,7 +145,13 @@ impl MailStore {
         let unread = i32::from(!input.is_seen);
         let res: Result<IngestMessageResult, IngestAbort> = match &self.db {
             DbPool::Sqlite(pool) => {
-                let mut conn = acquire_sqlite_immediate(pool).await?;
+                let mut conn = match acquire_sqlite_immediate(pool).await {
+                    Ok(conn) => conn,
+                    Err(error) => {
+                        let _ = self.release_blob_refs(&stored_blob_keys, now).await;
+                        return Err(error);
+                    }
+                };
 
                 let tx_res: Result<IngestTxOutcome, IngestAbort> = async {
                     // Transactional dedup check under immediate write lock.
@@ -350,8 +362,7 @@ impl MailStore {
                     }
                     Ok(IngestTxOutcome::Duplicate(dup)) => {
                         let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
-                        let _ = self.release_blob_refs(&stored_blob_keys, now).await;
-                        return Ok(dup);
+                        Ok(dup)
                     }
                     Err(e) => {
                         let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
@@ -359,7 +370,9 @@ impl MailStore {
                     }
                 }
             }
-            DbPool::Postgres(pool) => {
+            // Keep early errors inside the transaction result so the cleanup
+            // below also releases staged blobs after a failed membership.
+            DbPool::Postgres(pool) => async {
                 let mut tx = pool.begin().await.map_err(db_err)?;
 
                 // Lock the mailbox row first so concurrent ingest calls without idempotency_key
@@ -374,8 +387,10 @@ impl MailStore {
                 .map_err(db_err)?;
                 let Some(mbx_row) = mbx_opt else {
                     tx.rollback().await.map_err(db_err)?;
-                    let _ = self.release_blob_refs(&stored_blob_keys, now).await;
-                    return Err(MailError::new(ErrorCode::NotFound, "Mailbox not found."));
+                    return Err(IngestAbort::Mail(MailError::new(
+                        ErrorCode::NotFound,
+                        "Mailbox not found.",
+                    )));
                 };
 
                 if let Some(ref idem) = input.idempotency_key {
@@ -384,7 +399,6 @@ impl MailStore {
                             .await?
                     {
                         tx.rollback().await.map_err(db_err)?;
-                        let _ = self.release_blob_refs(&stored_blob_keys, now).await;
                         return Ok(dup);
                     }
                 } else if let Some(dup) = find_dup_rfc_pg(
@@ -397,7 +411,6 @@ impl MailStore {
                 .await?
                 {
                     tx.rollback().await.map_err(db_err)?;
-                    let _ = self.release_blob_refs(&stored_blob_keys, now).await;
                     return Ok(dup);
                 }
 
@@ -405,11 +418,10 @@ impl MailStore {
                 let used: i64 = mbx_row.get("used_bytes");
                 if quota > 0 && used.saturating_add(raw_size) > quota {
                     tx.rollback().await.map_err(db_err)?;
-                    let _ = self.release_blob_refs(&stored_blob_keys, now).await;
-                    return Err(MailError::new(
+                    return Err(IngestAbort::Mail(MailError::new(
                         ErrorCode::Forbidden,
                         "Mailbox quota exceeded.",
-                    ));
+                    )));
                 }
 
                 let thread_id = resolve_and_merge_thread_pg(
@@ -556,7 +568,7 @@ impl MailStore {
                     .await
                     .map_err(db_err)?;
 
-                    tx.commit().await.map_err(db_err)?;
+                    tx.commit().await.map_err(IngestAbort::Commit)?;
                     Ok(IngestMessageResult {
                         message_id: msg_uuid.clone(),
                         rfc_message_id: rfc_id.clone(),
@@ -567,11 +579,18 @@ impl MailStore {
                         duplicate: false,
                     })
                 }
-            }
+            }.await,
         };
 
         let result = match res {
+            Ok(dup) if dup.duplicate => {
+                let _ = self.release_blob_refs(&stored_blob_keys, now).await;
+                return Ok(dup);
+            }
             Ok(ok) => ok,
+            // A lost PostgreSQL commit reply may still mean the row is durable.
+            // Never release blobs that could belong to a committed message.
+            Err(IngestAbort::Commit(e)) => return Err(db_err(e)),
             Err(IngestAbort::Mail(e)) => {
                 let _ = self.release_blob_refs(&stored_blob_keys, now).await;
                 return Err(e);
@@ -2850,6 +2869,7 @@ enum IngestTxOutcome {
 }
 
 enum IngestAbort {
+    Commit(sqlx::Error),
     Mail(MailError),
     Sql(sqlx::Error),
 }

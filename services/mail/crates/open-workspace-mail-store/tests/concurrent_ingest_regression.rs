@@ -38,6 +38,18 @@ fn test_ddl(big: &str) -> String {
     )
 }
 
+async fn assert_blob_refs(store: &MailStore) {
+    let sql = "SELECT COUNT(*) FROM mail_blobs b WHERE b.ref_count <>
+        (SELECT COUNT(*) FROM mail_messages WHERE raw_blob_key = b.blob_key) +
+        (SELECT COUNT(*) FROM mail_attachments WHERE blob_key = b.blob_key)
+        OR (b.ref_count = 0) <> (b.unreferenced_at IS NOT NULL)";
+    let mismatches: i64 = match store.db() {
+        DbPool::Sqlite(pool) => sqlx::query_scalar(sql).fetch_one(pool).await.unwrap(),
+        DbPool::Postgres(pool) => sqlx::query_scalar(sql).fetch_one(pool).await.unwrap(),
+    };
+    assert_eq!(mismatches, 0, "raw and attachment references must balance");
+}
+
 async fn assert_counts(store: &MailStore, folders: &[&FolderRecord], total: i64, unread: i64) {
     for folder in folders {
         let actual = store
@@ -132,19 +144,30 @@ async fn assert_concurrent_ingest_idempotent(
     assert_eq!(page.total, 1, "expected exactly 1 stored message in INBOX");
     let folders = [&inbox, &label];
     assert_counts(&store, &folders, 1, 1).await;
+    assert_blob_refs(&store).await;
 
     // Fail after linking the primary folder and label. Retrying the same
     // message without the missing label must use the rolled-back UIDs.
-    input.raw_bytes =
-        b"From: sender@ext.test\r\nMessage-ID: <seen@ext.test>\r\n\r\nSeen\r\n".to_vec();
+    input.raw_bytes = concat!(
+        "From: sender@ext.test\r\nMessage-ID: <seen@ext.test>\r\n",
+        "Content-Type: multipart/mixed; boundary=test\r\n\r\n",
+        "--test\r\nContent-Type: text/plain\r\n\r\nSeen\r\n",
+        "--test\r\nContent-Type: application/octet-stream\r\n",
+        "Content-Disposition: attachment; filename=a.bin\r\n",
+        "Content-Transfer-Encoding: base64\r\n\r\nAAEC\r\n--test--\r\n",
+    )
+    .as_bytes()
+    .to_vec();
     input.idempotency_key = None;
     input.is_seen = true;
     input.label_ids.push("missing".into());
     assert!(store.ingest_message(input.clone()).await.is_err());
     assert_counts(&store, &folders, 1, 1).await;
+    assert_blob_refs(&store).await;
     input.label_ids.pop();
     let added = store.ingest_message(input).await.unwrap();
     assert_eq!(added.imap_uid, inbox.next_uid + 1);
+    assert_blob_refs(&store).await;
     assert_counts(&store, &folders, 2, 1).await;
 
     // Flags belong to the message, so changing one membership affects both counts.

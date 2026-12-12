@@ -31,7 +31,7 @@ export async function fixture(stores?: Stores) {
   const access = calendarAccess(calendarRepository, undefined, async () => undefined, async () => true);
   const notes: NotificationRequest[] = [], withdrawn: string[] = [];
   const state = { at: Date.UTC(2026, 11, 1), primary: "member@example.test", refreshes: 0, unauthorized: 0,
-    scope: "", challenge: "", revoke: false, outage: false, offline: true, wait: undefined as Promise<void> | undefined };
+    scope: "", challenge: "", revoke: false, outage: false, offline: true, calendarList: undefined as Promise<void> | undefined, wait: undefined as Promise<void> | undefined };
   const time = createTimeService({ clock: { now: () => instant(state.at) } });
   const worker = () => {
     const service = createCalendarCoexistence({ repository, calendarRepository, access, events, time, secrets: () => secrets,
@@ -59,7 +59,10 @@ export async function fixture(stores?: Stores) {
           return Response.json({}, { status: 401 });
         }
         if (String(url).includes("/freeBusy")) return Response.json({ calendars: { primary: { busy: [] } } });
-        if (String(url).includes("/calendarList?")) return Response.json({ items: [{ id: "secondary", summary: "Review" }] });
+        if (String(url).includes("/calendarList?")) {
+          await state.calendarList;
+          return Response.json({ items: [{ id: "secondary", summary: "Review" }] });
+        }
         return Response.json({ items: [], nextSyncToken: "cursor" });
       } });
     return async (id: string, input: Record<string, unknown> = {}, context = caller) =>

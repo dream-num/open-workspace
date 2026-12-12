@@ -411,7 +411,18 @@ export function createLiveHub(options: {
         }
         continue;
       }
-      for (const event of missed.reverse()) deliver(event);
+      const batch = missed.reverse().map(event => ({ event, read: readsFor(event) }));
+      for (const connection of connections) {
+        if (!batch.length || connection.workspace !== workspace) continue;
+        enqueue(connection, async () => {
+          for (const { event, read } of batch) {
+            if (connection.closed) return;
+            if (connection.recent.has(event.id) || !typeMatches(connection.types, event.type)) continue;
+            const approval = await approvalFor(connection, read);
+            if (approval) sendEvent(connection, event, approval);
+          }
+        });
+      }
     }
   }
 

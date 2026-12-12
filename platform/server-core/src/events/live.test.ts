@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { Principal } from "@open-workspace/core/api";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import { readLiveClientMessage, typeMatches, type LiveServerMessage } from "@open-workspace/core/live";
+import { LIVE_PING_SECONDS, readLiveClientMessage, typeMatches, type LiveServerMessage } from "@open-workspace/core/live";
 import type { WorkspaceRole } from "@open-workspace/core/organization";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { Authorization } from "../authorization.ts";
@@ -473,6 +473,30 @@ test("an identity that expires during the resource lookup needs a new read decis
   await settle();
   assert.equal(batches, 2);
   assert.deepEqual(readers.map(reader => reader.end.events()), [[], []]);
+});
+
+test("a stalled credential lookup times out and its waiting delivery sends no data", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let time = 0;
+  const { hub, publish } = workspace({ now: () => time });
+  let release!: () => void, started!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const checking = new Promise<void>(resolve => { started = resolve; });
+  const end = peer();
+  const ada = person("ada", "owner");
+  const connection = hub.open(ada, end, { channel: "page", credentials: "ada", again: async () => {
+    started(); await held; return ada;
+  } })!;
+  connection.receive(JSON.stringify({ type: "subscribe", types: ["notes.*"] }));
+  try {
+    time = 5_000;
+    await publish("ada", "notes.board.cleared", "waiting for identity");
+    await checking;
+    t.mock.timers.tick(LIVE_PING_SECONDS * 1000);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.deepEqual(end.messages.map(message => message.type), ["reset"]);
+    assert.equal(end.state.closed?.code, 1013);
+  } finally { release(); hub.close(); }
 });
 
 test("refreshing a valid session cannot renew an older conversation read decision", async () => {

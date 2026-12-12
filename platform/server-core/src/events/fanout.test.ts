@@ -95,3 +95,21 @@ test("a machine that cannot catch up everything it missed tells its connections 
   assert.deepEqual(olga.names(), []);
   assert.equal(olga.messages.at(-1)?.type, "reset");
 });
+
+test("bus recovery replays a full page in order even when it overlaps earlier deliveries", async () => {
+  const network = createBusNetwork();
+  const outbox = memoryOutbox();
+  const first = machine("first", outbox, network);
+  const second = machine("second", outbox, network);
+  const reader = connect(second.hub);
+  await first.events.publish(ada, "notes.board.cleared", { name: "already received" });
+  await settle();
+  network.stop();
+  for (let i = 0; i < 205; i++) await first.events.publish(ada, "notes.board.cleared", { name: String(i) });
+  const expected = (await outbox.list({ workspace: "acme", limit: 300 })).reverse()
+    .map(event => (event.data as { name: string }).name).filter(name => name !== "already received");
+  network.start();
+  await settle();
+  assert.deepEqual(reader.names(), ["already received", ...expected]);
+  assert.ok(reader.messages.every(message => message.type === "event"));
+});

@@ -80,6 +80,15 @@ test("Office comments keep uploaded media and Drive permissions, emoji at the ca
     finally { await preview.close(); }
     const video = rootRow.locator("video");
     await expect.poll(() => video.evaluate((video: HTMLVideoElement) => video.readyState)).toBeGreaterThanOrEqual(1);
+    const startedAt = await video.evaluate(async (player: HTMLVideoElement) => {
+      player.muted = true;
+      const time = player.currentTime;
+      await player.play();
+      return time;
+    });
+    await expect.poll(() => video.evaluate((player: HTMLVideoElement) => player.currentTime)).toBeGreaterThan(startedAt);
+    await video.evaluate((player: HTMLVideoElement) => player.pause());
+    await expect(video).toHaveJSProperty("paused", true);
     expect((await list(grace)).threads[0].comments[0].attachments[0]).toEqual({ state: "restricted" });
 
     await call(ada, "drive.access.grant", { id: privateFile, subject: { kind: "user", id: graceId }, role: "viewer" });

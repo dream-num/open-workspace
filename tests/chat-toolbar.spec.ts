@@ -1,5 +1,5 @@
 import type { ChatEmojiList, ConversationView } from "@open-workspace/chat-contracts";
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page, type Request } from "@playwright/test";
 import { api, call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
 
 /*
@@ -450,9 +450,6 @@ test.describe("Chat message toolbar and More menu (LK5: CHAT-139 to CHAT-146)", 
       const organization = picker.getByRole("button", { name: "Custom", exact: true });
       await trigger.click();
       await expect(picker.locator("img")).toHaveCount(0);
-      const loadedArt = await ada.evaluate(() => performance.getEntriesByType("resource")
-        .filter(entry => /\/emoji\/(fluent|blob)\//.test(entry.name)).length);
-      expect(loadedArt).toBe(0);
       await organization.click();
       const upload = picker.getByRole("button", { name: "Upload emoji" });
       await upload.click();
@@ -519,6 +516,12 @@ test.describe("Chat message toolbar and More menu (LK5: CHAT-139 to CHAT-146)", 
     const context = await browser.newContext({
       viewport: { width: 390, height: 844 }, hasTouch: true, storageState: await grace.context().storageState(),
     });
+    // The full workspace can fill the browser's resource timing buffer before the picker opens.
+    const artwork: string[] = [];
+    const trackArt = (request: Request) => {
+      if (/\/emoji\/(fluent|blob)\//.test(request.url())) artwork.push(request.url());
+    };
+    grace.on("request", trackArt);
     try {
       await call(grace, "localization.preferences.update", { changes: { uiLocale: { value: "zh-CN", expectedVersion: initial.version } } });
       await visit(grace, `#/chat/c/${room.id}`);
@@ -526,6 +529,7 @@ test.describe("Chat message toolbar and More menu (LK5: CHAT-139 to CHAT-146)", 
       const picker = grace.getByRole("dialog", { name: "表情符号", exact: true });
       await expect(picker.locator(".ch-emoji-grid button")).toHaveCount(48);
       await test.info().attach("Emoji-ZH", { body: await picker.screenshot(), contentType: "image/png" });
+      expect(artwork).toHaveLength(0);
       for (const label of ["动态", "3D"]) {
         await picker.getByRole("button", { name: label, exact: true }).click();
         const art = picker.locator(".ch-emoji-grid img");
@@ -534,8 +538,7 @@ test.describe("Chat message toolbar and More menu (LK5: CHAT-139 to CHAT-146)", 
         const collection = label === "3D" ? "3D" : "Animated";
         await test.info().attach(collection + "-ZH", { body: await picker.screenshot(), contentType: "image/png" });
         if (label === "动态") {
-          const loaded = await grace.evaluate(() => performance.getEntriesByType("resource").filter(entry => /\/emoji\/(fluent|blob)\//.test(entry.name)).length);
-          expect(loaded).toBe(20);
+          expect(artwork).toHaveLength(20);
         }
         for (const [category, key] of [["笑脸", "Smiles"], ["互动", "Gestures"], ["心情", "Moods"], ["庆祝", "Party"]]) {
           await picker.getByRole("button", { name: category, exact: true }).click();
@@ -554,6 +557,7 @@ test.describe("Chat message toolbar and More menu (LK5: CHAT-139 to CHAT-146)", 
       await mobile.locator(".ch-emoji-grid img").evaluateAll(elements => Promise.all(elements.map(image => (image as HTMLImageElement).decode())));
       await test.info().attach("Phone-ZH", { body: await phone.screenshot(), contentType: "image/png" });
     } finally {
+      grace.off("request", trackArt);
       await context.close();
       const version = (await preferences()).preferences.uiLocale.version;
       if (initial.own) await call(grace, "localization.preferences.update", { changes: { uiLocale: { value: initial.own, expectedVersion: version } } });

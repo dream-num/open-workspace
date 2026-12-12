@@ -1212,6 +1212,7 @@ async function seeded() {
     createdAt: now + 14,
   });
   const chat = sqliteChat(database);
+  await chat.addEmoji("default", { id: "wave", name: "wave", creator: "u-ada", status: "approved", blob: "wave.gif" });
   await chat.putConversation({
     workspace: "default", id: "studio", kind: "space", name: "Studio", room: "!studio:matrix.test", allowsGuests: false, discoverable: false, historyEnabled: false,
     settings: { membersMayAdd: false, everyone: "managers" }, createdBy: "u-ada", createdAt: now, changedAt: now, lastPosition: 1, lastActivityAt: now, version: 1,
@@ -1221,7 +1222,7 @@ async function seeded() {
     history: { mode: "all" }, state: "pending", createdAt: now,
   });
   await chat.putMember({ workspace: "default", conversation: "studio", user: "u-ada", role: "manager", state: "active", firstPosition: 1,
-    history: { mode: "all" }, addedAt: now, notify: "default", muted: false, starred: false, changedAt: now });
+    history: { mode: "all" }, addedAt: now, notify: "default", muted: false, conversationPausedUntil: now + 60_000, starred: false, changedAt: now });
   await chat.putSection({ workspace: "default", id: "sec-move-1", user: "u-ada", name: "Core", position: 0, collapsed: false, createdAt: now, changedAt: now });
   await chat.setSectionItem("default", "u-ada", "studio", "sec-move-1", now);
   await chat.putMessage({ workspace: "default", conversation: "studio", id: "report", eventId: "$report", position: await chat.nextPosition("default"),
@@ -1701,7 +1702,7 @@ function expectedTables() {
     { table: "meet_agent_acts", rows: 0 }, { table: "meet_minutes_posts", rows: 1 }, { table: "meet_action_followups", rows: 1 },
     { table: "meet_attendee_agents", rows: 1 }, { table: "meet_attendee_notes", rows: 1 },
     { table: "meet_external_invites", rows: 1 }, { table: "meet_user_preferences", rows: 1 },
-    { table: "chat_mention_holds", rows: 0 }, { table: "chat_forward_rules", rows: 1 }, { table: "chat_forward_operations", rows: 1 }, { table: "chat_forward_deliveries", rows: 2 },
+    { table: "chat_emojis", rows: 1 }, { table: "chat_mention_holds", rows: 0 }, { table: "chat_forward_rules", rows: 1 }, { table: "chat_forward_operations", rows: 1 }, { table: "chat_forward_deliveries", rows: 2 },
     { table: "chat_conversations", rows: 1 }, { table: "chat_members", rows: 1 }, { table: "chat_counters", rows: 1 }, { table: "chat_messages", rows: 1 },
     { table: "chat_mentions", rows: 1 }, { table: "chat_files", rows: 1 }, { table: "chat_reactions", rows: 0 }, { table: "chat_reads", rows: 0 },
     { table: "chat_follows", rows: 0 }, { table: "chat_notifications", rows: 0 }, { table: "chat_pauses", rows: 0 }, { table: "chat_streams", rows: 1 },
@@ -1977,6 +1978,7 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await moved.findFileWorkspace("sheet"), await before.findFileWorkspace("sheet"));
   assert.deepEqual(await moved.marks("default", "u-grace"), { folder: { starred: true } });
   const [chatBefore, chatMoved] = [sqliteChat(source), postgresChat(target)];
+  assert.deepEqual(await chatMoved.emoji("default", "wave"), await chatBefore.emoji("default", "wave"));
   assert.deepEqual(await chatMoved.conversation("default", "studio"), await chatBefore.conversation("default", "studio"));
   assert.equal((await chatMoved.conversation("default", "studio"))?.historyEnabled, false);
   assert.deepEqual(await chatMoved.invitationsForUser("default", "u-grace", "pending"), await chatBefore.invitationsForUser("default", "u-grace", "pending"));

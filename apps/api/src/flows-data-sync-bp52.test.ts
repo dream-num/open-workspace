@@ -244,7 +244,7 @@ async function startWorld(t: TestContext, engine: "sqlite" | "postgres") {
 
   return {
     server, pgUrl, tasks, ada, salesAdmin, eastUser, westUser, engUser, guest,
-    ok, fail, tool, setOrgSetting,
+    ok, fail, tool, setOrgSetting, nowMs,
     advanceDays(days: number) { currentMs += days * 24 * 60 * 60 * 1000; },
     setIso(iso: string) { currentMs = Date.parse(iso); },
   };
@@ -771,6 +771,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(syncNowRes.flowId, syncFlow.id);
     const syncNowRun = await waitForRun(ok, syncNowRes.runId, eastUser);
     assert.equal(syncNowRun.state, "done");
+    assert.equal(syncNowRun.at, world.nowMs(), "run history and retention use the same clock");
 
     // Finding 8A: Person-owned flow CANNOT be triggered via sync.now by another file editor (westUser) or even org admin!
     await ok("drive.access.grant", { id: targetSheet.id, subject: { kind: "user", id: "westuser" }, role: "editor" }, eastUser);

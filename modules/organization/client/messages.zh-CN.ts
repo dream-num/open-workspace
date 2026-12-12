@@ -1,5 +1,7 @@
 // The organization pages' messages in Simplified Chinese.
 export default {
+  "organization.app.groups.name": "群组",
+  "organization.app.groups.description": "浏览组织群组、讨论和协作收件箱，管理自己拥有的群组。",
   "organization.groups.itLockedBadge": "IT 策略锁定",
   "organization.groups.membershipLocked": "此群组绑定了 IT 策略例外（{settings}），成员增删已锁定为仅限 IT 管理员操作。",
   "organization.account.created": "创建于 {date}",
@@ -100,7 +102,7 @@ export default {
   "organization.roles.count": "{count, plural, other {# 位用户}}",
   "organization.roles.guest": "处理与其共享的内容。访客看不到组织的人员和群组。",
   "organization.roles.held": "担任者",
-  "organization.roles.lead": "您组织中的角色及其担任者。请在“目录 › 用户”中为人员分配角色。",
+  "organization.roles.lead": "您组织中的角色及其担任者。请在“组织与成员 › 用户”中为人员分配角色。",
   "organization.roles.may": "可以",
   "organization.roles.member": "在组织中工作：创建和共享文件，查看组织的人员和群组。",
   "organization.roles.owner": "可执行管理员的所有操作，并可设立或更改所有者。组织始终保留至少一位所有者。",

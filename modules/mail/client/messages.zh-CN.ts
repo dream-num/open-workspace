@@ -242,6 +242,8 @@ export default {
   "mail.vacation.save": "保存更改",
   "mail.web.loading": "正在加载…",
   "mail.web.notReady": "邮件尚未就绪",
+  "mail.web.serverMissing": "组织尚未配置邮件服务器。管理员可前往“管理控制台 › 应用 › 邮件、聊天与日历 › 邮件”设置。",
+  "mail.web.hostingUnavailable": "当前部署不提供自托管邮件服务。",
   "mail.web.notSetUp": "邮件尚未设置",
   "mail.web.noMailbox": "你还没有邮箱",
   "mail.web.noMailboxHint": "管理员可在“管理 › 应用 › 邮件”中为你分配邮箱，或将你加入共享邮箱。",

@@ -239,6 +239,8 @@ export default {
   "mail.vacation.save": "Save changes",
   "mail.web.loading": "Loading…",
   "mail.web.notReady": "Mail is not ready",
+  "mail.web.serverMissing": "The organization has no mail server. An administrator sets one in Admin › Apps › Mail.",
+  "mail.web.hostingUnavailable": "This deployment does not offer self-hosted mail.",
   "mail.web.notSetUp": "Mail is not set up",
   "mail.web.noMailbox": "You have no mailbox yet",
   "mail.web.noMailboxHint": "An administrator gives you one in Admin › Apps › Mail, or makes you a member of a shared mailbox.",

@@ -7,6 +7,7 @@ registerMessages("organization", { "en-US": () => import("./messages"), "zh-CN":
 
 export const groups: AppManifest = {
   id: "groups",
+  messages: "organization",
   name: "Groups",
   color: "#1a73e8",
   icon: Users,

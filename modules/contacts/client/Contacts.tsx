@@ -546,7 +546,10 @@ export default function Contacts({ app, route }: AppPageProps) {
               onSelect={setChosen} onAll={() => void selectAll().catch(cause => setError(errorText(cause)))} onOpen={row => openDetail(row.id)}
               onEdit={row => { setSelected(row); open("edit"); }} onStar={row => void change(() => toggleStar(row))}
               onError={() => setError(t("contacts.copyFailed"))} onAction={(value, row) => { open(value); if (value === "export") setExportScope(row || chosen.length ? "selected" : "all"); }}/> : !loading && <div className="ct-empty"><ContactIcon size={48}/><h2>{t(query ? "contacts.noSearch" : "contacts.empty")}</h2>
-              {!query && <><button onClick={() => open("create")}>{t("contacts.create")}</button><button onClick={() => open("import")}>{t("contacts.import")}</button></>}</div>}
+              {!query && <div className="ct-empty-actions">
+                <button className="ct-primary" onClick={() => open("create")}>{t("contacts.create")}</button>
+                <button onClick={() => open("import")}>{t("contacts.import")}</button>
+              </div>}</div>}
             {loading && <p role="status">{t("contacts.loading")}</p>}
             {page.next && <button disabled={loading} onClick={() => void more()}>{t("contacts.more")}</button>}
           </>}

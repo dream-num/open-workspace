@@ -14,6 +14,7 @@ export interface GoogleGrant {
   refreshToken: string;
   expiresAt: number;
   renewedAt?: number;
+  refreshing?: { id: string; until: number };
   clientId: string;
   primary: string;
   write: boolean;

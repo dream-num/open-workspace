@@ -237,6 +237,7 @@ jobs:
       - name: Replay the corpus on one and two Search nodes and force failures
         env:
           CHAT_BENCH_REPLICAS: '1'
+          CHAT_BENCH_REPLICA_WRITES: '1'
           CHAT_BENCH_SNAPSHOT_IMPORT: ${{ runner.temp }}/chat-search-corpus
           CHAT_BENCH_EDIT_INDEX: ${{ inputs.edit_index && '1' || '0' }}
         run: |

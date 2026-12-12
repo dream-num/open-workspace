@@ -46,11 +46,33 @@ export function serveChatSearch(replicas: SearchReplicas, repository: ChatReposi
     // A poll is not a freshness guarantee. Compare with the committed counter on every search,
     // including an empty search and the first request after an edit, recall or node restart.
     const cursor = checkpoints.get(workspace);
-    if (cursor === undefined || cursor !== await repository.latestProviderSeq(workspace)) return;
-    if (stopped || indexes.get(workspace) !== index) return;
+    if (cursor === undefined) return;
+    const gap = await repository.latestProviderSeq(workspace) - cursor;
+    if (stopped || indexes.get(workspace) !== index || gap < 0 || gap > limit) return;
     indexes.delete(workspace);
     indexes.set(workspace, index);
-    return index.search(rooms, tokens, before, limit);
+    if (!gap) return index.search(rooms, tokens, before, limit);
+
+    // A busy room can keep the writer behind indefinitely. Read at most one page of
+    // events pending indexing by sequence, including redactions in every room.
+    const tail = await repository.providerSearchChanges(workspace, cursor, gap);
+    if (stopped || indexes.get(workspace) !== index || tail.length !== gap || tail.at(-1)?.seq !== cursor + gap) return;
+    const removed = new Set(tail.flatMap(row => row.remove ? [row.remove] : []));
+    const allowed = new Set(rooms);
+    const recent: Candidates = [];
+    for (const row of tail.reverse()) {
+      if (before !== undefined && row.seq >= before || !allowed.has(row.room) || removed.has(row.eventId)) continue;
+      const text = row.searchText;
+      if (text !== undefined && tokens.every(token => text.includes(token))) {
+        recent.push({ room: row.room, eventId: row.eventId, seq: row.seq });
+      }
+    }
+    if (recent.length === limit) return recent;
+    // A concurrent commit can advance the native reader between the counter read
+    // and the search. Never return those events both here and from the tail.
+    const upper = Math.min(before ?? cursor + 1, cursor + 1);
+    const older = await index.search(rooms, tokens, upper, limit - recent.length + removed.size);
+    return recent.concat(older.filter(hit => !removed.has(hit.eventId))).slice(0, limit);
   });
 
   async function release(workspace: string) {

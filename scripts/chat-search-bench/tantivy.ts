@@ -19,7 +19,7 @@ function trigrams(text: string): Set<string> {
 }
 
 /** A disposable benchmark index. The Chat service still authorizes and hydrates every result. */
-export function createTantivyCandidateStore(directory: string) {
+export function createTantivyCandidateStore(directory: string, candidateBudgetMs = Infinity) {
   const binding = createSearchEngine({ directory, writerHeapBytes: 64 * 1024 * 1024 });
   if (!binding) throw new Error("Build the native search binding with node scripts/build-engines.mjs.");
   const engine = binding;
@@ -134,7 +134,9 @@ export function createTantivyCandidateStore(directory: string) {
       const result: Hit[] = [];
       const size = Math.max(32, Math.min(limit, 256));
       let before = beforeSeq;
+      const deadline = performance.now() + candidateBudgetMs;
       for (;;) {
+        if (!result.length && performance.now() >= deadline) throw new Error("Chat candidate time budget exhausted");
         const hits = await read(() => engine.search(workspace, [], {
           places: rooms, updatedTo: before, ...(gram !== undefined && { aclTokens: [gram] }),
         }, size));

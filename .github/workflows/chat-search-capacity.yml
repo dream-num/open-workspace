@@ -2,6 +2,10 @@ name: Chat search capacity
 on:
   workflow_dispatch:
     inputs:
+      extended:
+        description: Compare pg_trgm and both Tantivy providers with indexed message lookup, Chinese queries and concurrent writes
+        type: boolean
+        default: false
       edit_index:
         description: Measure HTTP requests with an index on edited message event IDs
         type: boolean
@@ -51,7 +55,7 @@ jobs:
           pg_dump --version
           pg_restore --version
       - &pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6
       - &node
         uses: actions/setup-node@v4
         with:
@@ -67,12 +71,12 @@ jobs:
         uses: actions/cache@v4
         with:
           path: engines/search/search.node
-          key: chat-capacity-linux-x64-search-v1-${{ hashFiles('engines/Cargo.lock', 'engines/Cargo.toml', 'engines/search/**') }}
+          key: chat-capacity-linux-x64-search-chat-v2-${{ hashFiles('engines/Cargo.lock', 'engines/Cargo.toml', 'engines/search/**') }}
       - &build
         name: Build the native search engine
         if: steps.native.outputs.cache-hit != 'true'
         run: |
-          cargo build --manifest-path engines/Cargo.toml -p ow-engine-search --release --locked --target-dir "$RUNNER_TEMP/search-build"
+          cargo build --manifest-path engines/Cargo.toml -p ow-engine-search --features chat-bench --release --locked --target-dir "$RUNNER_TEMP/search-build"
           cp "$RUNNER_TEMP/search-build/release/libow_engine_search.so" engines/search/search.node
       - name: Check candidate order and visibility on a small corpus
         env:
@@ -81,9 +85,23 @@ jobs:
           CHAT_BENCH_SAMPLES: '8'
         run: |
           node --test scripts/chat-search-bench/tantivy-parity.ts
+          CHAT_BENCH_BACKEND=chat node --test scripts/chat-search-bench/tantivy-parity.ts
           CHAT_BENCH_SNAPSHOT_EXPORT="$RUNNER_TEMP/chat-search-smoke-corpus" node --test --test-reporter=spec scripts/chat-search-bench/run.ts
           CHAT_BENCH_SNAPSHOT_IMPORT="$RUNNER_TEMP/chat-search-smoke-corpus" node --test --test-reporter=spec scripts/chat-search-bench/run.ts | tee "$RUNNER_TEMP/chat-search-smoke.log"
           grep -Fq '"event":"complete","cells":54' "$RUNNER_TEMP/chat-search-smoke.log"
+        shell: bash
+      - name: Check short queries, timings and edited messages on the dedicated index
+        if: inputs.extended
+        env:
+          CHAT_BENCH_ROOMS: '4'
+          CHAT_BENCH_PER_ROOM: '1000'
+          CHAT_BENCH_EXTENDED: '1'
+          CHAT_BENCH_SAMPLES: '32'
+          CHAT_BENCH_BACKEND: chat
+          CHAT_BENCH_SNAPSHOT_IMPORT: ${{ runner.temp }}/chat-search-smoke-corpus
+        run: |
+          node --test --test-reporter=spec scripts/chat-search-bench/run.ts | tee "$RUNNER_TEMP/chat-search-native-smoke.log"
+          grep -Fq '"event":"complete","cells":100,"censored":0' "$RUNNER_TEMP/chat-search-native-smoke.log"
         shell: bash
       - name: Generate and verify 100 rooms with 200,000 messages each
         env:
@@ -114,11 +132,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { backend: sql, scope: room, report: sql-room }
-          - { backend: sql, scope: all, report: sql-all }
-          - { backend: pg_trgm, report: pg_trgm }
-          - { backend: tantivy, report: tantivy }
+        include: >-
+          ${{ fromJSON(inputs.extended &&
+            '[{"backend":"pg_trgm","report":"pg_trgm"},{"backend":"tantivy","report":"tantivy"},{"backend":"chat","report":"chat"}]' ||
+            '[{"backend":"sql","scope":"room","report":"sql-room"},{"backend":"sql","scope":"all","report":"sql-all"},{"backend":"pg_trgm","report":"pg_trgm"},{"backend":"tantivy","report":"tantivy"}]') }}
     services: *services
     steps:
       - *checkout
@@ -133,17 +150,30 @@ jobs:
         with:
           name: chat-search-corpus
           path: ${{ runner.temp }}/chat-search-corpus
+      - name: Read CPU and block I/O counters for the PostgreSQL container
+        if: inputs.extended
+        env:
+          POSTGRES_SERVICE: ${{ job.services.postgres.id }}
+        run: |
+          pid=$(docker inspect --format '{{.State.Pid}}' "$POSTGRES_SERVICE")
+          group=$(awk -F: '$1 == "0" { print $3 }' "/proc/$pid/cgroup")
+          test -n "$group" && test "$group" != "/" || exit 1
+          test -r "/sys/fs/cgroup$group/cpu.stat"
+          test -r "/sys/fs/cgroup$group/io.stat"
+          echo "CHAT_BENCH_PG_CGROUP=/sys/fs/cgroup$group" >> "$GITHUB_ENV"
       - name: Restore the corpus and measure search, writes and visibility
         env:
           CHAT_BENCH_SNAPSHOT_IMPORT: ${{ runner.temp }}/chat-search-corpus
           CHAT_BENCH_BACKEND: ${{ matrix.backend }}
           CHAT_BENCH_SCOPE: ${{ matrix.scope }}
+          CHAT_BENCH_EXTENDED: ${{ inputs.extended && '1' || '0' }}
           CHAT_BENCH_EDIT_INDEX: ${{ inputs.edit_index && '1' || '0' }}
         run: |
           timeout --kill-after=30s 335m node --test --test-reporter=spec scripts/chat-search-bench/run.ts | tee "$RUNNER_TEMP/chat-search-$CHAT_BENCH_BACKEND.log"
           cells=18
           if [[ -n "$CHAT_BENCH_SCOPE" ]]; then cells=9; fi
-          grep -Fq "\"event\":\"complete\",\"cells\":$cells," "$RUNNER_TEMP/chat-search-$CHAT_BENCH_BACKEND.log"
+          if [[ "$CHAT_BENCH_EXTENDED" == 1 ]]; then cells=100; fi
+          grep -F '"event":"complete"' "$RUNNER_TEMP/chat-search-$CHAT_BENCH_BACKEND.log" | grep -Fq "\"expected\":$cells,"
         shell: bash
       - uses: actions/upload-artifact@v4
         if: always()

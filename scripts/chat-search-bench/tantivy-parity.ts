@@ -3,11 +3,14 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { createChatIndexStore } from "./chat-index.ts";
 import { createTantivyCandidateStore, type CandidateEvent } from "./tantivy.ts";
+
+const createStore = process.env.CHAT_BENCH_BACKEND === "chat" ? createChatIndexStore : createTantivyCandidateStore;
 
 test("Chat candidates preserve literal substring matching, recency and recall across pages", async t => {
   const directory = await mkdtemp(join(tmpdir(), "chat-tantivy-"));
-  const store = createTantivyCandidateStore(directory);
+  const store = createStore(directory);
   t.after(async () => {
     try { await store.close(); } finally { await rm(directory, { recursive: true, force: true }); }
   });
@@ -33,6 +36,8 @@ test("Chat candidates preserve literal substring matching, recency and recall ac
       .map(({ room, eventId, seq }) => ({ room, eventId, seq }));
     assert.deepEqual(await store.searchProviderEvents("w", rooms, tokens, before, limit), expected);
   }
+  await check(["\u5317"]);
+  await check(["\u5317\u4eac"]);
   await check(["ababa"]);
   await check(["ababa", "old"], ["r", "other"]);
   await check(["ababa", "old"], ["r", "other"], 3);
@@ -47,6 +52,8 @@ test("Chat candidates preserve literal substring matching, recency and recall ac
   const recalled = rows.splice(1, 1)[0];
   await store.remove(recalled.workspace, recalled.room, recalled.eventId);
   await store.commit();
+  await check(["\u5317"]);
+  await check(["\u5317\u4eac"]);
   await check(["ababa"]);
   await check(["edited"]);
   assert.equal((await store.stats("w")).docs, rows.filter(row => row.workspace === "w").length);
@@ -54,7 +61,7 @@ test("Chat candidates preserve literal substring matching, recency and recall ac
 
 test("concurrent Chat searches stay ordered while new batches publish", async t => {
   const directory = await mkdtemp(join(tmpdir(), "chat-tantivy-write-"));
-  const store = createTantivyCandidateStore(directory);
+  const store = createStore(directory);
   t.after(async () => {
     try { await store.close(); } finally { await rm(directory, { recursive: true, force: true }); }
   });

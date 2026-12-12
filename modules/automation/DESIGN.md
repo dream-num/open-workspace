@@ -20,6 +20,8 @@ The server ships the unmodified [schema at v1.0.0, commit 9de4c031](https://gith
 
 The server keeps accepting W7's `{name, starter, step}` create and `{id, enabled}` update. Those forms return the one-step view, and creation through that form turns the flow on as before. The default lists keep the W7 flow and run projections. Document clients pass `format: "document"` to list document flows and runs. The migration must preserve W7 identifiers, filters, placeholder behavior and run history on both databases.
 
+**Concurrent runs** (FLW-032, FLW-053). A live run commits its outcome and the flow's consecutive failure count together. Only a failure needs the current pause limits. Success clears the streak. Waiting, cancellation, previews and individual report proposals leave it unchanged. Workers share the organization's slots through database leases. The [Flow load test](../../tests/perf/flows-load.md) checks actor isolation, steps and the share across processes.
+
 **Schedules** (G4; GLB-030 to GLB-032, GLB-034). The DSL's `schedule` takes the rule and nothing else, so how the rule is read is kept in the document at `document.metadata.schedule` (`FlowScheduleSettings`), where export and import carry it:
 
 | Setting | Is | Left out |

@@ -16,6 +16,10 @@
 .ml-notice { display: flex; align-items: center; gap: 8px; margin: 8px 16px; color: var(--ow-color-on-surface); }
 .ml-empty { margin: 48px auto; max-width: 560px; padding: 0 16px; color: var(--ow-color-on-surface-variant); text-align: center; }
 .ml-empty h1 { margin: 0 0 8px; font: 400 22px/28px var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.ml-setup { margin-block: clamp(36px, 14dvh, 144px) 32px; max-width: 464px; }
+.ml-setup > svg { box-sizing: content-box; display: block; margin: 0 auto 20px; padding: 20px; border-radius: var(--ow-radius-circle); background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
+.ml-setup p { margin: 0; text-wrap: balance; }
+.ml-setup .ml-filled { margin-top: 24px; height: var(--ow-control-height-40); border-radius: var(--ow-radius-pill); }
 .ml-round { display: inline-grid; place-items: center; flex: none; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer; }
 .ml-round.small { width: 32px; height: 32px; }
 .ml-round:hover:not(:disabled) { background: var(--ow-color-state-hover-variant); }
@@ -183,7 +187,7 @@
 
 /* On phones the navigation opens over the list and the composer takes the screen's width. */
 @media (max-width: 720px) {
-  .ml-bar .ph-logo span { display: none; }
+  .ml-bar .ph-logo:only-child > span:last-child { display: block; overflow: hidden; text-overflow: ellipsis; }
   .ml-bar .ph-bar-end > :not(.ml-mailboxes):not(.account):not(.popover):not(.ml-ai-toggle) { display: none; }
   .ml-mailbox-address { display: none; }
   .ml-mailbox-menu { width: min(340px, calc(100vw - 16px)); }

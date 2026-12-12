@@ -7,9 +7,9 @@ import chinese from "./messages.zh-CN.ts";
 test("The organization pages' Chinese catalog has every message, with its English source's arguments (GLB-021)", async () => {
   const own = Object.fromEntries(Object.entries(chinese).filter(([id]) => id in english));
   assert.deepEqual(await compareCatalogs(english, own), []);
-  // The others translate the pages' names in the console's navigation, whose English is kept beside them in code.
+  // The console pages and the Groups launcher entry keep their English beside the entry.
   for (const [id, text] of Object.entries(chinese).filter(([id]) => !(id in english))) {
-    assert.match(id, /^organization\.admin\./);
+    assert.match(id, /^organization\.(admin\.|app\.groups\.(name|description)$)/);
     assert.equal((await argumentsOf(text)).size, 0, id);
   }
 });

@@ -90,7 +90,7 @@ function AllGroupsView({ query }: { query: string }) {
   };
 
   return <>
-    <div className="grp-toolbar">
+    <div className="grp-toolbar grp-directory">
       <h1>{t("organization.groups.app.title")}</h1>
       <div className="grp-filters" role="group" aria-label={t("organization.groups.app.filterLabel")}>
         {(["all", "my_groups", "managed"] as const).map((entry) => <button
@@ -105,7 +105,9 @@ function AllGroupsView({ query }: { query: string }) {
     {error && <p className="grp-alert" role="alert">{error}</p>}
     {notice && <p className="grp-notice" role="status">{notice}</p>}
     {!groups && !error && <p className="grp-meta" role="status">{t("organization.loading")}</p>}
-    {groups && groups.length === 0 && <p className="grp-meta">{t("organization.groups.app.empty")}</p>}
+    {groups && groups.length === 0 && <p className="grp-empty" role="status">
+      <Users aria-hidden size={48}/>{t("organization.groups.app.empty")}
+    </p>}
     {groups && groups.length > 0 && <div className="grp-list">
       {groups.map((group) => <article key={group.id} className="grp-card">
         <div className="grp-card-main">

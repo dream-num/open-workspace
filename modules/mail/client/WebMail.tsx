@@ -1059,7 +1059,7 @@ export default function WebMail({ app, route }: AppPageProps) {
   const bar = <header className="ph-bar ml-bar">
     <div className="ph-bar-start">
       {hasDrawer && <button type="button" className="ph-icon-button" aria-label={t("mail.web.mainMenu")} title={t("mail.web.mainMenu")} aria-expanded={drawer} onClick={() => setDrawer(!drawer)}><Menu size={24}/></button>}
-      <a className="ph-logo" href="#/mail"><ProductIcon kind={app.id} size={40}/><span>{appName(app, locale)}</span></a>
+      <a className="ph-logo" href="#/mail" aria-label={appName(app, locale)}><ProductIcon kind={app.id} size={40}/><span>{appName(app, locale)}</span></a>
     </div>
     <div className="ml-search-place">
       <form className="ml-search" role="search" onSubmit={(event) => { event.preventDefault(); search(parseSearch(typed)); }}>
@@ -1116,9 +1116,11 @@ export default function WebMail({ app, route }: AppPageProps) {
   const said = connectSaid && <p className="ml-problem" role="alert">{t(`mail.web.connect.${["denied", "unknown", "expired"].includes(connectSaid) ? connectSaid : "failed"}`)}</p>;
   if (!mailboxes.length && !place.mailbox) {
     const off = status.mode === "off" && !canAdd;
-    return <div className="ml-page">{bar}{said}<section className="ml-empty" aria-label={t("mail.web.notReady")}>
+    return <div className="ml-page">{bar}{said}<section className="ml-empty ml-setup" aria-label={t("mail.web.notReady")}>
+      <Mail size={48} aria-hidden/>
       <h1>{t(off ? "mail.web.notSetUp" : "mail.web.noMailbox")}</h1>
-      <p>{off ? status.reason : t(canAdd ? "mail.web.noMailboxConnect" : "mail.web.noMailboxHint")}</p>
+      <p>{t(off ? (status.selfHosted ? "mail.web.serverMissing" : "mail.web.hostingUnavailable")
+        : (canAdd ? "mail.web.noMailboxConnect" : "mail.web.noMailboxHint"))}</p>
       {hasConnectOptions && <button type="button" className="ml-filled" onClick={() => setAdding({})}>{t("mail.web.addMailbox")}</button>}
     </section>{dialog}</div>;
   }

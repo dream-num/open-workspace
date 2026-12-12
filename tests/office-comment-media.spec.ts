@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { CommentUpdateEventType, type ICollaMsg } from "@univerjs/protocol";
+import * as commentUi from "@univerjs/thread-comment-ui";
 import { UniverCommentService } from "@univerjs-pro/collaboration-comment-service";
 import { api, call, closeAccounts, make, prepareAccounts, visit } from "./support/accounts";
 import { menu, saved } from "./support/workspace";
@@ -149,6 +150,12 @@ test("Office comments keep uploaded media and Drive permissions, emoji at the ca
 
     await rootRow.hover();
     await rootRow.getByRole("button", { name: "Reply", exact: true }).click();
+    if ("THREAD_COMMENT_REPLY_ATTACHMENT_COMPONENT" in commentUi) {
+      const quote = thread.locator("[data-reply-to-comment-id]");
+      await expect(quote.getByText("Attachment unavailable")).toBeVisible();
+      await expect(quote).not.toContainText(privateName);
+      await expect(quote.locator("img, video")).toHaveCount(0);
+    }
     await thread.locator("canvas").last().click();
     await grace.keyboard.press("ControlOrMeta+a");
     await grace.keyboard.type("Looks good");

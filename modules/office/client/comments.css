@@ -134,15 +134,76 @@
   font: var(--ow-font-weight-medium) var(--ow-font-size-14)/18px var(--ow-font-family-display);
 }
 .office-comment-time { color: var(--ow-color-on-surface-variant); font: var(--ow-font-weight-regular) var(--ow-font-size-12)/14px var(--ow-font-family-body); }
-/* The reply preview quotes the author and text in a single line. */
-[data-reply-to-comment-id] .office-comment-time { display: none; }
+/* Keep the target and excerpt together in both the draft and the saved reply. */
+:is([id^="PANEL-"], [id^="CELL-"]) [data-reply-to-comment-id] {
+  isolation: isolate;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0 8px;
+  padding: 6px 8px;
+  border-inline-start: 3px solid var(--ow-color-primary);
+  border-radius: var(--ow-radius-8);
+  border-start-start-radius: 2px;
+  border-end-start-radius: 2px;
+  color: var(--ow-color-on-surface-variant);
+  background: color-mix(in srgb, var(--ow-color-primary) 8%, var(--ow-color-surface));
+  font: var(--ow-font-weight-regular) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body);
+}
+:is([id^="PANEL-"], [id^="CELL-"]) [data-reply-to-comment-id]:not(:has([data-reply-jump])) { border-color: var(--ow-color-outline-variant); background: var(--ow-color-surface-container); }
+:is([id^="PANEL-"], [id^="CELL-"]) [data-reply-to-comment-id]:has([data-reply-jump]:hover) { background: color-mix(in srgb, var(--ow-color-primary) 11%, var(--ow-color-surface)); }
+[data-reply-to-comment-id]:has([data-reply-jump]:focus-visible) { outline: 2px solid var(--ow-color-primary); }
+[data-reply-to-comment-id] > svg { color: var(--ow-color-primary); font-size: 15px; }
+[data-reply-to-comment-id] > button[data-reply-jump] { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1; padding: 0; background: transparent; cursor: pointer; }
+[data-reply-to-comment-id] > button:not([data-reply-jump]) { position: relative; z-index: 2; flex: none; width: 28px; height: 28px; min-width: 0; padding: 0; border-radius: 50%; }
+[data-reply-to-comment-id] .office-comment-time, [data-reply-separator] { display: none; }
+[data-reply-to-comment-id] .office-comment-name { color: var(--ow-color-primary); font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); }
+[data-reply-summary] { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-reply-summary] .office-comment-link { position: relative; z-index: 2; font-size: inherit; line-height: inherit; }
+[data-comment-id] > [data-reply-return] {
+  margin-top: 6px;
+  padding: 4px 10px;
+  border-radius: var(--ow-radius-8);
+  background: var(--ow-color-surface);
+  color: var(--ow-color-primary);
+  font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body);
+}
+[data-comment-id] > [data-reply-return]:hover { text-decoration: underline; }
+[data-comment-id][data-reply-highlight] {
+  --quote-focus: color-mix(in srgb, var(--ow-color-primary) 12%, var(--ow-color-surface));
+  background: var(--quote-focus);
+  box-shadow: 0 0 0 6px var(--quote-focus);
+  border-radius: var(--ow-radius-8);
+}
+[data-comment-id] { scroll-margin-block: 16px; }
+@media (prefers-reduced-motion: no-preference) {
+  [data-comment-id]:not([data-reply-highlight]) { transition: background-color 240ms, box-shadow 240ms; }
+}
+.office-quote-media, .office-quote-file { display: inline-flex; align-items: center; gap: 4px; flex: none; max-width: 48%; }
+.office-quote-file bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.office-quote-media :is(img, video, .miniature) { width: 36px; height: 30px; object-fit: cover; border-radius: 4px; }
+.office-quote-media video + svg { margin-inline-start: -29px; margin-inline-end: 11px; fill: white; color: white; filter: drop-shadow(0 1px 2px #000); }
 /* The name's own line says when (comment-look.tsx); the SDK's says it again in digits. */
 :is([id^="PANEL-"], [id^="CELL-"]) time { display: none; }
-:is([id^="PANEL-"], [id^="CELL-"]) > .univer-max-h-80 > div > :last-child:not(.univer-h-6) { margin-inline-start: -44px; }
+:is([id^="PANEL-"], [id^="CELL-"]) > .univer-max-h-80 > div > :last-child:not(.univer-h-6, .office-comment-footer, [data-reply-return]) { margin-inline-start: -44px; }
 :is([id^="PANEL-"], [id^="CELL-"]) .univer-select-text { color: var(--ow-color-on-surface) !important; font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); }
 
 :is([id^="PANEL-"], [id^="CELL-"]) > .univer-max-h-80 > div:last-child { margin-bottom: 4px; }
 :is([id^="PANEL-"], [id^="CELL-"]) > .univer-max-h-80:not(:empty) ~ div:not([data-office-comment-stances], [data-office-comment-more]) { margin-top: 12px; }
+
+/* With no reactions yet, the action shares the avatar gutter and never moves the text on hover. */
+[data-comment-id]:has(> .office-comment-footer .office-comment-reactions > button:only-child[aria-haspopup]) { min-height: 64px !important; }
+[data-comment-id] .office-comment-footer:has(.office-comment-reactions > button:only-child[aria-haspopup]) { position: static; }
+[data-comment-id] .office-comment-reactions:has(> button:only-child[aria-haspopup]) {
+  position: absolute;
+  inset-inline-start: 2px;
+  top: 36px;
+  margin: 0;
+}
+@media (hover: hover) {
+  [data-comment-id]:not(:hover, :focus-within) .office-comment-reactions > button:only-child[aria-expanded="false"] { opacity: 0; }
+}
 
 /* Round icon buttons with Material's marks in place of the SDK's. */
 :is([id^="PANEL-"], [id^="CELL-"]) button.univer-size-6 {

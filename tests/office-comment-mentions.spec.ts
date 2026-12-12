@@ -294,9 +294,16 @@ test("Sheets: another account and a fresh page show the exact reply being answer
   await expect(quote(adaPage)).toContainText("Second estimate");
   await open(gracePage);
   await expect(quote(gracePage)).toContainText("Second estimate");
+  if ("THREAD_COMMENT_REPLY_ATTACHMENT_COMPONENT" in commentUi) {
+    await quote(gracePage).click();
+    await expect(selected).toHaveAttribute("data-reply-highlight", "true");
+    await expect(thread(gracePage).locator("[data-reply-highlight]")).toHaveCount(1);
+    await expect(thread(gracePage).locator("[data-comment-id]")).toHaveCount(4);
+  }
   await call(adaPage, "office.comment.delete", { id, threadId, commentId: second.commentId });
   await open(gracePage);
   await expect(quote(gracePage)).toContainText("Deleted comment");
+  await expect(quote(gracePage).locator("[data-reply-jump]")).toHaveCount(0);
   await expect(row(gracePage)).toContainText("Approved estimate");
 
   const abandoned = thread(gracePage).locator(`[data-comment-id="${first.commentId}"]`);

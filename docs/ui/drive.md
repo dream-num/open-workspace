@@ -189,6 +189,8 @@ Built with W5 ([design/permissions.md](../design/permissions.md)): [ShareDialog.
 
 ## The shared picker (OD3)
 
+At 320 × 540 CSS pixels the four Chinese place tabs fit in one row with 6 px horizontal padding on each side of a label. Longer labels and the optional Upload tab can scroll, with a fade at each edge that has more content. The selected tab scrolls into view on selection and resize.
+
 Every app chooses Drive files in one dialog, `platform/client-core/src/files/FilePicker.tsx` ([decision 0093](../decisions/0093-one-drive-file-parts-and-one-picker.md), point 5), after Google's file picker: a title, a search field over all of Drive, the tabs Recent, My files, Shared with me, Shared drives and Upload, a list of rows (the mark of being chosen, the file's icon, its name with the reason it cannot be chosen where it cannot, its place or owner, its date, and for a folder a button to open it), a path above the list inside a folder, and at the bottom how many are chosen, Cancel and the app's action (Insert, Add, Select).
 
 | What | Value | Source |
@@ -294,6 +296,8 @@ Read on 2026-11-24 at 390×844 with a phone's user agent, light theme ([how](ref
 On that day Shared drives in the drawer led back to My Drive.
 
 ## Search
+
+Advanced search scrolls the filters independently of Reset and Search. In a 320 × 540 CSS pixel window the actions start at y=460, so submitting a query does not require scrolling through the remaining filters.
 
 Measured on drive.google.com, signed in, on 2026-12-09 at 1280×800 (DS1, [decision 0090](../decisions/0090-drive-search-query.md)). The query is [`platform/core/src/file-query.ts`](../../platform/core/src/file-query.ts); the page is [`SearchBox.tsx`](../../modules/drive/client/SearchBox.tsx), [`AdvancedSearch.tsx`](../../modules/drive/client/AdvancedSearch.tsx) and the search page of `Drive.tsx`. [Browser scenario](../../tests/drive-search.spec.ts) · [Google Drive search reference](https://support.google.com/drive/answer/2375114)
 

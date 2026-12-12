@@ -136,6 +136,33 @@ function AttachmentCard({ file }: { file: Attachment }) {
   return <a className="office-comment-file" href={"#" + documentRoute(file.id)} target="_blank" rel="noopener"><CommentFileIcon file={{ ...media, kind: file.kind }}/>{file.name}</a>;
 }
 
+type QuotedFiles = Pick<ItemProps, "unitId" | "threadId" | "commentId" | "attachments">;
+
+/** Resolve the quote through the same reader-specific list as the original, never from a copied URL. */
+function ReplyAttachment({ quote, read }: { quote: QuotedFiles; read: ReadThread }) {
+  const t = useT();
+  const { details } = useThread(read, quote.unitId, quote.threadId, quote.attachments);
+  const [failed, setFailed] = useState<string>();
+  const files = details?.threads[0]?.comments.find((item) => item.commentId === quote.commentId)?.attachments;
+  const file = files?.[0];
+  if (!file) return <Paperclip size={16} aria-hidden/>;
+  if (file.state === "restricted") return <span className="office-quote-file">{t("office.comments.unavailableAttachment")}</span>;
+  const media = { name: file.name, mediaType: file.mimeType };
+  const kind = file.kind === "upload" ? viewerFor(media) : undefined;
+  const src = routes.fileContent(encodeURIComponent(file.id));
+  const fallback = <CommentFileIcon file={{ ...media, kind: file.kind }}/>;
+  const more = files.length > 1 ? <small>+{files.length - 1}</small> : null;
+  if (kind === "image" || kind === "video" || file.kind === "image") {
+    return <span className="office-quote-media" title={file.name}>
+      {failed === file.id ? fallback : file.kind === "image" ? <Miniature kind="image" preview={file.preview}/>
+        : kind === "image" ? <img src={src} loading="lazy" alt={file.name} onError={() => setFailed(file.id)}/>
+          : <><video muted playsInline preload="metadata" aria-label={file.name} src={src} onError={() => setFailed(file.id)}/><Play size={14} aria-hidden/></>}
+      {more}
+    </span>;
+  }
+  return <span className="office-quote-file">{fallback}<bdi>{file.name}</bdi>{more}</span>;
+}
+
 function ComposerTools({ tools, read }: { tools: ToolsProps; read: ReadThread }) {
   const t = useT();
   const { details } = useThread(read, tools.unitId, tools.threadId);
@@ -248,7 +275,7 @@ function CommentFooter({ row, read, setReaction }: { row: ItemProps; read: ReadT
 
 /** All mounted views of the same SDK thread share its in-flight request for this reader. */
 export function registerCommentMedia(api: Pick<FUniver, "registerComponent"> & { setCommentReactionAsync?: SetReaction }, file: string) {
-  const sdk: Partial<{ THREAD_COMMENT_EDITOR_TOOLS_COMPONENT: string; THREAD_COMMENT_ITEM_FOOTER_COMPONENT: string }> = commentUi as object;
+  const sdk: Partial<{ THREAD_COMMENT_EDITOR_TOOLS_COMPONENT: string; THREAD_COMMENT_ITEM_FOOTER_COMPONENT: string; THREAD_COMMENT_REPLY_ATTACHMENT_COMPONENT: string }> = commentUi as object;
   if (!sdk.THREAD_COMMENT_EDITOR_TOOLS_COMPONENT || !sdk.THREAD_COMMENT_ITEM_FOOTER_COMPONENT) return;
   const pending = new Map<string | undefined, Promise<ThreadDetails>>();
   const read: ReadThread = (threadId, afterPending = false) => {
@@ -263,5 +290,8 @@ export function registerCommentMedia(api: Pick<FUniver, "registerComponent"> & {
   };
   const setReaction = api.setCommentReactionAsync?.bind(api);
   api.registerComponent(sdk.THREAD_COMMENT_EDITOR_TOOLS_COMPONENT, (tools: ToolsProps) => <ComposerTools tools={tools} read={read}/>);
+  if (sdk.THREAD_COMMENT_REPLY_ATTACHMENT_COMPONENT) {
+    api.registerComponent(sdk.THREAD_COMMENT_REPLY_ATTACHMENT_COMPONENT, (quote: QuotedFiles) => <ReplyAttachment quote={quote} read={read}/>);
+  }
   api.registerComponent(sdk.THREAD_COMMENT_ITEM_FOOTER_COMPONENT, (row: ItemProps) => <CommentFooter row={row} read={read} setReaction={setReaction}/>);
 }

@@ -14,16 +14,21 @@ import { openPostgres } from "../../platform/database/src/postgres/database.ts";
 import { startTestPostgres } from "../../platform/database/src/testing/postgres.ts";
 import { removeTestDirectory } from "../../platform/database/src/testing/directory.ts";
 import { PLATFORM_API, type ServerModule } from "../../platform/server-core/src/module.ts";
-import { expectedIds, expectedImage, expectedText, explainSearchPlans, fixtureBytes, installTrigram, measureMessageLookup, readCandidateBatch, searchTerms, seedChatFixture } from "./fixture.ts";
+import { expectedIds, expectedImage, expectedText, explainSearchPlans, extendedSearchTerms, fixtureBytes, installTrigram, measureMessageLookup, readCandidateBatch, searchTerms, seedChatFixture } from "./fixture.ts";
+import { startMetrics, writeLoad } from "./metrics.ts";
+import { createChatIndexStore } from "./chat-index.ts";
 import type { createTantivyCandidateStore } from "./tantivy.ts";
 
-type Backend = "sql" | "pg_trgm" | "tantivy";
+type Backend = "sql" | "pg_trgm" | "tantivy" | "chat";
 type Fixture = Awaited<ReturnType<typeof seedChatFixture>>;
-type Native = ReturnType<typeof createTantivyCandidateStore>;
+type Native = ReturnType<typeof createTantivyCandidateStore> | ReturnType<typeof createChatIndexStore>;
 type Page = { results: ChatMessage[]; cursor?: string };
 type Call = <T>(name: string, input: object) => Promise<T>;
 const report = (record: object) => console.log(JSON.stringify(record));
-const useEditIndex = process.env.CHAT_BENCH_EDIT_INDEX === "1";
+const extended = process.env.CHAT_BENCH_EXTENDED === "1";
+const useEditIndex = extended || process.env.CHAT_BENCH_EDIT_INDEX === "1";
+const terms = extended ? extendedSearchTerms : searchTerms;
+const levels = extended ? [1, 4, 8, 16, 32] : [1, 4, 8];
 const editIndexSql = "CREATE INDEX chat_bench_edit_event ON chat_messages (workspace_id, edit_event) WHERE edit_event IS NOT NULL";
 function option(name: string, fallback: number, min = 1) {
   const value = Number(process.env[name] ?? fallback);
@@ -31,11 +36,14 @@ function option(name: string, fallback: number, min = 1) {
   return value;
 }
 const rooms = option("CHAT_BENCH_ROOMS", 100), perRoom = option("CHAT_BENCH_PER_ROOM", 200_000);
-const samples = option("CHAT_BENCH_SAMPLES", 24), timeoutMs = option("CHAT_BENCH_TIMEOUT_MS", 600_000);
-const backendNames: Backend[] = ["sql", "pg_trgm", "tantivy"];
+const samples = option("CHAT_BENCH_SAMPLES", extended ? 64 : 24), timeoutMs = option("CHAT_BENCH_TIMEOUT_MS", 600_000);
+const backendNames: Backend[] = extended ? ["pg_trgm", "tantivy", "chat"] : ["sql", "pg_trgm", "tantivy"];
+// At 32 clients a ten-connection pool can queue three batches before its 10s acquisition timeout.
+const budgetMs = option("CHAT_BENCH_CANDIDATE_MS", 2500);
+assert.ok(samples >= Math.max(...levels), "each concurrency level needs at least one request per worker");
 const selection = process.env.CHAT_BENCH_BACKEND;
 const backends = backendNames.filter(backend => !selection || backend === selection);
-assert.ok(backends.length, "CHAT_BENCH_BACKEND must be sql, pg_trgm or tantivy");
+assert.ok(backends.length, `Choose CHAT_BENCH_BACKEND from ${backendNames.join(", ")}`);
 const scopeChoice = process.env.CHAT_BENCH_SCOPE;
 const scopes = ["room", "all"].filter(scope => !scopeChoice || scope === scopeChoice);
 assert.ok(scopes.length, "CHAT_BENCH_SCOPE must be room or all");
@@ -94,25 +102,32 @@ function expectedPage(fixture: Fixture, term: string, room: string | undefined, 
   };
 }
 
-async function matrix(backend: Backend, fixture: Fixture, read: Call) {
+async function matrix(backend: Backend, fixture: Fixture, read: Call, metrics: ReturnType<typeof startMetrics>, timeouts: () => number) {
+  let completed = 0, censored = 0;
   for (const scope of scopes) {
     const room = scope === "room" ? fixture.conversations[0] : undefined;
-    for (const [kind, term] of Object.entries(searchTerms)) {
+    for (const [kind, term] of Object.entries(terms)) {
       const input = { conversation: room, query: term, limit: 20 };
       const search = (cursor?: string) => read<Page>("chat.message.search", { ...input, cursor });
       const check = expectedPage(fixture, term, room, 0, 20);
       report({ event: "query_start", backend, scope, term: kind });
-      const first = await search();
-      check(first);
-      if (first.cursor) expectedPage(fixture, term, room, 20, 20)(await search(first.cursor));
-      // The bilingual result is a separate compatibility probe. The timed workload has three selectivities.
-      if (kind === "chinese") continue;
-      for (const concurrency of [1, 4, 8]) {
-        let issued = 0, failure: unknown;
+      // A two-character miss has no trigram. Attempt every concurrency, even if a full scan times out.
+      const shortMiss = kind === "chineseTwoMiss";
+      if (!shortMiss) {
+        const first = await search();
+        check(first);
+        if (first.cursor) expectedPage(fixture, term, room, 20, 20)(await search(first.cursor));
+      }
+      if (!extended && kind === "chinese") continue;
+      for (const concurrency of levels) {
+        const cell = await metrics.begin();
+        const initialTimeouts = timeouts();
+        let issued = 0;
+        const failures: unknown[] = [];
         const times: number[] = [];
         const start = performance.now();
         await Promise.all(Array.from({ length: Math.min(samples, concurrency) }, async () => {
-          while (issued < samples && !failure) {
+          while (issued < samples && !failures.length) {
             issued++;
             const before = performance.now();
             try {
@@ -120,20 +135,27 @@ async function matrix(backend: Backend, fixture: Fixture, read: Call) {
               const elapsed = performance.now() - before;
               check(result);
               times.push(elapsed);
-            } catch (error) { failure = error; }
+            } catch (error) { failures.push(error); }
           }
         }));
         const elapsed = performance.now() - start;
         const dimensions = { event: "measurement", backend, scope, term: kind, query: term, concurrency, requests: times.length, issued };
-        if (failure) {
-          report({ ...dimensions, elapsedMs: decimal(elapsed), error: String(failure), timeoutMs });
-          throw failure;
+        if (failures.length) {
+          cell.discard();
+          const expired = timeouts() - initialTimeouts;
+          report({ ...dimensions, event: "incomplete", elapsedMs: decimal(elapsed), failed: failures.length, expired, budgetMs });
+          if (!shortMiss || expired !== failures.length) throw failures[0];
+          censored++;
+          continue;
         }
+        const counters = await cell.finish(times);
+        completed++;
         const requestsPerSecond = Number((times.length * 1000 / elapsed).toPrecision(5));
-        report({ ...dimensions, elapsedMs: decimal(elapsed), requestsPerSecond, ...distribution(times) });
+        report({ ...dimensions, elapsedMs: decimal(elapsed), requestsPerSecond, ...distribution(times), ...counters });
       }
     }
   }
+  return { completed, censored };
 }
 
 // Keep a known matching candidate in flight while membership or the original message changes.
@@ -168,6 +190,9 @@ async function liveChecks(backend: Backend, repository: ChatRepository, writer: 
   const send = (room: string, text: string) => writer<ChatMessage>("chat.message.send", { conversation: room, text });
   const recalled = "recallprobe" + backend.replace("_", ""), revoked = "permissionprobe" + backend.replace("_", "");
   const toRecall = await send(control, recalled), toRevoke = await send(control, revoked);
+  const oldText = "oldeditprobe" + backend.replace("_", "");
+  const newText = "neweditprobe" + backend.replace("_", "");
+  const toEdit = await send(control, oldText);
   const prefix = "visibility" + backend.replace("_", "") + "probe";
   const writes = 24, writeIntervalMs = 200, readerPollMs = 50, tailerPollMs = 200;
   type Observation = { start: number; ack?: number; id?: string; observed?: number; observedId?: string };
@@ -217,7 +242,7 @@ async function liveChecks(backend: Backend, repository: ChatRepository, writer: 
     while (!stopped) { await publish(); await wait(tailerPollMs); }
   }
   const jobs = [write, observe];
-  if (backend === "tantivy") jobs.push(tail);
+  if (backend === "tantivy" || backend === "chat") jobs.push(tail);
   const started = performance.now();
   const ended = await Promise.allSettled(jobs.map(async job => {
     try { await job(); } catch (error) { stopped = true; throw error; }
@@ -231,13 +256,21 @@ async function liveChecks(backend: Backend, repository: ChatRepository, writer: 
     responseMs.push(row.ack - row.start);
     visibilityMs.push(row.observed - row.ack);
   }
-  report({ event: "concurrent_write_search", backend, writes, conversation, initialMessages, writeIntervalMs, readerPollMs, tailerPollMs: backend === "tantivy" ? tailerPollMs : null,
+  report({ event: "concurrent_write_search", backend, writes, conversation, initialMessages, writeIntervalMs, readerPollMs, tailerPollMs: backend === "tantivy" || backend === "chat" ? tailerPollMs : null,
     elapsedMs: decimal(performance.now() - started),
     writeResponse: distribution(responseMs), acknowledgedToFirstObserved: distribution(visibilityMs),
     observedBeforeAcknowledgement: visibilityMs.filter(ms => ms < 0).length, searchRequests: searchMs.length, concurrentSearch: distribution(searchMs) });
 
   // Both controls precede every observed write in provider sequence. Stop the tailer before testing stale candidates.
   for (const [term, id] of [[recalled, toRecall.id], [revoked, toRevoke.id]]) assert.deepEqual((await search(term)).results.map(row => row.id), [id]);
+  await staleCandidate(repository, oldText, () => search(oldText), async () => {
+    const edited = await writer<ChatMessage>("chat.message.edit", { conversation: control, message: toEdit.id, text: newText });
+    assert.equal(edited.text, newText);
+  });
+  assert.deepEqual((await search(oldText)).results, []);
+  await publish();
+  const updated = (await search(newText)).results;
+  assert.deepEqual(updated.map(row => [row.id, row.text]), [[toEdit.id, newText]]);
   await staleCandidate(repository, recalled, () => search(recalled), async () => {
     const result = await writer<{ mode: string; removed: boolean }>("chat.message.remove", { conversation: control, message: toRecall.id });
     assert.equal(result.mode, "recall"); assert.ok(result.removed);
@@ -247,7 +280,7 @@ async function liveChecks(backend: Backend, repository: ChatRepository, writer: 
     await writer("chat.member.remove", { conversation: control, user: "reader" });
   });
   assert.deepEqual((await reader<Page>("chat.message.search", { query: revoked })).results, []);
-  report({ event: "authorization", backend, staleRecall: "hidden", staleRevocation: "hidden", afterRevocation: "hidden" });
+  report({ event: "authorization", backend, staleEdit: "hidden", publishedEdit: "visible", staleRecall: "hidden", staleRevocation: "hidden", afterRevocation: "hidden" });
 }
 
 test("compare authenticated Chat search against one PostgreSQL corpus", async t => {
@@ -271,8 +304,10 @@ test("compare authenticated Chat search against one PostgreSQL corpus", async t 
       assert.equal(fixture.perRoom, perRoom);
       report({ event: "restore_complete", rooms, perRoom, elapsedMs: decimal(performance.now() - start) });
     }
+    const appUrl = new URL(url);
+    if (extended && backends.includes("pg_trgm")) appUrl.searchParams.set("options", "-c statement_timeout=" + budgetMs);
     api = await accountsServer(t, { WORKSPACE_MODULES: "organization,authorization,admin,files,drive,chat,chatbench", WORKSPACE_DATABASE: "postgres",
-      WORKSPACE_DATABASE_URL: url, WORKSPACE_TESTING: "1", ...(data && { WORKSPACE_DATA: data }) }, [...installed, adapter]);
+      WORKSPACE_DATABASE_URL: appUrl.toString(), WORKSPACE_TESTING: "1", ...(data && { WORKSPACE_DATA: data }) }, [...installed, adapter]);
   } finally {
     if (data) { const directory = data; t.after(() => removeTestDirectory(directory)); }
     t.after(() => pg.stop());
@@ -298,15 +333,16 @@ test("compare authenticated Chat search against one PostgreSQL corpus", async t 
       afterSeq = batch.at(-1)!.seq;
       submitted += batch.length;
       if (initial && submitted >= nextProgress) {
+        await native.commit();
         const { docs } = await native.stats("default");
         report({ event: "native_import", submitted, published: docs, afterSeq });
         nextProgress += 1_000_000;
       }
     }
-    await native.commit();
+    if (submitted) await native.commit();
   }
   try {
-    report({ event: "configuration", rooms, perRoom, samples, timeoutMs, backends, scopes, useEditIndex, node: process.version });
+    report({ event: "configuration", rooms, perRoom, samples, timeoutMs, backends, scopes, useEditIndex, extended, levels, budgetMs, node: process.version });
     await owner("chat.policy.update", { messageTakeBack: "recall" });
     if (!fixture) {
       const imageId = await sharedImage(address, ownerSession, owner);
@@ -338,27 +374,42 @@ test("compare authenticated Chat search against one PostgreSQL corpus", async t 
       report({ event: "edit_index_ready", buildMs: decimal(performance.now() - start) });
     }
 
+    let cells = 0, censored = 0;
     for (const backend of backends) {
+      await native?.close();
+      native = undefined;
+      afterSeq = 0;
       const start = performance.now();
       if (backend === "pg_trgm") await installTrigram(database.pool);
-      if (backend === "tantivy") {
+      if (backend === "tantivy" || backend === "chat") {
         await database.pool.query("DROP INDEX IF EXISTS chat_bench_search_trgm");
-        const { createTantivyCandidateStore } = await import("./tantivy.ts");
-        native = createTantivyCandidateStore(join(api.data, "chat-benchmark-index"));
+        if (backend === "chat") {
+          native = createChatIndexStore(join(api.data, "chat-native-index"));
+        } else {
+          const { createTantivyCandidateStore } = await import("./tantivy.ts");
+          native = createTantivyCandidateStore(join(api.data, "chat-benchmark-index"), extended ? budgetMs : Infinity);
+        }
         await publish(true);
-        const search = native.searchProviderEvents;
-        repository.searchProviderEvents = async (...args) => {
-          try { return await search(...args); }
-          catch (error) {
-            report({ event: "candidate_error", backend, rooms: args[1].length, tokens: args[2], beforeSeq: args[3], error: String(error) });
-            throw error;
-          }
-        };
       }
+      let timeouts = 0;
+      const search = native ? native.searchProviderEvents : original.bind(repository);
+      repository.searchProviderEvents = async (...args) => {
+        try { return await search(...args); }
+        catch (error) {
+          if (error instanceof Error && (error.message === "Chat candidate time budget exhausted" ||
+            ("code" in error && error.code === "57014" && error.message.includes("statement timeout")))) timeouts++;
+          throw error;
+        }
+      };
       const buildMs = decimal(performance.now() - start);
       report({ event: "backend", backend, buildMs, bytes: await fixtureBytes(database.pool), ...(native && { index: await native.stats("default") }) });
       if (!native) report({ event: "plans", backend, plans: await explainSearchPlans(database.pool, fixture) });
-      await matrix(backend, fixture, reader);
+      const metrics = startMetrics(repository, api.server.app.server, distribution);
+      try {
+        const results = await matrix(backend, fixture, reader, metrics, () => timeouts);
+        cells += results.completed;
+        censored += results.censored;
+      } finally { metrics.close(); }
       if (!scopes.includes("all")) continue;
       assert.deepEqual((await reader<Page>("chat.message.search", { query: privateTerm })).results, [], "a private space's unique term must be hidden");
       const writerId = "writer-" + backend.replace("_", "-");
@@ -368,11 +419,22 @@ test("compare authenticated Chat search against one PostgreSQL corpus", async t 
       await owner("chat.member.add", { conversation, people: [writerId] });
       const { rows: [room] } = await database.pool.query("SELECT count(*) AS messages FROM chat_messages WHERE workspace_id='default' AND conversation_id=$1 AND notice IS NULL", [conversation]);
       await liveChecks(backend, repository, writer, reader, control, conversation, Number(room.messages), publish);
+      if (extended) {
+        // Keep both write rounds under the per-person send limit, independent of the visibility probes.
+        const senderId = writerId + "-load";
+        const sender = signedIn(await api.person(senderId, "member", "default", 7 * 86400_000));
+        await owner("chat.member.add", { conversation, people: [senderId] });
+        const load = await writeLoad({ conversation, writer: sender, reader, publish: native ? publish : undefined, distribution,
+          terms: [searchTerms.common, searchTerms.rare, searchTerms.absent] });
+        report({ event: "write_load", backend, ...load });
+      }
     }
     // The baseline keeps the migrated schema through every timed request.
     if (!useEditIndex) await database.pool.query(editIndexSql);
     report({ event: "message_lookup", editIndex: true, plan: await measureMessageLookup(database.pool, events) });
-    report({ event: "complete", cells: 9 * scopes.length * backends.length, samplesPerCell: samples });
+    const expected = (extended ? Object.keys(terms).length : 3) * levels.length * scopes.length * backends.length;
+    assert.equal(cells + censored, expected);
+    report({ event: "complete", cells, censored, expected, samplesPerCell: samples });
   } catch (error) {
     report({ event: "failed", error: String(error) });
     throw error;

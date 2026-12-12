@@ -1,6 +1,7 @@
 // The workspace's messages in English, their source (ICU MessageFormat).
 // Written by the catalog generator of G3.1; kept by hand from now on.
 export default {
+  "workspace.emoji": "Emoji",
   "workspace.capability.admin.setting.change": "Change an administrator setting",
   "workspace.capability.approvals.request.decide": "Review an approval request",
   "workspace.capability.ask_for_plan": "Review the proposed plan",

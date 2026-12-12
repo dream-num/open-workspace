@@ -906,7 +906,7 @@ export interface ChatRepository {
   providerEventByTx(workspace: string, txKey: string): Promise<StoredProviderEvent | undefined>;
   putProviderEvent(entry: StoredProviderEvent): Promise<void>;
   redactProviderEvent(workspace: string, room: string, eventId: string, at: number): Promise<void>;
-  providerEventsByIds(workspace: string, room: string, eventIds: string[]): Promise<StoredProviderEvent[]>;
+  providerEventsByIds(workspace: string, room: string | string[], eventIds: string[]): Promise<StoredProviderEvent[]>;
   providerEdits(workspace: string, room: string, target: string): Promise<string[]>;
   providerEventsAfter(workspace: string, afterSeq: number, limit: number): Promise<StoredProviderEvent[]>;
   searchProviderEvents(workspace: string, rooms: string[], tokens: string[], beforeSeq: number | undefined, limit: number): Promise<{ room: string; eventId: string; seq: number }[]>;

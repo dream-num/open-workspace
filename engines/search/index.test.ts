@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test as nodeTest, type TestContext } from "node:test";
-import { createSearchEngine, isSearchCorruption, type SearchDocument } from "./index.ts";
+import { createChatSearchIndex, createSearchEngine, isSearchCorruption, type SearchDocument } from "./index.ts";
 
 // A cached or installed binding must never hide a broken build in the native matrix.
 const required = process.env.WORKSPACE_TEST_REQUIRE_SEARCH === "1";
@@ -13,6 +13,36 @@ if (required) assert.equal(typeof createRequire(import.meta.url)("./search.node"
 const probe = createSearchEngine({ directory: tmpdir() });
 const test = probe || required || process.env.npm_lifecycle_event === "test:engines" ? nodeTest : nodeTest.skip;
 await probe?.close();
+
+nodeTest("Chat commits literal candidates and the provider cursor together across restarts", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "ows-chat-search-"));
+  let index = createChatSearchIndex(directory);
+  t.after(async () => {
+    await index?.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  if (!index && !required && process.env.npm_lifecycle_event !== "test:engines") return t.skip("Chat search binding unavailable");
+  assert.ok(index);
+  assert.equal(await index.checkpoint(), 0);
+  await index.append([
+    { room: "a", eventId: "a1", seq: 1, searchText: "caption 20% off" },
+    { room: "a", eventId: "a2", seq: 2, searchText: "text 20% off" },
+    { room: "b", eventId: "b3", seq: 3, searchText: "text 20% off" },
+  ]);
+  await index.commit(3);
+  await index.append([{ room: "a", eventId: "pending", seq: 4, searchText: "20% off" }]);
+  await index.close();
+  index = createChatSearchIndex(directory);
+  assert.ok(index);
+  assert.equal(await index.checkpoint(), 3);
+  assert.deepEqual(await index.search(["a"], ["20%", "off"], undefined, 2), [
+    { room: "a", eventId: "a2", seq: 2 }, { room: "a", eventId: "a1", seq: 1 },
+  ]);
+  await index.remove(["a1"]);
+  await index.commit(4);
+  assert.equal(await index.checkpoint(), 4);
+  assert.deepEqual(await index.search(["a"], ["20%"], 2, 2), []);
+});
 
 const workspace = "../workspace:one";
 const cursor = (version: number) => ({ version, key: version ? "drive:file:" + version : "" });

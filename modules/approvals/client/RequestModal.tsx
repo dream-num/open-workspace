@@ -17,6 +17,7 @@ import { FormFieldsInput } from "./FormFieldsInput";
 interface RequestModalProps {
   templates: ApprovalTemplateView[];
   initialTemplateId?: string;
+  onOpenTemplates?: () => void;
   onClose: () => void;
   onCreated: (detail: ApprovalRequestDetail) => void;
 }
@@ -43,7 +44,7 @@ function OnBehalfOf({ userId, name, template }: { userId?: string; name: string;
   return <>{before}<PersonChip id={userId} name={name} size={18} />{after}</>;
 }
 
-export function RequestModal({ templates, initialTemplateId, onClose, onCreated }: RequestModalProps) {
+export function RequestModal({ templates, initialTemplateId, onOpenTemplates, onClose, onCreated }: RequestModalProps) {
   const t = useT();
   const titleId = useId();
   const onBehalfTemplate = t("approvals.onBehalfOf", { name: "\u0000" });
@@ -127,7 +128,7 @@ export function RequestModal({ templates, initialTemplateId, onClose, onCreated 
       </div>
 
       {published.length === 0 ? (
-        <p className="ap-muted">{t("approvals.new.noTemplates")}</p>
+        <p className="ap-muted">{t(onOpenTemplates ? "approvals.new.noTemplates" : "approvals.new.askAdmin")}</p>
       ) : (
         <div className="ap-modal-grid">
           <div className="ap-form">
@@ -300,16 +301,22 @@ export function RequestModal({ templates, initialTemplateId, onClose, onCreated 
 
       <footer className="ap-modal-footer">
         <button type="button" onClick={onClose} disabled={busy}>
-          {t("approvals.action.cancel")}
+          {t(published.length || onOpenTemplates ? "approvals.action.cancel" : "approvals.action.close")}
         </button>
-        <button
-          type="button"
-          className="ap-primary"
-          disabled={busy || !templateId || Boolean(preview?.blockingErrors.length)}
-          onClick={submit}
-        >
-          {t("approvals.action.submit")}
-        </button>
+        {published.length ? (
+          <button
+            type="button"
+            className="ap-primary"
+            disabled={busy || !templateId || Boolean(preview?.blockingErrors.length)}
+            onClick={submit}
+          >
+            {t("approvals.action.submit")}
+          </button>
+        ) : onOpenTemplates && (
+          <button type="button" className="ap-primary" onClick={onOpenTemplates}>
+            {t("approvals.new.openTemplates")}
+          </button>
+        )}
       </footer>
     </Modal>
   );

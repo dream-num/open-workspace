@@ -797,6 +797,8 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
     return repository.atomically(async store => {
       const latest = await locked(store);
       if (latest.refreshing?.id !== id) throw changed();
+      // The member may have changed write consent during the exchange.
+      updated.consentId = latest.consentId;
       delete updated.refreshing;
       await sealText(JSON.stringify({ google: updated }), ref);
       return updated;
@@ -1136,6 +1138,7 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
       }
       return { changed: 0 };
     }
+    const consentId = (await readCredential(account.credentialSealed))?.google?.consentId;
     const target = await resolveWriteTarget(context, accountId);
     if (!target.ok) throw new WorkspaceError("precondition_failed", target.message, { detail: { reason: target.reason } });
     if (target.connection.kind !== "google" || !target.connection.abilities.readEvents) throw new WorkspaceError("precondition_failed", "Select a Google connection with event access.");
@@ -1146,7 +1149,8 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
       const fresh = await resolveWriteTarget(context, accountId);
       if (!fresh.ok || fresh.connection.kind !== "google" || !fresh.connection.abilities.readEvents ||
           fresh.connection.updatedAt !== target.connection.updatedAt || fresh.account.credentialSealed !== account.credentialSealed ||
-          fresh.account.externalAccountLabel !== account.externalAccountLabel) {
+          fresh.account.externalAccountLabel !== account.externalAccountLabel ||
+          (await readCredential(account.credentialSealed))?.google?.consentId !== consentId) {
         throw new WorkspaceError("forbidden", "The Google meeting synchronization permission changed.");
       }
     };
@@ -1576,12 +1580,15 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
         if (!current || current.credentialSealed !== existing.credentialSealed || current.status !== existing.status || current.userWriteEnabled !== existing.userWriteEnabled) {
           throw new WorkspaceError("conflict", "The calendar account changed.");
         }
-        // The reference also identifies personal consent. Invalidate outstanding
-        // selections even if writing is turned off and back on in the same tick.
+        // Personal consent and token rotation are independent. Preserve the
+        // refresh lease and its reference while invalidating old selections.
         if (!replacement && current.status === "connected" && current.credentialSealed &&
             (current.userWriteEnabled !== updated.userWriteEnabled || updated.status === "disabled")) {
-          replacement = await readCredential(current.credentialSealed);
-          if (replacement?.google) delete replacement.google.refreshing;
+          const credential = await readCredential(current.credentialSealed);
+          if (credential?.google) {
+            credential.google.consentId = randomUUID();
+            await sealText(JSON.stringify(credential), current.credentialSealed);
+          } else replacement = credential;
         }
         if (replacement) updated.credentialSealed = await sealText(JSON.stringify(replacement));
         if (updated.status !== "reconnect_required" || replacement) await withdrawReconnect(context, existing);

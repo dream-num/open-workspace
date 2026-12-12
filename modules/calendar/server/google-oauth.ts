@@ -14,6 +14,7 @@ export interface GoogleGrant {
   refreshToken: string;
   expiresAt: number;
   renewedAt?: number;
+  consentId?: string;
   refreshing?: { id: string; until: number };
   clientId: string;
   primary: string;
@@ -102,7 +103,7 @@ export function googleOAuth(options: { origin?: string; now: () => number; fetch
     if (account && !prior) throw invalid();
     const { client_id, client_secret } = await client(connection);
     const binding = JSON.stringify([context.workspace, context.actor.id, client_id, redirect, connection.updatedAt,
-      account?.credentialSealed, account?.externalAccountLabel, account?.userWriteEnabled, nonce]);
+      account?.credentialSealed, account?.externalAccountLabel, account?.userWriteEnabled, prior?.consentId, nonce]);
     const sign = (purpose: string) => createHmac("sha256", client_secret).update(purpose).update(binding).digest("base64url");
     return { connection, account, prior, client_id, signature: sign("state"), verifier: sign("pkce") };
   }

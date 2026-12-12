@@ -133,6 +133,8 @@ Opening a thread leaves the parent timeline and its scroll position in place. On
 
 Search uses the same view for the global entry and the current conversation action. The latter selects the conversation before searching. The result link opens the message or thread under current permissions. Browser Back restores the previous query and filters. The [reference behavior](../../docs/ui/chat.md#search) and the [search boundary](../../docs/decisions/0039-controlled-chat-search.md) guide M1.4.
 
+The server assembles one result page and a possible continuation together. The built-in provider reads events in a batch and verifies each room and event ID pair. Other providers can read one room at a time. Thread counts use the history floor of the corresponding membership. The page shares author and file lookups for the current reader, while quotes, agent names, approval cards and file sharing details stay local to each conversation. Before returning results, Chat checks the reader's role, current memberships, edits, recalls and expiry again.
+
 ### Emoji in discussions
 
 The composer, the message toolbar and the phone sheet share `client/Emoji.tsx`. Opening it loads `client/emoji-catalog.ts` and its generated data. To extend the keyboard, update the pinned Unicode and CLDR inputs in `scripts/chat-emoji.ts`, run `node scripts/chat-emoji.ts` and check the catalog tests against the updated counts and reaction length limit. The index contains the base character, English and Chinese names, search terms and an optional light-skin variant used to select a tone.

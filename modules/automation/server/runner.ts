@@ -296,41 +296,31 @@ export function startRunner(options: RunnerOptions) {
     });
   }
 
-  /** Records how a run of a live flow ended, for the flow's failing and pausing (FLW-032). */
-  async function settle(run: DocumentRun) {
-    // A declined, withdrawn or outdated employee proposal affects that delivery alone.
-    if (run.mode !== "live" || run.reportProposer) return;
-    const limits = await options.limits(run.workspace);
-    await repository.atomically(async (store) => {
-      const flow = await store.documentFlow(run.workspace, run.flow, "update");
-      if (!flow) return;
-      const context = runContext(run, run.id);
-      if (run.state === "done") {
-        if (flow.failing) { const { failing: _failing, ...rest } = flow; await store.putDocumentFlow(rest); }
-        return;
-      }
-      if (run.state !== "failed") return;
-      const at = now();
-      const failing = flow.failing ? { ...flow.failing, runs: flow.failing.runs + 1, ...(run.error ? { error: run.error } : {}) } : { since: at, runs: 1, ...(run.error ? { error: run.error } : {}) };
-      let next: DocumentFlow = { ...flow, failing };
-      // Told once per failing flow, not once per run.
-      if (!flow.failing) {
-        await events.publish(context, flowEvents.failing.type, {
-          id: flow.id, revision: run.revision, owner: (flow.enabledBy ?? flow.owner).id, run: run.id, code: run.error?.code ?? "internal", message: run.error?.message ?? "The run failed.",
-        }, { subject: flow.id });
-      }
-      const byCount = limits.pauseAfterFailedRuns > 0 && failing.runs >= limits.pauseAfterFailedRuns;
-      const byTime = limits.pauseAfterFailingDays > 0 && at - failing.since >= limits.pauseAfterFailingDays * DAY;
-      if (flow.enabled && (byCount || byTime)) {
-        const reason = byCount
-          ? `Paused after ${failing.runs} failed runs in a row. The last failed because: ${run.error?.message ?? "the run failed"}`
-          : `Paused after failing for ${limits.pauseAfterFailingDays} days. The last run failed because: ${run.error?.message ?? "the run failed"}`;
-        next = { ...next, enabled: false, paused: { reason, at } };
-        await events.publish(context, flowEvents.paused.type, { id: flow.id, owner: (flow.enabledBy ?? flow.owner).id, reason }, { subject: flow.id });
-        await events.publish(context, flowEvents.disabled.type, { id: flow.id, revision: flow.activeRevision ?? run.revision }, { subject: flow.id });
-      }
-      await store.putDocumentFlow(next);
-    });
+  /** The failure count and the end of the run must commit in the same order across workers (FLW-032). */
+  async function recordFailure(store: AutomationRepository, run: DocumentRun, limits: Awaited<ReturnType<RunnerOptions["limits"]>>) {
+    const flow = await store.documentFlow(run.workspace, run.flow, "update");
+    if (!flow) return;
+    const context = runContext(run, run.id);
+    const at = now();
+    const failing = flow.failing ? { ...flow.failing, runs: flow.failing.runs + 1, ...(run.error ? { error: run.error } : {}) } : { since: at, runs: 1, ...(run.error ? { error: run.error } : {}) };
+    let next: DocumentFlow = { ...flow, failing };
+    // Told once per failing flow, not once per run.
+    if (!flow.failing) {
+      await events.publish(context, flowEvents.failing.type, {
+        id: flow.id, revision: run.revision, owner: (flow.enabledBy ?? flow.owner).id, run: run.id, code: run.error?.code ?? "internal", message: run.error?.message ?? "The run failed.",
+      }, { subject: flow.id });
+    }
+    const byCount = limits.pauseAfterFailedRuns > 0 && failing.runs >= limits.pauseAfterFailedRuns;
+    const byTime = limits.pauseAfterFailingDays > 0 && at - failing.since >= limits.pauseAfterFailingDays * DAY;
+    if (flow.enabled && (byCount || byTime)) {
+      const reason = byCount
+        ? `Paused after ${failing.runs} failed runs in a row. The last failed because: ${run.error?.message ?? "the run failed"}`
+        : `Paused after failing for ${limits.pauseAfterFailingDays} days. The last run failed because: ${run.error?.message ?? "the run failed"}`;
+      next = { ...next, enabled: false, paused: { reason, at } };
+      await events.publish(context, flowEvents.paused.type, { id: flow.id, owner: (flow.enabledBy ?? flow.owner).id, reason }, { subject: flow.id });
+      await events.publish(context, flowEvents.disabled.type, { id: flow.id, revision: flow.activeRevision ?? run.revision }, { subject: flow.id });
+    }
+    await store.putDocumentFlow(next);
   }
 
   async function end(run: DocumentRun, state: DocumentRun["state"], error?: FlowRunError, wait?: FlowStepWait, awaiting?: FlowStepAwait) {
@@ -339,6 +329,9 @@ export function startRunner(options: RunnerOptions) {
     // A run that waits says what for; schema-drift stops also record paused_schema_drift as their reason.
     const ended: DocumentRun = { ...kept, state, ...(state === "waiting" ? {} : { endedAt: now() }), ...(error ? { error } : {}), ...((state === "waiting" || why === "paused_schema_drift") && why ? { reason: why } : {}) };
     if (!error) delete ended.error;
+    // An employee's proposal affects only that delivery. Only failures need the latest pause settings.
+    const trackFailures = run.mode === "live" && !run.reportProposer;
+    const limits = trackFailures && state === "failed" ? await options.limits(run.workspace) : undefined;
     await repository.atomically(async (store) => {
       await store.putDocumentRun(ended);
       const type = state === "done" ? flowEvents.completed.type : state === "failed" ? flowEvents.failed.type : state === "cancelled" ? flowEvents.cancelled.type : undefined;
@@ -355,8 +348,15 @@ export function startRunner(options: RunnerOptions) {
           ...(awaiting.request ? { request: awaiting.request } : {}),
         }, { subject: run.id });
       }
+      if (limits) await recordFailure(store, ended, limits);
+      else if (trackFailures && state === "done") {
+        const flow = await store.documentFlow(run.workspace, run.flow, "update");
+        if (flow?.failing) {
+          const { failing: _failing, ...rest } = flow;
+          await store.putDocumentFlow(rest);
+        }
+      }
     });
-    await settle(ended);
     if (["done", "failed", "cancelled"].includes(state)) {
       await options.audit?.add({
         id: randomUUID(),

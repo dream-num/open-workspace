@@ -84,6 +84,41 @@ test("a Chat event cannot start an old revision or actor after its source read",
   assert.equal(enqueue.mock.callCount(), 0);
 });
 
+test("a live run and its failure streak commit together, with pause limits read only on failure (FLW-032)", async t => {
+  const repository = memoryAutomation();
+  const tasks = createTasks({ repository: memoryTasks() });
+  tasks.defineQueue({ name: "automation", concurrency: 2, organizationShare: 2, timeoutMs: 1000, maxWaiting: 100, maxWaitingPerOrganization: 100 });
+  const events = createEvents({ outbox: memoryOutbox(), tasks });
+  events.declare("automation", Object.values(flowEvents));
+  const limits = t.mock.fn(async () => ({ runsPerDay: 30, steps: 50, loop: 20, aiSteps: 0, pauseAfterFailedRuns: 2, pauseAfterFailingDays: 0 }));
+  const runner = startRunner({ repository, tasks, events, registry: createRegistry(), blocked: async () => [], limits });
+  const actor = { id: "ada", name: "Ada" };
+  const run = (id: string) => ({ id, flow: "f1", workspace: "default", revision: 1, mode: "live" as const, state: "running" as const, at: 0, correlationId: id, actor });
+  const flow = () => repository.documentFlow("default", "f1");
+  await repository.putDocumentFlow({ id: "f1", name: "Notes", workspace: "default", owner: actor, createdAt: 0, enabled: true, enabledBy: actor, activeRevision: 1 });
+  const failure = { code: "forbidden", message: "Declined." } as const;
+  await runner.end(run("first"), "failed", failure);
+  assert.equal((await flow())?.failing?.runs, 1);
+  await runner.end({ ...run("preview"), mode: "test" }, "done");
+  await runner.end({ ...run("proposal"), reportProposer: actor.id }, "failed", failure);
+  await runner.end(run("cancelled"), "cancelled");
+  assert.equal((await flow())?.failing?.runs, 1);
+
+  const next = run("next");
+  await repository.putDocumentRun(next);
+  const write = t.mock.method(repository, "putDocumentFlow", async () => { throw new Error("write failed"); });
+  await assert.rejects(runner.end(next, "done"), /write failed/);
+  assert.equal((await repository.documentRun(next.workspace, next.id))?.state, "running");
+  write.mock.restore();
+  await runner.end(next, "done");
+  assert.equal((await flow())?.failing, undefined);
+  assert.equal(limits.mock.callCount(), 1);
+  await runner.end(run("second"), "failed", failure);
+  assert.equal((await flow())?.enabled, true);
+  await runner.end(run("third"), "failed", failure);
+  assert.equal((await flow())?.enabled, false);
+});
+
 test("a run that ends settles the requests its steps waited for, and nothing else (AP3)", async () => {
   const repository = memoryAutomation();
   const tasks = createTasks({ repository: memoryTasks() });

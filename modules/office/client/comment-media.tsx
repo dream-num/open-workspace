@@ -14,6 +14,7 @@ import { uploadIcon, viewerFor } from "@open-workspace/client-core/uploads";
 import { routes } from "@open-workspace/core/api";
 import { OFFICE_COMMENT_REACTION_CHANGED } from "@open-workspace/core/office-mention";
 import { documentRoute } from "@open-workspace/core/navigation";
+import { CommentFileIcon } from "./comment-file-icon";
 
 /** The optional public slots on the comment SDK. Older installations keep using the default editor. */
 interface ToolsProps {
@@ -132,8 +133,7 @@ function AttachmentCard({ file }: { file: Attachment }) {
   const media = { name: file.name, mediaType: file.mimeType };
   const viewer = file.kind === "upload" ? viewerFor(media) : undefined;
   if (viewer === "image" || viewer === "video") return <MediaAttachment file={file} kind={viewer}/>;
-  const Icon = uploadIcon(media);
-  return <a className="office-comment-file" href={"#" + documentRoute(file.id)} target="_blank" rel="noopener"><Icon size={16} aria-hidden/>{file.name}</a>;
+  return <a className="office-comment-file" href={"#" + documentRoute(file.id)} target="_blank" rel="noopener"><CommentFileIcon file={{ ...media, kind: file.kind }}/>{file.name}</a>;
 }
 
 function ComposerTools({ tools, read }: { tools: ToolsProps; read: ReadThread }) {

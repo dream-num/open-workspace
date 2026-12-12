@@ -287,3 +287,9 @@
 @media (pointer: coarse) {
   .office-comment-tool-row button, .office-comment-reactions button, .office-comment-tools li button { min-width: 44px; min-height: 44px; }
 }
+
+.office-comment-link { display: inline-flex; align-items: center; gap: 3px; max-width: 100%; vertical-align: text-bottom; font-size: 14px; line-height: 18px; color: var(--ow-color-primary); text-decoration: none; }
+.office-comment-link > bdi { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+a.office-comment-link:hover { text-decoration: underline; }
+.office-comment-draft { position: relative; }
+.office-comment-draft-link { position: absolute; z-index: 9; display: flex; align-items: center; pointer-events: none; }

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { memoryBlobStores } from "@open-workspace/server-core/storage/memory";
 import { memoryChat } from "../memory.ts";
-import type { ChatProvider, ProviderMessage } from "../provider.ts";
+import { readProviderRooms, type ChatProvider, type ProviderMessage } from "../provider.ts";
 import type { ActiveChatBackend } from "../settings.ts";
 import { builtinChatProvider, isBuiltinMedia, isBuiltinRoom, isBuiltinSyncToken } from "./builtin.ts";
 import { routingChatProvider } from "./routing.ts";
@@ -112,6 +112,33 @@ test("builtinChatProvider handles rooms, idempotent send/edit/settleEdit/react/t
   await provider.close();
 });
 
+test("built-in batch reads isolate room and event pairs and omit redacted messages in one lookup", async (t) => {
+  const repository = memoryChat();
+  const provider = builtinChatProvider({ repository });
+  t.after(() => provider.close());
+  const room = (id: string) => provider.createRoom("acme", { id, kind: "space", name: id }, []);
+  const a = await room("a"), b = await room("b");
+  const send = (target: string, id: string) => provider.send("acme", target, "ada", draft(id, id), id);
+  const first = await send(a, "first"), second = await send(b, "second");
+  const other = await send(b, "wrong room"), recalled = await send(a, "recalled");
+  await provider.redact("acme", a, recalled.eventId);
+  const lookup = t.mock.method(repository, "providerEventsByIds");
+  const rooms = new Map([
+    [a, [first.eventId, first.eventId, recalled.eventId, other.eventId]],
+    [b, [second.eventId]],
+  ]);
+  assert.ok(provider.readMany);
+  const read = await provider.readMany("acme", rooms);
+  assert.equal(lookup.mock.callCount(), 1);
+  assert.deepEqual(read.get(a), new Map([[first.eventId, first]]));
+  assert.deepEqual(read.get(b), new Map([[second.eventId, second]]));
+  const outside = await provider.readMany("other", rooms);
+  assert.equal(outside.get(a)?.size, 0);
+  assert.equal(outside.get(b)?.size, 0);
+  const unavailable = { ...provider, async readMany() { throw new Error("Batch unavailable"); } };
+  assert.deepEqual(await readProviderRooms(unavailable, "acme", rooms), read);
+});
+
 test("routingChatProvider routes per workspace between builtin, optional Matrix override, and none (AT-20)", async () => {
   const repository = memoryChat();
   const builtin = builtinChatProvider({ repository });
@@ -130,7 +157,10 @@ test("routingChatProvider routes per workspace between builtin, optional Matrix 
     async media(_w, uri) { matrixCalls.push(`media:${uri}`); return { bytes: new Uint8Array([9]), mediaType: "audio/ogg" }; },
     async transcript() { return { eventId: "$mx5", at: 5 }; },
     async redact() {},
-    async read() { return new Map(); },
+    async read(_workspace, room) {
+      if (room === "!offline:chat.test") throw new Error("Unavailable room");
+      return new Map([["$mx1", { room, eventId: "$mx1", at: 1, type: "message" as const, message: draft("m2", "Hello Matrix") }]]);
+    },
     async search() { matrixCalls.push("search"); return { hits: [] }; },
     async revoke() { matrixCalls.push("revoke"); },
     async sync(_w, since) { matrixCalls.push(`sync:${since ?? "fresh"}`); return { events: [], next: "s1" }; },
@@ -152,6 +182,13 @@ test("routingChatProvider routes per workspace between builtin, optional Matrix 
   assert.equal(matrixRoom, "!matrix:chat.test");
   const oldMsg = await router.read("org-default", builtinRoom, [sentBuiltin.eventId]);
   assert.equal(oldMsg.size, 1);
+  assert.ok(router.readMany);
+  const rooms = new Map([[builtinRoom, [sentBuiltin.eventId]], ["!offline:chat.test", ["$mx1"]], [matrixRoom, ["$mx1"]]]);
+  const messages = await router.readMany("org-default", rooms);
+  assert.deepEqual(messages.get(builtinRoom), oldMsg);
+  assert.equal(messages.get("!offline:chat.test")?.size, 0);
+  assert.equal(messages.get(matrixRoom)?.get("$mx1")?.room, matrixRoom);
+  await assert.rejects(router.readMany("org-off", rooms), (err: unknown) => err instanceof WorkspaceError && err.code === "not_configured");
   // Sync strips incompatible builtin cursor when handing over to Matrix.
   await router.sync("org-default", "builtin:10", 0);
   assert.ok(matrixCalls.includes("sync:fresh"));

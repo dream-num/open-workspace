@@ -112,6 +112,8 @@ export interface ChatProvider {
   redact(workspace: string, room: string, target: string, reason?: string, authorize?: () => Promise<void>): Promise<void>;
   /** The messages of these events, as the room's administrator reads them; one the provider cannot give is left out. */
   read(workspace: string, room: string, eventIds: string[]): Promise<Map<string, ProviderEvent>>;
+  /** Return only requested room and event pairs, grouped by room and then event id. */
+  readMany?(workspace: string, rooms: ReadonlyMap<string, string[]>): Promise<Map<string, Map<string, ProviderEvent>>>;
   /** Events whose text matches, newest first, in these rooms, and where to go on. The workspace decides what of it a person sees. */
   search(workspace: string, rooms: string[], term: string, next?: string): Promise<{ hits: { room: string; eventId: string }[]; next?: string }>;
   /** Ends every session the person has with the provider, at once. */
@@ -119,6 +121,25 @@ export interface ChatProvider {
   /** What happened since `since`, waiting up to `timeoutMs` for something, and where to go on from. */
   sync(workspace: string, since: string | undefined, timeoutMs: number, signal?: AbortSignal): Promise<{ events: ProviderEvent[]; next: string }>;
   close(): Promise<void>;
+}
+
+/** A failed room must not hide other search results. Matrix already limits parallel reads within each room. */
+export async function readProviderRooms(provider: ChatProvider, workspace: string, rooms: ReadonlyMap<string, string[]>) {
+  if (rooms.size > 1 && provider.readMany) {
+    const batch = await provider.readMany(workspace, rooms).catch(() => undefined);
+    if (batch) return batch;
+  }
+  const found = new Map<string, Map<string, ProviderEvent>>();
+  for (const [room, ids] of rooms) {
+    const rows = await provider.read(workspace, room, ids).catch(() => undefined);
+    const events = new Map<string, ProviderEvent>();
+    for (const id of ids) {
+      const event = rows?.get(id);
+      if (event?.room === room && event.eventId === id) events.set(id, event);
+    }
+    found.set(room, events);
+  }
+  return found;
 }
 
 /** The provider for an organization that has none: Chat is not set up there (AT-20). */

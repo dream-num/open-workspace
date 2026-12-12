@@ -1,5 +1,5 @@
 import { WorkspaceError } from "@open-workspace/core/errors";
-import type { ChatProvider, ProviderState } from "../provider.ts";
+import { readProviderRooms, type ChatProvider, type ProviderState } from "../provider.ts";
 import type { ActiveChatBackend } from "../settings.ts";
 import { isBuiltinMedia, isBuiltinRoom, isBuiltinSyncToken } from "./builtin.ts";
 
@@ -83,6 +83,16 @@ export function routingChatProvider(options: {
     },
     async read(workspace, room, eventIds) {
       return (await forRoom(workspace, room)).read(workspace, room, eventIds);
+    },
+    async readMany(workspace, rooms) {
+      const active = await backend(workspace);
+      if (active === "none") notConfigured();
+      if (active !== "matrix") return readProviderRooms(builtin, workspace, rooms);
+      const local = new Map<string, string[]>(), remote = new Map<string, string[]>();
+      for (const [room, ids] of rooms) (isBuiltinRoom(room) ? local : remote).set(room, ids);
+      const found = await readProviderRooms(builtin, workspace, local);
+      for (const [room, events] of await readProviderRooms(matrix, workspace, remote)) found.set(room, events);
+      return found;
     },
     async search(workspace, rooms, term, next) {
       const active = await backend(workspace);

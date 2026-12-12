@@ -1084,6 +1084,11 @@ impl ImapServer {
                         write_no(&mut stream, tag, None, "Authenticate first").await?;
                         continue;
                     };
+                    if item_names.as_ref().is_empty() {
+                        write_bad(&mut stream, tag, None, "STATUS requires at least one item")
+                            .await?;
+                        continue;
+                    }
                     let name = mailbox_to_string(&mailbox);
                     let targets = self.resolve_accessible_folders(auth).await;
                     let Some(target) = find_target_folder(&targets, &name) else {
@@ -1617,6 +1622,12 @@ impl ImapServer {
                             "Read-only shared mailbox",
                         )
                         .await?;
+                        continue;
+                    }
+                    // RFC 3501 §2.3.2 & §9: `flag-extension` (`\...`) is reserved for future
+                    // standards; reject undefined system flags with BAD rather than wiping flags.
+                    if flags.iter().any(|f| matches!(f, Flag::Extension(_))) {
+                        write_bad(&mut stream, tag, None, "Undefined system flag").await?;
                         continue;
                     }
                     let unchanged_since = modifiers
@@ -2641,6 +2652,28 @@ fn ms_to_imap_datetime(ms: i64) -> ImapDateTime {
 
 use chrono::Timelike;
 
+/// $O(k)$ membership check against an IMAP `SequenceSet` without expanding huge ranges
+/// such as `1:4294967295` (prevents 4-billion-iteration CPU DoS in `SEARCH`).
+fn sequence_set_contains(set: &SequenceSet, largest: NonZeroU32, value: u32) -> bool {
+    for seq in set.0.as_ref() {
+        match seq {
+            Sequence::Single(v) => {
+                if v.expand(largest).get() == value {
+                    return true;
+                }
+            }
+            Sequence::Range(a, b) => {
+                let x = a.expand(largest).get();
+                let y = b.expand(largest).get();
+                if value >= x.min(y) && value <= x.max(y) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
 fn resolve_matching_indices(
     messages: &[ImapMessageMeta],
     set: &SequenceSet,
@@ -2822,7 +2855,7 @@ fn eval_single_search_key<'a>(
             }
             SearchKey::SequenceSet(set) => {
                 let largest = NonZeroU32::new(all_messages.len().max(1) as u32).unwrap();
-                set.iter(largest).any(|n| n.get() == seq)
+                sequence_set_contains(set, largest, seq)
             }
             SearchKey::Uid(set) => {
                 let largest = NonZeroU32::new(
@@ -2833,8 +2866,7 @@ fn eval_single_search_key<'a>(
                         .unwrap_or(1),
                 )
                 .unwrap();
-                set.iter(largest)
-                    .any(|n| n.get() == (meta.imap_uid.max(1) as u32))
+                sequence_set_contains(set, largest, meta.imap_uid.max(1) as u32)
             }
             SearchKey::Seen => meta.is_seen,
             SearchKey::Unseen => !meta.is_seen,
@@ -2856,11 +2888,33 @@ fn eval_single_search_key<'a>(
             }
             SearchKey::From(s) => {
                 let needle = String::from_utf8_lossy(s.as_ref()).to_ascii_lowercase();
-                meta.from_json.to_ascii_lowercase().contains(&needle)
+                if meta.from_json.to_ascii_lowercase().contains(&needle) {
+                    return true;
+                }
+                let raw = get_cached_raw(store, meta, raw_cache).await;
+                MessageParser::new().parse(raw).is_some_and(|p| {
+                    p.headers().iter().any(|h| {
+                        h.name().as_str().eq_ignore_ascii_case("from")
+                            && String::from_utf8_lossy(h.raw_value())
+                                .to_ascii_lowercase()
+                                .contains(&needle)
+                    })
+                })
             }
             SearchKey::To(s) => {
                 let needle = String::from_utf8_lossy(s.as_ref()).to_ascii_lowercase();
-                meta.to_json.to_ascii_lowercase().contains(&needle)
+                if meta.to_json.to_ascii_lowercase().contains(&needle) {
+                    return true;
+                }
+                let raw = get_cached_raw(store, meta, raw_cache).await;
+                MessageParser::new().parse(raw).is_some_and(|p| {
+                    p.headers().iter().any(|h| {
+                        h.name().as_str().eq_ignore_ascii_case("to")
+                            && String::from_utf8_lossy(h.raw_value())
+                                .to_ascii_lowercase()
+                                .contains(&needle)
+                    })
+                })
             }
             SearchKey::Before(d) => {
                 let recv = ChronoDateTime::<Utc>::from_timestamp_millis(meta.received_at)
@@ -2908,20 +2962,34 @@ fn eval_single_search_key<'a>(
             }
             SearchKey::Cc(s) | SearchKey::Bcc(s) => {
                 let needle = String::from_utf8_lossy(s.as_ref()).to_ascii_lowercase();
-                let raw = get_cached_raw(store, meta, raw_cache).await;
-                let Ok(parsed) = parse_rfc5322(raw, &MimeLimits::default()) else {
-                    return false;
-                };
-                let list = if matches!(key, SearchKey::Cc(_)) {
-                    &parsed.cc
+                let header_name = if matches!(key, SearchKey::Cc(_)) {
+                    "cc"
                 } else {
-                    &parsed.bcc
+                    "bcc"
                 };
-                list.iter().any(|a| {
-                    a.email.to_ascii_lowercase().contains(&needle)
-                        || a.name
-                            .as_deref()
-                            .is_some_and(|n| n.to_ascii_lowercase().contains(&needle))
+                let raw = get_cached_raw(store, meta, raw_cache).await;
+                if let Ok(parsed) = parse_rfc5322(raw, &MimeLimits::default()) {
+                    let list = if header_name == "cc" {
+                        &parsed.cc
+                    } else {
+                        &parsed.bcc
+                    };
+                    if list.iter().any(|a| {
+                        a.email.to_ascii_lowercase().contains(&needle)
+                            || a.name
+                                .as_deref()
+                                .is_some_and(|n| n.to_ascii_lowercase().contains(&needle))
+                    }) {
+                        return true;
+                    }
+                }
+                MessageParser::new().parse(raw).is_some_and(|p| {
+                    p.headers().iter().any(|h| {
+                        h.name().as_str().eq_ignore_ascii_case(header_name)
+                            && String::from_utf8_lossy(h.raw_value())
+                                .to_ascii_lowercase()
+                                .contains(&needle)
+                    })
                 })
             }
             SearchKey::Header(name, val) => {
@@ -2944,11 +3012,15 @@ fn eval_single_search_key<'a>(
                 let Some(parsed) = MessageParser::new().parse(raw) else {
                     return false;
                 };
-                let Some(dt) = parsed
-                    .date()
-                    .and_then(|dt| ChronoDateTime::<Utc>::from_timestamp(dt.to_timestamp(), 0))
-                    .map(|c| c.date_naive())
-                else {
+                // RFC 3501 §6.4.4: SENTBEFORE / SENTON / SENTSINCE compare the Date: header's
+                // calendar date directly, disregarding time and timezone (do NOT shift to UTC).
+                let Some(dt) = parsed.date().and_then(|dt| {
+                    chrono::NaiveDate::from_ymd_opt(
+                        i32::from(dt.year),
+                        u32::from(dt.month),
+                        u32::from(dt.day),
+                    )
+                }) else {
                     return false;
                 };
                 match key {

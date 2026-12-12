@@ -1,5 +1,5 @@
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "./capability.ts";
-import type { ServiceDisplay } from "./configuration.ts";
+import type { EffectiveSetting, ServiceDisplay } from "./configuration.ts";
 import type { ExecutionContext } from "./context.ts";
 import type { ResourceRef } from "./resource.ts";
 
@@ -1172,10 +1172,17 @@ export const knowledgeExpertiseCapabilities = {
 } satisfies Record<string, CapabilityDefinition>;
 
 export const knowledgeOcrSettings = { enabled: "knowledge.ocrEnabled", address: "knowledge.ocrUrl", region: "knowledge.ocrRegion",
-  credential: "knowledge.ocrCredential", maxMiB: "knowledge.uploadTextMaxMiB" };
+  credential: "knowledge.ocrCredential", maxMiB: "knowledge.uploadTextMaxMiB", mode: "knowledge.ocrMode", tier: "knowledge.ocrLocalTier" };
+
+/** Only installations that have never chosen a mode inherit the old remote switch. A reset stays off. */
+export function knowledgeOcrMode(mode: EffectiveSetting, version: number, legacyEnabled: boolean) {
+  if (!version && mode.source === "default" && legacyEnabled) return "remote";
+  return mode.value === "remote" || mode.value === "local" ? mode.value : "off";
+}
+
 export const knowledgeOcrTest = { ...query, id: "knowledge.ocr.test", kind: "query", openWorld: true, administrative: true,
   channels: ["http", "cli"], leftOut: administrationLeftOut, acts: [{ act: "read", resource: "knowledge.source", reaches: ["outside"] }],
-  description: "Test the deployment-configured Document Intelligence Read model for this organization without sending a workspace file.",
+  description: "Test the selected OCR service for this organization without sending a workspace file.",
   input: object({}), output: object({ state: { enum: ["ready", "not_configured", "unavailable"] } }),
 } satisfies CapabilityDefinition;
 export const searchBackendSettings = { enabled: "knowledge.openSearchEnabled", address: "knowledge.openSearchUrl", region: "knowledge.openSearchRegion",

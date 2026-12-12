@@ -60,8 +60,8 @@ export default function SearchBackend({ deployment, mode, children }: {
         </table>
       </div>
     </div>}
-    {deployment && mode !== "off" && <div className="ad-setting-body">
-      <div className="ad-actions"><button type="button" className="ad-button" disabled={busy} onClick={() => void testOcr()}>{t("admin.ocr.test")}</button></div>
+    {deployment && <div className="ad-setting-body">
+      <div className="ad-actions"><button type="button" className="ad-button" disabled={busy || mode === "off"} onClick={() => void testOcr()}>{t("admin.ocr.test")}</button></div>
       {ocr && <p role="status">{t(ocr === "ready" ? (mode === "local" ? "admin.ocr.localReady" : "admin.ocr.ready")
         : ocr === "not_configured" ? (mode === "local" ? "admin.ocr.localMissing" : "admin.ocr.missing") : "admin.ocr.failed")}</p>}
     </div>}

@@ -674,14 +674,21 @@ export function setUpCollaboration(options: CollaborationOptions) {
         }
       }
     }
-    if (changeset.type === UniverType.UNIVER_DOC && await attachDocCommentAnchors(changeset, async () => {
-      const loaded = await service.getUnitLoadDataWithBlocks({ unitID: changeset.unitID, type: changeset.type, revision: changeset.baseRev },
-        { userID: ctx.userID, customData: { trusted: true } });
-      return await dataOf(changeset.type, loaded) as IDocumentData;
-    }, async threadID => {
-      const { comments: threads } = await comments.listComments({ unitID: changeset.unitID, threadIDs: [threadID] }, ctx);
-      return threads[threadID]?.replies.some(reply => reply.replyId === threadID && reply.userId === ctx.userID) ?? false;
-    })) ctx.customData.docCommentOnly = action === "comment";
+    if (changeset.type === UniverType.UNIVER_DOC) {
+      await attachDocCommentAnchors(changeset, {
+        userID: ctx.userID,
+        async readDocument(unitID, revision) {
+          const loaded = await service.getUnitLoadDataWithBlocks({ unitID, type: changeset.type, revision },
+            { userID: ctx.userID, customData: { trusted: true } });
+          return await dataOf(changeset.type, loaded) as IDocumentData;
+        },
+        async ownsRootComment(unitID, threadID, commentID, userID) {
+          const { comments: threads } = await comments.listComments({ unitID, threadIDs: [threadID] }, ctx);
+          const root = threads[threadID]?.replies[0];
+          return root?.replyId === commentID && root.userId === userID;
+        },
+      });
+    }
     await next();
     // BP65 (W.2): when a human person edits a document directly, clear active visual AI text marks while preserving provenance history.
     if (action === "edit" && context && !agentCall(context) && context.actor.kind === "person" && !ctx.customData.trusted) {
@@ -699,7 +706,7 @@ export function setUpCollaboration(options: CollaborationOptions) {
         context.workspace !== unit.metadata.workspace || unit.type !== UniverType.UNIVER_BASE)) {
       throw denied("Approval reporting requires an admitted caller in the Base file's workspace.");
     }
-    if (!parts || !context || !isFileUnit(unit.metadata) || ctx.customData.docCommentOnly === true || isCommentOnlyChangeset(changeset)) return next();
+    if (!parts || !context || !isFileUnit(unit.metadata) || isCommentOnlyChangeset(changeset)) return next();
     const mutations = changeset.mutations ?? [];
     const restored = mutations.find(({ id }) => id === REVERT);
     const at = async (revision: number, beyond: readonly IChangeset[] = []) => (await contentAt(unit.unitID, revision, beyond))?.data;
@@ -1074,10 +1081,11 @@ export function setUpCollaboration(options: CollaborationOptions) {
       skipVersionTracking: lastContentRevision === undefined,
     });
   }
-  service.on("changesetCommitted", ({ changeset, customData, userID }) => {
+  service.on("changesetCommitted", ({ changeset, customData, userID, requiredUnitPermissions }) => {
     const context = contextIn(customData);
     const unitID = changeset.unitID;
-    const commentOnly = customData?.docCommentOnly === true || isCommentOnlyChangeset(changeset);
+    const commentOnly = isCommentOnlyChangeset(changeset) || (changeset.type === UniverType.UNIVER_DOC &&
+      requiredUnitPermissions.length > 0 && requiredUnitPermissions.every((entry) => entry.action === UnitAction.Comment));
     const before = waiting.get(unitID);
     if (before) clearTimeout(before.timer);
     const by: Caller = context ? callerOf(context) : before?.by ?? { workspace: "", user: userID };

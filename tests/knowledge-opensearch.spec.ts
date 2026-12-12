@@ -17,12 +17,15 @@ test("an administrator verifies the search connection, watches synchronization a
   const region = (name: string) => page.getByRole("region", { name, exact: true });
   async function setting(name: string, value: string | boolean) {
     const control = region(name);
+    const previous = await control.locator(".ad-value").innerText();
     await control.getByRole("button", { name: "Change" }).click();
     if (typeof value === "boolean") await control.getByRole("checkbox").setChecked(value);
     else if (await control.getByRole("combobox").count()) await control.getByRole("combobox").selectOption(value);
     else await control.locator("input").fill(value);
     await control.getByRole("button", { name: "Save", exact: true }).click();
+    // The editor closes before the refreshed settings and connection controls arrive.
     await expect(control.getByRole("button", { name: "Change" })).toBeVisible();
+    await expect(control.locator(".ad-value")).not.toHaveText(previous);
   }
   async function call(name: string, data: object) {
     const response = await page.request.post(site.origin + "/workspace-api/capabilities/" + name, { data, headers: { origin: site.origin } });

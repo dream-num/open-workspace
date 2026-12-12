@@ -1,4 +1,4 @@
-//! Literal, newest-first candidate lookup for the Chat capacity experiment.
+//! Literal, newest-first candidate lookup over a workspace's provider stream.
 use crate::index_manager::Stats;
 use crate::schema::{stored, term};
 use crate::{failure, Work};
@@ -116,9 +116,27 @@ impl State {
         Ok(())
     }
 
-    fn commit(&self) -> Result<()> {
+    fn checkpoint(&self) -> Result<i64> {
+        let writer = self.writer.lock()?;
+        match writer.index().load_metas()?.payload {
+            Some(value) => value
+                .parse()
+                .map_err(|_| TantivyError::SchemaError("Invalid Chat sequence checkpoint".into())),
+            None if self.reader.searcher().num_docs() == 0 => Ok(0),
+            None => Err(TantivyError::SchemaError(
+                "Missing Chat sequence checkpoint".into(),
+            )),
+        }
+    }
+
+    fn commit(&self, sequence: Option<i64>) -> Result<()> {
         let mut writer = self.writer.lock()?;
-        writer.commit()?;
+        // The provider cursor must survive a crash exactly when its documents do.
+        let mut commit = writer.prepare_commit()?;
+        if let Some(sequence) = sequence {
+            commit.set_payload(&sequence.to_string());
+        }
+        commit.commit()?;
         // Searches already in progress hold the previous immutable snapshot.
         self.reader.reload()
     }
@@ -302,8 +320,13 @@ impl ChatIndex {
     }
 
     #[napi]
-    pub fn commit(&self) -> AsyncTask<Work<()>> {
-        self.run(State::commit)
+    pub fn checkpoint(&self) -> AsyncTask<Work<i64>> {
+        self.run(State::checkpoint)
+    }
+
+    #[napi]
+    pub fn commit(&self, sequence: Option<i64>) -> AsyncTask<Work<()>> {
+        self.run(move |state| state.commit(sequence))
     }
 
     #[napi]

@@ -15,6 +15,7 @@
   "dependencies": {
     "@open-workspace/chat-contracts": "workspace:*",
     "@open-workspace/core": "workspace:*",
+    "@open-workspace/engine-search": "workspace:*",
     "@open-workspace/intl": "workspace:*",
     "@open-workspace/server-core": "workspace:*"
   },

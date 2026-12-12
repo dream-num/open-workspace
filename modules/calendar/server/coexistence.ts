@@ -1145,7 +1145,8 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
     const checkConsent = async () => {
       const fresh = await resolveWriteTarget(context, accountId);
       if (!fresh.ok || fresh.connection.kind !== "google" || !fresh.connection.abilities.readEvents ||
-          fresh.account.credentialSealed !== account.credentialSealed || fresh.account.externalAccountLabel !== account.externalAccountLabel) {
+          fresh.connection.updatedAt !== target.connection.updatedAt || fresh.account.credentialSealed !== account.credentialSealed ||
+          fresh.account.externalAccountLabel !== account.externalAccountLabel) {
         throw new WorkspaceError("forbidden", "The Google meeting synchronization permission changed.");
       }
     };
@@ -1552,7 +1553,7 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
       if (label !== existing.externalAccountLabel && (await calendarRepository.calendar(context.workspace, mirrorId(existing.id)))?.googleSync) {
         throw new WorkspaceError("conflict", "Connect a different Google calendar as a new account.");
       }
-      let replacement: CalendarProviderCredential | undefined;
+      let replacement: StoredCredential | undefined;
       if (input.accessToken !== undefined || input.username !== undefined || input.password !== undefined) {
         const prior = (await readCredential(existing.credentialSealed)) ?? {};
         replacement = {
@@ -1574,6 +1575,13 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
         const current = await store.externalAccount(context.workspace, existing.id);
         if (!current || current.credentialSealed !== existing.credentialSealed || current.status !== existing.status || current.userWriteEnabled !== existing.userWriteEnabled) {
           throw new WorkspaceError("conflict", "The calendar account changed.");
+        }
+        // The reference also identifies personal consent. Invalidate outstanding
+        // selections even if writing is turned off and back on in the same tick.
+        if (!replacement && current.status === "connected" && current.credentialSealed &&
+            (current.userWriteEnabled !== updated.userWriteEnabled || updated.status === "disabled")) {
+          replacement = await readCredential(current.credentialSealed);
+          if (replacement?.google) delete replacement.google.refreshing;
         }
         if (replacement) updated.credentialSealed = await sealText(JSON.stringify(replacement));
         if (updated.status !== "reconnect_required" || replacement) await withdrawReconnect(context, existing);

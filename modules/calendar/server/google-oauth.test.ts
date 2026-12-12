@@ -127,21 +127,26 @@ for (const path of ["consent", "settings"]) {
     await run("google.sync", { accountId, enabled: true });
     assert.equal((await view()).meetingSyncEnabled, true);
   });
-}
 
-test("a delayed calendar selection cannot enable private sync under a replacement grant", async () => {
-  const { run, connect, view, state } = await fixture();
-  const accountId = await connect();
-  let release!: () => void;
-  state.calendarList = new Promise<void>(resolve => { release = resolve; });
-  const enable = () => run("google.sync", { accountId, enabled: true, calendarId: "secondary" });
-  const pending = enable();
-  await new Promise<void>(resolve => setImmediate(resolve));
-  await connect(accountId, false);
-  await connect(accountId, true);
-  release();
-  await assert.rejects(pending, /permission changed/);
-  assert.equal((await view()).meetingSyncEnabled, false);
-  await enable();
-  assert.equal((await view()).meetingSyncEnabled, true);
-});
+  test("a delayed calendar selection cannot enable private sync after a change in " + path, async () => {
+    const { run, connect, view, state } = await fixture();
+    const accountId = await connect();
+    let release!: () => void;
+    state.calendarList = new Promise<void>(resolve => { release = resolve; });
+    const enable = () => run("google.sync", { accountId, enabled: true, calendarId: "secondary" });
+    const pending = enable();
+    await new Promise<void>(resolve => setImmediate(resolve));
+    if (path === "consent") {
+      await connect(accountId, false);
+      await connect(accountId, true);
+    } else {
+      await run("externalAccount.update", { id: accountId, userWriteEnabled: false });
+      await run("externalAccount.update", { id: accountId, userWriteEnabled: true });
+    }
+    release();
+    await assert.rejects(pending, /permission changed/);
+    assert.equal((await view()).meetingSyncEnabled, false);
+    await enable();
+    assert.equal((await view()).meetingSyncEnabled, true);
+  });
+}

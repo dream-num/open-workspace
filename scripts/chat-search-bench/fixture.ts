@@ -4,6 +4,16 @@ import type { PoolClient } from "pg";
 import type { Queryable } from "../../platform/database/src/postgres/database.ts";
 
 export const searchTerms = { common: "weekly", rare: "quartzcheckpoint", absent: "zeppelinmissing", chinese: "项目进展" } as const;
+// Keep the same topic across lengths so the number of matching messages stays constant.
+export const extendedSearchTerms = {
+  ...searchTerms,
+  chineseOne: "项",
+  chineseTwo: "项目",
+  chineseThree: "项目进",
+  chineseLong: "请核对负责人和日期。",
+  multi: "weekly 已更新",
+  chineseTwoMiss: "星海",
+} as const;
 
 type Capability = <T>(name: string, input: object) => Promise<T>;
 export interface ChatFixture {
@@ -62,8 +72,9 @@ export function expectedImage(fixture: ChatFixture, id: string) {
 
 /** Compute the expected page without asking any candidate backend or scanning millions of messages. */
 export function expectedIds(fixture: ChatFixture, term: string, room?: string, offset = 0, limit = 20) {
-  if (term === searchTerms.absent) return [];
-  assert.ok(Object.values(searchTerms).some(value => value === term), "unknown benchmark term");
+  if (term === searchTerms.absent || term === extendedSearchTerms.chineseTwoMiss) return [];
+  assert.ok(Object.values(extendedSearchTerms).some(value => value === term), "unknown benchmark term");
+  const tokens = term.toLowerCase().split(/\s+/);
   const rooms = fixture.conversations.length;
   const slot = room === undefined ? undefined : fixture.conversations.indexOf(room);
   assert.notEqual(slot, -1, "unknown conversation");
@@ -72,7 +83,8 @@ export function expectedIds(fixture: ChatFixture, term: string, room?: string, o
   for (let step = 0; step < (rounds?.length ?? fixture.perRoom); step++) {
     const round = rounds?.[step] ?? fixture.perRoom - step;
     for (let i = slot ?? rooms - 1; i >= (slot ?? 0); i--) {
-      if (term !== searchTerms.rare && (round + i) % 4 >= 2) continue;
+      const text = messageText(i, round, fixture.perRoom).toLowerCase();
+      if (!tokens.every(token => text.includes(token))) continue;
       if (offset > 0) { offset--; continue; }
       ids.push(messageId(fixture, (round - 1) * rooms + i + 1));
       if (ids.length === limit) return ids;

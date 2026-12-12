@@ -6,7 +6,8 @@ import {
 } from "@univerjs/core";
 import { DocSelectionManagerService, RichTextEditingMutation, SetTextSelectionsOperation, type IRichTextEditingMutationParams } from "@univerjs/docs";
 import { DocCanvasPopManagerService, IEditorService, ReplaceSelectionCommand } from "@univerjs/docs-ui";
-import { ComponentManager, IShortcutService, KeyCode } from "@univerjs/ui";
+import type { FUniver } from "@univerjs/core/facade";
+import { IShortcutService, KeyCode } from "@univerjs/ui";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { MentionNotice, mentionMade } from "@open-workspace/client-core/people/MentionNotice";
@@ -47,6 +48,7 @@ import "./mentions.css";
 export interface MentionHost {
   kind: "doc" | "sheet" | "slide" | "base" | "board";
   injector: Injector;
+  isCommentEditor(editorId: string): boolean;
   /** The texts of the document's shapes, for Undo to take a mention out of them. */
   shapes?(): ShapeText[];
 }
@@ -58,7 +60,7 @@ const PANEL = "workspace.office.mention-panel";
 const SHEET_EDITORS = new Set([DOCS_NORMAL_EDITOR_UNIT_ID_KEY, DOCS_FORMULA_BAR_EDITOR_UNIT_ID_KEY]);
 
 /** The panel and the notice for one open document; answers how to stop them. */
-export function watchMentions(container: HTMLElement, host: MentionHost, file: { id: string }): () => void {
+export function watchMentions(container: HTMLElement, host: MentionHost, file: { id: string }, api: FUniver): () => void {
   const { injector } = host;
   const access = mentionAccess(container, file.id);
   const commands = injector.get(ICommandService);
@@ -134,6 +136,7 @@ export function watchMentions(container: HTMLElement, host: MentionHost, file: {
     if (!asked || entry.kind !== "person" || !writableName(entry.name)) return;
     const now = askingIn(asked.editorId);
     if (!now || now.query.start !== asked.query.start || now.segmentId !== asked.segmentId) { close(); return; }
+    const inComment = host.isCommentEditor(now.editorId);
     const person = { id: entry.id, name: entry.name };
     const choice = await access.choose(person, close, () => {
       const current = state.asking;
@@ -141,6 +144,7 @@ export function watchMentions(container: HTMLElement, host: MentionHost, file: {
         && current.query.start === now.query.start && current.query.caret === now.query.caret && current.query.search === now.query.search;
     });
     if (choice === "cancel") return;
+    if (inComment && !host.isCommentEditor(now.editorId)) { close(); return; }
     const unit = instances.getUnit<DocumentDataModel>(now.editorId);
     const model = now.segmentId ? unit?.getSelfOrHeaderFooterModel(now.segmentId) : unit;
     const current = mentionQuery(model?.getBody(), now.query.caret, now.sheetCell);
@@ -148,7 +152,6 @@ export function watchMentions(container: HTMLElement, host: MentionHost, file: {
     rememberPick(entry);
     writing = true;
     try {
-      const inComment = comments.holds(now.editorId);
       const withoutNotifying = choice === "quiet";
       const done = await commands.executeCommand(ReplaceSelectionCommand.id, {
         unitId: now.editorId, segmentId: now.segmentId,
@@ -204,16 +207,16 @@ export function watchMentions(container: HTMLElement, host: MentionHost, file: {
         more={found.more} onPick={(entry) => void pick(entry)} onActive={(index) => set({ active: index })}/>
     </div>;
   }
-  const registered = injector.get(ComponentManager).register(PANEL, Panel);
+  const registered = api.registerComponent(PANEL, Panel);
 
   /* ---- comments, whose mentions are made when they are sent ---- */
   const comments = commentMentionField(injector, file, () => { showNotice(); window.setTimeout(mentionMade, 100); });
 
-  const stopCards = watchMentionCards(injector, file.id, comments.personOf);
+  const stopCards = watchMentionCards(injector, file.id, (unit, range) => host.isCommentEditor(unit) ? comments.personOf(range) : undefined);
 
   /* ---- what is typed, wherever the person types it ---- */
   const inText = host.kind === "doc" || host.kind === "sheet" || host.kind === "slide";
-  const takes = (unitId: string) => comments.holds(unitId) || (inText && (unitId === file.id ? host.kind === "doc" : isShapeEditor(unitId) || (host.kind === "sheet" && SHEET_EDITORS.has(unitId))));
+  const takes = (unitId: string) => host.isCommentEditor(unitId) || (inText && (unitId === file.id ? host.kind === "doc" : isShapeEditor(unitId) || (host.kind === "sheet" && SHEET_EDITORS.has(unitId))));
   /** The shape editor that was typed in last. Its text is the shape's once the editor closes, so Undo looks there too. */
   let shapeEditor: string | undefined;
   let pending = 0;

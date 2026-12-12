@@ -192,7 +192,7 @@ export const mount: MountEditor<BoardSession> = async (container, file, data, op
 
     const api = newAPI();
     stopTheme = syncEditorTheme(api);
-    dressComments(univer, container, locale);
+    const isCommentEditor = dressComments(univer, api, container, locale);
     type Data = NonNullable<Parameters<typeof api.createBoard>[0]>;
     if (together) {
       await together.prepare(univer, api, "board", options, file, container);
@@ -212,7 +212,7 @@ export const mount: MountEditor<BoardSession> = async (container, file, data, op
       api, commands: commandBridge(univer),
       ...(together ? { collaboration: together.collaborationState(univer, api, file.id, joined!.openHistory) } : {}),
       // @ in a comment, on a board shared through the workspace server (MN3).
-      ...(together && !options.view ? { mentionHost: { kind: "board" as const, injector: univer.__getInjector() } } : {}),
+      ...(together && !options.view ? { mentionHost: { kind: "board" as const, isCommentEditor, injector: univer.__getInjector() } } : {}),
       focusPassage({ anchor }) {
         if (anchor.kind !== "boardElement") return false;
         const data = board.getData(), pageId = data.activePageId ?? data.pageOrder[0];

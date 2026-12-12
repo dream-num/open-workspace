@@ -1,18 +1,14 @@
-import { generateRandomId, ICommandService, isCommentEditorID, type ICustomRange, type IDocumentBody, type Injector } from "@univerjs/core";
+import { generateRandomId, ICommandService, type ICustomRange, type IDocumentBody, type Injector } from "@univerjs/core";
 import { IThreadCommentDataSourceService, ThreadCommentModel, UpdateCommentCommand } from "@univerjs/thread-comment";
 import { OFFICE_MENTION_ID } from "@open-workspace/core/office-mention";
 import { commentMentionBody, settlingMentions, withoutCommentMention } from "./comment-mentions";
 
 /*
- * The one place where the workspace's people panel meets the SDK's editor of comments (MN3). The SDK offers no way to
- * put an editor of ours in its place, so what is here goes by the editor's id, its commands and its source of
- * comments. A seam for that in the SDK would replace this file, and neither the panel (mentions.tsx) nor what is kept
- * of a mention (comment-mentions.ts) with it (DESIGN.md, "Open").
+ * A picked comment mention belongs to the draft until the SDK's data source accepts the comment.
+ * The same settlement applies to new threads, replies and edits from every comment editor.
  */
 
 export interface CommentMentionField {
-  /** Whether an editor of the page is one a comment is written in. */
-  holds(editorId: string): boolean;
   /** What a person picked in a comment is written as. Nobody is mentioned until the comment is sent. */
   body(person: { id: string; name: string }, withoutNotifying: boolean): IDocumentBody;
   personOf(range: ICustomRange): string;
@@ -35,7 +31,6 @@ export function commentMentionField(injector: Injector, file: { id: string }, se
     });
   }
   return {
-    holds: isCommentEditorID,
     personOf: (range) => picked.get(range.properties?.[OFFICE_MENTION_ID]) ?? range.rangeId,
     body(person, withoutNotifying) {
       const mentionId = newId();

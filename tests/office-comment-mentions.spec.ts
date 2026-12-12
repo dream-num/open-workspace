@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import * as commentUi from "@univerjs/thread-comment-ui";
 import { UniverCommentService } from "@univerjs-pro/collaboration-comment-service";
 import { api, call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
 import { menu, saved } from "./support/workspace";
@@ -125,7 +126,20 @@ test("Docs: someone who may only comment mentions a person in a new thread; the 
     await visit(page, `#/file/${doc.id}`);
     await saved(page, 60_000);
     await openComments(page);
-    await expect(card(page, "Ask").locator("span.univer-text-primary-600")).toHaveText(/^@Ada Lovelace\s*$/, { timeout: 20_000 });
+    const thread = card(page, "Ask");
+    if ("THREAD_COMMENT_EDITOR_COMPONENT" in commentUi) {
+      const mention = thread.getByRole("button", { name: "@Ada Lovelace", exact: true });
+      const profile = page.getByRole("dialog", { name: "Ada Lovelace", exact: true });
+      if (page === adaPage) await mention.hover();
+      else await mention.focus();
+      await expect(profile.locator(".pc-name")).toHaveText("Ada Lovelace");
+      await expect(mention).toHaveAttribute("aria-expanded", "true");
+      await mention.press("Escape");
+      await expect(profile).toHaveCount(0);
+      await expect(mention).toHaveAttribute("aria-expanded", "false");
+    } else {
+      await expect(thread.locator("span.univer-text-primary-600")).toHaveText(/^@Ada Lovelace\s*$/, { timeout: 20_000 });
+    }
   }
   const author = card(adaPage, "Ask").getByRole("button", { name: "Grace Hopper", exact: true }).first();
   await author.hover();

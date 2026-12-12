@@ -1,6 +1,16 @@
 // The editors' messages in Simplified Chinese: app, file and template names, template content, and what the editors say.
 // Written by the catalog generator of G3.1; kept by hand from now on.
 export default {
+  "office.comments.attachments": "附件",
+  "office.comments.unavailableAttachment": "附件不可访问",
+  "office.comments.unavailableDocument": "此文档已不可访问。",
+  "office.comments.removeAttachment": "移除{name}",
+  "office.comments.attachFiles": "添加附件",
+  "office.comments.attach": "添加",
+  "office.comments.insertEmoji": "插入表情符号",
+  "office.comments.emojiInsertFailed": "无法插入表情符号。",
+  "office.comments.addReaction": "添加表情回应",
+  "office.comments.reaction": "{emoji} {count}",
   "office.mention.share": "分享并提及",
   "office.mention.withoutNotifying": "仅提及，不通知",
   "office.imageInsertFailed": "无法插入图片。",

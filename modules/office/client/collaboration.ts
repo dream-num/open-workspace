@@ -300,6 +300,10 @@ export async function prepare(univer: Univer, kind: OfficeKind, options: OfficeM
     await asTheApp(univer, token);
     if (container) univer.onDispose(workingAs(container, file.id, options.locale));
   }
+  if (file && kind !== "pdf" && !options.view && !options.presentation && !token) {
+    const { registerCommentMedia } = await import("./comment-media");
+    registerCommentMedia(univer, file.id);
+  }
   for (const pack of await texts(kind, options.locale)) injector.get(LocaleService).load({ [univerLocale(options.locale)]: pack as never });
   if (file) {
     // Only the document that is open has protected parts. The small documents an editor types in, a cell's, the formula

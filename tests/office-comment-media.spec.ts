@@ -1,0 +1,138 @@
+import { readFile } from "node:fs/promises";
+import { expect, test, type Page } from "@playwright/test";
+import { UniverCommentService } from "@univerjs-pro/collaboration-comment-service";
+import { api, call, closeAccounts, make, prepareAccounts, visit } from "./support/accounts";
+import { menu, saved } from "./support/workspace";
+
+type Attachment = { state: "available"; id: string; name: string } | { state: "restricted" };
+interface Comment { commentId: string; text: string; attachments: Attachment[]; reactions: { emoji: string; count: number; mine: boolean }[]; replyToCommentId?: string }
+interface Listing { threads: { threadId: string; comments: Comment[] }[]; supportsCommentAttachments: boolean; supportsCommentReactions: boolean }
+const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4XmN0av3CwMDAxAAGABQ8Ab/CZoIlAAAAAElFTkSuQmCC", "base64");
+
+test.use({ actionTimeout: 20_000 });
+
+test("Office comments keep uploaded media and Drive permissions, emoji at the caret, and each reader's reactions to a particular reply", async ({ browser }) => {
+  test.skip(!("supportsCommentAttachments" in UniverCommentService.prototype), "Requires the comment SDK with attachments.");
+  test.setTimeout(240_000);
+  const accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
+  const [hedy, ada, grace] = accounts;
+  try {
+    const personId = async (page: Page) => (await (await page.request.get(api("session"))).json()).principal.user.id as string;
+    const stamp = Date.now();
+    const folder = await make(ada, "folder", "Review files " + stamp);
+    const id = await make(ada, "sheet", "Brief " + stamp, folder);
+    const privateName = "Private notes " + stamp;
+    const privateFile = await make(ada, "doc", privateName);
+    const graceId = await personId(grace);
+    await call(ada, "drive.access.grant", { id: folder, subject: { kind: "user", id: graceId }, role: "commenter" });
+    await call(ada, "drive.access.grant", { id, subject: { kind: "user", id: await personId(hedy) }, role: "viewer" });
+    const list = (page: Page) => call<Listing>(page, "office.comment.list", { id });
+    const open = async (page: Page) => {
+      await visit(page, "#/file/" + id);
+      await saved(page, 90_000);
+    };
+    const panel = async (page: Page) => {
+      const sidebar = page.locator('[data-u-comp="sidebar"]');
+      if (!await sidebar.getByText("Comments", { exact: true }).isVisible()) await page.getByRole("button", { name: "Comments", exact: true }).first().click();
+      await expect(sidebar.getByText("Comments", { exact: true })).toBeVisible();
+      return sidebar;
+    };
+    await open(ada);
+    expect(await list(ada)).toMatchObject({ supportsCommentAttachments: true, supportsCommentReactions: true });
+    await ada.locator('.univer-host canvas[id^="univer-sheet-main-canvas_"]').click({ position: { x: 90, y: 34 } });
+    await menu(ada, "Insert", "Comment");
+    await ada.getByRole("button", { name: "Attach files", exact: true }).click();
+    const picker = ada.getByRole("dialog", { name: "Attach files" });
+    await picker.getByRole("searchbox").fill(privateName);
+    await picker.getByRole("option", { name: new RegExp(privateName) }).click();
+    await picker.getByRole("searchbox").fill("");
+    await picker.getByRole("tab", { name: "Upload" }).click();
+    const picture = "Diagram-" + stamp + ".png";
+    const movie = "Walkthrough-" + stamp + ".webm";
+    const notes = "Readme-" + stamp + ".txt";
+    await picker.locator('input[type="file"]').setInputFiles([
+      { name: picture, mimeType: "image/png", buffer: png },
+      { name: notes, mimeType: "text/plain", buffer: Buffer.from("Budget review notes") },
+      { name: movie, mimeType: "video/webm", buffer: await readFile(new URL("./support/meeting-replay-screen.webm", import.meta.url)) },
+    ]);
+    await expect(picker.getByText("Uploaded", { exact: true })).toHaveCount(3);
+    await picker.getByRole("button", { name: "Attach", exact: true }).click();
+    await expect(picker).toHaveCount(0);
+    const send = ada.getByRole("button", { name: "Comment", exact: true });
+    await expect(send, "attachments alone can be sent").toBeEnabled();
+    await send.click();
+    await expect.poll(async () => (await list(ada)).threads[0]?.comments[0]?.attachments.length).toBe(4);
+    const { threadId, comments: [root] } = (await list(ada)).threads[0];
+    expect(root.attachments.map((a) => a.state === "available" && a.name)).toEqual([privateName, picture, notes, movie]);
+    const files = await (await ada.request.get(api("files"))).json() as { name: string; parentId: string | null }[];
+    for (const name of [picture, notes, movie]) expect(files.find((file) => file.name === name)?.parentId).toBe(folder);
+
+    await open(grace);
+    const sidebar = await panel(grace);
+    const thread = sidebar.locator('[id^="PANEL-"][id$="-' + threadId + '"]');
+    const rootRow = thread.locator('[data-comment-id="' + root.commentId + '"]');
+    await expect(rootRow.getByText("Attachment unavailable")).toBeVisible();
+    await expect(rootRow.getByText(privateName)).toHaveCount(0);
+    await expect.poll(() => rootRow.getByRole("img", { name: picture }).evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(2);
+    const readme = rootRow.getByRole("link", { name: notes, exact: true });
+    const [preview] = await Promise.all([grace.waitForEvent("popup"), readme.click()]);
+    try { await expect(preview.getByText("Budget review notes", { exact: true })).toBeVisible(); }
+    finally { await preview.close(); }
+    const video = rootRow.locator("video");
+    await expect.poll(() => video.evaluate((video: HTMLVideoElement) => video.readyState)).toBeGreaterThanOrEqual(1);
+    expect((await list(grace)).threads[0].comments[0].attachments[0]).toEqual({ state: "restricted" });
+
+    await call(ada, "drive.access.grant", { id: privateFile, subject: { kind: "user", id: graceId }, role: "viewer" });
+    await open(grace);
+    await panel(grace);
+    await expect(rootRow.getByRole("link", { name: privateName })).toBeVisible();
+    await call(ada, "drive.access.revoke", { id: privateFile, subject: { kind: "user", id: graceId } });
+    await open(grace);
+    await panel(grace);
+    await expect(rootRow.getByText("Attachment unavailable")).toBeVisible();
+    await expect(rootRow.getByRole("link", { name: privateName })).toHaveCount(0);
+
+    await rootRow.hover();
+    await rootRow.getByRole("button", { name: "Reply", exact: true }).click();
+    await thread.locator("canvas").last().click();
+    await grace.keyboard.press("ControlOrMeta+a");
+    await grace.keyboard.type("Looks good");
+    for (const _ of "good") await grace.keyboard.press("ArrowLeft");
+    await thread.getByRole("button", { name: "Insert emoji" }).click();
+    await grace.getByRole("dialog", { name: "Emoji" }).getByRole("button", { name: "👍", exact: true }).click();
+    const responseFile = "Supporting notes-" + stamp + ".txt";
+    await thread.getByRole("button", { name: "Attach files" }).click();
+    const fromGrace = grace.getByRole("dialog", { name: "Attach files" });
+    await fromGrace.getByRole("tab", { name: "Upload" }).click();
+    await fromGrace.locator('input[type="file"]').setInputFiles({ name: responseFile, mimeType: "text/plain", buffer: Buffer.from("Signed off") });
+    await expect(fromGrace.getByText("Uploaded", { exact: true })).toBeVisible();
+    await fromGrace.getByRole("button", { name: "Attach", exact: true }).click();
+    await thread.getByRole("button", { name: "Reply", exact: true }).last().click();
+    await expect.poll(async () => (await list(ada)).threads[0].comments.at(-1)).toMatchObject({ text: "Looks 👍good", replyToCommentId: root.commentId });
+    const reply = (await list(grace)).threads[0].comments.at(-1)!;
+    const replyId = reply.commentId;
+    expect(reply.attachments).toMatchObject([{ state: "available", name: responseFile }]);
+    expect((await list(ada)).threads[0].comments.at(-1)!.attachments).toEqual([{ state: "restricted" }]);
+    const personal = await (await grace.request.get(api("files"))).json() as { name: string; parentId: string | null }[];
+    expect(personal.find((file) => file.name === responseFile)?.parentId).toBe(null);
+    const row = (page: Page) => page.locator('[id^="PANEL-"] [data-comment-id="' + replyId + '"]');
+    await open(ada);
+    await panel(ada);
+    await row(ada).getByRole("button", { name: "Add reaction", exact: true }).click();
+    await ada.getByRole("dialog", { name: "Emoji" }).getByRole("button", { name: "🎉", exact: true }).click();
+    await expect(row(grace).getByRole("button", { name: "🎉 1" })).toHaveAttribute("aria-pressed", "false");
+    await row(grace).getByRole("button", { name: "🎉 1" }).click();
+    await expect(row(ada).getByRole("button", { name: "🎉 2" })).toHaveAttribute("aria-pressed", "true");
+    await open(grace);
+    await panel(grace);
+    const chip = row(grace).getByRole("button", { name: "🎉 2" });
+    await expect(chip).toHaveAttribute("aria-pressed", "true");
+    await chip.click();
+    await expect(row(ada).getByRole("button", { name: "🎉 1" })).toBeVisible();
+    expect((await list(grace)).threads[0].comments[0].reactions).toEqual([]);
+    await open(hedy);
+    await panel(hedy);
+    await expect(row(hedy).getByRole("button", { name: "🎉 1" })).toBeDisabled();
+    await expect(row(hedy).getByRole("button", { name: "Add reaction", exact: true })).toHaveCount(0);
+  } finally { await closeAccounts(accounts); }
+});

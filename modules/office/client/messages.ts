@@ -1,6 +1,16 @@
 // The editors' messages in English whose source is not kept beside them in code.
 // Written by the catalog generator of G3.1; kept by hand from now on.
 export default {
+  "office.comments.attachments": "Attachments",
+  "office.comments.unavailableAttachment": "Attachment unavailable",
+  "office.comments.unavailableDocument": "This document is no longer available.",
+  "office.comments.removeAttachment": "Remove {name}",
+  "office.comments.attachFiles": "Attach files",
+  "office.comments.attach": "Attach",
+  "office.comments.insertEmoji": "Insert emoji",
+  "office.comments.emojiInsertFailed": "The emoji could not be inserted.",
+  "office.comments.addReaction": "Add reaction",
+  "office.comments.reaction": "{emoji} {count}",
   "office.mention.share": "Share and mention",
   "office.mention.withoutNotifying": "Mention without notifying",
   "office.imageInsertFailed": "The picture could not be inserted.",

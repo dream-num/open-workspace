@@ -822,7 +822,7 @@ export const office: ServerModule = {
     // works on an open document through the headless queue.
     const own = repository && locales ? localeTools({ documents, locales, repository, events, license, fileOf }) : [];
     // Comments ask for commenting and not editing, and are kept once written: the headless queue asks for editing and may run a tool again.
-    const commenting = comments ? commentTools({ kit, comments, ...mentionablePeople }) : [];
+    const commenting = comments ? commentTools({ kit, comments, documents, ...mentionablePeople }) : [];
     const review = reviews ? reviewTools({ reviews, offered, engine: Boolean(engine && main) }) : [];
     const queued = registry && tasks ? queuedTools(tools, registry, tasks, documents, collaboration) : tools;
     const firstDay = services.find(FIRST_DAY_FILES);

@@ -45,8 +45,11 @@ function content(...parts: (string | { person: string; pickedIn: string })[]) {
 
 interface Sent { threadId: string; replies: { replyId: string }[] }
 interface Answered { replyId: string }
-interface Comment { commentId: string; replyToCommentId?: string; author: { id: string; name: string }; text: string; mentions: { person: { id: string; name: string }; withoutNotifying?: true }[] }
-interface Threads { id: string; cursor?: string; threads: { threadId: string; resolved: boolean; place: Record<string, string>; comments: Comment[] }[] }
+interface Comment {
+  attachments: { state: "available" | "restricted"; id?: string; name?: string }[];
+  reactions: { emoji: string; count: number; mine: boolean }[];
+  commentId: string; replyToCommentId?: string; author: { id: string; name: string }; text: string; mentions: { person: { id: string; name: string }; withoutNotifying?: true }[] }
+interface Threads { supportsCommentAttachments: boolean; supportsCommentReactions: boolean; id: string; cursor?: string; threads: { threadId: string; resolved: boolean; place: Record<string, string>; comments: Comment[] }[] }
 interface Made { id: string; threadId: string; commentId: string; comment: Comment }
 
 async function workspace(context: TestContext, database: "sqlite" | "postgres", delaySeconds: number) {
@@ -191,6 +194,56 @@ test(database + ": a reply identifies the selected comment by id across accounts
   assert.deepEqual(remaining.find((comment) => comment.commentId === answer.commentId), answer.comment);
 });
 
+test(database + ": comment attachments use each reader's Drive access and reactions belong to each person", async (context) => {
+  const { ok, refused, tool, app, native, ada, bob, dan } = await workspace(context, database, 1);
+  const { id } = await ok<{ id: string }>("office.document.create", { kind: "sheet", name: "Design", rows: [["Review"]] }, ada);
+  const design = await ok<{ id: string }>("office.document.create", { kind: "doc", name: "Sketch" }, ada);
+  const notes = await ok<{ id: string }>("office.document.create", { kind: "doc", name: "Notes" }, ada);
+  for (const [person, role] of [["bob", "commenter"], ["dan", "viewer"]]) {
+    await ok("drive.access.grant", { id, subject: { kind: "user", id: person }, role }, ada);
+  }
+  const list = (who: Headers) => ok<Threads>("office.comment.list", { id }, who);
+  const support = await list(ada);
+  if (!("supportsCommentAttachments" in UniverCommentService.prototype)) {
+    assert.equal(support.supportsCommentAttachments, false);
+    assert.equal((await refused("office.comment.add", { id, cell: "A1", attachments: [design.id] }, ada)).code, "precondition_failed");
+    assert.equal((await list(ada)).threads.length, 0);
+    return;
+  }
+  assert.ok(support.supportsCommentAttachments && support.supportsCommentReactions);
+  const { comment, threadId, commentId } = await ok<Made>("office.comment.add", { id, cell: "A1", attachments: [design.id, notes.id] }, ada);
+  assert.equal(comment.text, "");
+  assert.deepEqual(comment.attachments.map((file) => file.id), [design.id, notes.id]);
+  const read = async (who: Headers) => (await list(who)).threads[0].comments;
+  assert.deepEqual((await read(bob))[0].attachments, [{ state: "restricted" }, { state: "restricted" }]);
+  await ok("drive.access.grant", { id: design.id, subject: { kind: "user", id: "bob" }, role: "viewer" }, ada);
+  assert.equal((await read(bob))[0].attachments[0].name, "Sketch");
+  const reply = await ok<Made>("office.comment.reply", { id, threadId, replyToCommentId: commentId, attachments: [design.id], text: "🎉" }, bob);
+  assert.equal(reply.comment.text, "🎉");
+  assert.equal(reply.comment.replyToCommentId, commentId);
+  await ok("drive.access.revoke", { id: design.id, subject: { kind: "user", id: "bob" } }, ada);
+  assert.deepEqual((await read(bob))[1].attachments, [{ state: "restricted" }]);
+  await ok("office.comment.edit", { id, threadId, commentId: reply.commentId, text: "Thanks" }, bob);
+  assert.deepEqual((await read(ada))[1].attachments.map((file) => file.id), [design.id]);
+  assert.equal((await native(id, "reply", { threadId, content: content("Review"), attachments: [notes.id] }, bob)).status, 403);
+  const program = await app("Design review assistant", bob);
+  const set = { id, threadId, commentId: reply.commentId, emoji: "👍", active: true };
+  const react = "office.comment.reaction.set";
+  await Promise.all([tool(react, set, program.headers), ok(react, set, bob)]);
+  await ok(react, set, ada);
+  assert.deepEqual((await read(bob))[1].reactions, [{ emoji: "👍", count: 2, mine: true }]);
+  assert.deepEqual((await read(dan))[1].reactions, [{ emoji: "👍", count: 2, mine: false }]);
+  assert.equal((await refused(react, set, dan)).code, "forbidden");
+  const unset = await ok<{ reactions: Comment["reactions"] }>(react, { ...set, active: false }, bob);
+  assert.deepEqual(unset.reactions, [{ emoji: "👍", count: 1, mine: false }]);
+  await ok(react, { ...set, active: false }, bob);
+  assert.deepEqual((await read(ada))[1].reactions, [{ emoji: "👍", count: 1, mine: true }]);
+  await ok("office.comment.edit", { id, threadId, commentId, text: "Review", attachments: [] }, ada);
+  assert.deepEqual((await read(ada))[0].attachments, []);
+  await ok("office.comment.delete", { id, threadId, commentId: reply.commentId }, bob);
+  assert.equal((await refused(react, set, ada)).code, "not_found");
+});
+
 test(database + ": a program lists, starts, answers, edits and deletes comments with mentions over HTTP and MCP, under the rights a person has, in every kind of document", async (context) => {
   const { ok, refused, tool, app, ada, bob, carol, dan, events, told, native, database: stored } = await workspace(context, database, 1);
   const doc = await ok<{ id: string }>("office.document.create", { kind: "doc", name: "Launch plan", text: "The launch is in May.\nBob leads it." }, ada);
@@ -200,7 +253,7 @@ test(database + ": a program lists, starts, answers, edits and deletes comments 
 
   // Bob, who may only comment, starts a thread on the document's words, for himself over HTTP and by a program over MCP.
   const started = await ok<Made>("office.comment.add", { id: doc.id, quote: "in May", text: "Is Dan sure?\nAsk him", mentions: [{ person: "dan", replace: "Dan" }] }, bob);
-  assert.deepEqual(started.comment, { commentId: started.commentId, author: { id: "bob", name: "bob" }, text: "Is @dan sure?\nAsk him", createdAt: (started.comment as unknown as { createdAt: number }).createdAt, mentions: [{ person: { id: "dan", name: "dan" } }] });
+  assert.deepEqual(started.comment, { commentId: started.commentId, attachments: [], reactions: [], author: { id: "bob", name: "bob" }, text: "Is @dan sure?\nAsk him", createdAt: (started.comment as unknown as { createdAt: number }).createdAt, mentions: [{ person: { id: "dan", name: "dan" } }] });
   const answered = await tool<Made>("office.comment.reply", { id: doc.id, threadId: started.threadId, text: "June, says", mentions: [{ person: "ada", withoutNotifying: true }] }, program.headers);
   assert.equal(answered.comment.text, "June, says @ada");
   const [notice] = await until(() => told(dan), (found) => found.length === 1);

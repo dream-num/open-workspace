@@ -20,7 +20,7 @@ export interface CommentMentionToWrite {
   kept?: Record<string, unknown>;
 }
 
-export function writeComment(unit: string, text: string, mentions: readonly CommentMentionToWrite[]): IDocumentBody {
+export function writeComment(unit: string, text: string, mentions: readonly CommentMentionToWrite[], hasAttachments = false): IDocumentBody {
   const words = text.replace(/\r\n?/g, "\n").trimEnd();
   const placed: { start: number; end: number; mention: CommentMentionToWrite }[] = [];
   const last: CommentMentionToWrite[] = [];
@@ -54,7 +54,7 @@ export function writeComment(unit: string, text: string, mentions: readonly Comm
     if (stream && !/\s$/.test(stream)) stream += " ";
     write(mention);
   }
-  if (!stream.trim()) throw new ToolInputError("Give the comment a `text`, or someone to mention.");
+  if (!stream.trim() && !hasAttachments) throw new ToolInputError("Give the comment text, someone to mention, or an attachment.");
   // Each line is a paragraph, which ends in the mark that took its line break's place.
   stream = `${stream.replace(/\n/g, "\r")}\r\n`;
   const ids = new Set<string>();

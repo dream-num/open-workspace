@@ -170,7 +170,7 @@ export function tantivy(store: KnowledgeRepository, engine: SearchEngine | undef
     }
   }
 
-  async function ranker({ workspace }: ExecutionContext, tokens?: CallerSearchTokens) {
+  async function ranker({ workspace }: Pick<ExecutionContext, "workspace">, tokens?: CallerSearchTokens) {
     if (!engine) return;
     try {
       const { consistent, saved } = await position(workspace);

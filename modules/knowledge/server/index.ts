@@ -39,6 +39,8 @@ import { knowledgeExtraction, type ExtractionJob } from "./extraction.ts";
 import { expertiseCapabilities, knowledgeProfile } from "./expertise.ts";
 import { openSearch } from "./opensearch.ts";
 import { searchRankers } from "./ranker.ts";
+import { SEARCH_REPLICAS } from "@open-workspace/server-core/search-replicas";
+import { replicaRanking } from "./replicas.ts";
 import { tantivy } from "./tantivy.ts";
 import { knowledgeAnswers, sharedRead } from "./answer.ts";
 import { audienceAnswers, passageReader } from "./audience.ts";
@@ -65,7 +67,7 @@ const extractionSources = [
 export const knowledge: ServerModule = {
   manifest: {
     id: "knowledge", version: "0.1.0", platform: PLATFORM_API,
-    requires: [KNOWLEDGE_REPOSITORY, TASKS, EVENTS, CONFIGURATION], optional: [MODELS, { ...MODEL_ROLES_PORT, lookup: "on-use" }, EVIDENCE_EXTRACTION_REPOSITORY, { ...DECISIONS_PORT, lookup: "on-use" }, { ...DECISION_SOURCE_PORT, lookup: "on-use" }, { ...DECISION_EVIDENCE_PORT, lookup: "on-use" }, { ...DECISION_EXTRACTION_INTAKE_PORT, lookup: "on-use" }, { ...DOCUMENTS, lookup: "on-use" }, { ...EDITOR_SNAPSHOTS, lookup: "on-use" }, MEMBERSHIPS, ADMIN_PRIVILEGES, SERVER_SKILLS, CAPABILITIES, FEATURE_SUITES, AUTHORIZATION, AUDIENCES, IDENTITY, REGION_POLICY, PDF_PASSAGES, SERVICE_LABELS, LEARNING_GOVERNANCE, AUDIT_LOG, NOTIFICATIONS], provides: [UPLOAD_PASSAGES, PASSAGE_SOURCES, INDEXING_CONTROLS, SHARED_FILE_ANSWERS, AUDIENCE_ANSWERS, ONTOLOGY_INFO, BITEMPORAL_KNOWLEDGE_PORT, KNOWLEDGE_ERASURE_PORT],
+    requires: [KNOWLEDGE_REPOSITORY, TASKS, EVENTS, CONFIGURATION], optional: [SEARCH_REPLICAS, MODELS, { ...MODEL_ROLES_PORT, lookup: "on-use" }, EVIDENCE_EXTRACTION_REPOSITORY, { ...DECISIONS_PORT, lookup: "on-use" }, { ...DECISION_SOURCE_PORT, lookup: "on-use" }, { ...DECISION_EVIDENCE_PORT, lookup: "on-use" }, { ...DECISION_EXTRACTION_INTAKE_PORT, lookup: "on-use" }, { ...DOCUMENTS, lookup: "on-use" }, { ...EDITOR_SNAPSHOTS, lookup: "on-use" }, MEMBERSHIPS, ADMIN_PRIVILEGES, SERVER_SKILLS, CAPABILITIES, FEATURE_SUITES, AUTHORIZATION, AUDIENCES, IDENTITY, REGION_POLICY, PDF_PASSAGES, SERVICE_LABELS, LEARNING_GOVERNANCE, AUDIT_LOG, NOTIFICATIONS], provides: [UPLOAD_PASSAGES, PASSAGE_SOURCES, INDEXING_CONTROLS, SHARED_FILE_ANSWERS, AUDIENCE_ANSWERS, ONTOLOGY_INFO, BITEMPORAL_KNOWLEDGE_PORT, KNOWLEDGE_ERASURE_PORT],
     privileges: [
       {
         id: "knowledge.ontology.manage",
@@ -217,9 +219,11 @@ export const knowledge: ServerModule = {
       if (types.has(resource.type)) await store.refreshSearchAcl(resource);
     });
     const backend = openSearch(store, services.get(CONFIGURATION), key, workspace => host.isOn(workspace, { fresh: true }), services.find(REGION_POLICY), authorization);
-    const engine = host.config.searchEngine === "database" ? undefined : createSearchEngine({ directory: join(host.config.data, "search-index") });
+    const replicas = services.find(SEARCH_REPLICAS);
+    const embedded = replicas?.serving || !replicas && host.config.searchEngine !== "database" && host.config.searchEngine !== "replicas";
+    const engine = !embedded ? undefined : createSearchEngine({ directory: join(host.config.data, "search-index") });
     const local = tantivy(store, engine, authorization, host.config.database === "postgres" ? host.config.data : undefined);
-    const ranking = searchRankers(authorization, backend, local);
+    const ranking = searchRankers(authorization, backend, replicas ? replicaRanking(replicas, store, local) : local);
     const uploads = uploadText(services.get(CONFIGURATION), services.find(REGION_POLICY), () => services.find(PDF_PASSAGES)?.read, store,
       async (workspace, places) => await host.isOn(workspace, { fresh: true }) && await store.enabled(workspace, "drive", places),
       async (resource, version, pending) => {

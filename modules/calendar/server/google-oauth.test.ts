@@ -150,3 +150,24 @@ for (const path of ["consent", "settings"]) {
     assert.equal((await view()).meetingSyncEnabled, true);
   });
 }
+
+test("turning off meeting writes during token rotation preserves the new availability credential", async () => {
+  const { run, connect, view, state, notes } = await fixture();
+  const accountId = await connect();
+  state.at += 3_600_000;
+  state.rotate = true;
+  let release!: () => void;
+  state.wait = new Promise<void>(resolve => { release = resolve; });
+  const pending = run("externalAccount.sync", { accountId });
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(state.refreshes, 1);
+  await run("externalAccount.update", { id: accountId, userWriteEnabled: false });
+  release();
+  await pending;
+  state.at += 3_600_000;
+  await run("externalAccount.sync", { accountId });
+  assert.equal(state.refreshes, 2);
+  assert.equal((await view()).canWrite, false);
+  assert.equal((await view()).status, "connected");
+  assert.equal(notes.length, 0);
+});

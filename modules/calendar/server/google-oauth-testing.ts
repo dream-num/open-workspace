@@ -31,7 +31,7 @@ export async function fixture(stores?: Stores) {
   const access = calendarAccess(calendarRepository, undefined, async () => undefined, async () => true);
   const notes: NotificationRequest[] = [], withdrawn: string[] = [];
   const state = { at: Date.UTC(2026, 11, 1), primary: "member@example.test", refreshes: 0, unauthorized: 0,
-    scope: "", challenge: "", revoke: false, outage: false, offline: true, calendarList: undefined as Promise<void> | undefined, wait: undefined as Promise<void> | undefined };
+    scope: "", challenge: "", revoke: false, outage: false, offline: true, rotate: false, calendarList: undefined as Promise<void> | undefined, wait: undefined as Promise<void> | undefined };
   const time = createTimeService({ clock: { now: () => instant(state.at) } });
   const worker = () => {
     const service = createCalendarCoexistence({ repository, calendarRepository, access, events, time, secrets: () => secrets,
@@ -46,12 +46,12 @@ export async function fixture(stores?: Stores) {
             assert.equal(createHash("sha256").update(form.get("code_verifier")!).digest("base64url"), state.challenge);
             return Response.json({ access_token: "initial", refresh_token: state.offline ? "offline" : undefined, expires_in: 3600, scope: state.scope });
           }
-          assert.equal(form.get("refresh_token"), "offline");
+          assert.equal(form.get("refresh_token"), state.rotate && state.refreshes ? "rotated" : "offline");
           const generation = ++state.refreshes;
           await state.wait;
           if (state.outage) return Response.json({}, { status: 503 });
           if (state.revoke) return Response.json({ error: "invalid_grant" }, { status: 400 });
-          return Response.json({ access_token: "fresh-" + generation, expires_in: 3600 });
+          return Response.json({ access_token: "fresh-" + generation, refresh_token: state.rotate ? "rotated" : undefined, expires_in: 3600 });
         }
         if (String(url).includes("/calendarList/primary")) return Response.json({ id: state.primary });
         if (state.unauthorized > 0) {

@@ -76,13 +76,16 @@ jobs:
           CHAT_BENCH_SAMPLES: '8'
         run: |
           node --test scripts/chat-search-bench/tantivy-parity.ts
-          CHAT_BENCH_SNAPSHOT_EXPORT="$RUNNER_TEMP/chat-search-smoke-corpus" node scripts/chat-search-bench/run.ts
-          CHAT_BENCH_SNAPSHOT_IMPORT="$RUNNER_TEMP/chat-search-smoke-corpus" node scripts/chat-search-bench/run.ts | tee "$RUNNER_TEMP/chat-search-smoke.log"
+          CHAT_BENCH_SNAPSHOT_EXPORT="$RUNNER_TEMP/chat-search-smoke-corpus" node --test --test-reporter=spec scripts/chat-search-bench/run.ts
+          CHAT_BENCH_SNAPSHOT_IMPORT="$RUNNER_TEMP/chat-search-smoke-corpus" node --test --test-reporter=spec scripts/chat-search-bench/run.ts | tee "$RUNNER_TEMP/chat-search-smoke.log"
+          grep -Fq '"event":"complete","cells":54' "$RUNNER_TEMP/chat-search-smoke.log"
         shell: bash
       - name: Generate and verify 100 rooms with 200,000 messages each
         env:
           CHAT_BENCH_SNAPSHOT_EXPORT: ${{ runner.temp }}/chat-search-corpus
-        run: timeout --kill-after=30s 320m node scripts/chat-search-bench/run.ts | tee "$RUNNER_TEMP/chat-search-seed.log"
+        run: |
+          timeout --kill-after=30s 320m node --test --test-reporter=spec scripts/chat-search-bench/run.ts | tee "$RUNNER_TEMP/chat-search-seed.log"
+          grep -Fq '"event":"snapshot_saved","messages":20000000' "$RUNNER_TEMP/chat-search-seed.log"
         shell: bash
       - name: Save the shared synthetic corpus for independent retries
         uses: actions/upload-artifact@v4
@@ -130,7 +133,11 @@ jobs:
           CHAT_BENCH_SNAPSHOT_IMPORT: ${{ runner.temp }}/chat-search-corpus
           CHAT_BENCH_BACKEND: ${{ matrix.backend }}
           CHAT_BENCH_SCOPE: ${{ matrix.scope }}
-        run: timeout --kill-after=30s 335m node scripts/chat-search-bench/run.ts | tee "$RUNNER_TEMP/chat-search-$CHAT_BENCH_BACKEND.log"
+        run: |
+          timeout --kill-after=30s 335m node --test --test-reporter=spec scripts/chat-search-bench/run.ts | tee "$RUNNER_TEMP/chat-search-$CHAT_BENCH_BACKEND.log"
+          cells=18
+          if [[ -n "$CHAT_BENCH_SCOPE" ]]; then cells=9; fi
+          grep -Fq "\"event\":\"complete\",\"cells\":$cells," "$RUNNER_TEMP/chat-search-$CHAT_BENCH_BACKEND.log"
         shell: bash
       - uses: actions/upload-artifact@v4
         if: always()

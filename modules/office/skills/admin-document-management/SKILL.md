@@ -22,6 +22,7 @@ Where things are in Admin: Admin › Apps › Document templates & branding (`#/
 
 ## Check first
 
+- Silent mentions belong to the author. The personal setting `setting:office.mention.quiet` defaults to off. The person can change it at the bottom of the Office @ picker. The caller can read it with `capability:office.mention.preference.get` and change it with `capability:office.mention.preference.set`. It leaves sharing and the organization's notification delay unchanged.
 - `capability:office.branding.defaults.get`: current values and resolved effective defaults for `setting:office.branding.enabled`, `setting:office.branding.useOrgBrand`, `setting:office.branding.fontFamily`, `setting:office.branding.accentColor`, `setting:office.branding.headerText`, `setting:office.branding.slideTheme` and `setting:office.branding.sheetHeaderStyle`.
 - `capability:office.template.org.list` with `includeArchived: true`: every published and archived organization template, its kind, category and version.
 - `capability:office.worktree.storage`: active document worktree count, total bytes counted under Drive storage, and effective staleness settings (`setting:office.worktree.staleResyncDays`, `setting:office.worktree.staleDiscardDays`).

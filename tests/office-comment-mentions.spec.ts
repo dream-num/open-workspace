@@ -155,6 +155,87 @@ test("Docs: someone who may only comment mentions a person in a new thread; the 
   await expect.poll(() => kept(adaPage, doc.id), { timeout: 20_000 }).toEqual([]);
 });
 
+test("Silent mentions follow the author across Office files and keep the choice made on insertion", async () => {
+  test.setTimeout(150_000);
+  const [, author, reader] = accounts;
+  const preference = (page: Page) => call<{ quiet: boolean }>(page, "office.mention.preference.get", {});
+  const original = await preference(author);
+  const toggle = panel(author).getByRole("switch", { name: "Silent mentions" });
+  const mentions = async (id: string) => (await call<{ mentions: { withoutNotifying?: true }[] }>(author, "office.mention.list", { id })).mentions;
+  await clear(reader);
+  try {
+    await call(author, "office.mention.preference.set", { quiet: false });
+    const doc = await call<{ id: string }>(author, "office.document.create", { kind: "doc", name: "Site plan" });
+    await call(author, "drive.access.grant", { id: doc.id, subject: { kind: "user", id: grace }, role: "viewer" });
+    await visit(author, `#/file/${doc.id}`);
+    await saved(author, 90_000);
+    await author.locator(".univer-host canvas:visible").last().click({ position: { x: 600, y: 200 } });
+    await author.keyboard.type("Reviewed by @gra");
+    await expect(person(author, /Grace Hopper/)).toBeVisible({ timeout: 15_000 });
+    await expect(toggle).not.toBeChecked();
+    await toggle.click();
+    await expect(toggle).toBeChecked();
+    await expect(toggle).toBeEnabled();
+    await author.keyboard.press("Enter");
+    await expect.poll(() => mentions(doc.id), { timeout: 15_000 }).toMatchObject([{ withoutNotifying: true }]);
+    expect(await preference(author)).toEqual({ quiet: true });
+    expect(await preference(reader)).toEqual({ quiet: false });
+
+    const sheet = await call<{ id: string }>(reader, "office.document.create", { kind: "sheet", name: "Visit schedule", rows: [["Date"]] });
+    await call(reader, "drive.access.grant", { id: sheet.id, subject: { kind: "user", id: ada }, role: "commenter" });
+    await call(reader, "office.comment.add", { id: sheet.id, cell: "A1", text: "Who can attend?" });
+    await visit(author, `#/file/${sheet.id}`);
+    await saved(author, 90_000);
+    await openComments(author);
+    const thread = author.locator('[id^="PANEL-"]').filter({ hasText: "Who can attend?" }).first();
+    const root = thread.locator("[data-comment-id]").first();
+    const send = thread.locator('button[data-u-comp="button"]').filter({ hasText: /^Reply$/ });
+    await root.hover();
+    await root.getByRole("button", { name: "Reply", exact: true }).click();
+    await expect(send).toBeEnabled();
+    await author.keyboard.type("I can attend. @gra");
+    await expect(toggle).toBeChecked();
+    await author.keyboard.press("Alt+m");
+    await expect(toggle).not.toBeChecked();
+    await expect(toggle).toBeEnabled();
+    await author.keyboard.press("Escape");
+    for (const _ of "@gra") await author.keyboard.press("Backspace");
+    await send.click();
+    await expect.poll(() => mentions(sheet.id)).toMatchObject([{ withoutNotifying: true }]);
+    await pastTheDelay(author);
+    expect(await told(reader)).toEqual([]);
+
+    await visit(author, `#/file/${sheet.id}`);
+    await saved(author, 90_000);
+    await openComments(author);
+    await root.hover();
+    await root.getByRole("button", { name: "Reply", exact: true }).click();
+    await expect(send).toBeEnabled();
+    await thread.locator("canvas:visible").last().click();
+    await author.keyboard.press("ControlOrMeta+a");
+    await author.keyboard.type("Please confirm @gra");
+    await expect(person(author, /Grace Hopper/)).toBeVisible();
+    await expect(toggle).not.toBeChecked();
+    // Keep typing while the real access check is in flight.
+    const resume = Promise.withResolvers<void>();
+    await author.route(api("capabilities/drive.file.access.check"), async (route) => {
+      await resume.promise;
+      await route.continue();
+    }, { times: 1 });
+    try {
+      await person(author, /Grace Hopper/).click();
+      await author.keyboard.type("today");
+    } finally { resume.resolve(); }
+    await expect(panel(author)).toHaveCount(0);
+    await author.keyboard.type(".");
+    await send.click();
+    await expect.poll(async () => (await kept(author, sheet.id))[0].at(-1)).toEqual({ text: "Please confirm @Grace Hopper today.", mentions: [grace] });
+    await expect.poll(() => told(reader), { timeout: 40_000 }).toEqual(["Ada Lovelace mentioned you in a comment"]);
+  } finally {
+    await call(author, "office.mention.preference.set", original);
+  }
+});
+
 test("Sheets: the owner can resolve and reopen a thread after another person's reply", async () => {
   test.setTimeout(120_000);
   const [owner, commenter] = accounts;

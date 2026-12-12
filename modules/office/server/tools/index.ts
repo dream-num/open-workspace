@@ -63,6 +63,7 @@ import type { ToolKit } from "./kit.ts";
 import { ofUnit, onLatest, recorded, unitSessions, type UnitKind } from "./session.ts";
 import { commentTools } from "./comment.tools.ts";
 import type { MentionableOptions } from "./mentionable.ts";
+import { mentionPreferences, quietMentions } from "./mention-preferences.ts";
 import { mentionTools } from "./mention.tools.ts";
 import { rangeTools } from "./range.tools.ts";
 import { partRequests, partTools } from "./parts.tools.ts";
@@ -151,7 +152,7 @@ const documentRange = {
 };
 
 export const office: ServerModule = {
-  manifest: { id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS], provides: [PENDING_CHANGE_WORKTREE_PORT, OFFICE_FORMS_PORT, BASE_REPORTING_PORT], optional: [{ ...MEMBERSHIPS, lookup: "on-use" }, { ...AUTHORIZATION, lookup: "on-use" }, MINUTES_DOCUMENTS, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...BASE_RECORD_LOCKS, lookup: "on-use" }, { ...APPROVAL_BASE_RECORD_LOCKS, lookup: "on-use" }, FIRST_DAY_FILES, SETUP, { ...IDENTITY, lookup: "on-use" }, COLLABORATION, EMBEDDED_FILES, DOCUMENT_EXPORT, EVENTS, CAPABILITIES, TASKS, OFFICE_COMMENTS, OFFICE_REPOSITORY, LOCALIZATION, WORKTREE_ENGINE, AUDIT_LOG, CONFIGURATION, MODELS, BLOB_STORAGE, REGION_POLICY, RESOURCE_LINKS, NOTIFICATIONS, STORAGE_QUOTA_PORT, { ...PENDING_CHANGES_PORT, lookup: "on-use" }, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }, { ...AI_FEEDBACK_PORT, lookup: "on-use" }, AUTHORIZATION, REQUESTS], resourceLinks: [officeResourceLinks], configuration: translateSettings([...generationSettings, ...brandingSettings, ...worktreeStalenessSettings, ...templateSettings], { "zh-CN": settingsZhCN }), models: generationUses, aiFeatures: translateFeatures(generationFeatures, { "zh-CN": featuresZhCN }), events: [...Object.values(officeEvents), ...Object.values(officeMentionEvents), ...Object.values(localeEvents), ...reviewEventDefinitions, ...Object.values(officeBrandingEvents), ...Object.values(officeTemplateEvents)], privileges: [{
+  manifest: { id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS], provides: [PENDING_CHANGE_WORKTREE_PORT, OFFICE_FORMS_PORT, BASE_REPORTING_PORT], optional: [{ ...MEMBERSHIPS, lookup: "on-use" }, { ...AUTHORIZATION, lookup: "on-use" }, MINUTES_DOCUMENTS, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...BASE_RECORD_LOCKS, lookup: "on-use" }, { ...APPROVAL_BASE_RECORD_LOCKS, lookup: "on-use" }, FIRST_DAY_FILES, SETUP, { ...IDENTITY, lookup: "on-use" }, COLLABORATION, EMBEDDED_FILES, DOCUMENT_EXPORT, EVENTS, CAPABILITIES, TASKS, OFFICE_COMMENTS, OFFICE_REPOSITORY, LOCALIZATION, WORKTREE_ENGINE, AUDIT_LOG, CONFIGURATION, MODELS, BLOB_STORAGE, REGION_POLICY, RESOURCE_LINKS, NOTIFICATIONS, STORAGE_QUOTA_PORT, { ...PENDING_CHANGES_PORT, lookup: "on-use" }, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }, { ...AI_FEEDBACK_PORT, lookup: "on-use" }, AUTHORIZATION, REQUESTS], resourceLinks: [officeResourceLinks], configuration: translateSettings([...generationSettings, ...brandingSettings, ...worktreeStalenessSettings, ...templateSettings, quietMentions], { "zh-CN": settingsZhCN }), models: generationUses, aiFeatures: translateFeatures(generationFeatures, { "zh-CN": featuresZhCN }), events: [...Object.values(officeEvents), ...Object.values(officeMentionEvents), ...Object.values(localeEvents), ...reviewEventDefinitions, ...Object.values(officeBrandingEvents), ...Object.values(officeTemplateEvents)], privileges: [{
     id: "office.templates.manage",
     name: "Office templates & branding",
     description: "Publishes, edits, and removes organization Office templates and sets Office branding defaults.",
@@ -188,6 +189,7 @@ export const office: ServerModule = {
     { resourceKind: "office.input", label: "Caller-supplied Office input", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }] },
     { resourceKind: "office.export", label: "Office file export", roles: [{ role: "viewer", coreRole: "viewer" }] },
     { resourceKind: "office.branding", label: "Office document branding", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
+    { resourceKind: "office.preference", label: "Office preference", roles: [{ role: "owner", coreRole: "manager" }] },
     { resourceKind: "office.template", label: "Office template", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }, { role: "manager", coreRole: "manager" }] },
   ],
   attentionKinds: [
@@ -831,6 +833,7 @@ export const office: ServerModule = {
     const samples = firstDay && registry && tasks ? firstDayTools({ files: firstDay, registry, tasks, license, setup: () => services.find(SETUP), reopen }) : [];
     const minutes = services.find(MINUTES_DOCUMENTS);
     const meetingDocuments = minutes && registry && tasks ? [minutesDocumentTool(minutes, () => services.find(MEETING_MINUTES_SOURCE), registry, tasks, license)] : [];
+    const preferences = configuration ? mentionPreferences(configuration) : [];
     const branding = brandingCapabilities({ configuration, events });
     const templates = repository ? orgTemplateCapabilities({ repository, documents, collaboration, license, events, configuration, blobs: services.find(BLOB_STORAGE)?.area("blobs") }) : [];
     // Periodic staleness sweep (default 7d re-sync/remind, 30d discard) across all workspaces with active worktrees.
@@ -850,7 +853,7 @@ export const office: ServerModule = {
     }
     return {
       // Protected parts need no headless editor: they read and submit through collaboration, outside the queue.
-      capabilities: [...queued, ...partTools(partOptions), ...generated, ...own, ...commenting, ...review, ...samples, ...meetingDocuments, ...branding, ...templates],
+      capabilities: [...queued, ...partTools(partOptions), ...generated, ...own, ...commenting, ...review, ...samples, ...meetingDocuments, ...preferences, ...branding, ...templates],
       close: async () => { if (staleTimer) clearInterval(staleTimer); },
     };
   },

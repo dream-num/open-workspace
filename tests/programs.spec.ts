@@ -94,7 +94,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "drive_file_access_check", "drive_file_sent_list",
     "drive_access_get", "drive_access_explain", "drive_access_request", "office_file_cover", ...modules.covers.ready ? ["office_page_render"] : [],
     "office_tool_submit", "office_tool_result", "office_document_create", "office_sheet_read", "office_sheet_write", "office_sheet_reshape",
-    "office_sheet_cell_get", "office_sheet_cell_set", "office_doc_read", "office_mention_list", "office_mention_create", "office_doc_write", "office_doc_place", "office_doc_image_place",
+    "office_sheet_cell_get", "office_sheet_cell_set", "office_doc_read", "office_mention_list", "office_mention_create", "office_mention_preference_get", "office_mention_preference_set", "office_doc_write", "office_doc_place", "office_doc_image_place",
     // The comments of every kind of document, with the people they mention (MN3).
     "office_comment_list", "office_comment_add", "office_comment_reply", "office_comment_edit", "office_comment_delete", "office_comment_reaction_set",
     "office_part_explain", "office_part_grant", "office_part_list", "office_part_protect", "office_part_request", "office_part_revoke", "office_part_unprotect", "office_part_update",

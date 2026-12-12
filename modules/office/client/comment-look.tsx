@@ -80,7 +80,7 @@ function CommentAuthor({ user, part, context }: IUserInfoProps) {
 /** The SDK supplies each mounted draft's actual editor ID, including replies and edits. */
 function registerCommentEditors(api: FUniver, univer: Univer) {
   type Draft = { text: IDocumentBody; attachments?: string[] };
-  type EditorProps = { editorId: string; onSave?: (draft: Draft) => Promise<boolean | void> };
+  type EditorProps = { editorId: string; onSave?: (draft: Draft, isCurrentDraft?: () => boolean) => Promise<boolean | void> };
   type EditorRef = { reply(text: IDocumentBody): void };
   const sdk: {
     THREAD_COMMENT_EDITOR_COMPONENT?: string;
@@ -112,7 +112,7 @@ function registerCommentEditors(api: FUniver, univer: Univer) {
     // Forward the complete native draft, including attachments, save callbacks and the addressed-reply ref.
     if (!commentLinkComponent) return <Editor {...props} ref={editor}/>;
     return <CommentLinkDraft editorId={props.editorId} injector={univer.__getInjector()}>
-      <Editor {...props} ref={editor} onSave={async (draft) => props.onSave?.({ ...draft, text: markCommentLinks(draft.text) })}/>
+      <Editor {...props} ref={editor} onSave={async (draft, isCurrentDraft) => props.onSave?.({ ...draft, text: markCommentLinks(draft.text) }, isCurrentDraft)}/>
     </CommentLinkDraft>;
   });
   api.registerComponent(sdk.THREAD_COMMENT_EDITOR_COMPONENT, MentionEditor);

@@ -99,6 +99,7 @@ const CATCH_UP_MARGIN_MS = 10_000;
 
 interface Connection {
   id: string;
+  identityKey: string;
   checkedAt: number;
   peer: LivePeer;
   principal: Principal;
@@ -150,6 +151,72 @@ export function createLiveHub(options: {
   }
   let stopListening: (() => void) | undefined;
   const idle = Promise.resolve();
+  const confirming = new Map<string, Promise<{ principal: Principal | undefined; checkedAt: number }>>();
+  const waiting = new Set<() => void>();
+  let identifying = 0;
+
+  // Delivery and the periodic sweep share the same in-flight identity check and admission limit.
+  function confirm(connection: Connection) {
+    const pending = confirming.get(connection.credentials);
+    if (pending) return pending;
+    async function lookup() {
+      if (identifying >= 128) await new Promise<void>(resolve => { waiting.add(resolve); });
+      else identifying++;
+      try {
+        const checkedAt = now();
+        const principal = await checkingLiveCredentials.run(true, () => connection.again());
+        return { principal, checkedAt };
+      } finally {
+        const next = waiting.values().next().value;
+        if (next) { waiting.delete(next); next(); }
+        else identifying--;
+      }
+    }
+    const check = lookup().finally(() => confirming.delete(connection.credentials));
+    confirming.set(connection.credentials, check);
+    return check;
+  }
+
+  function applyIdentity(connection: Connection, principal: Principal | undefined, checkedAt: number) {
+    if (connection.closed || checkedAt < connection.checkedAt) return;
+    const refusal = refusalOf(principal);
+    if (refusal) close(connection, { type: "error", ...refusal }, CLOSE.refused);
+    else if (principal!.workspace!.id !== connection.workspace) {
+      close(connection, { type: "reset", reason: "This session works in another organization now. Reload, and connect again." }, CLOSE.normal);
+    } else {
+      connection.checkedAt = checkedAt;
+      connection.principal = principal!;
+      connection.identityKey = principalKey(principal!);
+      connection.context = contextFor(principal!, connection.channel);
+    }
+  }
+
+  const fresh = (connection: Connection) => now() - connection.checkedAt < MAX_IDENTITY_AGE_MS;
+  const unconfirmed = (connection: Connection) => close(connection, { type: "reset", reason: "The session could not be confirmed in time. Reconnect and reload." }, CLOSE.behind);
+
+  /** An expired identity waits. The resource decision runs again if identity expired during that decision. */
+  async function allowedIdentity(connection: Connection, read: (connection: Connection) => Promise<boolean>) {
+    if (connection.closed) return;
+    if (fresh(connection)) {
+      const key = connection.identityKey;
+      if (!await read(connection)) return;
+      if (fresh(connection)) return key;
+    }
+    try {
+      const { principal, checkedAt } = await confirm(connection);
+      applyIdentity(connection, principal, checkedAt);
+    } catch (error) {
+      log(error);
+      if (!connection.closed) unconfirmed(connection);
+      return;
+    }
+    if (connection.closed) return;
+    if (fresh(connection)) {
+      const key = connection.identityKey;
+      return await read(connection) ? key : undefined;
+    }
+    unconfirmed(connection);
+  }
 
   // The source is listened to while a connection is open, and not otherwise: confirming events costs a transaction.
   function listenWhileOpen() {
@@ -165,7 +232,7 @@ export function createLiveHub(options: {
 
   const definitionOf = (type: string) => options.definitions().find((definition) => definition.type === type);
   /** Principals that are the same to the authorization service are asked about once. */
-  const principalKey = ({ principal }: Connection) =>
+  const principalKey = (principal: Principal) =>
     [principal.kind, principal.user.id, principal.workspace?.role ?? "", principal.scopes.join(" "), principal.via?.grant ?? ""].join("\n");
 
   interface Read {
@@ -190,7 +257,7 @@ export function createLiveHub(options: {
       else if (!resource || !event.subject) answer(administers(connection.principal.workspace?.role));
       else if (!authorization) answer(connection.principal.user.id === event.actorid);
       else {
-        const key = principalKey(connection);
+        const key = connection.identityKey;
         const group = principals.get(key);
         if (group) group.push(request);
         else principals.set(key, [request]);
@@ -204,7 +271,7 @@ export function createLiveHub(options: {
     for (const [index, [key, group]] of groups.entries()) {
       const check = checks ? checks[index] : authorization.check(contexts[index], ref, "read").then(() => true);
       void check.then(allowed => {
-        for (const { connection, answer } of group) answer(allowed && principalKey(connection) === key);
+        for (const { connection, answer } of group) answer(allowed && connection.identityKey === key);
       }, error => {
         for (const request of group) request.answer(false);
         if (!isWorkspaceError(error)) log(error);
@@ -246,12 +313,10 @@ export function createLiveHub(options: {
   }
 
   /** Sends an event once: one sent already, live and resumed both, is not sent again. */
-  function sendEvent(connection: Connection, event: EventEnvelope, encoded?: string) {
+  function sendEvent(connection: Connection, event: EventEnvelope, identityKey: string, encoded?: string) {
     // A subscription may have been removed while history, authorization or a previous send was pending.
-    if (connection.closed || !typeMatches(connection.types, event.type) || connection.recent.has(event.id)) return;
-    if (now() - connection.checkedAt >= MAX_IDENTITY_AGE_MS) {
-      return close(connection, { type: "reset", reason: "The session could not be confirmed in time. Reconnect and reload." }, CLOSE.behind);
-    }
+    if (connection.closed || connection.identityKey !== identityKey || !typeMatches(connection.types, event.type) || connection.recent.has(event.id)) return;
+    if (!fresh(connection)) return unconfirmed(connection);
     connection.recent.add(event.id);
     if (connection.recent.size > REMEMBERED) connection.recent.delete(connection.recent.values().next().value!);
     send(connection, { type: "event", event }, encoded);
@@ -287,9 +352,10 @@ export function createLiveHub(options: {
     let encoded: string | undefined;
     for (const connection of interested) {
       enqueue(connection, async () => {
-        if (connection.closed || !await read(connection)) return;
+        const key = await allowedIdentity(connection, read);
+        if (key === undefined) return;
         encoded ??= JSON.stringify({ type: "event", event } satisfies LiveServerMessage);
-        sendEvent(connection, event, encoded);
+        sendEvent(connection, event, key, encoded);
       });
     }
   }
@@ -343,7 +409,8 @@ export function createLiveHub(options: {
     for (const event of missed.reverse()) {
       if (connection.closed) return;
       if (!typeMatches(types, event.type) || !typeMatches(connection.types, event.type)) continue;
-      if (await readsFor(event)(connection)) sendEvent(connection, event);
+      const key = await allowedIdentity(connection, readsFor(event));
+      if (key !== undefined) sendEvent(connection, event, key);
     }
   }
 
@@ -389,7 +456,7 @@ export function createLiveHub(options: {
         return undefined;
       }
       const connection: Connection = {
-        id: randomUUID(), checkedAt: how.checkedAt ?? now(), peer, principal: principal!, context: contextFor(principal!, how.channel), workspace: principal!.workspace!.id,
+        id: randomUUID(), identityKey: principalKey(principal!), checkedAt: how.checkedAt ?? now(), peer, principal: principal!, context: contextFor(principal!, how.channel), workspace: principal!.workspace!.id,
         channel: how.channel, credentials: how.credentials, again: how.again, types: new Set(), recent: new Set(), queue: idle, closed: false,
         ...(options.record ? { sent: [] } : {}),
       };
@@ -412,32 +479,14 @@ export function createLiveHub(options: {
         else groups.set(connection.credentials, [connection]);
       }
       async function refresh(group: Connection[]) {
-        const checkedAt = now();
-        let principal: Principal | undefined;
         try {
-          principal = await group[0].again();
+          const { principal, checkedAt } = await confirm(group[0]);
+          for (const connection of group) applyIdentity(connection, principal, checkedAt);
         } catch (error) {
-          // Not knowing is not a refusal: the next round asks again.
-          return log(error);
-        }
-        const refusal = refusalOf(principal);
-        for (const connection of group) {
-          if (connection.closed) continue;
-          if (refusal) close(connection, { type: "error", ...refusal }, CLOSE.refused);
-          else if (principal!.workspace!.id !== connection.workspace) {
-            close(connection, { type: "reset", reason: "This session works in another organization now. Reload, and connect again." }, CLOSE.normal);
-          } else {
-            connection.checkedAt = checkedAt;
-            connection.principal = principal!;
-            connection.context = contextFor(principal!, connection.channel);
-          }
+          log(error);
         }
       }
-      // Bound pending identity work without making other credentials wait for one slow provider.
-      const remaining = groups.values();
-      await checkingLiveCredentials.run(true, () => Promise.all(Array.from({ length: Math.min(groups.size, 128) }, async () => {
-        for (const group of remaining) await refresh(group);
-      })));
+      await Promise.all([...groups.values()].map(refresh));
     },
     records(user, workspace) {
       return [...connections].filter((connection) => connection.sent && connection.principal.user.id === user && connection.workspace === workspace)

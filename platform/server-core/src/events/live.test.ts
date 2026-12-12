@@ -418,7 +418,7 @@ test("live rechecks bound concurrent identity work and keep going past a slow cr
   }
 });
 
-test("live and replay stop at the identity deadline while the recheck pool is occupied", async () => {
+test("expired live and replay readers wait and are checked again after a saturated recheck", async () => {
   let time = 0;
   const { hub, publish, connect, readable } = workspace({ now: () => time });
   let release!: () => void;
@@ -442,13 +442,37 @@ test("live and replay stop at the identity deadline while the recheck pool is oc
     await settle();
     assert.deepEqual(live.end.events(), ["first"]);
     assert.deepEqual(replay.end.events(), []);
-    assert.equal(live.end.messages.at(-1)?.type, "reset");
-    assert.equal(replay.end.messages.at(-1)?.type, "reset");
+    live.now.principal = undefined;
+    release();
+    await rechecking;
+    await settle();
+    assert.equal(live.end.messages.at(-1)?.type, "error");
+    assert.deepEqual(live.end.events(), ["first"]);
+    assert.deepEqual(replay.end.events(), ["second"]);
   } finally {
     release();
     await rechecking;
     hub.close();
   }
+});
+
+test("an identity that expires during the resource lookup needs a new read decision", async () => {
+  let time = 0, batches = 0;
+  const { publish, connect } = workspace({
+    now: () => time,
+    readChecks(_resource, readers) {
+      batches++;
+      const allowed = batches === 1;
+      time = 5_000;
+      return readers.map(() => Promise.resolve(allowed));
+    },
+  });
+  const readers = [connect(person("ada")), connect(person("bea"))];
+  for (const reader of readers) reader.say({ type: "subscribe", types: ["notes.note.*"] });
+  await publish("ada", "notes.note.changed", "after revocation", "n1");
+  await settle();
+  assert.equal(batches, 2);
+  assert.deepEqual(readers.map(reader => reader.end.events()), [[], []]);
 });
 
 test("a connection that falls behind is told to reload and closed", async () => {

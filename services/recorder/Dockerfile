@@ -15,11 +15,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends xz-utils && rm 
     && mkdir /opt/ffmpeg && tar -xJf /tmp/ffmpeg.tar.xz -C /opt/ffmpeg --strip-components=1 && rm /tmp/ffmpeg.tar.xz \
     && ln -s /opt/ffmpeg/bin/ffmpeg /usr/local/bin/ffmpeg && ln -s /opt/ffmpeg/bin/ffprobe /usr/local/bin/ffprobe \
     && node /usr/local/libexec/check-recorder-ffmpeg.mjs
-RUN corepack enable
 WORKDIR /workspace/services/recorder
 COPY platform/core /workspace/platform/core
-COPY services/recorder/package.json services/recorder/pnpm-lock.yaml ./
-RUN pnpm install --ignore-workspace --prod --frozen-lockfile
+COPY services/recorder/package.json services/recorder/pnpm-lock.yaml services/recorder/pnpm-workspace.yaml ./
+RUN npm install --global "$(node -p 'require("./package.json").packageManager')"
+RUN pnpm install --prod --frozen-lockfile
 COPY services/recorder/*.ts ./
 ENV HOST=0.0.0.0 PORT=3040 NODE_ENV=production WORKSPACE_RECORDING_DIRECTORY=/var/lib/recorder WORKSPACE_RECORDING_PORTS=52000-52199
 RUN mkdir -p /var/lib/recorder && chown node /var/lib/recorder

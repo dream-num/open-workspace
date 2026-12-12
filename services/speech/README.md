@@ -5,7 +5,7 @@ The optional service transcribes a recording entirely on the machine where the o
 The main workspace install carries no recognition runtime or weights. The separate service uses Node 24, the platform-specific sherpa-onnx 2.0.3 native addon and an operator-installed FFmpeg. Install the optional service's dependencies in this directory:
 
 ```sh
-pnpm install --ignore-workspace --frozen-lockfile
+pnpm install --frozen-lockfile
 ```
 
 For English, obtain the [English Whisper tiny model and upstream reference recordings](https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-tiny.en.tar.bz2). The qualified archive is 118,071,777 bytes, SHA-256 `2bd6cf965c8bb3e068ef9fa2191387ee63a9dfa2a4e37582a8109641c20005dd`, measured from that download. After checking the digest, extract the two `tiny.en-*.int8.onnx` files and `tiny.en-tokens.txt` into a model directory. The reference recordings are needed only for the model tests.

@@ -79,8 +79,8 @@ export function ensureCoversServiceInstalled(root, { quiet = false } = {}) {
     return true;
   }
   if (!quiet) console.log("Installing covers service dependencies (services/covers)...");
-  const pnpm = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
-  const result = spawnSync(pnpm, ["install", "--ignore-workspace", "--frozen-lockfile", "--prefer-offline"], {
+
+  const result = spawnSync("pnpm", ["install", "--frozen-lockfile", "--prefer-offline"], {
     cwd: serviceDir,
     stdio: quiet ? "ignore" : "inherit",
     shell: process.platform === "win32",
@@ -270,8 +270,8 @@ async function cli() {
 
   if (!existsSync(join(pageRoot, "index.html"))) {
     console.log("Building render page (pnpm build:render)...");
-    const pnpm = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
-    const built = spawnSync(pnpm, ["build:render"], { cwd: root, stdio: "inherit", shell: process.platform === "win32" });
+
+    const built = spawnSync("pnpm", ["build:render"], { cwd: root, stdio: "inherit", shell: process.platform === "win32" });
     if (built.status !== 0) process.exit(built.status ?? 1);
   }
 

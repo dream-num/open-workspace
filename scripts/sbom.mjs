@@ -11,7 +11,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileS
 import { dirname, join, posix, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { engineCrates } from "./engine-licenses.mjs";
-import { workspacePackages } from "./workspace.mjs";
+import { projectLockfileDocument, workspacePackages } from "./workspace.mjs";
 
 const REPOSITORY_URL = "https://github.com/dream-num/open-workspace";
 const CYCLONEDX_SCHEMA = "http://cyclonedx.org/schema/bom-1.5.schema.json";
@@ -309,7 +309,7 @@ function collectInstalledLicenses(root) {
 
 /** Splits a pnpm-lock.yaml v9 text into top-level sections by column-0 key. */
 function extractTopLevelSection(lockfileText, sectionName) {
-  const lines = lockfileText.split(/\r?\n/);
+  const lines = projectLockfileDocument(lockfileText).split("\n");
   const header = `${sectionName}:`;
   let start = -1;
   for (let i = 0; i < lines.length; i += 1) {

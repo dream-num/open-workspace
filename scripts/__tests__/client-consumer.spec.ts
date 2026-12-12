@@ -5,14 +5,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { after, before, test } from "node:test";
-import { compose } from "../apps/api/src/server.ts";
-import { readConfig } from "../platform/server-core/src/config.ts";
-import { startTestPostgres } from "../platform/database/src/testing/postgres.ts";
+import { compose } from "../../apps/api/src/server.ts";
+import { readConfig } from "../../platform/server-core/src/config.ts";
+import { startTestPostgres } from "../../platform/database/src/testing/postgres.ts";
 
-const root = fileURLToPath(new URL("..", import.meta.url));
+const root = fileURLToPath(new URL("../..", import.meta.url));
 const project = await mkdtemp(join(tmpdir(), "workspace-client-consumer-"));
 const document = JSON.parse(await readFile(join(root, "packages/client/dist/openapi.json"), "utf8"));
-let exercise: typeof import("./client-consumer.js").exercise;
+let exercise: typeof import("../client-consumer.js").exercise;
 
 before(async () => {
   // Installing the tarball also checks its exports and that nothing from the workspace is needed at runtime.
@@ -22,7 +22,7 @@ before(async () => {
   await writeFile(join(project, "package.json"), JSON.stringify({ private: true, type: "module" }));
   execFileSync("npm", ["install", "--cache", join(project, "npm-cache"), "--offline", "--ignore-scripts", "--no-audit", "--no-fund", "--package-lock=false", join(project, packed.filename)], { cwd: project });
   await copyFile(join(root, "scripts/client-consumer.ts"), join(project, "consumer.ts"));
-  execFileSync(process.execPath, [fileURLToPath(import.meta.resolve("typescript/bin/tsc")), "--strict", "--skipLibCheck", "--module", "NodeNext", "--target", "ES2022", "consumer.ts"], { cwd: project, stdio: "inherit" });
+  execFileSync(process.execPath, [fileURLToPath(new URL("bin/tsrs", import.meta.resolve("tsrs/package.json"))), "--ignoreConfig", "--strict", "--skipLibCheck", "--module", "NodeNext", "--target", "ES2022", "consumer.ts"], { cwd: project, stdio: "inherit" });
   ({ exercise } = await import(pathToFileURL(join(project, "consumer.js")).href));
 });
 after(() => rm(project, { recursive: true, force: true }));

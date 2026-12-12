@@ -6,7 +6,7 @@
 //   node scripts/licenses.mjs                      checks every package installed, development tools included
 //   node scripts/licenses.mjs --notices <file>     also writes the notices of the packages a deployment runs with
 //   node scripts/licenses.mjs --service <folder>   checks what an optional service under services/ installs on its own,
-//                                                  from its own lockfile, after its `pnpm install --ignore-workspace`
+//                                                  from its own lockfile, after its `pnpm install`
 import { execSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -103,9 +103,9 @@ export function auditCrates(crates) {
     .map(crate => `cargo:${crate.name}@${crate.version}: ${crate.license}`);
 }
 
-export function list(root, production, standalone = false) {
-  // On Windows pnpm is a .cmd file, which Node starts only through a shell; the command is fixed words, given whole.
-  const text = execSync(`pnpm${standalone ? " --ignore-workspace" : ""} licenses list --json${production ? " --prod" : ""}`, { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+export function list(root, production) {
+  // The shell resolves the pnpm executable or npm command shim on Windows.
+  const text = execSync(`pnpm licenses list --json${production ? " --prod" : ""}`, { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   return JSON.parse(text);
 }
 
@@ -144,7 +144,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const service = process.argv.indexOf("--service");
   if (service > 0) {
     const folder = resolve(root, process.argv[service + 1] ?? "");
-    const refused = audit(list(folder, false, true));
+    const refused = audit(list(folder, false));
     if (refused.length) {
       console.error(`Licenses of ${process.argv[service + 1]} not allowed by decision 0019 (docs/decisions/0019-licenses.md):\n  ${refused.join("\n  ")}`);
       process.exit(1);

@@ -4,7 +4,7 @@ This optional OpenAI-compatible service runs chat and embeddings on the host CPU
 
 ## Run on a private host
 
-Use Node 24 or later and pnpm 10.33.4. In this directory, run `pnpm --ignore-workspace install --frozen-lockfile --ignore-scripts` on the target operating system and architecture. This installs only an upstream prebuilt binding for that platform. Runtime compilation, downloads and GPU layer offload are disabled.
+Use Node 24 or later and pnpm 12.29.0. In this directory, run `pnpm install --frozen-lockfile --ignore-scripts` on the target operating system and architecture. This installs only an upstream prebuilt binding for that platform. Runtime compilation, downloads and GPU layer offload are disabled.
 
 Place either or both GGUF files from [the catalog](catalog.ts) in a directory readable by the service. The catalog offers only models whose license allows commercial use (`Apache-2.0` or `MIT`), and records each publisher, pinned revision (`version`), byte count, SHA-256, source URL and license. To inspect the catalog or fetch models with their provenance recorded to `catalog-provenance.json`, run:
 
@@ -22,7 +22,7 @@ Set `WORKSPACE_LLM_DIRECTORY` to that directory and supply `WORKSPACE_LLM_SECRET
 Build for the destination operating system and CPU architecture. Use Node 24 and the pinned pnpm version. The hoisted layout lets npm include the published host binding and its production dependencies in the private service tarball. Restore the frozen versions from a primed store with `--offline` when building without network access.
 
 ```sh
-(cd services/llm && pnpm --ignore-workspace install --frozen-lockfile --ignore-scripts --prod --config.node-linker=hoisted)
+(cd services/llm && pnpm install --frozen-lockfile --ignore-scripts --prod --config.node-linker=hoisted)
 node apps/server/build-service.mjs llm
 npm pack ./services/llm/dist --offline --ignore-scripts
 ```

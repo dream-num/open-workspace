@@ -1,5 +1,5 @@
 import ReactDOM from "react-dom/client";
-import "@fontsource-variable/dm-sans";
+import "@fontsource-variable/dm-sans/index.css";
 import "@fontsource-variable/google-sans";
 import "@fontsource-variable/roboto";
 import "@open-workspace/interface-google/tokens.css";

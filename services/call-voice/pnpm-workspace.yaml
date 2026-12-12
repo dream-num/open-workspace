@@ -1,0 +1,4 @@
+packages: ["."]
+
+allowBuilds:
+  "@discordjs/opus": true

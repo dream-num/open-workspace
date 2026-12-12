@@ -627,11 +627,7 @@ export async function findFreePort(start = DEFAULT_PORT_START, end = DEFAULT_POR
 /** Runs `pnpm <args>` cross-platform and resolves when the command exits with code 0. */
 function runPnpm(args, { cwd, stdio = "inherit" }) {
   return new Promise((resolveRun, rejectRun) => {
-    const execPath = process.env.npm_execpath;
-    const isJsExec = Boolean(execPath && /\.(c|m)?js$/i.test(execPath));
-    const child = isJsExec
-      ? spawn(process.execPath, [execPath, ...args], { cwd, stdio })
-      : spawn(process.platform === "win32" ? "pnpm.cmd" : "pnpm", args, { cwd, stdio, shell: process.platform === "win32" });
+    const child = spawn("pnpm", args, { cwd, stdio, shell: process.platform === "win32" });
     let capturedErr = "";
     if (stdio === "pipe" && child.stderr) {
       child.stderr.on("data", (chunk) => { capturedErr += String(chunk); });
@@ -665,8 +661,8 @@ async function ensureServiceInstalled(root, serviceName, requiredPkgPath, label)
   if (!existsSync(join(serviceDir, "package.json"))) return false;
   if (existsSync(join(serviceDir, "node_modules", ...requiredPkgPath))) return true;
   console.log(`Preparing ${label} (first-time setup)...`);
-  await runPnpm(["--dir", serviceDir, "install", "--ignore-workspace", "--frozen-lockfile", "--prefer-offline"], {
-    cwd: root,
+  await runPnpm(["install", "--frozen-lockfile", "--prefer-offline"], {
+    cwd: serviceDir,
     stdio: "pipe",
   });
   return existsSync(join(serviceDir, "node_modules", ...requiredPkgPath));

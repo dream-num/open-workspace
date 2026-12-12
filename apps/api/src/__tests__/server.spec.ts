@@ -4,17 +4,21 @@ import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { setTimeout as wait } from "node:timers/promises";
-import { test, type TestContext } from "node:test";
+import type { TestContext } from "node:test";
+import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { JoinAnswer } from "@open-workspace/core/call";
-import { MEDIA_RPC, mediaRpcSigningText, type MediaNode, type MediaRtpCapabilities } from "@open-workspace/core/media-service";
+import type { MediaNode, MediaRtpCapabilities } from "@open-workspace/core/media-service";
+import { MEDIA_RPC, mediaRpcSigningText } from "@open-workspace/core/media-service";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
-import { CALLS, type Calls } from "@open-workspace/server-core/calls";
-import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
-import { signalingClient } from "./rtc-media.testing.ts";
-import { accountsServer } from "./testing.ts";
-import { installed } from "./server.ts";
+import type { Calls } from "@open-workspace/server-core/calls";
+import { CALLS } from "@open-workspace/server-core/calls";
+import type { ServerModule } from "@open-workspace/server-core/module";
+import { PLATFORM_API } from "@open-workspace/server-core/module";
+import { signalingClient } from "../rtc-media.testing.ts";
+import { accountsServer } from "../testing.ts";
+import { installed } from "../server.ts";
 
 /*
  * A call through the workspace against the project's own media service (R3; RTC-003, RTC-061; RAT-10, RAT-13 and
@@ -23,11 +27,10 @@ import { installed } from "./server.ts";
  *
  * No browser connects, so no DTLS handshake happens and no packet is forwarded: what is shown is that the workspace
  * and the real service agree on the RPC, its signatures, the order of negotiation, the ownership of objects and the
- * codecs. Skipped where the service is not installed: `pnpm --dir services/media install --ignore-workspace
- * --frozen-lockfile` fetches mediasoup with its prebuilt worker.
+ * codecs. Skipped where the service is not installed: `pnpm --dir services/media install --frozen-lockfile` fetches mediasoup with its prebuilt worker.
  */
 
-const service = fileURLToPath(new URL("../../../services/media/", import.meta.url));
+const service = fileURLToPath(new URL("../../../../services/media/", import.meta.url));
 const installedService = existsSync(service + "node_modules/mediasoup/worker/out/Release/mediasoup-worker");
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 

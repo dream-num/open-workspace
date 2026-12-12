@@ -11,11 +11,16 @@ On 2026-11-28 an IMAP account contained one flagged, unread email with an arriva
 Use only disposable loopback accounts for the qualification. Credentials are handed to the child through its environment. Never enable verbose request logging or export with `--prune`. The archive contains original mail bytes and belongs on a private working volume.
 
 
-## Running the qualification
+## Running the import worker tests
 
-Install the optional local dependency with `pnpm --dir services/mail-import install --ignore-workspace --frozen-lockfile`. On Linux x86-64 or macOS ARM64 with Node 24 and OpenSSL, set `WORKSPACE_TEST_VANDELAY_ARCHIVE` (when exercising the optional Vandelay archive runner) alongside the local `open-workspace-mail` binary. Run `node --experimental-strip-types --test services/mail-import/qualification.test.ts`. The test verifies release digests before execution, uses fresh loopback accounts, and erases the work directory. It uses no existing account or organization.
+From the repository root, install the worker's dependencies and run the local tests with Node 24 or later.
 
-The test compares the source and target MIME bytes, folder membership, arrival dates, read and flagged states. It terminates the export process after the first actual target email, resumes from the same archive, repeats an unchanged run and copies a later arrival once. It separately checks two independent source IDs carrying identical bytes. The target remains reachable during the copy.
+```sh
+pnpm --dir services/mail-import install --frozen-lockfile
+node --experimental-strip-types --test services/mail-import/copy.test.ts services/mail-import/server.test.ts
+```
+
+These tests cover credential validation, interrupted copies, renewal, revocation and archive retention. They do not require a live mail server or a Vandelay archive.
 
 The internal `copyMailbox` entry point expects a server-selected Vandelay executable, a dedicated archive on a private volume, a source account and a target account. Export creates a temporary snapshot beside the read-only checkpoint and removes it in a finally block. Reserve disk space for both. A hard kill of the supervising Node process requires cleanup of its abandoned snapshot before retry or erasure. Neither account secret goes in process arguments. Only numeric object totals from the child are returned.
 

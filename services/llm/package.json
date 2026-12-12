@@ -3,18 +3,8 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "packageManager": "pnpm@10.33.4",
+  "packageManager": "pnpm@12.29.0",
   "engines": { "node": ">=24" },
   "scripts": { "start": "node main.ts", "test": "node --test" },
-  "dependencies": { "node-llama-cpp": "3.22.4" },
-  "pnpm": {
-    "overrides": {
-      "node-llama-cpp>@node-llama-cpp/linux-x64-cuda": "-",
-      "node-llama-cpp>@node-llama-cpp/linux-x64-cuda-ext": "-",
-      "node-llama-cpp>@node-llama-cpp/linux-x64-vulkan": "-",
-      "node-llama-cpp>@node-llama-cpp/win-x64-cuda": "-",
-      "node-llama-cpp>@node-llama-cpp/win-x64-cuda-ext": "-",
-      "node-llama-cpp>@node-llama-cpp/win-x64-vulkan": "-"
-    }
-  }
+  "dependencies": { "node-llama-cpp": "3.22.4" }
 }

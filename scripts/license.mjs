@@ -487,11 +487,7 @@ function formatSummaryLine(report) {
 
 function runPnpmBuild(root = ROOT) {
   return new Promise((resolveRun, rejectRun) => {
-    const execPath = process.env.npm_execpath;
-    const isJs = Boolean(execPath && /\.(c|m)?js$/i.test(execPath));
-    const child = isJs
-      ? spawn(process.execPath, [execPath, "build"], { cwd: root, stdio: "inherit" })
-      : spawn(process.platform === "win32" ? "pnpm.cmd" : "pnpm", ["build"], { cwd: root, stdio: "inherit", shell: process.platform === "win32" });
+    const child = spawn("pnpm", ["build"], { cwd: root, stdio: "inherit", shell: process.platform === "win32" });
     child.once("error", rejectRun);
     child.once("exit", (code, signal) => {
       if (code === 0) resolveRun();

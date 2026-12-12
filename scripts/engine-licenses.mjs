@@ -57,7 +57,6 @@ function notices(root, pkg, packages) {
     // https://github.com/tokio-rs/valuable/blob/master/LICENSE
     return [read(join(root, "services/mail/valuable-LICENSE.txt"))];
   }
-  if (pkg.name === "htmlescape") return [read(join(root, "LICENSE"))];
   if (pkg.name === "r-efi") {
     const authors = read(join(path, "AUTHORS"));
     return [authors.slice(authors.indexOf("COPYRIGHT:"), authors.indexOf("AUTHORS:")),
@@ -69,10 +68,9 @@ function notices(root, pkg, packages) {
   if (selected.length) return selected.sort().map(name => read(join(path, name)));
   const parent = packages.find(other => other.repository === pkg.repository && ["tantivy", "winapi"].includes(other.name));
   if (parent && parent !== pkg) return notices(root, parent, packages);
-  // Published crates that omit a license file in their .crate tarball while offering Apache-2.0 as an elective option
-  // are redistributed under Apache-2.0 (matching root LICENSE, same rule as htmlescape).
+  // For crates without a license file, use the unmodified Apache text without the project's copyright.
   if (!/\bAND\b/i.test(pkg.license) && /\bApache-2\.0\b/.test(pkg.license)) {
-    return [read(join(root, "LICENSE"))];
+    return [read(join(root, "engines/Apache-2.0.txt"))];
   }
   throw new Error("Missing license text for " + key(pkg));
 }

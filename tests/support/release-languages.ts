@@ -2,7 +2,9 @@ import { globSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import ts from "typescript";
+import type { Node } from "tsrs/ast";
+import { isArrowFunction, isCallExpression, isIdentifier, isObjectLiteralExpression, isPropertyAssignment, isStringLiteral, SyntaxKind } from "tsrs/ast";
+import { API } from "tsrs/sync";
 import { packLanguage } from "../../modules/office/client/commands.ts";
 import { interfaceLanguages } from "../../platform/core/src/localization.ts";
 import { compareCatalogs } from "../../platform/intl/src/messages.ts";
@@ -12,26 +14,26 @@ export const firstTen = ["en-US", "zh-CN", "zh-TW", "ja-JP", "ko-KR", "de-DE", "
 type Catalog = Record<string, string>;
 type Sources = Map<string, Map<string, string>>;
 
-function inspect(path: string, sources: Sources, sdk: Map<string, Set<string>>) {
+function inspect(compiler: API, path: string, sources: Sources, sdk: Map<string, Set<string>>) {
   const text = readFileSync(path, "utf8");
   if (!text.includes("registerMessages(") && !text.includes("/locale")) return;
-  const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, false, path.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
-  function visit(node: ts.Node) {
-    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "registerMessages") {
+  using parsed = compiler.createSourceFile(resolve(path), text);
+  function visit(node: Node) {
+    if (isCallExpression(node) && isIdentifier(node.expression) && node.expression.text === "registerMessages") {
       const [name, loaders] = node.arguments;
-      if (!ts.isStringLiteral(name) || !ts.isObjectLiteralExpression(loaders)) throw Error("Unrecognized message registration in " + path);
+      if (!isStringLiteral(name) || !isObjectLiteralExpression(loaders)) throw Error("Unrecognized message registration in " + path);
       const byLocale = sources.get(name.text) ?? new Map<string, string>();
       for (const prop of loaders.properties) {
-        if (!ts.isPropertyAssignment(prop) || !ts.isStringLiteral(prop.name) || !ts.isArrowFunction(prop.initializer)) throw Error("Unrecognized catalog in " + path);
+        if (!isPropertyAssignment(prop) || !isStringLiteral(prop.name) || !isArrowFunction(prop.initializer)) throw Error("Unrecognized catalog in " + path);
         const load = prop.initializer.body;
-        if (!ts.isCallExpression(load) || load.expression.kind !== ts.SyntaxKind.ImportKeyword || !ts.isStringLiteral(load.arguments[0])) throw Error("Unrecognized catalog loader in " + path);
+        if (!isCallExpression(load) || load.expression.kind !== SyntaxKind.ImportKeyword || !isStringLiteral(load.arguments[0])) throw Error("Unrecognized catalog loader in " + path);
         const file = resolve(dirname(path), load.arguments[0].text.replace(/\.ts$/, "") + ".ts");
         if (byLocale.has(prop.name.text) && byLocale.get(prop.name.text) !== file) throw Error("Conflicting catalog for " + name.text + " " + prop.name.text);
         byLocale.set(prop.name.text, file);
       }
       sources.set(name.text, byLocale);
     }
-    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword && ts.isStringLiteral(node.arguments[0])) {
+    if (isCallExpression(node) && node.expression.kind === SyntaxKind.ImportKeyword && isStringLiteral(node.arguments[0])) {
       const match = /^(@univerjs(?:-pro)?\/[^/]+\/locales?)\/([^/]+)$/.exec(node.arguments[0].text);
       if (match) {
         const active = sdk.get(match[1]) ?? new Set<string>();
@@ -39,17 +41,18 @@ function inspect(path: string, sources: Sources, sdk: Map<string, Set<string>>) 
         sdk.set(match[1], active);
       }
     }
-    ts.forEachChild(node, visit);
+    node.forEachChild(visit);
   }
-  visit(source);
+  visit(parsed.sourceFile);
 }
 
 /** Count complete English-source dictionaries separately from labels whose English is contributed inline by menus. */
 export async function releaseLanguageReport() {
+  using compiler = new API({ cwd: process.cwd() });
   const sources: Sources = new Map();
   const sdk = new Map<string, Set<string>>();
   const files = globSync(["modules/*/client/**/*.{ts,tsx}", "platform/client-core/src/i18n/index.ts"], { exclude: ["**/node_modules/**"] });
-  for (const path of files.filter(path => !path.endsWith(".test.ts")).sort()) inspect(path, sources, sdk);
+  for (const path of files.filter(path => !path.endsWith(".test.ts")).sort()) inspect(compiler, path, sources, sdk);
   const catalogs = new Map<string, Map<string, Catalog>>();
   for (const [namespace, files] of sources) {
     const translated = new Map<string, Catalog>();

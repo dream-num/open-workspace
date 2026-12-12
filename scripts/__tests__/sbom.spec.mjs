@@ -12,13 +12,13 @@ import {
   packageUrl,
   parseLockfilePackages,
   toCycloneDxLicenses,
-} from "./sbom.mjs";
-import { workspacePackages } from "./workspace.mjs";
+} from "../sbom.mjs";
+import { workspacePackages } from "../workspace.mjs";
 
 /* RD.1 (Apache-2.0) and RD.2 (security process, EU CRA runbook, CycloneDX 1.5 SBOM, signed releases — AC 18). */
 
-const root = fileURLToPath(new URL("..", import.meta.url));
-const sbomScript = fileURLToPath(new URL("sbom.mjs", import.meta.url));
+const root = fileURLToPath(new URL("../..", import.meta.url));
+const sbomScript = fileURLToPath(new URL("../sbom.mjs", import.meta.url));
 
 function assertValidCycloneDxLicenses(licenses, label) {
   assert.ok(Array.isArray(licenses) && licenses.length > 0, `${label}: licenses must be a non-empty array`);
@@ -272,6 +272,12 @@ test("scripts/sbom.mjs prunes unresolved optional or skipped peer refs from depe
   mkdirSync(join(fixture, "node_modules/real-pkg"), { recursive: true });
   writeFileSync(join(fixture, "node_modules/real-pkg/package.json"), JSON.stringify({ name: "real-pkg", version: "1.2.3", license: "MIT" }));
   writeFileSync(join(fixture, "pnpm-lock.yaml"), [
+    "---",
+    "lockfileVersion: '9.0'",
+    "packages:",
+    "  pnpm@12.0.0:",
+    "    hasBin: true",
+    "---",
     "lockfileVersion: '9.0'",
     "",
     "importers:",

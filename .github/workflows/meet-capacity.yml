@@ -38,13 +38,13 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --dir services/media install --ignore-workspace --frozen-lockfile
+      - run: pnpm --dir services/media install --frozen-lockfile
       - name: Check the installed native worker and browser
         run: |
           test -x services/media/node_modules/mediasoup/worker/out/Release/mediasoup-worker

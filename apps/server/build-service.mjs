@@ -4,7 +4,7 @@ import { join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "vite";
 import { audit, list, notices } from "../../scripts/licenses.mjs";
-import { readManifest } from "../../scripts/workspace.mjs";
+import { projectLockfileDocument, readManifest } from "../../scripts/workspace.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const core = createRequire(new URL("../../platform/core/package.json", import.meta.url));
@@ -38,7 +38,7 @@ export async function buildService(kind, output, standalone = false) {
     },
   });
   if (standalone || kind === "llm") {
-    const listing = list(service, true, true);
+    const listing = list(service, true);
     const refused = audit(listing);
     if (refused.length) throw new Error("Unsupported " + kind + " package licenses: " + refused.join(", "));
     const runtime = kind === "llm" ? "node-llama-cpp" : "mediasoup";
@@ -50,8 +50,8 @@ export async function buildService(kind, output, standalone = false) {
   const distribution = standalone ? { openWorkspace: { mediaWorkerVersion: dependencies.mediasoup } } : {};
   if (kind === "llm") {
     const modules = join(service, "node_modules");
-    const lock = await readFile(join(service, "pnpm-lock.yaml"));
-    if ((await lstat(join(modules, "node-llama-cpp"))).isSymbolicLink() || !lock.equals(await readFile(join(modules, ".pnpm", "lock.yaml")))) {
+    const lock = projectLockfileDocument(await readFile(join(service, "pnpm-lock.yaml"), "utf8"));
+    if ((await lstat(join(modules, "node-llama-cpp"))).isSymbolicLink() || lock !== projectLockfileDocument(await readFile(join(modules, ".pnpm", "lock.yaml"), "utf8"))) {
       throw new Error("Install the service's frozen production dependencies using the hoisted node linker for this host.");
     }
     await cp(modules, join(outDir, "node_modules"), { recursive: true, verbatimSymlinks: true, filter: path => {

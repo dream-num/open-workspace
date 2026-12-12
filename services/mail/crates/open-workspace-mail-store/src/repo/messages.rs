@@ -2,7 +2,7 @@
 
 use super::{
     acquire_sqlite_immediate, db_err, recompute_folder_counts_pg, recompute_folder_counts_sqlite,
-    recompute_folder_counts_sqlite_conn, MailStore,
+    MailStore,
 };
 use crate::db::DbPool;
 use bytes::Bytes;
@@ -96,16 +96,6 @@ impl MailStore {
             return Ok(dup);
         }
 
-        // Store raw .eml and attachments in content-addressed blob storage.
-        let raw_blob = self.store_blob("message/rfc822", &input.raw_bytes).await?;
-        let mut att_blobs = Vec::with_capacity(parsed.attachments.len());
-        let mut stored_blob_keys = vec![raw_blob.blob_key.clone()];
-        for att in &parsed.attachments {
-            let b = self.store_blob(&att.content_type, &att.bytes).await?;
-            stored_blob_keys.push(b.blob_key.clone());
-            att_blobs.push((att, b));
-        }
-
         let from_json = serde_json::to_string(&parsed.from).map_err(json_err)?;
         let to_json = serde_json::to_string(&parsed.to).map_err(json_err)?;
         let cc_json = serde_json::to_string(&parsed.cc).map_err(json_err)?;
@@ -121,6 +111,22 @@ impl MailStore {
         let now = Self::now_ms();
         let raw_size = input.raw_bytes.len() as i64;
 
+        // Store raw .eml and attachments in content-addressed blob storage.
+        let raw_blob = self.store_blob("message/rfc822", &input.raw_bytes).await?;
+        let mut att_blobs = Vec::with_capacity(parsed.attachments.len());
+        let mut stored_blob_keys = vec![raw_blob.blob_key.clone()];
+        for att in &parsed.attachments {
+            let b = match self.store_blob(&att.content_type, &att.bytes).await {
+                Ok(blob) => blob,
+                Err(error) => {
+                    let _ = self.release_blob_refs(&stored_blob_keys, now).await;
+                    return Err(error);
+                }
+            };
+            stored_blob_keys.push(b.blob_key.clone());
+            att_blobs.push((att, b));
+        }
+
         let mut candidate_refs: Vec<String> = Vec::new();
         for r in parsed.in_reply_to.iter().chain(parsed.references.iter()) {
             let norm = normalize_message_id(r);
@@ -129,9 +135,23 @@ impl MailStore {
             }
         }
 
+        // Each distinct folder gets exactly one new membership after deduplication.
+        // Reserve its UID and counts together. Any failed link rolls back all three.
+        const ALLOCATE_MEMBERSHIP: &str = "UPDATE mail_folders
+            SET next_uid = next_uid + 1, total_count = total_count + 1,
+                unread_count = unread_count + $2
+            WHERE id = $1 AND workspace_id = $3 AND mailbox_id = $4
+            RETURNING next_uid - 1";
+        let unread = i32::from(!input.is_seen);
         let res: Result<IngestMessageResult, IngestAbort> = match &self.db {
             DbPool::Sqlite(pool) => {
-                let mut conn = acquire_sqlite_immediate(pool).await?;
+                let mut conn = match acquire_sqlite_immediate(pool).await {
+                    Ok(conn) => conn,
+                    Err(error) => {
+                        let _ = self.release_blob_refs(&stored_blob_keys, now).await;
+                        return Err(error);
+                    }
+                };
 
                 let tx_res: Result<IngestTxOutcome, IngestAbort> = async {
                     // Transactional dedup check under immediate write lock.
@@ -281,13 +301,14 @@ impl MailStore {
 
                     let mut primary_uid = 0i64;
                     for (idx, fid) in folder_ids_to_link.iter().enumerate() {
-                        let uid: i64 = sqlx::query_scalar(
-                            "UPDATE mail_folders SET next_uid = next_uid + 1 WHERE id = $1 RETURNING next_uid - 1",
-                        )
-                        .bind(fid)
-                        .fetch_one(&mut *conn)
-                        .await
-                        .map_err(db_err)?;
+                        let uid: i64 = sqlx::query_scalar(ALLOCATE_MEMBERSHIP)
+                            .bind(fid)
+                            .bind(unread)
+                            .bind(&input.workspace_id)
+                            .bind(&input.mailbox_id)
+                            .fetch_one(&mut *conn)
+                            .await
+                            .map_err(db_err)?;
                         if idx == 0 {
                             primary_uid = uid;
                         }
@@ -304,7 +325,6 @@ impl MailStore {
                         .execute(&mut *conn)
                         .await
                         .map_err(db_err)?;
-                        recompute_folder_counts_sqlite_conn(&mut conn, fid).await?;
                     }
 
                     sqlx::query(
@@ -342,8 +362,7 @@ impl MailStore {
                     }
                     Ok(IngestTxOutcome::Duplicate(dup)) => {
                         let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
-                        let _ = self.release_blob_refs(&stored_blob_keys, now).await;
-                        return Ok(dup);
+                        Ok(dup)
                     }
                     Err(e) => {
                         let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
@@ -351,7 +370,9 @@ impl MailStore {
                     }
                 }
             }
-            DbPool::Postgres(pool) => {
+            // Keep early errors inside the transaction result so the cleanup
+            // below also releases staged blobs after a failed membership.
+            DbPool::Postgres(pool) => async {
                 let mut tx = pool.begin().await.map_err(db_err)?;
 
                 // Lock the mailbox row first so concurrent ingest calls without idempotency_key
@@ -366,8 +387,10 @@ impl MailStore {
                 .map_err(db_err)?;
                 let Some(mbx_row) = mbx_opt else {
                     tx.rollback().await.map_err(db_err)?;
-                    let _ = self.release_blob_refs(&stored_blob_keys, now).await;
-                    return Err(MailError::new(ErrorCode::NotFound, "Mailbox not found."));
+                    return Err(IngestAbort::Mail(MailError::new(
+                        ErrorCode::NotFound,
+                        "Mailbox not found.",
+                    )));
                 };
 
                 if let Some(ref idem) = input.idempotency_key {
@@ -376,7 +399,6 @@ impl MailStore {
                             .await?
                     {
                         tx.rollback().await.map_err(db_err)?;
-                        let _ = self.release_blob_refs(&stored_blob_keys, now).await;
                         return Ok(dup);
                     }
                 } else if let Some(dup) = find_dup_rfc_pg(
@@ -389,7 +411,6 @@ impl MailStore {
                 .await?
                 {
                     tx.rollback().await.map_err(db_err)?;
-                    let _ = self.release_blob_refs(&stored_blob_keys, now).await;
                     return Ok(dup);
                 }
 
@@ -397,11 +418,10 @@ impl MailStore {
                 let used: i64 = mbx_row.get("used_bytes");
                 if quota > 0 && used.saturating_add(raw_size) > quota {
                     tx.rollback().await.map_err(db_err)?;
-                    let _ = self.release_blob_refs(&stored_blob_keys, now).await;
-                    return Err(MailError::new(
+                    return Err(IngestAbort::Mail(MailError::new(
                         ErrorCode::Forbidden,
                         "Mailbox quota exceeded.",
-                    ));
+                    )));
                 }
 
                 let thread_id = resolve_and_merge_thread_pg(
@@ -511,13 +531,14 @@ impl MailStore {
 
                     let mut primary_uid = 0i64;
                     for (idx, fid) in folder_ids_to_link.iter().enumerate() {
-                        let uid: i32 = sqlx::query_scalar(
-                            "UPDATE mail_folders SET next_uid = next_uid + 1 WHERE id = $1 RETURNING next_uid - 1",
-                        )
-                        .bind(fid)
-                        .fetch_one(&mut *tx)
-                        .await
-                        .map_err(db_err)?;
+                        let uid: i32 = sqlx::query_scalar(ALLOCATE_MEMBERSHIP)
+                            .bind(fid)
+                            .bind(unread)
+                            .bind(&input.workspace_id)
+                            .bind(&input.mailbox_id)
+                            .fetch_one(&mut *tx)
+                            .await
+                            .map_err(db_err)?;
                         if idx == 0 {
                             primary_uid = uid as i64;
                         }
@@ -534,7 +555,6 @@ impl MailStore {
                         .execute(&mut *tx)
                         .await
                         .map_err(db_err)?;
-                        recompute_folder_counts_pg(&mut tx, fid).await?;
                     }
 
                     sqlx::query(
@@ -548,7 +568,7 @@ impl MailStore {
                     .await
                     .map_err(db_err)?;
 
-                    tx.commit().await.map_err(db_err)?;
+                    tx.commit().await.map_err(IngestAbort::Commit)?;
                     Ok(IngestMessageResult {
                         message_id: msg_uuid.clone(),
                         rfc_message_id: rfc_id.clone(),
@@ -559,11 +579,18 @@ impl MailStore {
                         duplicate: false,
                     })
                 }
-            }
+            }.await,
         };
 
         let result = match res {
+            Ok(dup) if dup.duplicate => {
+                let _ = self.release_blob_refs(&stored_blob_keys, now).await;
+                return Ok(dup);
+            }
             Ok(ok) => ok,
+            // A lost PostgreSQL commit reply may still mean the row is durable.
+            // Never release blobs that could belong to a committed message.
+            Err(IngestAbort::Commit(e)) => return Err(db_err(e)),
             Err(IngestAbort::Mail(e)) => {
                 let _ = self.release_blob_refs(&stored_blob_keys, now).await;
                 return Err(e);
@@ -2842,6 +2869,7 @@ enum IngestTxOutcome {
 }
 
 enum IngestAbort {
+    Commit(sqlx::Error),
     Mail(MailError),
     Sql(sqlx::Error),
 }

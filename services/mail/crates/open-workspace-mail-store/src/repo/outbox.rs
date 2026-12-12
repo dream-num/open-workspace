@@ -1289,6 +1289,11 @@ impl MailStore {
             unchanged_since,
         } = update;
         let mut conflicts = BTreeSet::new();
+        // Flags live on the message. Every folder sharing a changed message
+        // needs the new counts and the post-commit notification.
+        const MEMBERSHIPS: &str = "SELECT folder_id FROM mail_message_folders
+            WHERE workspace_id = $1 AND mailbox_id = $2 AND message_id = $3";
+        let mut touched = BTreeSet::new();
         if uids.is_empty() {
             return Ok((
                 self.current_modseq(workspace_id, mailbox_id).await?,
@@ -1358,12 +1363,22 @@ impl MailStore {
                     .execute(&mut *tx)
                     .await
                     .map_err(db_err)?;
+                    let folders: Vec<String> = sqlx::query_scalar(MEMBERSHIPS)
+                        .bind(workspace_id)
+                        .bind(mailbox_id)
+                        .bind(&mid)
+                        .fetch_all(&mut *tx)
+                        .await
+                        .map_err(db_err)?;
+                    touched.extend(folders);
                 }
                 if conflicts.len() == uids.len() {
                     tx.rollback().await.map_err(db_err)?;
                     return Ok((modseq - 1, conflicts));
                 }
-                recompute_folder_counts_sqlite(&mut tx, folder_id).await?;
+                for fid in &touched {
+                    recompute_folder_counts_sqlite(&mut tx, fid).await?;
+                }
                 tx.commit().await.map_err(db_err)?;
             }
             DbPool::Postgres(pool) => {
@@ -1420,12 +1435,22 @@ impl MailStore {
                     .execute(&mut *tx)
                     .await
                     .map_err(db_err)?;
+                    let folders: Vec<String> = sqlx::query_scalar(MEMBERSHIPS)
+                        .bind(workspace_id)
+                        .bind(mailbox_id)
+                        .bind(&mid)
+                        .fetch_all(&mut *tx)
+                        .await
+                        .map_err(db_err)?;
+                    touched.extend(folders);
                 }
                 if conflicts.len() == uids.len() {
                     tx.rollback().await.map_err(db_err)?;
                     return Ok((modseq - 1, conflicts));
                 }
-                recompute_folder_counts_pg(&mut tx, folder_id).await?;
+                for fid in &touched {
+                    recompute_folder_counts_pg(&mut tx, fid).await?;
+                }
                 tx.commit().await.map_err(db_err)?;
             }
         }
@@ -1435,7 +1460,7 @@ impl MailStore {
             .publish_modseq(
                 mailbox_id,
                 &ModseqEvent {
-                    folder_ids: vec![folder_id.to_string()],
+                    folder_ids: touched.into_iter().collect(),
                     modseq,
                 },
             )

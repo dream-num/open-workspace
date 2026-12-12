@@ -1,9 +1,11 @@
 use open_workspace_mail_mime::MimeLimits;
-use open_workspace_mail_model::api::{CreateMailboxRequest, DomainProvisionRequest};
+use open_workspace_mail_model::api::{
+    CreateFolderRequest, CreateMailboxRequest, DomainProvisionRequest, FolderRecord,
+};
 use open_workspace_mail_model::events::NoopMailEventSink;
 use open_workspace_mail_model::{FolderRole, MailboxKind};
 use open_workspace_mail_store::{
-    DbPool, DkimKeySealer, IngestMessageInput, LocalBlobStore, MailStore,
+    DbPool, DkimKeySealer, FlagOp, IngestMessageInput, LocalBlobStore, MailStore,
 };
 use sqlx::postgres::PgPoolOptions;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
@@ -36,6 +38,34 @@ fn test_ddl(big: &str) -> String {
     )
 }
 
+async fn assert_blob_refs(store: &MailStore) {
+    let sql = "SELECT COUNT(*) FROM mail_blobs b WHERE b.ref_count <>
+        (SELECT COUNT(*) FROM mail_messages WHERE raw_blob_key = b.blob_key) +
+        (SELECT COUNT(*) FROM mail_attachments WHERE blob_key = b.blob_key)
+        OR (b.ref_count = 0) <> (b.unreferenced_at IS NOT NULL)";
+    let mismatches: i64 = match store.db() {
+        DbPool::Sqlite(pool) => sqlx::query_scalar(sql).fetch_one(pool).await.unwrap(),
+        DbPool::Postgres(pool) => sqlx::query_scalar(sql).fetch_one(pool).await.unwrap(),
+    };
+    assert_eq!(mismatches, 0, "raw and attachment references must balance");
+}
+
+async fn assert_counts(store: &MailStore, folders: &[&FolderRecord], total: i64, unread: i64) {
+    for folder in folders {
+        let actual = store
+            .get_folder_by_id("ws-1", &folder.mailbox_id, &folder.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (actual.total_count, actual.unread_count, actual.next_uid),
+            (total, unread, folder.next_uid + total),
+            "{}",
+            folder.name
+        );
+    }
+}
+
 async fn assert_concurrent_ingest_idempotent(
     store: Arc<MailStore>,
     mailbox_id: &str,
@@ -47,31 +77,47 @@ async fn assert_concurrent_ingest_idempotent(
     )
     .into_bytes();
 
+    let inbox = store
+        .get_folder_by_role("ws-1", mailbox_id, FolderRole::Inbox)
+        .await
+        .unwrap()
+        .unwrap();
+    let label = store
+        .create_label_folder(
+            "ws-1",
+            mailbox_id,
+            &CreateFolderRequest {
+                name: "Receipts".into(),
+                role: None,
+                parent_id: None,
+            },
+        )
+        .await
+        .unwrap();
+    let mut input = IngestMessageInput {
+        workspace_id: "ws-1".to_string(),
+        mailbox_id: mailbox_id.to_string(),
+        folder_role: Some(FolderRole::Inbox),
+        folder_id: None,
+        raw_bytes: raw,
+        idempotency_key: idempotency_key.map(str::to_string),
+        received_at: 1_700_000_000_000,
+        is_seen: false,
+        is_flagged: false,
+        is_draft: false,
+        is_answered: false,
+        ai_generated: false,
+        label_ids: vec![label.id.clone(), inbox.id.clone(), label.id.clone()],
+        limits: MimeLimits::default(),
+    };
+
     let mut handles = Vec::with_capacity(8);
     for _ in 0..8 {
         let st = store.clone();
-        let mbx = mailbox_id.to_string();
-        let bytes = raw.clone();
-        let idem = idempotency_key.map(str::to_string);
-        handles.push(tokio::spawn(async move {
-            st.ingest_message(IngestMessageInput {
-                workspace_id: "ws-1".to_string(),
-                mailbox_id: mbx,
-                folder_role: Some(FolderRole::Inbox),
-                folder_id: None,
-                raw_bytes: bytes,
-                idempotency_key: idem,
-                received_at: 1_700_000_000_000,
-                is_seen: false,
-                is_flagged: false,
-                is_draft: false,
-                is_answered: false,
-                ai_generated: false,
-                label_ids: Vec::new(),
-                limits: MimeLimits::default(),
-            })
-            .await
-        }));
+        let message = input.clone();
+        handles.push(tokio::spawn(
+            async move { st.ingest_message(message).await },
+        ));
     }
 
     let mut inserted = 0usize;
@@ -96,6 +142,60 @@ async fn assert_concurrent_ingest_idempotent(
         .await
         .unwrap();
     assert_eq!(page.total, 1, "expected exactly 1 stored message in INBOX");
+    let folders = [&inbox, &label];
+    assert_counts(&store, &folders, 1, 1).await;
+    assert_blob_refs(&store).await;
+
+    // Fail after linking the primary folder and label. Retrying the same
+    // message without the missing label must use the rolled-back UIDs.
+    input.raw_bytes = concat!(
+        "From: sender@ext.test\r\nMessage-ID: <seen@ext.test>\r\n",
+        "Content-Type: multipart/mixed; boundary=test\r\n\r\n",
+        "--test\r\nContent-Type: text/plain\r\n\r\nSeen\r\n",
+        "--test\r\nContent-Type: application/octet-stream\r\n",
+        "Content-Disposition: attachment; filename=a.bin\r\n",
+        "Content-Transfer-Encoding: base64\r\n\r\nAAEC\r\n--test--\r\n",
+    )
+    .as_bytes()
+    .to_vec();
+    input.idempotency_key = None;
+    input.is_seen = true;
+    input.label_ids.push("missing".into());
+    assert!(store.ingest_message(input.clone()).await.is_err());
+    assert_counts(&store, &folders, 1, 1).await;
+    assert_blob_refs(&store).await;
+    input.label_ids.pop();
+    let added = store.ingest_message(input).await.unwrap();
+    assert_eq!(added.imap_uid, inbox.next_uid + 1);
+    assert_blob_refs(&store).await;
+    assert_counts(&store, &folders, 2, 1).await;
+
+    // Flags belong to the message, so changing one membership affects both counts.
+    let seen = ["\\Seen".to_string()];
+    store
+        .imap_store_flags(
+            "ws-1",
+            mailbox_id,
+            &label.id,
+            &[label.next_uid],
+            FlagOp::Add,
+            &seen,
+        )
+        .await
+        .unwrap();
+    assert_counts(&store, &folders, 2, 0).await;
+    store
+        .imap_store_flags(
+            "ws-1",
+            mailbox_id,
+            &inbox.id,
+            &[added.imap_uid],
+            FlagOp::Remove,
+            &seen,
+        )
+        .await
+        .unwrap();
+    assert_counts(&store, &folders, 2, 1).await;
 }
 
 #[tokio::test]

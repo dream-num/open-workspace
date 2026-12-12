@@ -9,8 +9,8 @@ const numbered = (sql: string) => { let count = 0; return sql.replace(/\?/g, () 
  * The organization a statement of Chat is about: its first argument, or the `workspace` of the entry it keeps. Every
  * row of Chat carries its organization, and every rule Chat keeps holds within one: the order of its messages
  * (`chat_counters`), each conversation's members, read positions and notifications, and every unique index begins
- * with it. So Chat's transactions take turns by organization rather than as one store (CAT-27, N6). Only
- * `workspaces()` names none, and reaches the whole store.
+ * with it. So Chat's transactions take turns by organization rather than as one store (CAT-27, N6).
+ * `workspaces()` and `providerSearchHeads()` reach the whole store.
  */
 export function organizationOf(_method: string, input: readonly unknown[]): string | undefined {
   const [first] = input;

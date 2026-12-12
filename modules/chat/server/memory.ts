@@ -508,8 +508,12 @@ export function memoryChat(): ChatRepository {
       hasMessage: async (workspace, id, eventId) => t().messages.has(key(workspace, id)) ||
         messagesOf(workspace).some(entry => entry.eventId === eventId),
       messagesById: async (workspace, ids) => copy(messagesOf(workspace).filter((entry) => ids.includes(entry.id)).sort((left, right) => left.position - right.position)),
-      messagesByEvents: async (workspace, eventIds) => copy(messagesOf(workspace).filter((entry) => eventIds.includes(entry.eventId) || (entry.editEvent && eventIds.includes(entry.editEvent)))
-        .sort((left, right) => left.position - right.position)),
+      messagesByEvents: async (workspace, eventIds, source) => copy(messagesOf(workspace).filter(message => {
+        if (source !== "builtin") return eventIds.includes(message.eventId) || (message.editEvent && eventIds.includes(message.editEvent));
+        const id = message.editEvent ?? message.eventId;
+        const event = t().providerEvents.get(key(workspace, id));
+        return eventIds.includes(id) && event && event.redactedAt === undefined && (event.target ?? id) === message.eventId;
+      }).sort((left, right) => left.position - right.position)),
       async editState(workspace, id) {
         const k = key(workspace, id);
         return t().messages.has(k) ? copy(t().edits.get(k) ?? { retaining: false, pending: [] }) : undefined;
@@ -814,6 +818,14 @@ export function memoryChat(): ChatRepository {
         return next;
       },
       latestProviderSeq: async (workspace) => t().providerCounters.get(workspace) ?? 0,
+      providerSearchHeads: async () => [...t().providerCounters].sort(([a], [b]) => a.localeCompare(b))
+        .map(([workspace, seq]) => ({ workspace, seq })),
+      providerSearchChanges: async (workspace, after, limit) => (await repository.providerEventsAfter(workspace, after, limit))
+        .map(row => ({
+          room: row.room, eventId: row.eventId, seq: row.seq,
+          ...(row.searchText !== undefined && row.redactedAt === undefined && { searchText: row.searchText }),
+          ...(row.type === "redaction" && row.target && { remove: row.target }),
+        })),
       providerEvent: async (workspace, eventId) => copy(t().providerEvents.get(key(workspace, eventId))),
       providerEventByTx: async (workspace, txKey) => copy([...t().providerEvents.values()].find((entry) => entry.workspace === workspace && entry.txKey === txKey)),
       async putProviderEvent(entry) {

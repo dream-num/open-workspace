@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { translateSettings } from "@open-workspace/core/configuration";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { translateFeatures } from "@open-workspace/server-core/models";
+import { SEARCH_REPLICAS } from "@open-workspace/server-core/search-replicas";
 import settingsZhCN from "./settings.zh-CN.ts";
 import featuresZhCN from "./features.zh-CN.ts";
 import type { Capability } from "@open-workspace/server-core/capabilities";
@@ -104,6 +105,7 @@ import { readableFloor } from "./lifecycle.ts";
 import { startConsumer } from "./consumer.ts";
 import { systemContext } from "./projection.ts";
 import { builtinChatProvider } from "./providers/builtin.ts";
+import { serveChatSearch } from "./search-replica.ts";
 import { matrixProvider } from "./providers/matrix.ts";
 import { routingChatProvider } from "./providers/routing.ts";
 import { CHAT_REPOSITORY } from "./repository.ts";
@@ -146,6 +148,7 @@ export const chat: ServerModule = {
   manifest: {
     id: "chat", version: "0.1.0", platform: PLATFORM_API,
     provides: [CHAT_ANNOUNCEMENTS, CHAT_POSTS, DEPARTMENT_CHAT_SPACES, PERSONAL_REPORT_CHAT, MEETING_CONVERSATION_POSTS, CHAT_FORWARD_DISPATCH, CHAT_PRIVATE_INBOX, SPACE_MEMORY_POLICY, APPROVAL_CHAT_CARDS, MENTION_ALERTS], requires: [CHAT_REPOSITORY, CONFIGURATION, AUDIT_LOG], optional: [ORGANIZATION_GOALS, SERVICE_ACCOUNTS, { ...FORWARD_RULE_FLOWS, lookup: "on-use" }, BLOB_STORAGE, DATA_EXPORTERS, STORAGE_QUOTA_PORT, CAPABILITIES, TASKS, MENTION_TASKS, { ...MENTIONABLE, lookup: "on-use" }, MEMBERSHIPS, ADMIN_PRIVILEGES, TRUSTED_DOMAINS, DOCUMENTS, { ...EDITOR_SNAPSHOTS, lookup: "on-use" }, AUTHORIZATION, AUDIENCES, EVENTS, NOTIFICATIONS, CALLS, PASSAGE_SOURCES, SHARED_FILE_ANSWERS, MODELS, SERVER_SKILLS, CHAT_TARGETS, REGION_POLICY, RESOURCE_LINKS,
+      SEARCH_REPLICAS,
       // The agents of spaces (CA1): whoever keeps appointments, people's agents and their runs starts after Chat, so each is looked up when used.
       { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...DELEGATION_POLICY, lookup: "on-use" }, { ...HOST_ACTS, lookup: "on-use" }, { ...AGENT_ACCOUNTS, lookup: "on-use" }, INSIDE_AGENT_FEED, { ...MENTION_DELAY, lookup: "on-use" }, SPACE_AGENT_RUNS, { ...SKILLS, lookup: "on-use" }, { ...SPACE_MEETING_PLANNER, lookup: "on-use" }, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...LOCALIZATION, lookup: "on-use" }, TIME, { ...RETENTION_PORT, lookup: "on-use" }, { ...DOCUMENT_REVIEW, lookup: "on-use" }, SPACE_TODOS, { ...INBOX_FORWARD, lookup: "on-use" }, { ...REQUESTS, lookup: "on-use" }, PLACE_MEMORY, { ...APPROVAL_CARD_ACTIONS, lookup: "on-use" }, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }, RESOURCE_LINKS, { ...LINK_PREVIEW_FETCHER, lookup: "on-use" }],
     configuration: translateSettings(chatSettings, { "zh-CN": settingsZhCN }), events: [...chatEvents, ...spaceAgentEvents, ...summaryEvents, ...decisionEvents, ...spaceTodoEvents, ...meetingEvents, ...managementEvents, ...pollEvents, ...surveyEvents, ...standupEvents, mentionCreatedEvent("chat", CONVERSATION), mentionRemovedEvent("chat", CONVERSATION), mentionAlertRequested],
@@ -276,7 +279,9 @@ export const chat: ServerModule = {
     const settings = chatSettingsOf(configuration);
     const events = services.find(EVENTS);
     const time = services.find(TIME) ?? createTimeService();
+    const replicas = services.find(SEARCH_REPLICAS);
     const builtin = builtinChatProvider({
+      replicas,
       repository,
       blobs: services.find(BLOB_STORAGE)?.area("chat-voice"),
       now: () => Date.parse(time.now()),
@@ -890,6 +895,7 @@ export const chat: ServerModule = {
     services.find(PASSAGE_SOURCES)?.register(MESSAGE, chatPassages(service, repository, provider, services.find(CAPABILITIES),
       workspace => isOn(workspace, { fresh: true }), () => Date.parse(time.now())));
     // The provider's stream and retention are the worker's work: a server that runs the API alone leaves them to it.
+    const closeSearch = replicas?.serving ? serveChatSearch(replicas, repository, config.data, config.workerInterval) : undefined;
     const working = config.worker !== "off";
     const consumer = startConsumer({ repository, provider, events, documents: services.find(DOCUMENTS), roles: service.rolesOf, historyOffExpiryHours: settings.historyOffExpiryHours,
       mentionDelay: async (workspace) => await services.find(MENTION_DELAY)?.seconds(workspace) ?? 0, run: working, log });
@@ -1115,6 +1121,7 @@ export const chat: ServerModule = {
         // A transcript being written is finished before the provider's sessions go.
         await service.settled();
         await consumer.stop();
+        await closeSearch?.();
         await provider.close();
       },
     };

@@ -5,6 +5,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { storedMatchesType, viewMatchesType } from "./classification.ts";
 import { canReadMessage, readableFloor } from "./lifecycle.ts";
 import type { ChatProvider } from "./provider.ts";
+import { isBuiltinRoom } from "./providers/builtin.ts";
 import type { ChatRepository, StoredConversation, StoredMember, StoredMessage } from "./repository.ts";
 import type { Chat } from "./service.ts";
 
@@ -163,7 +164,9 @@ export function chatSearch(chat: Chat, repository: ChatRepository, provider: Cha
 
       const found = await provider.search(context.workspace, roomIds, term, from.next);
       const hits = found.hits.slice(from.skip);
-      const rows = await repository.messagesByEvents(context.workspace, hits.map(hit => hit.eventId));
+      const eventIds = hits.map(hit => hit.eventId);
+      const source = hits.every(hit => isBuiltinRoom(hit.room)) ? "builtin" : undefined;
+      const rows = await repository.messagesByEvents(context.workspace, eventIds, source);
       const byEvent = new Map(rows.map(message => [message.editEvent ?? message.eventId, message]));
       const next: QueryCursorState | undefined = found.next ? { mode: "query", next: found.next, skip: 0 } : undefined;
       const candidates: Candidate[] = [];

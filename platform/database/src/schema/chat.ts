@@ -1681,8 +1681,15 @@ export const chatStatements: ChatStatements = {
     if (!ids.length) return [];
     return (yield q(`SELECT * FROM chat_messages WHERE workspace_id = ? AND id IN (${list(ids)}) ORDER BY position`, workspace, ...ids)).map(messageRow);
   },
-  *messagesByEvents(workspace, eventIds) {
+  *messagesByEvents(workspace, eventIds, source) {
     if (!eventIds.length) return [];
+    // Resolve edits and transcripts through their provider target. Both lookups have a
+    // (workspace_id, event_id) index, unlike searching every message's nullable edit_event.
+    if (source === "builtin") return (yield q(`SELECT m.* FROM chat_provider_events e JOIN chat_messages m
+      ON m.workspace_id = e.workspace_id AND m.event_id = COALESCE(e.target_event_id, e.event_id)
+      WHERE e.workspace_id = ? AND e.event_id IN (${list(eventIds)}) AND e.redacted_at IS NULL
+        AND e.event_id = COALESCE(m.edit_event, m.event_id) ORDER BY m.position`,
+      workspace, ...eventIds)).map(messageRow);
     return (yield q(`SELECT * FROM chat_messages WHERE workspace_id = ? AND (event_id IN (${list(eventIds)}) OR edit_event IN (${list(eventIds)})) ORDER BY position`,
       workspace, ...eventIds, ...eventIds)).map(messageRow);
   },
@@ -2098,6 +2105,20 @@ export const chatStatements: ChatStatements = {
   *latestProviderSeq(workspace) {
     const [row] = yield q("SELECT value FROM chat_provider_counters WHERE workspace_id = ?", workspace);
     return row ? Number(row.value) : 0;
+  },
+  *providerSearchHeads() {
+    return (yield q("SELECT workspace_id, value FROM chat_provider_counters ORDER BY workspace_id"))
+      .map(row => ({ workspace: String(row.workspace_id), seq: Number(row.value) }));
+  },
+  *providerSearchChanges(workspace, after, limit) {
+    // Do not transfer or parse the original message payload to build a derived index.
+    return (yield q(`SELECT room_id, event_id, seq, search_text, event_type, target_event_id, redacted_at
+      FROM chat_provider_events WHERE workspace_id = ? AND seq > ? ORDER BY seq LIMIT ?`,
+      workspace, after, limit)).map(row => ({
+        room: String(row.room_id), eventId: String(row.event_id), seq: Number(row.seq),
+        ...(row.search_text != null && row.redacted_at == null && { searchText: String(row.search_text) }),
+        ...(row.event_type === "redaction" && row.target_event_id != null && { remove: String(row.target_event_id) }),
+      }));
   },
   *providerEvent(workspace, eventId) {
     const [row] = yield q("SELECT * FROM chat_provider_events WHERE workspace_id = ? AND event_id = ?", workspace, eventId);

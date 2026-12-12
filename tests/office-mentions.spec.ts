@@ -486,14 +486,18 @@ test("Base: Person and Group picks persist and notify the reader, silent assignm
     if (request.url() === api("capabilities/organization.people.search")) lookups.push(request.postDataJSON());
   };
   ada.on("request", recordLookup);
-  const choose = async (member: boolean, row: number) => {
-    const start = lookups.length;
+  const openPicker = async (member: boolean, row: number) => {
     const search = ada.getByPlaceholder("Select or add an option");
     // After reload the save indicator can be ready before the grid accepts input.
     await expect(async () => {
       if (!await search.isVisible()) await ada.mouse.dblclick(member ? 540 : 710, 202 + 42 * row);
       await expect(search).toBeVisible({ timeout: 2000 });
     }).toPass({ timeout: 20_000 });
+    return search;
+  };
+  const choose = async (member: boolean, row: number) => {
+    const start = lookups.length;
+    const search = await openPicker(member, row);
     const query = member ? "Grace" : name;
     await search.fill(query);
     await expect.poll(() => lookups.slice(start)).toContainEqual(expect.objectContaining({
@@ -530,6 +534,17 @@ test("Base: Person and Group picks persist and notify the reader, silent assignm
       expect.objectContaining({ kinds: ["group"], ids: [group.id] }),
     ]));
     expect(lookups.every(input => input.ids?.length === 1)).toBe(true);
+    for (const [row, key] of [[0, "Tab"], [1, "Shift+Tab"]] as const) {
+      const search = await openPicker(true, row);
+      await search.fill("Ada");
+      await expect(ada.getByRole("option", { name: "Ada Lovelace", exact: true })).toBeVisible();
+      await search.press(key);
+      await ada.mouse.click(1000, 600);
+      await saved(ada, 20_000);
+    }
+    const unchanged = await rows();
+    expect(unchanged[0].values.Owner).toBe(grace);
+    expect(unchanged[1].values.Owner).toBeFalsy();
     await choose(true, 1);
     await expect.poll(async () => (await rows())[1].values.Owner).toBe(grace);
     await choose(false, 1);

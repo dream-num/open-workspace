@@ -157,14 +157,7 @@
 :is([id^="PANEL-"], [id^="CELL-"], [data-comments-open] [data-u-comp="sidebar"]) button:focus-visible { outline: 2px solid var(--ow-color-focus-ring); outline-offset: 1px; box-shadow: none; }
 :is([id^="PANEL-"], [id^="CELL-"]) button.univer-size-6 svg { width: 18px; height: 18px; }
 :is([id^="PANEL-"], [id^="CELL-"]) button.univer-size-6:has(.univerjs-icon-more-horizontal-icon) { transform: rotate(90deg); }
-:is([id^="PANEL-"], [id^="CELL-"]) button.univer-size-6:has(.univerjs-icon-success-outline-icon)::before {
-  width: 20px;
-  height: 20px;
-  background: currentcolor;
-  content: "";
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 -960 960 960'%3E%3Cpath d='M382-240 154-468l57-57 171 171 367-367 57 57-424 424Z'/%3E%3C/svg%3E") center / contain no-repeat;
-}
-:is([id^="PANEL-"], [id^="CELL-"]) button.univer-size-6 .univerjs-icon-success-outline-icon { display: none; }
+:is([id^="PANEL-"], [id^="CELL-"]) button.univer-size-6 :is(.univerjs-icon-success-outline-icon, .univerjs-icon-success-icon) { width: 22px; height: 22px; }
 :is([id^="PANEL-"], [id^="CELL-"]) button.univer-size-6:has(.univerjs-icon-success-outline-icon),
 :is([id^="PANEL-"], [id^="CELL-"]) button.univer-size-6:has(.univerjs-icon-success-icon) { color: var(--ow-color-primary) !important; }
 

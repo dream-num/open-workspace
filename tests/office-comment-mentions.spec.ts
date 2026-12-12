@@ -155,6 +155,32 @@ test("Docs: someone who may only comment mentions a person in a new thread; the 
   await expect.poll(() => kept(adaPage, doc.id), { timeout: 20_000 }).toEqual([]);
 });
 
+test("Sheets: the owner can resolve and reopen a thread after another person's reply", async () => {
+  test.setTimeout(120_000);
+  const [owner, commenter] = accounts;
+  const { id } = await call<{ id: string }>(owner, "office.document.create", { kind: "sheet", name: "Visit estimates", rows: [["Rail"]] });
+  await call(owner, "drive.access.grant", { id, subject: { kind: "user", id: ada }, role: "commenter" });
+  const { threadId } = await call<{ threadId: string }>(owner, "office.comment.add", { id, cell: "A1", text: "Both trips?" });
+  await call(commenter, "office.comment.reply", { id, threadId, text: "Yes, both trips." });
+
+  await visit(owner, `#/file/${id}`);
+  await saved(owner, 60_000);
+  await openComments(owner);
+  const thread = owner.locator(`[id^="PANEL-"][id$="-${threadId}"]`);
+  const resolve = thread.getByRole("button", { name: "Mark as resolved and hide discussion", exact: true });
+  const reopen = thread.getByRole("button", { name: "Re-open", exact: true });
+  const resolved = async () => (await call<{ threads: { resolved: boolean }[] }>(commenter, "office.comment.list", { id, threadId })).threads[0].resolved;
+  await expect(resolve.locator("svg")).toBeVisible();
+  await resolve.hover();
+  await expect(owner.getByRole("tooltip").filter({ hasText: "Mark as resolved" })).toHaveCount(1);
+  await resolve.click();
+  await expect(reopen.locator("svg")).toBeVisible();
+  await expect.poll(resolved).toBe(true);
+  await reopen.click();
+  await expect(resolve).toBeVisible();
+  await expect.poll(resolved).toBe(false);
+});
+
 test("Sheets: another account and a fresh page show the exact reply being answered, even after removing the prefilled mention", async () => {
   test.skip(!("supportsReplyToCommentId" in UniverCommentService.prototype), "Requires the comment SDK with addressed replies.");
   test.setTimeout(150_000);

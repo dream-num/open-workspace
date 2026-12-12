@@ -417,6 +417,12 @@ export function watchCommentStances(
   const place = () => {
     waiting = 0;
     const cards = [...document.querySelectorAll(everyCard)];
+    // The SDK already supplies tooltips for Resolve, Re-open and Delete in the thread header.
+    for (const card of cards) {
+      for (const button of card.querySelectorAll(":scope > .univer-mb-4 button:not([data-ow-custom-tooltip])")) {
+        button.setAttribute("data-ow-custom-tooltip", "");
+      }
+    }
     const thread = activeComment && `${activeComment.unitId}-${activeComment.subUnitId}-${activeComment.commentId}`;
     put(mountNode, proposing ? document.getElementById(proposing.card)
       : document.getElementById(`PANEL-${thread}`) ?? document.getElementById(`CELL-${thread}`));

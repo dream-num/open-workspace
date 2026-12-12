@@ -371,9 +371,9 @@
 
 .office-comment-tools, .office-comment-footer { position: relative; color: var(--ow-color-on-surface); }
 .office-comment-reactions, .office-comment-tool-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 0; margin: 4px 0; }
-.office-comment-tools button, .office-comment-reactions button { display: inline-flex; align-items: center; justify-content: center; min-width: 28px; min-height: 28px; padding: 2px 4px; border: 0; border-radius: var(--ow-radius-8); background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer; }
-.office-comment-tools button:hover, .office-comment-reactions button:hover { background: var(--ow-color-state-hover); }
-.office-comment-reactions button[aria-pressed] { border: 1px solid var(--ow-color-outline-variant); padding-inline: 9px; border-radius: 16px; }
+.office-comment-tools :is(.office-comment-tool-row, .office-comment-attachments) button, .office-comment-reactions button { display: inline-flex; align-items: center; justify-content: center; min-width: 28px; min-height: 28px; padding: 2px 4px; border: 0; border-radius: var(--ow-radius-8); background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer; }
+.office-comment-tools :is(.office-comment-tool-row, .office-comment-attachments) button:hover, .office-comment-reactions button:hover { background: var(--ow-color-state-hover); }
+.office-comment-reactions button[aria-pressed] { gap: 5px; max-width: 100%; overflow-wrap: anywhere; border: 1px solid var(--ow-color-outline-variant); padding-inline: 9px; border-radius: 16px; }
 .office-comment-reactions button[aria-pressed="true"] { background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); }
 .office-comment-tools > .ow-emoji-picker, .office-comment-footer > .ow-emoji-picker { position: relative; inset: auto; display: grid; width: fit-content; max-width: 100%; grid-template-columns: repeat(6, minmax(24px, 1fr)); }
 .office-comment-tools .ow-emoji-picker button, .office-comment-footer .ow-emoji-picker button { width: 100%; }

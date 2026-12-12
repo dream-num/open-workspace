@@ -26,6 +26,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { fileLockRefusalMessage } from "@open-workspace/core/drive-approvals";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { agentCall } from "@open-workspace/server-core/agents";
+import type { EmojiCatalog } from "@open-workspace/server-core/emoji";
 import type { AiDisclosurePort } from "@open-workspace/server-core/ai-disclosure";
 import { reviewHeld, type DocumentReview } from "@open-workspace/server-core/document-review";
 import type { Caller, Documents } from "@open-workspace/server-core/documents";
@@ -158,6 +159,7 @@ export interface CollaborationOptions {
   brandedBlank?: (workspace: string, kind: string, id: string, name: string) => Promise<unknown | undefined>;
   /** BP65 (W.1/W.2): clears inline AI text marks on human edits and logs AI-authored document comments. */
   aiDisclosure?: () => AiDisclosurePort | undefined;
+  emojiCatalog?: () => EmojiCatalog | undefined;
   /** Records a protection changed inside a document in the audit, as the capability it stands for (PP1). */
   recordPart?(context: ExecutionContext, capability: string, part: string, outcome: "done" | WorkspaceError["code"]): Promise<void>;
   /**
@@ -864,8 +866,22 @@ export function setUpCollaboration(options: CollaborationOptions) {
   };
   // Older service packages have no reaction action. Register its policy as soon as that action is available.
   if ("setCommentReaction" in comments && typeof comments.setCommentReaction === "function") {
-    const service = comments as unknown as { use(action: "setCommentReaction", policy: typeof commenting): void };
-    service.use("setCommentReaction", commenting);
+    type Reaction = { customData: CustomData; request: { unitID: string; emoji: string; active: boolean } };
+    const service = comments as unknown as {
+      use(action: "setCommentReaction", policy: (ctx: Reaction, next: () => Promise<void>) => Promise<void>): void;
+    };
+    const unicode = new RegExp("^\\p{RGI_Emoji}$", "v");
+    service.use("setCommentReaction", (ctx, next) => commenting(ctx, async () => {
+      const { emoji, active } = ctx.request;
+      // Removals remain possible after an organization withdraws an image or disables its catalog.
+      if (active && !unicode.test(emoji) && !unicode.test(emoji + "\uFE0F")) {
+        const context = contextIn(ctx.customData);
+        if (!context || !await options.emojiCatalog?.()?.available(context.workspace, emoji)) {
+          throw denied("This reaction is not available in this workspace.");
+        }
+      }
+      await next();
+    }));
   }
   comments.use("addComment", commenting);
   comments.use("replyComment", commenting);

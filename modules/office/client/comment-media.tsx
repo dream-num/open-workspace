@@ -10,7 +10,7 @@ import { Miniature } from "@open-workspace/client-core/Miniature";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { errorText } from "@open-workspace/client-core/shell";
 import { fileAsNow } from "@open-workspace/client-core/storage";
-import { EmojiPicker } from "@open-workspace/client-core/ui/EmojiPicker";
+import { EmojiPicker, useEmojiGlyph } from "@open-workspace/client-core/ui/EmojiPicker";
 import { Paperclip, Play, Smile, SmilePlus, X } from "@open-workspace/client-core/ui/icons";
 import { uploadIcon, viewerFor } from "@open-workspace/client-core/uploads";
 import { routes } from "@open-workspace/core/api";
@@ -30,6 +30,10 @@ interface ItemProps {
   unitId: string; subUnitId: string; threadId: string; commentId: string; attachments: readonly string[]; canReply: boolean; resolved: boolean;
   text?: string; actionsContainer?: HTMLElement;
 }
+function commentCard(button: HTMLButtonElement) {
+  return button.closest("[data-comment-thread-id]");
+}
+
 interface Reaction { emoji: string; count: number; mine: boolean }
 type SetReaction = (options: Pick<ItemProps, "unitId" | "subUnitId" | "threadId" | "commentId"> & { emoji: string; active: boolean }) => Promise<{ supported: boolean }>;
 type Attachment = { state: "restricted" } | { state: "available"; id: string; name: string; kind: string; mimeType?: string; preview?: string };
@@ -228,7 +232,7 @@ function ComposerTools({ tools, read }: { tools: ToolsProps; read: ReadThread })
       <button type="button" ref={trigger} disabled={tools.submitting} aria-label={t("office.comments.insertEmoji")} title={t("office.comments.insertEmoji")}
         aria-haspopup="dialog" aria-expanded={emoji} onMouseDown={(event) => event.preventDefault()} onClick={() => setEmoji(!emoji)}><Smile size={18}/></button>
     </div>
-    {emoji && <EmojiPicker trigger={trigger} onClose={() => setEmoji(false)} onPick={(value) => { void insert(value); }}/>}
+    {emoji && <EmojiPicker beside={commentCard} unicodeOnly trigger={trigger} onClose={() => setEmoji(false)} onPick={(value) => { void insert(value); }}/>}
     {choosing && <FilePicker title={t("office.comments.attachFiles")} action={t("office.comments.attach")} multiple protectedFiles already={[...attachments]} limit={20}
       uploadFolder={folder} onClose={closePicker} onPick={({ files }) => {
         tools.onAttachmentsChange([...new Set([...attachments, ...files.map((file) => file.id)])]);
@@ -245,6 +249,15 @@ type MenuProps = Pick<ItemProps, "unitId" | "subUnitId" | "threadId" | "commentI
 function CommentMenu({ renderMenu, ...comment }: MenuProps) {
   const available = useCommentTranslationAvailable();
   return renderMenu(available && comment.text.trim() ? <CommentTranslationMenu {...comment}/> : undefined);
+}
+
+function ReactionButtons({ reactions, disabled, react }: { reactions: Reaction[]; disabled: boolean; react(value: string): Promise<void> }) {
+  const t = useT();
+  const Glyph = useEmojiGlyph();
+  return <>{reactions.map((each) => <button type="button" key={each.emoji} aria-pressed={each.mine} disabled={disabled}
+    aria-label={t("office.comments.reaction", { emoji: each.emoji, count: each.count })} onClick={() => { void react(each.emoji); }}>
+    <Glyph value={each.emoji}/> <span>{each.count}</span>
+  </button>)}</>;
 }
 
 function CommentFooter({ row, read, setReaction }: { row: ItemProps; read: ReadThread; setReaction?: SetReaction }) {
@@ -280,11 +293,10 @@ function CommentFooter({ row, read, setReaction }: { row: ItemProps; read: ReadT
     </div>}
     {row.actionsContainer && action && createPortal(action, row.actionsContainer)}
     {((enabled && !row.actionsContainer) || reactions.length > 0) && <div className="office-comment-reactions">
-      {reactions.map((each) => <button type="button" key={each.emoji} aria-pressed={each.mine} disabled={!enabled || saving}
-        aria-label={t("office.comments.reaction", { emoji: each.emoji, count: each.count })} onClick={() => { void react(each.emoji); }}>{each.emoji} {each.count}</button>)}
+      {reactions.length > 0 && <ReactionButtons reactions={reactions} disabled={!enabled || saving} react={react}/>}
       {!row.actionsContainer && action}
     </div>}
-    {choosing && enabled && <EmojiPicker trigger={trigger} onClose={() => setChoosing(false)} onPick={(emoji) => { void react(emoji); }}/>}
+    {choosing && enabled && <EmojiPicker beside={commentCard} trigger={trigger} onClose={() => setChoosing(false)} onPick={(emoji) => { void react(emoji); }}/>}
     {error && <p role="alert">{error}</p>}
   </div>;
 }

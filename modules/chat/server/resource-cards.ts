@@ -10,7 +10,7 @@ import {
 import type { Authorization } from "@open-workspace/server-core/authorization";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import type { ResourceLinkResolveItem, ResourceLinks } from "@open-workspace/server-core/resource-links";
-import type { ChatRepository } from "./repository.ts";
+import type { ChatRepository, StoredMessage } from "./repository.ts";
 
 /*
  * Per-reader resource link validation, one-batch card resolution, conversation grant enrichment,
@@ -143,6 +143,54 @@ export interface CardEnrichmentDeps {
   rolesOf(workspace: string, users: string[]): Promise<Map<string, ExecutionContext["role"]>>;
 }
 
+/** Resolve each file once for this reader. Sharing grants and member counts belong to the room where it was posted. */
+export async function messageResourceCards(
+  context: ExecutionContext,
+  resourceLinks: ResourceLinks | undefined,
+  groups: { conversation: string; messages: StoredMessage[] }[],
+  deps: CardEnrichmentDeps,
+) {
+  const files = new Map<string, Map<string, ResolvedCard>>();
+  const links = new Map<string, ResolvedCard[]>();
+  if (!resourceLinks) return { files, links };
+  const items: ResourceLinkResolveItem[] = [];
+  const fileSlots = new Map<string, number>();
+  const rooms = groups.map(({ conversation, messages }) => {
+    const ids = [...new Set(messages.flatMap(message => message.files))];
+    const slots = ids.map(id => {
+      let slot = fileSlots.get(id);
+      if (slot === undefined) {
+        slot = items.length;
+        fileSlots.set(id, slot);
+        items.push({ ref: { workspace: context.workspace, type: "drive.file", id } });
+      }
+      return slot;
+    });
+    const sources: string[] = [];
+    for (const message of messages) {
+      for (const link of message.links ?? []) {
+        slots.push(items.length);
+        sources.push(message.id);
+        items.push({ ref: link.ref, ...(link.target ? { target: link.target } : {}), url: link.url });
+      }
+    }
+    return { conversation, ids, slots, sources };
+  });
+  if (!items.length) return { files, links };
+  const resolved = (await resourceLinks.resolve(context, items)).map(sanitizeResolvedCard);
+  for (const { conversation, ids, slots, sources } of rooms) {
+    if (!slots.length) continue;
+    const cards = await enrichResourceCards(context, slots.map(slot => resolved[slot]), conversation, deps);
+    files.set(conversation, new Map(ids.map((id, index) => [id, cards[index]])));
+    for (const [index, source] of sources.entries()) {
+      const entries = links.get(source) ?? [];
+      entries.push(cards[ids.length + index]);
+      links.set(source, entries);
+    }
+  }
+  return { files, links };
+}
+
 /**
  * Resolves a batch of resource items in a single `RESOURCE_LINKS.resolve` call and, when `conversationId` is given,
  * enriches shareable `drive.file` cards (`card.reader.canShare`) with `grant` and `cannotOpen`.
@@ -156,8 +204,10 @@ export async function resolveResourceCards(
 ): Promise<ResolvedCard[]> {
   if (!items.length) return [];
   const resolved = (await resourceLinks.resolve(context, items)).map(sanitizeResolvedCard);
-  if (!conversationId) return resolved;
+  return conversationId ? enrichResourceCards(context, resolved, conversationId, deps) : resolved;
+}
 
+async function enrichResourceCards(context: ExecutionContext, resolved: ResolvedCard[], conversationId: string, deps: CardEnrichmentDeps) {
   const shareableIds = [
     ...new Set(
       resolved

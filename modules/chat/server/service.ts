@@ -40,8 +40,8 @@ import type { StorageQuotaPort } from "@open-workspace/server-core/storage-quota
 import { createEmojiService } from "./emoji.ts";
 import { createConversationAvatarStore, type ConversationAvatarStore } from "./avatar.ts";
 import type { LinkPreviewService } from "./link-preview.ts";
-import { cardKindFromFileKind, formatCardPreview, isDriveFileCardType, normalizeMessageLinks, resolveResourceCards } from "./resource-cards.ts";
-import { mentionedPeople, type ChatProvider, type ProviderEvent, type ProviderMember, type ProviderMessage, type ProviderVoice } from "./provider.ts";
+import { cardKindFromFileKind, formatCardPreview, isDriveFileCardType, messageResourceCards, normalizeMessageLinks, resolveResourceCards } from "./resource-cards.ts";
+import { mentionedPeople, readProviderRooms, type ChatProvider, type ProviderEvent, type ProviderMember, type ProviderMessage, type ProviderVoice } from "./provider.ts";
 import { meetingViewOf } from "./meetings.ts";
 import { classifyMessageContent, resolveFileMeta } from "./classification.ts";
 import { project, rolesBefore, systemContext, type ProjectionDeps, type Removal } from "./projection.ts";
@@ -856,50 +856,56 @@ export function createChat(deps: ChatDeps) {
     return quotes;
   }
 
-  async function messageViews(context: ExecutionContext, conversation: StoredConversation, member: StoredMember, rawStored: StoredMessage[]): Promise<ChatMessage[]> {
-    if (!rawStored.length) return [];
-    if (conversation.kind === "ephemeral" && conversation.ephemeralEndedAt !== undefined) return [];
+  function messageViews(context: ExecutionContext, conversation: StoredConversation, member: StoredMember, messages: StoredMessage[]) {
+    return messageViewsAcross(context, [{ conversation, member, messages }]);
+  }
+
+  /** Message IDs are workspace-wide. Provider bodies, history floors and sharing information stay scoped to their room. */
+  async function messageViewsAcross(context: ExecutionContext, groups: { conversation: StoredConversation; member: StoredMember; messages: StoredMessage[] }[]): Promise<ChatMessage[]> {
     const { workspace } = context;
     const at = now();
-    const stored = rawStored.filter((message) => {
-      if (message.notice) return true;
-      if (message.removedAt !== undefined) {
-        if (conversation.kind === "ephemeral" && message.removedBy === "expiry") return false;
+    const pages = groups.flatMap(({ conversation, member, messages }) => {
+      if (conversation.kind === "ephemeral" && conversation.ephemeralEndedAt !== undefined) return [];
+      const stored = messages.filter(message => {
+        if (message.conversation !== conversation.id || message.workspace !== workspace) return false;
+        if (message.notice) return true;
+        if (message.removedAt !== undefined && conversation.kind === "ephemeral" && message.removedBy === "expiry") return false;
         return !isMessageExpired(message, at);
-      }
-      return !isMessageExpired(message, at);
+      });
+      const readable = stored.filter(message => !message.removedAt && !message.notice);
+      return stored.length ? [{ conversation, member, stored, readable }] : [];
     });
-    if (!stored.length) return [];
-    const floor = readableFloor(member);
-    const readable = stored.filter((message) => !message.removedAt && !message.notice && !isMessageExpired(message, at));
-    const contents = conversation.room
-      ? await provider.read(workspace, conversation.room, readable.flatMap(message => message.editEvent ? [message.eventId, message.editEvent] : [message.eventId])).catch(() => new Map<string, ProviderEvent>())
-      : new Map<string, ProviderEvent>();
-    const roots = stored.filter((message) => !message.thread && !message.notice).map((message) => message.id);
-    const quoteIds = readable.flatMap(message => contentOf(contents.get(message.eventId))?.quote ?? []);
-    // A space agent's answers carry what their readers said of them (AGH-215); a thread may be resolved (AGH-242).
-    // Only a real answer takes feedback, marked by its id (answers.ts); the agent's other replies carry none.
-    const answers = stored.filter((message) => message.app && (message.app.personalFace || message.app.organizationAgent) && message.id.startsWith("agent-answer-") && conversation.kind === "space" && !message.removedAt).map((message) => message.id);
-    const reminderIds = stored.filter((message) => message.app && (message.app.personalFace || message.app.organizationAgent) && message.id.startsWith(TODO_REMINDER_MESSAGE_PREFIX) && conversation.kind === "space" && !message.removedAt).map((message) => message.id);
-    const messageIds = stored.map((message) => message.id);
-    const [feedback, resolutions, reminderCards, proposals, pollCards, surveyCards, approvalCards] = await Promise.all([
-      answers.length ? repository.feedback(context.workspace, answers) : [],
-      Promise.all(stored.filter((message) => !message.thread && !message.notice).map((message) => repository.resolution(context.workspace, message.id))),
+    if (!pages.length) return [];
+    const stored = pages.flatMap(page => page.stored);
+    const readable = pages.flatMap(page => page.readable);
+    const rooms = new Map<string, string[]>();
+    for (const { conversation, readable } of pages) {
+      if (!conversation.room) continue;
+      const events = readable.flatMap(message => message.editEvent ? [message.eventId, message.editEvent] : [message.eventId]);
+      rooms.set(conversation.room, events);
+    }
+    const byRoom = await readProviderRooms(provider, workspace, rooms);
+    const roots = pages.flatMap(({ conversation, member, stored }) => stored
+      .filter(message => !message.thread && !message.notice)
+      .map(message => ({ root: message.id, conversation: conversation.id, from: readableFloor(member) })));
+    const spaceMessages = pages.flatMap(page => page.conversation.kind === "space" ? page.stored : []);
+    // Only real agent answers carry feedback. The other replies from the same app have no answer state.
+    const agentMessages = spaceMessages.filter(message => !message.removedAt && (message.app?.personalFace || message.app?.organizationAgent));
+    const answers = agentMessages.filter(message => message.id.startsWith("agent-answer-")).map(message => message.id);
+    const reminderIds = agentMessages.filter(message => message.id.startsWith(TODO_REMINDER_MESSAGE_PREFIX)).map(message => message.id);
+    const messageIds = stored.map(message => message.id);
+    const [feedback, details, reminderCards, proposals, pollCards, surveyCards, reactions, starredIds] = await Promise.all([
+      answers.length ? repository.feedback(workspace, answers) : [],
+      repository.threadDetails(workspace, context.actor.id, roots, at),
       reminderIds.length && deps.todoReminders ? deps.todoReminders(context, reminderIds).catch(() => new Map<string, TodoReminderCard>()) : new Map<string, TodoReminderCard>(),
-      conversation.kind === "space" ? repository.spaceMeetingsByMessages(context.workspace, messageIds) : [],
+      spaceMessages.length ? repository.spaceMeetingsByMessages(workspace, spaceMessages.map(message => message.id)) : [],
       deps.pollCards ? deps.pollCards(context, messageIds).catch(() => new Map<string, ChatPollView>()) : new Map<string, ChatPollView>(),
       deps.surveyCards ? deps.surveyCards(context, messageIds).catch(() => new Map<string, ChatSurveyView>()) : new Map<string, ChatSurveyView>(),
-      deps.approvalCards ? deps.approvalCards(context, conversation.id, messageIds).catch(() => new Map<string, ChatApprovalCard>()) : new Map<string, ChatApprovalCard>(),
-    ]);
-    const proposalByMessage = new Map(proposals.filter((entry) => entry.pollMessageId).map((entry) => [entry.pollMessageId!, meetingViewOf(entry)]));
-    const [threads, unread, follows, reactions, quotes, starredIds] = await Promise.all([
-      repository.threads(workspace, conversation.id, roots, floor, at),
-      repository.threadUnread(workspace, context.actor.id, conversation.id, roots, floor, at),
-      repository.follows(workspace, context.actor.id, conversation.id),
-      repository.reactions(workspace, stored.map((message) => message.id)),
-      messageQuotes(context, conversation, member, [...new Set(quoteIds)]),
+      repository.reactions(workspace, messageIds),
       repository.starredMessageIds(workspace, context.actor.id, messageIds),
     ]);
+    const { threads, unread, follows, resolutions } = details;
+    const proposalByMessage = new Map(proposals.filter(entry => entry.pollMessageId).map(entry => [entry.pollMessageId!, meetingViewOf(entry)]));
     const starredSet = new Set(starredIds);
     const [people, ownerDisplays] = await Promise.all([
       peopleOf(workspace, [
@@ -909,46 +915,26 @@ export function createChat(deps: ChatDeps) {
       ]),
       ownerDisplaysOf(workspace, stored.flatMap((message) => message.app?.personalFace ? [message.app.requester] : [])),
     ]);
-    const cards = await cardsFor(context, readable.flatMap((message) => message.files));
-    // Resolve every file and workspace link on this page in ONE batch through RESOURCE_LINKS (CHAT-129, CHAT-134).
-    const resolvedFileCards = new Map<string, ResolvedCard>();
-    const resolvedLinkCards = new Map<string, ResolvedCard[]>();
-    if (deps.resourceLinks && conversation.kind !== "ephemeral") {
-      const batchItems: ResourceLinkResolveItem[] = [];
-      const fileSlots = new Map<string, number>();
-      const linkSlots: { messageId: string; index: number }[] = [];
-      for (const message of readable) {
-        for (const fileId of message.files) {
-          if (!fileSlots.has(fileId)) {
-            fileSlots.set(fileId, batchItems.length);
-            batchItems.push({ ref: { workspace, type: "drive.file", id: fileId } });
-          }
-        }
-        for (const link of message.links ?? []) {
-          linkSlots.push({ messageId: message.id, index: batchItems.length });
-          batchItems.push({ ref: link.ref, ...(link.target ? { target: link.target } : {}), url: link.url });
-        }
-      }
-      if (batchItems.length > 0) {
-        const resolved = await resolveResourceCards(context, deps.resourceLinks, batchItems, conversation.id, {
-          repository, authorization, documents, rolesOf,
-        });
-        for (const [fileId, slot] of fileSlots) {
-          const entry = resolved[slot];
-          if (entry) resolvedFileCards.set(fileId, entry);
-        }
-        for (const { messageId, index } of linkSlots) {
-          const entry = resolved[index];
-          if (!entry) continue;
-          const list = resolvedLinkCards.get(messageId) ?? [];
-          list.push(entry);
-          resolvedLinkCards.set(messageId, list);
-        }
-      }
-    }
+    const cards = await cardsFor(context, readable.flatMap(message => message.files));
+    const { files: resolvedFiles, links: resolvedLinkCards } = await messageResourceCards(context, deps.resourceLinks,
+      pages.filter(page => page.conversation.kind !== "ephemeral").map(page => ({ conversation: page.conversation.id, messages: page.readable })),
+      { repository, authorization, documents, rolesOf });
     const organizations = await organizationAuthors(workspace, stored);
-    const mentions = readable.flatMap(message => visibleMentions(message, contentOf(contents.get(message.editEvent ?? message.eventId))));
-    const names = await referenceNames(context, mentions, deps.registry, offersApps(context, conversation) ? deps.connectors : undefined, conversation);
+    const roomViews = new Map<string, {
+      conversation: StoredConversation; contents: Map<string, ProviderEvent>; quotes: Map<string, MessageQuote>;
+      names: Map<string, string>; approvalCards: Map<string, ChatApprovalCard>;
+    }>();
+    for (const { conversation, member, readable, stored } of pages) {
+      const contents = (conversation.room && byRoom.get(conversation.room)) || new Map<string, ProviderEvent>();
+      const quoteIds = readable.flatMap(message => contentOf(contents.get(message.eventId))?.quote ?? []);
+      const quotes = await messageQuotes(context, conversation, member, [...new Set(quoteIds)]);
+      const mentions = readable.flatMap(message => visibleMentions(message, contentOf(contents.get(message.editEvent ?? message.eventId))));
+      const names = await referenceNames(context, mentions, deps.registry, offersApps(context, conversation) ? deps.connectors : undefined, conversation);
+      const approvalCards = deps.approvalCards
+        ? await deps.approvalCards(context, conversation.id, stored.map(message => message.id)).catch(() => new Map<string, ChatApprovalCard>())
+        : new Map<string, ChatApprovalCard>();
+      roomViews.set(conversation.id, { conversation, contents, quotes, names, approvalCards });
+    }
     const origins = await originalForwardReceipts(repository, workspace, readable.map(message => message.id));
     const forwardSources = new Map(await Promise.all(origins.map(async ({ message, origin }) => {
       const { conversationName, authorName, sentAt } = origin;
@@ -957,6 +943,7 @@ export function createChat(deps: ChatDeps) {
       return [message, { conversationName, authorName, sentAt, ...(origin.platform && { platform: origin.platform }), ...(located.message === "ok" ? { source: link } : {}) }] as const;
     })));
     return stored.map((message): ChatMessage => {
+      const { conversation, contents, quotes, names, approvalCards } = roomViews.get(message.conversation)!;
       const record = contentOf(contents.get(message.editEvent ?? message.eventId));
       const quoted = contentOf(contents.get(message.eventId))?.quote;
       const preview = quoted && quotes.get(quoted);
@@ -993,7 +980,7 @@ export function createChat(deps: ChatDeps) {
         } } : {}),
         everyone: !removed && message.everyone, files: removed ? [] : message.files.map((id) => {
           const base = cards.get(id) ?? { id, state: "restricted" as const };
-          const resolved = resolvedFileCards.get(id);
+          const resolved = resolvedFiles.get(message.conversation)?.get(id);
           const card: ResolvedCard | undefined = resolved
             ? (base.state === "deleted" ? { ref: resolved.ref, state: "deleted" } : resolved)
             : undefined;
@@ -4562,6 +4549,7 @@ export function createChat(deps: ChatDeps) {
     projectSent,
     textOf,
     messageViews,
+    messageViewsAcross,
     appAudience,
     currentReader,
     within,

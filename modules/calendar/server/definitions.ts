@@ -78,7 +78,7 @@ export interface EventView {
   /** A private event of a calendar the caller only reads: they see that it is busy, and nothing else. */
   hidden?: true;
   /** G7: people invited to one occurrence only. */
-  occurrences?: { recurrenceId: string; attendees: PersonView[] }[];
+  occurrences?: { recurrenceId: string; attendees: PersonView[]; excluded?: string[]; unanswered?: string[] }[];
   /** G7 & MA10: what invitees answered, for the whole event or one occurrence. */
   responses?: { person: string; recurrenceId?: string; response: "accepted" | "declined" | "tentative" | "agent"; agentName?: string; label?: string; update?: string }[];
   /** MA10: whether a linked Meet meeting allows attending agents (present when linked). */
@@ -98,6 +98,7 @@ export interface OccurrenceView {
   end: Instant;
   title: string;
   location?: string;
+  conferenceUrl?: string;
   eventKind?: EventKind;
   resources?: EventResourceView[];
   busy: boolean;
@@ -192,8 +193,11 @@ export const eventSchema: JsonSchema = {
     version, reminderMinutes, createdBy: { type: "string" }, createdAt: instantSchema, updatedAt: instantSchema, canEdit: { type: "boolean" },
     invited: { type: "boolean", description: "Seen because the caller is invited." }, hidden: { type: "boolean", description: "A private event the caller sees only as busy." },
     occurrences: {
-      type: "array", description: "People invited to one occurrence only, by the occurrence's recurrenceId.",
-      items: { type: "object", additionalProperties: false, required: ["recurrenceId", "attendees"], properties: { recurrenceId: { type: "string" }, attendees: { type: "array", items: person } } },
+      type: "array", description: "Additional guests, excluded series guests and pending replies for one occurrence.",
+      items: { type: "object", additionalProperties: false, required: ["recurrenceId", "attendees"], properties: {
+        recurrenceId: { type: "string" }, attendees: { type: "array", items: person },
+        excluded: { type: "array", items: { type: "string" } }, unanswered: { type: "array", items: { type: "string" } },
+      } },
     },
     responses: { type: "array", items: responseSchema, description: "What invitees answered, for the whole event or for one occurrence." },
     allowAttendingAgents: { type: "boolean", description: "Whether a linked meeting allows invitees to send their personal agent to attend (AGH-190)." },
@@ -205,7 +209,7 @@ const occurrenceSchema: JsonSchema = {
   properties: {
     id: { type: "string", description: "The event's id and the occurrence's recurrenceId." }, event: eventId, calendar: calendarId,
     recurrenceId: { type: "string", description: "The start its rule gave it: a date, a local time or an instant, by the series' kind of time." },
-    time: eventTimeSchema, start: instantSchema, end: instantSchema, title: { type: "string" }, location: { type: "string" },
+    time: eventTimeSchema, start: instantSchema, end: instantSchema, title: { type: "string" }, location: { type: "string" }, conferenceUrl: { type: "string" },
     eventKind: eventKindSchema, resources: { type: "array", items: eventResourceSchema },
     busy: { type: "boolean" },
     visibility: { type: "string", enum: ["default", "public", "private"] }, recurring: { type: "boolean" }, color, canEdit: { type: "boolean" },

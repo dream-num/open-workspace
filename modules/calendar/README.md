@@ -79,3 +79,5 @@ For personal follow-up, `calendar.scheduling.personal` finds the first free work
 Members can separately enable ongoing Google meeting synchronization on one writable Google calendar under **External calendars**. The selected calendar appears as a private native calendar. Imported meeting details, conferencing and guest responses stay on it. The default availability connection continues to cache only busy spans.
 
 A private Google calendar defers a meeting when both copies have changed. Its owner receives a Calendar notification naming the meeting. For two different times on the same recurring occurrence, the notification opens the event details, where the organizer can keep the OWS time or the Google time for that occurrence. Other meetings continue to sync in both directions.
+
+An organizer can invite an extra guest to just one occurrence on the private Google calendar. The event details show the room, video link, guest list and replies for that date. **External calendars** shows the number of meetings still pending after a refresh and points to their notifications.

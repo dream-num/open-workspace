@@ -54,6 +54,7 @@ export function ExternalCalendarsDialog({ onClose, onChanged }: {
           setChoices(prior => ({ ...prior, [account.id]: items }));
         }
       }
+      return acctRes;
     } catch (failure) {
       setProblem(failure instanceof Error ? failure.message : String(failure));
     }
@@ -137,12 +138,15 @@ export function ExternalCalendarsDialog({ onClose, onChanged }: {
     setProblem(undefined);
     setNotice(undefined);
     try {
-      const meetings = account.meetingSyncEnabled ? await calendarApi.syncMeetings(account.id) : undefined;
+      if (account.meetingSyncEnabled) await calendarApi.syncMeetings(account.id);
       const res = await calendarApi.syncExternalAccount({ accountId: account.id });
       const count = res.synced[0]?.spanCount ?? 0;
-      const msg = meetings ? t("calendar.coex.meetingsRefreshed", { count: meetings.changed }) : t("calendar.coex.syncedToast", { count });
-      setNotice(msg);
-      await load();
+      const refreshed = (await load())?.find(item => item.id === account.id);
+      if (!refreshed) return;
+      let msg = t("calendar.coex.syncedToast", { count });
+      if (refreshed.pendingMeetings) msg = t("calendar.coex.pendingMeetings", { count: refreshed.pendingMeetings });
+      else if (account.meetingSyncEnabled) msg = t("calendar.coex.meetingsRefreshed");
+      if (!refreshed.pendingMeetings) setNotice(msg);
       onChanged(msg);
     } catch (failure) {
       await load();
@@ -199,6 +203,7 @@ export function ExternalCalendarsDialog({ onClose, onChanged }: {
                   <span className="cal-muted">
                     {account.lastSyncedAt ? t("calendar.coex.busySpanSummary", { count: account.cachedBusyCount ?? 0 }) : t("calendar.coex.awaitingSync")}
                   </span>
+                  {account.pendingMeetings ? <span role="status">{t("calendar.coex.pendingMeetings", { count: account.pendingMeetings })}</span> : null}
                   {account.providerKind === "google" && account.status === "reconnect_required" && (
                     <form className="cal-coex-form" onSubmit={e => void reconnectGoogle(e, account)}>
                       <label>

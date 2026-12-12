@@ -305,7 +305,7 @@ export function eventCapabilities(options: {
       ...(!hidden && record.agenda ? { agenda: record.agenda } : {}),
       ...(record.defaults?.length ? { defaults: record.defaults } : {}), ...((reach.invited || (record.googleMeeting?.organizer === false && record.attendees.includes(context.actor.id))) ? { invited: true as const } : {}), ...(hidden ? { hidden: true as const } : {}),
       ...(!hidden && record.occurrences?.length ? {
-        occurrences: record.occurrences.map((entry) => ({ recurrenceId: entry.recurrenceId, attendees: entry.attendees.map(guest) })),
+        occurrences: record.occurrences.map((entry) => ({ ...entry, attendees: entry.attendees.map(guest) })),
       } : {}),
       ...(!hidden && record.responses?.length ? {
         responses: record.responses.map((entry) => {
@@ -335,22 +335,28 @@ export function eventCapabilities(options: {
   }
   function occurrenceView(context: ExecutionContext, record: EventRecord, occurrence: EventOccurrence, color: string, reach: { level?: AccessLevel; invited: boolean }, resolvedResources?: EventResourceView[]): OccurrenceView {
     const hidden = hidesDetails(record, reach, context.actor.id);
+    const instance = record.googleMeeting?.instances?.[occurrence.recurrenceId];
+    const location = instance?.location ?? record.location;
+    const conferenceUrl = instance?.joinUrl ?? record.googleMeeting?.joinUrl;
     return {
       id: `${record.id}/${occurrence.recurrenceId}`, event: record.id, calendar: record.calendar, recurrenceId: occurrence.recurrenceId, time: occurrence.time,
       start: occurrence.start, end: occurrence.end, title: hidden ? "" : record.title, busy: record.busy, visibility: record.visibility,
       recurring: Boolean(record.series.recurrence || record.series.rdates?.length), color, canEdit: atLeast(reach.level, "write") && record.googleMeeting?.organizer !== false,
-      ...(!hidden && record.location ? { location: record.location } : {}),
+      ...(!hidden && location ? { location } : {}),
+      ...(!hidden && conferenceUrl ? { conferenceUrl } : {}),
       ...(!hidden && record.eventKind ? { eventKind: record.eventKind } : {}),
       ...(!hidden && resolvedResources?.length ? { resources: resolvedResources } : {}),
       ...(occurrence.changed ? { changed: true as const } : {}),
-      ...(occurrence.applied ? { applied: occurrence.applied } : {}), ...((reach.invited || (record.googleMeeting?.organizer === false && record.attendees.includes(context.actor.id))) ? { invited: true as const } : {}), ...(hidden ? { hidden: true as const } : {}),
+      ...(occurrence.applied ? { applied: occurrence.applied } : {}), ...((reach.invited || (record.googleMeeting?.organizer === false && invitedTo(record, occurrence.recurrenceId).includes(context.actor.id))) ? { invited: true as const } : {}), ...(hidden ? { hidden: true as const } : {}),
       ...responseFor(record, context.actor.id, occurrence.recurrenceId),
     };
   }
   /** What a person answered for one occurrence: its own answer, else the one for the whole event (RFC 5546's instance over master). */
   function responseFor(record: EventRecord, person: string, recurrenceId: string): { response?: EventResponse } {
+    const exception = record.occurrences?.find(entry => entry.recurrenceId === recurrenceId);
+    if (exception?.excluded?.includes(person)) return {};
     const own = record.responses?.find((entry) => entry.person === person && entry.recurrenceId === recurrenceId)
-      ?? record.responses?.find((entry) => entry.person === person && entry.recurrenceId === undefined);
+      ?? (exception?.unanswered?.includes(person) ? undefined : record.responses?.find((entry) => entry.person === person && entry.recurrenceId === undefined));
     return own ? { response: own.response } : {};
   }
 
@@ -385,7 +391,11 @@ export function eventCapabilities(options: {
   /** Who is invited to one occurrence only. */
   const extrasOf = (record: EventRecord, recurrenceId: string) => record.occurrences?.find((entry) => entry.recurrenceId === recurrenceId)?.attendees ?? [];
   /** Everyone invited to one occurrence: to all of the event, or to that one. */
-  const invitedTo = (record: EventRecord, recurrenceId: string) => [...new Set([...record.attendees, ...extrasOf(record, recurrenceId)])];
+  const invitedTo = (record: EventRecord, recurrenceId: string) => {
+    const exception = record.occurrences?.find(entry => entry.recurrenceId === recurrenceId);
+    if (!exception) return record.attendees;
+    return [...new Set([...record.attendees.filter(id => !exception.excluded?.includes(id)), ...exception.attendees])];
+  };
   /** An occurrence's time as it is now: changed apart from its series, or as its rule gives it. */
   function occurrenceTime(series: EventSeries, recurrenceId: string): EventTime {
     const around = roughly(recurrenceId);
@@ -796,12 +806,7 @@ export function eventCapabilities(options: {
       const excluded = search?.without?.toLowerCase().trim().split(/\s+/).filter(Boolean) ?? [];
       const location = search?.location?.toLowerCase().trim();
       function collect(record: EventRecord, color: string, reach: { level?: AccessLevel; invited: boolean }) {
-        if (search) {
-          if (hidesDetails(record, reach, context.actor.id)) return;
-          const text = [record.title, record.location, record.description].join(" ").toLowerCase();
-          if (!words.every(word => text.includes(word)) || excluded.some(word => text.includes(word))) return;
-          if (location && !record.location?.toLowerCase().includes(location)) return;
-        }
+        if (search && hidesDetails(record, reach, context.actor.id)) return;
         const resources = resolveRes(record);
         const rendered = new Set<string>();
         // Expand long searches in bounded windows so a daily series keeps its later occurrences.
@@ -809,12 +814,18 @@ export function eventCapabilities(options: {
         for (let start = from; start < to; start += window) {
           for (const occurrence of occurrencesOf(record, start, Math.min(to, start + window), viewerZone)) {
             if (rendered.has(occurrence.recurrenceId)) continue;
-            const extras = extrasOf(record, occurrence.recurrenceId);
-            if (reach.invited && !record.attendees.includes(context.actor.id) && !extras.includes(context.actor.id)) continue;
+            const invited = invitedTo(record, occurrence.recurrenceId);
+            if (reach.invited && !invited.includes(context.actor.id)) continue;
             const person = search?.person;
-            if (person && person !== record.createdBy && !record.attendees.includes(person) && !extras.includes(person)) continue;
+            if (person && person !== record.createdBy && !invited.includes(person)) continue;
+            const view = occurrenceView(context, record, occurrence, color, reach, resources);
+            if (search) {
+              const text = [record.title, view.location, record.description].join(" ").toLowerCase();
+              if (!words.every(word => text.includes(word)) || excluded.some(word => text.includes(word))) continue;
+              if (location && !view.location?.toLowerCase().includes(location)) continue;
+            }
             rendered.add(occurrence.recurrenceId);
-            occurrences.push(occurrenceView(context, record, occurrence, color, reach, resources));
+            occurrences.push(view);
           }
         }
       }
@@ -908,16 +919,17 @@ export function eventCapabilities(options: {
         if (others.length) invalid(`One occurrence changes only its time and its guests here; ${others.join(", ")} change${others.length === 1 ? "s" : ""} with scope all or following.`);
         if (!changedTime && !attendees) invalid("Give the occurrence's new time, or its guests.");
         const rid = recurrenceId!;
+        const exception = before.occurrences?.find(entry => entry.recurrenceId === rid);
         const previous = extrasOf(before, rid);
         let extras = previous;
         if (attendees) {
           // Guests of one occurrence are added to it alone; someone invited to every occurrence is taken off them all, with scope all.
-          const missing = before.attendees.filter((person) => !attendees.includes(person));
+          const missing = before.attendees.filter((person) => !attendees.includes(person) && !exception?.excluded?.includes(person));
           if (missing.length) invalid(`${missing.join(", ")} ${missing.length === 1 ? "is" : "are"} invited to every occurrence: take them off with scope all.`);
           extras = attendees.filter((person) => !before.attendees.includes(person));
         }
         const nextSeries = changedTime ? overrideOccurrence(series, { recurrenceId: rid, time: changedTime.time }) : series;
-        const occurrences = [...(before.occurrences ?? []).filter((entry) => entry.recurrenceId !== rid), ...(extras.length ? [{ recurrenceId: rid, attendees: extras }] : [])];
+        const occurrences = [...(before.occurrences ?? []).filter((entry) => entry.recurrenceId !== rid), ...(extras.length || exception?.excluded || exception?.unanswered ? [{ ...exception, recurrenceId: rid, attendees: extras }] : [])];
         const { occurrences: _was, ...rest } = before;
         let next: EventRecord = { ...rest, ...(occurrences.length ? { occurrences } : {}), series: nextSeries, version: before.version + 1, updatedAt: at };
         Object.assign(next, seriesBounds(next.series));

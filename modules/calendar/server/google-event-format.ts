@@ -62,12 +62,17 @@ export function googleGuests(event: GoogleChange, prior?: NonNullable<EventRecor
   return [...previous, ...returned];
 }
 
-export function googleMetadata(event: GoogleChange, prior?: EventRecord["googleMeeting"]): NonNullable<EventRecord["googleMeeting"]> {
+export function googleJoinUrl(event: GoogleChange) {
   const url = event.conferenceData?.entryPoints?.find(entry => entry.entryPointType === "video")?.uri ?? event.hangoutLink;
+  return url && /^https:\/\//i.test(url) ? url : undefined;
+}
+
+export function googleMetadata(event: GoogleChange, prior?: EventRecord["googleMeeting"]): NonNullable<EventRecord["googleMeeting"]> {
+  const url = googleJoinUrl(event);
   return {
     organizer: Boolean(event.organizer?.self),
     ...(event.attendeesOmitted && { guestsIncomplete: true }),
-    ...(url && /^https:\/\//i.test(url) ? { joinUrl: url } : {}),
+    ...(url && { joinUrl: url }),
     guests: googleGuests(event, prior?.guests),
     ...(prior?.instances ? { instances: prior.instances } : {}),
   };

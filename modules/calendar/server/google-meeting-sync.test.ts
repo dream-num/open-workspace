@@ -221,3 +221,102 @@ for (const timing of ["delta", "master and exception", "lookup", "first lookup",
     assert.equal(binding.conflicts?.[0].googleId, series.id);
   });
 }
+
+test("an extra guest is added to one Google instance, preserving existing replies and the series", async () => {
+  const f = await fixture(async ids => ids.map(id => ({ id, email: id + "@example.test" })));
+  await f.sync([series]);
+  const [parent] = await f.records();
+  const recurrenceId = "2026-12-01T10:00:00";
+  await f.calendars.putEvent({ ...parent, version: parent.version + 1, occurrences: [{ recurrenceId, attendees: ["extra"] }] });
+  let instance: GoogleMeeting = { ...series, id: "first", recurringEventId: series.id, originalStartTime: series.start };
+  f.transport.get = async () => series;
+  f.transport.instance = async (_, id, original) => {
+    assert.equal(id, series.id);
+    assert.equal(Date.parse(original), Date.parse(series.start!.dateTime!));
+    return { items: [instance] };
+  };
+  let writes = 0;
+  f.transport.patch = async (_, id, etag, patch) => {
+    assert.equal(id, instance.id);
+    assert.equal(etag, instance.etag);
+    assert.deepEqual(Object.keys(patch), ["attendees"]);
+    instance = { ...instance, ...patch, etag: "revision-" + ++writes };
+    return instance;
+  };
+  await f.sync([]);
+  assert.deepEqual(instance.attendees, [...series.attendees!, { email: "extra@example.test", responseStatus: "needsAction" }]);
+  await f.sync([instance]);
+  const [saved] = await f.records();
+  assert.deepEqual(saved.attendees, parent.attendees);
+  assert.deepEqual(saved.occurrences, [{ recurrenceId, attendees: ["extra"] }]);
+  assert.equal(writes, 1);
+  await f.calendars.putEvent({ ...saved, version: saved.version + 1, occurrences: [] });
+  await f.sync([]);
+  assert.deepEqual(instance.attendees, series.attendees);
+  assert.equal(writes, 2);
+});
+
+test("Google occurrence details can change and clear without replacing the weekly room, link or guests", async () => {
+  const f = await fixture();
+  const weekly = { ...series, location: "Room A" };
+  const first = { ...weekly, id: "first", recurringEventId: series.id, originalStartTime: series.start,
+    location: "Room B", conferenceData: { entryPoints: [{ entryPointType: "video", uri: "https://meet.google.com/first" }] },
+    attendees: [...series.attendees!, { email: "extra@example.test" }] };
+  await f.sync([weekly, first]);
+  const rid = "2026-12-01T10:00:00";
+  const [record] = await f.records();
+  assert.equal(record.googleMeeting?.instances?.[rid].location, "Room B");
+  assert.equal(record.googleMeeting?.instances?.[rid].joinUrl, "https://meet.google.com/first");
+  assert.deepEqual(record.occurrences, [{ recurrenceId: rid, attendees: ["google-guest:extra@example.test"] }]);
+  await f.sync([{ ...first, etag: "removed", location: undefined, conferenceData: undefined, hangoutLink: undefined, attendees: series.attendees }]);
+  const [updated] = await f.records();
+  assert.equal(updated.googleMeeting?.instances?.[rid].location, "");
+  assert.equal(updated.googleMeeting?.instances?.[rid].joinUrl, "");
+  assert.equal(updated.occurrences?.length, 0);
+  assert.equal(updated.location, weekly.location);
+  assert.equal(updated.googleMeeting?.joinUrl, weekly.hangoutLink);
+});
+
+test("a partial Google guest list cannot acknowledge removal of an occurrence guest", async () => {
+  const f = await fixture();
+  const first = { ...series, id: "exception", recurringEventId: series.id, originalStartTime: series.start,
+    attendees: [...series.attendees!, { email: "extra@example.test", responseStatus: "accepted" }] };
+  await f.sync([series, first]);
+  const [parent] = await f.records();
+  await f.calendars.putEvent({ ...parent, occurrences: [], version: parent.version + 1 });
+  f.transport.get = async () => series;
+  f.transport.instance = async () => ({ items: [{ ...first, attendees: series.attendees, attendeesOmitted: true }] });
+  await f.sync([]);
+  assert.deepEqual((await f.records())[0].occurrences, []);
+  assert.equal((await f.calendars.calendar("test", "mirror"))!.googleSync?.conflicts?.length, 1);
+  f.transport.instance = async () => ({ items: [first] });
+  f.transport.patch = async (_, id, etag, patch) => {
+    assert.equal(id, first.id);
+    assert.equal(etag, first.etag);
+    assert.deepEqual(patch.attendees, series.attendees);
+    return { ...first, ...patch, etag: "complete" };
+  };
+  await f.sync([]);
+  assert.equal((await f.calendars.calendar("test", "mirror"))!.googleSync?.conflicts?.length ?? 0, 0);
+  assert.equal((await f.records())[0].googleMeeting?.instances?.["2026-12-01T10:00:00"].etag, "complete");
+});
+
+test("a complete Google exception fills a partial replay and overrides inherited attendance and answers", async () => {
+  const f = await fixture();
+  const first = { ...series, id: "exception", recurringEventId: series.id, originalStartTime: series.start };
+  const partial = { ...first, attendees: [], attendeesOmitted: true };
+  await f.sync([series, partial]);
+  const rid = "2026-12-01T10:00:00";
+  assert.equal((await f.records())[0].occurrences?.length, 0);
+  await f.sync([{ ...first, attendees: [{ email: "extra@example.test", responseStatus: "declined" }] }]);
+  assert.equal(await f.sync([partial]), 0);
+  const [removed] = await f.records();
+  assert.deepEqual(removed.occurrences, [{ recurrenceId: rid, attendees: ["google-guest:extra@example.test"], excluded: removed.attendees }]);
+  assert.equal(removed.responses?.find(r => r.recurrenceId === rid)?.response, "declined");
+  await f.sync([{ ...first, etag: "reset", attendees: [{ email: "guest@example.test", responseStatus: "needsAction" }] }]);
+  const [reset] = await f.records();
+  assert.deepEqual(reset.occurrences, [{ recurrenceId: rid, attendees: [], unanswered: reset.attendees }]);
+  assert.equal(reset.responses?.length, 1);
+  assert.equal(reset.responses?.[0].response, "accepted");
+  assert.equal(reset.responses?.[0].recurrenceId, undefined);
+});

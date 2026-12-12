@@ -406,7 +406,7 @@ test("postgres: the responsible person approves pending mail through the gateway
     return answer.body;
   }
   for (const [name, value] of [["mode", "test"], ["url", inbox.url], ["secret", inbox.secret]]) {
-    await ok("admin.setting.change", { key: "mail.stalwart." + name, value, expectedVersion: 0 });
+    await ok("admin.setting.change", { key: "mail.native." + name, value, expectedVersion: 0 });
   }
   const { account } = await ok("identity.serviceaccount.create", { name: "Operations", responsible: "bob", purpose: "Send reviewed reports" });
   const message = { mailbox: "alice@openworkspace.test", to: ["bob@openworkspace.test"], subject: "Weekly report", text: "The approved report." };

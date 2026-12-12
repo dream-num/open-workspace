@@ -126,7 +126,7 @@ test("mailKnowledge produces mailPart anchors for plain and HTML paragraphs whil
         const box: Mailbox = {
           address: mailbox,
           name: "Alice",
-          provider: "stalwart",
+          provider: "native",
           kind: "personal",
           rights: { read: true, sendAs: true, manage: false },
         };

@@ -181,7 +181,7 @@ Held by `tests/agent.spec.ts`, written and not run in the batch that built it.
 
 ### Weekly reports and mail follow-ups (WA3)
 
-Mail follow-ups check conversations in Stalwart, Gmail and Microsoft 365. The secretary skips individual IMAP messages and partial conversations because they cannot establish whether the employee already replied.
+Mail follow-ups check conversations in `open-workspace-mail`, Gmail and Microsoft 365. The secretary skips individual IMAP messages and partial conversations because they cannot establish whether the employee already replied.
 
 Both appear in the existing private Chat timeline, inside its 16 px rounded surface. The weekly report opens as an editable Doc. A mail follow-up shows the source thread and exact quotation, a link to its pending task, and the recipients above the editable reply. **Review before sending** opens the employee's approval request. The [desktop scenario](../../tests/agent-secretary.spec.ts) captures the report and mail follow-up together. The conversation uses the [existing Google Chat comparison](chat.md).
 

@@ -411,7 +411,7 @@ export function buildExpectedDnsRecords(options: {
     const value = key.recordValue
       ?? (key.publicKey
         ? `v=DKIM1; k=${key.keyType ?? "rsa"}; p=${key.publicKey}`
-        : `v=DKIM1; k=${key.keyType ?? "rsa"}; p=<paste-public-key-from-stalwart>`);
+        : `v=DKIM1; k=${key.keyType ?? "rsa"}; p=<paste-public-key-from-mail-server>`);
     records.push({
       purpose: "dkim",
       required: true,
@@ -420,7 +420,7 @@ export function buildExpectedDnsRecords(options: {
       value,
       note: key.publicKey
         ? "Generated from your mail server's active DKIM signing key."
-        : "Copy the active DKIM public key from your Stalwart mail server into p=.",
+        : "Copy the active DKIM public key from your organization mail server into p=.",
     });
   }
 
@@ -1046,7 +1046,7 @@ async function checkDkim(
       required: true,
       summary: warnings[0],
       detail: warnings.join(" "),
-      remediation: "Rotate to a 2048-bit RSA or Ed25519 DKIM signing key in Stalwart and publish the new selector.",
+      remediation: "Rotate to a 2048-bit RSA or Ed25519 DKIM signing key in the mail server and publish the new selector.",
       observed: observedAll,
       expected: primaryExpected,
     };

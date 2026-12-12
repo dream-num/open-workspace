@@ -1,0 +1,56 @@
+# Native Mail Service (`open-workspace-mail`)
+
+Native, multi-tenant, cluster-capable, Apache-2.0 Rust mail engine for Open Workspace ([decision 0105](../../docs/decisions/0105-native-rust-mail-engine.md)).
+
+## Architecture
+
+- **Binary**: `open-workspace-mail` (`bin/open-workspace-mail`), run as a managed local process in single-machine deployments or as the cluster `mail` role (`openworkspace join --role mail`, [decision 0017](../../docs/decisions/0017-several-machines.md)).
+- **Database**: Uses Open Workspace's own SQLite (single machine) or PostgreSQL (cluster) tables defined in [platform/database/src/schema/mail-native.ts](../../platform/database/src/schema/mail-native.ts). Does not maintain a separate schema migration runner.
+- **Blob storage**: Stores deduplicated, SHA-256 content-addressed raw `.eml` and attachment bytes in `connectors/storage` (local directory or S3/SeaweedFS) under `mail/v1/sha256/...`.
+- **Cluster bus**: Uses Valkey (`WORKSPACE_BUS`) with RESP2 and `workspace.mail.*` channels (sharded `SPUBLISH`/`SSUBSCRIBE` in Valkey Cluster mode) matching [platform/server-core/src/bus/redis.ts](../../platform/server-core/src/bus/redis.ts).
+
+## Crate Map and Parallel Ownership
+
+| Crate | Responsibility | Parallel Lane |
+| --- | --- | --- |
+| `crates/open-workspace-mail-model` | Frozen domain types, error codes, internal API DTOs, Valkey channel contracts | Lane 0 (shared, frozen) |
+| `crates/open-workspace-mail-mime` | RFC 5322/MIME parsing & building, threading, DSN parsing | Lane 1 |
+| `crates/open-workspace-mail-store` | SQLite/PostgreSQL repository, SHA-256 + Zstd blob store & GC | Lane 1 |
+| `crates/open-workspace-mail-search` | Full-text search (SQLite FTS5, PostgreSQL GIN, optional Tantivy) | Lane 1 |
+| `crates/open-workspace-mail-smtp-out` | Durable outbound queue (`SKIP LOCKED`), MX/STARTTLS, DKIM, Relay, DSN generation | Lane 2 |
+| `crates/open-workspace-mail-smtp-in` | Public SMTP `:25`, PROXY Protocol v2, SPF/DKIM/DMARC/ARC, Rspamd/ClamAV hooks | Lane 3 |
+| `crates/open-workspace-mail-imap` | SMTP Submission `:587`/`:465` and IMAP4rev1 `:993` with real-time API auth | Lane 4 |
+| `crates/open-workspace-mail-cluster` | Valkey pub/sub fan-out, cross-node IDLE wakeups, per-domain rate limits, mTLS | Lane 6 |
+| `bin/open-workspace-mail` | Process entry point (`--mode standalone|cluster`) | Lane 6 |
+
+## License Policy
+
+Clean-room Apache-2.0 implementation. No code may be copied or ported from AGPL-3.0 mail servers. Every crate dependency must pass `cargo deny check licenses advisories` against `deny.toml` ([decision 0019](../../docs/decisions/0019-licenses.md), [decision 0085](../../docs/decisions/0085-apache-2-license.md)).
+
+## Environment Variables
+
+| Variable | Description |
+| --- | --- |
+| `WORKSPACE_MAIL_ENGINE` | Self-hosted mail backend selector (`native` — `open-workspace-mail`, the sole self-hosted mail engine per [decision 0105](../../docs/decisions/0105-native-rust-mail-engine.md)). |
+| `WORKSPACE_MAIL_ENDPOINT` | Internal endpoint where the API reaches `open-workspace-mail` (`unix:///...`, `http://...`, or `https://...`). |
+| `WORKSPACE_MAIL_INTERNAL_SECRET` | Shared bearer secret authenticating internal API and gateway callbacks between the API and `open-workspace-mail`. |
+| `WORKSPACE_MAIL_GATEWAY_URL` | Base URL where `open-workspace-mail` reaches the API's `/internal/mail-gateway/v1/*` callbacks. |
+| `WORKSPACE_MAIL_SMTP_BIND` | Inbound SMTP listener bind address (default `0.0.0.0:25`). |
+| `WORKSPACE_MAIL_SUBMISSION_BIND` | Client SMTP submission listener bind addresses (e.g. `0.0.0.0:587,0.0.0.0:465`). |
+| `WORKSPACE_MAIL_IMAP_BIND` | Client IMAPS listener bind address (default `0.0.0.0:993`). |
+| `WORKSPACE_MAIL_PROXY_PROTOCOL` | Enable PROXY Protocol v2 parsing on inbound SMTP/IMAP listeners (`true` or `false`). |
+| `WORKSPACE_MAIL_TLS_CERT` | PEM certificate file path for SMTP STARTTLS/TLS and IMAPS listeners. |
+| `WORKSPACE_MAIL_TLS_KEY` | PEM private key file path paired with `WORKSPACE_MAIL_TLS_CERT`. |
+| `WORKSPACE_MAIL_RSPAMD_URL` | Optional Rspamd HTTP endpoint for inbound spam scoring. |
+| `WORKSPACE_MAIL_RSPAMD_FAIL_MODE` | Behavior when Rspamd is unreachable: `open` (default) or `closed` (`451` temporary failure). |
+| `WORKSPACE_MAIL_CLAMAV_ADDR` | Optional ClamAV daemon address (`host:port`) for `zINSTREAM` malware scanning. |
+| `WORKSPACE_MAIL_TEST_PEER_ADDR` | Test-only loopback SMTP outbound peer override (honored only when `WORKSPACE_TESTING=1`). |
+
+## Commands
+
+```bash
+cd services/mail
+cargo check --workspace
+cargo test --workspace
+cargo deny check licenses advisories
+```

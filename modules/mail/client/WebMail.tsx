@@ -15,7 +15,7 @@ import { deviceTimeZone, useLocalizationPreferences } from "@open-workspace/clie
 import { capability, provideSurface, providerId } from "@open-workspace/client-core/surface";
 import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import { GENERAL_CONTEXT } from "@open-workspace/core/surface";
-import { extractMailMessageParagraphs, MAILBOX_RESOURCE } from "@open-workspace/mail-contracts";
+import { extractMailMessageParagraphs, isSelfHostedProvider, MAILBOX_RESOURCE } from "@open-workspace/mail-contracts";
 import { AppPanels } from "@open-workspace/client-core/panels";
 import { AppsLauncher, download, errorText, Popover, ProductIcon } from "@open-workspace/client-core/shell";
 import {
@@ -206,9 +206,9 @@ function MailboxMenu({ mailboxes, current, unified, onChoose, onChooseUnified, o
         <span className={`ml-avatar ${mailbox.kind}`} aria-hidden="true">{initial(mailbox.name || mailbox.address)}</span>
         <span className="ml-mailbox-names"><strong>{mailbox.name}</strong><span>{mailbox.address}</span>
           {mailbox.state === "reconnect" ? <em className="ml-attention">{t("mail.web.reconnectNeeded")}</em>
-            : mailbox.kind === "delegated" && mailbox.provider === "stalwart" ? <em>{t("mail.web.retained")}</em>
-              : mailbox.kind === "shared" && mailbox.provider === "stalwart" ? <em>{t(mailbox.rights.sendAs ? "mail.web.sharedSend" : "mail.web.sharedRead")}</em>
-              : mailbox.provider !== "stalwart" ? <em>{t(`mail.provider.${mailbox.provider}`)}{mailbox.kind === "shared" ? ` · ${t("mail.web.sharedByProvider")}` : ""}</em> : null}</span>
+            : mailbox.kind === "delegated" && isSelfHostedProvider(mailbox.provider) ? <em>{t("mail.web.retained")}</em>
+              : mailbox.kind === "shared" && isSelfHostedProvider(mailbox.provider) ? <em>{t(mailbox.rights.sendAs ? "mail.web.sharedSend" : "mail.web.sharedRead")}</em>
+              : !isSelfHostedProvider(mailbox.provider) ? <em>{t(`mail.provider.${mailbox.provider}`)}{mailbox.kind === "shared" ? ` · ${t("mail.web.sharedByProvider")}` : ""}</em> : null}</span>
         {unread[mailbox.address] ? <span className="ml-count" aria-label={t("mail.web.unreadCount", { count: unread[mailbox.address] })}>{unread[mailbox.address]}</span> : null}
         {!unified && mailbox.address === current?.address && <Check size={18} aria-hidden="true"/>}
       </button>)}
@@ -505,7 +505,7 @@ function Conversation({ thread, mailbox, locale, assistant, timeZone, aiPanelOpe
   const t = useT();
   const last = thread.messages[thread.messages.length - 1];
   const canSend = mailbox.rights.sendAs;
-  const retained = mailbox.provider === "stalwart" && mailbox.kind === "delegated";
+  const retained = isSelfHostedProvider(mailbox.provider) && mailbox.kind === "delegated";
   // E4: an attached message opened in place, and a message's original.
   const [opened, setOpened] = useState<{ message: string; attachment: string; name: string }>();
   const [original, setOriginal] = useState<string>();
@@ -831,7 +831,7 @@ export default function WebMail({ app, route }: AppPageProps) {
     thread?.messages.some(message => message.id === place.message) ? thread : undefined;
   const markedThreads = useRef<Set<string>>(new Set());
   useEffect(() => {
-    if (!visibleThread || !address || (current?.kind === "delegated" && current.provider === "stalwart")) return;
+    if (!visibleThread || !address || (current?.kind === "delegated" && isSelfHostedProvider(current.provider))) return;
     const unread = visibleThread.messages
       .filter((message) => message.unread && !markedThreads.current.has(`${address}:${message.id}`))
       .map((message) => message.id);
@@ -872,7 +872,7 @@ export default function WebMail({ app, route }: AppPageProps) {
     }, (failure) => setNotice(errorText(failure)));
   };
   const syncCurrent = () => {
-    if (!current || current.provider === "stalwart" || syncing) return;
+    if (!current || isSelfHostedProvider(current.provider) || syncing) return;
     setSyncing(true);
     setNotice("");
     void mailApi.syncExternal(current.address).then((result) => {
@@ -1081,7 +1081,7 @@ export default function WebMail({ app, route }: AppPageProps) {
           <button type="button" onClick={() => setSettingsDialog({ type: "import", mailbox: current.address })}><MoveToInbox size={18}/>{t("mail.import.personalTitle")}</button>
         </>}
         <button type="button" onClick={() => setSettingsDialog({ type: "blocked", mailbox: current.address })}><UserMinus size={18}/>{t("mail.blocked.title")}</button>
-        {current.provider === "stalwart" && <>
+        {isSelfHostedProvider(current.provider) && <>
           <button type="button" onClick={() => setSettingsDialog({ type: "access", mailbox: current.address })}><Globe size={18}/>{t("mail.access.title")}</button>
           <button type="button" onClick={() => setSettingsDialog({ type: "aliases", mailbox: current.address })}><AtSign size={18}/>{t("mail.aliases.title")}</button>
         </>}
@@ -1197,8 +1197,8 @@ export default function WebMail({ app, route }: AppPageProps) {
             {labelsWhy && <p className="ml-why">{labelsWhy}</p>}
           </section>;
         })()}
-        {current?.kind === "shared" && current.provider === "stalwart" && <p className="ml-nav-note">{t(current.rights.sendAs ? "mail.web.sharedSend" : "mail.web.sharedRead")}</p>}
-        {current && current.provider !== "stalwart" && <div className="ml-nav-note">
+        {current?.kind === "shared" && isSelfHostedProvider(current.provider) && <p className="ml-nav-note">{t(current.rights.sendAs ? "mail.web.sharedSend" : "mail.web.sharedRead")}</p>}
+        {current && !isSelfHostedProvider(current.provider) && <div className="ml-nav-note">
           <p>{t("mail.web.connectedAt", { provider: t(`mail.provider.${current.provider}`) })}</p>
           <p className="ml-sync-meta">
             {current.sync?.lastSyncedAt

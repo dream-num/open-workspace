@@ -60,8 +60,8 @@ test("BP24: Mail AI compose refinement, contextual replies, thread summary, meet
       data: { model: "gpt-4.1", responses },
     });
 
-    // Connect Stalwart stand-in and bind Alice's mailbox to Ada.
-    for (const [key, value] of [["mail.stalwart.mode", "test"], ["mail.stalwart.url", mail.url], ["mail.stalwart.secret", mail.secret]]) {
+    // Connect native mail stand-in and bind Alice's mailbox to Ada.
+    for (const [key, value] of [["mail.native.mode", "test"], ["mail.native.url", mail.url], ["mail.native.secret", mail.secret]]) {
       await call("admin.setting.change", { key, value, expectedVersion: 0 });
     }
     const session = (await (await page.request.get(`${site.origin}/workspace-api/session`)).json()).principal;

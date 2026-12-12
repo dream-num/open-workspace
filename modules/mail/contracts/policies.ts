@@ -1,7 +1,7 @@
 import type { EventDefinition } from "@open-workspace/core/event";
 
 /*
- * BP22 Mail core contracts on the Stalwart path: aliases, POP/IMAP access policy, spam & virus protection,
+ * BP22 Mail core contracts on the native mail engine: aliases, POP/IMAP access policy, spam & virus protection,
  * organization filtering rules, outgoing mail gateway, mandatory legal signatures, personal sender blocking,
  * personalized bulk email (mail merge), outbound/inbound attachment size limits, and inline calendar invitations.
  */
@@ -146,6 +146,21 @@ export interface MailBulkSendOutcome {
   sent: number;
   failed: number;
   results: MailBulkResultItem[];
+}
+
+/** Metadata for an application-specific password issued for external IMAP/POP/SMTP clients (never carries the secret or hash). */
+export interface MailAppPassword {
+  id: string;
+  name: string;
+  prefix: string;
+  createdAt: number;
+  lastUsedAt?: number;
+}
+
+/** One-time creation response carrying the plaintext app password secret once. */
+export interface MailAppPasswordCreated {
+  appPassword: MailAppPassword;
+  secret: string;
 }
 
 /** Parsed iCalendar invitation carried by a message, for inline RSVP in Web Mail. */
@@ -315,6 +330,30 @@ export const mailCoreEvents: EventDefinition[] = [
         total: { type: "integer", description: "Total recipients in the batch." },
         sent: { type: "integer", description: "Number of recipients successfully submitted." },
         failed: { type: "integer", description: "Number of recipients that failed." },
+      },
+    },
+  },
+  {
+    type: "mail.app.password.created", version: 1,
+    description: "A member created an application-specific password for external IMAP, POP, or SMTP clients. Never carries the secret or hash.",
+    data: {
+      type: "object", required: ["id", "user", "name", "prefix"],
+      properties: {
+        id: str("The app password record ID."),
+        user: str("The user ID that owns the app password."),
+        name: str("Display label chosen for the external mail client."),
+        prefix: str("Non-secret identifying token prefix."),
+      },
+    },
+  },
+  {
+    type: "mail.app.password.revoked", version: 1,
+    description: "A member revoked an application-specific password so external IMAP, POP, or SMTP clients using it can no longer sign in.",
+    data: {
+      type: "object", required: ["id", "user"],
+      properties: {
+        id: str("The revoked app password record ID."),
+        user: str("The user ID that owns the app password."),
       },
     },
   },

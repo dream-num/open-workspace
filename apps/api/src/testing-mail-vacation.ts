@@ -20,7 +20,7 @@ export async function qualifyVacation(t: TestContext, engine: "sqlite" | "postgr
     return res.body as T;
   };
   const box = "bob@openworkspace.test", other = "alice@openworkspace.test";
-  for (const [key, value] of [["mail.stalwart.mode", "test"], ["mail.stalwart.url", mail.url], ["mail.stalwart.secret", mail.secret]]) {
+  for (const [key, value] of [["mail.native.mode", "test"], ["mail.native.url", mail.url], ["mail.native.secret", mail.secret]]) {
     await call("admin.setting.change", { key, value, expectedVersion: 0 }, admin);
   }
   await call("mail.admin.binding.set", { user: "bob", address: box, bound: true }, admin);

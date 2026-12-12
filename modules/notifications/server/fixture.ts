@@ -14,7 +14,7 @@ import { testOutbox, testServer } from "./test-mail.ts";
  * catalog that carries a time, as the calendar would for a meeting, and with a call that rings and stops. It also
  * points the push providers at the tests' stand-in, and catches the notification mail a server for the tests sends.
  * For the workspace's own mail (K3) it offers a stand-in of an organization's own mail server, as the mail module
- * would offer its Stalwart, and keeps what is submitted through it.
+ * would offer its native mail server, and keeps what is submitted through it.
  */
 
 const MODULE = "notificationsfixture";

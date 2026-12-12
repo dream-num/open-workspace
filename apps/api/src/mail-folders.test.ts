@@ -19,17 +19,17 @@ import { accountsServer, type Headers } from "./testing.ts";
  * E2's second part through the server's ways in, on both databases, over HTTP and MCP: drafts kept in the mailbox's
  * Drafts, saved again, reopened, sent once and discarded (MAIL-023, MAIL-021); folders and labels with their counts;
  * labels made, put on and deleted; Archive, Delete and Move to Inbox; and new mail told over the live channel to
- * whoever may read the mailbox and nobody else. The mail server is the JMAP stand-in of tests/support, not Stalwart;
+ * whoever may read the mailbox and nobody else. The mail server is the native mail stand-in of tests/support;
  * what a person sees is in tests/mail-folders.spec.ts.
  */
 
 const SECRET = "mail-folders-api-test-secret";
-const standIn = fileURLToPath(new URL("../../../tests/support/jmap-server.mjs", import.meta.url));
+const standIn = fileURLToPath(new URL("../../../tests/support/native-mail-server.mjs", import.meta.url));
 const ALICE = "alice@openworkspace.test", BOB = "bob@openworkspace.test";
 const MAIL_EVENTS = ["mail.message.arrived", "mail.message.moved", "mail.draft.changed", "mail.label.changed", "mail.message.labeled", "mail.message.starred"];
 
 async function launch(context: TestContext) {
-  const child = spawn(process.execPath, [standIn], { env: { ...process.env, PORT: "0", JMAP_SEED: "1", STALWART_RECOVERY_ADMIN: `admin:${SECRET}` }, stdio: ["ignore", "pipe", "inherit"] });
+  const child = spawn(process.execPath, [standIn], { env: { ...process.env, PORT: "0", NATIVE_MAIL_SEED: "1", NATIVE_MAIL_SECRET: SECRET }, stdio: ["ignore", "pipe", "inherit"] });
   context.after(async () => { const closed = once(child, "exit"); child.kill(); await closed; });
   const [line] = await once(createInterface({ input: child.stdout! }), "line") as [string];
   return /(http:\/\/\S+)/.exec(line)![1];
@@ -67,9 +67,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
     };
     const refusedTool = async (name: string, input: object, actor: Headers) => ((await mcp("tools/call", { name, arguments: input }, actor)).body.result as ToolAnswer).isError;
 
-    await ok("admin.setting.change", { key: "mail.stalwart.mode", value: "test", expectedVersion: 0 }, hedy);
-    await ok("admin.setting.change", { key: "mail.stalwart.url", value: url, expectedVersion: 0 }, hedy);
-    await ok("admin.setting.change", { key: "mail.stalwart.secret", value: SECRET, expectedVersion: 0 }, hedy);
+    await ok("admin.setting.change", { key: "mail.native.mode", value: "test", expectedVersion: 0 }, hedy);
+    await ok("admin.setting.change", { key: "mail.native.url", value: url, expectedVersion: 0 }, hedy);
+    await ok("admin.setting.change", { key: "mail.native.secret", value: SECRET, expectedVersion: 0 }, hedy);
     await ok("mail.admin.binding.set", { user: "ada", address: ALICE, bound: true }, hedy);
     await ok("mail.admin.binding.set", { user: "grace", address: BOB, bound: true }, hedy);
 

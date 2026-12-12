@@ -8,7 +8,7 @@ import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
 import { installed } from "./modules.ts";
 import { accountsServer, bearer, type Headers } from "./testing.ts";
 
-for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a reviewed organization send uses only its assigned Stalwart address", async t => {
+for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a reviewed organization send uses only its assigned native mail address", async t => {
   const { firstDayInbox } = await import(new URL("../../../tests/support/first-day-inbox.ts", import.meta.url).href);
   const inbox = await firstDayInbox();
   t.after(() => inbox.stop());
@@ -30,7 +30,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a reviewe
     return value.body;
   }
   for (const [name, value] of [["mode", "test"], ["url", inbox.url], ["secret", inbox.secret]]) {
-    await ok("admin.setting.change", { key: "mail.stalwart." + name, value, expectedVersion: 0 });
+    await ok("admin.setting.change", { key: "mail.native." + name, value, expectedVersion: 0 });
   }
   const { account, credential } = await ok("identity.serviceaccount.create", { name: "Operations", responsible: "employee", purpose: "Reviewed organization mail" });
   const signed = await site.token({ grant_type: "client_credentials", client_id: account.id, client_secret: credential.secret });

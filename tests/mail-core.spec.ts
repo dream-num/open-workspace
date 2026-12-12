@@ -5,8 +5,8 @@ import { expect, test, type Page } from "@playwright/test";
 import { api, call, closeAccounts, make, prepareAccounts, remove, sessionUserId, visit } from "./support/accounts";
 
 /*
- * BP22 Mail core on Stalwart (docs/parity/business-plus.md, 14 D1 rows):
- * Exercises Admin › Apps › Mail and Web Mail visually in Chrome against the local JMAP stand-in
+ * BP22 Mail core on the native mail engine (docs/parity/business-plus.md, 14 D1 rows):
+ * Exercises Admin › Apps › Mail and Web Mail visually in Chrome against the local native mail stand-in
  * and a loopback SMTP gateway stand-in (zero external accounts required).
  */
 
@@ -21,8 +21,8 @@ test.afterAll(() => { standIn?.child.kill(); });
 
 async function startStandIn() {
   if (standIn) return standIn.address;
-  const child = spawn(process.execPath, ["tests/support/jmap-server.mjs"], {
-    env: { ...process.env, PORT: "0", JMAP_SEED: "1", STALWART_RECOVERY_ADMIN: `admin:${SECRET}` },
+  const child = spawn(process.execPath, ["tests/support/native-mail-server.mjs"], {
+    env: { ...process.env, PORT: "0", NATIVE_MAIL_SEED: "1", NATIVE_MAIL_SECRET: SECRET },
     stdio: ["ignore", "pipe", "inherit"],
   });
   const line = await new Promise<string>((resolve) => createInterface({ input: child.stdout! }).once("line", resolve));
@@ -81,11 +81,11 @@ async function setSetting(page: Page, key: string, value: unknown) {
   await call(page, "admin.setting.change", { key, ...(value === undefined ? {} : { value }), expectedVersion: own?.version ?? 0 });
 }
 
-async function connectStalwart(admin: Page) {
+async function connectNativeMail(admin: Page) {
   const url = await startStandIn();
-  await setSetting(admin, "mail.stalwart.mode", "test");
-  await setSetting(admin, "mail.stalwart.url", url);
-  await setSetting(admin, "mail.stalwart.secret", SECRET);
+  await setSetting(admin, "mail.native.mode", "test");
+  await setSetting(admin, "mail.native.url", url);
+  await setSetting(admin, "mail.native.secret", SECRET);
 }
 
 async function resetMailSettings(admin: Page) {
@@ -103,7 +103,7 @@ async function resetMailSettings(admin: Page) {
     await call(admin, "mail.sender.unblock", { sender: blocked.sender }).catch(() => undefined);
   }
   for (const key of [
-    "mail.stalwart.mode", "mail.stalwart.url", "mail.stalwart.secret",
+    "mail.native.mode", "mail.native.url", "mail.native.secret",
     "mail.imapEnabled", "mail.popEnabled", "mail.legalSignature",
     "mail.security.spamFilterEnabled", "mail.security.spamThreshold", "mail.security.spamAction",
     "mail.security.virusScanEnabled", "mail.security.blockExecutableAttachments",
@@ -120,7 +120,7 @@ test("BP22: Admin provisions a domain mailbox, adds an alias, toggles POP/IMAP a
   const smtp = await startLoopbackSmtp();
   const [hedy, grace] = accounts;
   try {
-    await connectStalwart(hedy);
+    await connectNativeMail(hedy);
     const stamp = Date.now();
     const graceAddress = `grace-${stamp}@openworkspace.test`;
     const aliasAddress = `sales-${stamp}@openworkspace.test`;
@@ -133,12 +133,12 @@ test("BP22: Admin provisions a domain mailbox, adds an alias, toggles POP/IMAP a
     await expect(domainsRow).toContainText("openworkspace.test");
     await expect(domainsRow.getByRole("link", { name: "Manage company domains" })).toHaveAttribute("href", "#/admin/p/organization.domains");
 
-    // Provision a new domain-bound Stalwart mailbox for Grace from Admin › Apps › Mail.
+    // Provision a new domain-bound organization mailbox for Grace from Admin › Apps › Mail.
     const graceId = await sessionUserId(grace);
     const peopleRow = hedy.getByRole("region", { name: "People's mailboxes" });
     await peopleRow.getByRole("combobox", { name: "Person" }).selectOption(graceId);
     await peopleRow.getByLabel("Mailbox", { exact: true }).fill(graceAddress);
-    await peopleRow.getByRole("checkbox", { name: "Create new Stalwart mailbox" }).check();
+    await peopleRow.getByRole("checkbox", { name: "Create new organization mailbox" }).check();
     await peopleRow.getByRole("button", { name: "Create & give mailbox" }).click();
     await expect(peopleRow.getByRole("status")).toContainText(graceAddress);
 
@@ -216,7 +216,7 @@ test("BP22: Admin configures spam/malware protection, 25 MB/50 MB attachment lim
   const accounts = await prepareAccounts(browser);
   const [hedy] = accounts;
   try {
-    await connectStalwart(hedy);
+    await connectNativeMail(hedy);
     const stamp = Date.now();
     const legalNotice = `ACME CONFIDENTIALITY NOTICE ${stamp}`;
 
@@ -315,7 +315,7 @@ test("BP22: Web Mail delivers an ad-free inbox with calendar invite RSVP, person
   const [hedy] = accounts;
   let doc: string | undefined;
   try {
-    await connectStalwart(hedy);
+    await connectNativeMail(hedy);
     const stamp = Date.now();
 
     // Track third-party ad network requests while using Web Mail.

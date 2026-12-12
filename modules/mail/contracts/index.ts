@@ -12,8 +12,9 @@ export * from "./ai.ts";
 export * from "./anchors.ts";
 
 /*
- * Mail's contract (E1; MAIL-001, MAIL-003, MAIL-004; decision 0027). One contract and several providers: Stalwart over
- * JMAP first, Gmail, Microsoft 365 and IMAP with SMTP after it (E3). Each provider declares what it can do, and what one
+ * Mail's contract (E1; MAIL-001, MAIL-003, MAIL-004; decision 0105). One contract and several providers: Open Workspace's
+ * native Apache-2.0 Rust mail engine (`open-workspace-mail`) for self-hosted organization mail, plus Gmail, Microsoft 365
+ * and IMAP with SMTP for external mailboxes people connect (E3). Each provider declares what it can do, and what one
  * cannot do is shown unavailable with the reason, never imitated (COM-08). The provider holds the mail; the workspace
  * keeps bindings, the state of sends, delivery metadata and audit events, never a copy of a mail store.
  */
@@ -45,9 +46,17 @@ export const isTestAddress = (address: string) => address.trim().toLowerCase().e
 export const mailModes = ["off", "test", "connected"] as const;
 export type MailMode = (typeof mailModes)[number];
 
+/** Self-hosted mail backend owned or managed by the organization (decision 0105). */
+export const selfHostedProviderKinds = ["native"] as const;
+export type SelfHostedProviderKind = (typeof selfHostedProviderKinds)[number];
+
 /** What a mailbox lives in. */
-export const mailProviderKinds = ["stalwart", "gmail", "microsoft", "imap"] as const;
+export const mailProviderKinds = ["native", "gmail", "microsoft", "imap"] as const;
 export type MailProviderKind = (typeof mailProviderKinds)[number];
+
+/** Whether a provider kind is the organization's self-hosted native mail server. */
+export const isSelfHostedProvider = (kind: MailProviderKind): kind is SelfHostedProviderKind =>
+  kind === "native";
 
 /** What a provider may be able to do (MAIL-001). Each is declared, never guessed from the provider's name. */
 export const mailAbilities = [
@@ -101,13 +110,13 @@ export interface Mailbox {
   name: string;
   provider: MailProviderKind;
   kind: "personal" | "shared" | "delegated";
-  /** The current person owns a real, active Stalwart binding for this mailbox’s personal settings. */
+  /** The current person owns a real, active organization mailbox binding for personal settings. */
   personalSettings?: boolean;
   /** What the person may do here: reading, sending as the address, managing members (MAIL-024). */
   rights: { read: boolean; sendAs: boolean; manage: boolean };
   /**
    * The conditions mail is found by here (MAIL-027), each with why not where the provider cannot answer it on its
-   * server. Stalwart answers all of them; IMAP, for one, has no condition on attachments (E3).
+   * server. The native mail server answers all of them; IMAP, for one, has no condition on attachments (E3).
    */
   conditions?: MailConditionState[];
   /**
@@ -136,9 +145,8 @@ export const mailFolders = ["inbox", "sent", "drafts", "all", "spam", "trash"] a
 export type MailFolder = (typeof mailFolders)[number];
 
 /**
- * How the workspace reaches a mailbox at its provider (E2). A personal mailbox is reached as itself; a shared one,
- * which on Stalwart is a group that cannot sign in, through the mailbox of the member who asks (`via`), in which the
- * provider shows it as a shared account. Whether the person may use it is the module's to check before it asks.
+ * How the workspace reaches a mailbox at its provider (E2). A personal mailbox is reached as itself; a shared one
+ * through the mailbox of the member who asks (`via`). Whether the person may use it is the module's to check before it asks.
  */
 export interface RetainedMailAccess {
   /** The selected deployment and the two existing JMAP accounts. An address can be assigned again. */
@@ -274,7 +282,7 @@ export interface Binding {
   createdAt: number;
 }
 
-/** The providers a person connects a mailbox of their own at (E3, MAIL-007); Stalwart's are given by administrators. */
+/** The providers a person connects a mailbox of their own at (E3, MAIL-007); organization mailboxes are given by administrators. */
 export const mailConnectKinds = ["gmail", "microsoft", "imap"] as const;
 export type MailConnectKind = (typeof mailConnectKinds)[number];
 
@@ -422,9 +430,9 @@ export interface SendOutcome {
   found?: boolean;
   /**
    * The envelope id the message was submitted with (ENVID, RFC 3461), where the provider gives one: an opaque id, the
-   * send's own where that is a UUID. Stalwart keeps it with the message in its queue, which is how delivery tracking
-   * finds the message there (MAIL-031). Recipients do not see it in the message; it comes back only in delivery
-   * status notifications to the sender, as Original-Envelope-Id.
+   * send's own where that is a UUID. The native mail server keeps it with the message in its outbox queue, which is how
+   * delivery tracking finds the message there (MAIL-031). Recipients do not see it in the message; it comes back only in
+   * delivery status notifications to the sender, as Original-Envelope-Id.
    */
   envId?: string;
 }
@@ -454,7 +462,7 @@ export interface DeliveryRecord {
   /** When the workspace first saw an answer for this recipient. */
   firstAt?: number;
   /**
-   * From the mail server's own queue, where it reports one (Stalwart's queued messages, MAIL-031): how many times it
+   * From the mail server's own queue, where it reports one (the native outbox queue, MAIL-031): how many times it
    * tried to deliver to this recipient, when it tries next, the queue entry's id, and the server that answered last.
    */
   tries?: number;
@@ -534,8 +542,7 @@ export interface MailSummary {
 
 /**
  * A label, as Gmail has them (support.google.com/mail/answer/118708): a name a message carries, any number of them per
- * message, besides its folder. On Stalwart a label is a JMAP mailbox without a role, which a message may be in beside
- * others (RFC 8621, section 2); at Gmail it is a label of the person's own.
+ * message, besides its folder. On the native mail server a label is a custom folder without a system role; at Gmail it is a label of the person's own.
  */
 export interface MailLabel { id: string; name: string; total?: number; unread?: number }
 /** How many messages a folder holds and how many of them are unread. */
@@ -821,13 +828,13 @@ export const mailEvents: EventDefinition[] = [{
   },
 }, {
   type: "mail.sender.changed", version: 1, resource: "mail.mailbox",
-  description: "An administrator assigned or revoked an existing Stalwart sending address for an organization's reviewed workflow.",
+  description: "An administrator assigned or revoked an existing organization sending address for an organization's reviewed workflow.",
   data: { type: "object", required: ["serviceAccount", "address", "bound"], properties: {
     serviceAccount: string("The service account."), address: string("The dedicated sending address."), bound: { type: "boolean" },
   } },
 }, {
   type: "mail.mailbox.retained", version: 1, resource: "mail.mailbox",
-  description: "An administrator gave a successor read-only access to the leaver's original Stalwart account after checking its mail folders.",
+  description: "An administrator gave a successor read-only access to the leaver's original organization mailbox after checking its mail folders.",
   data: { type: "object", required: ["former", "successor", "address", "via", "account", "readOnly", "sessionDrain"], properties: {
     former: string("The former member."), successor: string("The successor."), address: string("The retained address."), via: string("The successor's own mailbox."),
     account: string("The original server account id."), readOnly: { type: "boolean" }, sessionDrain: { type: "string", enum: ["operator"] },

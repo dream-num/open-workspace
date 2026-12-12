@@ -46,15 +46,15 @@ const taskStandIn: ServerModule = {
  * failure, with an earlier message attached whole and an Outlook .msg; the composer's check says Grace cannot open the
  * sheet; Grace sees a restricted card, opens the attached message and the .msg in place and reads their files; once Ada shares the sheet the card opens,
  * and once she takes it back it is restricted again. Ada sees each recipient's delivery, the administrator finds it in
- * the Admin search, a member may not. The mail server is the JMAP stand-in of tests/support, not Stalwart.
+ * the Admin search, a member may not. The mail server is the native mail stand-in of tests/support.
  */
 
 const SECRET = "mail-tracking-api-secret";
-const standIn = fileURLToPath(new URL("../../../tests/support/jmap-server.mjs", import.meta.url));
+const standIn = fileURLToPath(new URL("../../../tests/support/native-mail-server.mjs", import.meta.url));
 const ALICE = "alice@openworkspace.test", BOB = "bob@openworkspace.test";
 
 async function launch(context: TestContext) {
-  const child = spawn(process.execPath, [standIn], { env: { ...process.env, PORT: "0", JMAP_SEED: "1", STALWART_RECOVERY_ADMIN: `admin:${SECRET}` }, stdio: ["ignore", "pipe", "inherit"] });
+  const child = spawn(process.execPath, [standIn], { env: { ...process.env, PORT: "0", NATIVE_MAIL_SEED: "1", NATIVE_MAIL_SECRET: SECRET }, stdio: ["ignore", "pipe", "inherit"] });
   context.after(async () => { const closed = once(child, "exit"); child.kill(); await closed; });
   const [line] = await once(createInterface({ input: child.stdout! }), "line") as [string];
   return /(http:\/\/\S+)/.exec(line)![1];
@@ -96,9 +96,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
       return names;
     };
 
-    await ok("admin.setting.change", { key: "mail.stalwart.mode", value: "test", expectedVersion: 0 });
-    await ok("admin.setting.change", { key: "mail.stalwart.url", value: url, expectedVersion: 0 });
-    await ok("admin.setting.change", { key: "mail.stalwart.secret", value: SECRET, expectedVersion: 0 });
+    await ok("admin.setting.change", { key: "mail.native.mode", value: "test", expectedVersion: 0 });
+    await ok("admin.setting.change", { key: "mail.native.url", value: url, expectedVersion: 0 });
+    await ok("admin.setting.change", { key: "mail.native.secret", value: SECRET, expectedVersion: 0 });
     await ok("mail.admin.binding.set", { user: "ada", address: ALICE, bound: true });
     await ok("mail.admin.binding.set", { user: "grace", address: BOB, bound: true });
     const names = await toolNames(ada);
@@ -150,11 +150,13 @@ for (const engine of ["sqlite", "postgres"] as const) {
       subject: "Outlook figures", from: { address: "dan@outlook.example" }, to: [ALICE], date: new Date("2026-11-20T10:00:00Z"), text: "The figures.",
       html: "<p>The <i>figures</i><script>alert(1)</script></p>", files: [{ name: "figures.csv", type: "text/csv", bytes: Buffer.from("a,b\n1,2") }],
     })).toString("base64");
-    const sent = await tool<{ recipients: { address: string; status?: string }[] }>("mail_message_send", {
-      mailbox: ALICE, to: [BOB, "defer@openworkspace.test", "nobody@openworkspace.test"], subject: "The budget", text: `Here.\n\nBudget 2027\n${link}\n`, messages: [notes.id],
+    const sent = await tool<{ recipients: { address: string; state: string; status?: string }[] }>("mail_message_send", {
+      mailbox: ALICE, to: [BOB, "defer@openworkspace.test", "expire@openworkspace.test", "nobody@openworkspace.test"], subject: "The budget", text: `Here.\n\nBudget 2027\n${link}\n`, messages: [notes.id],
       attachments: [{ name: "Figures.msg", type: "application/vnd.ms-outlook", content: outlook }],
     }, ada);
-    assert.deepEqual(sent.recipients.map((recipient) => recipient.status), ["delivered", "retrying", "bounced"]);
+    assert.deepEqual(sent.recipients.map((recipient) => [recipient.address, recipient.state]), [
+      [BOB, "accepted"], ["defer@openworkspace.test", "accepted"], ["expire@openworkspace.test", "accepted"], ["nobody@openworkspace.test", "refused"],
+    ]);
     // OD3: the sheet records that it was sent from Ada's mailbox, read by its sender, over HTTP and MCP.
     const sentIn = await ok<{ app: string; place: string; by: { id: string }; times: number }[]>("drive.file.sent.list", { id: sheet }, ada);
     assert.deepEqual(sentIn.map((entry) => [entry.app, entry.place, entry.by.id, entry.times]), [["mail", ALICE, "ada", 1]]);
@@ -260,19 +262,23 @@ for (const engine of ["sqlite", "postgres"] as const) {
     type DeliveryRow = { recipient: string; status: string; reason?: string; tries?: number; nextAt?: number; queue?: string; host?: string };
     const delivery = await tool<{ available: boolean; recipients: DeliveryRow[] }>("mail_delivery_get", { mailbox: ALICE, message: mine.id }, ada);
     assert.equal(delivery.available, true);
-    assert.deepEqual(delivery.recipients.map((record) => `${record.recipient} ${record.status}`), [`${BOB} delivered`, "defer@openworkspace.test retrying", "nobody@openworkspace.test bounced"]);
-    assert.match(delivery.recipients[2].reason!, /^550 /);
-    // While it waits in Stalwart's queue, the queue says how many times it tried, when next and who answered (MAIL-031).
-    const deferred = delivery.recipients[1];
-    assert.deepEqual([deferred.tries, deferred.host, typeof deferred.nextAt, typeof deferred.queue], [2, "localhost", "number", "string"]);
+    const byRecipient = Object.fromEntries(delivery.recipients.map((record) => [record.recipient, record]));
+    assert.equal(byRecipient[BOB]?.status, "delivered");
+    assert.equal(byRecipient["defer@openworkspace.test"]?.status, "retrying");
+    assert.equal(byRecipient["expire@openworkspace.test"]?.status, "bounced");
+    assert.match(byRecipient["expire@openworkspace.test"]?.reason ?? "", /^550 /);
+    // While it waits in the native mail queue, the queue says how many times it tried, when next and who answered (MAIL-031).
+    const deferred = byRecipient["defer@openworkspace.test"]!;
+    assert.deepEqual([deferred.tries, deferred.host, typeof deferred.nextAt, typeof deferred.queue], [2, "mx.openworkspace.test", "number", "string"]);
     const overHttp = await ok<{ recipients: DeliveryRow[] }>("mail.delivery.get", { mailbox: ALICE, message: mine.id }, ada);
-    assert.equal(overHttp.recipients.length, 3);
-    assert.deepEqual(overHttp.recipients[1], deferred);
+    assert.equal(overHttp.recipients.length, delivery.recipients.length);
+    assert.deepEqual(overHttp.recipients.find((r) => r.recipient === "defer@openworkspace.test"), deferred);
     assert.equal((await capability("mail.delivery.get", { mailbox: ALICE, message: mine.id }, grace)).status, 403);
 
     // The administrator finds it by recipient; a member may not search; the search is audited.
-    const found = await ok<{ sends: { mailbox: string; user: string; recipients: { recipient: string; status: string }[] }[] }>("mail.admin.delivery.search", { recipient: "nobody" });
-    assert.deepEqual(found.sends.map((entry) => `${entry.mailbox} ${entry.user} ${entry.recipients.length}`), [`${ALICE} ada 3`]);
+    const found = await ok<{ sends: { mailbox: string; user: string; recipients: { recipient: string; status: string }[] }[] }>("mail.admin.delivery.search", { recipient: "expire" });
+    assert.deepEqual(found.sends.map((entry) => `${entry.mailbox} ${entry.user}`), [`${ALICE} ada`]);
+    assert.ok(found.sends[0].recipients.length >= 3);
     assert.equal((await capability("mail.admin.delivery.search", {}, ada)).status, 403);
     const audit = await ok<{ capability: string }[]>("admin.audit.list", {});
     assert.ok(audit.some((record) => record.capability === "mail.admin.delivery.search"));

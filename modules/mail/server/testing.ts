@@ -41,15 +41,15 @@ export function mailRepositoryContract(name: string, make: () => MailRepository 
   });
   test(`${name}: people's mailboxes are kept per person and organization, oldest first, and removed`, async () => {
     const store = await make();
-    await store.putBinding({ workspace: "default", user: "ada", address: "bob@openworkspace.test", provider: "stalwart", state: "active", createdAt: 200 });
-    await store.putBinding({ workspace: "default", user: "ada", address: "alice@openworkspace.test", provider: "stalwart", state: "active", createdAt: 100 });
-    await store.putBinding({ workspace: "default", user: "grace", address: "bob@openworkspace.test", provider: "stalwart", state: "active", createdAt: 150 });
-    await store.putBinding({ workspace: "other", user: "ada", address: "ada@example.com", provider: "stalwart", state: "active", createdAt: 50 });
+    await store.putBinding({ workspace: "default", user: "ada", address: "bob@openworkspace.test", provider: "native", state: "active", createdAt: 200 });
+    await store.putBinding({ workspace: "default", user: "ada", address: "alice@openworkspace.test", provider: "native", state: "active", createdAt: 100 });
+    await store.putBinding({ workspace: "default", user: "grace", address: "bob@openworkspace.test", provider: "native", state: "active", createdAt: 150 });
+    await store.putBinding({ workspace: "other", user: "ada", address: "ada@example.com", provider: "native", state: "active", createdAt: 50 });
     assert.deepEqual((await store.bindings("default", "ada")).map((entry) => entry.address), ["alice@openworkspace.test", "bob@openworkspace.test"]);
     assert.deepEqual((await store.bindings("default")).map((entry) => `${entry.user} ${entry.address}`), ["ada alice@openworkspace.test", "grace bob@openworkspace.test", "ada bob@openworkspace.test"]);
     // Bound again: its state changes and when it was made stays.
-    await store.putBinding({ workspace: "default", user: "ada", address: "alice@openworkspace.test", provider: "stalwart", state: "reconnect", createdAt: 900 });
-    assert.deepEqual((await store.bindings("default", "ada"))[0], { workspace: "default", user: "ada", address: "alice@openworkspace.test", provider: "stalwart", state: "reconnect", createdAt: 100 });
+    await store.putBinding({ workspace: "default", user: "ada", address: "alice@openworkspace.test", provider: "native", state: "reconnect", createdAt: 900 });
+    assert.deepEqual((await store.bindings("default", "ada"))[0], { workspace: "default", user: "ada", address: "alice@openworkspace.test", provider: "native", state: "reconnect", createdAt: 100 });
     assert.equal(await store.removeBinding("default", "ada", "alice@openworkspace.test"), true);
     assert.equal(await store.removeBinding("default", "ada", "alice@openworkspace.test"), false);
     assert.deepEqual((await store.bindings("default", "ada")).map((entry) => entry.address), ["bob@openworkspace.test"]);
@@ -58,7 +58,7 @@ export function mailRepositoryContract(name: string, make: () => MailRepository 
 
   test(`${name}: a shared mailbox is kept once with its members' rights, and removed with them`, async () => {
     const store = await make();
-    const support = { workspace: "default", address: "support@openworkspace.test", name: "Support", provider: "stalwart" as const, createdBy: "hedy", createdAt: 100 };
+    const support = { workspace: "default", address: "support@openworkspace.test", name: "Support", provider: "native" as const, createdBy: "hedy", createdAt: 100 };
     assert.equal(await store.addSharedMailbox(support), true);
     assert.equal(await store.addSharedMailbox({ ...support, name: "Again" }), false);
     assert.equal(await store.addSharedMailbox({ ...support, workspace: "other" }), true);
@@ -89,7 +89,7 @@ export function mailRepositoryContract(name: string, make: () => MailRepository 
     assert.equal(await store.addSend(send("s1", { fingerprint: "other" })), false);
     assert.equal(await store.addSend(send("s1", { workspace: "other" })), true);
     assert.deepEqual(await store.send("default", "s1"), send("s1"));
-    // With the envelope id it was submitted with, by which delivery tracking finds it in Stalwart's queue (MAIL-031).
+    // With the envelope id it was submitted with, by which delivery tracking finds it in the outbox queue (MAIL-031).
     const outcome = {
       send: "s1", messageId: "s1@openworkspace.test", submission: "sub", envId: "0b6f8f9e-3c1a-4d2b-9e7f-5a6b7c8d9e0f", state: "submitted" as const,
       recipients: [{ address: "bob@openworkspace.test", state: "accepted" as const, reply: "250 2.1.5 Queued" }],

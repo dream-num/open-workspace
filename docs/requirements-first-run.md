@@ -142,5 +142,5 @@ Each with the proposal the documents follow until answered.
 | SET-011, SET-013 | [design/models.md](design/models.md); decision 0054 |
 | SET-012, SET-024 | WSA-001, WSA-006, WSA-010 to WSA-013 |
 | SET-014 | ADM-01 to ADM-06, COP for context, AGF-001 |
-| SET-021 | The requirements on Mail and [decision 0027](decisions/0027-mail-providers-and-stalwart.md) |
+| SET-021 | The requirements on Mail and [decision 0105](decisions/0105-native-rust-mail-engine.md) |
 | SET-022, SET-025 | ID-02, the invitations of decision 0020 |

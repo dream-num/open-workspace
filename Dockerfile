@@ -28,7 +28,7 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN pnpm fetch
 COPY . .
 COPY --from=rust-builder /workspace/engines/target/release/*.so /tmp/engines/
-RUN node --input-type=module -e 'import { engines } from "./scripts/engines.mjs"; import { copyFileSync } from "node:fs"; for (const e of engines()) copyFileSync("/tmp/engines/lib"+e.crate.replaceAll("-","_")+".so", e.dir+"/"+e.name+".node")'
+RUN node --input-type=module -e 'import { engines } from "./scripts/engines.mjs"; import { copyFileSync } from "node:fs"; for (const e of engines()) if (e.kind === "napi") copyFileSync("/tmp/engines/lib"+e.crate.replaceAll("-","_")+".so", e.dir+"/"+e.name+".node")'
 # Every feature, or those --build-arg WORKSPACE_FEATURES=office,mail names besides the core (scripts/features.mjs).
 ARG WORKSPACE_FEATURES
 RUN pnpm install --frozen-lockfile --prefer-offline

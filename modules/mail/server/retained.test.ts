@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { ConfigValue } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { memoryMail } from "./memory.ts";
-import { stalwartProvider } from "./providers/stalwart.ts";
+import { nativeProvider } from "./providers/native.ts";
 import { createMail } from "./service.ts";
 import { mailSettingsOf } from "./settings.ts";
 
@@ -19,23 +19,38 @@ test("a retained mailbox uses its original two native accounts and rejects chang
   let currentServer = server, currentReader = retained.readerAccount, currentOriginal = retained.account;
   const contacts: string[] = [];
   const settings = mailSettingsOf({ value: async <T extends ConfigValue>(key: string) => ({
-    "mail.stalwart.mode": "connected", "mail.stalwart.url": currentServer,
+    "mail.native.mode": "connected", "mail.native.url": currentServer,
   })[key] as T | undefined, secret: async () => "disposable" });
-  const provider = stalwartProvider(() => Promise.resolve({ url: currentServer, user: "admin", secret: "disposable" }), {
-    fetch: async (input, init) => {
+  const provider = nativeProvider(() => Promise.resolve({ url: currentServer, secret: "disposable" }), {
+    fetch: async (input) => {
       const url = new URL(String(input));
       contacts.push(url.pathname);
-      if (url.pathname === "/.well-known/jmap") return Response.json({ apiUrl: "/jmap/", primaryAccounts: { "urn:ietf:params:jmap:mail": currentReader },
-        accounts: { [currentReader]: { name: via, isPersonal: true }, [currentOriginal]: { name: address, isPersonal: false } } });
-      const { methodCalls } = JSON.parse(String(init?.body));
-      assert.equal(methodCalls[0][0], "Mailbox/get");
-      assert.equal(methodCalls[0][1].accountId, retained.account);
-      return Response.json({ methodResponses: [["Mailbox/get", { list: [{ id: "inbox", name: "Inbox", role: "inbox" }] }, "m"]] });
+      if (url.pathname === `/internal/v1/mailboxes/${retained.account}/retained-access`) {
+        const readable = currentReader === retained.readerAccount && currentOriginal === retained.account;
+        return Response.json({ mailboxId: currentOriginal, address, status: "retained", readable });
+      }
+      if (url.pathname === "/internal/v1/mailboxes") {
+        return Response.json({
+          mailboxes: [{
+            id: currentOriginal, workspaceId: workspace, domainId: "dom-1", address, kind: "personal",
+            status: "retained", displayName: "Historic", textSignature: "", version: 1, modseq: 1,
+          }],
+        });
+      }
+      if (url.pathname === `/internal/v1/mailboxes/${retained.account}/folders`) {
+        return Response.json({
+          folders: [{
+            id: "inbox", workspaceId: workspace, mailboxId: retained.account, name: "INBOX", role: "inbox",
+            uidValidity: 1, nextUid: 1, totalCount: 0, unreadCount: 0,
+          }],
+        });
+      }
+      throw new Error(`Unexpected path: ${url.pathname}`);
     },
   });
   const repository = memoryMail();
-  await repository.putBinding({ workspace, user: context.actor.id, provider: "stalwart", address: via, state: "active", createdAt: 1 });
-  await repository.putBinding({ workspace, user: context.actor.id, provider: "stalwart", address, via, retained, kind: "delegated", state: "active", createdAt: 2 });
+  await repository.putBinding({ workspace, user: context.actor.id, provider: "native", address: via, state: "active", createdAt: 1 });
+  await repository.putBinding({ workspace, user: context.actor.id, provider: "native", address, via, retained, kind: "delegated", state: "active", createdAt: 2 });
   const service = createMail({ repository, provider, settings });
   const kept = (await service.mailboxes(context)).find(box => box.address === address);
   assert.deepEqual(kept?.rights, { read: true, sendAs: false, manage: false });
@@ -49,7 +64,11 @@ test("a retained mailbox uses its original two native accounts and rejects chang
   ]) await assert.rejects(command, { code: "forbidden" });
   assert.deepEqual(contacts, []);
   await service.folders(context, { mailbox });
-  assert.deepEqual(contacts, ["/.well-known/jmap", "/jmap/"]);
+  assert.deepEqual(contacts, [
+    `/internal/v1/mailboxes/${retained.account}/retained-access`,
+    "/internal/v1/mailboxes",
+    `/internal/v1/mailboxes/${retained.account}/folders`,
+  ]);
   currentReader = "new-reader";
   await assert.rejects(service.folders(context, { mailbox }), { code: "forbidden" });
   currentReader = retained.readerAccount; currentOriginal = "new-source";
@@ -68,13 +87,13 @@ function checkpoint() {
 }
 
 test("binding and retaining the same mailbox recheck current grants and membership at commit", async () => {
-  const original = { workspace, address, user: "former", provider: "stalwart", state: "active", createdAt: 1 } as const;
+  const original = { workspace, address, user: "former", provider: "native", state: "active", createdAt: 1 } as const;
   const own = { ...original, address: via, user: "successor" };
   const repository = memoryMail();
   await repository.putBinding(original);
   await repository.putBinding(own);
-  const settings = mailSettingsOf({ value: async <T extends ConfigValue>(key: string) => key === "mail.stalwart.mode" ? "connected" as T : undefined, secret: async () => "disposable" });
-  const provider = stalwartProvider(async () => ({ url: server, user: "admin", secret: "disposable" }));
+  const settings = mailSettingsOf({ value: async <T extends ConfigValue>(key: string) => key === "mail.native.mode" ? "connected" as T : undefined, secret: async () => "disposable" });
+  const provider = nativeProvider(async () => ({ url: server, secret: "disposable" }));
   const client = await provider.client(workspace);
   const started = checkpoint(), resume = checkpoint();
   let active = true, holdMember = false, outboxUnavailable = true;

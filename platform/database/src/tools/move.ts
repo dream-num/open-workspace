@@ -79,11 +79,11 @@ export async function moveToPostgres(options: { directory: string; url: string; 
     if (applied.join() !== expected.join()) {
       throw new MoveRefused("The SQLite database is not at this release's schema. Start the server of this release on it once, stop it, and move again.");
     }
-    const knownTables = new Set([...workspaceTables, "schema_migrations", "knowledge_fts"]);
+    const knownTables = new Set([...workspaceTables, "schema_migrations", "knowledge_fts", "mail_messages_fts"]);
     const inventory = source.prepare("SELECT name, type FROM pragma_table_list WHERE schema = 'main' AND type <> 'view' AND name NOT GLOB 'sqlite_*'").all() as { name: string; type: string }[];
     for (const { name, type } of inventory) {
-      // The external-content search index and its FTS shadows are rebuilt from knowledge_passages on PostgreSQL.
-      if (knownTables.has(name) || (type === "shadow" && name.startsWith("knowledge_fts_"))) continue;
+      // The external-content search indexes and their FTS shadows are rebuilt from their base tables on PostgreSQL.
+      if (knownTables.has(name) || (type === "shadow" && (name.startsWith("knowledge_fts_") || name.startsWith("mail_messages_fts_")))) continue;
       if (source.prepare(`SELECT 1 FROM ${quote(name)} LIMIT 1`).get()) throw new MoveRefused(`The SQLite database contains data in an unsupported table (${name}).`);
     }
     const plan = inspectNativeMove(options.directory);

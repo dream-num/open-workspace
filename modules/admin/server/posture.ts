@@ -69,7 +69,7 @@ export function securityPostureCapabilities(options: SecurityPostureOptions): Ca
         spamFilter,
         virusScan,
         blockExec,
-        stalwartMode,
+        nativeMailMode,
         identitySignal,
         orgSignal,
         mailSignal,
@@ -88,7 +88,7 @@ export function securityPostureCapabilities(options: SecurityPostureOptions): Ca
         readSetting<boolean>("mail.security.spamFilterEnabled", workspace, true),
         readSetting<boolean>("mail.security.virusScanEnabled", workspace, true),
         readSetting<boolean>("mail.security.blockExecutableAttachments", workspace, true),
-        readSetting<string>("mail.stalwart.mode", workspace, "off"),
+        readSetting<string>("mail.native.mode", workspace, "off"),
         signals?.identity(workspace).catch(() => undefined),
         signals?.organization(workspace).catch(() => undefined),
         signals?.mail(workspace).catch(() => undefined),
@@ -230,7 +230,7 @@ export function securityPostureCapabilities(options: SecurityPostureOptions): Ca
           severity: "medium",
           status: (() => {
             const filtersGood = spamFilter && virusScan && blockExec;
-            if (stalwartMode === "off" && !mailSignal?.configuredDomains) {
+            if (nativeMailMode === "off" && !mailSignal?.configuredDomains) {
               return filtersGood ? "pass" : "action_needed";
             }
             const dnsGood = !mailSignal || mailSignal.configuredDomains === 0

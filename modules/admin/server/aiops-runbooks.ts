@@ -34,7 +34,7 @@ export interface RunbookDescriptor {
   };
 }
 
-const MAIL_TEXT_RE = /\b(mail|smtp|imap|dkim|spf|dmarc|mx|bounce|bounces|deferral|blocklist|stalwart|deliverability)\b/i;
+const MAIL_TEXT_RE = /\b(mail|smtp|imap|dkim|spf|dmarc|mx|bounce|bounces|deferral|blocklist|deliverability)\b/i;
 
 /**
  * Classifies an incoming operational signal into its component, runbook skill, required privilege,

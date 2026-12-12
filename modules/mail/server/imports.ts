@@ -10,6 +10,7 @@ import type { Notifications } from "@open-workspace/server-core/notifications";
 import { RetryLater, type Tasks } from "@open-workspace/server-core/tasks";
 import { ImportGrantRefused, type MailImportWorker } from "./import-worker.ts";
 import type { MailAccounts } from "./accounts.ts";
+import { isSelfHostedProvider } from "@open-workspace/mail-contracts";
 import type { MailImportRecord, MailRepository } from "./repository.ts";
 
 type Action = NonNullable<MailImportView["pending"]>;
@@ -50,7 +51,7 @@ export function mailImports(repository: MailRepository, worker: MailImportWorker
   }
   async function boundTo(store: MailRepository, workspace: string, user: string, target: string) {
     const bindings = await store.bindings(workspace, user);
-    return bindings.some(row => row.address === target && row.provider === "stalwart" && row.state === "active" && (!row.kind || row.kind === "personal"));
+    return bindings.some(row => row.address === target && isSelfHostedProvider(row.provider) && row.state === "active" && (!row.kind || row.kind === "personal"));
   }
   async function isMember(workspace: string, user: string) {
     return (await memberships?.of(user))?.some(entry => entry.id === workspace) ?? false;

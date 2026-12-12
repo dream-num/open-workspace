@@ -47,7 +47,7 @@ test("a writer reviews proposed text for a new email and inserts it without send
     };
     const alice = "alice@openworkspace.test", bob = "bob@openworkspace.test";
     mail = await firstDayInbox();
-    for (const [key, value] of [["mail.stalwart.mode", "test"], ["mail.stalwart.url", mail.url], ["mail.stalwart.secret", mail.secret]]) {
+    for (const [key, value] of [["mail.native.mode", "test"], ["mail.native.url", mail.url], ["mail.native.secret", mail.secret]]) {
       await call("admin.setting.change", { key, value, expectedVersion: 0 });
     }
     const session = await (await page.request.get(site.origin + "/workspace-api/session")).json();

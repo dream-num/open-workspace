@@ -53,13 +53,18 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const matrixPort = await matrix.listen(0);
     t.after(() => matrix.close());
 
-    const mailProc = spawn(process.execPath, [fileURLToPath(new URL("../../../tests/support/jmap-server.mjs", import.meta.url))], {
-      env: { ...process.env, PORT: "0", JMAP_SEED: "1", JMAP_SEED_ACCOUNTS: "grace", STALWART_RECOVERY_ADMIN: "admin:" + key },
+    const mailProc = spawn(process.execPath, [fileURLToPath(new URL("../../../tests/support/native-mail-server.mjs", import.meta.url))], {
+      env: { ...process.env, PORT: "0", NATIVE_MAIL_SEED: "1", NATIVE_MAIL_SECRET: key },
       stdio: ["ignore", "pipe", "inherit"],
     });
     t.after(async () => { const closed = once(mailProc, "exit"); mailProc.kill(); await closed; });
     const [mailLine] = await once(createInterface({ input: mailProc.stdout! }), "line") as [string];
     const mailUrl = /http:\/\/\S+/.exec(mailLine)![0];
+    await fetch(`${mailUrl}/internal/v1/mailboxes`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${key}`, "content-type": "application/json", "x-workspace-id": "default" },
+      body: JSON.stringify({ workspaceId: "default", address: "grace@openworkspace.test", displayName: "Grace" }),
+    });
 
     const pg = engine === "postgres" ? await startTestPostgres() : undefined;
     const api = await accountsServer(t, {
@@ -104,7 +109,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
     // Configure stand-in mail for Ada.
     const adaMailbox = "alice@openworkspace.test";
-    for (const [setting, value] of [["mail.stalwart.mode", "test"], ["mail.stalwart.url", mailUrl], ["mail.stalwart.secret", key]]) {
+    for (const [setting, value] of [["mail.native.mode", "test"], ["mail.native.url", mailUrl], ["mail.native.secret", key]]) {
       await ok("admin.setting.change", { key: setting, value, expectedVersion: 0 }, admin);
     }
     await ok("mail.admin.binding.set", { user: "ada", address: adaMailbox, bound: true }, admin);

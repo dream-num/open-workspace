@@ -2,7 +2,7 @@
 
 To move existing mailboxes and switch incoming delivery for their domain, follow [the mail cutover guide](mail-cutover.md).
 
-How the mail the workspace sends of its own accord leaves, and how an organization's administrators set it up: invitations with their single-use links, notification mail such as calendar invitations, and the notices administrators send. It describes the code as it is today (K3, the owner's decision of 2026-11-25). The parts are [modules/notifications](../../modules/notifications/README.md), which sends it, [modules/admin](../../modules/admin/README.md), whose pages set it up, and [modules/mail](../../modules/mail/README.md), which offers the organization's Stalwart as its own mail server (E1).
+How the mail the workspace sends of its own accord leaves, and how an organization's administrators set it up: invitations with their single-use links, notification mail such as calendar invitations, and the notices administrators send. It describes the code as it is today (K3, the owner's decision of 2026-11-25, updated for [decision 0105](../decisions/0105-native-rust-mail-engine.md)). The parts are [modules/notifications](../../modules/notifications/README.md), which sends it, [modules/admin](../../modules/admin/README.md), whose pages set it up, and [modules/mail](../../modules/mail/README.md), which offers the organization's native mail server (`open-workspace-mail`) as its own mail server (E1).
 
 ## What happens without set-up
 
@@ -25,7 +25,7 @@ In Admin › Apps › Workspace mail, under the page, set **How the workspace se
 | Value | Sends through | Also set |
 | --- | --- | --- |
 | `off` | Nothing; the default | |
-| `server` | The organization's own mail server, where an app offers it: the Mail app's Stalwart | Stalwart for the organization in Admin › Apps › Mail (see below) |
+| `server` | The organization's own mail server, where an app offers it: the Mail app's native `open-workspace-mail` engine | `open-workspace-mail` for the organization in Admin › Apps › Mail (see below) |
 | `smtp` | An outside SMTP relay | `outbound.smtp.host`, `.port` (587), `.security` (`starttls`, `tls` or `none`), `.user`, `.password` |
 
 For a relay, use what its provider gives: `smtp-relay.gmail.com` for Google Workspace's SMTP relay service, `smtp.office365.com` for Microsoft 365, port 587 with STARTTLS for both. `none` is taken only for a relay on the workspace's own machine, since the password would travel in the clear. The password is a secret setting: kept sealed, never shown again.
@@ -34,14 +34,14 @@ For a relay, use what its provider gives: `smtp-relay.gmail.com` for Google Work
 
 A deployment sets any of these for every organization by its variables, `WORKSPACE_OUTBOUND_ROUTE`, `WORKSPACE_OUTBOUND_SMTP_HOST` and the others; an organization changes what it may.
 
-### Through the organization's Stalwart
+### Through the organization's native mail engine (`open-workspace-mail`)
 
-The Mail app offers the organization's Stalwart as its own mail server whenever Mail is installed. The route is ready once Stalwart is configured for the organization in Admin › Apps › Mail (the local test from `ows add mail --test`, or a connected instance with its address and its administrator's secret) and answers. Until then Admin › Apps › Workspace mail shows the route as not configured with Mail's reason, such as "The organization has no mail server", or that the instance does not answer. Without the Mail app it says that no app offers the organization's own mail server.
+The Mail app offers the organization's native `open-workspace-mail` engine as its own mail server whenever Mail is installed. The route is ready once `open-workspace-mail` is configured for the organization in Admin › Apps › Mail (the local test from `ows add mail --test`, or a connected instance with its internal URL and shared secret) and answers. Until then Admin › Apps › Workspace mail shows the route as not configured with Mail's reason, such as "The organization has no mail server", or that the instance does not answer. Without the Mail app it says that no app offers the organization's own mail server.
 
-- Each message is submitted over JMAP (an `EmailSubmission`, RFC 8621) from the account at the sender's address, which the workspace reaches with Stalwart's master login as it reaches people's mailboxes. Where Stalwart holds the sender's domain and no account at that address, the workspace makes one, with no password of its own, so that nobody signs in to it. The sender's address must be at a domain Stalwart holds: `no-reply@<the primary domain>` works once that domain is added to Stalwart, or set `outbound.from.address` to one of Stalwart's domains, such as `no-reply@openworkspace.test` for the local test. A shared mailbox's address cannot be the sender.
-- The submission's envelope carries an envelope id (ENVID, RFC 3461), a random UUID, as Mail's own sends do. The message is destroyed in the sending account once submitted, so that no mailbox keeps a single-use link.
-- A recipient Stalwart refuses at once (a 5xx answer, such as the local test refusing other domains) and an address Stalwart will not send from are final: the page shows the failure with Stalwart's answer. A Stalwart that does not answer, or answers for now with an error of its own, is tried again later. A recipient refused for now waits in Stalwart's own queue.
-- The host in the SPF record is the name in the instance's address in Admin › Apps › Mail; an address on this machine or an IP address names none. The DKIM record is the key Stalwart signs the domain with (its active DKIM1 `x:DkimSignature`), at its selector.
+- Each message is submitted through `open-workspace-mail`'s private internal protocol on behalf of the sender's address. The sender's address must belong to a domain the organization holds in `open-workspace-mail`: `no-reply@<the primary domain>` works once that domain is verified and enabled, or set `outbound.from.address` to one of the organization's domains, such as `no-reply@openworkspace.test` for the local test. A shared mailbox's address cannot be the sender.
+- Each submission carries a stable `send_id` and random envelope id (ENVID, RFC 3461), as Mail's own sends do. System messages are queued directly for outbound delivery without storing a copy in any user's mailbox, so no mailbox keeps a single-use link.
+- A recipient refused immediately (a 5xx answer, such as the local test refusing non-`.test` domains) and an unauthorized sender address are final: the page shows the failure with the server's answer. A server that does not answer, or answers with a temporary error, is tried again later. A recipient refused temporarily waits in `open-workspace-mail`'s outbound delivery queue (`mail_outbox`).
+- The host in the SPF record is the mail hostname configured in Admin › Apps › Mail; a loopback or raw IP address names none. The DKIM record is the active signing key managed by `open-workspace-mail`, at its selector.
 
 ## 3. Publish SPF, DKIM and DMARC
 
@@ -50,7 +50,7 @@ The page lists the records the sender's domain needs, with the values the chosen
 | Record | Host | Value |
 | --- | --- | --- |
 | SPF, TXT | the domain | Through the organization's own server, `v=spf1 a:<its host> ~all`, or what the server names. Through a relay, what its provider says to include, such as `v=spf1 include:_spf.google.com ~all` for Google Workspace. A domain has one SPF record: add to an existing one |
-| DKIM, TXT | `<selector>._domainkey.<domain>` | The key the sending server makes. The organization's Stalwart names its selector and key where it signs the domain; a relay's provider gives them |
+| DKIM, TXT | `<selector>._domainkey.<domain>` | The key the sending server makes. `open-workspace-mail` names its active selector and public key for each domain; a relay's provider gives them |
 | DMARC, TXT | `_dmarc.<domain>` | `v=DMARC1; p=none; rua=mailto:dmarc-reports@<domain>` to start: read the reports for a few weeks, then move to `quarantine`, later `reject` |
 
 DNS changes can take up to 48 hours.
@@ -61,7 +61,7 @@ Open **Admin › Apps › Mail › Deliverability & DNS** (or run `mail.delivera
 
 1. **Forward-confirmed reverse DNS (PTR / FCrDNS).** Request your hosting provider or ISP to set the PTR record of your outbound static public IP to your mail server's HELO hostname (e.g. `mail.example.com`), and confirm the hostname's `A` / `AAAA` record resolves back to that exact IP. Both Gmail and Microsoft 365 routinely reject or spam-folder mail from IPs without matching PTR.
 2. **Single SPF record within 10 DNS lookups (RFC 7208).** Publish **only one** `v=spf1` TXT record on the domain (multiple SPF records cause `PermError`). Authorize your mail server or outgoing SMTP relay (`mx`, `a:mail.example.com`, `ip4:...`, or `include:...`), keep total recursive DNS lookups at or below **10**, avoid the deprecated `ptr` mechanism, never use `+all`, and end with `~all` (or `-all` once all senders are confirmed).
-3. **Active DKIM key match (RFC 6376).** Publish `<selector>._domainkey.<domain>` with `v=DKIM1; k=rsa; p=<public-key>` (2048-bit RSA or Ed25519) matching the active signing key reported by Stalwart. Do not leave `p=` empty (which revokes the key).
+3. **Active DKIM key match (RFC 6376).** Publish `<selector>._domainkey.<domain>` with `v=DKIM1; k=rsa; p=<public-key>` (2048-bit RSA or Ed25519) matching the active signing key reported by `open-workspace-mail`. Do not leave `p=` empty (which revokes the key).
 4. **DMARC with alignment and reporting (RFC 7489).** Publish a single `_dmarc.<domain>` TXT record starting with `v=DMARC1; p=none; rua=mailto:dmarc-reports@<domain>`, review aggregate reports for 1–2 weeks to verify aligned SPF/DKIM passes, then step up to `p=quarantine` and finally `p=reject` (`pct=100`).
 5. **MTA-STS and TLS-RPT (RFC 8461 / RFC 8460).** Publish `_mta-sts.<domain>` (`v=STSv1; id=...`), serve `https://mta-sts.<domain>/.well-known/mta-sts.txt` (`mode: testing` then `mode: enforce`), and publish `_smtp._tls.<domain>` (`v=TLSRPTv1; rua=mailto:tls-reports@<domain>`) to catch TLS negotiation failures early. Optional BIMI (`default._bimi.<domain>`) displays a verified SVG logo once DMARC is enforcing.
 6. **IP and domain warm-up.** On a new public IP or domain, ramp outbound volume gradually over 2–4 weeks (starting with engaged conversational mail), monitor Gmail Postmaster Tools and Microsoft SNDS, and keep spam complaint rates under 0.1%.
@@ -86,7 +86,7 @@ Admin › Directory › Notices sends a notice to everyone in the organization (
 
 ## Connecting external Gmail and Microsoft 365 accounts
 
-Alongside self-hosted Stalwart mailboxes, organization administrators can allow members to connect personal **Gmail** (Google Workspace) and **Microsoft 365 / Outlook** mailboxes directly in Web Mail using OAuth 2.0 with PKCE (`S256`). Access and refresh tokens are sealed on the server (`SECRETS`) and are never returned to browsers, logs, events, or database rows.
+Alongside self-hosted `open-workspace-mail` mailboxes, organization administrators can allow members to connect personal **Gmail** (Google Workspace) and **Microsoft 365 / Outlook** mailboxes directly in Web Mail using OAuth 2.0 with PKCE (`S256`). Access and refresh tokens are sealed on the server (`SECRETS`) and are never returned to browsers, logs, events, or database rows.
 
 ### Organization policy
 

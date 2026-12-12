@@ -8,7 +8,7 @@ This guide pulls together the daily operator workflows and links to the focused 
 - [Single-machine performance and hardware sizing](performance.md) — 1–50 / 50–150 / 150–300 seat hardware table, PostgreSQL and Node.js tuning, and measured 300-seat benchmarks (`pnpm bench:300`)
 - [Local-network trial guide](trial.md) — repeatable internal LAN setup on a private IP with local CA trust, phone QR enrollment, outbound-internet push notifications & AI features, and public-domain cutover
 - [Accounts and signing in](accounts.md) — workspace accounts, OpenID Connect, SAML 2.0 Service Provider, OAuth 2.1 apps, and service accounts
-- [The workspace's own mail](workspace-mail.md) and [Mail cutover](mail-cutover.md) — domain verification, Stalwart or SMTP relay setup, and DNS records
+- [The workspace's own mail](workspace-mail.md) and [Mail cutover](mail-cutover.md) — domain verification, native `open-workspace-mail` or SMTP relay setup, and DNS records
 - [Operating a workspace](operations.md) — revocation journals, encrypted online backups, restore holds, drills, logs, Prometheus metrics, and cluster operations
 - [Internet-trial security threat model](../security/threat-model-internet-trial.md) — STRIDE analysis across all six internet-facing entry points, dependency audit, and pre-trial hardening checklist (BP64 Step S.3)
 
@@ -113,15 +113,15 @@ ows https enroll --data /var/lib/open-workspace --out enrollment.svg
 To send invitations, calendar notices, and organization mail ([workspace-mail.md](workspace-mail.md), [mail-cutover.md](mail-cutover.md)):
 
 1. Add and verify your organization's domain in **Admin › Account › Domains** using the TXT verification token.
-2. Choose how mail leaves in **Admin › Apps › Workspace mail** (`outbound.route`): `server` (the organization's Stalwart instance) or `smtp` (an external relay such as port 587 with `starttls`).
+2. Choose how mail leaves in **Admin › Apps › Workspace mail** (`outbound.route`): `server` (the organization's native `open-workspace-mail` server) or `smtp` (an external relay such as port 587 with `starttls`).
 3. Publish the DNS records shown on the Workspace mail page:
 
    | Record | Host | Purpose |
    | --- | --- | --- |
    | Verification TXT | `@` (domain root) | Proves domain ownership to Open Workspace |
-   | `MX` | `@` | Routes inbound mail to your Stalwart host (when hosting mailboxes) |
+   | `MX` | `@` | Routes inbound mail to your `open-workspace-mail` host (when hosting mailboxes) |
    | `SPF` (TXT) | `@` | Authorizes the outbound host (`v=spf1 a:mail.example.com ~all` or relay `include:`) |
-   | `DKIM` (TXT) | `<selector>._domainkey.<domain>` | Publishes the active DKIM public key from Stalwart or your relay |
+   | `DKIM` (TXT) | `<selector>._domainkey.<domain>` | Publishes the active DKIM public key from `open-workspace-mail` or your relay |
    | `DMARC` (TXT) | `_dmarc.<domain>` | Starts at `v=DMARC1; p=none; rua=mailto:dmarc-reports@<domain>`, then moves to `quarantine` and `reject` |
 
 4. Send a test message from **Admin › Apps › Workspace mail** (or `ows outbound message test`) to verify delivery.

@@ -8,16 +8,17 @@ import type { LocalizationPreferencesView } from "@open-workspace/core/localizat
 import { signaturePage } from "./support/signature-page";
 import { vacationPage } from "./support/vacation-page";
 import { compressRtf, writeMsg } from "../modules/mail/server/msg-fixture.ts";
+import { nativeClient } from "../modules/mail/server/providers/native.ts";
 import { PAGE, api, call, closeAccounts, make, prepareAccounts, remove, sessionUserId, visit } from "./support/accounts";
 
 /*
  * Mail in Admin (E1; MAIL-010, MAT-01): with no mail server connected, the deployment's administrator finds Mail under
  * Apps, not configured, with the three ways on and its settings under them; a member of the organization reaches none
- * of it, in the page or through its capabilities. The local test with Alice and Bob runs against the JMAP stand-in in
- * apps/api/src/mail.test.ts and apps/server/mail.test.ts, since the servers here have no mail server.
+ * of it, in the page or through its capabilities. The local test with Alice and Bob runs against the native mail stand-in
+ * in apps/api/src/mail.test.ts and apps/server/mail.test.ts, since the servers here have no mail server.
  *
- * Web Mail (E2; MAT-02, MAT-04's switching, MAT-15's search) runs against the JMAP stand-in of tests/support, started
- * here as a process of its own and connected as the local test by the organization's settings, then set off again.
+ * Web Mail (E2; MAT-02, MAT-04's switching, MAT-15's search) runs against the native mail stand-in of tests/support,
+ * started here as a process of its own and connected as the local test by the organization's settings, then set off again.
  */
 
 test("MAT-01: an administrator sees Mail not configured in Admin, and a member cannot reach it", async ({ browser }) => {
@@ -33,14 +34,14 @@ test("MAT-01: an administrator sees Mail not configured in Admin, and a member c
     // The three ways on: the local test's command, an instance of the organization's own, and the guide that comes later.
     const local = hedy.getByRole("region", { name: "Start a local test" });
     await expect(local.getByText("ows add mail --test", { exact: true })).toBeVisible();
-    await expect(hedy.getByRole("region", { name: "Connect an existing Stalwart" })).toBeVisible();
+    await expect(hedy.getByRole("region", { name: "Connect an existing mail server" })).toBeVisible();
     const guide = hedy.getByRole("button", { name: "Open the deployment guide" });
     await expect(guide).toBeDisabled();
     await expect(hedy.getByText("The deployment guide and the checks of mail on the internet come with a later step (E5).")).toBeVisible();
     // Nothing to test yet; Mail's settings are drawn under the page, the secret among them without its value.
     await expect(hedy.getByRole("button", { name: "Test the connection" })).toHaveCount(0);
     await expect(hedy.getByRole("heading", { name: "Mail server address" })).toBeVisible();
-    await expect(hedy.getByRole("heading", { name: "Mail server administrator's secret" })).toBeVisible();
+    await expect(hedy.getByRole("heading", { name: "Mail server internal secret" })).toBeVisible();
     // On a phone's width the page stays inside it.
     await hedy.setViewportSize({ width: 390, height: 844 });
     await expect(status).toBeInViewport();
@@ -70,8 +71,8 @@ test.afterAll(() => { standIn?.child.kill(); });
 
 async function startStandIn() {
   if (standIn) return standIn.address;
-  const child = spawn(process.execPath, ["tests/support/jmap-server.mjs"], {
-    env: { ...process.env, PORT: "0", JMAP_SEED: "1", STALWART_RECOVERY_ADMIN: `admin:${SECRET}` }, stdio: ["ignore", "pipe", "inherit"],
+  const child = spawn(process.execPath, ["tests/support/native-mail-server.mjs"], {
+    env: { ...process.env, PORT: "0", NATIVE_MAIL_SEED: "1", NATIVE_MAIL_SECRET: SECRET }, stdio: ["ignore", "pipe", "inherit"],
   });
   const line = await new Promise<string>((resolve) => createInterface({ input: child.stdout! }).once("line", resolve));
   standIn = { address: /(http:\/\/\S+)/.exec(line)![1], child };
@@ -97,9 +98,9 @@ test("an administrator sets the Undo Send period and a member can override it or
   const user = await sessionUserId(member);
   const key = "mail.undoSendSeconds";
   try {
-    await setting(admin, "mail.stalwart.mode", "test");
-    await setting(admin, "mail.stalwart.url", await startStandIn());
-    await setting(admin, "mail.stalwart.secret", SECRET);
+    await setting(admin, "mail.native.mode", "test");
+    await setting(admin, "mail.native.url", await startStandIn());
+    await setting(admin, "mail.native.secret", SECRET);
     await call(admin, "mail.admin.binding.set", { user, address: ALICE, bound: true });
     await visit(admin, "#/admin/p/mail.settings");
     const row = admin.getByRole("region", { name: "Undo Send period", exact: true });
@@ -143,7 +144,7 @@ test("an administrator sets the Undo Send period and a member can override it or
   } finally {
     await setting(admin, key, undefined);
     await call(admin, "mail.admin.binding.set", { user, address: ALICE, bound: false });
-    await setting(admin, "mail.stalwart.mode", "off");
+    await setting(admin, "mail.native.mode", "off");
     await closeAccounts(accounts);
   }
 });
@@ -154,9 +155,9 @@ test("Mail undo restores the original draft and the worker delivers only the lat
   const [admin, alice, bob] = accounts;
   const sender = await sessionUserId(alice), receiver = await sessionUserId(bob);
   try {
-    await setting(admin, "mail.stalwart.mode", "test");
-    await setting(admin, "mail.stalwart.url", await startStandIn());
-    await setting(admin, "mail.stalwart.secret", SECRET);
+    await setting(admin, "mail.native.mode", "test");
+    await setting(admin, "mail.native.url", await startStandIn());
+    await setting(admin, "mail.native.secret", SECRET);
     for (const [user, address] of [[sender, ALICE], [receiver, BOB]]) await call(admin, "mail.admin.binding.set", { user, address, bound: true });
     const subject = "Undo delivery " + Date.now();
     const delivered = async () => (await call<{ messages: { subject: string }[] }>(bob, "mail.message.search", { mailbox: BOB, folder: "inbox", subject })).messages.map(message => message.subject);
@@ -210,7 +211,7 @@ test("Mail undo restores the original draft and the worker delivers only the lat
     await expect.poll(delivered, { timeout: 35_000 }).toEqual([subject + " final"]);
   } finally {
     for (const [user, address] of [[sender, ALICE], [receiver, BOB]]) await call(admin, "mail.admin.binding.set", { user, address, bound: false }).catch(() => undefined);
-    await setting(admin, "mail.stalwart.mode", "off");
+    await setting(admin, "mail.native.mode", "off");
     await closeAccounts(accounts);
   }
 });
@@ -222,9 +223,9 @@ test("MAT-02, MAT-04, MAT-15: a shared mailbox opened from the avatar menu, repl
   try {
     // The organization's mail server is the local test on this machine: the stand-in, with Alice and Bob.
     const address = await startStandIn();
-    await setting(hedy, "mail.stalwart.mode", "test");
-    await setting(hedy, "mail.stalwart.url", address);
-    await setting(hedy, "mail.stalwart.secret", SECRET);
+    await setting(hedy, "mail.native.mode", "test");
+    await setting(hedy, "mail.native.url", address);
+    await setting(hedy, "mail.native.secret", SECRET);
     // What an earlier run left behind is cleared: the workspace keeps shared mailboxes, the stand-in starts afresh.
     for (const shared of (await call<{ shared: { address: string }[] }>(hedy, "mail.shared.list")).shared) await call(hedy, "mail.shared.remove", { mailbox: shared.address });
     const [adaId, graceId] = await Promise.all([sessionUserId(ada), sessionUserId(grace)]);
@@ -395,27 +396,25 @@ test("MAT-02, MAT-04, MAT-15: a shared mailbox opened from the avatar menu, repl
     for (const binding of (await call<{ bindings?: { user: string; address: string }[] }>(hedy, "mail.admin.overview.get").catch(() => ({ bindings: [] }))).bindings ?? []) {
       await call(hedy, "mail.admin.binding.set", { ...binding, bound: false }).catch(() => undefined);
     }
-    await setting(hedy, "mail.stalwart.mode", "off").catch(() => undefined);
+    await setting(hedy, "mail.native.mode", "off").catch(() => undefined);
     await closeAccounts(accounts);
   }
 });
 
 /*
- * Delivery, originals, sheet cards and remote content (E4; MAT-03, MAT-04, MAT-09, MAT-10), against the JMAP stand-in:
+ * Delivery, originals, sheet cards and remote content (E4; MAT-03, MAT-04, MAT-09, MAT-10), against the native mail stand-in:
  * defer@ is refused for now and retried, nobody@ does not exist. A sender's server is a small HTTP server here, which
  * the tests' fixture lets the workspace reach on this machine.
  */
 /** Puts a message with HTML straight into a mailbox of the stand-in, as one from another mail program would arrive. */
 async function seedHtml(mailbox: string, message: { from: string; subject: string; text: string; html: string }) {
-  const login = `Basic ${Buffer.from(`${mailbox}%admin:${SECRET}`).toString("base64")}`;
-  const session = await (await fetch(`${standIn!.address}/.well-known/jmap`, { headers: { authorization: login } })).json() as { primaryAccounts: Record<string, string> };
-  const accountId = session.primaryAccounts["urn:ietf:params:jmap:mail"];
-  await fetch(`${standIn!.address}/jmap/`, {
-    method: "POST", headers: { authorization: login, "content-type": "application/json" },
-    body: JSON.stringify({ using: ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"], methodCalls: [["Email/set", { accountId, create: { m: {
-      mailboxIds: { inbox: true }, keywords: {}, from: [{ email: message.from }], to: [{ email: mailbox }], subject: message.subject,
-      bodyValues: { t: { value: message.text }, h: { value: message.html } }, textBody: [{ partId: "t", type: "text/plain" }], htmlBody: [{ partId: "h", type: "text/html" }],
-    } } }, "s"]] }),
+  await nativeClient({ url: standIn!.address, secret: SECRET }).deliverInbound(mailbox, {
+    from: message.from,
+    to: [mailbox],
+    subject: message.subject,
+    text: message.text,
+    html: message.html,
+    folder: "inbox",
   });
 }
 
@@ -436,9 +435,9 @@ test("MAT-03, MAT-04, MAT-09, MAT-10: a sheet card, a message forwarded whole, e
   let sheet: string | undefined;
   try {
     const address = await startStandIn();
-    await setting(hedy, "mail.stalwart.mode", "test");
-    await setting(hedy, "mail.stalwart.url", address);
-    await setting(hedy, "mail.stalwart.secret", SECRET);
+    await setting(hedy, "mail.native.mode", "test");
+    await setting(hedy, "mail.native.url", address);
+    await setting(hedy, "mail.native.secret", SECRET);
     const [adaId, graceId] = await Promise.all([sessionUserId(ada), sessionUserId(grace)]);
     await call(hedy, "mail.admin.binding.set", { user: adaId, address: ALICE, bound: true });
     await call(hedy, "mail.admin.binding.set", { user: graceId, address: BOB, bound: true });
@@ -641,7 +640,7 @@ test("MAT-03, MAT-04, MAT-09, MAT-10: a sheet card, a message forwarded whole, e
     for (const binding of (await call<{ bindings?: { user: string; address: string }[] }>(hedy, "mail.admin.overview.get").catch(() => ({ bindings: [] }))).bindings ?? []) {
       await call(hedy, "mail.admin.binding.set", { ...binding, bound: false }).catch(() => undefined);
     }
-    await setting(hedy, "mail.stalwart.mode", "off").catch(() => undefined);
+    await setting(hedy, "mail.native.mode", "off").catch(() => undefined);
     await closeAccounts(accounts);
   }
 });
@@ -658,9 +657,9 @@ test("MAIL-051, MAIL-040: a document's card from the composer, and an Outlook .m
   let doc: string | undefined;
   try {
     const address = await startStandIn();
-    await setting(hedy, "mail.stalwart.mode", "test");
-    await setting(hedy, "mail.stalwart.url", address);
-    await setting(hedy, "mail.stalwart.secret", SECRET);
+    await setting(hedy, "mail.native.mode", "test");
+    await setting(hedy, "mail.native.url", address);
+    await setting(hedy, "mail.native.secret", SECRET);
     const [adaId, graceId] = await Promise.all([sessionUserId(ada), sessionUserId(grace)]);
     await call(hedy, "mail.admin.binding.set", { user: adaId, address: ALICE, bound: true });
     await call(hedy, "mail.admin.binding.set", { user: graceId, address: BOB, bound: true });
@@ -833,7 +832,7 @@ test("MAIL-051, MAIL-040: a document's card from the composer, and an Outlook .m
     for (const binding of (await call<{ bindings?: { user: string; address: string }[] }>(hedy, "mail.admin.overview.get").catch(() => ({ bindings: [] }))).bindings ?? []) {
       await call(hedy, "mail.admin.binding.set", { ...binding, bound: false }).catch(() => undefined);
     }
-    await setting(hedy, "mail.stalwart.mode", "off").catch(() => undefined);
+    await setting(hedy, "mail.native.mode", "off").catch(() => undefined);
     await closeAccounts(accounts);
   }
 });
@@ -1060,9 +1059,9 @@ test("MAT-16 and MAT-17: a member schedules a vacation reply and sends an editab
   let addedBinding: string | undefined;
   let restorePreferences: (() => Promise<void>) | undefined;
   try {
-    await setting(owner, "mail.stalwart.mode", "test");
-    await setting(owner, "mail.stalwart.url", await startStandIn());
-    await setting(owner, "mail.stalwart.secret", SECRET);
+    await setting(owner, "mail.native.mode", "test");
+    await setting(owner, "mail.native.url", await startStandIn());
+    await setting(owner, "mail.native.secret", SECRET);
     const user = await sessionUserId(ada);
     const overview = await call<{ bindings: { user: string; address: string }[] }>(owner, "mail.admin.overview.get");
     if (!overview.bindings.some(binding => binding.user === user && binding.address === ALICE)) {
@@ -1086,7 +1085,7 @@ test("MAT-16 and MAT-17: a member schedules a vacation reply and sends an editab
   } finally {
     try { await restorePreferences?.(); } finally {
       if (addedBinding) await call(owner, "mail.admin.binding.set", { user: addedBinding, address: ALICE, bound: false }).catch(() => undefined);
-      await setting(owner, "mail.stalwart.mode", "off").catch(() => undefined);
+      await setting(owner, "mail.native.mode", "off").catch(() => undefined);
       await closeAccounts(accounts);
     }
   }
@@ -1098,9 +1097,9 @@ test("MAT-03, MAT-15: preview attachments and act on the same inbox row with a m
   const [admin, owner, sender] = accounts;
   let sheet: string | undefined;
   try {
-    await setting(admin, "mail.stalwart.mode", "test");
-    await setting(admin, "mail.stalwart.url", await startStandIn());
-    await setting(admin, "mail.stalwart.secret", SECRET);
+    await setting(admin, "mail.native.mode", "test");
+    await setting(admin, "mail.native.url", await startStandIn());
+    await setting(admin, "mail.native.secret", SECRET);
     await call(admin, "mail.admin.binding.set", { user: await sessionUserId(owner), address: ALICE, bound: true });
     await call(admin, "mail.admin.binding.set", { user: await sessionUserId(sender), address: BOB, bound: true });
     const png = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAGUlEQVR4nGOsNvrAQApgIkn1qIZRDUNKAwAhfAG9746y8gAAAABJRU5ErkJggg==";
@@ -1203,7 +1202,7 @@ test("MAT-03, MAT-15: preview attachments and act on the same inbox row with a m
     await expect(row).toHaveCount(0);
   } finally {
     if (sheet) await remove(owner, sheet);
-    await setting(admin, "mail.stalwart.mode", "off");
+    await setting(admin, "mail.native.mode", "off");
     await closeAccounts(accounts);
   }
 });

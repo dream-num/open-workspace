@@ -1,3 +1,6 @@
+import * as nodeCrypto from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { promisify } from "node:util";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { ImportSourceServer, MailImportView } from "@open-workspace/core/mail-import";
 import type {
@@ -32,7 +35,7 @@ export interface MailBindingRecord {
   /** The administrator’s current organization sending grant; a new assignment gets a new id. */
   senderGrant?: string;
   via?: string;
-  /** The leaver and immutable JMAP account identities for a retained, read-only Stalwart binding. */
+  /** The leaver and immutable mailbox identities for a retained, read-only organization mailbox binding. */
   retained?: RetainedMailAccess & { former: string };
   name?: string;
   /** `auth` is `oauth` for servers signed in to with a token (E3's second part); a password for applications otherwise. */
@@ -270,6 +273,117 @@ export interface MailHold {
   smtpStarted?: boolean;
 }
 
+/** Application-specific password record for external IMAP/POP/SMTP client authentication (never stores plaintext). */
+export interface MailAppPasswordRecord {
+  id: string;
+  workspace: string;
+  user: string;
+  name: string;
+  prefix: string;
+  secretHash: string;
+  createdAt: number;
+  lastUsedAt?: number;
+  revokedAt?: number;
+}
+
+export interface MailAppPasswordRow {
+  id: string;
+  workspace_id: string;
+  user_id: string;
+  name: string;
+  prefix: string;
+  secret_hash: string;
+  created_at: number | string;
+  last_used_at: number | string | null;
+  revoked_at: number | string | null;
+}
+
+export const appPasswordValues = (record: MailAppPasswordRecord) => [
+  record.id, record.workspace, record.user, record.name, record.prefix, record.secretHash,
+  record.createdAt, record.lastUsedAt ?? null, record.revokedAt ?? null,
+];
+
+export const appPasswordRow = (row: MailAppPasswordRow): MailAppPasswordRecord => ({
+  id: row.id,
+  workspace: row.workspace_id,
+  user: row.user_id,
+  name: row.name,
+  prefix: row.prefix,
+  secretHash: row.secret_hash,
+  createdAt: Number(row.created_at),
+  ...(row.last_used_at !== null && row.last_used_at !== undefined ? { lastUsedAt: Number(row.last_used_at) } : {}),
+  ...(row.revoked_at !== null && row.revoked_at !== undefined ? { revokedAt: Number(row.revoked_at) } : {}),
+});
+
+type NodeArgon2Callback = (
+  algorithm: "argon2d" | "argon2i" | "argon2id",
+  parameters: {
+    message: string | Uint8Array;
+    nonce: string | Uint8Array;
+    parallelism: number;
+    tagLength: number;
+    memory: number;
+    passes: number;
+  },
+  callback: (err: Error | null, derivedKey: Buffer) => void,
+) => void;
+
+const nodeArgon2 = (nodeCrypto as unknown as { argon2?: NodeArgon2Callback }).argon2;
+if (!nodeArgon2) {
+  throw new Error("Node.js 24 built-in crypto.argon2 is required.");
+}
+const argon2Async = promisify(nodeArgon2);
+const ARGON2ID_MEMORY_KIB = 19456;
+const ARGON2ID_PASSES = 2;
+const ARGON2ID_PARALLELISM = 1;
+const ARGON2ID_TAG_LENGTH = 32;
+
+/** Extracts the non-secret prefix used to index `mail_app_passwords` lookups. */
+export function extractAppPasswordPrefix(secret: string): string {
+  const match = /^(owap_[0-9a-f]{8})_/.exec(secret);
+  return match ? match[1] : secret.slice(0, 12);
+}
+
+/** Hashes an app password with Node 24's built-in Argon2id and returns a standard PHC string. */
+export async function hashAppPassword(secret: string): Promise<string> {
+  const nonce = randomBytes(16);
+  const derived = await argon2Async("argon2id", {
+    message: secret,
+    nonce,
+    memory: ARGON2ID_MEMORY_KIB,
+    passes: ARGON2ID_PASSES,
+    parallelism: ARGON2ID_PARALLELISM,
+    tagLength: ARGON2ID_TAG_LENGTH,
+  });
+  const saltB64 = nonce.toString("base64").replace(/=+$/, "");
+  const tagB64 = Buffer.from(derived).toString("base64").replace(/=+$/, "");
+  return `$argon2id$v=19$m=${ARGON2ID_MEMORY_KIB},t=${ARGON2ID_PASSES},p=${ARGON2ID_PARALLELISM}$${saltB64}$${tagB64}`;
+}
+
+/** Verifies an app password secret against a standard Argon2id PHC string in constant time. */
+export async function verifyAppPasswordHash(secret: string, phc: string): Promise<boolean> {
+  const match = /^\$argon2id\$v=19\$m=(\d+),t=(\d+),p=(\d+)\$([A-Za-z0-9+/=]+)\$([A-Za-z0-9+/=]+)$/.exec(phc);
+  if (!match) return false;
+  const memory = Number(match[1]);
+  const passes = Number(match[2]);
+  const parallelism = Number(match[3]);
+  if (!Number.isSafeInteger(memory) || memory < 1024 || memory > 524288) return false;
+  if (!Number.isSafeInteger(passes) || passes < 1 || passes > 64) return false;
+  if (!Number.isSafeInteger(parallelism) || parallelism < 1 || parallelism > 16) return false;
+  const nonce = Buffer.from(match[4], "base64");
+  const expected = Buffer.from(match[5], "base64");
+  if (nonce.length < 8 || expected.length < 16 || expected.length > 128) return false;
+  const actual = await argon2Async("argon2id", {
+    message: secret,
+    nonce,
+    memory,
+    passes,
+    parallelism,
+    tagLength: expected.length,
+  });
+  return timingSafeEqual(Buffer.from(actual), expected);
+}
+
 export interface MailRepository {
   hold(workspace: string, send: string): Promise<MailHold | undefined>;
   holdByTask(workspace: string, task: string): Promise<MailHold | undefined>;
@@ -349,6 +463,18 @@ export interface MailRepository {
   externalSync(workspace: string, user: string, address: string): Promise<MailExternalSyncRecord | undefined>;
   putExternalSync(record: MailExternalSyncRecord): Promise<void>;
   removeExternalSync(workspace: string, user: string, address: string): Promise<boolean>;
+  /** Decision 0105: per-user application passwords for external IMAP/POP/SMTP clients. */
+  listAppPasswords(workspace: string, user: string): Promise<MailAppPasswordRecord[]>;
+  appPasswordsByPrefix(prefix: string): Promise<MailAppPasswordRecord[]>;
+  createAppPassword(record: MailAppPasswordRecord): Promise<void>;
+  verifyAppPassword(prefix: string, secret: string): Promise<MailAppPasswordRecord | undefined>;
+  revokeAppPassword(workspace: string, user: string, id: string, revokedAt: number): Promise<boolean>;
+  revokeAllAppPasswords(workspace: string, user: string, revokedAt: number): Promise<number>;
+  touchAppPassword(workspace: string, id: string, usedAt: number): Promise<void>;
+  /** Cross-workspace lookups for internal mail-gateway routing/auth when workspace is inferred from address. */
+  bindingsByAddress(address: string): Promise<MailBindingRecord[]>;
+  sharedMailboxByAddress(address: string): Promise<SharedMailboxRecord[]>;
+  aliasByAddress(aliasAddress: string): Promise<MailAliasRecord[]>;
   atomically<T>(change: (store: MailRepository) => Promise<T>): Promise<T>;
 }
 

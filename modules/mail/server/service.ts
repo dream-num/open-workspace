@@ -6,7 +6,7 @@ import { undoPreferences } from "./undo-preferences.ts";
 import { reserveSmtpData, sendVersion, undoableMail, type SendCapability } from "./undo.ts";
 import { proofreadingChanges } from "./proofreading.ts";
 import { messageStars } from "./stars.ts";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { isIP, type LookupFunction } from "node:net";
 import type { Availability } from "@open-workspace/core/capability";
@@ -21,10 +21,10 @@ import { administers } from "@open-workspace/core/organization";
 import { grantedAdminPrivilege, stripAdminPrivilege, type AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import type { ConfirmedAct } from "@open-workspace/core/request";
 import {
-  appendLegalSignatureHtml, appendLegalSignatureText, cardLinksOf, finalDeliveryStatuses, isTestAddress, MAIL_ADDRESS as ADDRESS, MAILBOX_RESOURCE, MAIL_WRITING_USE, MAIL_TEST_COMMAND, MAIL_TEST_DOMAIN, MAIL_TEST_PEOPLE, mailAbilities, mailConditions, mailConnectKinds,
+  appendLegalSignatureHtml, appendLegalSignatureText, cardLinksOf, finalDeliveryStatuses, isSelfHostedProvider, isTestAddress, MAIL_ADDRESS as ADDRESS, MAILBOX_RESOURCE, MAIL_WRITING_USE, MAIL_TEST_COMMAND, MAIL_TEST_DOMAIN, MAIL_TEST_PEOPLE, mailAbilities, mailConditions, mailConnectKinds,
   renderMailMergeTemplate,
   type DeliverabilityRecordsAnswer, type DeliverabilityReport, type DeliverabilityTestSendOutcome,
-  type DeliveryRecord, type MailAbility, type MailAbilityState, type MailAccessPolicy, type MailAlias, type MailAttachment, type MailBlockedAction, type MailBlockedSender, type MailBulkRecipient, type MailBulkResultItem, type MailBulkSendOutcome, type MailboxAccess, type MailCard, type MailCardCheck, type MailCheck, type MailConnectKind, type MailConnectionTest, type MailDelivery, type MailDraft, type MailExternalPolicy, type MailExternalSync, type MailExternalSyncResult, type MailFolderList, type MailGatewayConfig, type MailLabel, type MailMessage, type MailMove, type MailOrgRule, type MailOrgRuleAction, type MailOrgRuleConditions, type MailOverview, type MailPreview, type MailProvider, type MailProviderKind, type MailRuleDirection, type MailSearch, type MailSecurityPolicy, type MailSpamAction, type MailStatus, type MailWritingInput, type Mailbox, type OutgoingMessage, type ReportedDelivery, type SendOutcome, type SharedMailbox,
+  type DeliveryRecord, type MailAbility, type MailAbilityState, type MailAccessPolicy, type MailAlias, type MailAppPassword, type MailAppPasswordCreated, type MailAttachment, type MailBlockedAction, type MailBlockedSender, type MailBulkRecipient, type MailBulkResultItem, type MailBulkSendOutcome, type MailboxAccess, type MailCard, type MailCardCheck, type MailCheck, type MailConnectKind, type MailConnectionTest, type MailDelivery, type MailDraft, type MailExternalPolicy, type MailExternalSync, type MailExternalSyncResult, type MailFolderList, type MailGatewayConfig, type MailLabel, type MailMessage, type MailMove, type MailOrgRule, type MailOrgRuleAction, type MailOrgRuleConditions, type MailOverview, type MailPreview, type MailProvider, type MailProviderKind, type MailRuleDirection, type MailSearch, type MailSecurityPolicy, type MailSpamAction, type MailStatus, type MailWritingInput, type Mailbox, type OutgoingMessage, type ReportedDelivery, type SelfHostedProviderKind, type SendOutcome, type SharedMailbox,
 } from "@open-workspace/mail-contracts";
 import { signatureChanged, type SignatureUpdate } from "@open-workspace/mail-contracts/signature";
 import { vacationChanged, type VacationUpdate } from "@open-workspace/mail-contracts/vacation";
@@ -56,8 +56,8 @@ import type { TrustedDomains } from "@open-workspace/server-core/trusted-domains
 import type { FlowTaskReviewers, OrganizationTaskReview, ServiceAccounts } from "@open-workspace/server-core/service-accounts";
 import { confirmedActOf, holdToConfirmed, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
-import type { StalwartClient, stalwartProvider } from "./providers/stalwart.ts";
-import type { ImapFeatures, MailBindingRecord, MailDeliverySearch, MailRepository, MailSendRecord } from "./repository.ts";
+import type { SelfHostedMailBackend, SelfHostedMailboxClient } from "./providers/backend.ts";
+import { hashAppPassword, type ImapFeatures, type MailBindingRecord, type MailDeliverySearch, type MailRepository, type MailSendRecord } from "./repository.ts";
 import type { MailRegions } from "./residency.ts";
 
 /*
@@ -67,7 +67,7 @@ import type { MailRegions } from "./residency.ts";
  * instance must refuse (MAT-01). Web Mail, sending once and the stored bindings come with E2.
  */
 
-const ownsSettings = (row: MailBindingRecord) => row.provider === "stalwart" && row.state === "active" && !row.via && (!row.kind || row.kind === "personal");
+const ownsSettings = (row: MailBindingRecord) => isSelfHostedProvider(row.provider) && row.state === "active" && !row.via && (!row.kind || row.kind === "personal");
 
 /** Where the test sends to check that mail leaves no further than the demonstration domain: `.invalid` never resolves. */
 export const OUTSIDE_ADDRESS = "check@outside.invalid";
@@ -222,7 +222,7 @@ function labelName(name: string) {
 }
 
 export const activeOrganizationSender = (binding: MailBindingRecord) =>
-  binding.provider === "stalwart" && binding.kind === "organization-sender" && binding.state === "active" && !!binding.senderGrant;
+  isSelfHostedProvider(binding.provider) && binding.kind === "organization-sender" && binding.state === "active" && !!binding.senderGrant;
 
 export function createMail(deps: {
   undo?: { tasks: Tasks; cipher: Sealer };
@@ -230,9 +230,9 @@ export function createMail(deps: {
   configuration?: ConfigurationService;
   models?: Pick<ModelService, "generate" | "available">;
   registry?: Pick<CapabilityRegistry, "check">;
-  provider: ReturnType<typeof stalwartProvider>;
+  provider: SelfHostedMailBackend;
   /** E3: the providers of the mailboxes people connect themselves, and those connections. */
-  providers?: Partial<Record<Exclude<MailProviderKind, "stalwart">, MailProvider>>;
+  providers?: Partial<Record<Exclude<MailProviderKind, SelfHostedProviderKind>, MailProvider>>;
   accounts?: MailAccounts;
   serviceAccounts?: ServiceAccounts;
   memberships?: Pick<Memberships, "of" | "withTransactionReads" | "domainOwner" | "expandGroupAddresses" | "deliverToGroup">;
@@ -265,6 +265,8 @@ export function createMail(deps: {
   aiDisclosure?: AiDisclosurePort;
 }) {
   const { settings, provider, repository } = deps;
+  const kindOf = async (workspace: string): Promise<SelfHostedProviderKind> =>
+    (provider as { kindOf?(w: string): Promise<SelfHostedProviderKind> }).kindOf?.(workspace) ?? provider.kind;
   const undoPreference = undoPreferences(deps.configuration, deps.events);
   const now = deps.now ?? Date.now;
   const setMessageStar = messageStars(repository, deps.events, now);
@@ -274,23 +276,23 @@ export function createMail(deps: {
   /** Why a provider cannot do something, as each declares it (COM-08). */
   const REASONS: Partial<Record<MailProviderKind, Partial<Record<string, string>>>> = { gmail: gmailReasons, microsoft: microsoftReasons, imap: imapReasons };
   function providerFor(kind: MailProviderKind): MailProvider {
-    if (kind === "stalwart") return provider;
+    if (isSelfHostedProvider(kind)) return provider;
     const found = deps.providers?.[kind];
     if (!found) throw new WorkspaceError("not_configured", `This server does not reach ${kind} mailboxes.`);
     return found;
   }
   /** G7: what a provider keeps of time and language, and where, as it declares it (GLB-054). */
   const regionalOf = (kind: MailProviderKind) => {
-    const regional = (kind === "stalwart" ? provider : deps.providers?.[kind])?.regional;
+    const regional = (isSelfHostedProvider(kind) ? provider : deps.providers?.[kind])?.regional;
     return regional ? { regional } : {};
   };
   /** The same, with the region it keeps this organization's mail in and whether its policy allows that, as the menu shows it. */
   const regionalFor = async (context: ExecutionContext, kind: MailProviderKind) => {
-    const declared = (kind === "stalwart" ? provider : deps.providers?.[kind])?.regional;
+    const declared = (isSelfHostedProvider(kind) ? provider : deps.providers?.[kind])?.regional;
     const placed = deps.regions ? await deps.regions.of(context, kind) : {};
     return declared ? { regional: { ...declared, ...placed } } : {};
   };
-  const abilitiesOf = (kind: MailProviderKind, features?: ImapFeatures): MailAbilityState[] => kind === "stalwart" ? abilities(true) : mailAbilities.map((ability) => {
+  const abilitiesOf = (kind: MailProviderKind, features?: ImapFeatures): MailAbilityState[] => isSelfHostedProvider(kind) ? abilities(true) : mailAbilities.map((ability) => {
     const found = deps.providers?.[kind];
     const discover = kind === "imap" && (ability === "push" || ability === "drafts" || ability === "archive" || ability === "trash");
     if (discover && !features) return { ability, available: false, reason: "Use Add another mailbox, choose Other mail (IMAP) and reconnect this address to check its server features." };
@@ -301,7 +303,7 @@ export function createMail(deps: {
   function abilities(on: boolean): MailAbilityState[] {
     return mailAbilities.map((ability) => on && provider.abilities[ability]
       ? { ability, available: true }
-      : { ability, available: false, reason: on ? "Stalwart does not offer it." : "The organization's mail server is not set up or does not answer." });
+      : { ability, available: false, reason: on ? "The mail server does not offer it." : "The organization's mail server is not set up or does not answer." });
   }
 
   async function status(context: ExecutionContext): Promise<MailStatus> {
@@ -324,11 +326,12 @@ export function createMail(deps: {
       };
     }
     const state = await provider.state(context.workspace);
-    return { selfHosted, mode, configured: state.configured, ready: state.ready, ...(state.reason ? { reason: state.reason } : {}), provider: "stalwart", abilities: abilities(state.ready), ...connect, ...extra };
+    const selfHostedKind = await kindOf(context.workspace);
+    return { selfHosted, mode, configured: state.configured, ready: state.ready, ...(state.reason ? { reason: state.reason } : {}), provider: selfHostedKind, abilities: abilities(state.ready), ...connect, ...extra };
   }
 
   /** The demonstration mailboxes, Alice first, as the instance holds them. */
-  async function testMailboxes(client: StalwartClient) {
+  async function testMailboxes(client: SelfHostedMailboxClient) {
     const order = MAIL_TEST_PEOPLE.map((person) => `${person.local}@${MAIL_TEST_DOMAIN}`);
     const rank = (address: string) => order.includes(address) ? order.indexOf(address) : order.length;
     return (await client.accounts()).filter((account) => isTestAddress(account.address))
@@ -345,8 +348,8 @@ export function createMail(deps: {
   async function configured(context: ExecutionContext) {
     if (await settings.mode(context.workspace) === "off") throw new WorkspaceError("not_configured", "The organization has no mail server. An administrator sets one in Admin › Apps › Mail.");
   }
-  const conditions = (kind: MailProviderKind = "stalwart") => mailConditions.map((condition) => {
-    const reason = (kind === "stalwart" ? provider : deps.providers?.[kind])?.unsupportedConditions?.[condition];
+  const conditions = (kind: MailProviderKind) => mailConditions.map((condition) => {
+    const reason = (isSelfHostedProvider(kind) ? provider : deps.providers?.[kind])?.unsupportedConditions?.[condition];
     return reason ? { condition, available: false, reason } : { condition, available: true };
   });
 
@@ -357,13 +360,14 @@ export function createMail(deps: {
   async function personal(context: ExecutionContext): Promise<Mailbox[]> {
     if (context.actor.kind === "service") return [];
     const mode = await settings.mode(context.workspace);
+    const selfHostedKind = await kindOf(context.workspace);
     const found: Mailbox[] = [];
-    const own = await regionalFor(context, "stalwart");
+    const own = await regionalFor(context, selfHostedKind);
     const bindings = await repository.bindings(context.workspace, context.actor.id);
     const owned = new Set(bindings.filter(ownsSettings).map(row => row.address));
     const add = (address: string, name: string) => {
       if (!found.some((mailbox) => mailbox.address === address)) {
-        found.push({ address, name, provider: "stalwart", kind: "personal", ...(owned.has(address) && { personalSettings: true }), rights: { read: true, sendAs: true, manage: true }, conditions: conditions(), abilities: abilitiesOf("stalwart"), ...own });
+        found.push({ address, name, provider: selfHostedKind, kind: "personal", ...(owned.has(address) && { personalSettings: true }), rights: { read: true, sendAs: true, manage: true }, conditions: conditions(selfHostedKind), abilities: abilitiesOf(selfHostedKind), ...own });
       }
     };
     if (mode === "test" && isAdministrator(context)) {
@@ -372,12 +376,12 @@ export function createMail(deps: {
     }
     if (mode !== "off") for (const binding of bindings) {
       if (ownsSettings(binding)) add(binding.address, context.actor.name || binding.address);
-      if (binding.provider === "stalwart" && binding.kind === "delegated" && binding.retained && owned.has(binding.via ?? "")) {
+      if (isSelfHostedProvider(binding.provider) && binding.kind === "delegated" && binding.retained && owned.has(binding.via ?? "")) {
         const writable = ["sharedMailboxes", "sendAs", "manageAccounts", "drafts", "labels", "archive", "trash", "deliveryStatus", "stars"];
-        const available = abilitiesOf("stalwart").map(entry => writable.includes(entry.ability)
+        const available = abilitiesOf(selfHostedKind).map(entry => writable.includes(entry.ability)
           ? { ...entry, available: false, reason: "This retained mailbox is read-only." } : entry);
-        found.push({ address: binding.address, name: binding.address, provider: "stalwart", kind: "delegated",
-          rights: { read: true, sendAs: false, manage: false }, conditions: conditions(), abilities: available, ...own });
+        found.push({ address: binding.address, name: binding.address, provider: binding.provider, kind: "delegated",
+          rights: { read: true, sendAs: false, manage: false }, conditions: conditions(selfHostedKind), abilities: available, ...own });
       }
     }
     // E3 / BP40: the mailboxes the person connected at Gmail, Microsoft 365 or by IMAP, after the organization's own; one that
@@ -389,7 +393,7 @@ export function createMail(deps: {
       ...(entry.cursor ? { cursor: entry.cursor } : {}), ...(entry.lastError ? { lastError: entry.lastError } : {}), updatedAt: entry.updatedAt,
     } satisfies MailExternalSync]));
     for (const binding of bindings) {
-      if (binding.provider === "stalwart" || binding.kind === "organization-sender" || found.some((mailbox) => mailbox.address === binding.address)) continue;
+      if (isSelfHostedProvider(binding.provider) || binding.kind === "organization-sender" || found.some((mailbox) => mailbox.address === binding.address)) continue;
       const kind = binding.kind ?? "personal";
       const sync = syncByAddress.get(binding.address);
       found.push({
@@ -408,23 +412,24 @@ export function createMail(deps: {
     if (context.actor.kind === "service") return [];
     const own = await personal(context);
     const shared: Mailbox[] = [];
+    const selfHostedKind = await kindOf(context.workspace);
     for (const member of await repository.memberships(context.workspace, context.actor.id)) {
       if (!member.read || own.some((mailbox) => mailbox.address === member.address)) continue;
       const record = await repository.sharedMailbox(context.workspace, member.address);
       if (!record) continue;
       if (await settings.mode(context.workspace) === "off") continue;
-      shared.push({ address: record.address, name: record.name, provider: record.provider, kind: "shared", rights: { read: member.read, sendAs: member.sendAs, manage: member.manage }, conditions: conditions(), abilities: abilitiesOf("stalwart"), ...await regionalFor(context, "stalwart") });
+      shared.push({ address: record.address, name: record.name, provider: record.provider, kind: "shared", rights: { read: member.read, sendAs: member.sendAs, manage: member.manage }, conditions: conditions(selfHostedKind), abilities: abilitiesOf(selfHostedKind), ...await regionalFor(context, selfHostedKind) });
     }
     return [...own, ...shared];
   }
 
-  async function ownStalwartMailbox(context: ExecutionContext, address: string) {
+  async function ownOrganizationMailbox(context: ExecutionContext, address: string) {
     const rows = await repository.bindings(context.workspace, context.actor.id);
     const own = rows.some(row => row.address === address && ownsSettings(row));
     if (!own || await settings.mode(context.workspace) === "off") {
-      throw new WorkspaceError("forbidden", "Settings require your own active Stalwart mailbox.");
+      throw new WorkspaceError("forbidden", "Settings require your own active organization mailbox.");
     }
-    await deps.regions?.check(context, "stalwart");
+    await deps.regions?.check(context, await kindOf(context.workspace));
   }
 
   /** The stored mailbox through which a person reaches shared ones at the provider: their first own one there. */
@@ -441,7 +446,7 @@ export function createMail(deps: {
     const wanted = address.trim().toLowerCase();
     const own = await personal(context);
     const mine = own.find((mailbox) => mailbox.address === wanted);
-    if (mine && mine.provider !== "stalwart") {
+    if (mine && !isSelfHostedProvider(mine.provider)) {
       if (!await settings.externalAccountsAllowed(context.workspace)) {
         throw new WorkspaceError("forbidden", "External mail accounts are disabled by your organization administrator.", { detail: { reason: "EXTERNAL_ACCOUNTS_DISABLED", provider: mine.provider } });
       }
@@ -454,14 +459,14 @@ export function createMail(deps: {
       const binding = (await repository.bindings(context.workspace, context.actor.id)).find((entry) => entry.address === wanted);
       throw reconnectError(wanted, binding?.reason);
     }
-    if (mine && mine.provider !== "stalwart") {
+    if (mine && !isSelfHostedProvider(mine.provider)) {
       const binding = (await repository.bindings(context.workspace, context.actor.id)).find((entry) => entry.address === wanted);
       return { mailbox: mine, access: { address: wanted, owner: context.actor.id, ...(binding?.via ? { via: binding.via } : {}) } };
     }
     if (mine?.kind === "delegated") {
       if (need !== "read") throw new WorkspaceError("forbidden", "This retained mailbox is read-only.");
       const bindings = await repository.bindings(context.workspace, context.actor.id);
-      const binding = bindings.find(row => row.address === wanted && row.provider === "stalwart" && row.kind === "delegated");
+      const binding = bindings.find(row => row.address === wanted && isSelfHostedProvider(row.provider) && row.kind === "delegated");
       if (!binding?.retained || !binding.via || !bindings.some(row => row.address === binding.via && ownsSettings(row))) {
         throw new WorkspaceError("forbidden", "The successor no longer has this retained mailbox.");
       }
@@ -479,8 +484,9 @@ export function createMail(deps: {
     if (need === "sendAs" && !member.sendAs) throw new WorkspaceError("forbidden", `You may read ${wanted} but not send as it. Someone who manages it can let you.`);
     const via = await viaOf(context.workspace, context.actor.id) ?? own[0]?.address;
     if (!via) throw new WorkspaceError("precondition_failed", `You reach ${wanted} through a mailbox of your own on the organization's mail server, and you have none. An administrator gives you one in Admin › Apps › Mail.`);
+    const selfHostedKind = await kindOf(context.workspace);
     return {
-      mailbox: { address: record.address, name: record.name, provider: record.provider, kind: "shared", rights: { read: member.read, sendAs: member.sendAs, manage: member.manage }, conditions: conditions(), abilities: abilitiesOf("stalwart"), ...regionalOf("stalwart") },
+      mailbox: { address: record.address, name: record.name, provider: record.provider, kind: "shared", rights: { read: member.read, sendAs: member.sendAs, manage: member.manage }, conditions: conditions(selfHostedKind), abilities: abilitiesOf(selfHostedKind), ...regionalOf(selfHostedKind) },
       access: { address: wanted, via },
     };
   }
@@ -846,9 +852,9 @@ export function createMail(deps: {
         const current = await newSender(context, input);
         holdToConfirmed(context, confirmedSend(from, message, current.senderGrant));
       } : undefined;
-      // BP22: organization-wide outgoing SMTP gateway for external recipients when enabled on Stalwart.
+      // BP22: organization-wide outgoing SMTP gateway for external recipients when enabled on the organization mail server.
       const beforeSmtpData = options.dispatch ? () => reserveSmtpData(repository, context.workspace, id) : undefined;
-      const gateway = target.mailbox.provider === "stalwart" ? await settings.gateway(context.workspace) : undefined;
+      const gateway = isSelfHostedProvider(target.mailbox.provider) ? await settings.gateway(context.workspace) : undefined;
       const allRecipients = [...new Set([...effectiveMessage.to, ...effectiveMessage.cc ?? [], ...effectiveMessage.bcc ?? []])];
       if (uniqueMatchedGroups.length > 0 && allRecipients.length === 0) {
         // All matched groups were held for moderation, archive-only, or had no deliverable member addresses.
@@ -873,7 +879,7 @@ export function createMail(deps: {
             recipients: gwOutcomes,
           };
         } else if (gateway?.enabled && gateway.host && routedExternal.length > 0 && localRecipients.length > 0) {
-          // Mixed send: deliver only local recipients via Stalwart and external recipients once via the pinned SMTP gateway.
+          // Mixed send: deliver only local recipients via the native mail server and external recipients once via the pinned SMTP gateway.
           const pinned = await resolveGatewayHost(gateway.host, { allowLoopback: await settings.mode(context.workspace) === "test" });
           const localSet = new Set(localRecipients.map((addr) => addr.toLowerCase()));
           const localTo = effectiveMessage.to.filter((addr) => localSet.has(addr.toLowerCase()));
@@ -999,7 +1005,7 @@ export function createMail(deps: {
   // --- E2: drafts, labels, archive and the Trash, counts, new mail (MAIL-023) ----------------------------------------
 
   /** Why a provider cannot do something, as it declares it (COM-08). */
-  const reasonOf = (kind: MailProviderKind, ability: MailAbility) => REASONS[kind]?.[ability] ?? (kind === "stalwart" ? "Stalwart does not offer it." : "This provider does not offer it.");
+  const reasonOf = (kind: MailProviderKind, ability: MailAbility) => REASONS[kind]?.[ability] ?? (isSelfHostedProvider(kind) ? "The organization's mail server does not offer it." : "This provider does not offer it.");
   /** What a provider does for an ability, or `unsupported` with why where it does not. */
   function able<K extends "star" | "folders" | "createLabel" | "renameLabel" | "deleteLabel" | "label" | "move" | "saveDraft" | "discardDraft">(mailbox: Mailbox, ability: MailAbility, method: K): NonNullable<MailProvider[K]> {
     const found = providerFor(mailbox.provider);
@@ -1049,7 +1055,7 @@ export function createMail(deps: {
     const grant = bindings.find(row => activeOrganizationSender(row) && row.address === address)?.senderGrant;
     if (!grant)
       throw new WorkspaceError("forbidden", "This service account has no sending grant for that mailbox.");
-    return { mailbox: { address, name: address, provider: "stalwart", kind: "personal", rights: { read: false, sendAs: true, manage: false } }, access: { address }, senderGrant: { grant, review } };
+    return { mailbox: { address, name: address, provider: await kindOf(context.workspace), kind: "personal", rights: { read: false, sendAs: true, manage: false } }, access: { address }, senderGrant: { grant, review } };
   }
 
   async function composedFiles(context: ExecutionContext, target: Target, input: SendInput) {
@@ -1524,7 +1530,7 @@ export function createMail(deps: {
         overview.verifiedDomains = verifiedDomains;
       }
       if (current.mode === "test") overview.testMailboxes = await testMailboxes(client);
-      const bindings = (await repository.bindings(context.workspace)).filter((binding) => binding.provider === "stalwart");
+      const bindings = (await repository.bindings(context.workspace)).filter((binding) => isSelfHostedProvider(binding.provider));
       const senders = bindings.filter(row => row.kind === "organization-sender");
       const personal = bindings.filter(row => row.kind !== "organization-sender");
       const names = await namesOf(context.workspace, personal.map(binding => binding.user));
@@ -1549,7 +1555,7 @@ export function createMail(deps: {
       const effectiveFolder = query.folder ?? "inbox";
       const { fileLinkHeaders, ...page } = await providerFor(mailbox.provider).search(context.workspace, access, { ...query, folder: effectiveFolder, limit: Math.min(Math.max(input.limit ?? 50, 1), 100) });
       // BP22: enforce personal blocked senders only on the caller's own personal mailbox Inbox (never mutate shared or delegated mailboxes).
-      if (effectiveFolder === "inbox" && !query.label && page.messages.length && mailbox.provider === "stalwart" && mailbox.kind === "personal") {
+      if (effectiveFolder === "inbox" && !query.label && page.messages.length && isSelfHostedProvider(mailbox.provider) && mailbox.kind === "personal") {
         const blocked = await repository.blockedSenders(context.workspace, context.actor.id);
         if (blocked.length) {
           const toSpam: string[] = [];
@@ -1883,15 +1889,15 @@ export function createMail(deps: {
 
     async vacationGet(context: ExecutionContext, mailbox: string) {
       const address = mailbox.trim().toLowerCase();
-      await ownStalwartMailbox(context, address);
+      await ownOrganizationMailbox(context, address);
       const client = await provider.client(context.workspace);
       const reply = await (await client.vacation(address)).get();
-      await ownStalwartMailbox(context, address);
+      await ownOrganizationMailbox(context, address);
       return reply;
     },
     async vacationUpdate(context: ExecutionContext, input: VacationUpdate) {
       const address = input.mailbox.trim().toLowerCase();
-      const authorize = () => ownStalwartMailbox(context, address);
+      const authorize = () => ownOrganizationMailbox(context, address);
       await authorize();
       const client = await provider.client(context.workspace);
       const reply = await (await client.vacation(address)).update(input, authorize);
@@ -1901,7 +1907,7 @@ export function createMail(deps: {
     },
     async signatureGet(context: ExecutionContext, mailbox: string) {
       const address = mailbox.trim().toLowerCase();
-      const authorize = () => ownStalwartMailbox(context, address);
+      const authorize = () => ownOrganizationMailbox(context, address);
       await authorize();
       const client = await provider.client(context.workspace);
       const signature = await (await client.signature(address)).get();
@@ -1910,7 +1916,7 @@ export function createMail(deps: {
     },
     async signatureUpdate(context: ExecutionContext, input: SignatureUpdate) {
       const address = input.mailbox.trim().toLowerCase();
-      const authorize = () => ownStalwartMailbox(context, address);
+      const authorize = () => ownOrganizationMailbox(context, address);
       await authorize();
       const client = await provider.client(context.workspace);
       const signature = await (await client.signature(address)).set(input.expectedState, input.text, authorize);
@@ -2022,8 +2028,9 @@ export function createMail(deps: {
       if (await repository.sharedMailbox(context.workspace, address)) throw new WorkspaceError("conflict", `The organization has the shared mailbox ${address} already.`);
       if ((await repository.bindings(context.workspace)).some((binding) => binding.address === address)) throw new WorkspaceError("conflict", `${address} is a person's mailbox.`);
       const name = input.name?.trim() || address.slice(0, address.indexOf("@"));
+      const selfHostedKind = await kindOf(context.workspace);
       await provider.createShared(context.workspace, address, name);
-      if (!await repository.addSharedMailbox({ workspace: context.workspace, address, name, provider: "stalwart", createdBy: context.actor.id, createdAt: now() })) {
+      if (!await repository.addSharedMailbox({ workspace: context.workspace, address, name, provider: selfHostedKind, createdBy: context.actor.id, createdAt: now() })) {
         throw new WorkspaceError("conflict", `The organization has the shared mailbox ${address} already.`);
       }
       await deps.events?.publish(context, "mail.shared.created", { address, name }, { subject: address });
@@ -2070,7 +2077,8 @@ export function createMail(deps: {
     async retain(context: ExecutionContext, input: { former: string; successor: string; address: string; via: string }) {
       administrator(context, "retain a leaver's mailbox");
       await configured(context);
-      await deps.regions?.check(context, "stalwart");
+      const selfHostedKind = await kindOf(context.workspace);
+      await deps.regions?.check(context, selfHostedKind);
       const address = input.address.trim().toLowerCase();
       const via = input.via.trim().toLowerCase();
       if (!ADDRESS.test(address) || !ADDRESS.test(via) || address === via || input.former === input.successor) {
@@ -2105,7 +2113,7 @@ export function createMail(deps: {
           return;
         }
         if (!await store.removeBinding(context.workspace, input.former, address)) throw new WorkspaceError("conflict", "The original binding changed during retention.");
-        await store.putBinding({ workspace: context.workspace, user: input.successor, address, via, provider: "stalwart", state: "active", kind: "delegated", retained: { ...providerAccess, former: input.former }, createdAt: now() });
+        await store.putBinding({ workspace: context.workspace, user: input.successor, address, via, provider: selfHostedKind, state: "active", kind: "delegated", retained: { ...providerAccess, former: input.former }, createdAt: now() });
         await deps.events?.publish(context, "mail.mailbox.retained", result, { subject: address });
       });
       return result;
@@ -2121,17 +2129,18 @@ export function createMail(deps: {
         if (!await provider.hasMailbox(context.workspace, address)) throw new WorkspaceError("not_found", `The mail server has no mailbox ${address}. Its accounts are counted in Admin › Apps › Mail.`);
       }
       await repository.atomically(async store => {
+        const selfHostedKind = await kindOf(context.workspace);
         const rows = await store.bindings(context.workspace);
         if (input.bound) {
           if (rows.some(row => row.address === address && row.kind === "organization-sender")) throw new WorkspaceError("conflict", "Remove the organization sending grant before assigning this mailbox to a person.");
           if (rows.some(row => row.retained && (row.address === address || (row.via === address && row.user !== input.user)))) {
             throw new WorkspaceError("conflict", "This address is part of a retained mailbox grant.");
           }
-          if (rows.some(row => row.user === input.user && row.address === address && row.provider !== "stalwart")) {
+          if (rows.some(row => row.user === input.user && row.address === address && !isSelfHostedProvider(row.provider))) {
             throw new WorkspaceError("conflict", `${input.user} connected ${address} at another provider themselves.`);
           }
-          await store.putBinding({ workspace: context.workspace, user: input.user, address, provider: "stalwart", state: "active", createdAt: now() });
-        } else if (!rows.some(row => row.user === input.user && row.address === address && row.provider === "stalwart" && row.kind !== "organization-sender") || !await store.removeBinding(context.workspace, input.user, address)) {
+          await store.putBinding({ workspace: context.workspace, user: input.user, address, provider: selfHostedKind, state: "active", createdAt: now() });
+        } else if (!rows.some(row => row.user === input.user && row.address === address && isSelfHostedProvider(row.provider) && row.kind !== "organization-sender") || !await store.removeBinding(context.workspace, input.user, address)) {
           throw new WorkspaceError("not_found", `${input.user} does not have ${address}.`);
         }
         await deps.events?.publish(context, "mail.binding.changed", { user: input.user, address, bound: input.bound }, { subject: address });
@@ -2180,7 +2189,7 @@ export function createMail(deps: {
         if (input.bound) {
           if (rows.some(row => row.address === address || row.via === address) || await store.sharedMailbox(context.workspace, address))
             throw new WorkspaceError("conflict", "Choose a dedicated mailbox that has no personal, shared or service account binding.");
-          await store.putBinding({ workspace: context.workspace, user: input.serviceAccount, address, kind: "organization-sender", senderGrant: randomUUID(), provider: "stalwart", state: "active", createdAt: now() });
+          await store.putBinding({ workspace: context.workspace, user: input.serviceAccount, address, kind: "organization-sender", senderGrant: randomUUID(), provider: await kindOf(context.workspace), state: "active", createdAt: now() });
         } else await store.removeBinding(context.workspace, input.serviceAccount, address);
         await deps.events?.publish(context, "mail.sender.changed", { ...input, address }, { subject: address });
       });
@@ -2201,7 +2210,7 @@ export function createMail(deps: {
           return false;
         }
       };
-      let client: StalwartClient | undefined;
+      let client: SelfHostedMailboxClient | undefined;
       const reached = await step("session", async () => {
         client = await provider.client(context.workspace);
         const domains = await client.domains();
@@ -2247,7 +2256,7 @@ export function createMail(deps: {
       return { ok, mode, checks };
     },
 
-    // --- BP22: Mail core on Stalwart (D1 14 parity rows) ----------------------------------------------------------
+    // --- BP22: Mail core on the native mail engine (D1 14 parity rows) --------------------------------------------
 
     /** Lists mailbox aliases: for a specific mailbox the caller may read, or all org aliases for administrators. */
     async aliasList(context: ExecutionContext, input: { mailbox?: string } = {}): Promise<{ aliases: MailAlias[] }> {
@@ -2267,7 +2276,7 @@ export function createMail(deps: {
       return { aliases: rows.map(({ alias, mailbox, createdBy, createdAt }) => ({ alias, mailbox, createdBy, createdAt })) };
     },
 
-    /** Adds an alias address pointing to a primary Stalwart mailbox and updates Stalwart's account emails. */
+    /** Adds an alias address pointing to a primary organization mailbox and updates delivery routing. */
     async aliasAdd(context: ExecutionContext, input: { alias: string; mailbox: string }): Promise<{ alias: MailAlias }> {
       administrator(context, "manage mailbox aliases");
       await configured(context);
@@ -2296,7 +2305,7 @@ export function createMail(deps: {
       return { alias: { alias, mailbox, createdBy: record.createdBy, createdAt: record.createdAt } };
     },
 
-    /** Removes an alias address from a primary Stalwart mailbox. */
+    /** Removes an alias address from a primary organization mailbox. */
     async aliasRemove(context: ExecutionContext, input: { alias: string }): Promise<{ alias: string; mailbox: string; removed: boolean }> {
       administrator(context, "manage mailbox aliases");
       const alias = input.alias.trim().toLowerCase();
@@ -2326,7 +2335,7 @@ export function createMail(deps: {
         username = mailbox.address;
       } else {
         const mine = await mailboxes(context);
-        username = mine.find((m) => m.provider === "stalwart" && m.kind === "personal")?.address;
+        username = mine.find((m) => isSelfHostedProvider(m.provider) && m.kind === "personal")?.address;
       }
       const rawUrl = await settings.address(context.workspace);
       let host: string | undefined;
@@ -2406,8 +2415,8 @@ export function createMail(deps: {
      */
     async externalSync(context: ExecutionContext, input: { mailbox: string }): Promise<MailExternalSyncResult> {
       const { mailbox, access } = await use(context, input.mailbox, "read");
-      if (mailbox.provider === "stalwart") {
-        throw new WorkspaceError("invalid_input", `${mailbox.address} is an organization Stalwart mailbox; external sync applies only to connected Gmail, Microsoft 365, and IMAP accounts.`);
+      if (isSelfHostedProvider(mailbox.provider)) {
+        throw new WorkspaceError("invalid_input", `${mailbox.address} is an organization mailbox; external sync applies only to connected Gmail, Microsoft 365, and IMAP accounts.`);
       }
       await deps.regions?.check(context, mailbox.provider);
       const targetProvider = providerFor(mailbox.provider);
@@ -2792,7 +2801,7 @@ export function createMail(deps: {
       return { batchId, mailbox: target.mailbox.address, total: results.length, sent, failed, results };
     },
 
-    /** Provisions a domain-bound Stalwart user mailbox and binds it to an organization member. For administrators. */
+    /** Provisions a domain-bound organization user mailbox and binds it to an organization member. For administrators. */
     async mailboxCreate(context: ExecutionContext, input: { user: string; address: string; name?: string; requireVerifiedDomain?: boolean }): Promise<{ user: string; address: string; domain: string; verifiedDomain: boolean; bound: boolean }> {
       administrator(context, "provision organization mailboxes");
       await configured(context);
@@ -2812,7 +2821,7 @@ export function createMail(deps: {
     },
 
     /**
-     * Evaluates and delivers an inbound message through the Stalwart security & filtering pipeline:
+     * Evaluates and delivers an inbound message through the native mail security & filtering pipeline:
      * enforces 50 MB inbound attachment limit, malware/EICAR blocking, spam scoring & quarantine/spam routing,
      * organization inbound filtering rules, alias resolution, and personal sender blocking.
      */
@@ -2924,7 +2933,7 @@ export function createMail(deps: {
       }
 
       // 5. Evaluate personal blocked senders for the target mailbox owner(s) only.
-      const ownerBindings = (await repository.bindings(context.workspace)).filter((b) => b.provider === "stalwart" && b.address === deliveryMailbox && b.state === "active");
+      const ownerBindings = (await repository.bindings(context.workspace)).filter((b) => isSelfHostedProvider(b.provider) && b.address === deliveryMailbox && b.state === "active");
       const ownerUsers = new Set(ownerBindings.map((b) => b.user));
       if (ownerUsers.size === 0 && await settings.mode(context.workspace) === "test" && isTestAddress(deliveryMailbox) && context.actor.kind === "person") {
         ownerUsers.add(context.actor.id);
@@ -2995,7 +3004,7 @@ export function createMail(deps: {
 
     // --- BP42: Mail deliverability (live DNS verification, copy-paste DNS records, outside test send) ---
 
-    /** Builds copy-paste DNS records tailored to an organization's domain, mail host, and Stalwart DKIM keys. */
+    /** Builds copy-paste DNS records tailored to an organization's domain, mail host, and active DKIM keys. */
     async deliverabilityRecords(context: ExecutionContext, input: {
       domain?: string; mailHost?: string; outboundIp?: string; dkimSelector?: string;
     } = {}): Promise<DeliverabilityRecordsAnswer> {
@@ -3048,7 +3057,7 @@ export function createMail(deps: {
       return report;
     },
 
-    /** Sends an outbound diagnostic test email via Stalwart or the organization's outgoing SMTP gateway. */
+    /** Sends an outbound diagnostic test email via the native mail server or the organization's outgoing SMTP gateway. */
     async deliverabilityTestSend(context: ExecutionContext, input: {
       to: string; from?: string; domain?: string; subject?: string;
     }): Promise<DeliverabilityTestSendOutcome> {
@@ -3070,7 +3079,7 @@ export function createMail(deps: {
         targetDomain = input.domain;
       }
 
-      // Enforces positive organization/Stalwart domain ownership and fails closed on ownership lookup errors.
+      // Enforces positive organization/mail-server domain ownership and fails closed on ownership lookup errors.
       const info = await resolveDeliverabilityContext(context, { domain: targetDomain });
       const domain = info.domain;
       from ??= `no-reply@${domain}`;
@@ -3134,9 +3143,10 @@ export function createMail(deps: {
 
       const mode = await settings.mode(context.workspace);
       if (mode === "off") {
-        throw new WorkspaceError("not_configured", "Configure Stalwart or an outgoing SMTP gateway in Admin › Apps › Mail before sending a diagnostic test email.");
+        throw new WorkspaceError("not_configured", "Configure the organization mail server or an outgoing SMTP gateway in Admin › Apps › Mail before sending a diagnostic test email.");
       }
       const client = await provider.client(context.workspace);
+      const selfHostedKind = await kindOf(context.workspace);
       try {
         const submitted = await client.submitOwn({
           from: { address: from, name: "Open Workspace Deliverability Test" },
@@ -3144,14 +3154,14 @@ export function createMail(deps: {
           subject,
           text,
         });
-        const detail = `Submitted to Stalwart for ${to} (submission ${submitted.submission}).`;
-        await deps.events?.publish(context, "mail.deliverability.tested", { domain, from, to, route: "stalwart", ok: true });
+        const detail = `Submitted to the mail server for ${to} (submission ${submitted.submission}).`;
+        await deps.events?.publish(context, "mail.deliverability.tested", { domain, from, to, route: selfHostedKind, ok: true });
         return {
           ok: true,
           from,
           to,
           domain,
-          route: "stalwart",
+          route: selfHostedKind,
           messageId,
           submission: submitted.submission,
           envId: submitted.envId,
@@ -3162,13 +3172,13 @@ export function createMail(deps: {
       } catch (error) {
         if (error instanceof WorkspaceError && error.code === "not_configured") throw error;
         const detail = error instanceof Error ? error.message : "The mail server refused the diagnostic test send.";
-        await deps.events?.publish(context, "mail.deliverability.tested", { domain, from, to, route: "stalwart", ok: false });
+        await deps.events?.publish(context, "mail.deliverability.tested", { domain, from, to, route: selfHostedKind, ok: false });
         return {
           ok: false,
           from,
           to,
           domain,
-          route: "stalwart",
+          route: selfHostedKind,
           messageId,
           detail,
           ...(preflightStatus ? { preflightStatus } : {}),
@@ -3176,9 +3186,79 @@ export function createMail(deps: {
         };
       }
     },
+
+    async appPasswordList(context: ExecutionContext): Promise<MailAppPassword[]> {
+      if (context.actor.kind === "service") {
+        throw new WorkspaceError("forbidden", "Service accounts cannot manage application passwords.");
+      }
+      const rows = await repository.listAppPasswords(context.workspace, context.actor.id);
+      return rows.map((row) => ({
+        id: row.id,
+        name: row.name,
+        prefix: row.prefix,
+        createdAt: row.createdAt,
+        ...(row.lastUsedAt !== undefined ? { lastUsedAt: row.lastUsedAt } : {}),
+      }));
+    },
+
+    async appPasswordCreate(context: ExecutionContext, input: { name: string }): Promise<MailAppPasswordCreated> {
+      if (context.actor.kind === "service") {
+        throw new WorkspaceError("forbidden", "Service accounts cannot create application passwords.");
+      }
+      const [imapEnabled, popEnabled] = await Promise.all([
+        settings.imapEnabled(context.workspace),
+        settings.popEnabled(context.workspace),
+      ]);
+      if (!imapEnabled && !popEnabled) {
+        throw new WorkspaceError("forbidden", "External IMAP and POP client access are disabled by your organization administrator.");
+      }
+      const name = input.name.trim();
+      if (!name || name.length > 80) {
+        throw new WorkspaceError("invalid_input", "Enter an application password label between 1 and 80 characters.");
+      }
+      const prefix = `owap_${randomBytes(4).toString("hex")}`;
+      const secret = `${prefix}_${randomBytes(24).toString("base64url")}`;
+      const secretHash = await hashAppPassword(secret);
+      const id = randomUUID();
+      const createdAt = now();
+      await repository.createAppPassword({
+        id,
+        workspace: context.workspace,
+        user: context.actor.id,
+        name,
+        prefix,
+        secretHash,
+        createdAt,
+      });
+      await deps.events?.publish(context, "mail.app.password.created", {
+        id,
+        user: context.actor.id,
+        name,
+        prefix,
+      });
+      return {
+        appPassword: { id, name, prefix, createdAt },
+        secret,
+      };
+    },
+
+    async appPasswordRevoke(context: ExecutionContext, input: { id: string }): Promise<{ id: string; revoked: boolean }> {
+      if (context.actor.kind === "service") {
+        throw new WorkspaceError("forbidden", "Service accounts cannot manage application passwords.");
+      }
+      const id = input.id.trim();
+      if (!id) {
+        throw new WorkspaceError("invalid_input", "Specify the application password ID to revoke.");
+      }
+      const revoked = await repository.revokeAppPassword(context.workspace, context.actor.id, id, now());
+      if (revoked) {
+        await deps.events?.publish(context, "mail.app.password.revoked", { id, user: context.actor.id });
+      }
+      return { id, revoked };
+    },
   };
 
-  /** Resolves domain ownership, Stalwart hostname, and active DKIM keys scoped strictly to the caller's organization. */
+  /** Resolves domain ownership, mail server hostname, and active DKIM keys scoped strictly to the caller's organization. */
   async function resolveDeliverabilityContext(
     context: ExecutionContext,
     input: { domain?: string; mailHost?: string; outboundIp?: string; dkimSelector?: string },
@@ -3193,23 +3273,23 @@ export function createMail(deps: {
     allowPrivateIps: boolean;
   }> {
     const mode = await settings.mode(context.workspace);
-    let stalwartDomains: string[] = [];
-    let client: StalwartClient | undefined;
+    let serverDomains: string[] = [];
+    let client: SelfHostedMailboxClient | undefined;
     if (mode !== "off") {
       try {
         client = await provider.client(context.workspace);
-        stalwartDomains = (await client.domains()).map((entry) => entry.name.toLowerCase());
+        serverDomains = (await client.domains()).map((entry) => entry.name.toLowerCase());
       } catch {
         client = undefined;
       }
     }
 
-    const rawDomain = input.domain?.trim() || stalwartDomains[0];
+    const rawDomain = input.domain?.trim() || serverDomains[0];
     if (!rawDomain) {
       throw new WorkspaceError("invalid_input", "Specify a domain name to check mail deliverability.");
     }
     const domain = normalizeDomain(rawDomain);
-    const onMailServer = stalwartDomains.includes(domain);
+    const onMailServer = serverDomains.includes(domain);
 
     // Fail closed on domain ownership lookups and require positive organization or mail-server ownership.
     let domainVerified = false;

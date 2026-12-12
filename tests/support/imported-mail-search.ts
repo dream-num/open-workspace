@@ -1,6 +1,6 @@
 import { chromium, expect } from "@playwright/test";
 
-/** Web Mail points to the same native Stalwart instance and the same member as the migration qualification. */
+/** Web Mail points to the same native mail instance and the same member as the migration qualification. */
 export async function importedMailSearch(options: {
   origin: string; cookie: string; mailbox: string; shared: string; sender: string;
   privateSubject: string; sharedSubject: string; revoke(): Promise<void>;

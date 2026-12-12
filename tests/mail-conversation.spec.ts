@@ -28,7 +28,7 @@ test("COP-03: summarize only the open mail conversation and review a reply in Dr
     await call("models.default.set", { kind: "chat", model: { connection: connection.id, model: "gpt-4.1" } });
     expect(await turnOnWithDefaults(call, ["copilot.assistant"])).toContain("copilot.assistant");
     mail = await firstDayInbox();
-    for (const [key, value] of [["mail.stalwart.mode", "test"], ["mail.stalwart.url", mail.url], ["mail.stalwart.secret", mail.secret]]) {
+    for (const [key, value] of [["mail.native.mode", "test"], ["mail.native.url", mail.url], ["mail.native.secret", mail.secret]]) {
       await call("admin.setting.change", { key, value, expectedVersion: 0 });
     }
     const alice = "alice@openworkspace.test", bob = "bob@openworkspace.test";

@@ -87,7 +87,7 @@ test("Mail disclosure distinguishes human vs AI outbound and inbound messages cl
   ]);
 
   const provider: MailProvider = {
-    kind: "stalwart",
+    kind: "native",
     abilities: {
       send: true, reply: true, forward: true, drafts: true, search: true,
       read: true, folders: true, labels: true, attachments: true, original: false,
@@ -133,7 +133,7 @@ test("Mail disclosure distinguishes human vs AI outbound and inbound messages cl
     async recordDisclosure(entry: unknown) { return entry as never; },
   } as unknown as AiDisclosurePort;
 
-  const values: Record<string, ConfigValue> = { "mail.stalwart.mode": "connected", "mail.stalwart.url": "http://127.0.0.1:9" };
+  const values: Record<string, ConfigValue> = { "mail.native.mode": "connected", "mail.native.url": "http://127.0.0.1:9" };
   const settings = mailSettingsOf({
     value: async <T extends ConfigValue>(key: string) => values[key] as T | undefined,
     secret: async () => "secret",
@@ -143,7 +143,7 @@ test("Mail disclosure distinguishes human vs AI outbound and inbound messages cl
     workspace: "default",
     user: "ada",
     address: "ada@example.com",
-    provider: "stalwart",
+    provider: "native",
     state: "active",
     createdAt: 1,
   });

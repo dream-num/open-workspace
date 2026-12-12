@@ -106,11 +106,11 @@ test("Shared Drive governance UI, controlled publishing N=2 quorum, clickable Pe
     await page.getByRole("button", { name: "Continue with Clean Slate" }).click();
     await expect(page.getByRole("heading", { name: "Your workspace is ready" })).toBeVisible({ timeout: 20_000 });
 
-    // Configure local JMAP test mail provider so Mail compose opens with a real bound mailbox.
+    // Configure local native test mail provider so Mail compose opens with a real bound mailbox.
     for (const [key, value] of [
-      ["mail.stalwart.mode", "test"],
-      ["mail.stalwart.url", mail.url],
-      ["mail.stalwart.secret", mail.secret],
+      ["mail.native.mode", "test"],
+      ["mail.native.url", mail.url],
+      ["mail.native.secret", mail.secret],
     ] as const) {
       await adminCall("admin.setting.change", { key, value, expectedVersion: 0 });
     }

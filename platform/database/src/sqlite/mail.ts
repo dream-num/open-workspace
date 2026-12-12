@@ -1,4 +1,4 @@
-import type { MailRepository } from "@open-workspace/mail-server/repository";
+import { appPasswordRow, appPasswordValues, verifyAppPasswordHash, type MailAppPasswordRow, type MailRepository } from "@open-workspace/mail-server/repository";
 import {
   aliasRow, aliasValues, bindingRow, bindingValues, blockedSenderRow, blockedSenderValues, deliveryRow, deliverySearchSql, deliveryValues, externalSyncRow, externalSyncValues, importItemRow, importItemValues, importJobRow, importJobValues, memberRow, memberValues, orgRuleRow, orgRuleValues, sendRow, sendValues, sharedRow, sharedValues, signInRow, signInValues,
   type MailAliasRow, type MailBindingRow, type MailBlockedSenderRow, type MailDeliveryRow, type MailExternalSyncRow, type MailImportItemRow, type MailImportJobRow, type MailOrgRuleRow, type MailSendRow, type MailSignInRow, type SharedMailboxRow, type SharedMemberRow,
@@ -87,7 +87,28 @@ export function sqliteMail(database: SqliteDatabase): MailRepository {
     ON CONFLICT (workspace_id, user_id, address) DO UPDATE SET provider = excluded.provider, status = excluded.status, last_synced_at = excluded.last_synced_at,
       inbox_total = excluded.inbox_total, inbox_unread = excluded.inbox_unread, folder_count = excluded.folder_count, cursor = excluded.cursor, last_error = excluded.last_error, updated_at = excluded.updated_at`);
   const removeExternalSync = sql("DELETE FROM mail_external_sync WHERE workspace_id = ? AND user_id = ? AND address = ?");
-  return repositoryOf<MailRepository>(database, {
+  const listAppPasswordsSql = sql("SELECT * FROM mail_app_passwords WHERE workspace_id = ? AND user_id = ? AND revoked_at IS NULL ORDER BY created_at DESC, id DESC");
+  const appPasswordsByPrefixSql = sql("SELECT * FROM mail_app_passwords WHERE prefix = ? AND revoked_at IS NULL");
+  const insertAppPasswordSql = sql("INSERT INTO mail_app_passwords (id, workspace_id, user_id, name, prefix, secret_hash, created_at, last_used_at, revoked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
+  const revokeAppPasswordSql = sql("UPDATE mail_app_passwords SET revoked_at = ? WHERE workspace_id = ? AND user_id = ? AND id = ? AND revoked_at IS NULL");
+  const revokeAllAppPasswordsSql = sql("UPDATE mail_app_passwords SET revoked_at = ? WHERE workspace_id = ? AND user_id = ? AND revoked_at IS NULL");
+  const touchAppPasswordSql = sql("UPDATE mail_app_passwords SET last_used_at = ? WHERE workspace_id = ? AND id = ?");
+  const bindingsByAddressSql = sql("SELECT * FROM mail_bindings WHERE LOWER(address) = LOWER(?) ORDER BY created_at, workspace_id");
+  const sharedByAddressSql = sql("SELECT * FROM mail_shared WHERE LOWER(address) = LOWER(?) ORDER BY workspace_id");
+  const aliasByAddressSql = sql("SELECT * FROM mail_aliases WHERE LOWER(alias_address) = LOWER(?) ORDER BY workspace_id");
+  type BaseMailRepository = Omit<MailRepository, "verifyAppPassword" | "atomically"> & { atomically<T>(change: (store: BaseMailRepository) => Promise<T>): Promise<T> };
+  const attachVerify = (target: BaseMailRepository): MailRepository => ({
+    ...target,
+    async verifyAppPassword(prefix, secret) {
+      const candidates = await target.appPasswordsByPrefix(prefix);
+      for (const candidate of candidates) {
+        if (await verifyAppPasswordHash(secret, candidate.secretHash).catch(() => false)) return candidate;
+      }
+      return undefined;
+    },
+    atomically: (change) => target.atomically((inside) => change(attachVerify(inside))),
+  });
+  return attachVerify(repositoryOf<BaseMailRepository>(database, {
     hold(workspace, send) {
       const row = hold.get(workspace, send) as { record: string } | undefined;
       return row && JSON.parse(row.record);
@@ -166,5 +187,14 @@ export function sqliteMail(database: SqliteDatabase): MailRepository {
     externalSync: (workspace, user, address) => { const row = oneExternalSync.get(workspace, user, address) as MailExternalSyncRow | undefined; return row && externalSyncRow(row); },
     putExternalSync: (record) => void putExternalSync.run(...externalSyncValues(record)),
     removeExternalSync: (workspace, user, address) => removeExternalSync.run(workspace, user, address).changes > 0,
-  });
+    listAppPasswords: (workspace, user) => (listAppPasswordsSql.all(workspace, user) as MailAppPasswordRow[]).map(appPasswordRow),
+    appPasswordsByPrefix: (prefix) => (appPasswordsByPrefixSql.all(prefix) as MailAppPasswordRow[]).map(appPasswordRow),
+    createAppPassword: (record) => void insertAppPasswordSql.run(...appPasswordValues(record)),
+    revokeAppPassword: (workspace, user, id, revokedAt) => revokeAppPasswordSql.run(revokedAt, workspace, user, id).changes > 0,
+    revokeAllAppPasswords: (workspace, user, revokedAt) => revokeAllAppPasswordsSql.run(revokedAt, workspace, user).changes,
+    touchAppPassword: (workspace, id, usedAt) => void touchAppPasswordSql.run(usedAt, workspace, id),
+    bindingsByAddress: (address) => (bindingsByAddressSql.all(address) as MailBindingRow[]).map(bindingRow),
+    sharedMailboxByAddress: (address) => (sharedByAddressSql.all(address) as SharedMailboxRow[]).map(sharedRow),
+    aliasByAddress: (aliasAddress) => (aliasByAddressSql.all(aliasAddress) as MailAliasRow[]).map(aliasRow),
+  }));
 }

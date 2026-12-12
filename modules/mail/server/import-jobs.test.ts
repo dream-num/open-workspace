@@ -6,7 +6,7 @@ import { MAIL_IMPORT_MAX_ARCHIVE_BYTES, MAIL_IMPORT_MAX_MAILBOXES, parseMailboxM
 import { createMailImportJobs, parseRawImportedMessage, resolveAndPinImapHost, splitMboxArchive } from "./import-jobs.ts";
 import { parseMessage } from "./mime.ts";
 import { memoryMail } from "./memory.ts";
-import type { StalwartClient } from "./providers/stalwart.ts";
+import type { SelfHostedMailboxClient } from "./providers/backend.ts";
 import { mailSettingsOf } from "./settings.ts";
 
 /*
@@ -263,13 +263,13 @@ test("Bulk IMAP sync preserves folders/flags, reports partial errors, deduplicat
   const imap = await startFakeImap(t, mailboxes);
   const repo = memoryMail();
   const imported: { address: string; folder: string; subject: string; messageId: string; keywords?: Record<string, boolean> }[] = [];
-  const fakeStalwart = {
+  const fakeNative = {
     hasMailbox: async (addr: string) => addr === "alice@openworkspace.test",
     importMessage: async (address: string, input: { folder: string; subject: string; messageId: string; keywords?: Record<string, boolean> }) => {
       imported.push({ address, folder: input.folder, subject: input.subject, messageId: input.messageId, keywords: input.keywords });
       return { id: `e-${imported.length}`, folderId: `f-${input.folder}`, targetFolder: input.folder };
     },
-  } as unknown as StalwartClient;
+  } as unknown as SelfHostedMailboxClient;
   const sealed = new Map<string, string>();
   const secrets = {
     write: async (plain: string, ref?: string) => {
@@ -282,13 +282,13 @@ test("Bulk IMAP sync preserves folders/flags, reports partial errors, deduplicat
   };
   const published: { type: string; data: unknown }[] = [];
   const settings = mailSettingsOf({
-    value: async (key) => (key === "mail.stalwart.mode" ? "test" : key === "mail.selfHosted" ? true : undefined) as never,
+    value: async (key) => (key === "mail.native.mode" ? "test" : key === "mail.selfHosted" ? true : undefined) as never,
     secret: async () => undefined,
   });
   const service = createMailImportJobs({
     repository: repo,
     settings,
-    stalwartClientOf: async () => fakeStalwart,
+    mailClientOf: async () => fakeNative,
     secrets: secrets as never,
     events: { publish: async (_ctx: unknown, type: string, data: unknown) => { published.push({ type, data }); } } as never,
   });
@@ -379,18 +379,18 @@ test("MIME recursion cap, folder sanitization, mid-folder crash checkpointing, a
     read: async (ref: string) => sealed.get(ref),
   };
   let failDns = false;
-  const fakeStalwart = {
+  const fakeNative = {
     hasMailbox: async (addr: string) => addr === "alice@openworkspace.test",
     importMessage: async () => ({ id: "e1", folderId: "f1", targetFolder: "INBOX" }),
-  } as unknown as StalwartClient;
+  } as unknown as SelfHostedMailboxClient;
   const settings = mailSettingsOf({
-    value: async (key) => (key === "mail.stalwart.mode" ? "test" : key === "mail.selfHosted" ? true : undefined) as never,
+    value: async (key) => (key === "mail.native.mode" ? "test" : key === "mail.selfHosted" ? true : undefined) as never,
     secret: async () => undefined,
   });
   const service = createMailImportJobs({
     repository: repo,
     settings,
-    stalwartClientOf: async () => fakeStalwart,
+    mailClientOf: async () => fakeNative,
     secrets: secrets as never,
     lookupFn: async () => {
       if (failDns) throw new Error("ENOTFOUND");

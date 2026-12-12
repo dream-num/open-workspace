@@ -23,10 +23,10 @@ import { accountsServer, turnOnWithDefaults, type Headers } from "./testing.ts";
  */
 
 const STUB_KEY = "stub-key-for-tests";
-const JMAP_SECRET = "bp24-mail-ai-secret";
+const NATIVE_MAIL_SECRET = "bp24-mail-ai-secret";
 const CRM_TOKEN = "bp24-crm-secret-never-leaked";
 
-const jmapStandIn = fileURLToPath(new URL("../../../tests/support/jmap-server.mjs", import.meta.url));
+const mailStandIn = fileURLToPath(new URL("../../../tests/support/native-mail-server.mjs", import.meta.url));
 const modelStandIn = fileURLToPath(new URL("../../../tests/support/model-stub.mjs", import.meta.url));
 
 let stub: { port: number; url: string; stop(): void };
@@ -68,9 +68,9 @@ async function startFakeCrm() {
   return { server, url: `http://127.0.0.1:${port}`, requests };
 }
 
-async function launchJmap(context: TestContext) {
-  const child = spawn(process.execPath, [jmapStandIn], {
-    env: { ...process.env, PORT: "0", JMAP_SEED: "1", STALWART_RECOVERY_ADMIN: `admin:${JMAP_SECRET}` },
+async function launchNativeMail(context: TestContext) {
+  const child = spawn(process.execPath, [mailStandIn], {
+    env: { ...process.env, PORT: "0", NATIVE_MAIL_SEED: "1", NATIVE_MAIL_SECRET },
     stdio: ["ignore", "pipe", "inherit"],
   });
   context.after(async () => { const closed = once(child, "exit"); child.kill(); await closed; });
@@ -112,7 +112,7 @@ interface ToolAnswer { isError?: boolean; content: { text: string }[] }
 
 for (const engine of ["sqlite", "postgres"] as const) {
   test(`${engine}: BP24 Mail AI — all 5 D3 features over HTTP & MCP, Calendar free/busy, CRM via OUTSIDE_CONNECTIONS_PORT, ACLs & org isolation`, async (t) => {
-    const jmapUrl = await launchJmap(t);
+    const mailUrl = await launchNativeMail(t);
     const { capability, mcp, person, organization, database } = await accountsServer(t, {
       WORKSPACE_MODULES: "organization,authorization,admin,files,drive,models,localization,calendar,mail,automation,copilot",
       WORKSPACE_WORKER: "embedded",
@@ -139,10 +139,10 @@ for (const engine of ["sqlite", "postgres"] as const) {
       return JSON.parse(answer.content[0].text) as T;
     };
 
-    // Configure Stalwart JMAP stand-in for Org A ("default").
-    await ok("admin.setting.change", { key: "mail.stalwart.mode", value: "test", expectedVersion: 0 });
-    await ok("admin.setting.change", { key: "mail.stalwart.url", value: jmapUrl, expectedVersion: 0 });
-    await ok("admin.setting.change", { key: "mail.stalwart.secret", value: JMAP_SECRET, expectedVersion: 0 });
+    // Configure native mail stand-in for Org A ("default").
+    await ok("admin.setting.change", { key: "mail.native.mode", value: "test", expectedVersion: 0 });
+    await ok("admin.setting.change", { key: "mail.native.url", value: mailUrl, expectedVersion: 0 });
+    await ok("admin.setting.change", { key: "mail.native.secret", value: NATIVE_MAIL_SECRET, expectedVersion: 0 });
 
     const alice = "alice@openworkspace.test";
     const bob = "bob@openworkspace.test";
@@ -163,7 +163,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(inbound.accepted, true);
     const threadMsgId = inbound.id;
 
-    // Deliver a message to the shared Deals mailbox (via send, since Stalwart group accounts receive via mail delivery) and a private message to Bob.
+    // Deliver a message to the shared Deals mailbox and a private message to Bob.
     await ok("mail.message.send", {
       mailbox: bob,
       to: [shared],

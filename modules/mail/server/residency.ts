@@ -1,13 +1,13 @@
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import type { MailConnectKind, MailProviderKind, MailResidency } from "@open-workspace/mail-contracts";
+import { isSelfHostedProvider, type MailConnectKind, type MailProviderKind, type MailResidency } from "@open-workspace/mail-contracts";
 import type { ProviderPlacement, RegionPolicyService } from "@open-workspace/server-core/region";
 import type { MailSettings } from "./settings.ts";
 
 /*
  * Where each provider keeps an organization's mail, against its residency policy (G7; GLB-054, GLB-056; G9).
  *
- * The organization's own Stalwart keeps mail on its own server, in the organization's region. Gmail, Microsoft 365 and
+ * The organization's own native mail server keeps mail on its own server, in the organization's region. Gmail, Microsoft 365 and
  * an IMAP server keep it at an outside service, in the region the organization's administrators declared for it
  * (`mail.google.region`, `mail.microsoft.region`, `mail.imap.region`), since only they know where their tenant is;
  * a cloud vendor's own name of a region is never taken as one of the deployment's. A provider whose region nobody
@@ -20,7 +20,7 @@ import type { MailSettings } from "./settings.ts";
 const names: Record<MailConnectKind, string> = { gmail: "Gmail", microsoft: "Microsoft 365", imap: "the IMAP servers" };
 const undeclared = (kind: MailConnectKind) =>
   `Where ${names[kind]} keeps the organization's mail is not declared, and your organization limits where its data may be kept. An administrator declares its region in Admin › Apps › Mail.`;
-const isOutside = (kind: MailProviderKind): kind is MailConnectKind => kind !== "stalwart";
+const isOutside = (kind: MailProviderKind): kind is MailConnectKind => !isSelfHostedProvider(kind);
 
 export interface MailRegions {
   /** The region a provider keeps the organization's mail in, and whether the policy allows it. Records nothing. */

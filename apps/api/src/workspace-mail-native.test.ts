@@ -2,24 +2,21 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { test, type TestContext } from "node:test";
 import { recipientInbox } from "./testing-mail-inbox.ts";
 import { fileURLToPath } from "node:url";
-import { stalwartClient } from "@open-workspace/mail-server/stalwart";
+import { nativeClient } from "@open-workspace/mail-server";
 import type { MailSenderView } from "@open-workspace/core/notification";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { accountsServer, type Headers } from "./testing.ts";
 
 /*
- * The workspace's own mail through the organization's own Stalwart (E1 offering its instance to K3's OUTBOUND_MAIL),
- * through the server as it is put together, on SQLite and PostgreSQL, over HTTP and MCP. The instance is the JMAP
- * stand-in of tests/support, not Stalwart.
+ * The workspace's own mail through the organization's native mail server (E1 offering its instance to K3's OUTBOUND_MAIL),
+ * through the server as it is put together, on SQLite and PostgreSQL, over HTTP and MCP. The instance is the native mail
+ * stand-in of tests/support.
  *
- * - With the route "the organization's own mail server" chosen, Mail offers its Stalwart: until Stalwart is configured
+ * - With the route "the organization's own mail server" chosen, Mail offers its native server: until configured
  *   for the organization the route is not ready and says why, and a test message is refused with not_configured.
  * - Configured and answering, it is ready; a test message (HTTP) and an invitation reach their mailboxes on the
  *   instance from the sender's address, by the sender's task, each told as outbound.message.sent with route server.
@@ -30,28 +27,19 @@ import { accountsServer, type Headers } from "./testing.ts";
 
 const SECRET = "outbound-route-test-secret";
 const SENDER = "no-reply@openworkspace.test";
-const standIn = fileURLToPath(new URL("../../../tests/support/jmap-server.mjs", import.meta.url));
+const standIn = fileURLToPath(new URL("../../../tests/support/native-mail-server.mjs", import.meta.url));
 
 async function launch(context: TestContext) {
-  const child = spawn(process.execPath, [standIn], { env: { ...process.env, PORT: "0", JMAP_SEED: "1", STALWART_RECOVERY_ADMIN: `admin:${SECRET}` }, stdio: ["ignore", "pipe", "inherit"] });
+  const child = spawn(process.execPath, [standIn], { env: { ...process.env, PORT: "0", NATIVE_MAIL_SEED: "1", NATIVE_MAIL_SECRET: SECRET }, stdio: ["ignore", "pipe", "inherit"] });
   context.after(async () => { const closed = once(child, "exit"); child.kill(); await closed; });
   const [line] = await once(createInterface({ input: child.stdout! }), "line") as [string];
   return /(http:\/\/\S+)/.exec(line)![1];
 }
 
-/** The messages in a mailbox of the stand-in, read as the instance's administrator acting as it. */
+/** The messages in a mailbox of the stand-in, read via the native mail internal API. */
 async function inbox(url: string, address: string, secret = SECRET) {
-  const authorization = `Basic ${Buffer.from(`${address}%admin:${secret}`).toString("base64")}`;
-  const session = await (await fetch(`${url}/.well-known/jmap`, { headers: { authorization } })).json() as { primaryAccounts: Record<string, string> };
-  const accountId = session.primaryAccounts["urn:ietf:params:jmap:mail"];
-  const response = await fetch(`${url}/jmap/`, {
-    method: "POST", headers: { authorization, "content-type": "application/json" },
-    body: JSON.stringify({ using: ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"], methodCalls: [
-      ["Email/query", { accountId }, "q"], ["Email/get", { accountId, "#ids": { resultOf: "q", name: "Email/query", path: "/ids" }, fetchTextBodyValues: true }, "g"],
-    ] }),
-  });
-  const answer = await response.json() as { methodResponses: [string, { list?: { subject: string; from: { email: string }[]; bodyValues?: Record<string, { value: string }> }[] }, string][] };
-  return answer.methodResponses[1][1].list ?? [];
+  const read = await recipientInbox(url, address, secret);
+  return read();
 }
 
 async function until<T>(what: () => T | Promise<T>, done: (value: T) => boolean, timeout = 15_000): Promise<T> {
@@ -100,24 +88,24 @@ async function workspace(context: TestContext, database: "sqlite" | "postgres", 
 const MODULES = "files,drive,office,admin,authorization,organization,localization,notifications,outbound,mail";
 
 for (const database of ["sqlite", "postgres"] as const) {
-  test(`${database}: the workspace's own mail leaves through the organization's Stalwart once it is configured, over HTTP and MCP`, { skip: database === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL }, async (context) => {
+  test(`${database}: the workspace's own mail leaves through the organization's native mail server once it is configured, over HTTP and MCP`, { skip: database === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL }, async (context) => {
     const url = await launch(context);
     const { ok, tool, capability, app, hedy, set, database: store } = await workspace(context, database, MODULES);
     await store.organization.putDomain({ domain: "acme.test", workspace: "default", verification: "v", addedAt: 1_000, verifiedAt: 1_000 });
     await set("outbound.route", "server");
 
-    // Mail offers its Stalwart, which is not configured: the route is not ready, and says why.
+    // Mail offers its native server, which is not configured: the route is not ready, and says why.
     let view = await ok<MailSenderView>("outbound.sender.get", {}, hedy);
     assert.deepEqual([view.state, view.server.offered, view.server.module, view.server.ready], ["not_configured", true, "mail", false]);
-    assert.match(view.server.reason!, /no mail server: an administrator connects its Stalwart in Admin › Apps › Mail/);
+    assert.match(view.server.reason!, /no mail server: an administrator configures the native mail service in Admin › Apps › Mail/);
     assert.equal(view.reason, view.server.reason);
     const refused = await capability("outbound.message.test", { to: "alice@openworkspace.test" }, hedy);
     assert.equal(refused.body.code, "not_configured", JSON.stringify(refused.body));
 
     // Configured: the local test instance, on this machine, answers; the sender's address is at its domain.
-    await set("mail.stalwart.mode", "test");
-    await set("mail.stalwart.url", url);
-    await set("mail.stalwart.secret", SECRET);
+    await set("mail.native.mode", "test");
+    await set("mail.native.url", url);
+    await set("mail.native.secret", SECRET);
     await set("outbound.from.address", SENDER);
     view = await ok<MailSenderView>("outbound.sender.get", {}, hedy);
     assert.deepEqual([view.state, view.server.ready, view.server.host, view.from?.address, view.from?.addressFrom], ["ready", true, undefined, SENDER, "setting"]);
@@ -152,7 +140,7 @@ for (const database of ["sqlite", "postgres"] as const) {
     assert.equal(outside.isError, undefined, JSON.stringify(outside.value));
     await until(() => store.work.tasks.get(outside.value.task), (task) => task?.state === "failed");
     const failing = await until(() => tool<MailSenderView>("outbound_sender_get", {}, administrator.headers), (answer) => answer.value.state === "failing");
-    assert.match(failing.value.lastFailure!.reason, /refused someone@example\.com: 550 5\.7\.1/);
+    assert.match(failing.value.lastFailure!.reason, /refused someone@example\.com: 550 5\.1\.1/);
     // One that the instance takes makes the route ready again.
     const again = await tool<{ task: string; from: string }>("outbound_message_test", { to: "alice@openworkspace.test" }, administrator.headers);
     assert.equal(again.isError, undefined, JSON.stringify(again.value));
@@ -180,23 +168,15 @@ test("without the Mail module nothing offers the organization's own mail server,
   assert.match(view.reason!, /No app offers the organization's own mail server/);
 });
 
-
-/** Use the checksum-verified Stalwart release when requested. Ordinary CI exercises the same workflow with a local JMAP fixture. */
+/** Local native mail stand-in, or the real open-workspace-mail binary when WORKSPACE_TEST_NATIVE_MAIL=1. */
 async function localMailInstance(context: TestContext) {
-  if (process.env.WORKSPACE_TEST_STALWART !== "1") return { url: await launch(context), secret: SECRET, bobPassword: "bob-secret", alicePassword: "alice-secret" };
-  const { addMailTest, releaseUrl, startMailTest, waitForMailTest, STALWART } = await import(new URL("../../server/mail.testing.mjs", import.meta.url).href);
-  const data = await mkdtemp(join(tmpdir(), "ows-application-mail-"));
-  context.after(() => rm(data, { recursive: true, force: true }));
-  const archive = process.env.WORKSPACE_TEST_STALWART_ARCHIVE;
-  const asset = STALWART.assets[`${process.platform}-${process.arch}`];
-  const checkedFetch = archive && asset ? async (input: Parameters<typeof fetch>[0], init?: RequestInit) =>
-    String(input) === releaseUrl(STALWART.version, asset.file) ? new Response(await readFile(archive)) : fetch(input, init) : undefined;
-  const connection = await addMailTest({ data, fetch: checkedFetch, loadClient: () => import("@open-workspace/mail-server/stalwart"), log: () => {} });
-  const child = await startMailTest(data, {});
-  assert.ok(child);
-  context.after(async () => { if (child.exitCode === null) { const ended = once(child, "exit"); child.kill("SIGTERM"); await ended; } });
-  await waitForMailTest(child, connection);
-  return { url: `http://127.0.0.1:${connection.port}`, secret: connection.secret as string, bobPassword: connection.passwords.bob as string, alicePassword: connection.passwords.alice as string };
+  if (process.env.WORKSPACE_TEST_NATIVE_MAIL === "1") {
+    const { firstDayInbox } = await import(new URL("../../../tests/support/first-day-inbox.ts", import.meta.url).href);
+    const live = await firstDayInbox();
+    context.after(() => live.stop());
+    return { url: live.url, secret: live.secret };
+  }
+  return { url: await launch(context), secret: SECRET };
 }
 
 for (const database of ["sqlite", "postgres"] as const) test(`${database}: SUT-08 delivers one localized first-day message to the newly bound personal inbox`, {
@@ -205,9 +185,9 @@ for (const database of ["sqlite", "postgres"] as const) test(`${database}: SUT-0
   const { url, secret } = await localMailInstance(context);
   const { ok, hedy, set, person, app, tool, database: store } = await workspace(context, database, MODULES);
   const bob = await person("bob", "member");
-  await set("mail.stalwart.mode", "test");
-  await set("mail.stalwart.url", url);
-  await set("mail.stalwart.secret", secret);
+  await set("mail.native.mode", "test");
+  await set("mail.native.url", url);
+  await set("mail.native.secret", secret);
   await set("outbound.from.address", SENDER);
   await set("outbound.route", "server");
   await set("workspace.mcpAdministration", true);
@@ -247,9 +227,9 @@ for (const database of ["sqlite", "postgres"] as const) test(`${database}: SUT-0
   const allTasks = await store.work.tasks.list({ workspace: "default", states: ["done", "waiting", "running"], limit: 100 });
   assert.equal(allTasks.filter(task => task.kind === "outbound.message.send" && (task.input as { to: string }).to === local.address).length, 0);
   let loseReply = true;
-  const client = stalwartClient({ url, user: "admin", secret }, { fetch: async (input, init) => {
+  const client = nativeClient({ url, secret }, { workspace: "default", fetch: async (input, init) => {
     const response = await fetch(input, init);
-    if (loseReply && typeof init?.body === "string" && JSON.parse(init.body).methodCalls?.some(([method]: [string]) => method === "Email/set")) {
+    if (loseReply && String(input).includes("/welcome")) {
       loseReply = false;
       await response.arrayBuffer();
       throw new Error("The test connection ended after the mailbox kept the welcome.");
@@ -262,19 +242,17 @@ for (const database of ["sqlite", "postgres"] as const) test(`${database}: SUT-0
   assert.equal((await inbox(url, local.address, secret)).filter(message => message.subject === sample.subject).length, 1);
 });
 
-/** A separate mail client reads the real recipient's Inbox using that person's own local mailbox login. */
-
 for (const database of ["sqlite", "postgres"] as const) test(`${database}: APT-04 a guest receives one booking, Meet and private change link in their own inbox`, {
   skip: database === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL, timeout: 120_000,
 }, async context => {
   const mailbox = await localMailInstance(context);
   const { ok, hedy, set, call, database: store } = await workspace(context, database, `${MODULES},calendar,todos,rtc,meet`);
-  await set("mail.stalwart.mode", "test");
-  await set("mail.stalwart.url", mailbox.url);
-  await set("mail.stalwart.secret", mailbox.secret);
+  await set("mail.native.mode", "test");
+  await set("mail.native.url", mailbox.url);
+  await set("mail.native.secret", mailbox.secret);
   await set("outbound.from.address", SENDER);
   await set("outbound.route", "server");
-  const read = await recipientInbox(mailbox.url, "bob@openworkspace.test", mailbox.bobPassword);
+  const read = await recipientInbox(mailbox.url, "bob@openworkspace.test", mailbox.secret);
   const date = new Date(Date.now() + 4 * 86_400_000).toISOString().slice(0, 10);
   const calendar = "primary:hedy", title = "Guest appointment";
   const { id, version } = await ok<{ id: string; version: number }>("calendar.appointment.create", { calendar, settings: {
@@ -322,17 +300,17 @@ for (const database of ["sqlite", "postgres"] as const) test(`${database}: APT-0
 });
 
 for (const database of ["sqlite", "postgres"] as const) test(`${database}: GAT-12 delivers localized invitations and occurrence cancellations to separate native inboxes`, {
-  skip: process.env.WORKSPACE_TEST_STALWART !== "1" || (database === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL), timeout: 120_000,
+  skip: database === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL, timeout: 120_000,
 }, async context => {
   const mail = await localMailInstance(context);
   const { ok, hedy, set, person, database: store } = await workspace(context, database, `${MODULES},calendar,todos`);
-  await set("mail.stalwart.mode", "test");
-  await set("mail.stalwart.url", mail.url);
-  await set("mail.stalwart.secret", mail.secret);
+  await set("mail.native.mode", "test");
+  await set("mail.native.url", mail.url);
+  await set("mail.native.secret", mail.secret);
   await set("outbound.from.address", SENDER);
   await set("outbound.route", "server");
 
-  async function guest(id: string, password: string, language: string, zone: string) {
+  async function guest(id: string, language: string, zone: string) {
     const headers = await person(id, "member");
     const email = `${id}@openworkspace.test`;
     await store.accounts.putUser({ id, name: id, email }, Date.now(), true);
@@ -340,10 +318,10 @@ for (const database of ["sqlite", "postgres"] as const) test(`${database}: GAT-1
       uiLocale: { value: language, expectedVersion: 0 }, formatLocale: { value: language, expectedVersion: 0 },
       timeZone: { value: zone, expectedVersion: 0 },
     } }, headers);
-    return { email, language, read: await recipientInbox(mail.url, email, password) };
+    return { email, language, read: await recipientInbox(mail.url, email, mail.secret) };
   }
-  const alice = await guest("alice", mail.alicePassword, "en-US", "America/New_York");
-  const bob = await guest("bob", mail.bobPassword, "zh-CN", "Asia/Shanghai");
+  const alice = await guest("alice", "en-US", "America/New_York");
+  const bob = await guest("bob", "zh-CN", "Asia/Shanghai");
   const title = "Winter planning";
   const when = { kind: "zoned", start: "2026-12-03T09:00", end: "2026-12-03T10:00", timeZone: "Europe/London" };
   const event = await ok<{ id: string; version: number }>("calendar.event.create", {

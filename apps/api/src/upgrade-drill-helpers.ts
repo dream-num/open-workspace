@@ -379,7 +379,7 @@ export async function seedBaselineWorkspace(ctx: DrillContext): Promise<void> {
     workspace: "default",
     user: "ada",
     address: "ada@acme.example",
-    provider: "stalwart",
+    provider: "native",
     state: "active",
     createdAt: DRILL_SEED_TIMESTAMP,
   });

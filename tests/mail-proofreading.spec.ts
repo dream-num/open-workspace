@@ -8,7 +8,7 @@ test("a writer reviews, dismisses and applies corrections to the current draft w
   test.setTimeout(150_000);
   const native = process.env.WORKSPACE_TEST_PROOFREAD_NATIVE === "1";
   if (native) {
-    expect(process.env.WORKSPACE_TEST_STALWART).toBe("1");
+    expect(process.env.WORKSPACE_TEST_NATIVE_MAIL).toBe("1");
     expect(Number(process.env.WORKSPACE_TEST_PROOFREAD_PORT)).toBeGreaterThan(0);
     expect(Number(process.env.WORKSPACE_TEST_PROOFREAD_PORT)).toBeLessThanOrEqual(65535);
     expect(process.env.WORKSPACE_LLM_SECRET?.length).toBeGreaterThanOrEqual(32);
@@ -33,7 +33,7 @@ test("a writer reviews, dismisses and applies corrections to the current draft w
     await makeAdministrator(page);
     await expect(page.getByRole("heading", { name: "A model that works" })).toBeVisible();
     mail = await firstDayInbox();
-    for (const [key, value] of [["mail.stalwart.mode", "test"], ["mail.stalwart.url", mail.url], ["mail.stalwart.secret", mail.secret]]) {
+    for (const [key, value] of [["mail.native.mode", "test"], ["mail.native.url", mail.url], ["mail.native.secret", mail.secret]]) {
       await call("admin.setting.change", { key, value, expectedVersion: 0 });
     }
     const session = await (await page.request.get(site.origin + "/workspace-api/session")).json();

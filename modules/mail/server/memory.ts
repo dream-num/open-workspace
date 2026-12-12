@@ -1,4 +1,4 @@
-import type { MailAliasRecord, MailBindingRecord, MailBlockedSenderRecord, MailDeliveryRecord, MailExternalSyncRecord, MailHold, MailImportItemRecord, MailImportJobRecord, MailImportRecord, MailOrgRuleRecord, MailRepository, MailSendRecord, MailSignInRecord, MailStarOperation, SharedMailboxRecord, SharedMemberRecord } from "./repository.ts";
+import { verifyAppPasswordHash, type MailAliasRecord, type MailAppPasswordRecord, type MailBindingRecord, type MailBlockedSenderRecord, type MailDeliveryRecord, type MailExternalSyncRecord, type MailHold, type MailImportItemRecord, type MailImportJobRecord, type MailImportRecord, type MailOrgRuleRecord, type MailRepository, type MailSendRecord, type MailSignInRecord, type MailStarOperation, type SharedMailboxRecord, type SharedMemberRecord } from "./repository.ts";
 
 /** Mail's store in memory, for tests and a server without a database. The databases keep the same contract (testing.ts). */
 export function memoryMail(): MailRepository {
@@ -7,6 +7,7 @@ export function memoryMail(): MailRepository {
     members: [] as SharedMemberRecord[], sends: new Map<string, MailSendRecord>(), signIns: new Map<string, MailSignInRecord>(), deliveries: [] as MailDeliveryRecord[],
     aliases: [] as MailAliasRecord[], orgRules: [] as MailOrgRuleRecord[], blockedSenders: [] as MailBlockedSenderRecord[],
     importJobs: new Map<string, MailImportJobRecord>(), importItems: new Map<string, MailImportItemRecord>(), externalSyncs: [] as MailExternalSyncRecord[],
+    appPasswords: [] as MailAppPasswordRecord[],
   };
   const copy = <T>(value: T): T => structuredClone(value);
   const sendKey = (workspace: string, id: string) => `${workspace}\u0000${id}`;
@@ -217,12 +218,63 @@ export function memoryMail(): MailRepository {
       state.externalSyncs = state.externalSyncs.filter((entry) => !(entry.workspace === workspace && entry.user === user && entry.address === address));
       return state.externalSyncs.length < before;
     },
+    async listAppPasswords(workspace, user) {
+      return copy(state.appPasswords
+        .filter((entry) => entry.workspace === workspace && entry.user === user && entry.revokedAt === undefined)
+        .sort((left, right) => right.createdAt - left.createdAt || right.id.localeCompare(left.id)));
+    },
+    async appPasswordsByPrefix(prefix) {
+      return copy(state.appPasswords.filter((entry) => entry.prefix === prefix && entry.revokedAt === undefined));
+    },
+    async createAppPassword(record) {
+      state.appPasswords.push(copy(record));
+    },
+    async verifyAppPassword(prefix, secret) {
+      const candidates = state.appPasswords.filter((entry) => entry.prefix === prefix && entry.revokedAt === undefined);
+      for (const candidate of candidates) {
+        if (await verifyAppPasswordHash(secret, candidate.secretHash).catch(() => false)) return copy(candidate);
+      }
+      return undefined;
+    },
+    async revokeAppPassword(workspace, user, id, revokedAt) {
+      const target = state.appPasswords.find((entry) => entry.workspace === workspace && entry.user === user && entry.id === id && entry.revokedAt === undefined);
+      if (!target) return false;
+      target.revokedAt = revokedAt;
+      return true;
+    },
+    async revokeAllAppPasswords(workspace, user, revokedAt) {
+      let count = 0;
+      for (const entry of state.appPasswords) {
+        if (entry.workspace === workspace && entry.user === user && entry.revokedAt === undefined) {
+          entry.revokedAt = revokedAt;
+          count++;
+        }
+      }
+      return count;
+    },
+    async touchAppPassword(workspace, id, usedAt) {
+      const target = state.appPasswords.find((entry) => entry.workspace === workspace && entry.id === id);
+      if (target) target.lastUsedAt = usedAt;
+    },
+    async bindingsByAddress(address) {
+      const normalized = address.trim().toLowerCase();
+      return copy(state.bindings.filter((entry) => entry.address.toLowerCase() === normalized));
+    },
+    async sharedMailboxByAddress(address) {
+      const normalized = address.trim().toLowerCase();
+      return copy(state.shared.filter((entry) => entry.address.toLowerCase() === normalized));
+    },
+    async aliasByAddress(aliasAddress) {
+      const normalized = aliasAddress.trim().toLowerCase();
+      return copy(state.aliases.filter((entry) => entry.alias.toLowerCase() === normalized));
+    },
     async atomically(change) {
       const before = {
         holds: new Map(state.holds), stars: new Map(state.stars), imports: new Map(state.imports), bindings: copy(state.bindings), shared: copy(state.shared),
         members: copy(state.members), sends: new Map(state.sends), signIns: new Map(state.signIns), deliveries: copy(state.deliveries),
         aliases: copy(state.aliases), orgRules: copy(state.orgRules), blockedSenders: copy(state.blockedSenders),
         importJobs: new Map(state.importJobs), importItems: new Map(state.importItems), externalSyncs: copy(state.externalSyncs),
+        appPasswords: copy(state.appPasswords),
       };
       try { return await change(store); } catch (problem) { state = before; throw problem; }
     },

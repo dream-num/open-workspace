@@ -1,5 +1,7 @@
 // Admin's messages in English, their source (ICU MessageFormat).
 export default {
+  "admin.reports.private": "Report hidden for privacy",
+  "admin.reports.threshold": "Fewer than {count} people are in this group. The report will be available when the minimum is reached.",
   "admin.ocr.title": "Scan and image recognition",
   "admin.ocr.test": "Test OCR connection",
   "admin.ocr.ready": "The Read model is reachable.",
@@ -239,6 +241,9 @@ export default {
   "admin.audit.exportJson": "Export JSON",
   "admin.audit.file": "File",
   "admin.audit.fileHint": "A file's ID",
+  "admin.audit.moreFilters": "More filters",
+  "admin.audit.activeFilters": "More filters ({count})",
+  "admin.audit.clearAdvanced": "Clear advanced filters",
   "admin.audit.from": "From",
   "admin.audit.kind": "Kind",
   "admin.audit.kind.administration": "Administration of files",

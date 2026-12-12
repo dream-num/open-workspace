@@ -43,6 +43,7 @@ test("a flow runs when its event happens, and Admin's reports show its run, the 
     const log = page.getByRole("table", { name: "Audit and investigation" });
     await expect(log.getByRole("row").filter({ hasText: "drive.folder.create" }).first()).toContainText("The API");
     await expect(log.getByRole("row").filter({ hasText: "office.document.create" }).first()).toContainText("A flow or task");
+    await page.getByRole("button", { name: "More filters", exact: true }).click();
     await page.getByLabel("Action", { exact: true }).fill("office.document.create");
     await page.getByLabel("Action", { exact: true }).press("Enter");
     await expect(log.getByRole("row").filter({ hasText: "drive.folder.create" })).toHaveCount(0);

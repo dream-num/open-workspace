@@ -14,6 +14,18 @@ The Google Cloud reference was a supplied 5118×2592 image. In image pixels, the
 
 At 1440×900 the workspace uses a 272 px rail, a 16 px end inset, a 4 px selection rule and a 20 px content radius. The shared surface and primary tokens keep the theme and organization colors. The [Google Admin measurements](#shell) supply the 40 px section rows and 14/20 px labels. Child rows start at 32 px to give wrapped labels room, with text at 56 and 76 px. The menu button frees the rail's space for wide tables. At 390×844 the same groups use the [phone drawer](#the-admin-console-on-a-phone) and 48 px minimum targets.
 
+### Reviewing members and events on a phone
+
+The panel width controls the layout when the navigation rail is open. At 680 px of available space or less, the organization actions follow the introduction. At 760 px or less, users, roles, queues and audit entries use stacked records. At a 768 px viewport the department introduction has 416 px available, up from 28 px. Queue names go above the waiting, running and failed counts.
+
+The report notice uses the minimum group size supplied by the report. App access control checks the capability catalog before requesting clients or service accounts. An unavailable catalog offers a retry. An installation with neither list explains why the actions are absent.
+
+Users and Audit and investigation keep the desktop tables. On a phone the same rows wrap into records with 16 px padding, the status beside the name or time and the actions below. At 390 × 844 the Users introduction has 358 px for the text, up from 72 px. Import and Invite follow it.
+
+For ENT-015, dates and text search stay visible. More filters counts the active advanced conditions. Closing it keeps them in the query and in both exports. Following a link with a task, file or other advanced condition opens it. Clearing advanced filters leaves the dates, text and event family in place.
+
+In the Chinese client at 390 × 844 the default filter area measures 204 px high, down from 934 px. At 1440 × 900 it measures 92 px, down from 238 px. These are Open Workspace measurements using the shell and controls below.
+
 ## What follows the console
 
 In Apps › Knowledge, the ontology uses the console's existing cards, labeled selects and search fields. Source events and sample queries are specific to the workspace knowledge graph. Samples use the active administrator's ordinary resource access.

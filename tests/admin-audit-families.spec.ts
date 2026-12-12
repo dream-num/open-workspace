@@ -90,6 +90,7 @@ test("an administrator investigates all qualified audit event families in Admin,
     await openAdminPage(hedy, "Reporting", "Audit and investigation");
     await expect(hedy.getByRole("heading", { name: "Audit and investigation", exact: true })).toBeVisible();
 
+    await hedy.getByRole("button", { name: "More filters", exact: true }).click();
     const kindSelect = hedy.getByLabel("Kind", { exact: true });
     const searchInput = hedy.getByRole("textbox", { name: "Search", exact: true });
     const table = hedy.getByRole("table", { name: "Audit and investigation" });
@@ -388,6 +389,7 @@ test("an administrator audits interactive OAuth authorizations and workspace pas
     await openAdminPage(page, "Reporting", "Audit and investigation");
     await expect(page.getByRole("heading", { name: "Audit and investigation", exact: true })).toBeVisible();
 
+    await page.getByRole("button", { name: "More filters", exact: true }).click();
     const kindSelect = page.getByLabel("Kind", { exact: true });
     const searchInput = page.getByRole("textbox", { name: "Search", exact: true });
     const table = page.getByRole("table", { name: "Audit and investigation" });

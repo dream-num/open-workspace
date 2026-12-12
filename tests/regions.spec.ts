@@ -95,6 +95,7 @@ test("an administrator sees where the organization's data lives, registers a reg
 
   // The refusal is in the organization's audit log.
   await openAdminPage(page, "Reporting", "Audit and investigation");
+  await page.getByRole("button", { name: "More filters", exact: true }).click();
   await page.getByLabel("Action", { exact: true }).fill("region.residency.check");
   await page.getByLabel("Action", { exact: true }).press("Enter");
   const log = page.getByRole("table", { name: "Audit and investigation" });

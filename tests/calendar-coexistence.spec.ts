@@ -261,3 +261,27 @@ for (const keep of ["ows", "google"] as const) {
     } finally { await page.request.post("/workspace-api/capabilities/calendar.event.delete", { data: { event: event.id } }); }
   });
 }
+
+test("a refresh reports pending Google meetings even when other meetings changed", async ({ page }) => {
+  let pendingMeetings = 0;
+  const account = { id: "qa", providerKind: "google", connectionName: "Google", externalAccountLabel: "Calendar QA",
+    status: "connected", canWrite: true, orgWriteAllowed: true, userWriteEnabled: true, meetingCalendarId: "primary", meetingSyncEnabled: true };
+  await page.route("**/capabilities/calendar.externalAccount.list", route =>
+    route.fulfill({ json: { accounts: [{ ...account, pendingMeetings }] } }));
+  await page.route("**/capabilities/calendar.google.sync", route => route.fulfill({ json: { changed: 2 } }));
+  await page.route("**/capabilities/calendar.externalAccount.sync", route =>
+    route.fulfill({ json: { synced: [{ accountId: account.id, spanCount: 1 }] } }));
+  await page.goto("/#/calendar");
+  await page.getByRole("button", { name: "External calendars", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "External calendars" });
+  const refresh = dialog.getByRole("button", { name: "Refresh meetings and availability" });
+  await expect(refresh).toBeEnabled();
+  pendingMeetings = 1;
+  await refresh.click();
+  await expect(dialog.getByRole("status")).toContainText("1 meeting is still pending");
+  await expect(dialog).not.toContainText("Meetings and availability refreshed");
+  pendingMeetings = 0;
+  await refresh.click();
+  await expect(dialog.getByRole("status")).toHaveText("Meetings and availability refreshed");
+  await expect(dialog).not.toContainText("still pending");
+});

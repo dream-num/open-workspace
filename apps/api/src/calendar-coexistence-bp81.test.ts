@@ -733,6 +733,7 @@ dualDb("BP81 private Google calendar requires separate consent and propagates on
   assert.equal((await mcpTool("calendar.google.sync", { accountId: account.id }, member)).refused, false);
   items = [];
   await ok("calendar.google.sync", { accountId: account.id }, member);
+  assert.equal((await ok("calendar.externalAccount.list", {}, member)).accounts[0].pendingMeetings, 1);
   const kept = await occurrences();
   assert.equal(Date.parse(kept.find(row => row.event === first.event)!.start), Date.parse(localStart));
   assert.ok(kept.some(row => row.title === other.summary));
@@ -768,6 +769,7 @@ dualDb("BP81 private Google calendar requires separate consent and propagates on
   items = [];
   await ok("calendar.google.sync", { accountId: account.id }, member);
   assert.deepEqual(await ok("calendar.conflict.get", target, member), {});
+  assert.equal((await ok("calendar.externalAccount.list", {}, member)).accounts[0].pendingMeetings, 0);
   assert.equal(await nextTime(), nextStart);
   await ok("calendar.event.update", { ...target, expectedVersion: (await ok("calendar.event.get", { event: first.event }, member)).version,
     scope: "this", time: { kind: "zoned", start: "2026-12-16T17:00:00", end: "2026-12-16T18:00:00", timeZone: "UTC" } }, member);
@@ -781,6 +783,19 @@ dualDb("BP81 private Google calendar requires separate consent and propagates on
   assert.equal(await nextTime(), nextStart);
   assert.deepEqual(patched, ["exception"]);
   assert.deepEqual(await ok("calendar.conflict.get", target, member), {});
+
+  const details = { ...remoteMove, etag: "room", location: "Studio", hangoutLink: "https://meet.google.com/test",
+    attendees: [{ email: "extra@example.test", responseStatus: "tentative" }] };
+  items = [details];
+  await ok("calendar.google.sync", { accountId: account.id }, member);
+  const studio = await ok("calendar.event.list", { ...range, to: "2026-12-24T00:00:00Z", search: { location: "studio" } }, member);
+  assert.equal(studio.occurrences.length, 1);
+  assert.equal(studio.occurrences[0].recurrenceId, first.recurrenceId);
+  assert.equal(studio.occurrences[0].conferenceUrl, details.hangoutLink);
+  const detail = (await mcpTool("calendar.event.get", { event: first.event }, member)).output;
+  assert.equal(detail.occurrences[0].attendees[0].id, "google-guest:extra@example.test");
+  assert.equal(detail.responses[0].response, "tentative");
+  assert.equal(await nextTime(), nextStart);
   await ok("calendar.provider.delete", { id: provider.id }, owner);
   await ok("calendar.calendar.delete", { calendar: mine.calendar }, member);
 });

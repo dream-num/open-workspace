@@ -184,7 +184,17 @@ export interface EventRecord {
   googleMeeting?: {
     organizer: boolean; joinUrl?: string; guestsIncomplete?: boolean;
     guests: { email: string; name?: string; response: string; self?: boolean }[];
-    instances?: Record<string, { id: string; etag?: string; cancelled?: boolean; guests?: { email: string; response: string; self?: boolean }[] }>;
+    instances?: Record<string, {
+      id: string;
+      etag?: string;
+      cancelled?: boolean;
+      guests?: { email: string; response: string; self?: boolean }[];
+      /** Only these addresses can be removed by editing an occurrence's extra guests. */
+      extraEmails?: string[];
+      guestsIncomplete?: boolean;
+      location?: string;
+      joinUrl?: string;
+    }>;
   };
   /** The people invited, by id. Being invited lets a person see the event, and nothing it links (COM-07). */
   attendees: string[];
@@ -192,7 +202,7 @@ export interface EventRecord {
    * G7: people invited to one occurrence only, beside those invited to all of it, by the occurrence's `recurrenceId`.
    * They see and answer that occurrence and no other.
    */
-  occurrences?: { recurrenceId: string; attendees: string[] }[];
+  occurrences?: { recurrenceId: string; attendees: string[]; excluded?: string[]; unanswered?: string[] }[];
   /** G7: what invitees answered, for the whole event, or for one occurrence when `recurrenceId` names it, which then holds there. */
   responses?: EventResponseRecord[];
   /** Files it links, by their resource. Whoever opens one needs their own access to it. */

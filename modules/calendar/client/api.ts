@@ -86,7 +86,7 @@ export interface CalendarView {
   owner: { id: string; name?: string }; access: AccessLevel; organization: "none" | "freeBusy" | "read"; version: number; remindersAvailable?: true; defaultConferencing?: true;
 }
 export interface Occurrence {
-  id: string; event: string; calendar: string; recurrenceId: string; time: EventTime; start: Instant; end: Instant; title: string; location?: string;
+  id: string; event: string; calendar: string; recurrenceId: string; time: EventTime; start: Instant; end: Instant; title: string; location?: string; conferenceUrl?: string;
   eventKind?: EventKind; resources?: EventResourceView[];
   busy: boolean; visibility: Visibility; recurring: boolean; color: string; canEdit: boolean; changed?: true; applied?: string; invited?: true; hidden?: true;
   /** What the caller answered for this occurrence, or for the whole event (G7). */
@@ -99,7 +99,7 @@ export interface EventView {
   attendees: { id: string; name?: string; picture?: string }[]; attachments: { type: string; id: string }[]; busy: boolean; visibility: Visibility; defaults?: string[];
   version: number; canEdit: boolean; invited?: true; hidden?: true; reminderMinutes?: number | null;
   /** G7: guests of one occurrence only, and what invitees answered (MA10 adds attending-agent badge & private update). */
-  occurrences?: { recurrenceId: string; attendees: { id: string; name?: string; picture?: string }[] }[];
+  occurrences?: { recurrenceId: string; attendees: { id: string; name?: string; picture?: string }[]; excluded?: string[]; unanswered?: string[] }[];
   responses?: { person: string; recurrenceId?: string; response: Response; agentName?: string; label?: string; update?: string }[];
   allowAttendingAgents?: boolean;
   conferenceUrl?: string;

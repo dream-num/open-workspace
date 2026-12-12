@@ -137,8 +137,9 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
   const [location, setLocation] = useState(event?.location ?? draft?.location ?? "");
   const [description, setDescription] = useState(event?.description ?? draft?.description ?? "");
   // An occurrence's guests are the event's and those invited to that occurrence alone (G7).
-  const alone = event?.occurrences?.find((entry) => entry.recurrenceId === occurrence?.recurrenceId)?.attendees ?? [];
-  const [guests, setGuests] = useState<{ id: string; name?: string }[]>([...event?.attendees ?? [], ...alone, ...(event ? [] : draft?.attendees ?? [])]);
+  const exception = event?.occurrences?.find((entry) => entry.recurrenceId === occurrence?.recurrenceId);
+  const alone = exception?.attendees ?? [];
+  const [guests, setGuests] = useState<{ id: string; name?: string }[]>([...event?.attendees.filter(entry => !exception?.excluded?.includes(entry.id)) ?? [], ...alone, ...(event ? [] : draft?.attendees ?? [])]);
   const [guest, setGuest] = useState("");
   const [guestOpen, setGuestOpen] = useState(false);
   const [guestActive, setGuestActive] = useState(0);
@@ -256,7 +257,7 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
   };
   // Those invited to this occurrence alone stay so when every occurrence is changed: only someone added now joins them all.
   const details = () => ({
-    title: title.trim(), description, location, attendees: guests.map((entry) => entry.id).filter((id) => !alone.some((entry) => entry.id === id)), visibility,
+    title: title.trim(), description, location, attendees: [...new Set([...guests.map((entry) => entry.id).filter((id) => !alone.some((entry) => entry.id === id)), ...exception?.excluded ?? []])], visibility,
     ...(busy !== undefined ? { busy } : {}),
     ...(eventKind !== "default" ? { eventKind, autoDecline } : event?.eventKind ? { eventKind: "default" as const } : {}),
     ...(selectedResources.length > 0 || event?.resources?.length ? { resources: selectedResources } : {}),

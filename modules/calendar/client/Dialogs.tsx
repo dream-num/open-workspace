@@ -192,8 +192,9 @@ export function EventDetails({ occurrence, anchor, highlighted, calendars, zone,
   useEffect(() => {
     void calendarApi.event(occurrence.event).then((loaded) => {
       setEvent(loaded);
+      const unanswered = loaded.occurrences?.find(entry => entry.recurrenceId === occurrence.recurrenceId)?.unanswered;
       const mine = loaded.responses?.find(entry => entry.person === me && entry.recurrenceId === occurrence.recurrenceId)
-        ?? loaded.responses?.find(entry => entry.person === me && !entry.recurrenceId);
+        ?? (me && unanswered?.includes(me) ? undefined : loaded.responses?.find(entry => entry.person === me && !entry.recurrenceId));
       if (mine) {
         setResponse(mine.response);
         if (mine.update !== undefined) setUpdateText(mine.update);
@@ -211,8 +212,9 @@ export function EventDetails({ occurrence, anchor, highlighted, calendars, zone,
     } catch (failure) { setProblem(failure instanceof Error ? failure.message : String(failure)); }
   };
   // Those invited to this occurrence alone are its guests too, and answer for it alone (G7).
-  const alone = event?.occurrences?.find((entry) => entry.recurrenceId === occurrence.recurrenceId)?.attendees ?? [];
-  const guests = event ? [...event.attendees, ...alone.filter((person) => !event.attendees.some((other) => other.id === person.id))] : [];
+  const exception = event?.occurrences?.find((entry) => entry.recurrenceId === occurrence.recurrenceId);
+  const alone = exception?.attendees ?? [];
+  const guests = event ? [...event.attendees.filter(person => !exception?.excluded?.includes(person.id)), ...alone.filter((person) => !event.attendees.some((other) => other.id === person.id))] : [];
   const invitedToAll = !occurrence.recurring || Boolean(event?.attendees.some((person) => person.id === me));
   const agentDisabledReason = isGuest
     ? t("calendar.agent.guestDisabled")
@@ -250,7 +252,7 @@ export function EventDetails({ occurrence, anchor, highlighted, calendars, zone,
   };
   const responseOf = (personId: string) =>
     event?.responses?.find((entry) => entry.person === personId && entry.recurrenceId === occurrence.recurrenceId)
-    ?? event?.responses?.find((entry) => entry.person === personId && !entry.recurrenceId);
+    ?? (exception?.unanswered?.includes(personId) ? undefined : event?.responses?.find((entry) => entry.person === personId && !entry.recurrenceId));
   const body = <div data-anchor-highlight={highlighted ? "true" : undefined} data-event-id={occurrence.event} data-calendar-id={occurrence.calendar} data-occurrence-start={occurrence.start}>
     <div className="cal-details-actions">
       {occurrence.canEdit && event && <button type="button" className="cal-round" aria-label={t("calendar.editEvent")} title={t("calendar.editEvent")} onClick={() => onEdit(event)}><Pencil size={20}/></button>}
@@ -276,7 +278,7 @@ export function EventDetails({ occurrence, anchor, highlighted, calendars, zone,
     {event && event.attachments.filter((item) => item.type === appointmentMeetingType).map((item) => <div key={item.id} className="cal-details-row">
       <Video size={20} aria-hidden/><MeetingAttachment id={item.id}/>
     </div>)}
-    {event?.location && <div className="cal-details-row"><Building size={20} aria-hidden/><span>{event.location}</span></div>}
+    {occurrence.location && <div className="cal-details-row"><Building size={20} aria-hidden/><span>{occurrence.location}</span></div>}
     {event?.eventKind && event.eventKind !== "default" && <div className="cal-details-row">
       <CalendarDays size={20} aria-hidden/>
       <span>{t(`calendar.eventKind.${event.eventKind}`)}{event.autoDecline ? ` · ${t("calendar.eventKind.autoDeclineShort")}` : ""}</span>
@@ -301,7 +303,7 @@ export function EventDetails({ occurrence, anchor, highlighted, calendars, zone,
         <a href="#/mail">{t("calendar.mail.openInMail")}</a>
       </span>
     </div>}
-    {event?.conferenceUrl && <div className="cal-details-row"><Video size={20} aria-hidden/><a href={event.conferenceUrl} target="_blank" rel="noopener noreferrer">{t("calendar.coex.joinGoogle")}</a></div>}
+    {occurrence.conferenceUrl && <div className="cal-details-row"><Video size={20} aria-hidden/><a href={occurrence.conferenceUrl} target="_blank" rel="noopener noreferrer">{t("calendar.coex.joinGoogle")}</a></div>}
     {event?.description && <div className="cal-details-row"><AlignLeft size={20} aria-hidden/><span className="cal-pre">{event.description}</span></div>}
     {guests.length > 0 && <div className="cal-details-row"><Users size={20} aria-hidden/>
       <div><span>{t("calendar.guestCount", { count: guests.length })}</span>

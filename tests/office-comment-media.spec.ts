@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { CommentUpdateEventType, type ICollaMsg } from "@univerjs/protocol";
 import { UniverCommentService } from "@univerjs-pro/collaboration-comment-service";
 import { api, call, closeAccounts, make, prepareAccounts, visit } from "./support/accounts";
@@ -11,6 +11,25 @@ interface Listing { threads: { threadId: string; comments: Comment[] }[]; suppor
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4XmN0av3CwMDAxAAGABQ8Ab/CZoIlAAAAAElFTkSuQmCC", "base64");
 
 test.use({ actionTimeout: 20_000 });
+
+async function expectMediaThumbnails(container: Locator, picture: string, movie: string) {
+  const image = container.getByRole("img", { name: picture, exact: true });
+  const video = container.locator("video").filter({ visible: true });
+  await expect.poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBe(2);
+  await expect(video).toHaveAttribute("aria-label", movie);
+  await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.readyState >= element.HAVE_CURRENT_DATA && !element.seeking)).toBe(true);
+  for (const thumbnail of [image, video]) {
+    await expect(thumbnail).toBeVisible();
+    const bounds = (await thumbnail.boundingBox())!;
+    expect(bounds.width).toBeLessThanOrEqual(100);
+    expect(bounds.height).toBeLessThanOrEqual(80);
+  }
+  await expect(container.getByText(picture, { exact: true })).toHaveCount(0);
+  await expect(container.getByText(movie, { exact: true })).toHaveCount(0);
+  await expect(container.getByRole("button", { name: "Play " + movie, exact: true })).toBeVisible();
+  await expect(video).toHaveJSProperty("controls", false);
+  return video;
+}
 
 test("Office comments keep uploaded media and Drive permissions, emoji at the caret, and each reader's reactions to a particular reply", async ({ browser }) => {
   test.skip(!("supportsCommentAttachments" in UniverCommentService.prototype), "Requires the comment SDK with attachments.");
@@ -32,8 +51,17 @@ test("Office comments keep uploaded media and Drive permissions, emoji at the ca
     const stamp = Date.now();
     const folder = await make(ada, "folder", "Review files " + stamp);
     const id = await make(ada, "sheet", "Brief " + stamp, folder);
-    const privateName = "Private notes " + stamp;
-    const privateFile = await make(ada, "doc", privateName);
+    const privateName = "Edited diagram " + stamp;
+    const privateFile = await make(ada, "image", privateName);
+    const source = png.toString("base64");
+    const imageDocument = {
+      version: 1, source: { type: "image/png", data: source, width: 2, height: 2 },
+      transform: { turns: 0, angle: 0, frame: { cx: 1, cy: 1, width: 2, height: 2 } },
+    };
+    const catalogPreview = "data:image/png;base64," + source;
+    const savedImage = await ada.request.put(api("files/" + privateFile + "/content"), { data: { content: imageDocument, preview: catalogPreview } });
+    expect(savedImage.ok()).toBe(true);
+    const editedPicture = (container: Locator) => container.getByRole("link", { name: privateName, exact: true }).locator("img");
     const graceId = await personId(grace);
     await call(ada, "drive.access.grant", { id: folder, subject: { kind: "user", id: graceId }, role: "commenter" });
     await call(ada, "drive.access.grant", { id, subject: { kind: "user", id: await personId(hedy) }, role: "viewer" });
@@ -69,6 +97,15 @@ test("Office comments keep uploaded media and Drive permissions, emoji at the ca
     await expect(picker.getByText("Uploaded", { exact: true })).toHaveCount(3);
     await picker.getByRole("button", { name: "Attach", exact: true }).click();
     await expect(picker).toHaveCount(0);
+    const draft = ada.locator('[id^="CELL-"], [id^="PANEL-"]').filter({ has: ada.getByRole("button", { name: "Remove " + picture, exact: true }), visible: true }).first();
+    await expectMediaThumbnails(draft, picture, movie);
+    await expect(editedPicture(draft)).toHaveAttribute("src", catalogPreview);
+    await expect(draft.getByText(privateName, { exact: true })).toHaveCount(0);
+    await expect(draft.getByRole("button", { name: "Remove " + movie, exact: true })).toBeVisible();
+    await expect(draft.getByRole("link", { name: notes, exact: true })).toBeVisible();
+    const [imagePreview] = await Promise.all([ada.waitForEvent("popup"), draft.getByRole("link", { name: picture, exact: true }).click()]);
+    try { await expect(imagePreview.getByRole("img", { name: picture, exact: true })).toBeVisible(); }
+    finally { await imagePreview.close(); }
     const send = ada.getByRole("button", { name: "Comment", exact: true });
     await expect(send, "attachments alone can be sent").toBeEnabled();
     await send.click();
@@ -84,19 +121,15 @@ test("Office comments keep uploaded media and Drive permissions, emoji at the ca
     const rootRow = thread.locator('[data-comment-id="' + root.commentId + '"]');
     await expect(rootRow.getByText("Attachment unavailable")).toBeVisible();
     await expect(rootRow.getByText(privateName)).toHaveCount(0);
-    await expect.poll(() => rootRow.getByRole("img", { name: picture }).evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(2);
+    const video = await expectMediaThumbnails(rootRow, picture, movie);
     const readme = rootRow.getByRole("link", { name: notes, exact: true });
     const [preview] = await Promise.all([grace.waitForEvent("popup"), readme.click()]);
     try { await expect(preview.getByText("Budget review notes", { exact: true })).toBeVisible(); }
     finally { await preview.close(); }
-    const video = rootRow.locator("video");
-    await expect.poll(() => video.evaluate((video: HTMLVideoElement) => video.readyState)).toBeGreaterThanOrEqual(1);
-    const startedAt = await video.evaluate(async (player: HTMLVideoElement) => {
-      player.muted = true;
-      const time = player.currentTime;
-      await player.play();
-      return time;
-    });
+    await rootRow.getByRole("button", { name: "Play " + movie, exact: true }).click();
+    await expect(video).toHaveJSProperty("controls", true);
+    await expect(video).toHaveJSProperty("paused", false);
+    const startedAt = await video.evaluate((player: HTMLVideoElement) => player.currentTime);
     await expect.poll(() => video.evaluate((player: HTMLVideoElement) => player.currentTime)).toBeGreaterThan(startedAt);
     await video.evaluate((player: HTMLVideoElement) => player.pause());
     await expect(video).toHaveJSProperty("paused", true);
@@ -105,12 +138,14 @@ test("Office comments keep uploaded media and Drive permissions, emoji at the ca
     await call(ada, "drive.access.grant", { id: privateFile, subject: { kind: "user", id: graceId }, role: "viewer" });
     await open(grace);
     await panel(grace);
-    await expect(rootRow.getByRole("link", { name: privateName })).toBeVisible();
+    await expect(editedPicture(rootRow)).toHaveAttribute("src", catalogPreview);
+    await expect(rootRow.getByText(privateName, { exact: true })).toHaveCount(0);
     await call(ada, "drive.access.revoke", { id: privateFile, subject: { kind: "user", id: graceId } });
     await open(grace);
     await panel(grace);
     await expect(rootRow.getByText("Attachment unavailable")).toBeVisible();
     await expect(rootRow.getByRole("link", { name: privateName })).toHaveCount(0);
+    await expect(rootRow.locator('img[src="' + catalogPreview + '"]')).toHaveCount(0);
 
     await rootRow.hover();
     await rootRow.getByRole("button", { name: "Reply", exact: true }).click();

@@ -3,6 +3,8 @@
 export default {
   "office.comments.attachments": "附件",
   "office.comments.unavailableAttachment": "附件不可访问",
+  "office.comments.openWithoutPreview": "无法预览，在云端硬盘中打开{name}",
+  "office.comments.playVideo": "播放{name}",
   "office.comments.unavailableDocument": "此文档已不可访问。",
   "office.comments.removeAttachment": "移除{name}",
   "office.comments.attachFiles": "添加附件",

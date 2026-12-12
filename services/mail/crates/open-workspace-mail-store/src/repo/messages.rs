@@ -2,7 +2,7 @@
 
 use super::{
     acquire_sqlite_immediate, db_err, recompute_folder_counts_pg, recompute_folder_counts_sqlite,
-    recompute_folder_counts_sqlite_conn, MailStore,
+    MailStore,
 };
 use crate::db::DbPool;
 use bytes::Bytes;
@@ -129,6 +129,14 @@ impl MailStore {
             }
         }
 
+        // Each distinct folder gets exactly one new membership after deduplication.
+        // Reserve its UID and counts together. Any failed link rolls back all three.
+        const ALLOCATE_MEMBERSHIP: &str = "UPDATE mail_folders
+            SET next_uid = next_uid + 1, total_count = total_count + 1,
+                unread_count = unread_count + $2
+            WHERE id = $1 AND workspace_id = $3 AND mailbox_id = $4
+            RETURNING next_uid - 1";
+        let unread = i32::from(!input.is_seen);
         let res: Result<IngestMessageResult, IngestAbort> = match &self.db {
             DbPool::Sqlite(pool) => {
                 let mut conn = acquire_sqlite_immediate(pool).await?;
@@ -281,13 +289,14 @@ impl MailStore {
 
                     let mut primary_uid = 0i64;
                     for (idx, fid) in folder_ids_to_link.iter().enumerate() {
-                        let uid: i64 = sqlx::query_scalar(
-                            "UPDATE mail_folders SET next_uid = next_uid + 1 WHERE id = $1 RETURNING next_uid - 1",
-                        )
-                        .bind(fid)
-                        .fetch_one(&mut *conn)
-                        .await
-                        .map_err(db_err)?;
+                        let uid: i64 = sqlx::query_scalar(ALLOCATE_MEMBERSHIP)
+                            .bind(fid)
+                            .bind(unread)
+                            .bind(&input.workspace_id)
+                            .bind(&input.mailbox_id)
+                            .fetch_one(&mut *conn)
+                            .await
+                            .map_err(db_err)?;
                         if idx == 0 {
                             primary_uid = uid;
                         }
@@ -304,7 +313,6 @@ impl MailStore {
                         .execute(&mut *conn)
                         .await
                         .map_err(db_err)?;
-                        recompute_folder_counts_sqlite_conn(&mut conn, fid).await?;
                     }
 
                     sqlx::query(
@@ -511,13 +519,14 @@ impl MailStore {
 
                     let mut primary_uid = 0i64;
                     for (idx, fid) in folder_ids_to_link.iter().enumerate() {
-                        let uid: i32 = sqlx::query_scalar(
-                            "UPDATE mail_folders SET next_uid = next_uid + 1 WHERE id = $1 RETURNING next_uid - 1",
-                        )
-                        .bind(fid)
-                        .fetch_one(&mut *tx)
-                        .await
-                        .map_err(db_err)?;
+                        let uid: i32 = sqlx::query_scalar(ALLOCATE_MEMBERSHIP)
+                            .bind(fid)
+                            .bind(unread)
+                            .bind(&input.workspace_id)
+                            .bind(&input.mailbox_id)
+                            .fetch_one(&mut *tx)
+                            .await
+                            .map_err(db_err)?;
                         if idx == 0 {
                             primary_uid = uid as i64;
                         }
@@ -534,7 +543,6 @@ impl MailStore {
                         .execute(&mut *tx)
                         .await
                         .map_err(db_err)?;
-                        recompute_folder_counts_pg(&mut tx, fid).await?;
                     }
 
                     sqlx::query(

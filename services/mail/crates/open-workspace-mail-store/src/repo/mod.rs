@@ -2287,8 +2287,8 @@ where
     ))
 }
 
-pub(crate) async fn recompute_folder_counts_sqlite_conn(
-    conn: &mut sqlx::SqliteConnection,
+pub(crate) async fn recompute_folder_counts_sqlite(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     folder_id: &str,
 ) -> Result<(), MailError> {
     sqlx::query(
@@ -2298,17 +2298,10 @@ pub(crate) async fn recompute_folder_counts_sqlite_conn(
          WHERE id = $1",
     )
     .bind(folder_id)
-    .execute(conn)
+    .execute(&mut **tx)
     .await
     .map_err(db_err)?;
     Ok(())
-}
-
-pub(crate) async fn recompute_folder_counts_sqlite(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-    folder_id: &str,
-) -> Result<(), MailError> {
-    recompute_folder_counts_sqlite_conn(tx, folder_id).await
 }
 
 pub(crate) async fn recompute_folder_counts_pg(

@@ -1,4 +1,5 @@
-import { defineConfig, type PlaywrightTestProject } from "@playwright/test";
+import type { PlaywrightTestProject } from "@playwright/test";
+import { defineConfig } from "@playwright/test";
 
 const baseURL = "http://127.0.0.1:4382";
 const desktopViewport = { width: 1440, height: 900 };
@@ -80,8 +81,13 @@ export default defineConfig({
   // On CI a failure is tried once more and reported as flaky if it then passes, so one slow moment does not fail a
   // run; the report says which.
   retries: process.env.CI ? 1 : 0,
-  reporter: process.env.CI ? [["github"], ["list"], ["html", { open: "never" }]] : "list",
-  use: { baseURL, viewport: desktopViewport },
+  reporter: process.env.CI ? [
+    ["github"], ["list"],
+    // A shard can run multiple Playwright steps. Keep each HTML report and its trace attachments.
+    ["html", { open: "never", outputFolder: `playwright-report/${process.env.GITHUB_ACTION || ""}` }],
+    ["./.github/scripts/playwright-failures.ts"],
+  ] : "list",
+  use: { baseURL, viewport: desktopViewport, trace: process.env.CI ? "on-first-retry" : "off" },
   projects: selectedProjects(),
   webServer: [
     {

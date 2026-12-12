@@ -119,7 +119,7 @@ jobs:
         run: |
           # shellcheck disable=SC2086
           pnpm test:e2e --project="${{ matrix.browser }}" $SPECS
-      - if: failure()
+      - if: "!cancelled() && (failure() || env.PLAYWRIGHT_HAD_FAILURES == 'true')"
         uses: actions/upload-artifact@v4
         with:
           name: browser-compat-report-${{ matrix.browser }}

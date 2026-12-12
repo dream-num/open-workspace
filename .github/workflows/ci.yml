@@ -673,7 +673,7 @@ jobs:
         env:
           WORKSPACE_DATABASE: postgres
           WORKSPACE_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/workspace
-      - if: failure()
+      - if: "!cancelled() && (failure() || env.PLAYWRIGHT_HAD_FAILURES == 'true')"
         uses: actions/upload-artifact@v4
         with:
           name: playwright-report-${{ matrix.storage }}-${{ matrix.shard }}

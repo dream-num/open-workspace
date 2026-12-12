@@ -49,6 +49,10 @@ On file cards the sketch is drawn in the proportions of a real cover: a sheet as
 
 ## On a phone
 
+In the Google skin, product searches such as Forms, Groups and Contacts use the second 48 px row of the 108 px header. Admin keeps its compact search in the first row. In the Chinese client at 390 × 844, the empty Forms and Groups inputs each have 316 px for text. The Drive launcher opens above New, including the hit area of the last row.
+
+On narrow screens Notifications puts its four 40 px state filters in a row above the other actions. Flows uses a horizontally scrolling row of 44 px controls. Approvals keeps one request action on the list and keeps the navigation action on templates and details. Calendar gives the date its own line up to 460 px wide so a week crossing a year boundary can display both years. At 320 px the date has 304 px available.
+
 Docs, Sheets and Slides share the phone file list. Search filters the current product. New opens a blank file, and the drawer offers the template gallery when templates are enabled. Each row links to the file and keeps an actions button beside its name. Choosing a layout applies to the other file homes and Drive on the same form factor.
 
 Open Workspace measurements from production Chromium on 2026-11-23, light theme, 390 × 844 CSS pixels. Docs, Sheets and Slides each occupied 390 px with both database backends.
@@ -61,3 +65,12 @@ Open Workspace measurements from production Chromium on 2026-11-23, light theme,
 | Navigation drawer | x 0, y 0, 320 × 844 | 16 px outer corners, Google Sans Variable 14 px / 20 px |
 
 The recorded Google home measurements above are for desktop. On 2026-11-24 a phone browser at 390 × 844 was sent from the Docs, Sheets and Slides home addresses to each product's marketing page, and a Docs file opened as `mobilebasic`: a read-only page with a 57px bar on `#f8fafd`, a 48×48 button on either side of the title (500 20px/24px at x 64), and a sheet at the bottom that offers the app ([what Google serves to a phone browser](references.md#what-google-serves-to-a-phone-browser)). Google has no home with search, recent files, a drawer and a file menu for a phone browser, so the workspace's phone home has no Google page to be set beside and follows the design standard ([decision 0062](../decisions/0062-phone-layouts-follow-the-design-standard.md)); the measures above are held by the end-to-end tests at that size.
+
+## Empty lists and setup (2026-12-12)
+
+Compared with the [Contacts](contacts.md), [Groups](groups.md), [Gmail](mail.md) and [Drive](drive.md) measurements above and in the individual references. Open Workspace uses its own Material Symbols. At 390 × 844 and 1440 × 900 in Chrome, Contacts, Groups and mailbox setup use a 48 px symbol in an 88 px tonal circle, a 20 px gap and a 22/28 px heading. These illustrations are local design choices.
+
+- Contacts distinguishes the filled Create action from the text Import action. Both have at least 40 px of height.
+- Groups keeps Create beside the heading at 390 px and gives the filters the next row. Group detail toolbars are unchanged.
+- Mail keeps the product icon and name visible before setup on phones. The setup action is 40 px tall. The empty inbox and loading message use their original layout.
+- Shared drives retains the measured 200 × 200 illustration area. The 96 px symbol sits on a secondary container color. The name filter, 24/32 px heading, 16/24 px hint and New menu remain in place.

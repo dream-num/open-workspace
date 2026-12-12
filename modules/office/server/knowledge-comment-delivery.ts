@@ -17,17 +17,18 @@ const kind = "office.comment.reconcile";
 
 /** A thread edit changes the SDK comment store without bumping the main unit revision. */
 export function registerCommentDelivery(comments: UniverCommentService, source: ReturnType<typeof officeCanonicalPassages>, events: Events, tasks: Tasks) {
-  async function reconcile({ file, before, actor }: Intent) {
+  async function reconcile({ file, before, actor }: Intent, taskId: string) {
     const revision = (await source.revisions(actor.workspace, [file])).get(file);
     if (!revision || revision.split(":")[1] === before) return false;
-    const id = createHash("sha256").update(JSON.stringify([type, actor.workspace, file, revision])).digest("hex");
+    // Reopening restores an earlier revision, possibly written by another person. Only retries of this write share an event.
+    const id = createHash("sha256").update(JSON.stringify([type, actor.workspace, file, taskId])).digest("hex");
     await events.publish({ ...actor, scopes: [] }, type, { id: file, revision }, { subject: file, id });
     return true;
   }
   tasks.define({
     kind, queue: "events", maxAttempts: 100, description: "Invalidates search when a committed main-document comment changes.",
     async run(intent: Intent, { task }) {
-      if (!await reconcile(intent) && Date.now() - task.createdAt < 24 * 60 * 60_000) {
+      if (!await reconcile(intent, task.id) && Date.now() - task.createdAt < 24 * 60 * 60_000) {
         throw new RetryLater("Waiting for the Office comment transaction.", 15 * 60_000);
       }
     },
@@ -44,7 +45,7 @@ export function registerCommentDelivery(comments: UniverCommentService, source: 
       { priority: "batch", runAfter: Date.now() + 2_000 });
     await next();
     // The durable attempt remains runnable if the process exits after the SDK commit or before publishing.
-    await reconcile(intent);
+    await reconcile(intent, task.id);
     await tasks.cancel(task.id);
   };
   comments.use("replyComment", observe);

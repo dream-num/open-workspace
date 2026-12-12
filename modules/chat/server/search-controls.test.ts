@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { Documents } from "@open-workspace/server-core/documents";
+import { createResourceLinks } from "@open-workspace/server-core/resource-links";
 import { classifyFileKind, classifyMessageContent, storedMatchesType } from "./classification.ts";
 import { memoryChat } from "./memory.ts";
 import { builtinChatProvider } from "./providers/builtin.ts";
@@ -9,6 +10,7 @@ import type { StoredMessage } from "./repository.ts";
 import { chatSearch } from "./search.ts";
 import { createChat } from "./service.ts";
 import { chatSettingsOf } from "./settings.ts";
+import { as, fakeDrive } from "./testing-setup.ts";
 
 describe("chat classified search & resumable backfill (CL3; CHAT-070, CHAT-153)", () => {
   it("classifies file kinds by mediaType and filename fallback", () => {
@@ -64,6 +66,77 @@ describe("chat classified search & resumable backfill (CL3; CHAT-070, CHAT-153)"
     assert.equal(storedMatchesType(asStored(mixed), "link"), true);
     assert.equal(storedMatchesType(asStored(mixed), "file"), true);
     assert.equal(storedMatchesType(asStored(mixed), "text"), false);
+  });
+
+  it("reads a page across rooms once and keeps the same file's sharing details separate", async t => {
+    const repository = memoryChat();
+    const provider = builtinChatProvider({ repository });
+    const settings = chatSettingsOf({ async value() { return undefined; }, async secret() { return undefined; } });
+    const drive = fakeDrive();
+    drive.add("plan", "ada", "Plan", ["grace"]);
+    const resourceLinks = createResourceLinks("https://workspace.example");
+    resourceLinks.register({
+      declaration: { module: "drive", types: ["drive.file"], patterns: ["/d/:file"] },
+      async resolve(_context, items) {
+        return items.map(({ ref }) => ({
+          ref, state: "ok", kind: "sheet", name: "Plan", summarize: false,
+          owner: { id: "ada", name: "Ada", isCaller: true }, activity: { savedAt: 1 },
+          reader: { role: "manager", canShare: true, canManage: true },
+        }));
+      },
+    });
+    const chat = createChat({ repository, provider, settings, documents: drive.documents, resourceLinks });
+    const search = chatSearch(chat, repository, provider);
+    const ada = as("ada");
+    const first = await chat.create(ada, { kind: "space", name: "First", people: ["grace"] });
+    const second = await chat.create(ada, { kind: "space", name: "Second", people: ["bob"] });
+    const a = await chat.send(ada, { conversation: first.id, text: "weekly first", files: ["plan"] });
+    await chat.send(as("grace"), { conversation: first.id, thread: a.id, text: "reply" });
+    const b = await chat.send(ada, { conversation: second.id, text: "weekly second", files: ["plan"] });
+    const reads = [
+      t.mock.method(repository, "providerEventsByIds"), t.mock.method(repository, "threadDetails"),
+      t.mock.method(repository, "reactions"), t.mock.method(repository, "starredMessageIds"),
+      t.mock.method(resourceLinks, "resolve"), t.mock.method(drive.documents, "capabilities"),
+    ];
+    const page = await search(ada, { query: "weekly" });
+    assert.deepEqual(page.results.map(message => {
+      const card = message.files[0]?.card;
+      return [message.id, message.replies?.replies, card?.state === "ok" && card.cannotOpen];
+    }), [[b.id, 0, 1], [a.id, 1, 0]]);
+    for (const read of reads) assert.equal(read.mock.callCount(), 1);
+    drive.files.get("plan")!.readers.delete("grace");
+    const refreshed = await search(ada, { query: "weekly" });
+    const card = refreshed.results[1].files[0].card;
+    assert.equal(card?.state === "ok" && card.cannotOpen, 1);
+  });
+
+  it("drops a revoked room, a recalled hit and an expired hit while assembling the same search page", async () => {
+    let clock = 10_000;
+    const repository = memoryChat();
+    const provider = builtinChatProvider({ repository, now: () => clock });
+    const settings = chatSettingsOf({ async value() { return undefined; }, async secret() { return undefined; } });
+    const chat = createChat({ repository, provider, settings, now: () => clock });
+    const search = chatSearch(chat, repository, provider);
+    const ada = as("ada");
+    const first = await chat.create(ada, { kind: "space", name: "First", people: ["grace"] });
+    const second = await chat.create(ada, { kind: "space", name: "Second", people: ["grace"] });
+    await chat.send(ada, { conversation: first.id, text: "weekly revoked" });
+    const recalled = await chat.send(ada, { conversation: second.id, text: "weekly recalled" });
+    const expiring = await chat.send(ada, { conversation: second.id, text: "weekly expiring" });
+    const kept = await chat.send(ada, { conversation: second.id, text: "weekly kept" });
+    await repository.putMessage({ ...(await repository.message("acme", expiring.id))!, expiresAt: clock + 1 });
+    const details = repository.threadDetails.bind(repository);
+    repository.threadDetails = async (...args) => {
+      const page = await details(...args);
+      assert.equal(args[2].length, 4);
+      await repository.putMember({ ...(await repository.member("acme", first.id, "grace"))!, state: "removed" });
+      await repository.putMessage({ ...(await repository.message("acme", recalled.id))!, removedAt: clock });
+      clock++;
+      return page;
+    };
+    const page = await search(as("grace"), { query: "weekly" });
+    assert.deepEqual(page.results.map(message => message.id), [kept.id]);
+    assert.equal(page.cursor, undefined);
   });
 
   it("backfills unclassified rows in bounded resumable batches and falls back live before backfill", async () => {

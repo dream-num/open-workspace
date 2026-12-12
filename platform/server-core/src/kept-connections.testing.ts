@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setImmediate as nextTurn, setTimeout as wait } from "node:timers/promises";
 import type { ClusterRepository } from "./cluster/repository.ts";
-import { keptConnections, type KeptConnectionSource, type KeptConnectionStatus } from "./kept-connections.ts";
+import type { KeptConnectionSource, KeptConnectionStatus } from "./kept-connections.ts";
+import { keptConnections } from "./kept-connections.ts";
 
 /*
  * The keeper with real clocks and short leases (300 ms; a holder treats its lease as lapsed 60 ms early): one holder
@@ -69,7 +70,9 @@ export function keptConnectionsContract(name: string, make: () => Promise<Cluste
   test(`${name}: one process holds each connection, gives it back on a clean stop, and the next holds it under a later fence`, async () => {
     const { leases } = await store();
     const first = source(["a", "b"]), second = source(["a", "b"]);
-    const one = keeper(leases, "one"), two = keeper(leases, "two");
+    // This handoff exercises explicit release. Use the normal lease while both database rounds run.
+    const one = keptConnections({ leases, holder: "one" });
+    const two = keptConnections({ leases, holder: "two" });
     one.add(first.entry);
     two.add(second.entry);
     await one.round();

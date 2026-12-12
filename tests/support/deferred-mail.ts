@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { createServer, type Socket } from "node:net";
+import type { Socket } from "node:net";
+import { createServer } from "node:net";
 import { createInterface } from "node:readline";
 import type { TestContext } from "node:test";
 
@@ -15,6 +16,11 @@ export async function deferredMail(t: TestContext, origin: string, secret: strin
     socket.on("error", () => {});
     socket.write("220 feedback.openworkspace.test ESMTP\r\n");
     const lines = createInterface({ input: socket, crlfDelay: Infinity });
+    // A peer can disconnect after sending a command. Readline forwards the socket error.
+    lines.on("error", (error: NodeJS.ErrnoException) => {
+      if (error.code !== "EPIPE" && error.code !== "ECONNRESET") throw error;
+      lines.close();
+    });
     lines.on("line", line => {
       if (/^RCPT TO:<receiver@feedback\.openworkspace\.test>/i.test(line)) {
         attempts++;

@@ -1,5 +1,7 @@
 import { useT } from "../i18n";
-import { useEffect, useRef, type RefObject } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useSession } from "../account";
+import { emojiProvider, type EmojiPickerProps } from "../emoji";
 import "./emoji-picker.css";
 
 /*
@@ -13,7 +15,39 @@ export const emoji = [
   "\u{1F680}", "\u{2B50}", "\u{1F4A1}", "\u{1F4CC}", "\u{1F4C8}", "\u{1F4C5}", "\u{2615}", "\u{1F370}",
 ];
 
-export function EmojiPicker({ trigger, onPick, onClose }: { trigger: RefObject<HTMLButtonElement | null>; onPick: (emoji: string) => void; onClose: () => void }) {
+// An unavailable optional chunk must not take down the editor. Retry on the next mount.
+function useComponent<T>(load: (() => Promise<T>) | undefined) {
+  const [loaded, setLoaded] = useState<{ load: () => Promise<T>; component: T | null }>();
+  useEffect(() => {
+    if (!load) return;
+    let live = true;
+    void load().catch(() => null).then(component => {
+      if (live) setLoaded({ load, component });
+    });
+    return () => { live = false; };
+  }, [load]);
+  if (!load) return null;
+  return loaded?.load === load ? loaded.component : undefined;
+}
+
+export function EmojiPicker(props: EmojiPickerProps) {
+  const session = useSession();
+  const Picker = useComponent(emojiProvider(session)?.loadPicker);
+  if (session === undefined || Picker === undefined) return null;
+  return Picker ? <Picker {...props}/> : <BasicPicker {...props}/>;
+}
+
+function PlainGlyph({ value }: { value: string }) {
+  return <>{value}</>;
+}
+
+/** Use once for the whole strip of reactions, including when the catalog is disabled. */
+export function useEmojiGlyph() {
+  const session = useSession();
+  return useComponent(emojiProvider(session)?.loadGlyph) ?? PlainGlyph;
+}
+
+function BasicPicker({ trigger, onPick, onClose }: EmojiPickerProps) {
   const t = useT();
   const panel = useRef<HTMLDivElement>(null);
   useEffect(() => {

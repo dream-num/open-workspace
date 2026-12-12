@@ -79,6 +79,7 @@
     "./document-review": "./src/document-review.ts",
     "./documents": "./src/documents.ts",
     "./drive-approvals": "./src/drive-approvals.ts",
+    "./emoji": "./src/emoji.ts",
     "./events": "./src/events/bus.ts",
     "./events/live": "./src/events/live.ts",
     "./events/repository": "./src/events/repository.ts",

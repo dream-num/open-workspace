@@ -76,6 +76,8 @@ The [file access scenario](../../tests/requests.spec.ts) captures the list and r
 
 ## My agents
 
+First-time setup occupies the first quick-action tile while a member has steps left. The checklist icon carries a count of remaining steps for the active organization; guests only see the profile step. Completing setup removes the tile, and the remaining actions share the row equally.
+
 The account menu opens My agents ([AgentsPage.tsx](../../modules/identity/client/AgentsPage.tsx), AGP-040 to AGP-042), where Google's account page has "Your connections to third-party apps & services". It replaces the menu's dialog "Apps with access to your account": the apps a person connected are listed there with every other agent of theirs, and "Remove access" is "Disconnect".
 
 **Not measured.** The batch that built it had no browser and no access to Google's products. The page reuses the account pages' column of cards, whose measures are recorded under [Connect an AI assistant](README.md#connect-an-ai-assistant) (card 688 px at 1440 × 900 and 358 px at 390 × 844, row padding 16 × 24 px, 1 px border, radius 8 px, heading 28/36 px), and the interface pack's tokens for everything else. A reviewer with a browser compares it with Google's page and records what differs here.

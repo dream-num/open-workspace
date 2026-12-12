@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type CSSProperties } from "react";
+import { useEffect, useId, useState, type CSSProperties, type ReactNode } from "react";
 import {
   accountCapabilities,
   PROFILE_BIO_MAX,
@@ -6,6 +6,7 @@ import {
   type UpdateProfileInput,
 } from "@open-workspace/core/accounts";
 import type { User } from "@open-workspace/core/api";
+import { personalOnboardingCapabilities, type PersonalOnboardingView } from "@open-workspace/core/setup";
 import { answerInvitation, refreshSession, signOut, switchWorkspace, useSession } from "./account";
 import { groupAccountApps, useAccountApps } from "./account-apps";
 import { Avatar } from "./AccountMenu";
@@ -33,6 +34,7 @@ import {
   ChevronRight,
   CircleHelp,
   Compass,
+  ListChecks,
   Lock,
   LogOut,
   MailPlus,
@@ -40,7 +42,6 @@ import {
   Monitor,
   Pencil,
   Smartphone,
-  Sparkles,
   X,
 } from "./ui/icons";
 
@@ -82,13 +83,36 @@ function AccountAppIcon({ app, size = 20 }: { app: AppManifest; size?: number })
   return <ProductIcon kind={app.id} size={size}/>;
 }
 
+function FirstTimeSetup({ guest }: { guest: boolean }) {
+  const t = useT();
+  const [progress, setProgress] = useState<PersonalOnboardingView | null>();
+  useEffect(() => {
+    let active = true;
+    void callCapability<PersonalOnboardingView>(personalOnboardingCapabilities.get.id, {}).then(
+      view => { if (active) setProgress(view); },
+      () => { if (active) setProgress(null); },
+    );
+    return () => { active = false; };
+  }, []);
+
+  const remaining = progress?.remainingSteps.filter(step => !guest || step === "profile").length;
+  if (progress === undefined || progress?.state === "completed" || remaining === 0) return null;
+  const label = t("workspace.onboarding.menuEntry");
+  const countLabel = remaining === undefined ? undefined : t("workspace.onboarding.remaining", { count: remaining });
+  return <a className="account-quick-tile" href="#/onboarding" aria-label={label} aria-description={countLabel} title={countLabel}>
+    <ListChecks size={20}/>
+    <span>{label}</span>
+    {remaining !== undefined && <b className="account-setup-count" aria-hidden>{remaining}</b>}
+  </a>;
+}
+
 /**
  * What the account menu shows once it is opened (AccountMenu.tsx): a compact identity card, a top quick-action strip
- * (Edit profile, Personal setup, Settings), inline self-service profile editing, grouped preference and AI/agent cards
+ * (unfinished first-time setup, Edit profile, Settings), inline self-service profile editing, grouped preference and AI/agent cards
  * with trailing chevrons, organization switching and invitations, and a clean footer action bar for signing out.
  * It loads with the first opening, so that the script every visit starts with stays small.
  */
-export default function AccountPanel() {
+export default function AccountPanel({ children }: { children?: ReactNode }) {
   const t = useT();
   const who = useSession();
   const accountApps = useAccountApps();
@@ -196,7 +220,7 @@ export default function AccountPanel() {
     ? <button type="button" className="account-footer-action" onClick={() => setFormFactor("desktop")}><Monitor size={18}/>{t("workspace.desktopVersion")}</button>
     : fixed && <button type="button" className="account-footer-action" onClick={() => setFormFactor("auto")}><Smartphone size={18}/>{t("workspace.mobileVersion")}</button>;
 
-  // Promote Settings into the top quick-action strip alongside Edit profile and Personal setup when available.
+  // Promote Settings into the quick actions when the current account can open it.
   const quickSettings = withAccounts && current ? accountApps.find((app) => app.id === "settings") : undefined;
   const excludedIds = quickSettings ? new Set<string>([quickSettings.id]) : undefined;
   const groups = groupAccountApps(accountApps, excludedIds);
@@ -221,8 +245,10 @@ export default function AccountPanel() {
         <button type="button" className="account-close" aria-label={t("workspace.close")} title={t("workspace.close")}><X size={20}/></button>
       </div>
 
+      {children}
       {withAccounts && current && !editing && (
         <div className="account-quick" role="group" aria-label={t("workspace.account.quickActions")}>
+          <FirstTimeSetup key={JSON.stringify([current.id, user.id])} guest={current.role === "guest"}/>
           <button
             type="button"
             className="account-quick-tile"
@@ -235,10 +261,6 @@ export default function AccountPanel() {
             <Pencil size={20}/>
             <span>{t("workspace.profile.edit")}</span>
           </button>
-          <a className="account-quick-tile" href="#/onboarding">
-            <Sparkles size={20}/>
-            <span>{t("workspace.onboarding.menuEntry")}</span>
-          </a>
           {quickSettings && (
             <a className="account-quick-tile" href={appPath(quickSettings)}>
               <AccountAppIcon app={quickSettings} size={20}/>

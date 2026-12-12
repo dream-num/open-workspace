@@ -535,7 +535,7 @@ test("Track B personal onboarding (#/onboarding), raster PNG avatar upload, BP70
     const accountPanel = memberPage.locator(".account-panel");
     await expect(accountPanel).toContainText("Bob Builder");
     await expect(accountPanel.locator(".account-person img.avatar")).toBeVisible();
-    await expect(accountPanel.getByRole("link", { name: "Personal setup", exact: true })).toBeVisible();
+    await expect(accountPanel.getByRole("link", { name: "First-time setup", exact: true })).toHaveCount(0);
 
     // Admin locks identity.memberCanEditName = false in Directory Settings.
     await page.goto(`${server.origin}/#/admin/p/organization.directorySettings`, { waitUntil: "domcontentloaded" });

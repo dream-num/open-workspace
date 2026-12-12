@@ -30,6 +30,44 @@ test("local single-person workspace renders a bare circular avatar without a nam
   await expect(tooltip).toHaveCount(0);
 });
 
+test("first-time setup counts remaining steps and gives the other shortcuts its space when finished", async ({ browser }) => {
+  const accounts = await prepareAccounts(browser);
+  const [member] = accounts;
+  try {
+    const org = await call<{ id: string }>(member, "organization.organization.create", { name: `First-time setup ${Date.now()}` });
+    await workIn(member, org.id);
+    await visit(member, "#/files");
+    const account = member.getByRole("button", { name: /^Account:/ });
+    const openMenu = () => Promise.all([
+      member.waitForResponse(response => response.url().endsWith("/identity.onboarding.get") && response.ok()),
+      account.click(),
+    ]);
+    await openMenu();
+    const actions = member.getByRole("group", { name: "Quick actions" });
+    const setup = actions.getByRole("link", { name: "First-time setup" });
+    await expect(actions.locator(":scope > :first-child")).toHaveAccessibleName("First-time setup");
+    await expect(setup).toHaveAccessibleDescription("Steps remaining: 3");
+    await account.click();
+    await call(member, "identity.onboarding.step.complete", { step: "profile" });
+    await openMenu();
+    await expect(setup).toHaveAccessibleDescription("Steps remaining: 2");
+    await account.click();
+    await call(member, "identity.onboarding.defer");
+    await openMenu();
+    await expect(setup).toHaveAccessibleDescription("Steps remaining: 2");
+    await account.click();
+    await call(member, "identity.onboarding.finish");
+    await openMenu();
+    await expect(setup).toHaveCount(0);
+    const edit = await actions.getByRole("button", { name: "Edit profile" }).boundingBox();
+    const settings = await actions.getByRole("link", { name: "Settings" }).boundingBox();
+    expect(edit!.y).toBe(settings!.y);
+    expect(Math.abs(edit!.width - settings!.width)).toBeLessThan(1);
+  } finally {
+    await closeAccounts(accounts);
+  }
+});
+
 test("signed-in account pill, hover tooltip and account panel show organization, role, department and job title", async ({ browser }) => {
   test.setTimeout(120_000);
   const accounts: Page[] = await prepareAccounts(browser, "Ada Lovelace");

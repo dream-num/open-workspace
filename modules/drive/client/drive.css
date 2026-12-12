@@ -198,6 +198,12 @@ section:first-child > .dr-group { margin-top: 8px; }
 .dr-drive-name { box-sizing: border-box; width: 200px; max-width: 100%; height: var(--ow-control-height-32); padding: 0 12px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-8); background: var(--ow-color-surface); color: var(--ow-color-on-surface-variant); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); }
 .dr-drive-name::placeholder { color: var(--ow-color-on-surface-variant); opacity: 1; }
 .dr-empty-drives { grid-template-columns: minmax(0, 1fr); }
+.dr-empty-drives > svg {
+  box-sizing: border-box;
+  padding: 52px;
+  color: var(--ow-color-secondary);
+  background: radial-gradient(circle, var(--ow-color-secondary-container) 0 54%, transparent 55%);
+}
 .dr-empty-drives > :is(strong, p) { width: min(625px, 100%); max-width: none; }
 .dr-empty-drives p { font: var(--ow-font-weight-regular) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-body); }
 .dr-empty a { color: var(--ow-color-primary); font-weight: var(--ow-font-weight-medium); }
@@ -264,6 +270,13 @@ section:first-child > .dr-group { margin-top: 8px; }
 :root[data-form-factor="mobile"] .dr-logo { min-width: 0; margin: 0; padding: 0; }
 :root[data-form-factor="mobile"] .dr-logo > span:last-child { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 :root[data-form-factor="mobile"] .dr-logo > :first-child { flex-shrink: 0; }
+@media (max-width: 440px) {
+  :root[data-form-factor="mobile"] .dr-logo > span:last-child { position: absolute; width: 1px; height: 1px; padding: 0; clip-path: inset(50%); }
+}
+@media (max-width: 360px) {
+  :root[data-form-factor="mobile"] .dr-bar { padding-inline: 4px; column-gap: 0; }
+  :root[data-form-factor="mobile"] .dr-nav-toggle, :root[data-form-factor="mobile"] .dr-bar-end > button { width: 36px; }
+}
 :root[data-form-factor="mobile"] .dr-bar-end { grid-column: 3; grid-row: 1; gap: 0; padding: 0; margin: 0; }
 :root[data-form-factor="mobile"] .dr-bar-end > button { display: inline-grid; }
 :root[data-form-factor="mobile"] .dr-search-wrap { grid-column: 1 / -1; grid-row: 2; width: 100%; max-width: none; margin: 0; }
@@ -272,6 +285,8 @@ section:first-child > .dr-group { margin-top: 8px; }
 :root[data-form-factor="mobile"] .dr-side { position: static; width: 100%; padding: 0 12px 16px; translate: none; box-shadow: none; background: inherit; }
 :root[data-form-factor="mobile"] .dr-side nav { width: 100%; margin: 0; }
 :root[data-form-factor="mobile"] .dr-side nav a { min-height: var(--ow-control-height-44); }
+/* Header popovers must cover the floating action, including its hit area. */
+:root[data-form-factor="mobile"] .dr-bar { z-index: 20; }
 .dr-phone-new { position: fixed; z-index: 15; inset-inline-end: max(16px, env(safe-area-inset-right)); bottom: calc(16px + env(safe-area-inset-bottom)); }
 :root[data-form-factor="mobile"] .dr-list th:not(:first-child):not(:last-child),
 :root[data-form-factor="mobile"] .dr-list td:not(:first-child):not(:last-child), :root[data-form-factor="mobile"] .dr-quick { display: none; }
@@ -603,6 +618,12 @@ section:first-child > .dr-group { margin-top: 8px; }
 .dr-advanced.dr-advanced { width: min(722px, calc(100vw - 32px)); max-width: none; }
 .dr-date-range.dr-date-range { width: min(420px, calc(100vw - 32px)); }
 .dr-advanced form { display: grid; gap: 16px; }
+/* Keep both actions in reach when a short viewport or the keyboard clips the filters. */
+.dr-advanced:not(.dr-date-range) { display: flex; flex-direction: column; overflow: hidden; }
+.dr-advanced:not(.dr-date-range) h2 { flex: none; }
+.dr-advanced:not(.dr-date-range) form { min-height: 0; grid-template-rows: minmax(0, 1fr) auto; }
+.dr-advanced-fields { display: grid; gap: 16px; overflow: auto; padding: 4px; margin: -4px; }
+.dr-advanced-fields + .dialog-actions { margin-top: 0; }
 .dr-advanced-row { display: grid; grid-template-columns: 140px minmax(0, 1fr); align-items: center; gap: 16px; }
 .dr-advanced-row label { font-weight: var(--ow-font-weight-medium); }
 .dr-advanced-row select, .dr-advanced-row input[type="text"] { width: 100%; max-width: 480px; }

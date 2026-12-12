@@ -67,6 +67,7 @@ test("AX3: view, add, edit, and forget space memory and meeting series memory in
     await ada.goto(`${origin}/#/chat/c/${space.id}`);
     await expect(ada.locator(".ch-conversation-head h1")).toHaveText(spaceName);
     await ada.locator(".ch-conversation-head").getByRole("button", { name: "More options", exact: true }).click();
+    await ada.locator(".ch-conversation-menu").getByText("Manage conversation", { exact: true }).click();
     await ada.getByRole("button", { name: "Agent for this space" }).click();
 
     const dialog = ada.getByRole("dialog", { name: "Agent for this space" });
@@ -91,6 +92,7 @@ test("AX3: view, add, edit, and forget space memory and meeting series memory in
     await grace.goto(`${origin}/#/chat/c/${space.id}`);
     await expect(grace.locator(".ch-conversation-head h1")).toHaveText(spaceName);
     await grace.locator(".ch-conversation-head").getByRole("button", { name: "More options", exact: true }).click();
+    await grace.locator(".ch-conversation-menu").getByText("Manage conversation", { exact: true }).click();
     await grace.getByRole("button", { name: "Agent for this space" }).click();
     const graceMemory = grace.getByRole("dialog", { name: "Agent for this space" }).getByRole("region", { name: "Space memory" });
     await expect(graceMemory).toContainText(updatedSpaceNote);
@@ -135,6 +137,7 @@ test("AX3: view, add, edit, and forget space memory and meeting series memory in
     await ada.goto(`${origin}/#/chat/c/${space.id}`);
     await expect(ada.locator(".ch-conversation-head h1")).toHaveText(spaceName);
     await ada.locator(".ch-conversation-head").getByRole("button", { name: "More options", exact: true }).click();
+    await ada.locator(".ch-conversation-menu").getByText("Manage conversation", { exact: true }).click();
     await ada.getByRole("button", { name: "Agent for this space" }).click();
     await expect(ada.getByRole("dialog", { name: "Agent for this space" }).getByRole("region", { name: "Space memory" })).toBeVisible();
     await ada.getByRole("dialog", { name: "Agent for this space" }).getByRole("button", { name: "Close" }).click();

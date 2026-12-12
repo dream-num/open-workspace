@@ -1,4 +1,4 @@
-import { chatRoute, DEFAULT_HISTORY_OFF_EXPIRY_HOURS, quoteOf, type ChatMessage, type ChatPerson, type ConversationView, type EphemeralPolicy, type NotifyLevel, type PinView, type RecalledText } from "@open-workspace/chat-contracts";
+import { chatRoute, DEFAULT_HISTORY_OFF_EXPIRY_HOURS, quoteOf, type ChatMessage, type ChatPerson, type ConversationView, type EphemeralPolicy, type PinView, type RecalledText } from "@open-workspace/chat-contracts";
 import { openedPartnerPlace, useFeatureSuite, useSession } from "@open-workspace/client-core/account";
 import { appById, turnedOff } from "@open-workspace/client-core/apps";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
@@ -11,7 +11,6 @@ import type { DecisionStanceProposalTarget } from "@open-workspace/client-core/d
 import { API } from "@open-workspace/core/api";
 import { FEATURE_SUITES } from "@open-workspace/core/feature-suites";
 import type { PinnedAnchor } from "@open-workspace/core/anchors";
-import { useFormFactor } from "@open-workspace/client-core/form-factor";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { MentionNotice, mentionMade } from "@open-workspace/client-core/people/MentionNotice";
@@ -19,18 +18,19 @@ import { deviceTimeZone, displayFormats } from "@open-workspace/client-core/loca
 import { displayDate, displayDateFormatter, type WorkspaceFile } from "@open-workspace/client-core/model";
 import { errorText, Popover } from "@open-workspace/client-core/shell";
 import {
-  ArrowLeft, Bell, BellOff, Bookmark, Check, Clock3, EllipsisVertical, File, FileText, ListChecks, MessageSquare, Phone, Pin, PinOff, Search, Star, StarFilled, Trash2, UserPlus, Users, X,
+  ArrowLeft, AutoAwesome, Bell, BellOff, ChevronRight, Clock3, EllipsisVertical, FolderOpen, LayoutGrid, MessageSquare, Phone, Pin, Search, Settings, Star, Users, X,
 } from "@open-workspace/client-core/ui/icons";
 import type { Availability } from "@open-workspace/core/capability";
 import type { EventEnvelope } from "@open-workspace/core/event";
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Children, Fragment, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useNotificationPause } from "./useNotificationPause";
 import { chatApi, type Draft, type VoiceDraft } from "./api";
 import { lastReached, threadSummaries, timelineArrivals } from "./arrivals";
 import { CatchUpOffer } from "./CatchUp";
 import { Composer } from "./Composer";
 import { ConversationSummaryPanel } from "./ConversationSummary";
 import { dayBreaks, dayIn } from "./days";
-import { AddPeopleDialog, ConfirmDialog, ConversationCoverDialog, Dialog, EphemeralTimerDialog, formatEphemeralDuration, MakeSpaceDialog, MembersDialog, SpaceSettingsDialog } from "./Dialogs";
+import { AddPeopleDialog, ConfirmDialog, ConversationCoverDialog, Dialog, EphemeralTimerDialog, formatEphemeralDuration, MakeSpaceDialog, MembersDialog, NotificationsDialog, SpaceSettingsDialog } from "./Dialogs";
 import { ConversationAvatar } from "./GroupAvatar";
 import { ConversationRules } from "./ForwardRules";
 import { ForwardDialog } from "./ForwardDialog";
@@ -56,6 +56,14 @@ const STANCE_PROPOSED_EVENTS = [STANCE_PROPOSED_EVENT];
  * it opens there, or says why it cannot (CHAT-013, CHAT-044). What the person reads is marked read for the timeline
  * and for each thread apart (CHAT-030). Messages written offline wait on this device and go once (CAT-04).
  */
+
+function ConversationMenuGroup({ label, icon, children }: { label: string; icon: ReactNode; children: ReactNode }) {
+  if (!Children.toArray(children).length) return null;
+  return <details name="chat-conversation-menu">
+    <summary>{icon}<span>{label}</span><ChevronRight size={16}/></summary>
+    {children}
+  </details>;
+}
 
 const personDisplayName = (person: ChatPerson, t: (id: string, params?: Record<string, string>) => string) =>
   person.state === "erased" ? t("chat.deletedUser") : (person.name || t("chat.formerMember"));
@@ -119,8 +127,6 @@ function Timeline({ messages, formatTime, pending, conversation, me, people, act
     shown.push(<MessageView key={message.id} message={message} time={formatTime(message.sentAt)} conversation={conversation} me={me} people={people} actions={actions}
       compact={compact} highlighted={message.id === highlight} meetReady={meetReady} takeBack={conversation.takeBack} canReedit={canReedit(message)} onReedit={onReedit}
       stanceTarget={stanceTargets.get(message.id)}>
-      {conversation.kind === "space" && !message.removed && !replies?.replies && threadLink &&
-        <a className="ch-thread-summary ch-first-reply" href={threadLink(message)}>{t("chat.replyPlaceholder")}</a>}
       {replies && replies.replies > 0 && threadLink && <a className={`ch-thread-summary ${replies.unread ? "unread" : ""}`} href={threadLink(message)}>
         <span className="ch-repliers">{replies.repliers.map((person) => <Avatar key={person.id} person={person} size={20}/>)}</span>
         <span className="ch-replies">{t("chat.replies", { count: replies.replies })}</span>
@@ -189,21 +195,22 @@ interface RecalledDraft extends RecalledText {
   expiresAt: number;
 }
 
-export function Conversation({ storage, id, thread, message, ask, me, catalog, translation, ephemeralPolicy, onStartEphemeral, quickReactions, onQuickReactionUsed, hasMailbox, hasTasks, onLeft, onChanged }: {
+export function Conversation({ storage, id, thread, message, ask, me, catalog, translation, pauseDurations, ephemeralPolicy, onStartEphemeral, quickReactions, onQuickReactionUsed, hasMailbox, hasTasks, onLeft, onChanged }: {
   storage: ChatStorage; id: string; thread?: string; message?: string; ask?: string; me: string; catalog: WorkspaceFile[]; translation?: TranslationOffer;
-  ephemeralPolicy?: EphemeralPolicy; onStartEphemeral?(person: ChatPerson): void;
+  pauseDurations?: readonly number[]; ephemeralPolicy?: EphemeralPolicy; onStartEphemeral?(person: ChatPerson): void;
   quickReactions?: readonly string[]; onQuickReactionUsed?(emoji: string): void; hasMailbox?: boolean; hasTasks?: boolean;
   onLeft(): void; onChanged(): void;
 }) {
   const t = useT();
-  const phone = useFormFactor() === "mobile";
   const locale = useLocale();
   const [view, setView] = useState<ConversationView>();
+  const roomPaused = useNotificationPause(view?.conversationPausedUntil);
   const [unavailable, setUnavailable] = useState("");
   const [banner, setBanner] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [older, setOlder] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [savingShortcut, setSavingShortcut] = useState(false);
   const [editing, setEditing] = useState<ChatMessage>();
   const [threadEditing, setThreadEditing] = useState<ChatMessage>();
   const [quotePick, setQuotePick] = useState<{ message: ChatMessage; thread?: string }>();
@@ -275,7 +282,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
     ),
   );
   const appPicker = useRef<(() => void) | null>(null);
-  const [dialog, setDialog] = useState<"apps" | "members" | "add" | "settings" | "cover" | "forwardRules" | "leave" | "delete" | "clear" | "space" | "agent" | "arrangeMeeting" | "createPoll" | "createSurvey" | "standup" | "ephemeralTimers" | "endEphemeral">();
+  const [dialog, setDialog] = useState<"notifications" | "apps" | "members" | "add" | "settings" | "cover" | "forwardRules" | "leave" | "delete" | "clear" | "space" | "agent" | "arrangeMeeting" | "createPoll" | "createSurvey" | "standup" | "ephemeralTimers" | "endEphemeral">();
   const [side, setSide] = useState<"threads" | "files" | "tasks" | "pins" | "summary">();
   const [summaryAvail, setSummaryAvail] = useState<Availability | null>();
   const [offline, setOffline] = useState(() => typeof navigator !== "undefined" && !navigator.onLine);
@@ -333,6 +340,18 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
     else setError(errorText(failure));
   };
   const refreshView = useCallback(() => chatApi.conversation(id).then(setView, refuse), [id]);
+  async function saveShortcut(key: "pinned" | "starred", selected: boolean) {
+    setSavingShortcut(true);
+    try {
+      await chatApi.preference({ conversation: id, [key]: selected });
+      setView(current => current && { ...current, [key]: selected });
+      onChanged();
+    } catch (failure) {
+      setError(errorText(failure));
+    } finally {
+      setSavingShortcut(false);
+    }
+  }
 
   type Arrivals = ReturnType<typeof timelineArrivals<ChatMessage>>;
   const mainArrivals = useRef<Arrivals>(undefined);
@@ -1026,22 +1045,12 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
   const formatTime = displayDateFormatter(locale, { hour: "numeric", minute: "2-digit" });
   const name = nameOf(view, me, t);
   const memberList = view.people;
-  const notify = (level: NotifyLevel) => void chatApi.preference({ conversation: id, notify: level }).then(refreshView);
   const refused = (permission: { allowed: boolean; why?: string }) => permission.allowed ? undefined : t(`chat.why.${(permission as { why: string }).why}`);
 
   const starLabel = t(view.starred ? "chat.unstar" : "chat.star");
-  const secondaryActions = <>
-    {view.kind !== "self" && view.kind !== "ephemeral" && <button type="button" className={phone ? undefined : `ch-icon-button ${side === "pins" ? "on" : ""}`} aria-label={t("chat.pins")} title={t("chat.pins")} aria-pressed={side === "pins"} onClick={() => setSide(side === "pins" ? undefined : "pins")}>
-      <Bookmark size={20} filled={side === "pins"}/>{phone && t("chat.pins")}
-    </button>}
-    {view.kind !== "ephemeral" && <button type="button" className={phone ? undefined : "ch-icon-button"} aria-label={t("chat.addPeople")} title={refused(view.may.addMembers) ?? t("chat.addPeople")} disabled={!view.may.addMembers.allowed} onClick={() => setDialog("add")}>
-      <UserPlus size={20}/>{phone && t("chat.addPeople")}
-    </button>}
-    <button type="button" className={phone ? undefined : "ch-icon-button"} aria-label={starLabel} title={starLabel} aria-pressed={view.starred}
-      onClick={() => void chatApi.preference({ conversation: id, starred: !view.starred }).then(() => { void refreshView(); onChanged(); })}>
-      {view.starred ? <StarFilled size={20}/> : <Star size={20}/>}{phone && starLabel}
-    </button>
-  </>;
+  const pinLabel = t(view.pinned ? "chat.unpinConversation" : "chat.pinConversation");
+  const notificationsSilent = roomPaused || view.muted || view.notify === "none";
+  const notificationStatus = view.muted || view.notify === "none" ? "chat.notificationsOff" : "chat.notificationsPaused";
   return <section className={`ch-panel ch-conversation ${openThread ? "with-thread" : ""}`} aria-label={name}>
     <header className="ch-conversation-head" data-kind={view.kind}>
       <a className="ch-icon-button ch-back" href="#/chat" aria-label={t("chat.backHome")} title={t("chat.backHome")}><ArrowLeft size={20}/></a>
@@ -1084,55 +1093,63 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
         {view.kind !== "ephemeral" && (view.may.call.allowed || view.may.call.why === "callsOff") && meetReady && <button type="button" className="ch-icon-button" aria-label={t("chat.call.start")}
           aria-description={refused(view.may.call)} title={refused(view.may.call) ?? t("chat.call.start")} disabled={calling || !view.may.call.allowed} onClick={() => void startCall()}><Phone size={20}/></button>}
         {view.kind !== "ephemeral" && <a className="ch-icon-button" href={`#/chat/search?conversation=${encodeURIComponent(id)}`} aria-label={t("chat.searchConversation")} title={t("chat.searchConversation")}><Search size={20}/></a>}
-        {view.kind !== "ephemeral" && !view.encrypted && (() => {
-          const summaryReady = summaryAvail?.state === "ready";
-          const summaryReason = summaryReady ? undefined : (summaryAvail?.reason ?? t("chat.summary.unavailable"));
-          return <button type="button" className={`ch-icon-button ${side === "summary" ? "on" : ""}`} aria-label={t("chat.summary.action")} title={summaryReason ?? t("chat.summary.action")}
-            aria-pressed={side === "summary"} disabled={!summaryReady} onClick={() => setSide(side === "summary" ? undefined : "summary")}><FileText size={20} filled={side === "summary"}/></button>;
-        })()}
-        {view.kind !== "ephemeral" && <button type="button" className={`ch-icon-button ${side === "threads" ? "on" : ""}`} aria-label={t("chat.threads")} title={t("chat.threads")} aria-pressed={side === "threads"} onClick={() => setSide(side === "threads" ? undefined : "threads")}><MessageSquare size={20} filled={side === "threads"}/></button>}
-        {view.kind !== "ephemeral" && <button type="button" className={`ch-icon-button ${side === "files" ? "on" : ""}`} aria-label={t("chat.files")} title={t("chat.files")} aria-pressed={side === "files"} onClick={() => setSide(side === "files" ? undefined : "files")}><File size={20} filled={side === "files"}/></button>}
-        {view.kind === "space" && !view.encrypted && <button type="button" className={`ch-icon-button ${side === "tasks" ? "on" : ""}`} aria-label={t("chat.tasks.title")} title={t("chat.tasks.title")} aria-pressed={side === "tasks"} onClick={() => setSide(side === "tasks" ? undefined : "tasks")}><ListChecks size={20} filled={side === "tasks"}/></button>}
-        {!phone && secondaryActions}
-        <Popover className="ch-menu" label={t("chat.notifications")} icon={view.muted || view.notify === "none" ? <BellOff size={20} filled/> : <Bell size={20}/>}>
-          {(["all", "default", "none"] as const).map((level) => <button key={level} type="button" role="menuitemradio" aria-checked={view.notify === level} onClick={() => notify(level)}>
-            {view.notify === level ? <Check size={18}/> : <span className="ch-spacer"/>}<span><strong>{t(`chat.notify.${level}`)}</strong><small>{t(`chat.notify.${level}Means`)}</small></span></button>)}
-          <button type="button" role="menuitemcheckbox" aria-checked={view.muted} onClick={() => void chatApi.preference({ conversation: id, muted: !view.muted }).then(() => { void refreshView(); onChanged(); })}>
-            {view.muted ? <Check size={18}/> : <span className="ch-spacer"/>}<span><strong>{t("chat.mute")}</strong></span></button>
-        </Popover>
-        <Popover className="ch-menu" label={t("chat.moreOptions")} icon={<EllipsisVertical size={20}/>}>
-          {phone && secondaryActions}
-          {view.kind === "direct" && !peerDeparted && ephemeralPolicy?.enabled && onStartEphemeral && (() => {
-            const other = view.people.find((person) => person.id !== me);
-            return other ? <button type="button" onClick={() => onStartEphemeral(other)}><Clock3 size={18}/>{t("chat.ephemeral.start")}</button> : null;
-          })()}
-          {view.kind !== "ephemeral" && view.mentionableOrganizationAgents?.map(agent => <button type="button" key={agent.id} onClick={() => askRoute(agent.id)}><span aria-hidden><Avatar person={{ ...agent, kind: "app", organizationAgent: true, owner: { kind: "organization" } }} size={20}/></span>{t(view.settings.agentMessageAnswers ? "chat.spaceQuestion.withMessages" : "chat.spaceQuestion", { name: agent.name })}</button>)}
-          {view.kind !== "self" && <button type="button" onClick={() => void chatApi.preference({ conversation: id, pinned: !view.pinned }).then(() => { void refreshView(); onChanged(); }, (failure) => setError(errorText(failure)))}>
-            {view.pinned ? <PinOff size={18}/> : <Pin size={18}/>}{t(view.pinned ? "chat.unpinConversation" : "chat.pinConversation")}
-          </button>}
-          <button type="button" onClick={() => setDialog("members")}><Users size={18}/>{t("chat.viewMembers")}</button>
-          {(view.kind === "group" || view.kind === "space") && <button type="button" disabled={!view.may.changeAvatar?.allowed} title={view.may.changeAvatar ? refused(view.may.changeAvatar) : undefined} onClick={() => setDialog("cover")}>{t("chat.cover.change")}</button>}
-          {view.kind === "space" && <button type="button" onClick={() => setDialog("settings")}>{t("chat.spaceSettings")}</button>}
-          {view.kind !== "self" && view.kind !== "ephemeral" && <button type="button" disabled={!view.may.toggleHistory.allowed} title={refused(view.may.toggleHistory)}
-            onClick={() => void chatApi.setHistory(id, !view.historyEnabled).then((fresh) => { setView(fresh); onChanged(); mainArrivals.current?.changed(); }, (failure) => setError(errorText(failure)))}>
-            {t(view.historyEnabled ? "chat.history.turnOff" : "chat.history.turnOn")}
-          </button>}
-          {/* "Agent for this space": offered in a space, disabled with the reason where nobody may appoint and there is none (AGH-200). */}
-          {view.kind === "space" && <button type="button" disabled={!view.agent && !view.may.appointAgent.allowed && view.may.appointAgent.why !== "managers" && view.may.appointAgent.why !== "guest"}
-            title={view.agent ? undefined : refused(view.may.appointAgent)} onClick={() => setDialog("agent")}>{view.agent ? t("chat.spaceAgent.about") : t("chat.spaceAgent.title")}</button>}
-          {view.kind === "space" && view.agent?.meetings && !view.encrypted && view.may.post.allowed &&
-            <button type="button" onClick={() => setDialog("arrangeMeeting")}>{t("chat.meeting.arrange")}</button>}
-          {view.kind !== "ephemeral" && view.may.post.allowed && !view.encrypted &&
-            <button type="button" onClick={() => setDialog("createPoll")}>{t("chat.poll.create")}</button>}
-          {view.kind !== "ephemeral" && view.may.post.allowed && !view.encrypted &&
-            <button type="button" onClick={() => setDialog("createSurvey")}>{t("chat.survey.create")}</button>}
-          {view.kind === "space" && !view.encrypted &&
-            <button type="button" onClick={() => setDialog("standup")}>{t("chat.standup.title")}</button>}
-          {view.kind === "group" && <button type="button" onClick={() => setDialog("space")}>{t("chat.makeSpace")}</button>}
-          {view.kind !== "ephemeral" && <button type="button" disabled={!view.may.enableApps.allowed} title={refused(view.may.enableApps)} onClick={() => setDialog("apps")}>{t("chat.appsAndIntegrations")}</button>}
-          {view.kind !== "ephemeral" && <button type="button" onClick={() => setDialog("clear")}><Trash2 size={18}/>{t("chat.clearHistory.action")}</button>}
-          {view.may.leave.allowed && <button type="button" onClick={() => setDialog("leave")}>{t("chat.leave")}</button>}
-          {view.kind === "space" && <button type="button" disabled={!view.may.deleteSpace.allowed} title={refused(view.may.deleteSpace)} onClick={() => setDialog("delete")}>{t("chat.deleteSpace")}</button>}
+        {view.kind !== "ephemeral" && <>
+          <button type="button" className={`ch-icon-button ${side === "threads" ? "on" : ""}`} aria-label={t("chat.threads")} title={t("chat.threads")} aria-pressed={side === "threads"} onClick={() => setSide(side === "threads" ? undefined : "threads")}><MessageSquare size={20}/></button>
+          <button type="button" className={`ch-icon-button ${side === "files" ? "on" : ""}`} aria-label={t("chat.sharedFiles")} title={t("chat.sharedFiles")} aria-pressed={side === "files"} onClick={() => setSide(side === "files" ? undefined : "files")}><FolderOpen size={20} filled={side === "files"}/></button>
+          {!view.encrypted && summaryAvail?.state === "ready" && <button type="button" className={`ch-icon-button ${side === "summary" ? "on" : ""}`} aria-label={t("chat.summary.action")} title={t("chat.summary.action")}
+            aria-pressed={side === "summary"} onClick={() => setSide(side === "summary" ? undefined : "summary")}><AutoAwesome size={20}/></button>}
+        </>}
+        <Popover className="ch-menu ch-conversation-menu" label={t("chat.moreOptions")} icon={<EllipsisVertical size={20}/>}>
+          <div className="ch-menu-shortcuts">
+            <button type="button" aria-haspopup="dialog" aria-description={notificationsSilent ? t(notificationStatus) : undefined}
+              title={t(notificationsSilent ? notificationStatus : "chat.notifications")} onClick={() => setDialog("notifications")}>
+              {notificationsSilent ? <BellOff size={18}/> : <Bell size={18}/>}<span>{t("chat.notificationsShortcut")}</span>
+            </button>
+            <button type="button" aria-label={starLabel} title={starLabel} aria-pressed={!!view.starred} disabled={savingShortcut} onClick={event => { event.stopPropagation(); void saveShortcut("starred", !view.starred); }}>
+              <Star size={18} filled={view.starred}/><span>{t(view.starred ? "chat.starred" : "chat.star")}</span>
+            </button>
+            {view.kind !== "self" && <button type="button" aria-label={pinLabel} title={pinLabel} aria-pressed={!!view.pinned} disabled={savingShortcut} onClick={event => { event.stopPropagation(); void saveShortcut("pinned", !view.pinned); }}>
+              <Pin size={18} filled={view.pinned}/><span>{t(view.pinned ? "chat.pinned" : "chat.pin")}</span>
+            </button>}
+          </div>
+          <ConversationMenuGroup label={t("chat.people")} icon={<Users size={18}/>}>
+            <button type="button" onClick={() => setDialog("members")}>{t("chat.viewMembers")}</button>
+            {view.kind !== "ephemeral" && <button type="button" disabled={!view.may.addMembers.allowed} title={refused(view.may.addMembers)} onClick={() => setDialog("add")}>{t("chat.addPeople")}</button>}
+          </ConversationMenuGroup>
+          <ConversationMenuGroup label={t("chat.menu.tools")} icon={<LayoutGrid size={18}/>}>
+            {view.kind !== "ephemeral" && view.kind !== "self" && <button type="button" aria-pressed={side === "pins"} onClick={() => setSide(side === "pins" ? undefined : "pins")}>{t("chat.pins")}</button>}
+            {view.kind === "space" && !view.encrypted && <button type="button" aria-pressed={side === "tasks"} onClick={() => setSide(side === "tasks" ? undefined : "tasks")}>{t("chat.tasks.title")}</button>}
+            {view.kind === "space" && view.agent?.meetings && !view.encrypted && view.may.post.allowed &&
+              <button type="button" onClick={() => setDialog("arrangeMeeting")}>{t("chat.meeting.arrange")}</button>}
+            {view.kind !== "ephemeral" && view.may.post.allowed && !view.encrypted &&
+              <button type="button" onClick={() => setDialog("createPoll")}>{t("chat.poll.create")}</button>}
+            {view.kind !== "ephemeral" && view.may.post.allowed && !view.encrypted &&
+              <button type="button" onClick={() => setDialog("createSurvey")}>{t("chat.survey.create")}</button>}
+            {view.kind === "space" && !view.encrypted &&
+              <button type="button" onClick={() => setDialog("standup")}>{t("chat.standup.title")}</button>}
+            {view.kind !== "ephemeral" && view.mentionableOrganizationAgents?.map(agent => <button type="button" key={agent.id} onClick={() => askRoute(agent.id)}><span aria-hidden><Avatar person={{ ...agent, kind: "app", organizationAgent: true, owner: { kind: "organization" } }} size={20}/></span>{t(view.settings.agentMessageAnswers ? "chat.spaceQuestion.withMessages" : "chat.spaceQuestion", { name: agent.name })}</button>)}
+            {view.kind === "direct" && !peerDeparted && ephemeralPolicy?.enabled && onStartEphemeral && (() => {
+              const other = view.people.find((person) => person.id !== me);
+              return other ? <button type="button" onClick={() => onStartEphemeral(other)}>{t("chat.ephemeral.start")}</button> : null;
+            })()}
+          </ConversationMenuGroup>
+          <ConversationMenuGroup label={t("chat.menu.manage")} icon={<Settings size={18}/>}>
+            {(view.kind === "group" || view.kind === "space") && <button type="button" disabled={!view.may.changeAvatar?.allowed} title={view.may.changeAvatar ? refused(view.may.changeAvatar) : undefined} onClick={() => setDialog("cover")}>{t("chat.cover.change")}</button>}
+            {view.kind === "space" && <button type="button" onClick={() => setDialog("settings")}>{t("chat.spaceSettings")}</button>}
+            {view.kind !== "self" && view.kind !== "ephemeral" && <button type="button" disabled={!view.may.toggleHistory.allowed} title={refused(view.may.toggleHistory)}
+              onClick={() => void chatApi.setHistory(id, !view.historyEnabled).then((fresh) => { setView(fresh); onChanged(); mainArrivals.current?.changed(); }, (failure) => setError(errorText(failure)))}>
+              {t(view.historyEnabled ? "chat.history.turnOff" : "chat.history.turnOn")}
+            </button>}
+            {/* "Agent for this space": offered in a space, disabled with the reason where nobody may appoint and there is none (AGH-200). */}
+            {view.kind === "space" && <button type="button" disabled={!view.agent && !view.may.appointAgent.allowed && view.may.appointAgent.why !== "managers" && view.may.appointAgent.why !== "guest"}
+              title={view.agent ? undefined : refused(view.may.appointAgent)} onClick={() => setDialog("agent")}>{view.agent ? t("chat.spaceAgent.about") : t("chat.spaceAgent.title")}</button>}
+            {view.kind === "group" && <button type="button" onClick={() => setDialog("space")}>{t("chat.makeSpace")}</button>}
+            {view.kind !== "ephemeral" && <button type="button" disabled={!view.may.enableApps.allowed} title={refused(view.may.enableApps)} onClick={() => setDialog("apps")}>{t("chat.appsAndIntegrations")}</button>}
+            {view.kind === "space" && <button type="button" disabled={!view.may.deleteSpace.allowed} title={refused(view.may.deleteSpace)} onClick={() => setDialog("delete")}>{t("chat.deleteSpace")}</button>}
+            {view.kind !== "ephemeral" && <hr/>}
+            {view.kind !== "ephemeral" && <button type="button" onClick={() => setDialog("clear")}>{t("chat.clearHistory.action")}</button>}
+            {view.may.leave.allowed && <button type="button" onClick={() => setDialog("leave")}>{t(view.kind === "group" ? "chat.leaveGroup" : "chat.leave")}</button>}
+          </ConversationMenuGroup>
         </Popover>
       </div>
     </header>
@@ -1244,6 +1261,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
     {ask && !view.mentionableOrganizationAgents?.some(agent => agent.id === ask) && <Dialog title={t("chat.spaceQuestion.unavailable")} onClose={() => askRoute()}>
       <div className="dialog-actions"><button type="button" className="text-button" onClick={() => askRoute()}>{t("chat.close")}</button></div>
     </Dialog>}
+    {dialog === "notifications" && <NotificationsDialog conversation={view} pauseDurations={pauseDurations} pausedUntil={roomPaused ? view.conversationPausedUntil : undefined} onClose={() => setDialog(undefined)} onSaved={() => { setDialog(undefined); void refreshView(); onChanged(); }}/>}
     {dialog === "apps" && view.may.enableApps.allowed && <Dialog title={t("chat.appsAndIntegrations")} onClose={() => setDialog(undefined)}>
       <div className="ch-app-list">
         {view.mentionableConnectors.map(app => <div key={app.id}><strong>{app.name}</strong><p>{app.description}</p></div>)}
@@ -1335,7 +1353,7 @@ function SidePanel({ kind, conversation, me, onClose }: { kind: "threads" | "fil
     return () => { current = false; };
   }, [kind, filter, conversation.id, revision]);
   const people = new Map(conversation.people.map((person) => [person.id, person]));
-  const title = kind === "threads" ? t("chat.threads") : kind === "pins" ? t("chat.pins") : t("chat.files");
+  const title = kind === "threads" ? t("chat.threads") : kind === "pins" ? t("chat.pins") : t("chat.sharedFiles");
   return <aside className="ch-side" aria-label={title}>
     <header><h2>{title}</h2>
       <button type="button" className="ch-icon-button" aria-label={t("chat.close")} onClick={onClose}><X size={20}/></button></header>

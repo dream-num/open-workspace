@@ -94,6 +94,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
 
       await page.goto(href);
       await page.getByRole("button", { name: "More options", exact: true }).first().click();
+      await page.locator(".ch-conversation-menu").getByText("Manage conversation", { exact: true }).click();
       await page.getByRole("button", { name: "Apps & integrations", exact: true }).click();
       const integrations = page.getByRole("dialog", { name: "Apps & integrations" });
       await expect(integrations.getByText("Poll", { exact: true })).toBeVisible();
@@ -456,6 +457,7 @@ test("WAT-28: a member addresses the organization's agent in its approved space 
     await expect.poll(async () => (await call<{ passages: unknown[] }>(admin, "knowledge.search", { query: "Sundial", module: "drive" })).passages.length).toBeGreaterThan(0);
     await command({ sharedAnswer: "Friday." });
     await shared.getByRole("button", { name: "More options", exact: true }).first().click();
+    await shared.locator(".ch-conversation-menu").getByText("Conversation tools", { exact: true }).click();
     await shared.getByRole("button", { name: "Ask Atlas about shared files" }).click();
     const question = shared.getByRole("dialog", { name: "Ask Atlas about shared files" });
     await expect(question.locator(".cp-face")).toHaveAttribute("data-shape", "rocket");
@@ -495,6 +497,7 @@ test("WAT-28: a member addresses the organization's agent in its approved space 
 
     await admin.goto(origin + "/#" + chatRoute({ conversation: room.id }));
     await admin.getByRole("button", { name: "More options", exact: true }).first().click();
+    await admin.locator(".ch-conversation-menu").getByText("Manage conversation", { exact: true }).click();
     await admin.getByRole("button", { name: "Space settings", exact: true }).click();
     const spaceSettings = admin.getByRole("dialog", { name: "Space settings" });
     await spaceSettings.getByRole("checkbox", { name: "Allow the organization agent to cite messages that all current space members can read" }).check();

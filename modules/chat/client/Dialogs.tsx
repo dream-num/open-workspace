@@ -1,5 +1,5 @@
-import { CHAT_SECTION_MAX_NAME, type ChatPerson, type ChatSectionView, type ConversationView, type EphemeralPolicy, type HistoryGrant, type HistoryMode } from "@open-workspace/chat-contracts";
-import { useT } from "@open-workspace/client-core/i18n";
+import { CHAT_SECTION_MAX_NAME, DEFAULT_NOTIFICATION_PAUSE_MINUTES, type ChatPerson, type ChatSectionView, type ConversationView, type EphemeralPolicy, type HistoryGrant, type HistoryMode } from "@open-workspace/chat-contracts";
+import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { rememberPick } from "@open-workspace/client-core/people/directory";
 import { PeopleList, type PickerEntry } from "@open-workspace/client-core/people/PeoplePicker";
 import { RecipientPicker } from "@open-workspace/client-core/people/RecipientPicker";
@@ -7,8 +7,9 @@ import type { Recipient } from "@open-workspace/core/recipient";
 import { FileAccessDialog } from "@open-workspace/client-core/files/FileAccessDialog";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import type { FileAccessCheck } from "@open-workspace/core/file-sending";
-import { X } from "@open-workspace/client-core/ui/icons";
-import { useEffect, useId, useMemo, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { displayDateFormatter } from "@open-workspace/client-core/model";
+import { ChevronRight, Clock3, X } from "@open-workspace/client-core/ui/icons";
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { chatApi, type FileCheck, type Member } from "./api";
 import { ConversationCoverEditor } from "./GroupAvatar";
 import { Avatar, External } from "./Message";
@@ -23,6 +24,69 @@ export function Dialog({ title, onClose, children, wide, className = "" }: { tit
     <h2 id={id}>{title}</h2>
     {children}
   </Modal>;
+}
+
+export function NotificationsDialog({ conversation, pauseDurations = DEFAULT_NOTIFICATION_PAUSE_MINUTES, pausedUntil, onClose, onSaved }: { conversation: ConversationView; pauseDurations?: readonly number[]; pausedUntil?: number; onClose(): void; onSaved(): void }) {
+  const t = useT();
+  const locale = useLocale();
+  const initialLevel = conversation.muted ? "none" : conversation.notify;
+  const [notify, setNotify] = useState(initialLevel);
+  const [minutes, setMinutes] = useState<number | null>();
+  const [expanded, setExpanded] = useState(false);
+  const optionsId = useId();
+  const pauseButton = useRef<HTMLButtonElement>(null);
+  const duration = (value: number) => value % 60 !== 0 ? t("chat.pauseMinutes", { count: value }) : t("chat.pauseDurationHours", { count: value / 60 });
+  const currentPause = minutes === undefined && pausedUntil && notify !== "none"
+    ? t("chat.pausedThrough", { time: displayDateFormatter(locale, { weekday: "short", hour: "numeric", minute: "2-digit" })(pausedUntil) }) : undefined;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  function choosePause(value: number | null) {
+    setMinutes(value);
+    setExpanded(false);
+    pauseButton.current?.focus();
+  }
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    try {
+      const changesLevel = notify !== initialLevel || conversation.muted;
+      let conversationPausedUntil: number | null | undefined;
+      if (minutes === null || (notify === "none" && pausedUntil !== undefined)) conversationPausedUntil = null;
+      else if (minutes !== undefined && notify !== "none") conversationPausedUntil = Date.now() + minutes * 60_000;
+      await chatApi.preference({
+        conversation: conversation.id,
+        ...(changesLevel ? { notify, muted: false } : {}),
+        conversationPausedUntil,
+      });
+      onSaved();
+    } catch (failure) {
+      setError(errorText(failure));
+      setBusy(false);
+    }
+  }
+  return <Dialog title={t("chat.notifications")} onClose={onClose} className="ch-notification-dialog">
+    <form onSubmit={save}>
+      {(["all", "default", "none"] as const).map((level) => <label key={level} className="ch-radio">
+        <input type="radio" name="chat-notifications" checked={notify === level} onChange={() => { setNotify(level); if (level === "none") { setExpanded(false); setMinutes(undefined); } }}/>
+        <span>{t(`chat.notify.${level}`)}<small>{t(`chat.notify.${level}Means`)}</small></span>
+      </label>)}
+      <div className="ch-room-pause">
+        <button ref={pauseButton} type="button" className="ch-room-pause-toggle" disabled={notify === "none"} aria-expanded={expanded} aria-controls={optionsId} onClick={() => setExpanded(!expanded)}>
+          <Clock3 size={18}/><span>{t("chat.pauseNotifications")}</span>
+          {minutes ? <small>{duration(minutes)}</small> : currentPause ? <small>{currentPause}</small> : null}
+          <ChevronRight size={16}/>
+        </button>
+        <div id={optionsId} hidden={!expanded} className="ch-pause-options">
+          {pauseDurations.map(value => <button type="button" key={value} aria-pressed={minutes === value} onClick={() => choosePause(value)}>{duration(value)}</button>)}
+          {minutes !== null && (pausedUntil || minutes) && <button type="button" onClick={() => choosePause(null)}>{t("chat.resumeNotifications")}</button>}
+        </div>
+      </div>
+      {error && <p className="ch-error" role="alert">{error}</p>}
+      <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>{t("chat.cancel")}</button>
+        <button className="text-button" disabled={busy}>{t("chat.save")}</button></div>
+    </form>
+  </Dialog>;
 }
 
 /** Choose people through the unified workspace address book, honoring BP33 external Chat policy. */

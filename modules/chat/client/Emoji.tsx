@@ -1,38 +1,174 @@
-import { useT } from "@open-workspace/client-core/i18n";
-import { useEffect, useRef, type RefObject } from "react";
+import type { ImageCategory, ImagePack } from "@open-workspace/chat-contracts";
+import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { composing } from "@open-workspace/client-core/text";
+import { Search, Star, X } from "@open-workspace/client-core/ui/icons";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { animatedEmoji, EmojiGlyph } from "./AnimatedEmoji";
+import { EmojiUpload, useOrganizationEmoji } from "./OrganizationEmoji";
+import type { EmojiGroup } from "./emoji-catalog";
 
-/*
- * A small set of emoji for reactions and the composer, as Google Chat offers its frequently used ones first. The set is
- * the Unicode characters themselves, written as escapes; the system's emoji font draws them.
- */
-export const emoji = [
-  "\u{1F44D}", "\u{2764}\u{FE0F}", "\u{1F602}", "\u{1F389}", "\u{1F64F}", "\u{1F440}", "\u{2705}", "\u{1F525}",
-  "\u{1F600}", "\u{1F60A}", "\u{1F609}", "\u{1F60D}", "\u{1F914}", "\u{1F62E}", "\u{1F622}", "\u{1F621}",
-  "\u{1F44F}", "\u{1F64C}", "\u{1F44B}", "\u{1F44C}", "\u{270C}\u{FE0F}", "\u{1F4AA}", "\u{1F91D}", "\u{1F44E}",
-  "\u{1F680}", "\u{2B50}", "\u{1F4A1}", "\u{1F4CC}", "\u{1F4C8}", "\u{1F4C5}", "\u{2615}", "\u{1F370}",
+const packs = [["unicode", "chat.emoji.standard"], ["anim", "chat.emoji.animated"], ["3d", "chat.emoji.threeD"], ["org", "chat.emoji.org"]] as const;
+type Pack = "unicode" | ImagePack | "org";
+const imageCategories = [
+  ["featured", "chat.emoji.featured", ""], ["faces", "chat.emoji.smiles", "😄"],
+  ["gestures", "chat.emoji.gestures", "👋"], ["moods", "chat.emoji.moods", "🫠"], ["party", "chat.emoji.party", "🎉"],
+] as const;
+const pageSize = 64;
+const categories = [
+  ["featured", "chat.emoji.popular", ""], ["faces", "chat.emoji.faces", "😊"], ["people", "chat.emoji.people", "👋"],
+  ["nature", "chat.emoji.nature", "🐻"], ["food", "chat.emoji.food", "🍔"], ["travel", "chat.emoji.travel", "🚗"],
+  ["activities", "chat.emoji.activities", "⚽"], ["objects", "chat.emoji.objects", "💡"],
+  ["symbols", "chat.emoji.symbols", "💜"], ["flags", "chat.emoji.flags", "🏁"],
+] as const;
+const popular = [
+  "🙏", "😊", "🤔", "👌", "✌️", "💪", "🤝", "👎",
+  "🫶", "🤩", "🫡", "📌", "📈", "📅", "☕", "🍰",
+  "😅", "🥹", "🫠", "🤫", "💬", "💜", "🌈", "🌻",
 ];
+type Catalog = typeof import("./emoji-catalog");
 
 export function EmojiPicker({ trigger, onPick, onClose }: { trigger: RefObject<HTMLButtonElement | null>; onPick: (emoji: string) => void; onClose: () => void }) {
   const t = useT();
+  const locale = useLocale();
   const panel = useRef<HTMLDivElement>(null);
+  const search = useRef<HTMLInputElement>(null);
+  const grid = useRef<HTMLDivElement>(null);
+  const [catalog, setCatalog] = useState<Catalog | null>();
+  const [group, setGroup] = useState<EmojiGroup | "featured">("featured");
+  const [query, setQuery] = useState("");
+  const [tone, setTone] = useState("");
+  const [pack, setPack] = useState<Pack>("unicode");
+  const [imageGroup, setImageGroup] = useState<ImageCategory | "featured">("featured");
+  const [limit, setLimit] = useState(pageSize);
+  const needle = query.trim().toLowerCase();
+  const { list, reload } = useOrganizationEmoji(pack === "org" || Boolean(needle));
+  const org = list?.items.filter(item => item.status === "approved").map(item => `:org_${item.name}:`) ?? [];
+  const featured = pack === "unicode" && group === "featured" && !needle;
+  const large = !needle && (pack === "3d" || pack === "anim");
+  let results: string[];
+  if (needle) {
+    const term = needle.replaceAll(" ", "_");
+    results = [...(catalog?.findEmoji(group, needle) ?? []), ...org.filter(token => token.includes(term))];
+  } else if (pack === "org") results = org;
+  else if (pack !== "unicode") results = catalog?.imagePage(pack, imageGroup) ?? [];
+  else results = featured ? [...animatedEmoji, ...popular] : catalog?.findEmoji(group, "") ?? [];
+  useLayoutEffect(() => { setLimit(pageSize); }, [pack, group, imageGroup, query]);
+
   useEffect(() => {
-    panel.current?.querySelector("button")?.focus();
+    void import("./emoji-catalog").then(setCatalog, () => setCatalog(null));
   }, []);
+  useLayoutEffect(() => {
+    // The timeline scrolls and clips its children. Keep the picker in the top layer, still
+    // inside the triggering message for keyboard navigation and assistive technology.
+    const element = panel.current!;
+    element.showPopover?.();
+    const viewport = window.visualViewport;
+    function position() {
+      const anchor = trigger.current?.getBoundingClientRect();
+      if (!anchor) return;
+      const top = viewport?.offsetTop ?? 0;
+      const height = viewport?.height ?? window.innerHeight;
+      const width = viewport?.width ?? window.innerWidth;
+      element.style.maxHeight = `${height - 16}px`;
+      const above = anchor.top - element.offsetHeight - 8;
+      const y = above >= top + 8 ? above : Math.min(anchor.bottom + 8, top + height - element.offsetHeight - 8);
+      element.style.top = `${Math.max(top + 8, y)}px`;
+      element.style.left = `${Math.max(8, Math.min(anchor.left - 12, width - element.offsetWidth - 8))}px`;
+    }
+    position();
+    if (window.matchMedia("(pointer: coarse)").matches) panel.current?.focus({ preventScroll: true });
+    else search.current?.focus({ preventScroll: true });
+    window.addEventListener("resize", position);
+    window.addEventListener("scroll", position, true);
+    viewport?.addEventListener("resize", position);
+    return () => {
+      window.removeEventListener("resize", position);
+      window.removeEventListener("scroll", position, true);
+      viewport?.removeEventListener("resize", position);
+    };
+  }, [trigger]);
   useEffect(() => {
-    const away = (event: MouseEvent) => {
+    const away = (event: Event) => {
       const target = event.target as Node;
       if (!panel.current?.contains(target) && !trigger.current?.contains(target)) onClose();
     };
-    const escape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+    document.addEventListener("pointerdown", away);
+    document.addEventListener("focusin", away);
+    return () => {
+      document.removeEventListener("pointerdown", away);
+      document.removeEventListener("focusin", away);
+    };
+  }, [onClose]);
+
+  function keyDown(event: KeyboardEvent) {
+    if (composing(event)) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
       onClose();
       trigger.current?.focus();
-    };
-    document.addEventListener("mousedown", away);
-    document.addEventListener("keydown", escape);
-    return () => { document.removeEventListener("mousedown", away); document.removeEventListener("keydown", escape); };
-  }, [onClose, trigger]);
-  return <div ref={panel} className="ch-emoji" role="dialog" aria-label={t("chat.emoji")}>
-    {emoji.map((each) => <button key={each} type="button" aria-label={each} onClick={() => onPick(each)}>{each}</button>)}
+      return;
+    }
+    const buttons = grid.current!.querySelectorAll<HTMLButtonElement>(".ch-emoji-grid button");
+    if (!buttons.length) return;
+    const at = Array.from(buttons).indexOf(event.target as HTMLButtonElement);
+    if (event.target === search.current) {
+      if (event.key === "Enter") { event.preventDefault(); buttons[0].click(); }
+      if (event.key === "ArrowDown") { event.preventDefault(); buttons[0].focus(); }
+    } else if (at >= 0) {
+      const columns = large ? 5 : 8;
+      const moves: Record<string, number> = { ArrowUp: -columns, ArrowDown: columns, ArrowLeft: -1, ArrowRight: 1 };
+      if (!(event.key in moves)) return;
+      event.preventDefault();
+      const next = at + moves[event.key];
+      if (next < 0) search.current?.focus();
+      else buttons[next]?.focus();
+    }
+  }
+
+  function button(glyph: string, index: number) {
+    const value = catalog?.withTone(glyph, tone) ?? glyph;
+    const title = catalog?.emojiName(glyph, locale) ?? value;
+    return <button key={glyph} type="button" aria-label={glyph.startsWith(":") ? title : value} title={title}
+      tabIndex={index === 0 ? 0 : -1} onClick={() => {
+        trigger.current?.focus({ preventScroll: true });
+        onPick(value);
+      }}><EmojiGlyph value={value}/></button>;
+  }
+  return <div ref={panel} popover="manual" tabIndex={-1} className="ch-emoji" role="dialog" aria-label={t("chat.emoji")} onKeyDown={keyDown}>
+    <div className="ch-emoji-head">
+      <label><Search size={18}/><input type="search" ref={search} aria-label={t("chat.emoji.search")} placeholder={t("chat.emoji.search")}
+        value={query} onChange={(event) => setQuery(event.target.value)}/></label>
+      {(pack === "unicode" || needle) && <select aria-label={t("chat.emoji.tone")} title={t("chat.emoji.tone")} value={tone} onChange={(event) => setTone(event.target.value)}>
+        {(catalog?.tones ?? [""]).map((modifier) => <option key={modifier} value={modifier}>{`👋${modifier}`}</option>)}
+      </select>}
+      <button type="button" aria-label={t("chat.close")} onClick={() => { onClose(); trigger.current?.focus(); }}><X size={18}/></button>
+    </div>
+    <div className="ch-emoji-packs" role="group" aria-label={t("chat.emoji.categories")}>
+      {packs.map(([id, label]) => <button key={id} type="button" aria-pressed={pack === id && !needle}
+        onClick={() => { setPack(id); setImageGroup("featured"); setQuery(""); }}>{t(label)}</button>)}
+    </div>
+    {large && <div className="ch-emoji-categories ch-emoji-topics" role="group" aria-label={t("chat.emoji.categories")}>
+      {imageCategories.map(([id, label, icon]) => <button type="button" key={id} aria-label={t(label)} title={t(label)}
+        aria-pressed={imageGroup === id} onClick={() => setImageGroup(id)}>
+        {icon || <Star size={20}/>}
+      </button>)}
+    </div>}
+    {pack === "unicode" && !needle && <div className="ch-emoji-categories" role="group" aria-label={t("chat.emoji.categories")}>
+      {categories.map(([id, label, icon]) => <button type="button" key={id} aria-label={t(label)} title={t(label)}
+        aria-pressed={group === id && !query.trim()} onClick={() => { setGroup(id); setQuery(""); }}>
+        {icon || <Star size={20}/>}
+      </button>)}
+    </div>}
+    <div className="ch-emoji-scroll" ref={grid} key={`${pack}:${group}:${imageGroup}:${query}`} onScroll={event => {
+      const { scrollTop, clientHeight, scrollHeight } = event.currentTarget;
+      if (scrollHeight - scrollTop - clientHeight < 100 && limit < results.length) setLimit(limit + pageSize);
+    }}>
+      {pack === "org" && !needle && list && <EmojiUpload list={list} reload={reload}/>}
+      <div className={large ? "ch-emoji-grid ch-emoji-large" : "ch-emoji-grid"}>{results.slice(0, limit).map(button)}</div>
+      {!results.length && <p role="status">{t(pack === "org" && !needle
+        ? list === null ? "chat.emoji.unavailablePack" : list ? "chat.emoji.empty" : "chat.loading"
+        : catalog === null ? "chat.emoji.unavailable" : catalog ? "chat.emoji.empty" : "chat.loading")}</p>}
+    </div>
   </div>;
 }

@@ -9,11 +9,12 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { AppPanels } from "@open-workspace/client-core/panels";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { AppDisplayName, AppsLauncher, appPath, errorText, Popover, ProductIcon } from "@open-workspace/client-core/shell";
-import { ArrowDown, ArrowUp, AtSign, BellOff, Check, CirclePause, ChevronDown, ChevronRight, Clock3, EllipsisVertical, FolderInput, House, Menu, MessageSquarePlus, Pencil, Pin, Plus, Search, Settings, Star, Trash2, X } from "@open-workspace/client-core/ui/icons";
+import { ArrowDown, ArrowUp, AtSign, Check, ChevronDown, ChevronRight, Clock3, EllipsisVertical, FolderInput, House, Menu, MessageSquarePlus, Moon, Pencil, Pin, Plus, Search, Settings, Star, Trash2, X } from "@open-workspace/client-core/ui/icons";
 import type { TranslationStatus } from "@open-workspace/core/translation";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent } from "react";
 import "./chat.css";
+import { useNotificationPause } from "./useNotificationPause";
 import { chatApi, type AgentHomeSpace } from "./api";
 import { chatStorage } from "./local";
 import { Conversation, nameOf } from "./Conversation";
@@ -35,7 +36,7 @@ import { BrowseSpaces, EmptyPanel, HomeList, MentionsList, SearchView, StarredVi
 interface BuiltinCollapsed { agents: boolean; direct: boolean; spaces: boolean }
 const OPEN_SECTIONS: BuiltinCollapsed = { agents: false, direct: false, spaces: false };
 
-type Status = { configured: boolean; ready: boolean; reason?: string; ephemeral?: EphemeralPolicy; hasMailbox?: boolean; hasTasks?: boolean; quickReactions?: string[] } | { missing: string };
+type Status = { configured: boolean; ready: boolean; reason?: string; notificationPauseMinutes?: number[]; ephemeral?: EphemeralPolicy; hasMailbox?: boolean; hasTasks?: boolean; quickReactions?: string[] } | { missing: string };
 
 export default function Chat({ app, route, files }: AppPageProps) {
   const t = useT();
@@ -66,6 +67,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
     if (routeSearchQuery !== undefined) setSearch(routeSearchQuery);
   }, [routeSearchQuery]);
   const [pausedUntil, setPausedUntil] = useState<number | null>(null);
+  const paused = useNotificationPause(pausedUntil);
   const [permission, setPermission] = useState(() => typeof Notification === "undefined" ? "denied" : Notification.permission);
   const current = place.view === "conversation" || place.view === "task" ? place.conversation : undefined;
   const [membershipVersion, setMembershipVersion] = useState(0);
@@ -247,7 +249,20 @@ export default function Chat({ app, route, files }: AppPageProps) {
     location.hash = `#/chat/search?${params}`;
   }
   const pause = (minutes: number | null) => void chatApi.preference({ pausedUntil: minutes === null ? null : Date.now() + minutes * 60_000 }).then((answer) => setPausedUntil(answer.pausedUntil));
-  const paused = pausedUntil !== null && pausedUntil > Date.now();
+  const quietLabel = t(paused ? "chat.doNotDisturbOn" : "chat.doNotDisturb");
+  const quietMenu = ready && <details className="account-card ch-quiet-menu">
+    <summary className="account-row">
+      <Moon size={18} filled={paused}/>
+      <span className="account-row-label">{quietLabel}</span>
+      <ChevronRight size={16} className="account-chevron"/>
+    </summary>
+    {paused ? <button type="button" onClick={() => pause(null)}>{t("chat.resumeNotifications")}</button> : <>
+      <button type="button" onClick={() => pause(30)}>{t("chat.pauseFor", { minutes: 30 })}</button>
+      <button type="button" onClick={() => pause(60)}>{t("chat.pauseFor", { minutes: 60 })}</button>
+      <button type="button" onClick={() => pause(8 * 60)}>{t("chat.pauseHours", { hours: 8 })}</button>
+    </>}
+    {permission === "default" && <button type="button" onClick={() => void Notification.requestPermission().then(setPermission)}>{t("chat.allowBrowserNotifications")}</button>}
+  </details>;
 
   const hasDrawer = Boolean(status && (ready || storage));
   const bar = <header className="ch-bar">
@@ -261,17 +276,9 @@ export default function Chat({ app, route, files }: AppPageProps) {
       {search && <button type="button" aria-label={t("chat.clearSearch")} title={t("chat.clearSearch")} onClick={() => setSearch("")}><X size={24}/></button>}
     </form> : <div/>}
     <div className="ch-bar-end">
-      {ready && <Popover className="ch-menu" label={t("chat.notificationSettings")} icon={paused ? <BellOff size={24} filled/> : <CirclePause size={24}/>}>
-        {paused ? <button type="button" onClick={() => pause(null)}>{t("chat.resumeNotifications")}</button> : <>
-          <button type="button" onClick={() => pause(30)}>{t("chat.pauseFor", { minutes: 30 })}</button>
-          <button type="button" onClick={() => pause(60)}>{t("chat.pauseFor", { minutes: 60 })}</button>
-          <button type="button" onClick={() => pause(8 * 60)}>{t("chat.pauseHours", { hours: 8 })}</button>
-        </>}
-        {permission === "default" && <button type="button" onClick={() => void Notification.requestPermission().then(setPermission)}>{t("chat.allowBrowserNotifications")}</button>}
-      </Popover>}
       {offered && <button type="button" className="ch-icon-button" aria-label={t("chat.settings.title")} title={t("chat.settings.title")} onClick={() => setSettingsOpen(true)}><Settings size={24}/></button>}
       <AppsLauncher current={app.id} beforeLauncher={<AppPanels current={app.id}/>}/>
-      <AccountMenu/>
+      <AccountMenu status={ready && paused ? { label: quietLabel, icon: <span className="ch-account-moon" aria-hidden><Moon size={12} filled/></span> } : undefined}>{quietMenu}</AccountMenu>
     </div>
   </header>;
 
@@ -576,7 +583,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
         {place.view === "agent" ? privateConversation || <EmptyPanel text={t("chat.agentUnavailable")}/>
           : place.view === "task" ? <TaskView key={JSON.stringify([storage.scope, place.conversation, place.id, membershipVersion])} conversation={place.conversation} id={place.id} me={me}/>
           : place.view === "conversation" ? <Conversation key={JSON.stringify([storage.scope, place.conversation, membershipVersion])} storage={storage} id={place.conversation} thread={place.thread} message={place.message} ask={place.ask} me={me} catalog={files} translation={offered ? { automatic: offered.automatic.value } : undefined}
-          ephemeralPolicy={ephemeralPolicy} onStartEphemeral={(person) => { setEphemeralTarget(person); setDialog("ephemeral"); }}
+          pauseDurations={status && "configured" in status ? status.notificationPauseMinutes : undefined} ephemeralPolicy={ephemeralPolicy} onStartEphemeral={(person) => { setEphemeralTarget(person); setDialog("ephemeral"); }}
           quickReactions={quickReactions} onQuickReactionUsed={onQuickReactionUsed} hasMailbox={hasMailbox} hasTasks={hasTasks}
           onLeft={() => { load(); location.hash = "#/chat"; }} onChanged={load}/>
           : place.view === "mentions" ? <MentionsList conversations={conversations ?? []} me={me}/>

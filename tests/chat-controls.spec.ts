@@ -282,9 +282,10 @@ test.describe("Chat classified search, pinning, personal clear, and edit/delete 
       await expect(message(timeline(adaDevice2), msg2)).toBeVisible();
       await expect(message(timeline(grace), msg1)).toBeVisible();
 
-      // Ada Device 1 triggers More options -> Clear history -> Confirm dialog.
+      // Ada opens the personal history action from Manage conversation.
       await ada.locator(".ch-conversation-tools").getByRole("button", { name: "More options", exact: true }).click();
-      await ada.getByRole("button", { name: "Clear history", exact: true }).click();
+      await ada.locator(".ch-conversation-menu").getByText("Manage conversation", { exact: true }).click();
+      await ada.getByRole("button", { name: "Clear my chat history", exact: true }).click();
 
       const confirmDialog = ada.getByRole("dialog");
       await expect(confirmDialog).toBeVisible();

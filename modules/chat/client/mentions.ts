@@ -58,7 +58,7 @@ function commonRanges(left: PickedMention[], right: PickedMention[]) {
 }
 
 /** Track actual browser edits in this field. Browsers can undo a group of keystrokes as a single edit. */
-export function createInputHistory() {
+export function createInputHistory(display = (text: string) => text) {
   let snapshots: ComposerDraft[] = [];
   let cursor = 0;
   let evictedRanges: PickedMention[] | undefined;
@@ -66,14 +66,18 @@ export function createInputHistory() {
     // Choosing a mention, formatting, opening a different message or restoring a draft starts a new history.
     if (snapshots[cursor] !== draft) { snapshots = [draft]; cursor = 0; evictedRanges = undefined; }
     if (type === "historyUndo" || type === "historyRedo") {
-      const matching = snapshots.filter((entry, index) => entry.text === value && (type === "historyUndo" ? index < cursor : index > cursor));
+      // Native undo restores the field, where an image occupies one position. Recover its original token
+      // only from an unambiguous earlier draft. Equal-looking emoji need not have the same source length.
+      const visible = display(value);
+      const matching = snapshots.filter((entry, index) => (type === "historyUndo" ? index < cursor : index > cursor) && display(entry.text) === visible);
+      if (matching.length && matching.every(entry => entry.text === matching[0].text)) value = matching[0].text;
       const crossesGap = evictedRanges !== undefined && (type === "historyUndo" || cursor === 0);
       if (matching.length === 1 && !crossesGap) {
         cursor = snapshots.indexOf(matching[0]);
         return matching[0];
       }
       // Identical text can have different recipients. Only restore ranges shared by every possible snapshot.
-      let picked = matching.reduce((ranges, entry) => commonRanges(ranges, entry.picked), matching[0]?.picked ?? []);
+      let picked = matching.reduce((ranges, entry) => entry.text === value ? commonRanges(ranges, entry.picked) : [], matching[0]?.picked ?? []);
       if (crossesGap) picked = commonRanges(picked, evictedRanges!);
       evictedRanges = undefined;
       snapshots = [{ text: value, picked }];

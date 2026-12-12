@@ -155,6 +155,7 @@ test("AX4: admin inspects shipped skills, publishes organization versions, and h
     await page.goto(`${server.origin}/#/chat/c/${space.id}`);
     await expect(page.locator(".ch-conversation-head h1")).toHaveText("Engineering Ops", { timeout: 30_000 });
     await page.locator(".ch-conversation-head").getByRole("button", { name: "More options", exact: true }).click();
+    await page.locator(".ch-conversation-menu").getByText("Manage conversation", { exact: true }).click();
     await page.getByRole("button", { name: "Agent for this space" }).click();
 
     const dialog = page.getByRole("dialog", { name: "Agent for this space" });

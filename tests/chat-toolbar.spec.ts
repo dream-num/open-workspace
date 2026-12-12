@@ -1,4 +1,4 @@
-import type { ConversationView } from "@open-workspace/chat-contracts";
+import type { ChatEmojiList, ConversationView } from "@open-workspace/chat-contracts";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { api, call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
 
@@ -66,10 +66,10 @@ test.describe("Chat message toolbar and More menu (LK5: CHAT-139 to CHAT-146)", 
       await expect(quickButtons.nth(1)).toHaveText("😂");
       await expect(quickButtons.nth(2)).toHaveText("❤️");
 
-      // Own message actions pill has Add reaction, Edit, Reply in thread, More (no inline Delete/Copy link).
+      // Replies share the More menu with the other message actions.
       await expect(toolbar.getByRole("button", { name: "Add reaction" })).toBeVisible();
       await expect(toolbar.getByRole("button", { name: "Edit" })).toBeVisible();
-      await expect(toolbar.getByRole("button", { name: "Reply in thread" })).toBeVisible();
+      await expect(toolbar.getByRole("button", { name: "Reply in thread" })).toHaveCount(0);
       await expect(toolbar.getByRole("button", { name: "More options" })).toBeVisible();
       await expect(toolbar.getByRole("button", { name: "Copy link" })).toHaveCount(0);
       await expect(toolbar.getByRole("button", { name: "Remove" })).toHaveCount(0);
@@ -93,6 +93,7 @@ test.describe("Chat message toolbar and More menu (LK5: CHAT-139 to CHAT-146)", 
       const menuLabels = await moreMenu.getByRole("menuitem").allTextContents();
       // BP93: "Propose for decision…" is gated by `decisions.governance` (default OFF).
       expect(menuLabels).toEqual([
+        "Reply in thread",
         "Quote in reply",
         "Forward message",
         "Mark as unread",
@@ -127,13 +128,14 @@ test.describe("Chat message toolbar and More menu (LK5: CHAT-139 to CHAT-146)", 
       await otherMsg.hover();
       const graceToolbar = otherMsg.getByRole("toolbar", { name: "Message actions" });
       await expect(graceToolbar.getByRole("button", { name: "Add reaction" })).toBeVisible();
-      await expect(graceToolbar.getByRole("button", { name: "Reply in thread" })).toBeVisible();
-      await expect(graceToolbar.getByRole("button", { name: "Reply", exact: true })).toBeVisible();
+      await expect(graceToolbar.getByRole("button", { name: "Reply in thread" })).toHaveCount(0);
+      await expect(graceToolbar.getByRole("button", { name: "Reply", exact: true })).toHaveCount(0);
       await expect(graceToolbar.getByRole("button", { name: "Edit" })).toHaveCount(0);
 
       // Mark as unread on Alpha message from Ada -> Unread divider appears & conversation shows unread in drawer.
       await graceToolbar.getByRole("button", { name: "More options" }).click();
       const graceMenu = otherMsg.getByTestId("chat-more-menu");
+      await expect(graceMenu.getByRole("menuitem", { name: "Reply in thread" })).toBeVisible();
       await expect(graceMenu.getByRole("menuitem", { name: "Delete" })).toHaveCount(0);
       await graceMenu.getByRole("menuitem", { name: "Mark as unread" }).click();
       await expect(grace.getByTestId("chat-toast")).toHaveText("Marked as unread");
@@ -164,6 +166,399 @@ test.describe("Chat message toolbar and More menu (LK5: CHAT-139 to CHAT-146)", 
       await expect(grace.getByTestId("chat-starred-messages")).toContainText("No starred messages yet");
     } finally {
       await call(ada, "chat.conversation.delete", { conversation: space.id }).catch(() => {});
+    }
+  });
+
+  test("CHAT-010, CHAT-012: search the same emoji in a draft and a reaction, preserving text and reduced motion", async () => {
+    const [, ada, grace] = accounts;
+    const room = await call<ConversationView>(ada, "chat.conversation.create", {
+      kind: "space", name: `Emoji ${Date.now()}`, people: [ids.grace],
+    });
+    try {
+      await openConversation(ada, room.id);
+      const box = ada.getByRole("textbox", { name: "Message", exact: true });
+      const trigger = ada.getByRole("button", { name: "Add emoji", exact: true });
+      const picker = ada.getByRole("dialog", { name: "Emoji", exact: true });
+      const search = picker.getByRole("searchbox");
+      await box.fill("Launch ");
+      await trigger.click();
+      await expect(picker.locator(".ch-motion")).toHaveCount(24);
+      await test.info().attach("Composer emoji", { body: await picker.screenshot(), contentType: "image/png" });
+      await search.fill("火箭");
+      await expect(picker.getByRole("button", { name: "🚀", exact: true })).toBeVisible();
+      await search.press("ArrowDown");
+      await expect(picker.getByRole("button", { name: "🚀", exact: true })).toBeFocused();
+      await ada.keyboard.press("Enter");
+      await expect(ada.locator(".ch-draft-art .ch-motion")).toHaveText("🚀");
+      await trigger.click();
+      await picker.getByRole("button", { name: "People & body" }).click();
+      await picker.getByRole("combobox", { name: "Skin tone" }).selectOption("🏾");
+      await expect(picker.locator(".ch-emoji-grid button")).toHaveCount(64);
+      await picker.locator(".ch-emoji-scroll").evaluate(element => { element.scrollTop = element.scrollHeight; });
+      await expect(picker.locator(".ch-emoji-grid button")).toHaveCount(128);
+      await search.fill("technologist");
+      await picker.getByRole("button", { name: "👩🏾‍💻", exact: true }).click();
+      await expect(box).toHaveValue(/👩🏾‍💻$/);
+      await box.press("Enter");
+      const sent = message(timeline(ada), "Launch 🚀👩🏾‍💻");
+      await expect(sent.locator(".ch-text .ch-motion")).toHaveText("🚀");
+      await sent.hover();
+      await sent.getByRole("button", { name: "Add reaction" }).click();
+      await search.fill("rocket");
+      await picker.getByRole("button", { name: "🚀", exact: true }).click();
+      await expect(sent.getByRole("button", { name: "🚀 1" })).toHaveAttribute("aria-pressed", "true");
+
+      await grace.emulateMedia({ reducedMotion: "reduce" });
+      await openConversation(grace, room.id);
+      const received = message(timeline(grace), "Launch 🚀👩🏾‍💻");
+      await expect(received.locator(".ch-text")).toHaveText("Launch 🚀👩🏾‍💻");
+      await expect(received.getByRole("button", { name: "🚀 1" }).locator(".launch")).toHaveCSS("animation-name", "none");
+      await expect(sent.locator(".ch-text .launch")).toHaveCSS("animation-name", "ch-launch");
+      await sent.getByRole("button", { name: "🚀 1" }).click();
+      await expect(sent.getByRole("button", { name: "🚀 1" })).toHaveCount(0);
+
+      await send(ada, "Joined ❤️‍🔥 and `🚀`");
+      const literal = message(timeline(ada), "Joined ❤️‍🔥");
+      await expect(literal.locator(".ch-text code")).toHaveText("🚀");
+      await expect(literal.locator(".ch-text .ch-motion")).toHaveCount(0);
+      await send(ada, "👍");
+      const solo = timeline(ada).locator(".ch-emoji-only .ch-motion");
+      await expect(solo).toHaveText("👍");
+      expect((await solo.boundingBox())!.width).toBeCloseTo(48.6, 1);
+      await send(ada, "🦊");
+      const fox = message(timeline(grace), "🦊");
+      await expect(fox.locator(".ch-emoji-only .ch-text")).toHaveCSS("font-size", "14px");
+      await expect(fox.locator(".ch-bubble")).toHaveCount(0);
+      await send(ada, "👩🏾‍💻");
+      await expect(timeline(ada).locator(".ch-emoji-only").filter({ hasText: "👩🏾‍💻" })).toHaveCount(1);
+      await send(ada, "🦊🦊");
+      await expect(timeline(ada).locator(".ch-bubble").filter({ hasText: "🦊🦊" })).toHaveCount(1);
+    } finally {
+      await grace.emulateMedia({ reducedMotion: null });
+      await call(ada, "chat.conversation.delete", { conversation: room.id }).catch(() => {});
+    }
+  });
+
+  test("CHAT-010, CHAT-011: inline emoji completion, clipboard, IME and formatting preserve a picked mention", async () => {
+    const [, ada, grace] = accounts;
+    const room = await call<ConversationView>(ada, "chat.conversation.create", {
+      kind: "space", name: `Inline emoji ${Date.now()}`, people: [ids.grace],
+    });
+    const input = await ada.context().newCDPSession(ada);
+    try {
+      await openConversation(ada, room.id);
+      await ada.bringToFront();
+      const box = ada.getByRole("textbox", { name: "Message", exact: true });
+      const menu = ada.locator(".ch-emoji-suggestions");
+      const art = ada.locator(".ch-draft-art");
+      await box.fill("Ready 🚀 :");
+      await expect(menu.getByRole("option")).toHaveCount(6);
+      await box.press("ArrowDown");
+      await expect(menu.getByRole("option").nth(1)).toHaveAttribute("aria-selected", "true");
+      await box.press("Escape");
+      await expect(menu).toHaveCount(0);
+      await ada.keyboard.insertText("3d_fire");
+      await expect(menu.locator('img[alt=":3d_fire:"]')).toBeVisible();
+      await box.press("Tab");
+      await expect(art.locator('img[alt=":3d_fire:"]')).toBeVisible();
+      await ada.keyboard.insertText(" :anim_wave");
+      await expect(menu.locator('img[alt=":anim_wave:"]')).toBeVisible();
+      await box.press("Enter");
+      await expect(art.locator("img")).toHaveCount(2);
+      await box.press("Backspace");
+      await expect(art.locator("img")).toHaveCount(1);
+      await expect(box).not.toHaveValue(/:/);
+      await box.press("ControlOrMeta+z");
+      await expect(art.locator('img[alt=":anim_wave:"]')).toBeVisible();
+      await box.press("ControlOrMeta+Shift+z");
+      await expect(art.locator("img")).toHaveCount(1);
+      await ada.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(ada.url()).origin });
+      await box.press("ControlOrMeta+a");
+      await box.press("ControlOrMeta+x");
+      await expect(box).toHaveValue("");
+      expect(await ada.evaluate(() => navigator.clipboard.readText())).toBe("Ready 🚀 :3d_fire: ");
+      await box.press("ControlOrMeta+v");
+      await expect(art.locator('img[alt=":3d_fire:"]')).toBeVisible();
+      await ada.keyboard.insertText("@Gra");
+      await ada.getByRole("option", { name: /Grace Hopper/ }).click();
+      for (const text of ["ni", "nihao"]) {
+        await input.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
+      }
+      await input.send("Input.insertText", { text: "你好" });
+      const confirming = { key: "Enter", code: "Enter", windowsVirtualKeyCode: 229, nativeVirtualKeyCode: 229 };
+      await input.send("Input.dispatchKeyEvent", { ...confirming, type: "rawKeyDown" });
+      await input.send("Input.dispatchKeyEvent", { ...confirming, type: "keyUp" });
+      await expect(box).toHaveValue(/@Grace Hopper 你好$/);
+      await box.press("ControlOrMeta+a");
+      await box.press("ControlOrMeta+b");
+      const preview = box.locator("strong");
+      await expect(preview.locator("img")).toBeVisible();
+      await expect(preview.locator(".ch-mention")).toHaveText("@Grace Hopper");
+      await box.press("Enter");
+      await expect(box).toHaveValue("");
+      await openConversation(grace, room.id);
+      const received = message(timeline(grace), "Ready").locator(".ch-text strong");
+      await expect(received.locator(".ch-mention.me")).toHaveText("@Grace Hopper");
+      await expect(received).toContainText("你好");
+      const rocket = await received.locator(".ch-motion").boundingBox();
+      const fire = await received.locator('img[alt=":3d_fire:"]').boundingBox();
+      expect(Math.abs(rocket!.y + rocket!.height / 2 - fire!.y - fire!.height / 2)).toBeLessThan(1);
+      await grace.bringToFront();
+      await received.evaluate(element => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        window.getSelection()!.removeAllRanges();
+        window.getSelection()!.addRange(range);
+      });
+      await grace.keyboard.press("ControlOrMeta+c");
+      const reply = grace.getByRole("textbox", { name: "Message", exact: true });
+      await reply.press("ControlOrMeta+v");
+      await expect(reply.locator('strong img[alt=":3d_fire:"]')).toBeVisible();
+      await expect(reply.locator("strong .ch-motion")).toHaveText("🚀");
+      await expect(reply).toContainText("@Grace Hopper 你好");
+      await expect(reply.locator(".ch-mention")).toHaveCount(0);
+    } finally {
+      await input.detach();
+      await call(ada, "chat.conversation.delete", { conversation: room.id }).catch(() => {});
+    }
+  });
+
+  test("CHAT-010: type formatted text, confirm an IME candidate and delete a whole rich emoji", async () => {
+    const [, ada] = accounts;
+    const room = await call<ConversationView>(ada, "chat.conversation.create", {
+      kind: "space", name: `Rich typing ${Date.now()}`, people: [ids.grace],
+    });
+    const session = await ada.context().newCDPSession(ada);
+    try {
+      await openConversation(ada, room.id);
+      const box = ada.getByRole("textbox", { name: "Message", exact: true });
+      await box.press("ControlOrMeta+b");
+      await ada.keyboard.type("Launch");
+      await expect(box.locator("strong")).toHaveText("Launch");
+      await box.press("ControlOrMeta+b");
+      await ada.keyboard.insertText(" :3d_fire");
+      await expect(ada.locator('.ch-emoji-suggestions img[alt=":3d_fire:"]')).toBeVisible();
+      await box.press("Tab");
+      await expect(box.locator("img")).toHaveCount(1);
+      await box.press("Backspace");
+      await expect(box.locator("img")).toHaveCount(0);
+      await expect(box).not.toContainText(":");
+      await box.press("ControlOrMeta+z");
+      await expect(box.locator("img")).toHaveCount(1);
+      await ada.keyboard.insertText(" ");
+      await session.send("Input.imeSetComposition", { text: "chenggong", selectionStart: 9, selectionEnd: 9 });
+      await session.send("Input.insertText", { text: "成功" });
+      await expect(box).toContainText("成功");
+      await expect(box.locator("strong")).toHaveText("Launch");
+      await box.press("Enter");
+      const sent = message(timeline(ada), "Launch");
+      await expect(sent.locator(".ch-text strong")).toHaveText("Launch");
+      await expect(sent.locator(".ch-text img")).toHaveCount(1);
+      await expect(sent.locator(".ch-text")).toContainText("成功");
+    } finally {
+      await session.detach();
+      await call(ada, "chat.conversation.delete", { conversation: room.id }).catch(() => {});
+    }
+  });
+
+  test("CHAT-010, CHAT-041: rich paste, copy, inline editing and queued attachments", async () => {
+    const [, ada, grace] = accounts;
+    const room = await call<ConversationView>(ada, "chat.conversation.create", {
+      kind: "space", name: `Rich paste ${Date.now()}`, people: [ids.grace],
+    });
+    try {
+      await openConversation(ada, room.id);
+      await ada.bringToFront();
+      await ada.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(ada.url()).origin });
+      const box = ada.getByRole("textbox", { name: "Message", exact: true });
+      const paste = async (html: string, plain: string) => {
+        await ada.evaluate(async ({ html, plain }) => {
+          const data: Record<string, Blob> = { "text/plain": new Blob([plain], { type: "text/plain" }) };
+          if (html) data["text/html"] = new Blob([html], { type: "text/html" });
+          await navigator.clipboard.write([new ClipboardItem(data)]);
+        }, { html, plain });
+        await box.press("ControlOrMeta+v");
+      };
+      await paste("<p><b>Release</b> <i>today</i> <del>beta</del> <code>v2.1</code> 🚀 :3d_fire:</p><ul><li>Design</li><li>QA</li></ul><script>bad()</script>", "Release today beta v2.1");
+      await expect(box.locator("strong")).toHaveText("Release");
+      await expect(box.locator("em")).toHaveText("today");
+      await expect(box.locator("s")).toHaveText("beta");
+      await expect(box.locator("code")).toHaveText("v2.1");
+      await expect(box).toContainText("• Design");
+      await expect(box).not.toContainText("bad()");
+      await expect(box).not.toContainText("*");
+      await expect(box.locator("img")).toBeVisible();
+      await expect(ada.getByRole("region", { name: "Message preview" })).toHaveCount(0);
+      await box.press("ControlOrMeta+a");
+      await box.press("ControlOrMeta+c");
+      await box.press("Backspace");
+      await expect(box).toHaveValue("");
+      await box.press("ControlOrMeta+v");
+      await expect(box.locator("strong")).toHaveText("Release");
+      await expect(box.locator("img")).toHaveCount(1);
+      await box.press("ControlOrMeta+End");
+      await paste("", " ready");
+      await expect(box).toContainText("QA ready");
+      await box.press("Enter");
+      const sent = message(timeline(ada), "Release");
+      await expect(sent.locator(".ch-text li")).toHaveText(["Design", "QA ready"]);
+      await expect(sent.locator(".ch-text code")).toHaveText("v2.1");
+      await paste('<span style="font-weight:700">Launch notes</span> <span style="font-style:italic">for review</span> 🚀', "Launch notes for review 🚀");
+      await expect(box.locator("strong")).toHaveText("Launch notes");
+      await expect(box.locator("em")).toHaveText("for review");
+      await ada.getByRole("button", { name: "Formatting options" }).click();
+      await ada.locator('input[type="file"][aria-label="Upload from device"]').setInputFiles([
+        { name: "Launch notes.txt", mimeType: "text/plain", buffer: Buffer.from("Review checklist") },
+        { name: "Launch.png", mimeType: "image/png", buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64") },
+      ]);
+      await expect(ada.locator(".ch-queue-item.ready")).toHaveCount(2, { timeout: 20000 });
+      await expect(box.locator("strong")).toHaveText("Launch notes");
+      await ada.getByRole("button", { name: "Remove Launch.png", exact: true }).click();
+      await expect(ada.locator(".ch-queue-item")).toHaveCount(1);
+      await box.press("Enter");
+      await ada.getByRole("button", { name: "Share and send", exact: true }).click({ timeout: 15000 });
+      await openConversation(grace, room.id);
+      const received = message(timeline(grace), "Launch notes");
+      await expect(received.locator(".ch-text strong")).toHaveText("Launch notes");
+      await expect(received).toContainText("Launch notes.txt");
+    } finally {
+      await call(ada, "chat.conversation.delete", { conversation: room.id }).catch(() => {});
+    }
+  });
+
+  test("organization emoji require approval and render alongside lazy animated packs in messages and reactions", async () => {
+    test.setTimeout(90_000);
+    const [hedy, ada, grace] = accounts;
+    const room = await call<ConversationView>(ada, "chat.conversation.create", {
+      kind: "space", name: `Emoji policy ${Date.now()}`, people: [ids.grace],
+    });
+    const name = `wave_${Date.now()}`;
+    const token = `:org_${name}:`;
+    const frame = "21f904000a0000002c0000000001000100000202440100";
+    const gif = Buffer.from("47494638396101000100800000000000ffffff" + frame + frame.replace("4401", "4c01") + "3b", "hex");
+    try {
+      await visit(hedy, "#/admin/p/chat.overview");
+      const policy = hedy.getByRole("region", { name: "Chat policies" });
+      await policy.getByLabel("Allow members to upload custom emoji").check();
+      await policy.getByLabel("Require approval for new member emoji").check();
+      await policy.getByRole("button", { name: "Save policies" }).click();
+      await expect.poll(async () => (await call<ChatEmojiList>(ada, "chat.emoji.list", {})).canUpload).toBe(true);
+      await openConversation(ada, room.id);
+      const box = ada.getByRole("textbox", { name: "Message", exact: true });
+      const trigger = ada.getByRole("button", { name: "Add emoji", exact: true });
+      const picker = ada.getByRole("dialog", { name: "Emoji", exact: true });
+      const organization = picker.getByRole("button", { name: "Custom", exact: true });
+      await trigger.click();
+      await expect(picker.locator("img")).toHaveCount(0);
+      const loadedArt = await ada.evaluate(() => performance.getEntriesByType("resource")
+        .filter(entry => /\/emoji\/(fluent|blob)\//.test(entry.name)).length);
+      expect(loadedArt).toBe(0);
+      await organization.click();
+      const upload = picker.getByRole("button", { name: "Upload emoji" });
+      await upload.click();
+      await picker.locator("input[type=file]").setInputFiles({ name: name + ".gif", mimeType: "image/gif", buffer: gif });
+      await upload.click();
+      await expect(picker.getByText("Pending review")).toBeVisible();
+      await expect(picker.getByRole("button", { name: token })).toHaveCount(0);
+      expect((await grace.request.get(api("chat/emoji/" + name))).status()).toBe(404);
+      await picker.getByRole("searchbox").press("Escape");
+      await hedy.getByText("Manage organization emoji", { exact: true }).click();
+      const row = hedy.locator(".ch-admin-emoji > div").filter({ hasText: name });
+      await expect(row.locator("img")).toHaveJSProperty("naturalWidth", 1);
+      await row.getByRole("button", { name: "Approve" }).click();
+      await expect(row.getByRole("button", { name: "Remove" })).toBeVisible();
+      expect(await (await grace.request.get(api("chat/emoji/" + name))).body()).toEqual(gif);
+      await box.fill("Welcome ");
+      await trigger.click();
+      await organization.click();
+      await picker.getByRole("button", { name: token }).click();
+      for (const [pack, shortcode] of [["3D", ":3d_fire:"], ["Animated", ":anim_wave:"]]) {
+        await trigger.click();
+        await picker.getByRole("button", { name: pack, exact: true }).click();
+        await expect(picker.locator("img")).toHaveCount(20);
+        await expect.poll(() => picker.locator("img").evaluateAll(images => images.length === 20 && images.every(image => (image as HTMLImageElement).naturalWidth > 0))).toBe(true);
+        await test.info().attach(pack, { body: await picker.screenshot(), contentType: "image/png" });
+        await picker.getByRole("button", { name: pack === "3D" ? "Celebrations" : "Gestures", exact: true }).click();
+        await expect(picker.locator(".ch-emoji-grid button")).toHaveCount(20);
+        await picker.locator(`button:has(img[alt="${shortcode}"])`).click();
+      }
+      await expect(ada.locator(".ch-draft-art img")).toHaveCount(3);
+      await expect(box).not.toHaveValue(/:3d_|:anim_|:org_/);
+      await box.press("Enter");
+      await openConversation(grace, room.id);
+      const received = message(timeline(grace), "Welcome ");
+      await expect(received.locator(".ch-text img")).toHaveCount(3);
+      await received.hover();
+      await received.getByRole("button", { name: "Add reaction" }).click();
+      const reactions = grace.getByRole("dialog", { name: "Emoji", exact: true });
+      await reactions.getByRole("button", { name: "Custom", exact: true }).click();
+      await reactions.getByRole("button", { name: token }).click();
+      await expect(received.locator(".ch-reactions img")).toHaveJSProperty("naturalWidth", 1);
+      await received.hover();
+      await received.getByRole("button", { name: "Add reaction" }).click();
+      await reactions.getByRole("button", { name: "3D" }).click();
+      await reactions.locator('button:has(img[alt=":3d_fire:"])').click();
+      await expect(received.locator('.ch-reactions img[alt=":3d_fire:"]')).toHaveJSProperty("naturalWidth", 96);
+      await row.getByRole("button", { name: "Remove" }).click();
+      await row.getByRole("button", { name: "Remove" }).click();
+      await expect(row).toHaveCount(0);
+      expect((await grace.request.get(api("chat/emoji/" + name))).status()).toBe(404);
+    } finally {
+      await call(hedy, "chat.policy.update", { emojiUploads: false, emojiReview: true });
+      await call(ada, "chat.conversation.delete", { conversation: room.id }).catch(() => {});
+    }
+  });
+
+  test("emoji categories in Chinese load one page of artwork at a time on desktop and phone", async ({ browser }) => {
+    const [, ada, grace] = accounts;
+    const preferences = () => call<{ preferences: { uiLocale: { version: number; own?: string } } }>(grace, "localization.preferences.get");
+    const initial = (await preferences()).preferences.uiLocale;
+    const room = await call<ConversationView>(ada, "chat.conversation.create", {
+      kind: "space", name: "Design", people: [ids.grace],
+    });
+    const context = await browser.newContext({
+      viewport: { width: 390, height: 844 }, hasTouch: true, storageState: await grace.context().storageState(),
+    });
+    try {
+      await call(grace, "localization.preferences.update", { changes: { uiLocale: { value: "zh-CN", expectedVersion: initial.version } } });
+      await visit(grace, `#/chat/c/${room.id}`);
+      await grace.getByRole("button", { name: "添加表情符号", exact: true }).click();
+      const picker = grace.getByRole("dialog", { name: "表情符号", exact: true });
+      await expect(picker.locator(".ch-emoji-grid button")).toHaveCount(48);
+      await test.info().attach("Emoji-ZH", { body: await picker.screenshot(), contentType: "image/png" });
+      for (const label of ["动态", "3D"]) {
+        await picker.getByRole("button", { name: label, exact: true }).click();
+        const art = picker.locator(".ch-emoji-grid img");
+        await expect(art).toHaveCount(20);
+        await art.evaluateAll(elements => Promise.all(elements.map(image => (image as HTMLImageElement).decode())));
+        const collection = label === "3D" ? "3D" : "Animated";
+        await test.info().attach(collection + "-ZH", { body: await picker.screenshot(), contentType: "image/png" });
+        if (label === "动态") {
+          const loaded = await grace.evaluate(() => performance.getEntriesByType("resource").filter(entry => /\/emoji\/(fluent|blob)\//.test(entry.name)).length);
+          expect(loaded).toBe(20);
+        }
+        for (const [category, key] of [["笑脸", "Smiles"], ["互动", "Gestures"], ["心情", "Moods"], ["庆祝", "Party"]]) {
+          await picker.getByRole("button", { name: category, exact: true }).click();
+          await expect(art).toHaveCount(20);
+          await art.evaluateAll(elements => Promise.all(elements.map(image => (image as HTMLImageElement).decode())));
+          await test.info().attach(`${collection}-${key}-ZH`, { body: await picker.screenshot(), contentType: "image/png" });
+        }
+      }
+      const phone = await context.newPage();
+      await visit(phone, `#/chat/c/${room.id}`);
+      await phone.getByRole("button", { name: "添加表情符号", exact: true }).click();
+      const mobile = phone.getByRole("dialog", { name: "表情符号", exact: true });
+      await mobile.getByRole("button", { name: "3D", exact: true }).click();
+      await mobile.getByRole("button", { name: "互动", exact: true }).click();
+      await expect(mobile).toBeInViewport({ ratio: 1 });
+      await mobile.locator(".ch-emoji-grid img").evaluateAll(elements => Promise.all(elements.map(image => (image as HTMLImageElement).decode())));
+      await test.info().attach("Phone-ZH", { body: await phone.screenshot(), contentType: "image/png" });
+    } finally {
+      await context.close();
+      const version = (await preferences()).preferences.uiLocale.version;
+      if (initial.own) await call(grace, "localization.preferences.update", { changes: { uiLocale: { value: initial.own, expectedVersion: version } } });
+      else await call(grace, "localization.preferences.reset", { expectedVersions: { uiLocale: version } });
+      await call(ada, "chat.conversation.delete", { conversation: room.id });
     }
   });
 
@@ -223,9 +618,17 @@ test.describe("Chat message toolbar and More menu (LK5: CHAT-139 to CHAT-146)", 
       }));
       expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.innerWidth + 1);
 
-      // Escape closes the bottom sheet.
+      // Escape closes the bottom sheet. The context menu opens it again at the same message.
       await phone.keyboard.press("Escape");
       await expect(sheet).toHaveCount(0);
+      await msg.locator(".ch-bubble").dispatchEvent("contextmenu");
+      await reactionsGroup.getByRole("button", { name: "Add reaction" }).click();
+      await expect(sheet).toHaveCount(0);
+      const picker = phone.getByRole("dialog", { name: "Emoji", exact: true });
+      await expect(picker).toBeInViewport({ ratio: 1 });
+      await test.info().attach("Phone reaction picker", { body: await phone.screenshot(), contentType: "image/png" });
+      await picker.getByRole("button", { name: "🔥", exact: true }).click();
+      await expect(msg.getByRole("button", { name: "🔥 1" })).toBeVisible();
     } finally {
       await context.close();
       await call(ada, "chat.conversation.delete", { conversation: space.id }).catch(() => {});

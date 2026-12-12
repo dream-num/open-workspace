@@ -102,7 +102,8 @@ test("CHAT-014: quote in reply stays in the selected timeline and follows edits 
   await call(ada, "chat.message.edit", { conversation: room.id, message: original.id, text: "Updated agenda" });
   await expect(reply.getByRole("link", { name: /Updated agenda/ })).toBeVisible();
   await source.hover();
-  await source.getByRole("button", { name: "Reply in thread" }).click();
+  await source.getByRole("button", { name: "More options" }).click();
+  await source.getByRole("menuitem", { name: "Reply in thread" }).click();
   const pane = thread(grace);
   await send(grace, "Inside this thread", "Reply in thread");
   await quote(message(pane, "Inside this thread"));
@@ -190,7 +191,9 @@ test("CAT-01 and CAT-21: two members follow a thread live, in order, and a phone
   await expect(like).toHaveAttribute("aria-pressed", "true");
   await like.press("Space");
   await expect(otherRoot.getByRole("button", { name: "👍 1" })).toHaveCount(0);
-  await root.getByRole("link", { name: "Reply", exact: true }).press("Enter");
+  await expect(root.getByRole("link", { name: "Reply", exact: true })).toHaveCount(0);
+  await root.getByRole("button", { name: "More options" }).press("Enter");
+  await root.getByRole("menuitem", { name: "Reply in thread" }).press("Enter");
   await expect(thread(grace)).toBeVisible();
   await send(grace, "Yes, after the review", "Reply in thread");
   await expect(message(timeline(ada), "Ship on Friday?").getByRole("link", { name: /1 reply/ })).toBeVisible();
@@ -259,6 +262,7 @@ test("CAT-01 and CAT-21: two members follow a thread live, in order, and a phone
   await expect(phoneTitle).toHaveCSS("font-size", "18px");
   const more = phoneHeader.getByRole("button", { name: "More options" });
   await more.click();
+  await grace.locator(".ch-conversation-menu").getByText("People", { exact: true }).click();
   await expect(grace.getByRole("button", { name: "View members" })).toBeVisible();
   await grace.keyboard.press("Escape");
   await expect(more).toBeFocused();
@@ -379,6 +383,99 @@ test("CAT-13 and CAT-14: unread replies of two threads stay apart, and the launc
   await expect(message(timeline(grace), "Topic one").getByLabel("1 unread reply")).toHaveCount(0);
 });
 
+test("group header offers threads and files, groups its menu and saves notification preferences", async () => {
+  const [, ada] = accounts;
+  const group = await call<Conversation>(ada, "chat.conversation.create", { kind: "group", people: [ids.grace, ids.katherine] });
+  await openConversation(ada, group.id);
+  const header = ada.locator(".ch-conversation-head");
+  const more = header.getByRole("button", { name: "More options" });
+  const formatting = ada.getByRole("button", { name: "Formatting options", exact: true });
+  await expect(formatting).toHaveText("");
+  await formatting.hover();
+  await expect(ada.getByRole("tooltip", { name: "Formatting options" })).toBeVisible();
+  await formatting.click();
+  await expect(ada.getByRole("toolbar", { name: "Formatting options" })).toBeVisible();
+  await formatting.click();
+  await expect(header.getByRole("link", { name: /Search/i })).toBeVisible();
+  const sharedFiles = header.getByRole("button", { name: "Shared files", exact: true });
+  await expect(sharedFiles).toHaveText("");
+  await expect(sharedFiles).toHaveAttribute("title", "Shared files");
+  await sharedFiles.click();
+  const filesPanel = ada.getByRole("complementary", { name: "Shared files", exact: true });
+  await expect(filesPanel).toBeVisible();
+  await filesPanel.getByRole("button", { name: "Close" }).click();
+  await expect(ada.locator(".ch-bar").getByRole("button", { name: /Do not disturb/ })).toHaveCount(0);
+  await expect(header.getByRole("button", { name: "Threads", exact: true })).toBeVisible();
+  await more.click();
+  const menu = header.locator(".ch-conversation-menu");
+  const star = menu.getByRole("button", { name: "Star", exact: true });
+  const pin = menu.getByRole("button", { name: "Pin conversation", exact: true });
+  await expect(star).toHaveAttribute("aria-pressed", "false");
+  await star.click();
+  await expect(menu.getByRole("button", { name: "Remove star" })).toHaveAttribute("aria-pressed", "true");
+  await expect(pin).toHaveAttribute("aria-pressed", "false");
+  await pin.click();
+  await expect(menu.getByRole("button", { name: "Unpin conversation" })).toHaveAttribute("aria-pressed", "true");
+  await ada.reload();
+  await more.click();
+  await menu.getByRole("button", { name: "Unpin conversation" }).click();
+  await menu.getByRole("button", { name: "Remove star" }).click();
+  await expect(pin).toHaveAttribute("aria-pressed", "false");
+  await expect(star).toHaveAttribute("aria-pressed", "false");
+  await expect(menu.locator(".ch-menu-shortcuts > button")).toHaveText(["Notifications", "Star", "Pin"]);
+  await expect(menu.locator(".popover-items > details > summary")).toHaveText(["People", "Conversation tools", "Manage conversation"]);
+  const manage = menu.getByText("Manage conversation", { exact: true });
+  await manage.click();
+  await expect(menu.getByRole("separator")).toBeVisible();
+  await expect(menu.locator("details[open] > hr ~ button")).toHaveText(["Clear my chat history", "Leave group chat"]);
+  await manage.click();
+  await menu.locator("summary").filter({ hasText: "People" }).press("Enter");
+  await expect(menu.getByRole("button", { name: "View members" })).toBeVisible();
+  await expect(menu.getByText("Notifications", { exact: true })).toBeHidden();
+  await menu.locator("summary").filter({ hasText: "People" }).press("Enter");
+  await expect(menu.getByRole("button", { name: "View members" })).toHaveCount(0);
+  const notificationButton = menu.getByRole("button", { name: "Notifications", exact: true });
+  await expect(notificationButton).toHaveAttribute("aria-haspopup", "dialog");
+  await notificationButton.click();
+  const settings = ada.getByRole("dialog", { name: "Conversation notifications", exact: true });
+  const pause = settings.getByRole("button", { name: /^Pause notifications/ });
+  await settings.getByRole("radio", { name: /^All/ }).check();
+  await pause.click();
+  await settings.getByRole("button", { name: "1 hour", exact: true }).click();
+  await settings.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(settings).toBeHidden();
+  await ada.reload();
+  await more.click();
+  await expect(notificationButton).toHaveAccessibleDescription("Notifications for this conversation are paused");
+  await notificationButton.click();
+  await expect(settings.getByRole("radio", { name: /^All/ })).toBeChecked();
+  await expect(pause).toContainText("Until");
+  await pause.click();
+  await settings.getByRole("button", { name: "Resume notifications" }).click();
+  await settings.getByRole("button", { name: "Save" }).click();
+  await more.click();
+  await expect(notificationButton).not.toHaveAccessibleDescription(/paused/);
+  await notificationButton.click();
+  await settings.getByRole("radio", { name: /^Off/ }).check();
+  await expect(pause).toBeDisabled();
+  await settings.getByRole("button", { name: "Save" }).click();
+  await more.click();
+  await expect(notificationButton).toHaveAccessibleDescription("Notifications for this conversation are off");
+  await ada.keyboard.press("Escape");
+  const bar = ada.locator(".ch-bar");
+  const account = bar.locator(".account > .popover-trigger");
+  await account.click();
+  await bar.locator(".ch-quiet-menu > summary").press("Enter");
+  await bar.getByRole("button", { name: "Pause for 30 minutes" }).click();
+  await expect(account.locator(".ch-account-moon")).toBeVisible();
+  await visit(ada, "#/chat");
+  await expect(account).toHaveAccessibleName(/Do not disturb is on/);
+  await account.click();
+  await bar.getByText("Do not disturb is on", { exact: true }).click();
+  await bar.getByRole("button", { name: "Resume notifications" }).click();
+  await expect(account.locator(".ch-account-moon")).toHaveCount(0);
+});
+
 test("an employee filters Chat threads still awaiting their reply", async () => {
   const [, ada, grace] = accounts;
   const dm = await call<Conversation>(ada, "chat.conversation.create", { kind: "direct", people: [ids.grace] });
@@ -439,7 +536,8 @@ test("CAT-04: confirmed timeline and thread messages clear ambiguous send failur
     await responded;
     await expect(timeline(ada).getByRole("article", { name: "Not sent" })).toHaveCount(0);
     await root.hover();
-    await root.getByRole("button", { name: "Reply in thread" }).click();
+    await root.getByRole("button", { name: "More options" }).click();
+    await root.getByRole("menuitem", { name: "Reply in thread" }).click();
     await expect(message(thread(ada), rootText)).toBeVisible();
     await ada.route(listUrl, async route => {
       if (route.request().postDataJSON().thread) await listGate;
@@ -609,6 +707,9 @@ test("CAT-26 and CAT-30 to CAT-33: guests in a space that allows them, what they
     const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name, people: [ids.grace], allowsGuests: true });
     await call(ada, "chat.message.send", { conversation: room.id, text: "Before the guest" });
     await openConversation(ada, room.id);
+    const options = ada.locator(".ch-conversation-head").getByRole("button", { name: "More options" });
+    await options.click();
+    await ada.locator(".ch-conversation-menu").getByText("People", { exact: true }).click();
     await ada.getByRole("button", { name: "Add people" }).click();
     const add = ada.getByRole("dialog", { name: "Add people" });
     await add.getByRole("textbox", { name: "Add people by name or email" }).fill("Katherine");
@@ -617,6 +718,8 @@ test("CAT-26 and CAT-30 to CAT-33: guests in a space that allows them, what they
     await expect(add.getByText("No earlier messages")).toBeVisible();
     await add.getByRole("button", { name: "Add", exact: true }).click();
     await expect(add).toHaveCount(0);
+    await options.click();
+    await ada.locator(".ch-conversation-menu").getByText("People", { exact: true }).click();
     await ada.getByRole("button", { name: "Add people" }).click();
     await add.getByRole("textbox", { name: "Add people by name or email" }).fill("Hedy");
     await add.getByRole("option", { name: /Hedy Lamarr/ }).click();
@@ -633,6 +736,8 @@ test("CAT-26 and CAT-30 to CAT-33: guests in a space that allows them, what they
     await call(katherine, "chat.message.send", { conversation: room.id, thread: posted.id, text: "And a reply" });
 
     // Each thing a guest may not do is refused with the reason (CAT-31).
+    await katherine.locator(".ch-conversation-head").getByRole("button", { name: "More options" }).click();
+    await katherine.locator(".ch-conversation-menu").getByText("People", { exact: true }).click();
     await expect(katherine.getByRole("button", { name: "Add people" })).toBeDisabled();
     await expect(katherine.getByRole("button", { name: "Add people" })).toHaveAttribute("title", "Guests can't do this.");
     const refused = async (id: string, input: object) => {
@@ -646,7 +751,7 @@ test("CAT-26 and CAT-30 to CAT-33: guests in a space that allows them, what they
     const view = await call<{ may: Record<string, { allowed: boolean; reason?: string }> }>(katherine, "chat.conversation.get", { conversation: room.id });
     expect([view.may.enableApps, view.may.startTask]).toEqual([
       { allowed: false, reason: "Guests can't add apps.", why: "guest" }, { allowed: false, reason: "Guests can't start agent tasks.", why: "guest" }]);
-    await katherine.getByRole("button", { name: "More options" }).click();
+    await katherine.locator(".ch-conversation-menu").getByText("Manage conversation", { exact: true }).click();
     await expect(katherine.getByRole("button", { name: "Apps & integrations" })).toBeDisabled();
     await katherine.keyboard.press("Escape");
 
@@ -828,12 +933,12 @@ test("the composer emoji button toggles its picker and Escape restores keyboard 
   await expect(trigger).toBeFocused();
 });
 
-test("CHAT-010: keyboard formatting previews the selected words, edits a message and carries into a thread reply", async () => {
+test("CHAT-010: keyboard formatting styles the selected words inline, edits a message and carries into a thread reply", async () => {
   const [, ada, grace] = accounts;
   const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: `Formatting ${Date.now()}`, people: [ids.grace] });
   await openConversation(ada, room.id);
   const box = ada.getByRole("textbox", { name: "Message", exact: true });
-  const preview = ada.getByRole("region", { name: "Message preview" });
+  await expect(ada.getByRole("region", { name: "Message preview" })).toHaveCount(0);
   await box.fill("请检查明天的清单");
   await box.press("ControlOrMeta+a");
   await box.press("ArrowLeft");
@@ -841,7 +946,7 @@ test("CHAT-010: keyboard formatting previews the selected words, edits a message
   await box.press("Shift+ArrowRight");
   await box.press("Shift+ArrowRight");
   await box.press("ControlOrMeta+b");
-  await expect(preview.locator("strong")).toHaveText("检查");
+  await expect(box.locator("strong")).toHaveText("检查");
   await box.press("Enter");
   await openConversation(grace, room.id);
   await expect(message(timeline(grace), "请检查明天的清单").locator("strong")).toHaveText("检查");
@@ -851,22 +956,22 @@ test("CHAT-010: keyboard formatting previews the selected words, edits a message
   await box.press("ArrowLeft");
   for (let key = 0; key < 6; key++) await box.press("Shift+ArrowRight");
   await ada.getByRole("toolbar", { name: "Formatting options" }).getByRole("button", { name: "Bold", exact: true }).click();
-  await expect(preview.locator("strong")).toHaveText("Review");
+  await expect(box.locator("strong")).toHaveText("Review");
   await box.press("Enter");
   await expect(message(timeline(grace), "Reviewing").locator("strong")).toHaveText("Review");
 
   await box.fill("Review soon");
   for (let key = 0; key < 4; key++) await box.press("Shift+ArrowLeft");
   await box.press("ControlOrMeta+b");
-  await expect(preview.locator("strong")).toHaveText("soon");
+  await expect(box.locator("strong")).toHaveText("soon");
   const bold = ada.getByRole("toolbar", { name: "Formatting options" }).getByRole("button", { name: "Bold", exact: true });
   await expect(bold).toHaveAttribute("aria-keyshortcuts", "Control+B Meta+B");
   await bold.click();
   await expect(box).toHaveValue("Review soon");
   await expect(box).toBeFocused();
-  await expect(preview.locator("strong")).toHaveCount(0);
+  await expect(box.locator("strong")).toHaveCount(0);
   await box.press("ControlOrMeta+i");
-  await expect(preview.locator("em")).toHaveText("soon");
+  await expect(box.locator("em")).toHaveText("soon");
   await box.press("Enter");
 
   await openConversation(grace, room.id);
@@ -883,12 +988,13 @@ test("CHAT-010: keyboard formatting previews the selected words, edits a message
   const edited = message(timeline(grace), "Review today");
   await expect(edited.locator("strong")).toHaveText("today");
   await edited.hover();
-  await edited.getByRole("button", { name: "Reply in thread" }).click();
+  await edited.getByRole("button", { name: "More options" }).click();
+  await edited.getByRole("menuitem", { name: "Reply in thread" }).click();
   const reply = thread(grace).getByRole("textbox", { name: "Reply in thread", exact: true });
   await reply.fill("Needs review");
   await reply.press("ControlOrMeta+a");
   await reply.press("ControlOrMeta+i");
-  await expect(thread(grace).getByRole("region", { name: "Message preview" }).locator("em")).toHaveText("Needs review");
+  await expect(reply.locator("em")).toHaveText("Needs review");
   await reply.press("Enter");
   await expect(message(thread(grace), "Needs review").locator("em")).toHaveText("Needs review");
 });
@@ -918,20 +1024,24 @@ test("CHAT-011: only mentions chosen in the composer survive drafting, formattin
   await pick("Gra", "Grace Hopper");
   await openConversation(ada, room.id);
   const twice = literal + name + " " + name + " ";
-  await expect(box).toHaveValue(twice);
+  // The animated glyph occupies one field position. Stored mention offsets still use its full UTF-16 length.
+  const displayed = (value: string) => value.replace("🎉", "\u3000");
+  await expect(ada.locator(".ch-draft-art .ch-motion")).toHaveText("🎉");
+  await expect(box).toHaveValue(displayed(twice));
   const first = literal.length;
+  const fieldStart = displayed(literal).length;
   // Insert marks around one picked name. The literal name before it stays unlinked.
-  await select(first, first + name.length);
+  await select(fieldStart, fieldStart + name.length);
   await ada.getByRole("button", { name: "Formatting options" }).click();
   await ada.getByRole("button", { name: "Bold", exact: true }).click();
   const marked = literal + "*" + name + "* " + name + " ";
-  await expect(box).toHaveValue(marked);
+  await expect(box.locator("strong")).toHaveText(name);
   // Refuse this send on the actual API, then send the returned draft successfully.
   await ada.route("**/capabilities/chat.message.send", async (route) => {
     await route.continue({ postData: JSON.stringify({ ...route.request().postDataJSON(), conversation: "unavailable-room" }) });
   }, { times: 1 });
   await ada.getByRole("button", { name: "Send message", exact: true }).click();
-  await expect(box).toHaveValue(marked);
+  await expect(box.locator("strong")).toHaveText(name);
   await expect(ada.locator(".ch-composer").getByRole("alert")).toBeVisible();
   await ada.getByRole("button", { name: "Send message", exact: true }).click();
   await expect.poll(() => find(marked)).toMatchObject({ everyone: false, mentions: [
@@ -947,23 +1057,28 @@ test("CHAT-011: only mentions chosen in the composer survive drafting, formattin
   const mine = timeline(ada).locator(`article[data-message="${sent.id}"]`);
   await mine.hover();
   await mine.getByRole("button", { name: "Edit", exact: true }).click();
-  await expect(box).toHaveValue(marked);
+  await expect(box.locator("strong")).toHaveText(name);
   await box.press("Escape");
   await expect(box).toHaveValue("Queued " + name + " ");
   await mine.hover();
   await mine.getByRole("button", { name: "Edit", exact: true }).click();
-  await expect(box).toHaveValue(marked);
-  const last = marked.lastIndexOf(name);
-  await select(last, last + name.length);
+  await expect(box.locator("strong")).toHaveText(name);
+  const selectName = async (index: number) => box.locator(".ch-mention").nth(index).evaluate(element => {
+    const selection = window.getSelection()!;
+    selection.setBaseAndExtent(element.firstChild!, 0, element.firstChild!, element.textContent!.length);
+  });
+  await box.focus();
+  await selectName(1);
   await ada.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(ada.url()).origin });
   await ada.evaluate((value) => navigator.clipboard.writeText(value), name);
   await box.press("ControlOrMeta+v");
-  await expect(box).toHaveValue(marked);
-  await select(first + 1, first + 1 + name.length);
+  await expect(box.locator("strong")).toHaveText(name);
+  await selectName(0);
   await box.press("Backspace");
   await ada.keyboard.insertText(name);
   await ada.getByRole("button", { name: "Save", exact: true }).click();
   await expect.poll(() => find(marked)).toMatchObject({ id: sent.id, mentions: [], everyone: false });
+  await expect(box).toHaveJSProperty("tagName", "TEXTAREA");
   await expect(box).toHaveValue("Queued " + name + " ");
   await ada.getByRole("button", { name: "Send message", exact: true }).click();
   await expect.poll(() => find("Queued " + name + " ")).toMatchObject({ mentions: [{ ref: personRef(ids.grace, room.id), start: 7, length: name.length }] });

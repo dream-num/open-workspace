@@ -61,6 +61,7 @@ test("BAT-06 and BAT-07: preview a quote for a real room and Me, then preview a 
     const example = await call("chat.message.send", { conversation: source.id, text: "Only this original message is shown." });
     await page.goto(server.origin + "/#/chat/c/" + source.id);
     await page.locator(".ch-conversation-head").getByRole("button", { name: "More options" }).click();
+    await page.locator(".ch-conversation-menu").getByText("Manage conversation", { exact: true }).click();
     await page.getByRole("button", { name: "Space settings" }).click();
     await page.getByRole("dialog", { name: "Space settings" }).getByRole("button", { name: "Automatic forwarding" }).click();
     const rules = page.getByRole("dialog", { name: "Automatic forwarding" });

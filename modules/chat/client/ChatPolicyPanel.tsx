@@ -38,6 +38,8 @@ export function ChatPolicyPanel() {
   const [historyToggleAllowedBy, setHistoryToggleAllowedBy] = useState<HistoryToggleRole>("participants");
   const [historyOffExpiryHours, setHistoryOffExpiryHours] = useState(DEFAULT_HISTORY_OFF_EXPIRY_HOURS);
   const [messageExpiryDays, setMessageExpiryDays] = useState(0);
+  const [emojiUploads, setEmojiUploads] = useState(false);
+  const [emojiReview, setEmojiReview] = useState(true);
   const [autoAcceptInvitations, setAutoAcceptInvitations] = useState(true);
   const [externalMessaging, setExternalMessaging] = useState<ExternalPolicy>("anyone");
   const [externalSpaces, setExternalSpaces] = useState<ExternalPolicy>("anyone");
@@ -75,6 +77,8 @@ export function ChatPolicyPanel() {
     setHistoryToggleAllowedBy(loaded.historyToggleAllowedBy ?? "participants");
     setHistoryOffExpiryHours(loaded.historyOffExpiryHours ?? DEFAULT_HISTORY_OFF_EXPIRY_HOURS);
     setMessageExpiryDays(loaded.messageExpiryDays);
+    setEmojiUploads(loaded.emojiUploads);
+    setEmojiReview(loaded.emojiReview);
     setAutoAcceptInvitations(loaded.autoAcceptInvitations);
     setExternalMessaging(loaded.externalMessaging);
     setExternalSpaces(loaded.externalSpaces);
@@ -126,6 +130,7 @@ export function ChatPolicyPanel() {
         historyToggleAllowedBy,
         historyOffExpiryHours: Math.min(168, Math.max(1, Math.floor(Number(historyOffExpiryHours) || DEFAULT_HISTORY_OFF_EXPIRY_HOURS))),
         messageExpiryDays: Math.max(0, Math.floor(Number(messageExpiryDays) || 0)),
+        emojiUploads, emojiReview,
         autoAcceptInvitations,
         externalMessaging,
         externalSpaces,
@@ -216,6 +221,14 @@ export function ChatPolicyPanel() {
         <label className="ch-policy-check">
           <input type="checkbox" checked={autoAcceptInvitations} onChange={(event) => setAutoAcceptInvitations(event.target.checked)}/>
           <span>{t("chat.policy.autoAcceptInvitations")}</span>
+        </label>
+        <label className="ch-policy-check">
+          <input type="checkbox" checked={emojiUploads} onChange={(event) => setEmojiUploads(event.target.checked)}/>
+          <span>{t("chat.policy.emojiUploads")}</span>
+        </label>
+        <label className="ch-policy-check">
+          <input type="checkbox" checked={emojiReview} onChange={(event) => setEmojiReview(event.target.checked)}/>
+          <span>{t("chat.policy.emojiReview")}</span>
         </label>
         <label className="ch-policy-field">
           <span>{t("chat.policy.externalMessaging")}</span>

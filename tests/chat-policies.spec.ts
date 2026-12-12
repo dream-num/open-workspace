@@ -85,6 +85,7 @@ test.describe("BP33 Chat policies on accounts server", () => {
       await expect(ada.getByText("History is off", { exact: true })).toBeVisible();
       await expect(ada.getByText("History is off — new messages expire after 24 hours")).toBeVisible();
       await ada.getByRole("button", { name: "More options" }).click();
+      await ada.locator(".ch-conversation-menu").getByText("Manage conversation", { exact: true }).click();
       const turnOnBtn = ada.getByRole("button", { name: "Turn history on" });
       await expect(turnOnBtn).toBeDisabled();
       await ada.keyboard.press("Escape");
@@ -93,6 +94,7 @@ test.describe("BP33 Chat policies on accounts server", () => {
       await call(hedy, "chat.policy.update", { historyDefault: "on", historyDefaultLocked: false });
       await openConversation(ada, room.id);
       await ada.getByRole("button", { name: "More options" }).click();
+      await ada.locator(".ch-conversation-menu").getByText("Manage conversation", { exact: true }).click();
       await ada.getByRole("button", { name: "Turn history on" }).click();
       await expect(ada.getByText("History is on", { exact: true })).toBeVisible();
       await expect(timeline(ada)).toContainText("turned history on");
@@ -249,6 +251,7 @@ test.describe("BP33 Chat policies on accounts server", () => {
       await openConversation(ada, internalSpace.id);
       await expect(ada.locator(".ch-tools").getByRole("button", { name: "Upload from device" })).toBeDisabled();
       await ada.getByRole("button", { name: "More options" }).click();
+      await ada.locator(".ch-conversation-menu").getByText("Manage conversation", { exact: true }).click();
       await expect(ada.getByRole("button", { name: "Apps & integrations" })).toBeDisabled();
       await ada.keyboard.press("Escape");
     } finally {
@@ -302,12 +305,11 @@ test("CHT-BP-AT-11 and CHT-BP-AT-12: work offline with local draft persistence a
     });
     const spaceUrl = `${server.origin}/#/chat/c/${space.id}`;
 
-    // CHT-BP-AT-12 part 1: Before any model/AI feature is configured, Summarize button is disabled with reason.
+    // CHT-BP-AT-12: The header offers summaries once the organization configures a model and enables catch-up.
     await member.goto(spaceUrl);
     await expect(member.getByRole("textbox", { name: "Message", exact: true })).toBeVisible();
     const sumBtnBefore = member.getByRole("button", { name: "Summarize conversation" });
-    await expect(sumBtnBefore).toBeVisible();
-    await expect(sumBtnBefore).toBeDisabled();
+    await expect(sumBtnBefore).toHaveCount(0);
 
     // CHT-BP-AT-11: Go offline -> verify offline banner, draft persistence across reload, queued message delivered once on reconnect!
     await page.goto(spaceUrl);

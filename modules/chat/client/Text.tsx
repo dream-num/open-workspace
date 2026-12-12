@@ -1,6 +1,7 @@
-import type { ChatPerson } from "@open-workspace/chat-contracts";
+import { imageEmojiUrl, type ChatPerson } from "@open-workspace/chat-contracts";
 import { blocks, type Inline, type Mention } from "@open-workspace/chat-contracts/text";
 import type { ReactNode } from "react";
+import { animatedEmoji, emojiText } from "./AnimatedEmoji";
 
 /*
  * A message's text, drawn from the fixed set of marks (CHAT-015): elements of the page's own, never HTML from the
@@ -11,7 +12,7 @@ function inline(nodes: Inline[], people: Map<string, ChatPerson>, me: string, ke
   return nodes.map((node, index): ReactNode => {
     const id = `${key}${index}`;
     switch (node.type) {
-      case "text": return node.text;
+      case "text": return emojiText(node.text);
       case "bold": return <strong key={id}>{inline(node.children, people, me, `${id}.`)}</strong>;
       case "italic": return <em key={id}>{inline(node.children, people, me, `${id}.`)}</em>;
       case "strike": return <s key={id}>{inline(node.children, people, me, `${id}.`)}</s>;
@@ -28,7 +29,7 @@ function inline(nodes: Inline[], people: Map<string, ChatPerson>, me: string, ke
 }
 
 export function MessageText({ text, mentions, everyone, people, me }: { text: string; mentions: Mention[]; everyone: boolean; people: Map<string, ChatPerson>; me: string }) {
-  return <div className="ch-text">
+  return <div className={animatedEmoji.includes(text.trim()) || imageEmojiUrl(text.trim()) ? "ch-text ch-solo-emoji" : "ch-text"}>
     {blocks(text, mentions, everyone).map((block, index) => block.type === "code" ? <pre key={index}><code>{block.text}</code></pre>
       : block.type === "list" ? (block.ordered
         ? <ol key={index}>{block.items.map((item, at) => <li key={at}>{inline(item, people, me, `${index}.${at}.`)}</li>)}</ol>

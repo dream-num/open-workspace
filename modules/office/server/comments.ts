@@ -191,9 +191,9 @@ export function officeComments({ comments, collaboration }: { comments: UniverCo
       const thread = await asked(() => comments.addComment({ unitID: file, content: JSON.stringify(body), mentions: [], ...attachmentInput(attachments) }, as(context)));
       const { threadId, replies: [root] } = thread;
       try {
-        // As an editor sends it: for a document's words the server makes the mark itself (doc-comment-anchor.ts).
+        // The SDK derives the same mark for programmatic and interactive comments.
         await collaboration.submit(caller, file, [{ id: AddCommentMutation.id, params: {
-          unitId: file, subUnitId, ...(range ? { workspaceDocAnchor: true } : {}),
+          unitId: file, subUnitId, ...(range ? { deriveDocumentCommentAnchor: true } : {}),
           comment: { id: root.replyId, threadId, ref, personId: context.actor.id, dT: getDT(), unitId: file, subUnitId, text: body, ...range },
         } }], revision);
       } catch (error) {

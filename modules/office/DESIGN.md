@@ -234,6 +234,10 @@ All seven S1 Business Plus AI capabilities (`server/generate/bp28-tools.ts`, `sh
 - **Programs.** `office.mention.list` answers a document's, workbook's or presentation's mentions with the person's id and current name, the anchor and where it is. `office.doc.read` and `office.slide.read` show each mention with the current name (PAT-05). `office.sheet.read` gives a rich-text cell its text, where it answered `null`, and `mentions` by cell. `office.mention.create` (`server/tools/mention.tools.ts`, `mention-place.ts`) writes one: the person by id, and the text it goes in, which is a document's body, a cell, or a shape, text box or placeholder; in place of words that are there (`replace`) or at the end, after words of its own (`text`). It is one edit of that text through the Facade, so it is ordered, reviewed and undone like any tool's change, and an agent whose changes are held writes it in its worktree, where it tells nobody until the merge. The person must be one the caller may find. Writing plain text never makes a mention of an "@" in it (PAT-06).
 - **The SDK's own source of people** (`client/mention-io.ts`). `IMentionIOService` is answered from the directory through the collaboration client's `override`, so nothing asks the `/universer-api/authz/collaborator` route the workspace does not serve.
 
+## Docs comment anchors
+
+The native Docs command sends a commenter's selected range with the root comment. The collaboration SDK checks ownership and the base revision, generates a decoration and verifies it after OT. The commit still passes through the protected-part guard. A client-supplied rich-text mutation requires edit access. The committed permission requirements distinguish comment anchors from content edits for approvals and file history.
+
 ## Mentions in comments (MN3)
 
 [Decision 0094](../../docs/decisions/0094-mentions-held-then-told-and-in-the-editors.md), points 1, 5 and 6. It serves the `notice` and `discuss` stages of a decision.

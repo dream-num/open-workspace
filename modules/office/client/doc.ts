@@ -13,7 +13,6 @@ import { editorLocale, markContentLanguage } from "./locale";
 import { docLocales, docPlugins, docPresets } from "./doc.plugins";
 import { resolveLicense } from "./license";
 import { editorTheme, syncEditorTheme } from "./theme";
-import { registerCollaborativeDocComment } from "./doc-comment";
 import { documentSurface } from "./doc-surface";
 import { extractDocParagraphFromStream, type ExtractedDocParagraph } from "./evidence-anchor";
 import type { EditorSession, MountEditor } from "./session";
@@ -91,7 +90,6 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
 
     const pageless = () => model?.getDocumentStyle().documentFlavor !== DocumentFlavor.TRADITIONAL;
     const injector = univer.__getInjector();
-    if (together && !options.view && !options.presentation) registerCollaborativeDocComment(injector);
     const selections = injector.get(DocSelectionManagerService);
     const permissionService = injector.get(IPermissionService);
     if (options.readOnly) setDocumentPermissionValue(permissionService, file.id, file.id, UnitAction.Edit, false);

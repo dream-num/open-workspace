@@ -2077,10 +2077,11 @@ export const chatStatements: ChatStatements = {
       WHERE workspace_id = ? AND room_id = ? AND event_id = ? AND redacted_at IS NULL`, at, workspace, room, eventId);
   },
   *providerEventsByIds(workspace, room, eventIds) {
-    if (!eventIds.length) return [];
+    const rooms = typeof room === "string" ? [room] : room;
+    if (!eventIds.length || !rooms.length) return [];
     return (yield q(`SELECT * FROM chat_provider_events
-      WHERE workspace_id = ? AND room_id = ? AND redacted_at IS NULL AND event_id IN (${list(eventIds)})`,
-    workspace, room, ...eventIds)).map(providerEventRow);
+      WHERE workspace_id = ? AND room_id IN (${list(rooms)}) AND redacted_at IS NULL AND event_id IN (${list(eventIds)})`,
+    workspace, ...rooms, ...eventIds)).map(providerEventRow);
   },
   *providerEdits(workspace, room, target) {
     return (yield q(`SELECT event_id FROM chat_provider_events

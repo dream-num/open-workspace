@@ -34,6 +34,7 @@ import {
 } from "@open-workspace/client-core/decision-evidence-menu";
 import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import { contentRevision } from "@open-workspace/core/files";
+import { memberPicture } from "@open-workspace/core/member-portraits";
 import { SEARCH_LIMIT } from "@open-workspace/core/people";
 import { ClipboardList } from "@open-workspace/client-core/ui/icons";
 import type { MenuGroup } from "@open-workspace/client-core/ui/menu";
@@ -116,6 +117,7 @@ export const phone = true;
 async function loadBasePeople(api: EditorSession["api"], guest: string, active: () => boolean) {
   const ui = api.getBaseUI();
   type Option = ReturnType<typeof ui.getPersonOptions>[number];
+  const account = await readAccountSession().catch(() => undefined);
   const people = new Map<string, Option>();
   const groups = new Map<string, Option>();
   let offset = 0;
@@ -125,7 +127,10 @@ async function loadBasePeople(api: EditorSession["api"], guest: string, active: 
     const previous = people.size + groups.size;
     for (const entry of page.results) {
       const name = entry.guest ? `${entry.name} · ${guest}` : entry.name;
-      if (entry.kind === "person") people.set(entry.id, { id: entry.id, name, ...(entry.picture ? { avatar: entry.picture } : {}) });
+      if (entry.kind === "person") {
+        const avatar = memberPicture(entry.id, entry.picture, account ? account.defaultAvatarStyle : "initials");
+        people.set(entry.id, { id: entry.id, name, ...(avatar ? { avatar } : {}) });
+      }
       if (entry.kind === "group") groups.set(entry.id, { id: entry.id, name });
     }
     offset += page.results.length;

@@ -482,11 +482,16 @@ test("Base: Person and Group picks persist and notify the reader, silent assignm
     await saved(ada, 20_000);
   };
   const choose = async (member: boolean, row: number) => {
-    await ada.mouse.dblclick(member ? 540 : 710, 202 + 42 * row);
     const search = ada.getByPlaceholder("Select or add an option");
+    // After reload the save indicator can be ready before the grid accepts input.
+    await expect(async () => {
+      if (!await search.isVisible()) await ada.mouse.dblclick(member ? 540 : 710, 202 + 42 * row);
+      await expect(search).toBeVisible({ timeout: 2000 });
+    }).toPass({ timeout: 20_000 });
     await search.fill(member ? "Grace" : name);
-    const option = ada.getByText(member ? "Grace Hopper" : name, { exact: true }).last();
+    const option = ada.getByRole("option", { name: member ? "Grace Hopper" : name, exact: true });
     await expect(option).toBeVisible();
+    if (member) await expect.poll(() => option.locator("img").evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
     await option.click();
     await ada.mouse.click(1000, 600);
   };

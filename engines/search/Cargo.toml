@@ -1,6 +1,6 @@
 [package]
 name = "ow-engine-search"
-version = "0.1.0"
+version = "0.1.1"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -10,6 +10,7 @@ publish = false
 crate-type = ["cdylib"]
 
 [features]
+# Accepted by older capacity runners. Chat is also part of the default binding.
 chat-bench = []
 
 [dependencies]

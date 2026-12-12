@@ -1,5 +1,5 @@
 {
-  "sha256": "abb31372f0e9d2060c0860e3c717917d6fb8509167ec826c1d74107d1155d1e3",
+  "sha256": "476fa1ad5f7cc65f19198c1a330612eea62c2d98e9eea2569b0f5889f4f16f4a",
   "packages": [
     {"name":"aho-corasick","version":"1.1.5","license":"Unlicense OR MIT","checksum":"c982642fa9e8606056828ee9a8505737230110bb1099153c79efe865c59d12ba","dependencies":["memchr@2.8.4"],"notices":[0,1]},
     {"name":"arc-swap","version":"1.9.5","license":"MIT OR Apache-2.0","checksum":"84a22b5d51209f6de83d37a0b33d320acb8da88823e42a94c075140708f032a5","dependencies":["rustversion@1.0.23"],"notices":[2]},
@@ -79,7 +79,7 @@
     {"name":"once_cell","version":"1.21.4","license":"MIT OR Apache-2.0","checksum":"9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50","dependencies":[],"notices":[3]},
     {"name":"oneshot","version":"0.1.13","license":"MIT OR Apache-2.0","checksum":"269bca4c2591a28585d6bf10d9ed0332b7d76900a1b02bec41bdc3a2cdcda107","dependencies":[],"notices":[3]},
     {"name":"ordered-float","version":"5.5.1","license":"MIT","checksum":"7f59006ce1e204c30956638535b74d317bca99477b9356dfaec54c37f6f600ab","dependencies":["num-traits@0.2.19"],"notices":[50]},
-    {"name":"ow-engine-search","version":"0.1.0","license":"Apache-2.0","engine":"engines/search","dependencies":["napi-build@2.7.0","napi-derive@3.8.0","napi@3.17.0","tantivy@0.27.0"],"notices":[]},
+    {"name":"ow-engine-search","version":"0.1.1","license":"Apache-2.0","engine":"engines/search","dependencies":["napi-build@2.7.0","napi-derive@3.8.0","napi@3.17.0","tantivy@0.27.0"],"notices":[]},
     {"name":"ownedbytes","version":"0.9.0","license":"MIT","checksum":"2fbd56f7631767e61784dc43f8580f403f4475bd4aaa4da003e6295e1bab4a7e","dependencies":["stable_deref_trait@1.2.1"],"notices":[51,52]},
     {"name":"ows-live","version":"0.1.0","license":"Apache-2.0","engine":"engines/live","dependencies":[],"notices":[]},
     {"name":"pin-project-lite","version":"0.2.19","license":"Apache-2.0 OR MIT","checksum":"f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe","dependencies":[],"notices":[3]},

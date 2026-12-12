@@ -1,17 +1,11 @@
 import assert from "node:assert/strict";
-import { spawn, type ChildProcess } from "node:child_process";
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdtempSync } from "node:fs";
-import { rm } from "node:fs/promises";
-import { connect, createServer as createNetServer, type AddressInfo, type Socket } from "node:net";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { test, type TestContext } from "node:test";
+import { connect } from "node:net";
+import { test } from "node:test";
 import tls from "node:tls";
-import { startTestPostgres } from "@open-workspace/database/testing/postgres";
-import { nativeClient } from "@open-workspace/mail-server";
-import { accountsServer, type Headers } from "./testing.ts";
+import { ALICE, BOB, SUPPORT, nativeMailServer, until } from "./testing-mail-native.ts";
+import type { Headers } from "./testing.ts";
 
 /*
  * Full-stack Native Rust Mail (`open-workspace-mail`) E2E Matrix (MAT-01..22) across BOTH SQLite
@@ -19,9 +13,6 @@ import { accountsServer, type Headers } from "./testing.ts";
  * plus loopback peer SMTP delivery for 250 / 451 retry / 550 bounce.
  */
 
-const ALICE = "alice@openworkspace.test";
-const BOB = "bob@openworkspace.test";
-const SUPPORT = "support@openworkspace.test";
 const SALES_ALIAS = "sales@openworkspace.test";
 const LEAVER = "leaver@openworkspace.test";
 
@@ -41,118 +32,6 @@ interface Summary {
   unread: boolean;
   starred?: boolean;
   hasAttachment?: boolean;
-}
-
-async function freePort(): Promise<number> {
-  const srv = createNetServer();
-  srv.listen(0, "127.0.0.1");
-  await once(srv, "listening");
-  const { port } = srv.address() as AddressInfo;
-  srv.close();
-  await once(srv, "close");
-  return port;
-}
-
-async function until<T>(fn: () => Promise<T>, pred: (val: T) => boolean, timeoutMs = 20_000): Promise<T> {
-  const deadline = Date.now() + timeoutMs;
-  let last: T;
-  for (;;) {
-    last = await fn();
-    if (pred(last)) return last;
-    if (Date.now() > deadline) {
-      throw new Error(`Timed out after ${timeoutMs}ms; last=${JSON.stringify(last)}`);
-    }
-    await new Promise((r) => setTimeout(r, 120));
-  }
-}
-
-interface PeerCaptured {
-  mailFrom: string;
-  rcptTo: string[];
-  data: string;
-}
-
-async function startPeerSmtp(context: TestContext) {
-  const received: PeerCaptured[] = [];
-  const sockets = new Set<Socket>();
-  const server = createNetServer((socket) => {
-    sockets.add(socket);
-    socket.on("close", () => sockets.delete(socket));
-    let buffer = "";
-    let inData = false;
-    let mailFrom = "";
-    let rcptTo: string[] = [];
-    let acceptedAny = false;
-    socket.write("220 peer.remote.test ESMTP ready\r\n");
-    socket.on("data", (chunk) => {
-      buffer += chunk.toString("utf8");
-      for (;;) {
-        if (inData) {
-          const end = buffer.indexOf("\r\n.\r\n");
-          if (end < 0) break;
-          const data = buffer.slice(0, end);
-          buffer = buffer.slice(end + 5);
-          received.push({ mailFrom, rcptTo: [...rcptTo], data });
-          inData = false;
-          mailFrom = "";
-          rcptTo = [];
-          acceptedAny = false;
-          socket.write("250 2.0.0 Ok: queued\r\n");
-          continue;
-        }
-        const nl = buffer.indexOf("\r\n");
-        if (nl < 0) break;
-        const line = buffer.slice(0, nl);
-        buffer = buffer.slice(nl + 2);
-        const upper = line.toUpperCase();
-        if (upper.startsWith("EHLO") || upper.startsWith("HELO")) {
-          socket.write("250-peer.remote.test\r\n250 OK\r\n");
-        } else if (upper.startsWith("MAIL FROM:")) {
-          mailFrom = line.slice(10).trim().replace(/^<|>$/g, "").toLowerCase();
-          rcptTo = [];
-          acceptedAny = false;
-          socket.write("250 2.1.0 Ok\r\n");
-        } else if (upper.startsWith("RCPT TO:")) {
-          const addr = line.slice(8).trim().replace(/^<|>$/g, "").toLowerCase();
-          if (addr.startsWith("defer@")) {
-            socket.write("451 4.3.2 Temporary local problem - please try later\r\n");
-          } else if (addr.startsWith("nobody@")) {
-            socket.write("550 5.1.1 User unknown\r\n");
-          } else {
-            rcptTo.push(addr);
-            acceptedAny = true;
-            socket.write("250 2.1.5 Ok\r\n");
-          }
-        } else if (upper === "DATA") {
-          if (!acceptedAny) {
-            socket.write("554 5.5.1 Error: no valid recipients\r\n");
-          } else {
-            inData = true;
-            socket.write("354 End data with <CR><LF>.<CR><LF>\r\n");
-          }
-        } else if (upper === "RSET") {
-          mailFrom = "";
-          rcptTo = [];
-          acceptedAny = false;
-          socket.write("250 2.0.0 Ok\r\n");
-        } else if (upper === "QUIT") {
-          socket.write("221 2.0.0 Bye\r\n");
-          socket.end();
-        } else {
-          socket.write("250 2.0.0 Ok\r\n");
-        }
-      }
-    });
-  });
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  context.after(async () => {
-    for (const socket of sockets) socket.destroy();
-    server.close();
-    await once(server, "close");
-  });
-  const { port } = server.address() as AddressInfo;
-  return { host: "127.0.0.1", port, received };
 }
 
 class LineSocket {
@@ -301,102 +180,16 @@ for (const engine of ["sqlite", "postgres"] as const) {
   test(`${engine}: Full-Stack Native Mail E2E Matrix (MAT-01..22) against open-workspace-mail`, {
     timeout: 180_000,
   }, async (t) => {
-    const { discoverMailBinary, waitForNativeMailTest } = await import(new URL("../../server/bin/mail.mjs", import.meta.url).href) as {
-      discoverMailBinary: () => Promise<string | undefined>;
-      waitForNativeMailTest: (child: ChildProcess, connection: { endpoint: string; port?: number; secret: string }) => Promise<unknown>;
-    };
-    const bin = await discoverMailBinary();
-    if (!bin && !process.env.WORKSPACE_TEST_REQUIRE_MAIL) {
-      t.skip("Build services/mail (pnpm build:engines) to exercise native mail E2E.");
-      return;
-    }
-    assert.ok(bin, "open-workspace-mail binary must be built in services/mail");
-
-    const pg = engine === "postgres" ? await startTestPostgres() : undefined;
-    if (pg) t.after(() => pg.stop());
-
-    const dataDir = mkdtempSync(join(tmpdir(), `ow-native-e2e-${engine}-`));
-    t.after(() => rm(dataDir, { recursive: true, force: true }));
-
-    const pgUrl = pg ? await pg.database() : undefined;
-    const internalSecret = `e2e-native-secret-${randomBytes(8).toString("hex")}`;
-    const peer = await startPeerSmtp(t);
-
-    const srv = await accountsServer(t, {
-      WORKSPACE_DATA: dataDir,
-      WORKSPACE_TESTING: "1",
-      WORKSPACE_MODULES: "organization,authorization,admin,localization,notifications,outbound,calendar,todos,rtc,meet,files,drive,mail",
-      WORKSPACE_WORKER: "embedded",
-      WORKSPACE_WORKER_INTERVAL: "80",
-      WORKSPACE_MAIL_ENGINE: "native",
-      WORKSPACE_MAIL_INTERNAL_SECRET: internalSecret,
-      ...(pgUrl ? { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: pgUrl } : {}),
-    });
-
-    const gatewayOrigin = await srv.server.app.listen({ port: 0, host: "127.0.0.1" });
-    const nativePort = await freePort();
-    const imapPort = await freePort();
-    const subPort = await freePort();
-    const smtpPort = await freePort();
-    const nativeEndpoint = `http://127.0.0.1:${nativePort}`;
-
-    const daemon: ChildProcess = spawn(bin, ["--mode", "standalone", "--test"], {
-      env: {
-        ...process.env,
-        WORKSPACE_DATA: dataDir,
-        WORKSPACE_DATABASE: engine,
-        WORKSPACE_DATABASE_URL: pgUrl ?? join(dataDir, "workspace.sqlite"),
-        WORKSPACE_STORAGE: "local",
-        WORKSPACE_MAIL_ENDPOINT: nativeEndpoint,
-        WORKSPACE_MAIL_INTERNAL_SECRET: internalSecret,
-        WORKSPACE_MAIL_GATEWAY_URL: gatewayOrigin,
-        WORKSPACE_MAIL_SMTP_BIND: `127.0.0.1:${smtpPort}`,
-        WORKSPACE_MAIL_SUBMISSION_BIND: `127.0.0.1:${subPort}`,
-        WORKSPACE_MAIL_IMAP_BIND: `127.0.0.1:${imapPort}`,
-        WORKSPACE_MAIL_TEST_PEER_ADDR: `${peer.host}:${peer.port}`,
-        WORKSPACE_TESTING: "1",
-      },
-      stdio: ["ignore", "ignore", "pipe"],
-    });
-    t.after(async () => {
-      if (daemon.exitCode === null && daemon.signalCode === null) {
-        const exited = once(daemon, "exit");
-        daemon.kill("SIGTERM");
-        await exited;
-      }
-    });
-    await waitForNativeMailTest(daemon, { endpoint: nativeEndpoint, port: nativePort, secret: internalSecret });
-
-    const hedy = await srv.person("hedy", "owner");
-    const ada = await srv.person("ada", "member");
-    const grace = await srv.person("grace", "member");
+    const fixture = await nativeMailServer(t, engine);
+    if (!fixture) return;
+    const { srv, ok, ada, grace, nativeAdmin, nativeEndpoint, internalSecret, peer, imapPort, subPort } = fixture;
     const leaver = await srv.person("leaver", "member");
 
-    const ok = async <T = Record<string, unknown>>(id: string, input: object = {}, actor: Headers = hedy) => {
-      const ans = await srv.capability(id, input, actor);
-      assert.equal(ans.status, 200, `${id}: ${JSON.stringify(ans.body)}`);
-      return ans.body as T;
-    };
     const tool = async <T = Record<string, unknown>>(name: string, input: object = {}, actor: Headers = ada) => {
       const res = (await srv.mcp("tools/call", { name, arguments: input }, actor)).body.result as ToolAnswer;
       assert.ok(!res.isError, `${name}: ${res.content[0]?.text}`);
       return JSON.parse(res.content[0].text) as T;
     };
-
-    // -----------------------------------------------------------------------
-    // MAT-01: Unconfigured -> Admin connects Native Engine -> Alice <-> Bob < 5s & outside refused
-    // -----------------------------------------------------------------------
-    assert.equal((await ok<{ mode: string; configured: boolean }>("mail.status.get", {}, grace)).configured, false);
-    assert.equal((await srv.capability("mail.admin.overview.get", {}, grace)).status, 403);
-
-    await ok("admin.setting.change", { key: "mail.native.mode", value: "test", expectedVersion: 0 });
-    await ok("admin.setting.change", { key: "mail.native.url", value: nativeEndpoint, expectedVersion: 0 });
-    await ok("admin.setting.change", { key: "mail.native.secret", value: internalSecret, expectedVersion: 0 });
-
-    const nativeAdmin = nativeClient({ url: nativeEndpoint, secret: internalSecret });
-    await nativeAdmin.ensureDomain("openworkspace.test");
-    await nativeAdmin.createUserMailbox(ALICE, "Alice");
-    await nativeAdmin.createUserMailbox(BOB, "Bob");
 
     const connTest = await ok<{ ok: boolean; checks: { step: string; ok: boolean }[] }>("mail.admin.connection.test");
     assert.equal(connTest.ok, true, JSON.stringify(connTest));
@@ -407,9 +200,6 @@ for (const engine of ["sqlite", "postgres"] as const) {
       mailHost: "mail.openworkspace.test",
     });
     assert.ok(records.records.some((r) => r.purpose === "dkim" && r.value.includes("v=DKIM1")));
-
-    await ok("mail.admin.binding.set", { user: "ada", address: ALICE, bound: true });
-    await ok("mail.admin.binding.set", { user: "grace", address: BOB, bound: true });
 
     // Fast Alice -> Bob local delivery (< 5s)
     const fastStart = Date.now();

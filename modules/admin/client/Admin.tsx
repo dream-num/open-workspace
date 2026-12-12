@@ -22,7 +22,7 @@ import { Navigation, NavigationSection, SectionCard } from "./navigation";
 import { IncidentsSummary } from "./incidents";
 import { SetupList } from "./setup-list";
 import OntologyMappings, { type OntologyFocusRequest } from "./ontology-mappings";
-import { knowledgeOcrSettings, ontologySuggestionSetting, searchBackendSettings } from "@open-workspace/core/knowledge";
+import { knowledgeOcrMode, knowledgeOcrSettings, ontologySuggestionSetting, searchBackendSettings } from "@open-workspace/core/knowledge";
 import Indexing from "./indexing";
 import KnowledgeConflicts from "./knowledge-conflicts";
 import Ontology from "./ontology";
@@ -570,9 +570,20 @@ function OrganizationConsole({ app, route }: AppPageProps) {
   const words = query.trim().toLowerCase();
   const minuteFallbacks = new Set(settings?.flatMap(setting => setting.repeatInterval ? [setting.repeatInterval.fallbackMinutes] : []));
   const searchSettings = [...Object.values(searchBackendSettings), ...Object.values(knowledgeOcrSettings)];
-  const organizationSearchSettings = [searchBackendSettings.enabled, knowledgeOcrSettings.enabled, knowledgeOcrSettings.maxMiB];
+  const organizationSearchSettings = [searchBackendSettings.enabled, knowledgeOcrSettings.mode, knowledgeOcrSettings.tier, knowledgeOcrSettings.maxMiB];
+  const selected = settings?.find(setting => setting.key === knowledgeOcrSettings.mode);
+  const legacy = settings?.find(setting => setting.key === knowledgeOcrSettings.enabled);
+  const ocrMode = selected ? knowledgeOcrMode(selected.effective, selected.own?.version ?? 0, legacy?.effective.value === true) : "off";
+  const remoteSettings = [knowledgeOcrSettings.address, knowledgeOcrSettings.region, knowledgeOcrSettings.credential];
+  const ocrFields = [knowledgeOcrSettings.mode, knowledgeOcrSettings.tier, ...remoteSettings];
   const searchVersion = settings?.filter(setting => searchSettings.includes(setting.key)).map(setting => setting.own?.version).join(",");
-  const listed = (settings ?? []).filter(setting => deployment || organizationSearchSettings.includes(setting.key) || !searchSettings.includes(setting.key)).filter((setting) => words
+  const listed = (settings ?? []).filter(({ key }) => {
+    if (key === knowledgeOcrSettings.enabled) return false;
+    if (key === knowledgeOcrSettings.tier && ocrMode !== "local") return false;
+    if (remoteSettings.includes(key)) return deployment && ocrMode === "remote";
+    return deployment || organizationSearchSettings.includes(key) || !searchSettings.includes(key);
+  }).map(setting => setting === selected && ocrMode !== setting.effective.value && legacy
+    ? { ...setting, effective: { ...setting.effective, value: ocrMode, source: legacy.effective.source } } : setting).filter((setting) => words
     ? `${label(setting, locale)} ${description(setting, locale)} ${setting.key}`.toLowerCase().includes(words)
     : settingGroup(setting.module) === settingGroup(module) && !minuteFallbacks.has(setting.key));
   // `#/admin/p/<id>` is a page of the console's own or a module's; `#/admin/<module>` a module's settings.
@@ -671,7 +682,11 @@ function OrganizationConsole({ app, route }: AppPageProps) {
       {module === "localization" && !words && deployment && <a className="ad-button" href="#/admin/localization/deployment">{t("admin.deploymentLanguages")}</a>}
       {module === "knowledge" && !words && principal?.workspace && <div key={principal.workspace.id}>
         {listed.length > 0 && <>
-          <Indexing workspace={principal.workspace.id}/><SearchBackend deployment={deployment} revision={searchVersion}/>
+          <Indexing workspace={principal.workspace.id}/><SearchBackend key={searchVersion} deployment={deployment} mode={ocrMode}>
+            {ocrFields.flatMap(key => listed.filter(setting => setting.key === key))
+              .map(setting => <SettingRow key={setting.key + ":" + setting.own?.version} setting={setting} onSaved={load}
+                workspace={principal.workspace?.id} page={module} onSelect={setFocusedSetting}/>)}
+          </SearchBackend>
           <Ontology
             workspace={principal.workspace.id}
             revision={ontologyRevision}
@@ -689,7 +704,8 @@ function OrganizationConsole({ app, route }: AppPageProps) {
         <KnowledgeConflicts workspace={principal.workspace.id}/>
       </div>}
       {module === "workspace" && !words && <p className="ad-lead">{t("admin.serverLead")}</p>}
-      {listed.length ? listed.map((setting) => <SettingRow key={`${setting.key}:${setting.own?.version ?? 0}:${JSON.stringify(setting.effective)}`}
+      {listed.length ? listed.filter(({ key }) => module !== "knowledge" || words || !ocrFields.includes(key))
+        .map((setting) => <SettingRow key={`${setting.key}:${setting.own?.version ?? 0}:${JSON.stringify(setting.effective)}`}
         setting={setting} onSaved={load} workspace={principal?.workspace?.id} page={module || "settings"} onSelect={setFocusedSetting}/>)
         : !matches.length && <p className="ad-message">{t("admin.noSettings")}</p>}
     </>}

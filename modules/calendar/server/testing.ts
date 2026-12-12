@@ -167,3 +167,5 @@ export function calendarRepositoryContract(name: string, make: () => CalendarRep
     assert.equal((await store.businessCalendar("default", "company"))?.version, 2);
   });
 }
+
+export { verifyGoogleRecovery } from "./google-oauth-testing.ts";

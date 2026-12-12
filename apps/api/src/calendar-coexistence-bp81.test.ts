@@ -10,6 +10,7 @@ import type {
   CalendarProviderCatalogEntry,
   CalendarProviderConnectionView,
 } from "@open-workspace/calendar-server/coexistence-repository";
+import { verifyGoogleRecovery } from "@open-workspace/calendar-server/testing";
 import type { AttentionItemView, AttentionNextCardResponse } from "@open-workspace/core/attention";
 import { removeTestDirectory } from "@open-workspace/database/testing/directory";
 import { startTestPostgres, type TestPostgres } from "@open-workspace/database/testing/postgres";
@@ -816,4 +817,5 @@ dualDb("BP81 private Google calendar requires separate consent and propagates on
   assert.equal(await nextTime(), nextStart);
   await ok("calendar.provider.delete", { id: provider.id }, owner);
   await ok("calendar.calendar.delete", { calendar: mine.calendar }, member);
+  await verifyGoogleRecovery(server.database);
 });

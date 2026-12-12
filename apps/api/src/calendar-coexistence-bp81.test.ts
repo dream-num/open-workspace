@@ -695,6 +695,24 @@ dualDb("BP81 private Google calendar requires separate consent and propagates on
   const account = await ok("calendar.externalAccount.connect", { connectionId: provider.id, externalAccountLabel: "primary", accessToken: "fixture", userWriteEnabled: true,
     syncNow: false, verify: false }, member);
   assert.equal((await mcpTool("calendar.google.sync", { accountId: account.id }, member)).refused, true);
+  const web = await ok("calendar.provider.create", { kind: "google", displayName: "Sign in", enabled: true,
+    clientId: "test-client", clientSecret: "test-only" }, owner);
+  const start = await mcpTool("calendar.google.authorize", { connectionId: web.id, write: false }, member);
+  assert.equal(start.refused, false);
+  const url = URL.parse(start.output.url)!;
+  assert.equal(url.origin, "https://accounts.google.com");
+  assert.equal(url.searchParams.get("redirect_uri"), web.redirectUri);
+  assert.doesNotMatch(start.output.url, /test-only/);
+  assert.equal((await mcpTool("calendar.google.authorize", { connectionId: web.id, write: true }, member)).refused, true);
+  const callback = "/workspace-api/calendar/google/callback";
+  const denied = await server.call("GET", callback + "?error=access_denied", undefined, member);
+  assert.equal(denied.status, 303);
+  assert.equal(denied.headers.location, "/#/calendar?googleAuth=denied");
+  const mismatch = await server.call("GET", callback + "?code=fixture&state=" + url.searchParams.get("state"), undefined, owner);
+  assert.equal(mismatch.headers.location, "/#/calendar?googleAuth=failed");
+  assert.equal(mismatch.headers["cache-control"], "no-store");
+  assert.equal(mismatch.headers["referrer-policy"], "no-referrer");
+  await ok("calendar.provider.delete", { id: web.id }, owner);
   const calendars = await ok("calendar.google.list", { accountId: account.id }, member);
   assert.deepEqual(calendars, [{ id: "selected", name: "Private test calendar" }]);
   const sync = await mcpTool("calendar.google.sync", { accountId: account.id, calendarId: "selected", enabled: true }, member);

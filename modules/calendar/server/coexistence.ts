@@ -1,6 +1,7 @@
 import type { Notifications } from "@open-workspace/server-core/notifications";
 import { mirrorId, occurrenceConflict, resolveOccurrenceTime, syncGoogleMeetings } from "./google-meeting-sync.ts";
-import { randomUUID } from "node:crypto";
+import { googleOAuth, googleRedirect, rejectedGoogleGrant, supportsGoogleLogin, type GoogleAuthorization, type GoogleGrant } from "./google-oauth.ts";
+import { createHash, randomUUID } from "node:crypto";
 import { appointmentMeetingType } from "@open-workspace/calendar-contracts/booking";
 import {
   calendarProviderKinds,
@@ -119,6 +120,7 @@ const connectionViewSchema: JsonSchema = {
     displayName: { type: "string" },
     endpointUrl: { type: "string", description: "Provider base URL (shown to administrators only)." },
     clientId: { type: "string", description: "OAuth client ID or service identifier (shown to administrators only)." },
+    googleOAuth: { type: "boolean" }, redirectUri: { type: "string" },
     hasSecret: { type: "boolean", description: "Whether a sealed client secret is stored (never reveals the secret)." },
     abilities: abilitiesSchema,
     orgWriteAllowed: { type: "boolean", description: "Whether the organization allows members to opt into writing workspace events back to this provider." },
@@ -145,6 +147,7 @@ const externalAccountViewSchema: JsonSchema = {
     externalAccountLabel: { type: "string" },
     userWriteEnabled: { type: "boolean", description: "Member's personal opt-in for writing workspace events to this outside calendar." },
     orgWriteAllowed: { type: "boolean", description: "Whether the organization connection permits external write-back." },
+    autoRefresh: { type: "boolean" }, renewedAt: instantSchema,
     pendingMeetings: { type: "integer", minimum: 0 },
     meetingSyncEnabled: { type: "boolean" }, meetingCalendarId: { type: "string" }, meetingCalendarName: { type: "string" },
     canWrite: { type: "boolean", description: "True only when organization write, user write, provider writeEvents ability, and connection status are all enabled." },
@@ -189,7 +192,26 @@ const adminCommand = {
   administrative: true,
 } as const;
 
+const browserOnly = "Google sends the one-time authorization code to the authenticated browser callback.";
 export const coexistenceOperations = {
+  googleAuthorize: {
+    ...base, id: "calendar.google.authorize", kind: "command", effect: "write", idempotent: false, openWorld: false,
+    channels: ["http", "cli", "mcp"], leftOut: { automation: "A person must sign in to Google in their browser." },
+    requires: { scopes: ["write"] }, acts: [{ act: "edit", resource: "calendar.calendar" }],
+    description: "Starts Google sign-in for the current member. Open the returned URL to connect or reconnect their calendar.",
+    input: { type: "object", additionalProperties: false, required: ["connectionId", "write"],
+      properties: { connectionId: idSchema, accountId: idSchema, write: { type: "boolean" } } },
+    output: { type: "object", additionalProperties: false, required: ["url"], properties: { url: { type: "string" } } },
+  },
+  googleFinish: {
+    ...base, id: "calendar.google.finish", kind: "command", effect: "external", idempotent: false, openWorld: true,
+    channels: ["http"], leftOut: { mcp: browserOnly, cli: browserOnly, automation: browserOnly },
+    requires: { scopes: ["write"] }, acts: [{ act: "edit", resource: "calendar.calendar", reaches: ["outside"] }],
+    description: "Exchanges the browser's Google authorization code and saves an offline grant for the signed-in member.",
+    input: { type: "object", additionalProperties: false, required: ["state", "code"],
+      properties: { state: { type: "string", maxLength: 2048 }, code: { type: "string", maxLength: 4096 } } },
+    output: { type: "object", additionalProperties: false, required: ["accountId"], properties: { accountId: idSchema } },
+  },
   listProviders: {
     ...everywhere,
     id: "calendar.provider.list",
@@ -213,6 +235,7 @@ export const coexistenceOperations = {
       additionalProperties: false,
       required: ["providers", "connections"],
       properties: {
+        googleRedirectUri: { type: "string" },
         providers: { type: "array", items: providerCatalogEntrySchema },
         connections: { type: "array", items: connectionViewSchema },
       },
@@ -490,6 +513,11 @@ export const coexistenceOperations = {
 } satisfies Record<string, CapabilityDefinition>;
 
 export const coexistenceEvents = {
+  googleAuthorized: {
+    type: "calendar.google.authorized", version: 1, resource: "calendar.calendar", audience: "actor", flowSubjectRead: true,
+    description: "The member authorized or reauthorized Google Calendar.",
+    data: { type: "object", additionalProperties: false, required: ["accountId"], properties: { accountId: idSchema } },
+  },
   providerChanged: {
     type: "calendar.provider.changed",
     version: 1,
@@ -546,6 +574,7 @@ export interface CalendarCoexistenceDeps {
   adminPrivileges?: () => AdminPrivilegeService | undefined;
   addressRules?: () => AddressRules | Promise<AddressRules>;
   fetch?: typeof fetch;
+  origin?: string;
   meetingLink?: (context: ExecutionContext, meetingId: string) => Promise<string>;
   people?: (workspace: string, ids: string[]) => Promise<{ id: string; email?: string }[]>;
   tasks?: Tasks;
@@ -614,7 +643,8 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
     await store.write("", ref).catch(() => undefined);
   }
 
-  async function readCredential(ref: string | undefined): Promise<CalendarProviderCredential | undefined> {
+  type StoredCredential = CalendarProviderCredential & { google?: GoogleGrant };
+  async function readCredential(ref: string | undefined): Promise<StoredCredential | undefined> {
     if (!ref) return undefined;
     const store = deps.secrets?.();
     if (!store) return undefined;
@@ -633,6 +663,8 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
       kind: record.kind,
       displayName: record.displayName,
       ...(forAdmin && record.endpointUrl ? { endpointUrl: record.endpointUrl } : {}),
+      ...(supportsGoogleLogin(record) && googleRedirect(deps.origin) && { googleOAuth: true }),
+      ...(forAdmin && record.kind === "google" && googleRedirect(deps.origin) && { redirectUri: googleRedirect(deps.origin) }),
       ...(forAdmin && record.clientId ? { clientId: record.clientId } : {}),
       ...(forAdmin ? { hasSecret: Boolean(record.secretSealed) } : {}),
       abilities: { ...record.abilities },
@@ -653,6 +685,7 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
     const providerSupportsWrite = Boolean(connection?.abilities.writeEvents && providers[connection.kind].abilities().writeEvents);
     const canWrite = orgWriteAllowed && record.userWriteEnabled && record.status === "connected" && providerSupportsWrite;
     const mirror = connection?.kind === "google" ? await calendarRepository.calendar(record.workspace, mirrorId(record.id)) : undefined;
+    const grant = connection?.kind === "google" ? (await readCredential(record.credentialSealed))?.google : undefined;
     const cachedBusyCount = await repository.externalBusyCountForAccount(record.workspace, record.id, now());
     return {
       id: record.id,
@@ -664,6 +697,8 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
       userWriteEnabled: record.userWriteEnabled,
       orgWriteAllowed,
       canWrite,
+      ...(grant && { autoRefresh: true }),
+      ...(grant?.renewedAt && { renewedAt: instant(grant.renewedAt) }),
       ...(mirror?.googleSync?.enabled && { pendingMeetings: mirror.googleSync.conflicts?.length ?? 0 }),
       meetingSyncEnabled: Boolean(mirror?.googleSync?.enabled), ...(mirror?.googleSync && { meetingCalendarId: mirror.googleSync.label, meetingCalendarName: mirror.name }),
       status: record.status,
@@ -674,16 +709,89 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
     };
   }
 
-  async function markRejectedCredential(account: CalendarExternalAccountRecord, error: unknown) {
+  const oauth = googleOAuth({ origin: deps.origin, now, fetch: deps.fetch,
+    connection: (workspace, id) => repository.providerConnection(workspace, id),
+    account: (workspace, id) => repository.externalAccount(workspace, id),
+    grant: async ref => (await readCredential(ref))?.google,
+    secret: ref => requireSecrets().read(ref) });
+  const renewals = new Map<string, Promise<GoogleGrant>>();
+  const reconnectKey = (account: CalendarExternalAccountRecord) =>
+    "calendar:reconnect:" + account.id + ":" + createHash("sha256").update(account.credentialSealed ?? "").digest("hex");
+  async function withdrawReconnect(context: ExecutionContext, account: CalendarExternalAccountRecord) {
+    if (account.status === "reconnect_required") await deps.notifications?.()?.withdraw(context, reconnectKey(account));
+  }
+
+  async function markRejectedCredential(account: CalendarExternalAccountRecord, error: unknown, rejected?: GoogleGrant) {
     if (!(error instanceof WorkspaceError) || error.code !== "precondition_failed") return;
     const detail = error.toBody().detail;
     if (!detail || typeof detail !== "object" || detail.reconnect !== true) return;
     await repository.atomically(async store => {
       const current = await store.externalAccount(account.workspace, account.id);
-      if (current?.status === "connected" && current.updatedAt === account.updatedAt && current.credentialSealed === account.credentialSealed) {
-        await store.putExternalAccount({ ...current, status: "reconnect_required", updatedAt: now() });
+      if (current?.status === "connected" && current.credentialSealed === account.credentialSealed) {
+        const grant = (await readCredential(current.credentialSealed))?.google;
+        if (grant?.accessToken !== rejected?.accessToken || grant?.refreshToken !== rejected?.refreshToken || grant?.expiresAt !== rejected?.expiresAt) return;
+        const paused = { ...current, status: "reconnect_required" as const, updatedAt: now() };
+        await store.putExternalAccount(paused);
+        if (detail.provider === "google") {
+          const provider = await store.providerConnection(account.workspace, account.connectionId);
+          const caller: ExecutionContext = { workspace: account.workspace, actor: { kind: "person", id: account.userId, name: account.userId },
+            channel: "automation", scopes: ["read"], requestId: randomUUID() };
+          await deps.notifications?.()?.notify(caller, {
+            app: "calendar", category: "reconnect", recipients: [account.userId], includeActor: true, key: reconnectKey(paused),
+            title: { id: "calendar.reconnect.title", params: { calendar: provider?.displayName ?? "Google Calendar" } }, body: { id: "calendar.reconnect.body", params: { account: account.externalAccountLabel } },
+            link: "/#/calendar?reconnect=" + encodeURIComponent(account.id),
+          });
+        }
       }
     });
+  }
+
+  // The sealed reference changes on a new consent. Never overwrite a replacement
+  // grant, disconnect or disabled account when an older network request completes.
+  async function credentialFor(account: CalendarExternalAccountRecord, connection: CalendarProviderConnectionRecord): Promise<CalendarProviderCredential | undefined> {
+    const stored = await readCredential(account.credentialSealed);
+    if (!stored?.google) return stored;
+    const prior = stored.google;
+    const ref = account.credentialSealed!;
+    let active = prior;
+    const rejected = () => markRejectedCredential(account, rejectedGoogleGrant(), active);
+    const renew = async (rejectedToken: string) => {
+      const existing = renewals.get(ref);
+      if (existing) return existing;
+      const request = (async () => {
+        const grant = (await readCredential(ref))?.google;
+        if (!grant) throw rejectedGoogleGrant();
+        if (grant.accessToken !== rejectedToken && grant.expiresAt > now()) return grant;
+        let updated: GoogleGrant;
+        try { updated = await oauth.refresh(connection, grant); }
+        catch (error) {
+          await markRejectedCredential(account, error, grant);
+          throw error;
+        }
+        // Another worker may have rotated this grant while Google was answering.
+        // Only serialize the compare and write, never the network round trip.
+        return repository.atomically(async store => {
+          const current = await store.externalAccount(account.workspace, account.id);
+          if (current?.credentialSealed !== ref || current.status !== "connected") throw new WorkspaceError("conflict", "The Google account changed.");
+          const latest = (await readCredential(ref))?.google;
+          if (!latest) throw rejectedGoogleGrant();
+          if (latest.accessToken !== grant.accessToken || latest.refreshToken !== grant.refreshToken || latest.expiresAt !== grant.expiresAt) return latest;
+          await sealText(JSON.stringify({ google: updated }), ref);
+          return updated;
+        });
+      })();
+      renewals.set(ref, request);
+      try { return await request; } finally { renewals.delete(ref); }
+    };
+    if (!supportsGoogleLogin(connection) || prior.clientId !== connection.clientId) {
+      await rejected();
+      throw rejectedGoogleGrant();
+    }
+    if (prior.expiresAt <= now() + 60_000) active = await renew(prior.accessToken);
+    return { accessToken: active.accessToken, rejected, async renew(token) {
+      active = await renew(token);
+      return active.accessToken;
+    } };
   }
 
   async function syncOneAccount(
@@ -694,7 +802,7 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
     context?: ExecutionContext,
   ): Promise<{ spanCount: number; syncedAt: number; expiresAt: number }> {
     const provider = providers[connection.kind];
-    const credential = await readCredential(account.credentialSealed);
+    const credential = await credentialFor(account, connection);
     const rules = await resolveAddressRules();
     const key = winKey(workspace, account.id);
     const syncedAt = now();
@@ -713,6 +821,10 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
         range,
       );
       await repository.atomically(async (store) => {
+        const current = await store.externalAccount(workspace, account.id);
+        if (!current || current.status !== "connected" || current.credentialSealed !== account.credentialSealed) {
+          throw new WorkspaceError("conflict", "The calendar account changed during refresh.");
+        }
         await store.replaceExternalBusySpans(
           workspace,
           account.id,
@@ -727,7 +839,7 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
           })),
         );
         await store.putExternalAccount({
-          ...account,
+          ...current,
           status: "connected",
           lastSyncedAt: syncedAt,
           updatedAt: syncedAt,
@@ -906,7 +1018,6 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
     }
     const { account, connection } = resolved;
     const provider = providers[connection.kind];
-    const credential = await readCredential(account.credentialSealed);
     const zone = (context.localization?.timeZone ?? "UTC") as TimeZoneId;
     const interval = eventInterval(record, zone);
     const writeInput: CalendarWriteEventInput = {
@@ -927,6 +1038,7 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
         writeInput.description = [record.description, link].filter(Boolean).join("\n\n");
       }
       const rules = await resolveAddressRules();
+      const credential = await credentialFor(account, connection);
       const result = await provider.writeEvent(
         {
           workspace: context.workspace,
@@ -986,7 +1098,7 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
     if (!target.ok) throw new WorkspaceError("precondition_failed", target.message, { detail: { reason: target.reason } });
     if (target.connection.kind !== "google" || !target.connection.abilities.readEvents) throw new WorkspaceError("precondition_failed", "Select a Google connection with event access.");
     const provider = { workspace, userId: actor.id, accountLabel: mirror?.googleSync?.label ?? selectedCalendar ?? account.externalAccountLabel,
-      endpointUrl: target.connection.endpointUrl, credential: await readCredential(account.credentialSealed), addressRules: await resolveAddressRules(), fetch: deps.fetch };
+      endpointUrl: target.connection.endpointUrl, credential: await credentialFor(account, target.connection), addressRules: await resolveAddressRules(), fetch: deps.fetch };
     if (selectedCalendar && mirror?.googleSync && selectedCalendar !== mirror.googleSync.label) throw new WorkspaceError("conflict", "Connect a new account to change the selected Google calendar.");
     if (enabled === true && !mirror?.googleSync?.enabled) {
       const at = now();
@@ -1047,17 +1159,50 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
     deps.tasks.define({ kind: jobKind, queue: "calendar.google", description: "Refresh the member's selected private Google calendar.",
       async run(input: { accountId: string }, { context }) {
         const calendar = await calendarRepository.calendar(context.workspace, mirrorId(input.accountId));
-        if (!calendar?.googleSync?.enabled || calendar.owner !== context.actor.id) return;
-        if (!await repository.externalAccount(context.workspace, input.accountId)) return;
+        const account = await repository.externalAccount(context.workspace, input.accountId);
+        if (!account || account.userId !== context.actor.id || account.status !== "connected") return;
+        const meetings = calendar?.googleSync?.enabled && calendar.owner === context.actor.id;
+        if (!meetings && !(await readCredential(account.credentialSealed))?.google) return;
         if (deps.canRunFor && !await deps.canRunFor(context.workspace, context.actor.id)) return;
         // A temporarily expired credential or provider outage must not stop future refreshes.
         await scheduleRefresh(context, input.accountId);
-        await refreshOnce(context, input.accountId);
+        const connection = await repository.providerConnection(context.workspace, account.connectionId);
+        if (!connection?.enabled) return;
+        if (meetings && account.userWriteEnabled && connection.orgWriteAllowed && connection.abilities.writeEvents) {
+          await refreshOnce(context, input.accountId);
+        } else await credentialFor(account, connection);
       },
     });
   }
   const ops = coexistenceOperations;
   const capabilities: Capability[] = [
+    capability<GoogleAuthorization>(ops.googleAuthorize, (input, context) => oauth.start(context, input)),
+    capability<{ state: string; code: string }>(ops.googleFinish, async (input, context) => {
+      const { account, connection, grant } = await oauth.finish(context, input.state, input.code);
+      const at = now();
+      const ref = await sealText(JSON.stringify({ google: grant }));
+      const record: CalendarExternalAccountRecord = { id: account?.id ?? randomUUID(), workspace: context.workspace,
+        connectionId: connection.id, userId: context.actor.id, createdAt: at, ...account,
+        externalAccountLabel: account?.externalAccountLabel ?? grant.primary, userWriteEnabled: grant.write, status: "connected", credentialSealed: ref, updatedAt: at };
+      try {
+        await repository.atomically(async store => {
+          const provider = await store.providerConnection(context.workspace, connection.id);
+          if (!provider?.enabled || provider.updatedAt !== connection.updatedAt) throw new WorkspaceError("conflict", "Google configuration changed.");
+          if (account) {
+            const current = await store.externalAccount(context.workspace, account.id);
+            if (!current || current.updatedAt !== account.updatedAt || current.credentialSealed !== account.credentialSealed) throw new WorkspaceError("conflict", "The Google account changed.");
+          }
+          if (account && !grant.write) await pausePrivateCalendar(context.workspace, account.id);
+          await store.putExternalAccount(record);
+          await scheduleRefresh(context, record.id);
+          await events.publish(context, coexistenceEvents.googleAuthorized.type, { accountId: record.id }, { subject: primaryId(record.userId) });
+          if (account) await withdrawReconnect(context, account);
+        });
+      } catch (error) { await forgetSecret(ref); throw error; }
+      await forgetSecret(account?.credentialSealed);
+      failedBackoffUntil.delete(winKey(record.workspace, record.id));
+      return { accountId: record.id };
+    }),
     capability<{ event: string; recurrenceId: string }>(ops.occurrenceConflict, async (input, context) => {
       if (context.actor.kind !== "person" || context.delegation) return {};
       const record = await calendarRepository.event(context.workspace, input.event);
@@ -1082,7 +1227,7 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
       const target = await resolveWriteTarget(context, input.accountId);
       if (context.actor.kind !== "person" || context.delegation || !target.ok || target.connection.kind !== "google") throw new WorkspaceError("forbidden", "Connect a writable Google account first.");
       return providers.google.googleMeetings!.calendars({ workspace: context.workspace, userId: context.actor.id, accountLabel: target.account.externalAccountLabel,
-        endpointUrl: target.connection.endpointUrl, credential: await readCredential(target.account.credentialSealed), addressRules: await resolveAddressRules(), fetch: deps.fetch });
+        endpointUrl: target.connection.endpointUrl, credential: await credentialFor(target.account, target.connection), addressRules: await resolveAddressRules(), fetch: deps.fetch });
     }),
     capability<{ accountId: string; enabled?: boolean; calendarId?: string }>(ops.syncMeetings, async (input, context) => {
       if (context.actor.kind !== "person" || context.delegation) throw new WorkspaceError("forbidden", "Connect and synchronize your own private calendar.");
@@ -1098,6 +1243,7 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
         return input.includeDisabled === false ? conn.enabled : true;
       });
       return {
+        ...(admin && googleRedirect(deps.origin) && { googleRedirectUri: googleRedirect(deps.origin) }),
         providers: calendarProviderCatalog(),
         connections: filtered.map((conn) => connectionView(conn, admin)),
       };
@@ -1230,6 +1376,7 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
       const linked = await repository.externalAccountsByConnection(context.workspace, input.id);
       for (const acct of linked) {
         if (existing.kind === "google") await pausePrivateCalendar(context.workspace, acct.id);
+        await withdrawReconnect(context, acct);
         await forgetSecret(acct.credentialSealed);
         const key = winKey(context.workspace, acct.id);
         syncedWindows.delete(key);
@@ -1336,31 +1483,46 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
       if (!existing || existing.userId !== context.actor.id) {
         throw new WorkspaceError("not_found", `External calendar account ${input.id} was not found.`);
       }
+      const previousGrant = (await readCredential(existing.credentialSealed))?.google;
+      if (previousGrant && (input.accessToken !== undefined || input.password !== undefined || input.username !== undefined ||
+          (input.externalAccountLabel !== undefined && input.externalAccountLabel !== previousGrant.primary) ||
+          (input.userWriteEnabled && !previousGrant.write) || (existing.status === "reconnect_required" && input.status === "connected"))) {
+        throw new WorkspaceError("precondition_failed", "Reauthorize Google Calendar to change this grant.");
+      }
       const label = input.externalAccountLabel !== undefined ? input.externalAccountLabel.trim() : existing.externalAccountLabel;
       if (!label) throw new WorkspaceError("invalid_input", "externalAccountLabel cannot be empty.");
       if (label !== existing.externalAccountLabel && (await calendarRepository.calendar(context.workspace, mirrorId(existing.id)))?.googleSync) {
         throw new WorkspaceError("conflict", "Connect a different Google calendar as a new account.");
       }
-      let credentialSealed = existing.credentialSealed;
+      let replacement: CalendarProviderCredential | undefined;
       if (input.accessToken !== undefined || input.username !== undefined || input.password !== undefined) {
         const prior = (await readCredential(existing.credentialSealed)) ?? {};
-        const merged: CalendarProviderCredential = {
+        replacement = {
           ...prior,
           ...(input.accessToken !== undefined ? { accessToken: input.accessToken.trim() || undefined } : {}),
           ...(input.username !== undefined ? { username: input.username.trim() || undefined } : {}),
           ...(input.password !== undefined ? { password: input.password || undefined } : {}),
         };
-        credentialSealed = await sealText(JSON.stringify(merged), existing.credentialSealed);
       }
       const updated: CalendarExternalAccountRecord = {
         ...existing,
         externalAccountLabel: label,
-        ...(credentialSealed ? { credentialSealed } : {}),
         userWriteEnabled: input.userWriteEnabled !== undefined ? input.userWriteEnabled : existing.userWriteEnabled,
         status: input.status ?? existing.status,
         updatedAt: now(),
       };
-      await repository.putExternalAccount(updated);
+      await repository.atomically(async store => {
+        const current = await store.externalAccount(context.workspace, existing.id);
+        if (!current || current.credentialSealed !== existing.credentialSealed || current.status !== existing.status) {
+          throw new WorkspaceError("conflict", "The calendar account changed.");
+        }
+        if (existing.userWriteEnabled && !updated.userWriteEnabled) await pausePrivateCalendar(context.workspace, existing.id);
+        if (replacement) updated.credentialSealed = await sealText(JSON.stringify(replacement));
+        if (updated.status !== "reconnect_required" || replacement) await withdrawReconnect(context, existing);
+        await store.putExternalAccount(updated);
+        if (previousGrant && updated.status === "connected") await scheduleRefresh(context, updated.id);
+      });
+      if (replacement) await forgetSecret(existing.credentialSealed);
       const acctKey = winKey(context.workspace, updated.id);
       if (input.accessToken !== undefined || input.username !== undefined || input.password !== undefined || input.status !== undefined) {
         failedBackoffUntil.delete(acctKey);
@@ -1377,6 +1539,7 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
       if (!existing || (existing.userId !== context.actor.id && !await isProviderAdmin(context))) {
         throw new WorkspaceError("not_found", `External calendar account ${input.id} was not found.`);
       }
+      await withdrawReconnect(context, existing);
       await forgetSecret(existing.credentialSealed);
       await repository.clearExternalBusyForAccount(context.workspace, existing.id);
       const acctKey = winKey(context.workspace, existing.id);
@@ -1397,7 +1560,7 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
       const mine = await repository.externalAccounts(context.workspace, context.actor.id);
       const targets = input.accountId
         ? mine.filter((a) => a.id === input.accountId)
-        : mine.filter((a) => a.status !== "disabled");
+        : mine.filter((a) => a.status === "connected");
       if (input.accountId && targets.length === 0) {
         throw new WorkspaceError("not_found", `External calendar account ${input.accountId} was not found.`);
       }
@@ -1406,6 +1569,7 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
       for (const account of targets) {
         const conn = connections.get(account.connectionId);
         if (!conn || !conn.enabled) continue;
+        if (account.status !== "connected") throw new WorkspaceError("precondition_failed", "Reconnect this calendar before syncing.");
         // Explicit member sync always clears any prior failure cooldown.
         failedBackoffUntil.delete(winKey(context.workspace, account.id));
         const result = await syncOneAccount(context.workspace, account, conn, { from, to }, context);
@@ -1481,7 +1645,7 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
         };
       }
 
-      const credential = await readCredential(account.credentialSealed);
+      const credential = await credentialFor(account, connection);
       const rules = await resolveAddressRules();
       const written = await providers[connection.kind].writeEvent(
         {

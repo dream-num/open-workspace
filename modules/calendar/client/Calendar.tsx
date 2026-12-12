@@ -72,7 +72,7 @@ type Dialog =
   | { kind: "workLocation"; date: PlainDate }
   | { kind: "insights" }
   | { kind: "mailEvents" }
-  | { kind: "externalCalendars" }
+  | { kind: "externalCalendars"; reconnect?: string; result?: string; account?: string }
   | { kind: "appointments"; create?: true }
   | { kind: "todo"; todo?: Todo; draft?: TodoDraft };
 
@@ -338,6 +338,17 @@ function CalendarGrid({ app, route }: AppPageProps) {
     setDialog({ kind: "new", draft: { date: placeDateRef.current, addMeeting: true } });
     params.delete("create");
     window.history.replaceState(null, "", "#" + path + (params.size ? "?" + params : ""));
+    window.dispatchEvent(new Event("hashchange"));
+  }, [route, calendarsReady]);
+
+  useEffect(() => {
+    const [path, search] = route.split("?");
+    const params = new URLSearchParams(search);
+    const reconnect = params.get("reconnect") || undefined;
+    const result = params.get("googleAuth") || undefined;
+    if (!calendarsReady || (!reconnect && !result)) return;
+    setDialog({ kind: "externalCalendars", reconnect, result, account: params.get("account") || undefined });
+    window.history.replaceState(null, "", "#" + path);
     window.dispatchEvent(new Event("hashchange"));
   }, [route, calendarsReady]);
 
@@ -804,7 +815,7 @@ function CalendarGrid({ app, route }: AppPageProps) {
     {dialog?.kind === "workLocation" && <WorkLocationDialog date={dialog.date} onClose={() => setDialog(undefined)} onSaved={saved}/>}
     {dialog?.kind === "insights" && <TimeInsightsDialog from={from} to={to} zone={zone} onClose={() => setDialog(undefined)}/>}
     {dialog?.kind === "mailEvents" && <EventsFromMailDialog zone={zone} onClose={() => setDialog(undefined)} onSynced={(msg) => { setSnack(msg); load(); }}/>}
-    {dialog?.kind === "externalCalendars" && <ExternalCalendarsDialog onClose={() => setDialog(undefined)} onChanged={(msg) => { setSnack(msg); loadCalendars(); load(); }}/>}
+    {dialog?.kind === "externalCalendars" && <ExternalCalendarsDialog zone={zone} reconnect={dialog.reconnect} result={dialog.result} accountId={dialog.account} onClose={() => setDialog(undefined)} onChanged={(msg) => { setSnack(msg); loadCalendars(); load(); }}/>}
     {dialog?.kind === "todo" && <TodoPanel key={dialog.todo?.id ?? "new"} todo={dialog.todo} draft={dialog.draft} lists={todoLists} zone={zone} me={me}
       onClose={() => setDialog(undefined)} onChanged={(message, keepOpen) => { if (keepOpen) { setSnack(message); loadTodos(); } else saved(message); }}/>}
     <TodoMentionNotice onChanged={() => loadTodos()}/>

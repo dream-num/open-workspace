@@ -1,7 +1,9 @@
 import { MaterialButton } from "@open-workspace/client-core/ui/MaterialButton";
 import { Checkbox } from "@open-workspace/client-core/ui/Checkbox";
-import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
-import { useT } from "@open-workspace/client-core/i18n";
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { appointmentTime } from "./format";
+import type { TimeZoneId } from "@open-workspace/core/localization";
+import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { Modal } from "@open-workspace/client-core/shell";
 import { Globe, Plus, RefreshCw, ShieldCheck, Trash2, X } from "@open-workspace/client-core/ui/icons";
 import {
@@ -16,11 +18,16 @@ import {
  * personal write-back opt-in (`userWriteEnabled`), refresh minimal busy spans, or disconnect.
  */
 
-export function ExternalCalendarsDialog({ onClose, onChanged }: {
+export function ExternalCalendarsDialog({ onClose, onChanged, reconnect, result, accountId, zone }: {
+  zone: TimeZoneId;
+  reconnect?: string;
+  result?: string;
+  accountId?: string;
   onClose: () => void;
   onChanged: (message: string) => void;
 }) {
   const t = useT();
+  const locale = useLocale();
   const heading = useId();
   const [connections, setConnections] = useState<CalendarProviderConnectionView[]>([]);
   const [accounts, setAccounts] = useState<CalendarExternalAccountView[]>([]);
@@ -47,7 +54,6 @@ export function ExternalCalendarsDialog({ onClose, onChanged }: {
       setConnections(enabledConns);
       setConnectionId((prev) => (prev && enabledConns.some((c) => c.id === prev) ? prev : enabledConns[0]?.id ?? ""));
       setAccounts(acctRes);
-      setProblem(undefined);
       for (const account of acctRes) {
         if (account.providerKind === "google" && account.canWrite && !account.meetingCalendarId) {
           const items = await calendarApi.googleCalendars(account.id);
@@ -60,7 +66,34 @@ export function ExternalCalendarsDialog({ onClose, onChanged }: {
     }
   }, []);
 
+  const authorize = async (id: string, write: boolean, account?: string) => {
+    setBusy(true);
+    setProblem(undefined);
+    try {
+      const { url } = await calendarApi.authorizeGoogle(id, write, account);
+      window.location.assign(url);
+    } catch {
+      setBusy(false);
+      setProblem(t("calendar.coex.oauth.failed"));
+    }
+  };
+
   useEffect(() => { void load(); }, [load]);
+  const handled = useRef(false);
+  useEffect(() => {
+    if (handled.current || !connections.length) return;
+    const account = accounts.find(item => item.id === (reconnect ?? accountId));
+    if ((reconnect || accountId) && !account) return;
+    handled.current = true;
+    if (reconnect && account?.autoRefresh && account.status === "reconnect_required" && connections.some(c => c.id === account.connectionId && c.googleOAuth)) {
+      void authorize(account.connectionId, account.userWriteEnabled && account.orgWriteAllowed, account.id);
+    } else if (result === "connected" && account?.autoRefresh) {
+      setNotice(t("calendar.coex.oauth.connected"));
+      void syncAccount(account);
+    } else if (result) {
+      setProblem(t(result === "denied" ? "calendar.coex.oauth.denied" : result === "changed" ? "calendar.coex.oauth.changed" : "calendar.coex.oauth.failed"));
+    }
+  }, [connections, accounts, reconnect, result, accountId]);
 
   const selectedConn = connections.find((c) => c.id === connectionId);
 
@@ -99,6 +132,7 @@ export function ExternalCalendarsDialog({ onClose, onChanged }: {
   const toggleWrite = async (account: CalendarExternalAccountView) => {
     setProblem(undefined);
     setNotice(undefined);
+    if (account.autoRefresh && !account.userWriteEnabled) return authorize(account.connectionId, true, account.id);
     try {
       await calendarApi.updateExternalAccount({ id: account.id, userWriteEnabled: !account.userWriteEnabled });
       const msg = t("calendar.coex.writeUpdated");
@@ -120,7 +154,7 @@ export function ExternalCalendarsDialog({ onClose, onChanged }: {
     try {
       await calendarApi.updateExternalAccount({ id: account.id, accessToken: token, status: "connected" });
       await calendarApi.syncExternalAccount({ accountId: account.id });
-      if (account.meetingSyncEnabled) await calendarApi.syncMeetings(account.id);
+      if (account.meetingSyncEnabled && account.orgWriteAllowed) await calendarApi.syncMeetings(account.id);
       await load();
       const message = t("calendar.coex.connectedToast");
       setNotice(message);
@@ -138,14 +172,14 @@ export function ExternalCalendarsDialog({ onClose, onChanged }: {
     setProblem(undefined);
     setNotice(undefined);
     try {
-      if (account.meetingSyncEnabled) await calendarApi.syncMeetings(account.id);
+      if (account.meetingSyncEnabled && account.canWrite) await calendarApi.syncMeetings(account.id);
       const res = await calendarApi.syncExternalAccount({ accountId: account.id });
       const count = res.synced[0]?.spanCount ?? 0;
       const refreshed = (await load())?.find(item => item.id === account.id);
       if (!refreshed) return;
       let msg = t("calendar.coex.syncedToast", { count });
       if (refreshed.pendingMeetings) msg = t("calendar.coex.pendingMeetings", { count: refreshed.pendingMeetings });
-      else if (account.meetingSyncEnabled) msg = t("calendar.coex.meetingsRefreshed");
+      else if (account.meetingSyncEnabled && account.canWrite) msg = t("calendar.coex.meetingsRefreshed");
       if (!refreshed.pendingMeetings) setNotice(msg);
       onChanged(msg);
     } catch (failure) {
@@ -204,7 +238,14 @@ export function ExternalCalendarsDialog({ onClose, onChanged }: {
                     {account.lastSyncedAt ? t("calendar.coex.busySpanSummary", { count: account.cachedBusyCount ?? 0 }) : t("calendar.coex.awaitingSync")}
                   </span>
                   {account.pendingMeetings ? <span role="status">{t("calendar.coex.pendingMeetings", { count: account.pendingMeetings })}</span> : null}
+                  {account.autoRefresh && account.status === "connected" && <span className="cal-muted">{account.renewedAt
+                    ? t("calendar.coex.oauth.renewed", { time: appointmentTime({ start: account.renewedAt, end: account.renewedAt }, zone, locale, true) })
+                    : t("calendar.coex.oauth.active")}</span>}
                   {account.providerKind === "google" && account.status === "reconnect_required" && (
+                    account.autoRefresh
+                    ? <MaterialButton variant="filled-tonal" disabled={busy || !connections.some(c => c.id === account.connectionId && c.googleOAuth)} onClick={() => void authorize(account.connectionId, account.orgWriteAllowed && account.userWriteEnabled, account.id)}>
+                      {t("calendar.coex.oauth.reconnect")}
+                    </MaterialButton> :
                     <form className="cal-coex-form" onSubmit={e => void reconnectGoogle(e, account)}>
                       <label>
                         <span>{t("calendar.coex.newAccessToken")}</span>
@@ -215,7 +256,7 @@ export function ExternalCalendarsDialog({ onClose, onChanged }: {
                       </MaterialButton>
                     </form>
                   )}
-                  {account.providerKind === "google" && account.canWrite && <label className="cal-field">
+                  {account.providerKind === "google" && (account.canWrite || account.meetingCalendarId) && <label className="cal-field">
                     <span>{t("calendar.coex.googleCalendar")}</span>
                     <select disabled={Boolean(account.meetingCalendarId)} value={account.meetingCalendarId ?? selected[account.id] ?? ""}
                       onChange={e => setSelected({ ...selected, [account.id]: e.target.value })}>
@@ -238,6 +279,7 @@ export function ExternalCalendarsDialog({ onClose, onChanged }: {
                   </label>}
                   <label className="cal-coex-check">
                     <input type="checkbox" role="switch" checked={account.userWriteEnabled}
+                      disabled={Boolean(account.autoRefresh && (busy || account.status !== "connected" || !account.orgWriteAllowed))}
                       aria-label={t("calendar.coex.toggleUserWriteFor", { label: account.externalAccountLabel })}
                       onChange={() => void toggleWrite(account)}/>
                     <span>{t("calendar.coex.userWriteToggle")}</span>
@@ -247,7 +289,7 @@ export function ExternalCalendarsDialog({ onClose, onChanged }: {
                   )}
                 </div>
                 <div className="cal-coex-acct-actions">
-                  <button type="button" className="cal-round small" disabled={syncingId === account.id}
+                  <button type="button" className="cal-round small" disabled={syncingId === account.id || account.status !== "connected"}
                     aria-label={account.meetingSyncEnabled ? t("calendar.coex.refreshCalendar") : t("calendar.coex.syncNamed", { label: account.externalAccountLabel })}
                     title={t(account.meetingSyncEnabled ? "calendar.coex.refreshCalendar" : "calendar.coex.syncNow")}
                     onClick={() => void syncAccount(account)}>
@@ -271,7 +313,7 @@ export function ExternalCalendarsDialog({ onClose, onChanged }: {
         {connections.length === 0 ? (
           <p className="cal-muted">{t("calendar.coex.noOrgProviders")}</p>
         ) : (
-          <form className="cal-admin-form" onSubmit={(e) => void connect(e)}>
+          <form className="cal-admin-form" onSubmit={(e) => { if (selectedConn?.googleOAuth) { e.preventDefault(); void authorize(connectionId, userWriteEnabled && selectedConn.orgWriteAllowed); } else void connect(e); }}>
             <label>
               <span>{t("calendar.coex.providerSelect")}</span>
               <select value={connectionId} onChange={(e) => setConnectionId(e.target.value)}>
@@ -282,6 +324,7 @@ export function ExternalCalendarsDialog({ onClose, onChanged }: {
                 ))}
               </select>
             </label>
+            {selectedConn?.googleOAuth ? <p className="cal-muted">{t("calendar.coex.oauth.hint")}</p> : <>
             <label>
               <span>{t("calendar.coex.accountLabel")}</span>
               <input value={accountLabel} required onChange={(e) => setAccountLabel(e.target.value)}
@@ -305,13 +348,16 @@ export function ExternalCalendarsDialog({ onClose, onChanged }: {
                   placeholder={t("calendar.coex.accessTokenPlaceholder")}/>
               </label>
             )}
+            </>}
             <label className="cal-coex-check">
-              <Checkbox checked={userWriteEnabled} onChange={(e) => setUserWriteEnabled(e.target.checked)}/>
+              <Checkbox disabled={Boolean(selectedConn?.googleOAuth && !selectedConn.orgWriteAllowed)} checked={userWriteEnabled && (!selectedConn?.googleOAuth || selectedConn.orgWriteAllowed)} onChange={(e) => setUserWriteEnabled(e.target.checked)}/>
               <span>{t("calendar.coex.userWriteToggle")}</span>
             </label>
-            <MaterialButton type="submit" variant="filled-tonal" icon={Plus} disabled={busy || !connectionId || !accountLabel.trim() || (selectedConn?.kind !== "caldav" && !accessToken.trim())}>
+            {selectedConn?.googleOAuth ? <MaterialButton type="submit" variant="filled" disabled={busy}>
+              {t("calendar.coex.oauth.connect")}
+            </MaterialButton> : <MaterialButton type="submit" variant="filled-tonal" icon={Plus} disabled={busy || !connectionId || !accountLabel.trim() || (selectedConn?.kind !== "caldav" && !accessToken.trim())}>
               {t("calendar.coex.connectButton")}
-            </MaterialButton>
+            </MaterialButton>}
           </form>
         )}
       </section>

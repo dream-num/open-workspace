@@ -33,6 +33,8 @@ import type { Notifications } from "@open-workspace/server-core/notifications";
 /** What the calendar tells, by language: English complete and Chinese beside it (GLB-021). */
 export const invitationTexts = {
   "en-US": {
+    "calendar.reconnect.title": "Reconnect {calendar}",
+    "calendar.reconnect.body": "Sync for {account} is paused. Sign in again to resume it.",
     "calendar.syncConflict.paused": "Sync paused · {named, select, yes {{title}} other {Untitled meeting}}",
     "calendar.syncConflict.address": "{dated, select, yes {Occurrence {occurrence}. } other {}}Add an email address for each invited workspace member to sync this meeting.",
     "calendar.syncConflict.roster": "{dated, select, yes {Occurrence {occurrence}. } other {}}Google returned a partial guest list. Update the guests in Google Calendar.",
@@ -50,6 +52,8 @@ export const invitationTexts = {
     "calendar.invitation.cancelledOccurrence": "{actor} cancelled one occurrence of {hasTitle, select, yes {“{title}”} other {an event}}",
   },
   "zh-CN": {
+    "calendar.reconnect.title": "请重新授权 {calendar}",
+    "calendar.reconnect.body": "{account} 的同步已暂停。点击此提醒重新授权即可恢复同步。",
     "calendar.syncConflict.paused": "同步已暂停 · {named, select, yes {{title}} other {无标题会议}}",
     "calendar.syncConflict.address": "{dated, select, yes {原定时间 {occurrence}。} other {}}请为每位受邀的工作区成员补充邮箱，以继续同步这场会议。",
     "calendar.syncConflict.roster": "{dated, select, yes {原定时间 {occurrence}。} other {}}Google 只返回了部分来宾，请在 Google 日历中更新来宾名单。",

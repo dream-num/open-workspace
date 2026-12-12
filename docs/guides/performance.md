@@ -18,7 +18,7 @@ A single-machine deployment runs all workspace roles (`api`, `collab`, `worker`)
 
 ### Optional services capacity add-ons (150–300 seats)
 
-- **Native Mail (`services/mail`, `open-workspace-mail`)**: reserve 1–2 vCPU and 1–2 GB RAM on the same host (or a dedicated `--role mail` node) plus ~1.5 GB/seat/year average mailbox growth (stored in `connectors/storage` under `mail/v1/sha256/...` with SHA-256 deduplication and Zstd compression).
+- **Native Mail (`services/mail`, `open-workspace-mail`)**: reserve 1–2 vCPU and 1–2 GB RAM on the same host (or a [separately operated mail node](../../services/mail/README.md#cluster-deployment-boundary)) plus ~1.5 GB/seat/year average mailbox growth (stored in `connectors/storage` under `mail/v1/sha256/...` with SHA-256 deduplication and Zstd compression).
 - **Meet media (`services/media`, mediasoup) & recording (`services/recorder`)**: reserve 2–4 vCPU and 2–4 GB RAM when hosting simultaneous 10–25 participant video calls or active recordings.
 - **File cover renderer (`services/covers`)**: reserve 1–2 vCPU and 2 GB RAM for headless Chromium snapshot rendering.
 - **Private AI models (`services/llm`)**: always run on a separate GPU host reached by URL ([decision 0016](../decisions/0016-heavy-work-optional-and-queued.md)); never co-locate local LLM inference on the 300-seat application machine.

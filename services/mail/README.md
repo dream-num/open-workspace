@@ -4,10 +4,18 @@ Native, multi-tenant, cluster-capable, Apache-2.0 Rust mail engine for Open Work
 
 ## Architecture
 
-- **Binary**: `open-workspace-mail` (`bin/open-workspace-mail`), run as a managed local process in single-machine deployments or as the cluster `mail` role (`openworkspace join --role mail`, [decision 0017](../../docs/decisions/0017-several-machines.md)).
+- **Binary**: `open-workspace-mail` (`bin/open-workspace-mail`), run locally by `ows add mail --test` and `ows start` for testing, or operated separately with `--mode cluster` for multiple mail processes.
 - **Database**: Uses Open Workspace's own SQLite (single machine) or PostgreSQL (cluster) tables defined in [platform/database/src/schema/mail-native.ts](../../platform/database/src/schema/mail-native.ts). Does not maintain a separate schema migration runner.
 - **Blob storage**: Stores deduplicated, SHA-256 content-addressed raw `.eml` and attachment bytes in `connectors/storage` (local directory or S3/SeaweedFS) under `mail/v1/sha256/...`.
 - **Cluster bus**: Uses Valkey (`WORKSPACE_BUS`) with RESP2 and `workspace.mail.*` channels (sharded `SPUBLISH`/`SSUBSCRIBE` in Valkey Cluster mode) matching [platform/server-core/src/bus/redis.ts](../../platform/server-core/src/bus/redis.ts).
+
+### Cluster deployment boundary
+
+The [OWS roster](../../platform/core/src/cluster.ts) recognizes `mail`, but a mail-only join does not receive the shared stores or secret key. The [server process roles](../../platform/server-core/src/config.ts) do not launch a mail daemon. Joining a machine alone does not provision native mail. The [local test launcher](../../apps/server/bin/mail.mjs) uses standalone mode, SQLite and local files.
+
+For multiple processes, supervise `open-workspace-mail --mode cluster` separately. Configure the same migrated PostgreSQL database, shared blob storage (S3 across hosts), Valkey bus and namespace, key for sealing DKIM keys, and internal mail credential on the mail nodes. Set the internal listener and API callback addresses explicitly. Configure the API to reach a healthy mail endpoint and route SMTP and IMAP connections separately. Use production certificates and keep the internal API private. Cluster mode requires a bus, but selecting it alone does not configure shared storage or failover routing.
+
+See the [two-process acceptance test](../../docs/guides/mail-interop-acceptance.md#repeating-the-mixed-load-and-public-regressions) for the tested boundary.
 
 ## Crate Map and Parallel Ownership
 

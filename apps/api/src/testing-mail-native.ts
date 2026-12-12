@@ -137,7 +137,9 @@ async function startPeerSmtp(context: TestContext) {
 }
 
 /** Both mail matrices use the real accounts gateway, app passwords and loopback SMTP peer. */
-export async function nativeMailServer(t: TestContext, engine: "sqlite" | "postgres") {
+export async function nativeMailServer(t: TestContext, mode: "sqlite" | "postgres" | "cluster") {
+  const cluster = mode === "cluster";
+  const engine = cluster ? "postgres" : mode;
   const { discoverMailBinary, waitForNativeMailTest } = await import(new URL("../../server/bin/mail.mjs", import.meta.url).href) as {
     discoverMailBinary: () => Promise<string | undefined>;
     waitForNativeMailTest: (child: ChildProcess, connection: { endpoint: string; port?: number; secret: string }) => Promise<unknown>;
@@ -149,15 +151,28 @@ export async function nativeMailServer(t: TestContext, engine: "sqlite" | "postg
   }
   assert.ok(bin, "open-workspace-mail binary must be built in services/mail");
 
-  // Stop the daemon before the accounts fixture closes its database and removes its directory.
-  let daemon: ChildProcess | undefined;
-  t.after(async () => {
-    if (daemon?.exitCode === null && daemon.signalCode === null) {
-      const exited = once(daemon, "exit");
-      daemon.kill("SIGTERM");
-      await exited;
+  // Stop all daemons before the accounts fixture closes its database and removes its directory.
+  const daemons: ChildProcess[] = [];
+  const stop = async (daemon: ChildProcess) => {
+    if (daemon.exitCode !== null || daemon.signalCode !== null) return;
+    const exited = once(daemon, "exit");
+    daemon.kill("SIGTERM");
+    await exited;
+  };
+  t.after(async () => { await Promise.all(daemons.map(stop)); });
+  let bus = "memory";
+  if (cluster) {
+    bus = process.env.WORKSPACE_TEST_REDIS_URL?.trim() ?? "";
+    if (!bus) {
+      const { startRespServer } = await import(new URL("../../../tests/support/resp-server.mjs", import.meta.url).href) as {
+        startRespServer(): Promise<{ url: string; close(): Promise<void> }>;
+      };
+      const server = await startRespServer();
+      t.after(() => server.close());
+      bus = server.url;
     }
-  });
+  }
+  const namespace = "mail-test-" + randomBytes(8).toString("hex");
   const internalSecret = `e2e-native-secret-${randomBytes(8).toString("hex")}`;
   const peer = await startPeerSmtp(t);
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
@@ -181,28 +196,36 @@ export async function nativeMailServer(t: TestContext, engine: "sqlite" | "postg
   }
 
   const gatewayOrigin = await srv.server.app.listen({ port: 0, host: "127.0.0.1" });
-  const [nativePort, imapPort, subPort, smtpPort, imapStarttlsPort, smtpsPort] = await freePorts(6);
-  const nativeEndpoint = `http://127.0.0.1:${nativePort}`;
+  const startNode = async () => {
+    const [nativePort, imapPort, subPort, smtpPort, imapStarttlsPort, smtpsPort] = await freePorts(6);
+    const nativeEndpoint = `http://127.0.0.1:${nativePort}`;
 
-  daemon = spawn(bin, ["--mode", "standalone", "--test"], {
-    env: {
-      ...process.env,
-      WORKSPACE_DATA: srv.data,
-      WORKSPACE_DATABASE: engine,
-      WORKSPACE_DATABASE_URL: pgUrl ?? join(srv.data, "workspace.sqlite"),
-      WORKSPACE_STORAGE: "local",
-      WORKSPACE_MAIL_ENDPOINT: nativeEndpoint,
-      WORKSPACE_MAIL_INTERNAL_SECRET: internalSecret,
-      WORKSPACE_MAIL_GATEWAY_URL: gatewayOrigin,
-      WORKSPACE_MAIL_SMTP_BIND: `127.0.0.1:${smtpPort}`,
-      WORKSPACE_MAIL_SUBMISSION_BIND: `127.0.0.1:${subPort},tls://127.0.0.1:${smtpsPort}`,
-      WORKSPACE_MAIL_IMAP_BIND: `127.0.0.1:${imapPort},starttls://127.0.0.1:${imapStarttlsPort}`,
-      WORKSPACE_MAIL_TEST_PEER_ADDR: `${peer.host}:${peer.port}`,
-      WORKSPACE_TESTING: "1",
-    },
-    stdio: ["ignore", "ignore", "pipe"],
-  });
-  await waitForNativeMailTest(daemon, { endpoint: nativeEndpoint, port: nativePort, secret: internalSecret });
+    const daemon = spawn(bin, ["--mode", cluster ? "cluster" : "standalone", "--test"], {
+      env: {
+        ...process.env,
+        WORKSPACE_DATA: srv.data,
+        WORKSPACE_DATABASE: engine,
+        WORKSPACE_DATABASE_URL: pgUrl ?? join(srv.data, "workspace.sqlite"),
+        WORKSPACE_STORAGE: "local",
+        WORKSPACE_BUS: bus,
+        WORKSPACE_BUS_NAMESPACE: namespace,
+        WORKSPACE_MAIL_ENDPOINT: nativeEndpoint,
+        WORKSPACE_MAIL_INTERNAL_SECRET: internalSecret,
+        WORKSPACE_MAIL_GATEWAY_URL: gatewayOrigin,
+        WORKSPACE_MAIL_SMTP_BIND: `127.0.0.1:${smtpPort}`,
+        WORKSPACE_MAIL_SUBMISSION_BIND: `127.0.0.1:${subPort},tls://127.0.0.1:${smtpsPort}`,
+        WORKSPACE_MAIL_IMAP_BIND: `127.0.0.1:${imapPort},starttls://127.0.0.1:${imapStarttlsPort}`,
+        WORKSPACE_MAIL_TEST_PEER_ADDR: `${peer.host}:${peer.port}`,
+        WORKSPACE_TESTING: "1",
+      },
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    daemons.push(daemon);
+    await waitForNativeMailTest(daemon, { endpoint: nativeEndpoint, port: nativePort, secret: internalSecret });
+    return { nativeEndpoint, imapPort, subPort, imapStarttlsPort, smtpsPort, stop: () => stop(daemon) };
+  };
+  const primary = await startNode();
+  const { nativeEndpoint } = primary;
 
   const hedy = await srv.person("hedy", "owner");
   const ada = await srv.person("ada", "member");
@@ -230,5 +253,8 @@ export async function nativeMailServer(t: TestContext, engine: "sqlite" | "postg
   await ok("mail.admin.binding.set", { user: "ada", address: ALICE, bound: true });
   await ok("mail.admin.binding.set", { user: "grace", address: BOB, bound: true });
 
-  return { srv, ok, ada, grace, nativeAdmin, nativeEndpoint, internalSecret, peer, imapPort, subPort, imapStarttlsPort, smtpsPort };
+  // Start the second process after provisioning, so it subscribes to the test
+  // mailboxes on its initial bus sync. Both share the fixture's blob directory.
+  const secondary = cluster ? await startNode() : undefined;
+  return { srv, ok, ada, grace, nativeAdmin, internalSecret, peer, ...primary, secondary };
 }

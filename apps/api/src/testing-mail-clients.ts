@@ -10,7 +10,7 @@ type Credentials = { user: string; pass: string };
 const host = "127.0.0.1";
 const tls = { rejectUnauthorized: false };
 
-export function mailClients(server: Server, sender: Credentials) {
+export function mailClients(server: Pick<Server, "imapPort" | "imapStarttlsPort" | "subPort" | "smtpsPort">, sender: Credentials) {
   const imap = (t: TestContext, auth = sender, mode: "tls" | "starttls" | "plain" = "tls") => {
     const client = new ImapFlow({
       host, tls, auth, port: mode === "tls" ? server.imapPort : server.imapStarttlsPort,

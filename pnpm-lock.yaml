@@ -1358,6 +1358,9 @@ importers:
       '@open-workspace/core':
         specifier: workspace:*
         version: link:../../../platform/core
+      '@open-workspace/engine-search':
+        specifier: workspace:*
+        version: link:../../../engines/search
       '@open-workspace/intl':
         specifier: workspace:*
         version: link:../../../platform/intl

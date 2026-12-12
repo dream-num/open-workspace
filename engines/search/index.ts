@@ -88,6 +88,21 @@ export function isSearchCorruption(error: unknown): boolean {
   return error instanceof Error && error.message.startsWith("search_index_corrupt:");
 }
 
+export interface ChatSearchEvent { room: string; eventId: string; seq: number; searchText: string }
+export interface ChatSearchIndex {
+  append(rows: ChatSearchEvent[]): Promise<void>;
+  remove(ids: string[]): Promise<void>;
+  checkpoint(): Promise<number>;
+  commit(sequence: number): Promise<void>;
+  search(rooms: string[], tokens: string[], before: number | undefined, limit: number): Promise<Omit<ChatSearchEvent, "searchText">[]>;
+  close(): Promise<void>;
+}
+
+interface Binding {
+  createIndex(directory: string, writers: number, heap: number): SearchEngine;
+  ChatIndex?: new (directory: string) => ChatSearchIndex;
+}
+
 function load() {
   const require = createRequire(import.meta.url);
   const suffix = process.platform === "linux"
@@ -103,16 +118,21 @@ function load() {
         const version = createHash("sha256").update(lock).digest("hex").slice(0, 16);
         path = "../../.data/engines-cache/search-" + platform + "-" + version + ".node";
       }
-      const binding = require(path) as { createIndex?: (directory: string, writers: number, heap: number) => SearchEngine };
-      if (typeof binding.createIndex === "function") return binding.createIndex;
+      const binding = require(path) as Binding;
+      if (typeof binding.createIndex === "function") return binding;
     } catch {
       // An absent package or a binary for another ABI must not prevent startup.
     }
   }
 }
 
+export function createChatSearchIndex(directory: string): ChatSearchIndex | undefined {
+  const Index = load()?.ChatIndex;
+  if (Index && typeof Index.prototype.checkpoint === "function") return new Index(directory);
+}
+
 export function createSearchEngine(options: SearchEngineOptions): SearchEngine | undefined {
-  const create = load();
+  const create = load()?.createIndex;
   if (!create) return;
   const native = create(options.directory, options.maxOpenWriters ?? 8, options.writerHeapBytes ?? 24 * 1024 * 1024);
   const key = (workspace: string) => createHash("sha256").update(workspace).digest("hex");

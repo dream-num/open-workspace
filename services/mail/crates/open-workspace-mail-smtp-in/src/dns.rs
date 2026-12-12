@@ -408,6 +408,92 @@ impl MockDnsResolver {
         };
         self.caches.ptr.insert(ip, Ok(rs), Self::expiry());
     }
+
+    /// Inserts raw TXT records for a domain following RFC 7208 §4.5 selection rules
+    /// (filter to `v=spf1` records; >1 SPF record or syntax error yields `permerror`).
+    pub fn insert_spf_zone_txts(&self, domain: &str, txts: &[String]) {
+        let key = domain.to_fqdn().into_owned().into_boxed_str();
+        let spf_txts: Vec<&str> = txts
+            .iter()
+            .map(|s| s.as_str())
+            .filter(|s| {
+                let lower = s.to_ascii_lowercase();
+                lower == "v=spf1" || lower.starts_with("v=spf1 ") || lower.starts_with("v=spf1\t")
+            })
+            .collect();
+        if spf_txts.len() > 1 {
+            self.caches
+                .txt
+                .insert(key, TxtRecord::Error(Error::Parse), Self::expiry());
+            return;
+        }
+        if let Some(raw) = spf_txts.first() {
+            let rec = match SpfRecord::parse(raw.as_bytes()) {
+                Ok(parsed) => TxtRecord::Spf(Arc::new(parsed)),
+                Err(e) => TxtRecord::Error(e),
+            };
+            self.caches.txt.insert(key, rec, Self::expiry());
+        } else {
+            self.caches.txt.insert(
+                key,
+                TxtRecord::Error(Error::Dns(DnsError::RecordNotFound(ResponseCode::NoError))),
+                Self::expiry(),
+            );
+        }
+    }
+
+    /// Marks all record types (TXT, A, AAAA, MX) for `fqdn` as DNS transient timeout (`SERVFAIL`).
+    pub fn insert_dns_timeout(&self, fqdn: &str) {
+        let key = fqdn.to_fqdn().into_owned().into_boxed_str();
+        let servfail = Negative {
+            code: ResponseCode::ServFail,
+        };
+        self.caches.txt.insert(
+            key.clone(),
+            TxtRecord::Error(Error::Dns(DnsError::Resolver("timeout".to_string()))),
+            Self::expiry(),
+        );
+        self.caches
+            .ipv4
+            .insert(key.clone(), Err(servfail), Self::expiry());
+        self.caches
+            .ipv6
+            .insert(key.clone(), Err(servfail), Self::expiry());
+        self.caches.mx.insert(key, Err(servfail), Self::expiry());
+    }
+
+    /// Marks PTR lookup for `ip` as DNS transient timeout (`SERVFAIL`).
+    pub fn insert_ptr_timeout(&self, ip: IpAddr) {
+        let servfail = Negative {
+            code: ResponseCode::ServFail,
+        };
+        self.caches.ptr.insert(ip, Err(servfail), Self::expiry());
+    }
+
+    /// Evaluates SPF via the same `mail-auth` path as production and returns the RFC 7208 result token.
+    pub async fn verify_spf_token(
+        &self,
+        client_ip: IpAddr,
+        helo_domain: &str,
+        host_domain: &str,
+        mail_from: &str,
+    ) -> &'static str {
+        let spf_params =
+            SpfParameters::helo_and_mail_from(client_ip, helo_domain, host_domain, mail_from);
+        let out = self
+            .authenticator
+            .verify_spf(Parameters::new(spf_params).with_cache(&self.caches))
+            .await;
+        match out.result() {
+            SpfResult::Pass => "pass",
+            SpfResult::Fail => "fail",
+            SpfResult::SoftFail => "softfail",
+            SpfResult::Neutral => "neutral",
+            SpfResult::TempError => "temperror",
+            SpfResult::PermError => "permerror",
+            SpfResult::None => "none",
+        }
+    }
 }
 
 impl Default for MockDnsResolver {

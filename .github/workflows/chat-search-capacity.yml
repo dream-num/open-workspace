@@ -1,5 +1,7 @@
 name: Chat search capacity
 on:
+  push:
+    branches: [bench/chat-search-capacity-hydration]
   workflow_dispatch:
     inputs:
       edit_index:
@@ -9,12 +11,14 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 env:
   WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/postgres
 
 jobs:
   corpus:
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     services: &services
@@ -109,16 +113,16 @@ jobs:
 
   measure:
     needs: corpus
+    if: always() && !cancelled()
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { backend: sql, scope: room, report: sql-room }
           - { backend: sql, scope: all, report: sql-all }
-          - { backend: pg_trgm, report: pg_trgm }
-          - { backend: tantivy, report: tantivy }
+          - { backend: pg_trgm, scope: all, report: pg_trgm }
+          - { backend: tantivy, scope: all, report: tantivy }
     services: *services
     steps:
       - *checkout
@@ -131,6 +135,8 @@ jobs:
       - *build
       - uses: actions/download-artifact@v4
         with:
+          run-id: 48929059354
+          github-token: ${{ github.token }}
           name: chat-search-corpus
           path: ${{ runner.temp }}/chat-search-corpus
       - name: Restore the corpus and measure search, writes and visibility
@@ -138,7 +144,7 @@ jobs:
           CHAT_BENCH_SNAPSHOT_IMPORT: ${{ runner.temp }}/chat-search-corpus
           CHAT_BENCH_BACKEND: ${{ matrix.backend }}
           CHAT_BENCH_SCOPE: ${{ matrix.scope }}
-          CHAT_BENCH_EDIT_INDEX: ${{ inputs.edit_index && '1' || '0' }}
+          CHAT_BENCH_EDIT_INDEX: '1'
         run: |
           timeout --kill-after=30s 335m node --test --test-reporter=spec scripts/chat-search-bench/run.ts | tee "$RUNNER_TEMP/chat-search-$CHAT_BENCH_BACKEND.log"
           cells=18

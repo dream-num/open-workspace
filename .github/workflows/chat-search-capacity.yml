@@ -214,6 +214,7 @@ jobs:
       - name: Verify independent processes and abrupt failover on a small corpus
         env:
           CHAT_BENCH_REPLICAS: '1'
+          CHAT_BENCH_REPLICA_WRITES: '1'
           CHAT_BENCH_ROOMS: '4'
           CHAT_BENCH_PER_ROOM: '1000'
           CHAT_BENCH_SAMPLES: '8'

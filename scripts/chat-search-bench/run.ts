@@ -395,7 +395,7 @@ test("compare authenticated Chat search against one PostgreSQL corpus", async t 
           cells += result.completed;
           assert.equal(result.censored, 0);
         } finally { metrics.close(); }
-      });
+      }, distribution);
       const expected = 2 * scopes.length * 3 * levels.length;
       assert.equal(cells, expected);
       report({ event: "complete", cells, censored: 0, expected, samplesPerCell: samples });

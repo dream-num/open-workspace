@@ -11,14 +11,60 @@ jobs:
   benchmark:
     runs-on: ubuntu-24.04
     timeout-minutes: 360
+    services:
+      postgres:
+        image: postgres:15
+        command: postgres -c shared_buffers=1GB -c maintenance_work_mem=512MB
+        env:
+          POSTGRES_USER: workspace
+          POSTGRES_PASSWORD: workspace
+          POSTGRES_DB: workspace
+        ports:
+          - 5432:5432
+        options: >-
+          --shm-size=1g --health-cmd "pg_isready -U workspace" --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/postgres
     steps:
       - uses: actions/checkout@v4
-      - name: Inspect benchmark host
+      - name: Record available resources
         run: |
-          df -hT / /mnt
+          df -hT /
           free -h
-          nproc
-          lsblk
-          for dir in /usr/share/dotnet /usr/local/lib/android /usr/share/swift /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost /opt/hostedtoolcache /opt/google /opt/az; do
-            du -sh "$dir" 2>/dev/null || true
-          done
+          lscpu | head -25
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --prefer-offline
+      - run: node scripts/modules.mjs
+      - name: Restore the matching native search engine
+        id: native
+        uses: actions/cache@v4
+        with:
+          path: engines/search/search.node
+          key: chat-capacity-linux-x64-search-v1-${{ hashFiles('engines/Cargo.lock', 'engines/Cargo.toml', 'engines/search/**') }}
+      - name: Build the native search engine
+        if: steps.native.outputs.cache-hit != 'true'
+        run: |
+          cargo build --manifest-path engines/Cargo.toml -p ow-engine-search --release --locked --target-dir "$RUNNER_TEMP/search-build"
+          cp "$RUNNER_TEMP/search-build/release/libow_engine_search.so" engines/search/search.node
+      - name: Check candidate order and visibility on a small corpus
+        if: hashFiles('scripts/chat-search-bench/run.ts') != ''
+        env:
+          CHAT_BENCH_ROOMS: '4'
+          CHAT_BENCH_PER_ROOM: '1000'
+          CHAT_BENCH_SAMPLES: '8'
+        run: node scripts/chat-search-bench/run.ts | tee "$RUNNER_TEMP/chat-search-smoke.log"
+        shell: bash
+      - name: Measure 100 rooms with 200,000 messages per room
+        if: hashFiles('scripts/chat-search-bench/run.ts') != ''
+        run: node scripts/chat-search-bench/run.ts | tee "$RUNNER_TEMP/chat-search-full.log"
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        if: always() && hashFiles('scripts/chat-search-bench/run.ts') != ''
+        with:
+          name: chat-search-measurements
+          path: ${{ runner.temp }}/chat-search-*.log
+          retention-days: 30

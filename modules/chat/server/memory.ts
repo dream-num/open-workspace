@@ -832,8 +832,9 @@ export function memoryChat(): ChatRepository {
       },
       providerEventsByIds: async (workspace, room, eventIds) => {
         if (!eventIds.length) return [];
+        const rooms = new Set(typeof room === "string" ? [room] : room);
         const wanted = new Set(eventIds);
-        return copy([...t().providerEvents.values()].filter((entry) => entry.workspace === workspace && entry.room === room && entry.redactedAt === undefined && wanted.has(entry.eventId)));
+        return copy([...t().providerEvents.values()].filter((entry) => entry.workspace === workspace && rooms.has(entry.room) && entry.redactedAt === undefined && wanted.has(entry.eventId)));
       },
       providerEdits: async (workspace, room, target) => [...t().providerEvents.values()]
         .filter((entry) => entry.workspace === workspace && entry.room === room && entry.target === target && entry.type === "edit")

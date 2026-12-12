@@ -201,6 +201,9 @@ export function organizationRepositoryContract(name: string, make: (people: { id
       { kind: "group", id: "g-all", name: "Everyone" },
     ]);
     assert.deepEqual((await store.groups("default")).map((entry) => [entry.name, entry.memberCount]), [["Engineering", 2], ["Everyone", 1], ["Operations", 1]]);
+    assert.deepEqual((await store.groups("default", ["g-ops", "g-eng", "g-eng", "absent"])).map((entry) => [entry.name, entry.memberCount]), [["Engineering", 2], ["Operations", 1]]);
+    assert.deepEqual(await store.groups("default", []), []);
+    assert.deepEqual(await store.groups("other", ["g-eng"]), []);
     await store.removeGroupMember("default", "g-eng", "group", "g-all");
     await store.removeGroup("default", "g-all");
     assert.deepEqual(await store.groupsOf("default", "u-ada"), ["g-eng"]);

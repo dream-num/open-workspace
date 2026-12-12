@@ -236,7 +236,12 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
       `, [workspace, entry.domain.toLowerCase(), entry.note ?? null, entry.addedBy, entry.addedAt]);
     },
     removeTrustedDomain: async (on, workspace, name) => ((await on.query("DELETE FROM workspace_trusted_domains WHERE workspace_id = $1 AND domain = $2", [workspace, name.toLowerCase()])).rowCount ?? 0) > 0,
-    groups: async (on, workspace) => (await on.query<GroupRow>(`SELECT ${groupColumns} WHERE workspace_groups.workspace_id = $1 ORDER BY lower(workspace_groups.name), workspace_groups.id`, [workspace])).rows.map(groupRow),
+    groups: async (on, workspace, groupIds) => {
+      const selected = groupIds ? " AND workspace_groups.id = ANY($2::text[])" : "";
+      const result = await on.query<GroupRow>(`SELECT ${groupColumns} WHERE workspace_groups.workspace_id = $1${selected} ORDER BY lower(workspace_groups.name), workspace_groups.id`,
+        groupIds ? [workspace, groupIds] : [workspace]);
+      return result.rows.map(groupRow);
+    },
     group: async (on, workspace, id) => {
       const [row] = (await on.query<GroupRow>(`SELECT ${groupColumns} WHERE workspace_groups.workspace_id = $1 AND workspace_groups.id = $2`, [workspace, id])).rows;
       return row && groupRow(row);

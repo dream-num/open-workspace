@@ -133,7 +133,10 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
     dgr.expression AS rule_expression, dgr.last_evaluated_at AS last_evaluated_at
     FROM workspace_groups
     LEFT JOIN workspace_dynamic_group_rules AS dgr ON dgr.workspace_id = workspace_groups.workspace_id AND dgr.group_id = workspace_groups.id`;
-  const groups = sql(`SELECT ${groupColumns} WHERE workspace_groups.workspace_id = ? ORDER BY workspace_groups.name COLLATE NOCASE, workspace_groups.id`);
+  const workspaceGroups = `SELECT ${groupColumns} WHERE workspace_groups.workspace_id = ?`;
+  const byGroupName = "ORDER BY workspace_groups.name COLLATE NOCASE, workspace_groups.id";
+  const groups = sql(`${workspaceGroups} ${byGroupName}`);
+  const selectedGroups = sql(`${workspaceGroups} AND workspace_groups.id IN (SELECT value FROM json_each(?)) ${byGroupName}`);
   const group = sql(`SELECT ${groupColumns} WHERE workspace_groups.workspace_id = ? AND workspace_groups.id = ?`);
   const groupByEmail = sql(`SELECT ${groupColumns} WHERE workspace_groups.workspace_id = ? AND lower(workspace_groups.email) = lower(?)`);
   const allGroupMemberEdges = sql("SELECT group_id, member_kind, member_id FROM workspace_group_members WHERE workspace_id = ?");
@@ -619,7 +622,10 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
     },
     putTrustedDomain: (workspace, entry: TrustedDomain) => void putTrustedDomain.run(workspace, entry.domain.toLowerCase(), entry.note ?? null, entry.addedBy, entry.addedAt),
     removeTrustedDomain: (workspace, name) => removeTrustedDomain.run(workspace, name.toLowerCase()).changes > 0,
-    groups: (workspace) => (groups.all(workspace) as GroupRow[]).map(groupRow),
+    groups: (workspace, groupIds) => {
+      const rows = groupIds ? selectedGroups.all(workspace, JSON.stringify(groupIds)) : groups.all(workspace);
+      return (rows as GroupRow[]).map(groupRow);
+    },
     group: (workspace, id) => {
       const row = group.get(workspace, id) as GroupRow | undefined;
       return row && groupRow(row);

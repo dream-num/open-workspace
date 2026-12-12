@@ -143,8 +143,8 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
       return found && member(found);
     },
     members: async (workspace, userIds) => {
-      const wanted = userIds && new Set(userIds);
-      return [...state.members.values()].filter((entry) => entry.workspace === workspace && (!wanted || wanted.has(entry.userId))).map(member).sort(byName);
+      const entries = userIds ? [...new Set(userIds)].map((id) => state.members.get(key(workspace, id))) : [...state.members.values()];
+      return entries.filter((entry) => entry !== undefined).filter((entry) => entry.workspace === workspace).map(member).sort(byName);
     },
     activeRoles: async (workspace, userIds) => {
       const roles = [];
@@ -309,7 +309,8 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
       state.trustedDomains.set(key(workspace, name), { workspace, ...structuredClone(entry), domain: name });
     },
     removeTrustedDomain: async (workspace, name) => state.trustedDomains.delete(key(workspace, name.toLowerCase())),
-    groups: async (workspace) => [...state.groups.values()].filter((entry) => entry.workspace === workspace)
+    groups: async (workspace, groupIds) => (groupIds ? [...new Set(groupIds)].map((id) => state.groups.get(id)) : [...state.groups.values()])
+      .filter((entry) => entry !== undefined).filter((entry) => entry.workspace === workspace)
       .map((entry) => {
         const dyn = state.dynamicGroupRules.get(entry.id);
         return {
@@ -318,7 +319,7 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
           ...(dyn ? { ruleExpression: dyn.expression, lastEvaluatedAt: dyn.lastEvaluatedAt } : {}),
         };
       }).sort(byName),
-    group: async (workspace, id) => (await store.groups(workspace)).find((entry) => entry.id === id),
+    group: async (workspace, id) => (await store.groups(workspace, [id]))[0],
     groupByEmail: async (workspace, email) => {
       const target = email.trim().toLowerCase();
       return (await store.groups(workspace)).find((entry) => entry.email?.toLowerCase() === target);

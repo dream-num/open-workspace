@@ -55,6 +55,10 @@ for (const engine of engines) test(`${engine}: the directory answers each caller
 
   // A member finds the organization, from the second character, by the start of a name or of a word of it.
   assert.deepEqual(found(await ok(search.id, { query: "gr" }, ada)), ["person:bob", "person:grace", "person:greta", "group:" + sales]);
+  // Resolving visible cells uses the same directory policy without expanding full group cards.
+  assert.deepEqual(found(await ok(search.id, { ids: [sales, "grace", "olga", "missing", "grace"] }, ada)), ["person:grace", "group:" + sales]);
+  assert.deepEqual(found(await ok(search.id, { ids: [], kinds: ["group"] }, ada)), []);
+  assert.deepEqual(found(await ok(search.id, { ids: [sales], kinds: ["group"] }, ada)), ["group:" + sales]);
   // PAT-10: by the start of the name and of the address, before Wen ever signed in.
   assert.deepEqual(found(await ok(search.id, { query: "we" }, ada)), ["person:wen"]);
   assert.deepEqual(found(await ok(search.id, { query: "wen.l" }, ada)), ["person:wen"]);
@@ -86,6 +90,7 @@ for (const engine of engines) test(`${engine}: the directory answers each caller
   assert.deepEqual(found(await tool(verasApp.headers, search.id, { query: "gr" })), ["person:grace"]);
   assert.deepEqual(found(await tool(verasApp.headers, search.id, { query: "gr", among: ["greta", "bob"], recent: ["ada"] })), ["person:grace"], "naming people never widens");
   assert.deepEqual(found(await tool(verasApp.headers, search.id, { query: "bob" })), []);
+  assert.deepEqual(found(await tool(verasApp.headers, search.id, { ids: ["grace", "bob", sales, "olga"] })), ["person:grace"]);
   // Someone hidden from her and someone who does not exist are answered alike.
   const hidden = await tool<{ people: DirectoryCard[] }>(verasApp.headers, get.id, { ids: ["bob"] });
   const missing = await tool<{ people: DirectoryCard[] }>(verasApp.headers, get.id, { ids: ["nobody-at-all"] });

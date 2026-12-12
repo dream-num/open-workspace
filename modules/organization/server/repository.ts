@@ -111,7 +111,7 @@ export interface OrganizationRepository extends AdminRoleRepository {
   putTrustedDomain(workspace: string, entry: TrustedDomain): Promise<void>;
   removeTrustedDomain(workspace: string, domain: string): Promise<boolean>;
 
-  groups(workspace: string): Promise<Group[]>;
+  groups(workspace: string, groupIds?: string[]): Promise<Group[]>;
   group(workspace: string, id: string): Promise<Group | undefined>;
   groupByEmail(workspace: string, email: string): Promise<Group | undefined>;
   putGroup(group: Omit<Group, "memberCount" | "membershipLocked" | "membershipLockSettings">): Promise<void>;

@@ -1142,7 +1142,15 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
     const provider = { workspace, userId: actor.id, accountLabel: mirror?.googleSync?.label ?? selectedCalendar ?? account.externalAccountLabel,
       endpointUrl: target.connection.endpointUrl, credential: await credentialFor(account, target.connection), addressRules: await resolveAddressRules(), fetch: deps.fetch };
     if (selectedCalendar && mirror?.googleSync && selectedCalendar !== mirror.googleSync.label) throw new WorkspaceError("conflict", "Connect a new account to change the selected Google calendar.");
+    const checkConsent = async () => {
+      const fresh = await resolveWriteTarget(context, accountId);
+      if (!fresh.ok || fresh.connection.kind !== "google" || !fresh.connection.abilities.readEvents ||
+          fresh.account.credentialSealed !== account.credentialSealed || fresh.account.externalAccountLabel !== account.externalAccountLabel) {
+        throw new WorkspaceError("forbidden", "The Google meeting synchronization permission changed.");
+      }
+    };
     if (enabled === true && !mirror?.googleSync?.enabled) {
+      const previous = mirror?.googleSync;
       const at = now();
       let name = provider.accountLabel;
       if (!mirror?.googleSync && !selectedCalendar) throw new WorkspaceError("invalid_input", "Select a writable Google calendar before enabling meeting synchronization.");
@@ -1154,16 +1162,23 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
       mirror = { ...(mirror ?? { id, workspace, owner: actor.id, primary: false, name: "Google · " + name, color: "#1a73e8", version: 1, createdAt: at }),
         updatedAt: at, organization: "none", googleSync: { accountId, ...mirror?.googleSync, label: provider.accountLabel, enabled: true } };
       await calendarRepository.atomically(async store => {
+        const current = await store.calendar(workspace, id);
+        if (JSON.stringify(current?.googleSync) !== JSON.stringify(previous)) {
+          throw new WorkspaceError("conflict", "The calendar synchronization changed during setup.");
+        }
         await store.putCalendar(mirror!);
+        // The calendar picker fetched the list outside this transaction. Roll back
+        // even a delayed write if the member replaced the grant in the meantime.
+        await checkConsent();
         await scheduleRefresh(context, accountId);
         await events.publish(context, coexistenceEvents.meetingsSynced.type, { enabled: true, changed: 0 }, { subject: id });
       });
     }
     if (!mirror?.googleSync?.enabled) throw new WorkspaceError("forbidden", "Enable private meeting synchronization for this calendar first.");
     const permitted = async (store = calendarRepository) => {
-      const fresh = await resolveWriteTarget(context, accountId);
+      await checkConsent();
       const current = await store.calendar(workspace, id);
-      if (!fresh.ok || fresh.connection.kind !== "google" || !fresh.connection.abilities.readEvents || fresh.account.externalAccountLabel !== account.externalAccountLabel || !current?.googleSync?.enabled || current.googleSync.label !== provider.accountLabel || current.owner !== actor.id)
+      if (!current?.googleSync?.enabled || current.googleSync.label !== provider.accountLabel || current.owner !== actor.id)
         throw new WorkspaceError("forbidden", "The Google meeting synchronization permission changed.");
     };
     let changed: number;

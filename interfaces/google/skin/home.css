@@ -29,9 +29,10 @@
 .ph-bar-start, .ph-bar-end { display: flex; align-items: center; }
 .ph-bar-start { gap: 4px; }
 .ph-bar-end { justify-content: flex-end; gap: 4px; padding-inline-end: 4px; }
-.ph-icon-button { display: inline-grid; place-items: center; flex: 0 0 auto; width: 40px; height: var(--ow-control-height-40); padding: 0; border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), color var(--ow-motion-duration-short) var(--ow-motion-easing); }
+.ph-icon-button { display: inline-grid; }
+.ph-icon-button, .ac-drawer-toggle { place-items: center; flex: 0 0 auto; width: 40px; height: var(--ow-control-height-40); padding: 0; border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), color var(--ow-motion-duration-short) var(--ow-motion-easing); }
 .ph .ph-icon-button { color: var(--ow-color-on-surface-variant); }
-.ph-icon-button:hover, .ph-language:hover { background: var(--ow-color-state-hover-variant); color: var(--ow-color-on-surface); }
+.ph-icon-button:hover, .ac-drawer-toggle:hover, .ph-language:hover { background: var(--ow-color-state-hover-variant); color: var(--ow-color-on-surface); }
 .ph-menu-button { margin: 0 4px; }
 .ph-logo { display: flex; align-items: center; height: var(--ow-control-height-48); padding-inline-end: 8px; color: inherit; text-decoration: none; }
 .ph-logo > span:last-child { padding-inline-start: 8px; font: var(--ow-font-weight-regular) var(--ow-font-size-22)/var(--ow-font-line-48) var(--ow-font-family-display); color: var(--ow-color-on-surface); white-space: nowrap; }
@@ -260,17 +261,17 @@
 .ph-planned-body .ph-planned-note { font-size: var(--ow-font-size-14); line-height: var(--ow-control-height-20); }
 
 :root[data-form-factor="mobile"] .ph-file-home { --ph-phone-bar: 108px; padding-bottom: calc(88px + env(safe-area-inset-bottom)); }
-:root[data-form-factor="mobile"] .ph-file-home .ph-bar { grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: 48px 48px; height: var(--ph-phone-bar); gap: 4px; padding: 0 8px 8px; }
-:root[data-form-factor="mobile"] .ph-bar.branded { grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: 48px 48px; height: 108px; gap: 4px; padding: 0 8px 8px; }
-:root[data-form-factor="mobile"] .ph-bar.branded .ph-logo { min-width: 0; padding: 0; }
-:root[data-form-factor="mobile"] .ph-bar.branded .ph-bar-start { min-width: 0; }
-:root[data-form-factor="mobile"] .ph-bar.branded .ph-bar-navigation { grid-column: 1 / -1; grid-row: 2; }
-:root[data-form-factor="mobile"] .ph-bar.branded .ph-bar-end { grid-column: 2; grid-row: 1; gap: 0; padding: 0; }
+/* Give search a full row on small screens, including products without a template gallery. */
+:root[data-form-factor="mobile"] :where(.ph-file-home) .ph-bar,
+:root[data-form-factor="mobile"] .ph-bar:where(.branded, :has(> .ph-search)) {
+  grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: 48px 48px; height: var(--ph-phone-bar, 108px); gap: 4px; padding: 0 8px 8px;
+  .ph-bar-start { min-width: 0; }
+  .ph-logo { min-width: 0; padding: 0; }
+  .ph-logo > span:last-child { display: block; overflow: hidden; text-overflow: ellipsis; }
+  .ph-bar-navigation, .ph-search { grid-column: 1 / -1; grid-row: 2; }
+  .ph-bar-end { grid-column: 2; grid-row: 1; gap: 0; padding: 0; }
+}
 :root[data-form-factor="mobile"] .ph-menu-button { flex-shrink: 0; margin: 0; }
-:root[data-form-factor="mobile"] .ph-file-home .ph-logo { min-width: 0; padding: 0; }
-:root[data-form-factor="mobile"] .ph-file-home .ph-logo > span:last-child { display: block; overflow: hidden; text-overflow: ellipsis; }
-:root[data-form-factor="mobile"] .ph-file-home .ph-search { grid-column: 1 / -1; grid-row: 2; }
-:root[data-form-factor="mobile"] .ph-file-home .ph-bar-end { grid-column: 2; grid-row: 1; gap: 0; padding: 0; }
 :root[data-form-factor="mobile"] .ph-drawer { position: static; width: 100%; visibility: visible; transform: none; transition: none; box-shadow: none; }
 :root[data-form-factor="mobile"] .ph-drawer > :is(a, button) { min-height: var(--ow-control-height-44); }
 :root[data-form-factor="mobile"] .ph-recent-head { top: var(--ph-phone-bar); }

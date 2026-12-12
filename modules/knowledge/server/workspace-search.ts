@@ -3,7 +3,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import type { KnowledgeAnswerInput, KnowledgeFilters, KnowledgePassage, KnowledgeSearchInput, KnowledgeSearchPage } from "@open-workspace/core/knowledge";
 import type { ResourceRef } from "@open-workspace/core/resource";
-import type { NativeKnowledgeHit, NativeKnowledgeSource, SharedFileAccess } from "@open-workspace/server-core/knowledge";
+import type { LinkedSourceAllowed, NativeKnowledgeHit, NativeKnowledgeSource, SharedFileAccess } from "@open-workspace/server-core/knowledge";
 import { type knowledgeService, passageId } from "./service.ts";
 
 type Index = Pick<ReturnType<typeof knowledgeService>, "get" | "search">;
@@ -49,12 +49,15 @@ export function workspaceSearch(index: Index, queries: ReadonlyMap<string, Nativ
     if (scope.person && !hit.people?.some(p => p.toLowerCase() === scope.person!.trim().toLowerCase())) return false;
     return !scope.place || !!hit.places?.some(p => samePlace(p, scope.place!));
   }
+  function allowed(workspace: string): LinkedSourceAllowed {
+    return async (module, place) => (!place || place.workspace === workspace) && await enabled(workspace, module, place ? [place] : []);
+  }
   async function native(id: string, context: ExecutionContext) {
     const [resource, key] = unpack("knowledge.source", id.slice(7), missing) as [ResourceRef, string];
     const provider = queries.get(resource.type);
     if (resource.workspace !== context.workspace || !provider || (await disabled(context.workspace)).has(provider.module) ||
       !await enabled(context.workspace, provider.module, [])) throw missing();
-    const hit = await provider.get(context, resource, key);
+    const hit = await provider.get(context, resource, key, allowed(context.workspace));
     if (!hit || !valid(hit, context.workspace, resource.type) || hit.key !== key || !samePlace(hit.resource, resource) ||
       !await enabled(context.workspace, provider.module, hit.places ?? [])) throw missing();
     return { hit, provider };
@@ -127,7 +130,7 @@ export function workspaceSearch(index: Index, queries: ReadonlyMap<string, Nativ
       const provider = providers.get(type);
       if (!provider) return { passages: [] };
       try {
-        const page = await provider.search(context, request);
+        const page = await provider.search(context, request, allowed(workspace));
         if (page.hits.length > count || page.nextCursor !== undefined && page.nextCursor === after) throw new Error("A native source returned an invalid page.");
         const accepted: KnowledgePassage[] = [];
         for (const hit of page.hits) {

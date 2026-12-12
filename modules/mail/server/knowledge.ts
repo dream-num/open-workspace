@@ -20,9 +20,10 @@ import {
 } from "@open-workspace/server-core/knowledge-query";
 import type { AccountAddresses, Memberships } from "@open-workspace/server-core/memberships";
 import { mailMessageRevision } from "./anchors.ts";
+import type { MailRepository } from "./repository.ts";
 
 const type = "mail.message";
-export function mailKnowledge(registry: CapabilityRegistry, verified?: AccountAddresses, members?: Memberships): NativeKnowledgeSource {
+export function mailKnowledge(registry: CapabilityRegistry, repository: MailRepository, verified?: AccountAddresses, members?: Memberships): NativeKnowledgeSource {
   async function current(context: ExecutionContext, mailbox: string, message: string) {
     const thread = await productRead<{ messages: MailMessage[] }>(registry, context, "mail.thread.get", { mailbox, message });
     const row = thread?.messages.find(item => item.id === message);
@@ -67,7 +68,15 @@ export function mailKnowledge(registry: CapabilityRegistry, verified?: AccountAd
   }
   return {
     module: "mail", placeTypes: ["mail.mailbox"],
-    async search(context, input) {
+    // A mailbox search has no indexed copy. Mixed queries still include the workspace replicas.
+    route: input => input.module === "mail" || input.type === type || input.place?.type === "mail.mailbox" ? "native" : "both",
+    indexingPlace: { type: "mail.mailbox", async ancestors(place) {
+      if (place.source || place.id !== place.id.trim().toLowerCase()) return;
+      if (await repository.sharedMailbox(place.workspace, place.id)) return [];
+      const bindings = await repository.bindings(place.workspace);
+      if (bindings.some(row => row.address === place.id && row.kind !== "organization-sender")) return [];
+    } },
+    async search(context, input, allowed) {
       if ((input.field && input.field !== "body") || (input.place && (input.place.workspace !== context.workspace || input.place.type !== "mail.mailbox"))) return { hits: [] };
       if (input.from !== undefined && input.to !== undefined && input.from >= input.to) return { hits: [] };
       const mail = await productRead<{ mailboxes: Mailbox[] }>(registry, context, "mail.mailbox.list", {});
@@ -81,6 +90,7 @@ export function mailKnowledge(registry: CapabilityRegistry, verified?: AccountAd
       for (const mailbox of boxes.filter(address => address >= box)) {
         let at = mailbox === box ? position : 0, skip = mailbox === box ? fragment : 0;
         for (;;) {
+          if (allowed && !await allowed("mail", { workspace: context.workspace, type: "mail.mailbox", id: mailbox })) break;
           const page = await productRead<MailPage>(registry, context, "mail.message.search", { mailbox, folder: "all", text: input.query.slice(0, 1000),
             ...(input.from !== undefined && { after: input.from }), ...(input.to !== undefined && { before: input.to }), limit: 20, position: at });
           if (!page?.messages.length) break;
@@ -97,11 +107,12 @@ export function mailKnowledge(registry: CapabilityRegistry, verified?: AccountAd
       }
       return { hits };
     },
-    async get(context, resource, key) {
+    async get(context, resource, key, allowed) {
       if (resource.workspace !== context.workspace || resource.type !== type) return;
       let ref: unknown;
       try { ref = JSON.parse(resource.id); } catch { return; }
       if (!Array.isArray(ref) || ref.length !== 2 || !ref.every(v => typeof v === "string")) return;
+      if (allowed && !await allowed("mail", { workspace: context.workspace, type: "mail.mailbox", id: ref[0] })) return;
       return (await current(context, ref[0], ref[1])).find(hit => hit.key === key);
     },
   };

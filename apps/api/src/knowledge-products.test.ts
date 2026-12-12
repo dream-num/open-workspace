@@ -179,6 +179,24 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": search op
   assert.deepEqual(received.bcc, []);
   assert.ok((await find("Alderhandoff", { module: "mail" }, bob)).length);
   assert.deepEqual(await find("Alderhandoff", { module: "mail", person: blind }, bob), [], "the recipient cannot find a blind copy through Knowledge");
+  const recipientBox = { workspace: "default", type: "mail.mailbox", id: bobBox };
+  const [recipientHit] = await find("Alderhandoff", { place: recipientBox }, bob);
+  assert.ok(recipientHit.id.startsWith("source."), "mail citations stay at their provider");
+  const scope = { module: "mail", place: recipientBox, expectedWorkspace: "default" };
+  const excluded = await ok("admin.indexing.change", { ...scope, enabled: false, expectedVersion: 0 }, admin);
+  assert.deepEqual(await find("Alderhandoff", {}, bob), []);
+  await denied(recipientHit, bob);
+  const notebook = await ok("knowledge.notebook.create", { title: "Renewals" }, bob);
+  const source = { notebookId: notebook.id, kind: "resource",
+    resource: { ...recipientHit.resource, id: JSON.stringify([bobBox.toUpperCase(), inbox.messages[0].id]) } };
+  assert.equal((await api.capability("knowledge.notebook.source.add", source, bob)).status, 404);
+  assert.ok((await find("Alderhandoff", { module: "mail" })).length, "the sender's mailbox remains available");
+  await ok("admin.indexing.change", { ...scope, enabled: true, expectedVersion: excluded.version }, admin);
+  assert.equal((await ok("knowledge.notebook.source.add", source, bob)).readable, true);
+  assert.deepEqual(await ok("knowledge.passage.get", { id: recipientHit.id }, bob), recipientHit);
+  await ok("mail.message.move", { mailbox: bobBox, messages: [inbox.messages[0].id], to: "trash" }, bob);
+  assert.deepEqual(await find("Alderhandoff", { module: "mail" }, bob), []);
+  await denied(recipientHit, bob);
   const contact = await ok("contacts.contact.create", { contact: { name: { full: "Arbor contact" }, emails: ["bob@example.com"] } });
   const contactHit = await indexed("Arbor", { module: "contacts", person: "bob" });
   assert.equal(href(contactHit), "#/contacts/" + contact.id);

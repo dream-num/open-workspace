@@ -25,6 +25,10 @@ Message rows show attachment names and accessible Drive files under the subject.
 
 ## Offers to others
 
+Workspace and agent searches (`knowledge.search`) query the caller's current mail provider. A Mail-only query skips the workspace keyword index. Mixed searches combine the live results with indexed content from other products. The search replicas keep no copy of a mailbox. A citation reopens its message with the caller's current access and excludes trash, spam and junk.
+
+An organization administrator can exclude a mailbox from Knowledge through `admin.indexing.change` with module `mail` and place type `mail.mailbox`. The place ID is the mailbox address in lowercase. A disabled mailbox receives no Knowledge search queries. This setting leaves direct Web Mail access unchanged.
+
 - `mail.*` capabilities and events for flows. Each capability declares its grantable acts and resources. Downloading a complete message as an `.eml` file requires `export` on the message. Sending as a mailbox and forwarding a message both reach recipients and their mail systems (AGP-024, AGP-025).
 - A writable mailbox advertises `stars`. `mail.message.star` sets one message's JMAP `$flagged`, IMAP `\Flagged`, Gmail `STARRED` or Microsoft Graph follow-up flag. OWS publishes `mail.message.starred` with the mailbox address, message ID and resulting flag after it changes the provider flag. A short-lived message reservation (migration 313) serializes callers across API nodes. Before writing the provider, OWS records the intended change and its event ID. A retry reads the flag back and commits that event and the reservation removal together. Changes made directly in other mail clients appear on the next read. A Flow consuming the event rechecks the mailbox's read permission as the employee who enabled it.
 - Sending as a person or a shared mailbox, checked as the caller

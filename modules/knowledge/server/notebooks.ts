@@ -349,7 +349,9 @@ export function knowledgeNotebooks(deps: NotebookDeps): Capability[] {
       }
       const parsed = parseMailRef(resource.id);
       if (parsed && capabilities) {
-        const [mailbox, messageId] = parsed;
+        // Mail resolves addresses case-insensitively. Use its address for the place check as well.
+        const [address, messageId] = parsed;
+        const mailbox = address.trim().toLowerCase();
         if (!await store.enabled(context.workspace, "mail", [{ workspace: context.workspace, type: "mail.mailbox", id: mailbox }])) {
           return { readable: false, passages: [] };
         }

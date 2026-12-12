@@ -6,6 +6,7 @@ import { filesRepositoryContract } from "@open-workspace/drive-server/testing";
 import { accountsRepositoryContract, appsRepositoryContract, browsersRepositoryContract, ssoRepositoryContract } from "@open-workspace/identity-server/testing";
 import { organizationRepositoryContract } from "@open-workspace/organization-server/testing";
 import { configRepositoryContract } from "@open-workspace/server-core/config/testing";
+import { checkingLiveCredentials } from "@open-workspace/server-core/identity";
 import { subscriptionRepositoryContract } from "@open-workspace/server-core/subscriptions/testing";
 import { clusterRepositoryContract } from "@open-workspace/server-core/cluster/testing";
 import { outboxContract } from "@open-workspace/server-core/events/testing";
@@ -68,6 +69,28 @@ async function fresh(options: PostgresOptions = {}) {
   opened.push(database);
   return database;
 }
+
+test("live credential batches preserve expiry, membership and fresh revocation reads", async () => {
+  const database = await fresh();
+  const accounts = postgresAccounts(database);
+  const organization = postgresOrganization(database);
+  for (const user of ["ada", "bea"]) {
+    await accounts.putUser({ id: user, name: user }, 1, true);
+    await accounts.putSession(user, user, 1, 100);
+    await organization.putMember("default", user, "member", "active", "test", 1);
+  }
+  await accounts.signOut("default", "ada", 20);
+  await checkingLiveCredentials.run(true, async () => {
+    const holders = await Promise.all([accounts.session("ada", 99), accounts.session("ada", 100), accounts.session("bea", 99)]);
+    assert.deepEqual(holders.map(holder => holder?.user.id), ["ada", undefined, "bea"]);
+    const members = await Promise.all(["bea", "absent", "ada"].map(user => organization.membershipsOf(user)));
+    assert.deepEqual(members.map(rows => rows.map(row => row.workspace)), [["default"], [], ["default"]]);
+    assert.deepEqual(await Promise.all(["ada", "bea"].map(user => accounts.signedOutAt("default", user))), [20, undefined]);
+    await accounts.removeSession("ada");
+    assert.equal(await accounts.session("ada", 99), undefined);
+    assert.equal((await accounts.session("bea", 99))?.user.id, "bea");
+  });
+});
 
 meetRepositoryContract("postgres", async () => postgresMeet(await fresh()));
 filesRepositoryContract("postgres", async () => {

@@ -2,6 +2,7 @@ import type { ConfigScope } from "@open-workspace/core/configuration";
 import { placePairs, type ConfigRepository, type StoredExceptionOrder, type StoredSetting } from "@open-workspace/server-core/config/repository";
 import type { ExceptionOrderRow, SettingRow } from "../schema/config.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
+import { credentialReads } from "./credential-reads.ts";
 
 const setting = (row: SettingRow): StoredSetting => ({
   scope: row.scope as ConfigScope, scopeId: row.scope_id, key: row.key, value: row.value, lock: row.lock,
@@ -15,6 +16,11 @@ const values = (entry: StoredSetting) => [entry.scope, entry.scopeId, entry.key,
 const columns = "scope, scope_id, key, value, lock, version, changed_by, changed_at";
 
 export function postgresConfig(database: PostgresDatabase): ConfigRepository {
+  const settings = credentialReads(database.primary, async (on, place, keys) => {
+    const [scope, id] = JSON.parse(place) as [string, string];
+    const { rows } = await on.query<SettingRow>("SELECT * FROM config_values WHERE scope = $1 AND scope_id = $2 AND key = ANY($3::text[])", [scope, id, keys]);
+    return new Map(rows.map(row => [row.key, setting(row)]));
+  });
   return repositoryOf<ConfigRepository>(database, {
     list: async (on, scope, scopeId) => (await on.query<SettingRow>("SELECT * FROM config_values WHERE scope = $1 AND scope_id = $2 ORDER BY key", [scope, scopeId])).rows.map(setting),
     async listAt(on, places) {
@@ -24,8 +30,7 @@ export function postgresConfig(database: PostgresDatabase): ConfigRepository {
       return result.rows.map(setting);
     },
     async get(on, scope, scopeId, key) {
-      const [row] = (await on.query<SettingRow>("SELECT * FROM config_values WHERE scope = $1 AND scope_id = $2 AND key = $3", [scope, scopeId, key])).rows;
-      return row && setting(row);
+      return settings(on, JSON.stringify([scope, scopeId]), key);
     },
     async put(on, entry) {
       await on.query(`

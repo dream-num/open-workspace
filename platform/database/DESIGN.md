@@ -68,6 +68,8 @@ The same-engine migration helpers upgrade the SDK's own schema versions. The Exc
 
 ## Writer admission (RT1)
 
+During live credential rechecks, simultaneous standalone PostgreSQL reads of sessions, memberships, deployment administrators, organization sign-outs and scoped configuration share primary queries. Each caller applies its own session expiry time. A batch stops accepting requests before its query begins. Reads through a transaction keep that transaction's connection and visibility.
+
 Before acquiring a connection, each process admits up to four writers for a single declared partition. A smaller pool reserves room for a reader and, when possible, an unrelated writer. Each successor rejoins the global queue at its tail on commit or rollback. Multi-part and whole-store transactions still enter the ordinary queue. PostgreSQL takes the same ordered locks in every case. [Decision 0101](../../docs/decisions/0101-chat-live-delivery.md) describes the cursor constraint.
 
 ## Settled

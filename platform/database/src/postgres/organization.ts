@@ -1,4 +1,5 @@
 import { rewriteSubtreePath } from "@open-workspace/core/departments";
+import { credentialReads } from "./credential-reads.ts";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { GroupRole } from "@open-workspace/core/groups";
 import type { GroupMember } from "@open-workspace/core/organization";
@@ -40,6 +41,20 @@ const holding = (start: string) => `
 `;
 
 export function postgresOrganization(database: PostgresDatabase): OrganizationRepository {
+  const memberships = credentialReads(database.primary, async (on, _partition, users) => {
+    const { rows } = await on.query<MembershipOf & { user_id: string }>(`
+      SELECT memberships.user_id, memberships.workspace_id AS workspace, workspaces.name, memberships.role, memberships.state
+      FROM memberships JOIN workspaces ON workspaces.id = memberships.workspace_id
+      WHERE memberships.user_id = ANY($1::text[]) ORDER BY memberships.joined_at, workspaces.id
+    `, [users]);
+    const byUser = new Map<string, MembershipOf[]>();
+    for (const { user_id, ...membership } of rows) {
+      const current = byUser.get(user_id);
+      if (current) current.push(membership);
+      else byUser.set(user_id, [membership]);
+    }
+    return byUser;
+  });
   const store = repositoryOf<OrganizationRepository>(database, {
     organization: async (on, id) => {
       const [row] = (await on.query<OrganizationRow>("SELECT * FROM workspaces WHERE id = $1", [id])).rows;
@@ -57,10 +72,7 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
     async setGroupMembers(on, id, visibility) { await on.query("UPDATE workspaces SET group_members = $1 WHERE id = $2", [visibility, id]); },
     async rename(on, id, name) { await on.query("UPDATE workspaces SET name = $1 WHERE id = $2", [name, id]); },
     openOrganizations: async (on) => (await on.query<{ id: string }>("SELECT id FROM workspaces WHERE join_policy = 'anyone' ORDER BY created_at, id")).rows.map((row) => row.id),
-    membershipsOf: async (on, userId) => (await on.query<MembershipOf>(`
-      SELECT memberships.workspace_id AS workspace, workspaces.name, memberships.role, memberships.state FROM memberships
-      JOIN workspaces ON workspaces.id = memberships.workspace_id WHERE memberships.user_id = $1 ORDER BY memberships.joined_at, workspaces.id
-    `, [userId])).rows,
+    membershipsOf: async (on, userId) => await memberships(on, "", userId) ?? [],
     member: async (on, workspace, userId) => {
       const [row] = (await on.query<MemberRow>(`SELECT ${memberColumns} WHERE memberships.workspace_id = $1 AND memberships.user_id = $2`, [workspace, userId])).rows;
       return row && memberRow(row);

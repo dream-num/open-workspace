@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { Principal } from "@open-workspace/core/api";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import { readLiveClientMessage, typeMatches, type LiveServerMessage } from "@open-workspace/core/live";
+import { LIVE_PING_SECONDS, readLiveClientMessage, typeMatches, type LiveServerMessage } from "@open-workspace/core/live";
 import type { WorkspaceRole } from "@open-workspace/core/organization";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { Authorization } from "../authorization.ts";
@@ -39,6 +39,7 @@ function peer() {
 }
 
 function workspace({ beforeCheck, readChecks, ...options }: {
+  now?(): number;
   maxReplay?: number;
   beforeCheck?(resource: ResourceRef, context: ExecutionContext): Promise<void>;
   readChecks?: Authorization["readChecks"];
@@ -384,6 +385,207 @@ test("a role that changes changes what is sent", async () => {
   assert.deepEqual(hedy.end.events(), []);
 });
 
+test("live rechecks bound concurrent identity work and keep going past a slow credential", async () => {
+  const { hub } = workspace();
+  const total = 400;
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  let started = 0, active = 0, peak = 0;
+  for (let i = 0; i < total; i++) {
+    const principal = person(String(i));
+    hub.open(principal, peer(), {
+      channel: "page", credentials: String(i),
+      async again() {
+        started++;
+        peak = Math.max(peak, ++active);
+        if (!i) await held;
+        else await Promise.resolve();
+        active--;
+        return principal;
+      },
+    });
+  }
+  const rechecking = hub.recheck();
+  try {
+    await settle();
+    assert.equal(started, total);
+    assert.ok(peak > 1 && peak < total);
+    assert.equal(active, 1);
+  } finally {
+    release();
+    await rechecking;
+    hub.close();
+  }
+});
+
+test("expired live and replay readers wait and are checked again after a saturated recheck", async () => {
+  let time = 0;
+  const { hub, publish, connect, readable } = workspace({ now: () => time });
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  for (let i = 0; i < 128; i++) {
+    const principal = person(String(i));
+    hub.open(principal, peer(), { channel: "page", credentials: String(i), again: async () => { await held; return principal; } });
+  }
+  const live = connect(person("ada", "admin"));
+  const replay = connect(person("bea"));
+  readable.add("ada:n1").add("bea:n1");
+  live.say({ type: "subscribe", types: ["notes.*"] });
+  await publish("ada", "notes.note.added", "first", "n1");
+  await settle();
+  const last = (live.end.messages.at(-1) as { event: { id: string } }).event.id;
+  const rechecking = hub.recheck();
+  try {
+    time = 5_000;
+    await publish("ada", "notes.note.changed", "second", "n1");
+    replay.say({ type: "subscribe", types: ["notes.note.*"], after: last });
+    await settle();
+    assert.deepEqual(live.end.events(), ["first"]);
+    assert.deepEqual(replay.end.events(), []);
+    live.now.principal = undefined;
+    release();
+    await rechecking;
+    await settle();
+    assert.equal(live.end.messages.at(-1)?.type, "error");
+    assert.deepEqual(live.end.events(), ["first"]);
+    assert.deepEqual(replay.end.events(), ["second"]);
+  } finally {
+    release();
+    await rechecking;
+    hub.close();
+  }
+});
+
+test("an identity that expires during the resource lookup needs a new read decision", async () => {
+  let time = 0, batches = 0;
+  const { publish, connect } = workspace({
+    now: () => time,
+    readChecks(_resource, readers) {
+      batches++;
+      const allowed = batches === 1;
+      time = 5_000;
+      return readers.map(() => Promise.resolve(allowed));
+    },
+  });
+  const readers = [connect(person("ada")), connect(person("bea"))];
+  for (const reader of readers) reader.say({ type: "subscribe", types: ["notes.note.*"] });
+  await publish("ada", "notes.note.changed", "after revocation", "n1");
+  await settle();
+  assert.equal(batches, 2);
+  assert.deepEqual(readers.map(reader => reader.end.events()), [[], []]);
+});
+
+test("a stalled credential lookup times out and its waiting delivery sends no data", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let time = 0;
+  const { hub, publish } = workspace({ now: () => time });
+  let release!: () => void, started!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const checking = new Promise<void>(resolve => { started = resolve; });
+  const end = peer();
+  const ada = person("ada", "owner");
+  const connection = hub.open(ada, end, { channel: "page", credentials: "ada", again: async () => {
+    started(); await held; return ada;
+  } })!;
+  connection.receive(JSON.stringify({ type: "subscribe", types: ["notes.*"] }));
+  try {
+    time = 5_000;
+    await publish("ada", "notes.board.cleared", "waiting for identity");
+    await checking;
+    t.mock.timers.tick(LIVE_PING_SECONDS * 1000);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.deepEqual(end.messages.map(message => message.type), ["reset"]);
+    assert.equal(end.state.closed?.code, 1013);
+  } finally { release(); hub.close(); }
+});
+
+test("refreshing a valid session cannot renew an older conversation read decision", async () => {
+  let time = 0, batches = 0;
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const { hub, publish, connect } = workspace({
+    now: () => time,
+    readChecks(_resource, readers) {
+      batches++;
+      const allowed = batches === 1;
+      return readers.map(async () => { if (allowed) await held; return allowed; });
+    },
+  });
+  const readers = [connect(person("ada")), connect(person("bea"))];
+  for (const reader of readers) reader.say({ type: "subscribe", types: ["notes.note.*"] });
+  await publish("ada", "notes.note.changed", "removed during read", "n1");
+  await settle();
+  time = 4_000;
+  await hub.recheck();
+  time = 6_000;
+  release();
+  await settle();
+  assert.equal(batches, 2);
+  assert.deepEqual(readers.map(reader => reader.end.events()), [[], []]);
+});
+
+test("deliveries retry expired read decisions until a fresh result or the heartbeat deadline", async () => {
+  for (const recovers of [true, false]) {
+    let time = 0, batches = 0;
+    const { publish, connect } = workspace({
+      now: () => time,
+      readChecks(_resource, readers) {
+        batches++;
+        if (!recovers || batches <= 2) time += 5_000;
+        return readers.map(() => Promise.resolve(true));
+      },
+    });
+    const readers = [connect(person("ada")), connect(person("bea"))];
+    for (const reader of readers) reader.say({ type: "subscribe", types: ["notes.note.*"] });
+    await publish("ada", "notes.note.changed", "visible", "n1");
+    await settle();
+    for (const reader of readers) {
+      assert.deepEqual(reader.end.events(), recovers ? ["visible"] : []);
+      assert.equal(reader.end.state.closed?.code, recovers ? undefined : 1013);
+    }
+    assert.equal(batches, recovers ? 3 : LIVE_PING_SECONDS / 5);
+  }
+});
+
+test("an identity lookup admitted after a delivery deadline cannot start a resource read", async () => {
+  let time = 0, release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const { hub, connect, publish, questions } = workspace({ now: () => time });
+  for (let i = 0; i < 128; i++) {
+    const principal = person(String(i));
+    hub.open(principal, peer(), { channel: "page", credentials: String(i), again: async () => { await held; return principal; } });
+  }
+  const reader = connect(person("ada"));
+  reader.say({ type: "subscribe", types: ["notes.*"] });
+  time = 5_000;
+  const rechecking = hub.recheck();
+  try {
+    await publish("ada", "notes.note.changed", "late", "n1");
+    await settle();
+    time += LIVE_PING_SECONDS * 1000;
+    release();
+    await rechecking;
+    await settle();
+    assert.equal(questions(), 0);
+    assert.deepEqual(reader.end.messages.map(message => message.type), ["reset"]);
+  } finally { release(); await rechecking; hub.close(); }
+});
+
+test("the last clock check follows frame preparation and the peer buffer check", async () => {
+  let time = 0;
+  const { hub, publish, readable, questions } = workspace({ now: () => time });
+  const reader = peer(), ada = person("ada");
+  readable.add("ada:n1");
+  reader.buffered = () => { time = 5_000; readable.delete("ada:n1"); return 0; };
+  const connection = hub.open(ada, reader, { channel: "page", credentials: "ada", again: async () => ada })!;
+  connection.receive(JSON.stringify({ type: "subscribe", types: ["notes.*"] }));
+  await publish("ada", "notes.note.changed", "withdrawn", "n1");
+  await settle();
+  assert.equal(questions(), 2);
+  assert.deepEqual(reader.messages, []);
+  hub.close();
+});
+
 test("a connection that falls behind is told to reload and closed", async () => {
   const { publish, readable, connect } = workspace();
   readable.add("grace:n1");
@@ -394,6 +596,23 @@ test("a connection that falls behind is told to reload and closed", async () => 
   await settle();
   assert.deepEqual(grace.end.messages.map((message) => message.type), ["reset"]);
   assert.equal(grace.end.state.closed?.code, 1013);
+});
+
+test("a stalled reader is reset when its pending application deliveries reach the limit", async () => {
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const { publish, readable, connect } = workspace({ beforeCheck: () => held });
+  readable.add("grace:n1");
+  const grace = connect(person("grace"));
+  grace.say({ type: "subscribe", types: ["notes.note.*"] });
+  try {
+    for (let i = 0; i < 65; i++) await publish("ada", "notes.note.added", String(i), "n1");
+    await settle();
+    assert.equal(grace.end.state.closed?.code, 1013);
+    assert.deepEqual(grace.end.messages.map(message => message.type), ["reset"]);
+  } finally { release(); }
+  await settle();
+  assert.deepEqual(grace.end.events(), []);
 });
 
 test("the bus is listened to while a connection is open, and the record shows what each was sent", async () => {

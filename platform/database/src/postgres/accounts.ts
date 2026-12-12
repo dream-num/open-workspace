@@ -7,12 +7,30 @@ import {
   type ActivationCodeDbRow, type PersonalOnboardingDbRow, type UserAvatarDbRow, type UserProfileDbRow,
 } from "../schema/onboarding.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
+import { credentialReads } from "./credential-reads.ts";
 
 interface UserRow { id: string; name: string; email: string | null; picture: string | null }
 const person = (row: UserRow | undefined): User | undefined =>
   row && { id: row.id, name: row.name, email: row.email ?? undefined, picture: row.picture ?? undefined };
 
 export function postgresAccounts(database: PostgresDatabase): AccountsRepository {
+  const sessions = credentialReads(database.primary, async (on, _partition, ids) => {
+    const { rows } = await on.query<UserRow & { session: string; email_verified: number; workspace_id: string | null; signed_in_at: string; seen_at: string | null; method: string | null; expires_at: string }>(`
+      SELECT sessions.id AS session, users.id, users.name, users.email, users.picture, users.email_verified,
+        sessions.workspace_id, sessions.created_at AS signed_in_at, sessions.seen_at, sessions.method, sessions.expires_at
+      FROM sessions JOIN users ON users.id = sessions.user_id WHERE sessions.id = ANY($1::text[])
+    `, [ids]);
+    return new Map(rows.map(row => [row.session, row]));
+  });
+  const signOuts = credentialReads(database.primary, async (on, workspace, users) => {
+    const { rows } = await on.query<{ user_id: string; signed_out_at: string }>(
+      "SELECT user_id, signed_out_at FROM member_sign_outs WHERE workspace_id = $1 AND user_id = ANY($2::text[])", [workspace, users]);
+    return new Map(rows.map(row => [row.user_id, Number(row.signed_out_at)]));
+  });
+  const administrators = credentialReads(database.primary, async (on, _partition, users) => {
+    const { rows } = await on.query<{ user_id: string }>("SELECT user_id FROM administrators WHERE user_id = ANY($1::text[])", [users]);
+    return new Map(rows.map(row => [row.user_id, true]));
+  });
   return repositoryOf<AccountsRepository>(database, {
     // Accounts of the workspace's own (K7).
     async ownAccount(on, email) {
@@ -147,18 +165,15 @@ export function postgresAccounts(database: PostgresDatabase): AccountsRepository
         ON CONFLICT (workspace_id, user_id) DO UPDATE SET signed_out_at = GREATEST(member_sign_outs.signed_out_at, excluded.signed_out_at)`, [workspace, userId, at]);
     },
     async signedOutAt(on, workspace, userId) {
-      const [row] = (await on.query<{ signed_out_at: string }>("SELECT signed_out_at FROM member_sign_outs WHERE workspace_id = $1 AND user_id = $2", [workspace, userId])).rows;
-      return row && Number(row.signed_out_at);
+      return signOuts(on, workspace, userId);
     },
     async sessionsOf(on, userId, now) {
       return (await on.query<SessionDbRow>(`SELECT ${sessionColumns} FROM sessions WHERE user_id = $1 AND expires_at > $2 ORDER BY created_at DESC, id`, [userId, now])).rows.map(sessionRow);
     },
     async session(on, id, now) {
-      const [row] = (await on.query<UserRow & { email_verified: number; workspace_id: string | null; signed_in_at: number; seen_at: number | string | null; method: string | null }>(`
-        SELECT users.id, users.name, users.email, users.picture, users.email_verified, sessions.workspace_id, sessions.created_at AS signed_in_at, sessions.seen_at, sessions.method FROM sessions
-        JOIN users ON users.id = sessions.user_id WHERE sessions.id = $1 AND sessions.expires_at > $2
-      `, [id, now])).rows;
-      return row && { user: person(row)!, emailVerified: Boolean(row.email_verified), ...(row.workspace_id ? { workspace: row.workspace_id } : {}), signedInAt: Number(row.signed_in_at),
+      const row = await sessions(on, "", id);
+      if (!row || !(Number(row.expires_at) > now)) return undefined;
+      return { user: person(row)!, emailVerified: Boolean(row.email_verified), ...(row.workspace_id ? { workspace: row.workspace_id } : {}), signedInAt: Number(row.signed_in_at),
         ...(row.seen_at === null ? {} : { seenAt: Number(row.seen_at) }), ...(row.method ? { method: row.method as SignInWay } : {}) };
     },
     async setSessionWorkspace(on, id, workspace) { await on.query("UPDATE sessions SET workspace_id = $1 WHERE id = $2", [workspace, id]); },
@@ -188,7 +203,7 @@ export function postgresAccounts(database: PostgresDatabase): AccountsRepository
       await on.query("UPDATE administrators SET user_id = $1 WHERE email = $2 AND user_id IS NULL", [userId, email.toLowerCase()]);
     },
     hasAdministratorSignIn: async on => !!(await on.query(administratorSignIn)).rowCount,
-    isAdministrator: async (on, userId) => (await on.query("SELECT 1 FROM administrators WHERE user_id = $1", [userId])).rowCount! > 0,
+    isAdministrator: async (on, userId) => await administrators(on, "", userId) ?? false,
     agentAccount: async (on, workspace, id) => {
       const row = (await on.query<AgentAccountRow>(`${agentAccountSelect} WHERE a.workspace_id = $1 AND a.id = $2`, [workspace, id])).rows[0];
       return row && agentAccountRow(row);

@@ -51,6 +51,7 @@ export function serveLive(context: ServerContext, options: {
     // The connection may fail while who is calling is asked.
     socket.on("error", () => socket.destroy());
     const own = fromOwnPage(request, page, trustedProxy);
+    const checkedAt = performance.now();
     const principal = own ? await identify(request).catch((error: unknown) => { app.log.error(error); return undefined; }) : undefined;
     if (socket.destroyed) return;
     const websocket = acceptWebSocket(request, socket, head, { protocols: [LIVE_PROTOCOL], maxMessageBytes: LIVE_LIMITS.bytes });
@@ -68,7 +69,7 @@ export function serveLive(context: ServerContext, options: {
       send: (text) => { websocket.send(text); },
       buffered: () => websocket.buffered,
       close: (code, reason) => websocket.close(code, reason),
-    }, { channel: request.headers.authorization ? "http" : "page", credentials, again: () => identify(request) });
+    }, { channel: request.headers.authorization ? "http" : "page", credentials, checkedAt, again: () => identify(request) });
     if (!connection) return;
     // A connection that has not answered the last ping by the next one is gone.
     let answered = true;

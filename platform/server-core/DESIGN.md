@@ -128,6 +128,10 @@ A person's own agent is asked here like an app (AP3 step 6, #480): its request n
 
 ## Live delivery (RT1)
 
+The live hub checks at most 128 distinct credentials concurrently. Live and replayed events wait if the last successful identity lookup started at least five seconds ago. Delivery and periodic rechecks share in-flight work for the same credential. After a refresh, delivery asks the resource authorization service again. A refused identity closes the connection. A refresh that fails or takes too long triggers a reset so the client can reconnect and reload.
+
+A session refresh cannot extend a resource decision. In the same turn that writes an event, the hub checks the identity used for the decision and the five-second deadlines of both lookups. A reader whose decision expires during a lookup can retry within one heartbeat. No event is written while authorization is pending. A waiting credential lookup times out after one heartbeat. A connection that accumulates more than 64 pending deliveries receives a reset and reloads from the application.
+
 Each event groups only readers ready in the same microtask. The authorization port can return independent decisions in request order, with the usual single check for other resolvers. An optional [Rust index](../../engines/DESIGN.md) narrows candidates. Every candidate still passes the same gates. An API process can discard and rebuild the index by reconnecting clients. [Decision 0101](../../docs/decisions/0101-chat-live-delivery.md) covers failure and deployment.
 
 ## The bus between machines (N3)

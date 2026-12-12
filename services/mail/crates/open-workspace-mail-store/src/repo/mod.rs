@@ -157,10 +157,6 @@ impl MailStore {
         let blob_key = blob_key_for_sha256(&sha256, use_zstd);
         let now = Self::now_ms();
 
-        self.blobs
-            .put_if_absent(&blob_key, Bytes::from(payload_vec))
-            .await?;
-
         let sql = "INSERT INTO mail_blobs (blob_key, sha256, compression, raw_size, stored_size, ref_count, unreferenced_at, created_at)
                    VALUES ($1, $2, $3, $4, $5, 1, NULL, $6)
                    ON CONFLICT (blob_key) DO UPDATE SET ref_count = mail_blobs.ref_count + 1, unreferenced_at = NULL";
@@ -192,6 +188,20 @@ impl MailStore {
                     .await
                     .map_err(db_err)?;
             }
+        }
+
+        // Write physical bytes AFTER committing the DB ref-count claim so a
+        // concurrent `gc_sweep_unreferenced` holding the row/write lock across
+        // its DELETE + object removal can never unlink a freshly re-referenced blob.
+        if let Err(err) = self
+            .blobs
+            .put_if_absent(&blob_key, Bytes::from(payload_vec))
+            .await
+        {
+            let _ = self
+                .release_blob_refs(std::slice::from_ref(&blob_key), now)
+                .await;
+            return Err(err);
         }
 
         Ok(StoredBlobInfo {
@@ -399,27 +409,49 @@ impl MailStore {
 
         let mut deleted = 0u64;
         for key in candidates {
-            self.blobs.delete(&key).await?;
-            let rows_affected = match &self.db {
+            // Atomically claim the unreferenced row inside a transaction before
+            // unlinking the physical object so concurrent `store_blob` calls for
+            // the same SHA-256 content either block until unlink completes (and
+            // then rewrite via `put_if_absent`) or commit first (causing
+            // `rows_affected == 0` here so GC skips unlinking).
+            let delete_sql = "DELETE FROM mail_blobs
+                              WHERE blob_key = $1 AND ref_count = 0
+                                AND unreferenced_at IS NOT NULL AND unreferenced_at <= $2";
+            match &self.db {
                 DbPool::Sqlite(pool) => {
-                    sqlx::query("DELETE FROM mail_blobs WHERE blob_key = $1 AND ref_count = 0")
+                    let mut tx = pool.begin().await.map_err(db_err)?;
+                    let rows_affected = sqlx::query(delete_sql)
                         .bind(&key)
-                        .execute(pool)
+                        .bind(cutoff)
+                        .execute(&mut *tx)
                         .await
                         .map_err(db_err)?
-                        .rows_affected()
+                        .rows_affected();
+                    if rows_affected > 0 {
+                        self.blobs.delete(&key).await?;
+                        tx.commit().await.map_err(db_err)?;
+                        deleted += 1;
+                    } else {
+                        let _ = tx.rollback().await;
+                    }
                 }
                 DbPool::Postgres(pool) => {
-                    sqlx::query("DELETE FROM mail_blobs WHERE blob_key = $1 AND ref_count = 0")
+                    let mut tx = pool.begin().await.map_err(db_err)?;
+                    let rows_affected = sqlx::query(delete_sql)
                         .bind(&key)
-                        .execute(pool)
+                        .bind(cutoff)
+                        .execute(&mut *tx)
                         .await
                         .map_err(db_err)?
-                        .rows_affected()
+                        .rows_affected();
+                    if rows_affected > 0 {
+                        self.blobs.delete(&key).await?;
+                        tx.commit().await.map_err(db_err)?;
+                        deleted += 1;
+                    } else {
+                        let _ = tx.rollback().await;
+                    }
                 }
-            };
-            if rows_affected > 0 {
-                deleted += 1;
             }
         }
         Ok(deleted)

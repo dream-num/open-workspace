@@ -37,7 +37,7 @@ test("an administrator verifies the search connection, watches synchronization a
     await expect(region("OCR mode").locator(".ad-value")).toHaveText("Off");
     await expect(region("Document Intelligence endpoint")).toHaveCount(0);
     await expect(region("Local OCR model")).toHaveCount(0);
-    await expect(ocr.getByRole("button", { name: "Test OCR connection" })).toHaveCount(0);
+    await expect(ocr.getByRole("button", { name: "Test OCR connection" })).toBeDisabled();
     await setting("OCR mode", "local");
     await expect(region("Local OCR model").locator(".ad-value")).toHaveText("Small");
     await expect(ocr.getByRole("rowheader")).toHaveText(["Tiny", "Small", "Medium"]);

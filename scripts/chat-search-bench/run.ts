@@ -129,7 +129,8 @@ async function matrix(backend: Backend, fixture: Fixture, read: Call) {
           report({ ...dimensions, elapsedMs: decimal(elapsed), error: String(failure), timeoutMs });
           throw failure;
         }
-        report({ ...dimensions, elapsedMs: decimal(elapsed), requestsPerSecond: decimal(times.length * 1000 / elapsed), ...distribution(times) });
+        const requestsPerSecond = Number((times.length * 1000 / elapsed).toPrecision(5));
+        report({ ...dimensions, elapsedMs: decimal(elapsed), requestsPerSecond, ...distribution(times) });
       }
     }
   }

@@ -1,4 +1,6 @@
 //! Keyword ranking over pre-segmented words and opaque filter tokens.
+#[cfg(feature = "chat-bench")]
+mod chat;
 mod index_manager;
 mod query;
 mod schema;

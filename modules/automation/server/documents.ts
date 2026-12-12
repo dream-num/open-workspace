@@ -31,7 +31,7 @@ import type { Capability, CapabilityRegistry } from "@open-workspace/server-core
 import { agentCall } from "@open-workspace/server-core/agents";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import type { Events } from "@open-workspace/server-core/events";
-import type { ITimeService } from "@open-workspace/intl/time";
+import { epochMilliseconds, type ITimeService } from "@open-workspace/intl/time";
 import type { ServiceAccounts } from "@open-workspace/server-core/service-accounts";
 import type { Tasks } from "@open-workspace/server-core/tasks";
 import type { AutomationRepository, DocumentFlow, DocumentRun, RunActor } from "./repository.ts";
@@ -637,7 +637,8 @@ export function documentCapabilities(options: DocumentOptions) {
       workflowInput = undefined;
     }
     const kept: DocumentRun = {
-      id: randomUUID(), flow: flow.id, workspace: context.workspace, revision, mode: input.mode, state: "queued", at: Date.now(),
+      id: randomUUID(), flow: flow.id, workspace: context.workspace, revision, mode: input.mode, state: "queued",
+      at: options.time ? epochMilliseconds(options.time.now()) : Date.now(),
       correlationId: context.correlationId ?? context.requestId, actor: input.mode === "live" ? flow.enabledBy! : { id: context.actor.id, name: context.actor.name },
       ...(reportProposer && { reviewActivation: flow.service!.reviewActivation, reportProposer }), ...(workflowInput !== undefined ? { input: workflowInput } : {}), ...(input.confirmedTasks?.length ? { confirmed: input.confirmedTasks } : {}),
     };

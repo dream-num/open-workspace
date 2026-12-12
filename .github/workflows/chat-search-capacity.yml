@@ -1,0 +1,24 @@
+name: Chat search capacity
+on:
+  push:
+    branches: [bench/chat-search-capacity]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+      - name: Inspect benchmark host
+        run: |
+          df -hT / /mnt
+          free -h
+          nproc
+          lsblk
+          for dir in /usr/share/dotnet /usr/local/lib/android /usr/share/swift /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost /opt/hostedtoolcache /opt/google /opt/az; do
+            du -sh "$dir" 2>/dev/null || true
+          done

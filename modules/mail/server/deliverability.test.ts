@@ -124,7 +124,7 @@ describe("verifyDeliverability — healthy domain and copy-paste records", () =>
     assert.ok(report.records.some((r) => r.purpose === "dkim" && r.value.includes(RSA_2048_PUB)));
   });
 
-  test("buildExpectedDnsRecords generates copy-paste records with and without Stalwart keys", () => {
+  test("buildExpectedDnsRecords generates copy-paste records with and without mail server keys", () => {
     const withKeys = buildExpectedDnsRecords({
       domain: "corp.example",
       mailHost: "mx.corp.example",
@@ -137,7 +137,7 @@ describe("verifyDeliverability — healthy domain and copy-paste records", () =>
 
     const withoutKeys = buildExpectedDnsRecords({ domain: "corp.example" });
     assert.equal(withoutKeys.find((r) => r.purpose === "mx")?.value, "mail.corp.example");
-    assert.ok(withoutKeys.find((r) => r.purpose === "dkim")?.value.includes("<paste-public-key-from-stalwart>"));
+    assert.ok(withoutKeys.find((r) => r.purpose === "dkim")?.value.includes("<paste-public-key-from-mail-server>"));
   });
 });
 
@@ -304,7 +304,7 @@ describe("verifyDeliverability — DKIM edge cases (RFC 6376)", () => {
     assert.equal(rRevoked.checks.find((c) => c.id === "dkim")?.status, "fail");
     assert.match(rRevoked.checks.find((c) => c.id === "dkim")!.summary, /revoked/);
 
-    // Public key mismatch against Stalwart active key
+    // Public key mismatch against mail server active key
     const fMismatch = healthyFixture("acme.example");
     fMismatch.txt!["default._domainkey.acme.example"] = [`v=DKIM1; k=rsa; p=${DIFFERENT_RSA_PUB}`];
     const rMismatch = await verifyDeliverability({

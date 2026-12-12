@@ -15,11 +15,11 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": meeting g
   const stub = await startModelStub();
   t.after(() => stub.close());
   const secret = "meeting-review-test";
-  const jmap = spawn(process.execPath, [fileURLToPath(new URL("../../../tests/support/jmap-server.mjs", import.meta.url))], {
-    env: { ...process.env, PORT: "0", JMAP_SEED: "1", STALWART_RECOVERY_ADMIN: "admin:" + secret }, stdio: ["ignore", "pipe", "inherit"],
+  const mailProc = spawn(process.execPath, [fileURLToPath(new URL("../../../tests/support/native-mail-server.mjs", import.meta.url))], {
+    env: { ...process.env, PORT: "0", NATIVE_MAIL_SEED: "1", NATIVE_MAIL_SECRET: secret }, stdio: ["ignore", "pipe", "inherit"],
   });
-  t.after(async () => { const closed = once(jmap, "exit"); jmap.kill(); await closed; });
-  const [line] = await once(createInterface({ input: jmap.stdout! }), "line") as [string];
+  t.after(async () => { const closed = once(mailProc, "exit"); mailProc.kill(); await closed; });
+  const [line] = await once(createInterface({ input: mailProc.stdout! }), "line") as [string];
   const url = /http:\/\/\S+/.exec(line)![0];
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
   const app = await accountsServer(t, { WORKSPACE_TESTING: "1", WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50",
@@ -38,7 +38,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": meeting g
   await configureMinutes(call, stub);
   await turnOnWithDefaults(call, ["automation.aiSteps"]);
   for (const [setting, value] of [["mode", "test"], ["url", url], ["secret", secret]]) {
-    await ok("admin.setting.change", { key: "mail.stalwart." + setting, value, expectedVersion: 0 });
+    await ok("admin.setting.change", { key: "mail.native." + setting, value, expectedVersion: 0 });
   }
   const mailbox = "alice@openworkspace.test";
   await ok("mail.admin.binding.set", { user: "ada", address: mailbox, bound: true });

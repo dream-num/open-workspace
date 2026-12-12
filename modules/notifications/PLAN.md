@@ -39,7 +39,7 @@ R10's installed-app and physical-device checks are tracked in the [native call g
 - [x] Notices: `notifications.notice.send`, `.list`, a task that tells the audience in batches as the administrator, bell, push and mail as chosen
 - [x] Admin › Apps › Workspace mail with the state, the test and the DNS guide; Admin › Directory › Notices
 - [x] Tests over HTTP and MCP on both databases; the browser test written
-- [ ] The Mail module registers its Stalwart as the organization's own mail server (`OUTBOUND_MAIL.register`), with its DKIM key and host
+- [x] The Mail module registers `open-workspace-mail` as the organization's own mail server (`OUTBOUND_MAIL.register`), with its DKIM key and host
 - [ ] Identity asks `ready()` before it promises a recovery link by mail (DESIGN.md, "Open")
 
 ## MN1, done

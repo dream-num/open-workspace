@@ -68,7 +68,7 @@ export interface DeliverabilityTestSendOutcome {
   from: string;
   to: string;
   domain: string;
-  route: "stalwart" | "gateway";
+  route: "native" | "gateway";
   messageId: string;
   submission?: string;
   envId?: string;
@@ -107,7 +107,7 @@ export const mailDeliverabilityEvents: EventDefinition[] = [
         domain: str("The sending domain tested."),
         from: str("The diagnostic sender email address."),
         to: str("The diagnostic recipient email address."),
-        route: { type: "string", enum: ["stalwart", "gateway"], description: "Outbound delivery path used for the test send." },
+        route: { type: "string", enum: ["native", "gateway"], description: "Outbound delivery path used for the test send." },
         ok: { type: "boolean", description: "Whether the mail server or gateway accepted the diagnostic message." },
       },
     },

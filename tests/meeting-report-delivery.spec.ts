@@ -41,7 +41,7 @@ for (const database of ["sqlite", "postgres"]) test(database + ": a spoken commi
     await call(page, "identity.serviceaccount.update", { id: account.id, expectedVersion: account.version, agentProfile: { face, persona: "precise" } });
     const sender = "alice@openworkspace.test", recipient = "bob@openworkspace.test", subject = "Weekly report for review";
     for (const [key, value] of [["mode", "test"], ["url", mail.url], ["secret", mail.secret]]) {
-      await call(page, "admin.setting.change", { key: "mail.stalwart." + key, value, expectedVersion: 0 });
+      await call(page, "admin.setting.change", { key: "mail.native." + key, value, expectedVersion: 0 });
     }
     await call(page, "mail.admin.binding.set", { user, address: recipient, bound: true });
     await call(page, "mail.admin.binding.set", { serviceAccount: account.id, address: sender, bound: true });

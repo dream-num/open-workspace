@@ -9,7 +9,18 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: workspace
+          POSTGRES_PASSWORD: workspace
+          POSTGRES_DB: workspace
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U workspace" --health-interval 5s --health-timeout 5s --health-retries 12
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -18,13 +29,25 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-deny@0.22.3
-      - working-directory: engines
+      - name: Check embedded engines (engines/)
+        working-directory: engines
         run: |
           cargo fmt --all -- --check
           cargo clippy --workspace --all-targets --locked -- -D warnings
           cargo test --workspace --locked
           cargo deny check licenses advisories
-          node ../scripts/engine-licenses.mjs --check
+          node ../scripts/engine-licenses.mjs --check --workspace engines
+      - name: Check native mail service (services/mail/)
+        working-directory: services/mail
+        env:
+          WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/postgres
+          WORKSPACE_TEST_REQUIRE_PG: "1"
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo test --workspace --locked -- --test-threads=1
+          cargo deny check licenses advisories bans sources
+          node ../../scripts/engine-licenses.mjs --check --workspace services/mail
 
   build:
     strategy:
@@ -38,7 +61,7 @@ jobs:
           - { platform: darwin-x64, runner: macos-15-intel }
           - { platform: win32-x64-msvc, runner: windows-2025 }
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -47,24 +70,28 @@ jobs:
       - name: Build against the server image's glibc
         if: endsWith(matrix.platform, '-gnu')
         run: |
-          docker run --rm -v "$PWD:/workspace" -v "$(command -v node):/usr/local/bin/node:ro" -w /workspace rust:1.96-bookworm \
-            node scripts/build-engines.mjs --package
+          docker run --rm -v "$PWD:/workspace" -v "$(command -v node):/usr/local/bin/node:ro" -w /workspace rust:1.98-bookworm sh -ec '
+            command -v cmake >/dev/null || (apt-get update -qq && apt-get install -y --no-install-recommends cmake)
+            node scripts/build-engines.mjs --package'
       - name: Compile on the host
         if: runner.os != 'Linux'
         run: node scripts/build-engines.mjs --package
-      - name: Exercise the bindings
+      - name: Exercise the bindings and native mail binary
         if: matrix.platform != 'linux-x64-musl'
         env:
           WORKSPACE_TEST_REQUIRE_SEARCH: "1"
-        run: node --experimental-strip-types --test "engines/*/index.test.ts"
+        run: |
+          node --experimental-strip-types --test "engines/*/index.test.ts"
+          node -e 'const { execFileSync } = require("node:child_process"); const exe = process.platform === "win32" ? "services/mail/open-workspace-mail.exe" : "services/mail/open-workspace-mail"; const out = JSON.parse(execFileSync(exe, ["--check-contract"], { encoding: "utf8" })); if (!out.ok || out.schemaVersion !== 845) throw new Error("Unexpected contract output: " + JSON.stringify(out));'
       - name: Build and test against musl
         if: matrix.platform == 'linux-x64-musl'
         run: |
-          docker run --rm -v "$PWD:/workspace" -w /workspace rust:1.96-alpine sh -ec '
-            apk add --no-cache nodejs build-base
+          docker run --rm -v "$PWD:/workspace" -w /workspace rust:1.98-alpine sh -ec '
+            apk add --no-cache nodejs build-base cmake
             export RUSTFLAGS="-C target-feature=-crt-static"
             node scripts/build-engines.mjs --package
-            WORKSPACE_TEST_REQUIRE_SEARCH=1 node --experimental-strip-types --test engines/*/index.test.ts'
+            WORKSPACE_TEST_REQUIRE_SEARCH=1 node --experimental-strip-types --test engines/*/index.test.ts
+            ./services/mail/open-workspace-mail --check-contract'
       - uses: actions/upload-artifact@v4
         with:
           name: engine-${{ matrix.platform }}

@@ -1,5 +1,5 @@
 import type { Notifications } from "@open-workspace/server-core/notifications";
-import { mirrorId, syncGoogleMeetings } from "./google-meeting-sync.ts";
+import { mirrorId, occurrenceConflict, resolveOccurrenceTime, syncGoogleMeetings } from "./google-meeting-sync.ts";
 import { randomUUID } from "node:crypto";
 import { appointmentMeetingType } from "@open-workspace/calendar-contracts/booking";
 import {
@@ -7,6 +7,7 @@ import {
   externalAccountStatuses,
   externalCalendarProviderKinds,
   type CalendarExternalAccountView,
+  type OccurrenceTimeChoice,
   type CalendarProviderAbilities,
   type CalendarProviderConnectionView,
   type ExternalCalendarProviderKind,
@@ -378,6 +379,22 @@ export const coexistenceOperations = {
     requires: { scopes: ["read"] }, description: "Lists writable Google calendars for the connected account of the signed-in member.",
     input: { type: "object", additionalProperties: false, required: ["accountId"], properties: { accountId: idSchema } },
     output: { type: "array", items: { type: "object", additionalProperties: false, required: ["id", "name"], properties: { id: { type: "string" }, name: { type: "string" } } } },
+  },
+  occurrenceConflict: {
+    ...everywhere, id: "calendar.conflict.get", kind: "query", effect: "none", idempotent: true, openWorld: false,
+    requires: { scopes: ["read"] }, acts: [{ act: "read", resource: "calendar.event" }],
+    description: "Returns the competing Google occurrence time to the owner of a private mirror, with a revision for choosing which time to keep.",
+    input: { type: "object", additionalProperties: false, required: ["event", "recurrenceId"], properties: { event: idSchema, recurrenceId: idSchema } },
+    output: { type: "object", additionalProperties: false, properties: { pending: { type: "boolean" }, accountId: idSchema, revision: idSchema, owsStart: { type: "string" }, owsEnd: { type: "string" }, googleStart: { type: "string" }, googleEnd: { type: "string" } } },
+  },
+  resolveOccurrence: {
+    ...everywhere, id: "calendar.conflict.resolve", kind: "command", effect: "write", idempotent: false, openWorld: true,
+    requires: { scopes: ["write"] }, acts: [{ act: "edit", resource: "calendar.calendar", reaches: ["outside"] }],
+    description: "Keeps the owner's chosen OWS or Google time for one conflicted occurrence. Both the native revision and Google's instance ETag must still match the offered choice.",
+    input: { type: "object", additionalProperties: false, required: ["accountId", "event", "recurrenceId", "revision", "keep"], properties: {
+      accountId: idSchema, event: idSchema, recurrenceId: idSchema, revision: idSchema, keep: { type: "string", enum: ["ows", "google"] },
+    } },
+    output: { type: "object", additionalProperties: false, required: ["changed"], properties: { changed: { type: "integer" } } },
   },
   syncMeetings: {
     ...everywhere, id: "calendar.google.sync", kind: "command", effect: "write", idempotent: true, openWorld: true,
@@ -942,14 +959,14 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
   const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input, context: ExecutionContext) => unknown): Capability =>
     ({ definition, run: run as Capability["run"] });
 
-  const runningMeetings = new Map<string, Promise<{ changed: number }>>();
+  const runningMeetings = new Map<string, { request: Promise<{ changed: number }>; resolving: boolean }>();
   async function pausePrivateCalendar(workspace: string, accountId: string) {
     await calendarRepository.atomically(async store => {
       const mirror = await store.calendar(workspace, mirrorId(accountId));
       if (mirror?.googleSync?.enabled) await store.putCalendar({ ...mirror, googleSync: { ...mirror.googleSync, enabled: false } });
     });
   }
-  async function syncMeetings(context: ExecutionContext, accountId: string, enabled?: boolean, selectedCalendar?: string) {
+  async function syncMeetings(context: ExecutionContext, accountId: string, enabled?: boolean, selectedCalendar?: string, choice?: OccurrenceTimeChoice) {
     const { workspace, actor } = context;
     const account = await repository.externalAccount(workspace, accountId);
     if (!account || actor.kind !== "person" || account.userId !== actor.id) throw new WorkspaceError("not_found", "Google account not found.");
@@ -987,16 +1004,17 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
       });
     }
     if (!mirror?.googleSync?.enabled) throw new WorkspaceError("forbidden", "Enable private meeting synchronization for this calendar first.");
-    const permitted = async () => {
+    const permitted = async (store = calendarRepository) => {
       const fresh = await resolveWriteTarget(context, accountId);
-      const current = await calendarRepository.calendar(workspace, id);
+      const current = await store.calendar(workspace, id);
       if (!fresh.ok || fresh.connection.kind !== "google" || !fresh.connection.abilities.readEvents || fresh.account.externalAccountLabel !== account.externalAccountLabel || !current?.googleSync?.enabled || current.googleSync.label !== provider.accountLabel || current.owner !== actor.id)
         throw new WorkspaceError("forbidden", "The Google meeting synchronization permission changed.");
     };
     let changed: number;
     try {
-      changed = await syncGoogleMeetings({ calendar: mirror, caller: context, calendars: calendarRepository, links: repository, time, provider,
-        notifications: deps.notifications?.(), transport: providers.google.googleMeetings!, meetAttendeeSync: deps.meetAttendeeSync?.(), meetingLink: deps.meetingLink, people: ids => deps.people?.(workspace, ids) ?? Promise.resolve([]), permitted });
+      const options: Parameters<typeof syncGoogleMeetings>[0] = { calendar: mirror, caller: context, calendars: calendarRepository, links: repository, time, provider,
+        notifications: deps.notifications?.(), transport: providers.google.googleMeetings!, meetAttendeeSync: deps.meetAttendeeSync?.(), meetingLink: deps.meetingLink, people: ids => deps.people?.(workspace, ids) ?? Promise.resolve([]), permitted };
+      changed = choice ? await resolveOccurrenceTime(options, choice) : await syncGoogleMeetings(options);
     } catch (error) {
       await markRejectedCredential(account, error);
       throw error;
@@ -1012,15 +1030,15 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
       priority: "batch", runAfter, idempotencyKey: JSON.stringify([jobKind, context.workspace, accountId, runAfter]),
     });
   }
-  async function refreshOnce(context: ExecutionContext, accountId: string, enable?: true, selectedCalendar?: string) {
+  async function refreshOnce(context: ExecutionContext, accountId: string, enable?: true, selectedCalendar?: string, choice?: OccurrenceTimeChoice) {
     const key = JSON.stringify([context.workspace, context.actor.id, accountId]);
     const running = runningMeetings.get(key);
-    if (running && !enable) return running;
+    if (running && !running.resolving && !enable && !choice) return running.request;
     const request = running
-      ? running.catch(() => undefined).then(() => syncMeetings(context, accountId, enable, selectedCalendar))
-      : syncMeetings(context, accountId, enable, selectedCalendar);
-    runningMeetings.set(key, request);
-    try { return await request; } finally { if (runningMeetings.get(key) === request) runningMeetings.delete(key); }
+      ? running.request.catch(() => undefined).then(() => syncMeetings(context, accountId, enable, selectedCalendar, choice))
+      : syncMeetings(context, accountId, enable, selectedCalendar, choice);
+    runningMeetings.set(key, { request, resolving: Boolean(choice) });
+    try { return await request; } finally { if (runningMeetings.get(key)?.request === request) runningMeetings.delete(key); }
   }
   if (deps.tasks) {
     deps.tasks.defineQueue({ name: "calendar.google", concurrency: 1, timeoutMs: 120_000, maxWaiting: 100_000, maxWaitingPerOrganization: 10_000, organizationShare: 1 });
@@ -1038,6 +1056,26 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
   }
   const ops = coexistenceOperations;
   const capabilities: Capability[] = [
+    capability<{ event: string; recurrenceId: string }>(ops.occurrenceConflict, async (input, context) => {
+      if (context.actor.kind !== "person" || context.delegation) return {};
+      const record = await calendarRepository.event(context.workspace, input.event);
+      if (!record?.googleMeeting) return {};
+      const mirror = await calendarRepository.calendar(context.workspace, record.calendar);
+      if (mirror?.owner !== context.actor.id || !mirror.googleSync?.enabled) return {};
+      const accountId = mirror.googleSync.accountId;
+      const link = (await repository.googleEventLinks(context.workspace, accountId)).find(row => row.eventId === record.id);
+      const decision = mirror.googleSync.conflicts?.find(entry => entry.googleId === link?.googleId)?.decision;
+      if (decision?.recurrenceId === input.recurrenceId) return { pending: true };
+      const conflict = link && occurrenceConflict(time, mirror, record, link.googleId, input.recurrenceId);
+      if (!conflict) return {};
+      const { start, end } = conflict.remote;
+      return { accountId, revision: conflict.revision, owsStart: conflict.dates.start.dateTime ?? conflict.dates.start.date,
+        owsEnd: conflict.dates.end.dateTime ?? conflict.dates.end.date, googleStart: start!.dateTime ?? start!.date, googleEnd: end!.dateTime ?? end!.date };
+    }),
+    capability<OccurrenceTimeChoice & { accountId: string }>(ops.resolveOccurrence, (input, context) => {
+      if (context.actor.kind !== "person" || context.delegation) throw new WorkspaceError("forbidden", "Choose a time on your own private calendar.");
+      return refreshOnce(context, input.accountId, undefined, undefined, input);
+    }),
     capability<{ accountId: string }>(ops.googleCalendars, async (input, context) => {
       const target = await resolveWriteTarget(context, input.accountId);
       if (context.actor.kind !== "person" || context.delegation || !target.ok || target.connection.kind !== "google") throw new WorkspaceError("forbidden", "Connect a writable Google account first.");

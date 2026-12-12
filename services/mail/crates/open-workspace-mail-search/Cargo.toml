@@ -1,0 +1,24 @@
+[package]
+name = "open-workspace-mail-search"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+default = ["tantivy-search"]
+tantivy-search = ["dep:tantivy"]
+
+[dependencies]
+async-trait.workspace = true
+open-workspace-mail-model.workspace = true
+open-workspace-mail-store.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+tantivy = { workspace = true, optional = true }
+tokio.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio.workspace = true
+uuid.workspace = true

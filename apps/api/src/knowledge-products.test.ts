@@ -16,12 +16,17 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": search op
   const matrix = createHomeserver({ jwtKey: key, jwtIssuer: "open-workspace", jwtAudience: "open-workspace-chat", serverName: "chat.test" });
   const port = await matrix.listen(0);
   t.after(() => matrix.close());
-  const mail = spawn(process.execPath, [fileURLToPath(new URL("../../../tests/support/jmap-server.mjs", import.meta.url))], {
-    env: { ...process.env, PORT: "0", JMAP_SEED: "1", JMAP_SEED_ACCOUNTS: "grace", STALWART_RECOVERY_ADMIN: "admin:" + key }, stdio: ["ignore", "pipe", "inherit"],
+  const mail = spawn(process.execPath, [fileURLToPath(new URL("../../../tests/support/native-mail-server.mjs", import.meta.url))], {
+    env: { ...process.env, PORT: "0", NATIVE_MAIL_SEED: "1", NATIVE_MAIL_SECRET: key }, stdio: ["ignore", "pipe", "inherit"],
   });
   t.after(async () => { const closed = once(mail, "exit"); mail.kill(); await closed; });
   const [line] = await once(createInterface({ input: mail.stdout! }), "line") as [string];
   const endpoint = /http:\/\/\S+/.exec(line)![0];
+  await fetch(`${endpoint}/internal/v1/mailboxes`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${key}`, "content-type": "application/json", "x-workspace-id": "default" },
+    body: JSON.stringify({ workspaceId: "default", address: "grace@openworkspace.test", displayName: "Grace" }),
+  });
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
   const api = await accountsServer(t, {
     WORKSPACE_MODULES: "organization,authorization,admin,localization,files,drive,office,exchange,calendar,todos,contacts,mail,sites,chat,knowledge",
@@ -55,7 +60,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": search op
     assert.equal(out.status, 404, JSON.stringify(out.body));
   };
   const mailbox = "alice@openworkspace.test", word = "Acmerenewal";
-  for (const [setting, value] of [["mail.stalwart.mode", "test"], ["mail.stalwart.url", endpoint], ["mail.stalwart.secret", key]]) {
+  for (const [setting, value] of [["mail.native.mode", "test"], ["mail.native.url", endpoint], ["mail.native.secret", key]]) {
     await ok("admin.setting.change", { key: setting, value, expectedVersion: 0 }, admin);
   }
   await ok("mail.admin.binding.set", { user: "ada", address: mailbox, bound: true }, admin);

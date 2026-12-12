@@ -14,7 +14,7 @@ const target = { resource: "mail.mailbox", target: "mailbox" } as const;
 
 export const signatureCapabilities = {
   get: { ...base, id: "mail.signature.get", kind: "query", effect: "none", openWorld: false, requires: { scopes: ["read"] },
-    description: "Read the plain-text sender signature and provider state for your own bound Stalwart mailbox. A program may insert the text into a new draft before sending.",
+    description: "Read the plain-text sender signature and provider state for your own bound organization mailbox. A program may insert the text into a new draft before sending.",
     input: object({ mailbox }, ["mailbox"]), output, acts: [{ ...target, act: "read", reaches: ["outside"] }] },
   update: { ...base, id: "mail.signature.update", kind: "command", effect: "write", openWorld: true, requires: { scopes: ["write"] },
     description: "Set the plain-text sender signature of your own mailbox, or clear it with empty text. Supply the current state from mail.signature.get. Editing it preserves the provider’s HTML signature and existing drafts.",

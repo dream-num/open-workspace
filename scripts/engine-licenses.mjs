@@ -1,4 +1,4 @@
-// Regenerate with `node scripts/engine-licenses.mjs` when the Cargo lockfile changes.
+// Regenerate with `node scripts/engine-licenses.mjs` when any Cargo lockfile changes.
 // Only regeneration and CI need Cargo. Installation, the license check and the SBOM stay offline.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -8,18 +8,41 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const read = path => readFileSync(path, "utf8").replaceAll("\r\n", "\n");
 const key = pkg => pkg.name + "@" + pkg.version;
-const inventory = root => join(root, "engines/crates.json");
-const lockfile = root => read(join(root, "engines/Cargo.lock"));
+const inventory = (root, workspace = "engines") => join(root, workspace, "crates.json");
+const lockfile = (root, workspace = "engines") => read(join(root, workspace, "Cargo.lock"));
 const digest = text => createHash("sha256").update(text).digest("hex");
 
-export function engineCrates(root) {
-  if (!existsSync(join(root, "engines/Cargo.toml")) && !existsSync(inventory(root))) return [];
-  const lock = lockfile(root);
-  const { sha256, packages, texts } = JSON.parse(read(inventory(root)));
+// Public crates.io releases required by services/mail for RFC 7162 CONDSTORE/QRESYNC, RFC 2971 ID,
+// RFC 2342 NAMESPACE, and RFC 5258 LIST-EXTENDED (decision 0105). Pinned by exact version and SHA-256.
+const allowedPrereleases = new Set([
+  "imap-codec@2.0.0-alpha.10",
+  "imap-types@2.0.0-alpha.8",
+]);
+
+export function cargoWorkspaces(root) {
+  const candidates = ["engines", "services/mail"];
+  return candidates.filter(dir => existsSync(join(root, dir, "Cargo.toml")) || existsSync(inventory(root, dir)));
+}
+
+export function workspaceCrates(root, workspace = "engines") {
+  if (!existsSync(join(root, workspace, "Cargo.toml")) && !existsSync(inventory(root, workspace))) return [];
+  const lock = lockfile(root, workspace);
+  const { sha256, packages, texts } = JSON.parse(read(inventory(root, workspace)));
   if (digest(lock) !== sha256 || packages.length !== lock.match(/^\[\[package\]\]$/gm)?.length) {
-    throw new Error("Rust dependencies changed. Regenerate the inventory with node scripts/engine-licenses.mjs.");
+    throw new Error(`Rust dependencies in ${workspace} changed. Regenerate the inventory with node scripts/engine-licenses.mjs.`);
   }
   return packages.map(pkg => ({ ...pkg, texts: pkg.notices.map(index => texts[index]) }));
+}
+
+export function engineCrates(root) {
+  const seen = new Map();
+  for (const workspace of cargoWorkspaces(root)) {
+    for (const pkg of workspaceCrates(root, workspace)) {
+      const id = key(pkg);
+      if (!seen.has(id)) seen.set(id, pkg);
+    }
+  }
+  return [...seen.values()].sort((a, b) => key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0);
 }
 
 function notices(root, pkg, packages) {
@@ -30,8 +53,10 @@ function notices(root, pkg, packages) {
     // https://github.com/napi-rs/napi-rs/blob/3aec61ffbbb72d9da45dbd2a7b84dfb8aef3836b/LICENSE
     return [read(join(root, "engines/napi-rs-LICENSE.txt"))];
   }
-  // htmlescape declares Apache-2.0 as a licensing option and ships no license file.
-  if (pkg.name === "htmlescape") return [read(join(root, "engines/Apache-2.0.txt"))];
+  if (pkg.name === "valuable") {
+    // https://github.com/tokio-rs/valuable/blob/master/LICENSE
+    return [read(join(root, "services/mail/valuable-LICENSE.txt"))];
+  }
   if (pkg.name === "r-efi") {
     const authors = read(join(path, "AUTHORS"));
     return [authors.slice(authors.indexOf("COPYRIGHT:"), authors.indexOf("AUTHORS:")),
@@ -43,13 +68,17 @@ function notices(root, pkg, packages) {
   if (selected.length) return selected.sort().map(name => read(join(path, name)));
   const parent = packages.find(other => other.repository === pkg.repository && ["tantivy", "winapi"].includes(other.name));
   if (parent && parent !== pkg) return notices(root, parent, packages);
+  // For crates without a license file, use the unmodified Apache text without the project's copyright.
+  if (!/\bAND\b/i.test(pkg.license) && /\bApache-2\.0\b/.test(pkg.license)) {
+    return [read(join(root, "engines/Apache-2.0.txt"))];
+  }
   throw new Error("Missing license text for " + key(pkg));
 }
 
-function generate(root) {
-  const lock = lockfile(root);
+function generate(root, workspace = "engines") {
+  const lock = lockfile(root, workspace);
   const metadata = JSON.parse(execFileSync("cargo", ["metadata", "--locked", "--format-version", "1"], {
-    cwd: join(root, "engines"), encoding: "utf8", maxBuffer: 16 * 1024 * 1024,
+    cwd: join(root, workspace), encoding: "utf8", maxBuffer: 64 * 1024 * 1024,
   }));
   const byId = new Map(metadata.packages.map(pkg => [pkg.id, key(pkg)]));
   const edges = new Map(metadata.resolve.nodes.map(node => [node.id, node.dependencies.map(id => byId.get(id)).sort()]));
@@ -60,19 +89,21 @@ function generate(root) {
   }
   const texts = [];
   const packages = metadata.packages.sort((a, b) => key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0).map(pkg => {
+    const id = key(pkg);
+    const isPrerelease = pkg.version.split("+")[0].includes("-");
     if (!pkg.license || pkg.source && (pkg.source !== "registry+https://github.com/rust-lang/crates.io-index"
-      || !checksums.get(key(pkg)) || pkg.version.split("+")[0].includes("-"))) {
-      throw new Error("Expected a licensed release from crates.io for " + key(pkg));
+      || !checksums.get(id) || (isPrerelease && !allowedPrereleases.has(id)))) {
+      throw new Error("Expected a licensed release from crates.io for " + id);
     }
     const indices = notices(root, pkg, metadata.packages).map(raw => {
       const text = raw.trim();
-      if (!text) throw new Error("Empty notice for " + key(pkg));
+      if (!text) throw new Error("Empty notice for " + id);
       if (!texts.includes(text)) texts.push(text);
       return texts.indexOf(text);
     });
     return {
       name: pkg.name, version: pkg.version, license: pkg.license.replace(/\s*\/\s*/g, " OR "),
-      ...(pkg.source ? { checksum: checksums.get(key(pkg)) } : { engine: relative(root, dirname(pkg.manifest_path)).replaceAll("\\", "/") }),
+      ...(pkg.source ? { checksum: checksums.get(id) } : { engine: relative(root, dirname(pkg.manifest_path)).replaceAll("\\", "/") }),
       dependencies: edges.get(pkg.id), notices: indices,
     };
   });
@@ -83,9 +114,27 @@ function generate(root) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const root = fileURLToPath(new URL("..", import.meta.url));
-  const actual = generate(root);
-  if (process.argv.includes("--check")) {
-    if (actual !== read(inventory(root))) throw new Error("Run node scripts/engine-licenses.mjs and commit engines/crates.json.");
-  } else writeFileSync(inventory(root), actual);
-  console.log("Verified " + engineCrates(root).length + " Cargo packages.");
+  const check = process.argv.includes("--check");
+  const wsIndex = process.argv.indexOf("--workspace");
+  const targets = wsIndex > 0 && process.argv[wsIndex + 1]
+    ? [process.argv[wsIndex + 1]]
+    : cargoWorkspaces(root);
+  let total = 0;
+  for (const workspace of targets) {
+    const actual = generate(root, workspace);
+    const targetPath = inventory(root, workspace);
+    if (check) {
+      if (!existsSync(targetPath) || actual !== read(targetPath)) {
+        throw new Error(`Run node scripts/engine-licenses.mjs and commit ${workspace}/crates.json.`);
+      }
+    } else {
+      writeFileSync(targetPath, actual);
+    }
+    const count = workspaceCrates(root, workspace).length;
+    total += count;
+    console.log(`Verified ${count} Cargo packages in ${workspace}.`);
+  }
+  if (targets.length > 1) {
+    console.log(`Verified ${total} Cargo package entries across ${targets.length} workspaces (${engineCrates(root).length} unique).`);
+  }
 }

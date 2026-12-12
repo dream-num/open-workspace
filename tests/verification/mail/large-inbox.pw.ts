@@ -4,45 +4,61 @@ import { freshServer, makeAdministrator, WITH_AI } from "../../support/first-run
 
 const size = 10_000;
 const alice = "alice@openworkspace.test", bob = "bob@openworkspace.test";
-const core = "urn:ietf:params:jmap:core", mail = "urn:ietf:params:jmap:mail";
 
-/** Populate only the disposable test instance, through the provider's own protocol. */
+/** Populate only the disposable test instance, through the native mail internal API. */
 async function fillInbox(provider: { url: string; secret: string }, address: string) {
-  const headers = { authorization: "Basic " + Buffer.from(address + "%admin:" + provider.secret).toString("base64"), "content-type": "application/json" };
-  const session = await fetch(provider.url + "/.well-known/jmap", { headers });
-  expect(session.status).toBe(200);
-  const { primaryAccounts, capabilities, apiUrl } = await session.json();
-  const accountId = primaryAccounts[mail];
-  async function method(name: string, input: object) {
-    const response = await fetch(provider.url + new URL(apiUrl).pathname, {
-      method: "POST", headers, body: JSON.stringify({ using: [core, mail], methodCalls: [[name, { accountId, ...input }, "result"]] }),
-    });
-    expect(response.status).toBe(200);
-    const { methodResponses: [[returned, result]] } = await response.json();
-    expect(returned, JSON.stringify(result.type)).toBe(name);
-    return result;
-  }
-  const { list } = await method("Mailbox/get", { ids: null, properties: ["id", "role", "totalEmails"] });
-  const inbox = list.find((folder: { role?: string }) => folder.role === "inbox");
+  const base = provider.url.replace(/\/+$/, "");
+  const headers = {
+    accept: "application/json",
+    authorization: `Bearer ${provider.secret}`,
+    "content-type": "application/json",
+    "x-workspace-id": "default",
+  };
+  const listed = await fetch(`${base}/internal/v1/mailboxes?workspaceId=default&address=${encodeURIComponent(address)}`, { headers });
+  expect(listed.status).toBe(200);
+  const { mailboxes } = await listed.json() as { mailboxes: { id: string; status: string }[] };
+  const mbx = mailboxes.find((m) => m.status === "active") ?? mailboxes[0];
+  expect(mbx).toBeTruthy();
+
+  const foldersRes = await fetch(`${base}/internal/v1/mailboxes/${encodeURIComponent(mbx.id)}/folders`, { headers });
+  expect(foldersRes.status).toBe(200);
+  const { folders } = await foldersRes.json() as { folders: { role?: string | null; totalCount: number }[] };
+  const inbox = folders.find((f) => f.role === "inbox");
+  expect(inbox).toBeTruthy();
   // Installation can already have delivered its demonstration message.
-  expect(inbox.totalEmails).toBeLessThan(size);
-  const batch = Math.min(200, capabilities[core].maxObjectsInSet);
-  expect(batch).toBeGreaterThan(0);
-  for (let start = inbox.totalEmails; start < size; start += batch) {
-    const create = Object.fromEntries(Array.from({ length: Math.min(size - start, batch) }, (_, index) => {
+  expect(inbox!.totalCount).toBeLessThan(size);
+
+  const batch = 50;
+  for (let start = inbox!.totalCount; start < size; start += batch) {
+    const count = Math.min(size - start, batch);
+    await Promise.all(Array.from({ length: count }, async (_, index) => {
       const id = start + index + 1;
-      return ["message" + id, {
-        mailboxIds: { [inbox.id]: true }, keywords: {}, messageId: [id + "." + address],
-        from: [{ email: "postmaster@openworkspace.test" }], to: [{ email: address }], subject: address + " message " + id,
-        textBody: [{ partId: "text", type: "text/plain" }], bodyValues: { text: { value: "Synthetic mailbox performance sample " + id } },
-      }];
+      const raw = [
+        "From: postmaster@openworkspace.test",
+        `To: ${address}`,
+        `Subject: ${address} message ${id}`,
+        `Message-ID: <${id}.${address}>`,
+        "MIME-Version: 1.0",
+        "Content-Type: text/plain; charset=UTF-8",
+        "",
+        `Synthetic mailbox performance sample ${id}`,
+      ].join("\r\n");
+      const imported = await fetch(`${base}/internal/v1/mailboxes/${encodeURIComponent(mbx.id)}/import`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          folderRole: "inbox",
+          rawBytesBase64: Buffer.from(raw, "utf8").toString("base64"),
+          flags: [],
+        }),
+      });
+      expect(imported.status).toBe(201);
     }));
-    const { created, notCreated } = await method("Email/set", { create });
-    expect(notCreated ?? {}).toEqual({});
-    expect(Object.keys(created)).toHaveLength(Object.keys(create).length);
   }
-  const query = await method("Email/query", { filter: { inMailbox: inbox.id }, calculateTotal: true, limit: 1 });
-  expect(query.total).toBe(size);
+  const query = await fetch(`${base}/internal/v1/mailboxes/${encodeURIComponent(mbx.id)}/search?folder=inbox&limit=1`, { headers });
+  expect(query.status).toBe(200);
+  const { total } = await query.json() as { total: number };
+  expect(total).toBe(size);
 }
 
 /** Include rendering time and reject stale rows left on screen by the previous mailbox. */
@@ -62,7 +78,7 @@ async function pageTime(page: Page, address: string) {
 
 test("MAIL-090: opening and switching 10,000-message inboxes each show the new first page within one second", async ({ page, browser }, info) => {
   test.setTimeout(600_000);
-  expect(process.env.WORKSPACE_TEST_STALWART).toBe("1");
+  expect(process.env.WORKSPACE_TEST_NATIVE_MAIL).toBe("1");
   const site = await freshServer(WITH_AI, "embedded");
   let provider: Awaited<ReturnType<typeof firstDayInbox>> | undefined;
   try {
@@ -70,7 +86,7 @@ test("MAIL-090: opening and switching 10,000-message inboxes each show the new f
     await makeAdministrator(page);
     await expect(page.getByRole("heading", { name: "A model that works" })).toBeVisible();
     provider = await firstDayInbox();
-    for (const [key, value] of [["mail.stalwart.mode", "test"], ["mail.stalwart.url", provider.url], ["mail.stalwart.secret", provider.secret]]) {
+    for (const [key, value] of [["mail.native.mode", "test"], ["mail.native.url", provider.url], ["mail.native.secret", provider.secret]]) {
       const answer = await page.request.post(site.origin + "/workspace-api/capabilities/admin.setting.change", { data: { key, value, expectedVersion: 0 } });
       expect(answer.status()).toBe(200);
     }

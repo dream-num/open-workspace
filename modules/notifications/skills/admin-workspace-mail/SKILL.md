@@ -1,6 +1,6 @@
 ---
 name: admin-workspace-mail
-description: Setting up the mail the workspace sends of its own accord (invitations, notification mail, notices) - an SMTP relay or the organization's own Stalwart, the sender's address and name, the domain with its SPF, DKIM and DMARC records, and the test message. For an administrator's agent; read it before changing an outbound.* setting.
+description: Setting up the mail the workspace sends of its own accord (invitations, notification mail, notices) - an SMTP relay or the organization's own native mail engine (`open-workspace-mail`), the sender's address and name, the domain with its SPF, DKIM and DMARC records, and the test message. For an administrator's agent; read it before changing an outbound.* setting.
 metadata:
   version: "{{version}}"
   audience: administrators
@@ -22,14 +22,14 @@ Open Workspace {{version}}. Use this when invitations, notification mail or admi
 
 - `capability:outbound.sender.get` answers everything this skill changes: the `route` (`off`, `server`, `smtp`), the `state` (`not_configured`, `ready`, `failing`) with its `reason`, whom mail is `from` and whether that address comes from a setting or the primary domain, the organization's verified `domains` and whether the sender is at one (`verified`), what the organization's own `server` offers and whether it is ready, the `smtp` relay's host, port, security and user and only whether a password is kept, `lastSent`, `lastFailure` with what the server said, and the DNS `records` the sender's domain needs.
 - `capability:organization.domain.list` lists the organization's domains, each with whether it is verified and the TXT record that verifies it.
-- Ask which way mail should leave before changing anything: through a relay the company already has (Google Workspace's SMTP relay, Microsoft 365, a mail provider), or through the organization's own Stalwart, which needs the Mail app set up first (`admin-mail-providers`).
+- Ask which way mail should leave before changing anything: through a relay the company already has (Google Workspace's SMTP relay, Microsoft 365, a mail provider), or through the organization's own native mail engine (`open-workspace-mail`), which needs the Mail app set up first (`admin-mail-providers`).
 
 ## Steps
 
 1. **A verified domain.** The sender is `no-reply@<the primary domain>`, the domain verified first, unless a sender is set. Where `domains` is empty: `capability:organization.domain.add` with the domain answers the TXT record; the administrator publishes it (Outside the workspace, 1); then `capability:organization.domain.verify`. DNS can take a while: a verify that does not find the record yet is tried again later, not worked around.
 2. **The route**, `setting:outbound.route`:
    - `smtp`: set `setting:outbound.smtp.host`, `setting:outbound.smtp.port` (587 with `starttls`, 465 with `tls`), `setting:outbound.smtp.security` and `setting:outbound.smtp.user` with what the relay's provider gives. The password is `setting:outbound.smtp.password`: the administrator types it into Admin › Apps › Workspace mail, field **SMTP relay's password**. Go on when `capability:outbound.sender.get` says `smtp.password` is true. `none` as the security is taken only for a relay on the workspace's own machine.
-   - `server`: the organization's own mail server, which the Mail app offers as its Stalwart. `server.offered` false means no app offers one; `server.ready` false comes with Mail's `reason`, such as that the organization has no mail server or the instance does not answer. Set Stalwart up first with `admin-mail-providers`. The sender's address must be at a domain Stalwart holds; a shared mailbox's address cannot be the sender.
+   - `server`: the organization's own mail server, which the Mail app offers through `open-workspace-mail`. `server.offered` false means no app offers one; `server.ready` false comes with Mail's `reason`, such as that the organization has no mail server or the instance does not answer. Set `open-workspace-mail` up first with `admin-mail-providers`. The sender's address must be at a domain held by `open-workspace-mail`; a shared mailbox's address cannot be the sender.
    - `off` sends nothing.
 3. **The sender**, only when the default is not wanted: `setting:outbound.from.address` and `setting:outbound.from.name`. An address outside the verified domains works but is shown as unverified, and receiving servers may take its mail for spam: say so.
 4. **The DNS records.** Read `records` from `capability:outbound.sender.get` and give the administrator each one exactly as answered: its purpose, type, host (`name`) and `value`. A record without a `value` is one only the sending server's operator knows, such as a relay's DKIM key: the relay's provider gives it (Outside, 2).
@@ -40,7 +40,7 @@ Open Workspace {{version}}. Use this when invitations, notification mail or admi
 1. **At the domain's DNS host**, the TXT record that verifies the domain: host and value exactly as `capability:organization.domain.add` or `capability:organization.domain.list` answered them.
 2. **At the same DNS host**, the records of step 4, in this order:
    - SPF, a TXT record at the domain. A domain has one SPF record: where one exists, the new mechanism is added to it, not published beside it. Through a relay, the value is what its provider says to include, such as `v=spf1 include:_spf.google.com ~all` for Google Workspace.
-   - DKIM, a TXT record at `<selector>._domainkey.<domain>`: the key the sending server signs with. The organization's Stalwart names its selector and key; a relay's provider shows them in its own console.
+   - DKIM, a TXT record at `<selector>._domainkey.<domain>`: the key the sending server signs with. `open-workspace-mail` names its selector and key; a relay's provider shows them in its own console.
    - DMARC, a TXT record at `_dmarc.<domain>`, to start `v=DMARC1; p=none; rua=mailto:dmarc-reports@<domain>`: read the reports for a few weeks, then move to `quarantine`, later `reject`.
    DNS changes can take up to 48 hours.
 3. **At the relay's provider**, where a relay is used: allow the workspace to relay (by the account in `setting:outbound.smtp.user`, or by the server's address where the relay takes mail without signing in), and make the password or app password the administrator then types into Admin.
@@ -56,8 +56,8 @@ Open Workspace {{version}}. Use this when invitations, notification mail or admi
 | What you see | What it means, and what to do |
 | --- | --- |
 | `capability:outbound.message.test` refused with `not_configured` | No route is set up, or the route's needs are missing. `reason` of `capability:outbound.sender.get` names which |
-| `state` `failing` | The last message could not be handed over. `lastFailure.reason` holds what the server said: a wrong password or user (the administrator sets them again in Admin), a refused sender (use an address the relay or Stalwart sends from), a refused recipient |
-| `server.ready` false | Stalwart is not configured for the organization or does not answer: `admin-mail-providers` |
+| `state` `failing` | The last message could not be handed over. `lastFailure.reason` holds what the server said: a wrong password or user (the administrator sets them again in Admin), a refused sender (use an address the relay or `open-workspace-mail` sends from), a refused recipient |
+| `server.ready` false | `open-workspace-mail` is not configured for the organization or does not answer: `admin-mail-providers` |
 | `verified` false | The sender's address is at no verified domain: verify its domain, or set a sender at one that is |
 | The domain does not verify | The TXT record is not visible yet or was published at the wrong host. Compare with `capability:organization.domain.list`; try again later |
 | A setting is refused as locked or the deployment's | The deployment set it for every organization by its `WORKSPACE_OUTBOUND_` variables: only the server's administrator changes it |

@@ -419,7 +419,7 @@ test(database + ": a notice reaches a group in each reader's language, in their 
   await ok("organization.group.add", { id: sales.id, kind: "user", member: "bob" }, hedy);
   await ok("organization.group.add", { id: sales.id, kind: "group", member: support.id }, hedy);
   await ok("organization.group.add", { id: support.id, kind: "user", member: "carol" }, hedy);
-  // The organization's own mail server, offered by a module (the fixture's stand-in, as Mail would offer Stalwart).
+  // The organization's own mail server, offered by a module (the fixture's stand-in, as Mail offers the native server).
   await verify("acme.test", 1_000);
   await ok("notificationsfixture.server.offer", { ready: true }, hedy);
   await set("outbound.route", "server");

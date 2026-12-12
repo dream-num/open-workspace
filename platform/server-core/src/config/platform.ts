@@ -64,7 +64,21 @@ export const platformSettings: ConfigDefinition[] = translateSettings([
   deployment("trustedProxies", "WORKSPACE_TRUSTED_PROXIES", "list", "Trusted proxies", "IP addresses or CIDR ranges of reverse proxies whose X-Forwarded-Proto header this server trusts when checking encrypted connections, such as 127.0.0.1 or 10.0.0.0/8. Empty: forwarded headers are never trusted.", { default: [] }),
   deployment("workerInterval", "WORKSPACE_WORKER_INTERVAL", "integer", "Worker interval", "How often, in milliseconds, the worker looks for work nobody told it of.", { default: 1000, minimum: 50 }),
   deployment("journal", "WORKSPACE_JOURNAL", "string", "Journal of revocations", "Where every revocation and its audit record is also written as it happens, outside the machine: a directory on another volume, syslog://host:514, or s3://bucket/prefix. A restore applies again what it holds newer than the backup. Required for an enterprise deployment."),
-  deployment("mailBackupDir", "WORKSPACE_MAIL_BACKUP_DIR", "string", "Mail archive directory", "An optional Stalwart mail archive or backup directory included in online backups and restored alongside the workspace data."),
+  deployment("mailBackupDir", "WORKSPACE_MAIL_BACKUP_DIR", "string", "Mail archive directory", "An optional mail archive or backup directory included in online backups and restored alongside the workspace data."),
+  deployment("nativeMail.engine", "WORKSPACE_MAIL_ENGINE", "enum", "Mail engine", "Self-hosted mail engine: native (`open-workspace-mail`, decision 0105).", { options: ["native"], default: "native" }),
+  deployment("nativeMail.endpoint", "WORKSPACE_MAIL_ENDPOINT", "string", "Native mail endpoint", "Where the workspace reaches `open-workspace-mail` (`unix:///...`, `http://...`, or `https://...`)."),
+  deployment("nativeMail.internalSecret", "WORKSPACE_MAIL_INTERNAL_SECRET", "secret", "Native mail internal secret", "Shared bearer secret between the API server and `open-workspace-mail`."),
+  deployment("nativeMail.gatewayUrl", "WORKSPACE_MAIL_GATEWAY_URL", "string", "Native mail gateway callback URL", "Base URL `open-workspace-mail` calls back for `/internal/mail-gateway/v1/*`."),
+  deployment("nativeMail.smtpBind", "WORKSPACE_MAIL_SMTP_BIND", "string", "Mail SMTP bind", "Listen address for inbound SMTP on `open-workspace-mail`."),
+  deployment("nativeMail.submissionBind", "WORKSPACE_MAIL_SUBMISSION_BIND", "string", "Mail submission bind", "Listen address for authenticated SMTP submission on `open-workspace-mail`."),
+  deployment("nativeMail.imapBind", "WORKSPACE_MAIL_IMAP_BIND", "string", "Mail IMAP bind", "Listen address for IMAP on `open-workspace-mail`."),
+  deployment("nativeMail.proxyProtocol", "WORKSPACE_MAIL_PROXY_PROTOCOL", "boolean", "Mail PROXY protocol", "Whether `open-workspace-mail` expects HAProxy PROXY protocol headers on external listeners.", { default: false }),
+  deployment("nativeMail.tlsCert", "WORKSPACE_MAIL_TLS_CERT", "string", "Mail TLS certificate", "Path to the PEM TLS certificate served by `open-workspace-mail` listeners."),
+  deployment("nativeMail.tlsKey", "WORKSPACE_MAIL_TLS_KEY", "string", "Mail TLS key", "Path to the PEM TLS private key served by `open-workspace-mail` listeners."),
+  deployment("nativeMail.rspamdUrl", "WORKSPACE_MAIL_RSPAMD_URL", "string", "Rspamd address", "Optional URL of the Rspamd sidecar used by `open-workspace-mail`."),
+  deployment("nativeMail.rspamdFailMode", "WORKSPACE_MAIL_RSPAMD_FAIL_MODE", "enum", "Rspamd failure mode", "Behavior when the optional Rspamd sidecar is unreachable.", { options: ["open", "closed"], default: "open" }),
+  deployment("nativeMail.clamavAddr", "WORKSPACE_MAIL_CLAMAV_ADDR", "string", "ClamAV address", "Optional TCP or socket address of the ClamAV sidecar used by `open-workspace-mail`."),
+  deployment("nativeMail.testPeerAddr", "WORKSPACE_MAIL_TEST_PEER_ADDR", "string", "Mail test peer address", "Loopback-only peer override used in test mode to simulate remote delivery."),
   deployment("dataSync.sqliteDirs", "WORKSPACE_DATA_SYNC_SQLITE_DIR", "list", "SQLite data sync directories", "Optional allowlist of directories that organization and department SQLite data-sync connections may open. The workspace data directory is always refused.", { default: [] }),
   deployment("log", "WORKSPACE_LOG", "enum", "Log format", "How the server writes its log: text lines for a person, or json, one object a line with the time, the level, the message, the machine, the roles and the request id, for a collector.", { options: ["text", "json"], default: "text" }),
   deployment("logLevel", "WORKSPACE_LOG_LEVEL", "enum", "Log level", "The least important lines the log keeps: error, warn, info or debug.", { options: ["error", "warn", "info", "debug"], default: "info" }),
@@ -111,4 +125,13 @@ export const organizationSettings: ServerConfigDefinition[] = translateSettings(
 }, ...brandSettings], { "zh-CN": settingsZhCN });
 
 /** Variables the workspace's tools read, which are not settings of the server. */
-export const toolVariables = ["WORKSPACE_TEST_DATABASE_URL", "WORKSPACE_TEST_S3_ENDPOINT", "WORKSPACE_TEST_S3_BUCKET", "WORKSPACE_TEST_S3_ACCESS_KEY_ID", "WORKSPACE_TEST_S3_SECRET_ACCESS_KEY", "WORKSPACE_POSTGRES_PORT", "WORKSPACE_SERVER", "WORKSPACE_FEATURES"];
+export const toolVariables = [
+  "WORKSPACE_TEST_DATABASE_URL",
+  "WORKSPACE_TEST_S3_ENDPOINT",
+  "WORKSPACE_TEST_S3_BUCKET",
+  "WORKSPACE_TEST_S3_ACCESS_KEY_ID",
+  "WORKSPACE_TEST_S3_SECRET_ACCESS_KEY",
+  "WORKSPACE_POSTGRES_PORT",
+  "WORKSPACE_SERVER",
+  "WORKSPACE_FEATURES",
+];

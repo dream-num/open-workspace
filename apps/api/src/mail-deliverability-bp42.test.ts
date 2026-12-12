@@ -50,7 +50,7 @@ interface DeliverabilityTestSendOutcome {
   from: string;
   to: string;
   domain: string;
-  route: "stalwart" | "gateway";
+  route: "native" | "gateway";
   messageId: string;
   submission?: string;
   envId?: string;
@@ -62,16 +62,16 @@ interface DeliverabilityTestSendOutcome {
 /*
  * BP42 Mail deliverability end-to-end API contract (DLV-AT-01) across BOTH SQLite and PostgreSQL,
  * over HTTP and MCP, using deterministic injected fake DNS responses via mailfixture (zero live DNS)
- * plus local Stalwart JMAP and loopback SMTP gateway stand-ins.
+ * plus local native mail and loopback SMTP gateway stand-ins.
  */
 
 const SECRET = "bp42-mail-deliverability-secret";
-const standIn = fileURLToPath(new URL("../../../tests/support/jmap-server.mjs", import.meta.url));
+const standIn = fileURLToPath(new URL("../../../tests/support/native-mail-server.mjs", import.meta.url));
 const RSA_2048_PUB = Buffer.alloc(270, 0x35).toString("base64");
 
-async function launchJmap(context: TestContext) {
+async function launchNativeMail(context: TestContext) {
   const child = spawn(process.execPath, [standIn], {
-    env: { ...process.env, PORT: "0", JMAP_SEED: "1", STALWART_RECOVERY_ADMIN: `admin:${SECRET}` },
+    env: { ...process.env, PORT: "0", NATIVE_MAIL_SEED: "1", NATIVE_MAIL_SECRET: SECRET },
     stdio: ["ignore", "pipe", "inherit"],
   });
   context.after(async () => { const closed = once(child, "exit"); child.kill(); await closed; });
@@ -128,7 +128,7 @@ after(async () => { await pgServer?.stop(); });
 
 for (const engine of ["sqlite", "postgres"] as const) {
   test(`${engine}: BP42 mail deliverability — live DNS checks, copy-paste records, test send, auth & cross-org isolation over HTTP and MCP`, async (t) => {
-    const jmapUrl = await launchJmap(t);
+    const nativeUrl = await launchNativeMail(t);
     const smtp = await launchSmtpGateway(t);
     const server = await accountsServer(t, {
       WORKSPACE_TESTING: "1",
@@ -170,10 +170,10 @@ for (const engine of ["sqlite", "postgres"] as const) {
       return { refused: Boolean(result.isError), body: (result.structuredContent ?? parsed) as T };
     };
 
-    // Connect Stalwart test stand-in for Org A and claim acme.example for Org A.
-    await setSetting("mail.stalwart.mode", "test");
-    await setSetting("mail.stalwart.url", jmapUrl);
-    await setSetting("mail.stalwart.secret", SECRET);
+    // Connect native mail test stand-in for Org A and claim acme.example for Org A.
+    await setSetting("mail.native.mode", "test");
+    await setSetting("mail.native.url", nativeUrl);
+    await setSetting("mail.native.secret", SECRET);
     await ok("organization.domain.add", { domain: "acme.example" }, ada);
 
     // 1. Authorization: 401 unauthenticated and 403 non-admin member over HTTP & MCP.
@@ -203,7 +203,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.equal((await capability("mail.deliverability.test", { to: "check@partner.example", domain: unowned }, ada)).status, 403, `expected 403 for unowned domain "${unowned}" on test`);
     }
 
-    // 3. Copy-paste DNS records over HTTP and MCP (including Stalwart's active DKIM key on openworkspace.test).
+    // 3. Copy-paste DNS records over HTTP and MCP (including the native mail server's active DKIM key on openworkspace.test).
     const testDomainRecords = await ok<DeliverabilityRecordsAnswer>("mail.deliverability.records", {
       domain: "openworkspace.test",
       mailHost: "mail.openworkspace.test",
@@ -300,15 +300,15 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal((await capability("mail.deliverability.check", { domain: "org-a.example" }, orgBOwner)).status, 403);
     assert.equal((await capability("mail.deliverability.test", { to: "check@partner.example", domain: "org-a.example" }, orgBOwner)).status, 403);
 
-    // 7. Diagnostic test send via Stalwart stand-in (internal test domain succeeds; outside domain refused cleanly).
-    const stalwartOk = await ok<DeliverabilityTestSendOutcome>("mail.deliverability.test", {
+    // 7. Diagnostic test send via native mail stand-in (internal test domain succeeds; outside domain refused cleanly).
+    const nativeOk = await ok<DeliverabilityTestSendOutcome>("mail.deliverability.test", {
       to: "bob@openworkspace.test",
       domain: "openworkspace.test",
     });
-    assert.equal(stalwartOk.ok, true);
-    assert.equal(stalwartOk.route, "stalwart");
-    assert.equal(stalwartOk.from, "no-reply@openworkspace.test");
-    assert.ok(stalwartOk.submission);
+    assert.equal(nativeOk.ok, true);
+    assert.equal(nativeOk.route, "native");
+    assert.equal(nativeOk.from, "no-reply@openworkspace.test");
+    assert.ok(nativeOk.submission);
 
     // 8. Diagnostic test send via outgoing SMTP gateway stand-in over both HTTP and MCP.
     await ok("mail.gateway.set", { enabled: true, host: smtp.host, port: smtp.port, security: "none" });

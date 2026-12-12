@@ -94,8 +94,9 @@ export function audit(listing) {
   return refused.sort();
 }
 
-// The embedded engine has a narrower list than npm. CI also checks it with engines/deny.toml.
-const rustLicenses = new Set(["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib", "Unicode-3.0"]);
+// The embedded engines and native Rust services have a narrower list than npm.
+// CI also checks them with engines/deny.toml and services/mail/deny.toml.
+const rustLicenses = new Set(["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib", "Unicode-3.0", "CDLA-Permissive-2.0"]);
 
 export function auditCrates(crates) {
   return crates.filter(crate => !permitted(crate.license, rustLicenses))

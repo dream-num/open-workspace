@@ -7,7 +7,7 @@ import { call, closeAccounts, prepareAccounts, visit } from "./support/accounts"
  * BP42 Mail deliverability (DLV-AT-02):
  * Exercises Admin › Apps › Mail › Deliverability & DNS in Chrome at desktop (1440×900) and
  * mobile (390×844) in English and Simplified Chinese against injected fake DNS fixtures and
- * the local Stalwart JMAP stand-in (zero external DNS or external accounts required).
+ * the local native mail stand-in (zero external DNS or external accounts required).
  */
 
 const SECRET = "bp42-e2e-secret";
@@ -18,8 +18,8 @@ test.afterAll(() => { standIn?.child.kill(); });
 
 async function startStandIn() {
   if (standIn) return standIn.address;
-  const child = spawn(process.execPath, ["tests/support/jmap-server.mjs"], {
-    env: { ...process.env, PORT: "0", JMAP_SEED: "1", STALWART_RECOVERY_ADMIN: `admin:${SECRET}` },
+  const child = spawn(process.execPath, ["tests/support/native-mail-server.mjs"], {
+    env: { ...process.env, PORT: "0", NATIVE_MAIL_SEED: "1", NATIVE_MAIL_SECRET: SECRET },
     stdio: ["ignore", "pipe", "inherit"],
   });
   const line = await new Promise<string>((resolve) => createInterface({ input: child.stdout! }).once("line", resolve));
@@ -48,10 +48,10 @@ test("DLV-AT-02: Admin runs live DNS deliverability checks, reviews copy-paste D
   const accounts = await prepareAccounts(browser);
   const [admin] = accounts;
   try {
-    const jmapUrl = await startStandIn();
-    await setSetting(admin, "mail.stalwart.mode", "test");
-    await setSetting(admin, "mail.stalwart.url", jmapUrl);
-    await setSetting(admin, "mail.stalwart.secret", SECRET);
+    const mailUrl = await startStandIn();
+    await setSetting(admin, "mail.native.mode", "test");
+    await setSetting(admin, "mail.native.url", mailUrl);
+    await setSetting(admin, "mail.native.secret", SECRET);
 
     const domain = "acme.example";
     const mailHost = "mail.acme.example";
@@ -127,11 +127,11 @@ test("DLV-AT-02: Admin runs live DNS deliverability checks, reviews copy-paste D
     await expect(section).toContainText("Deliverability score: 100/100");
     await expect(section.getByRole("region", { name: "Deliverability warnings & spam risks" })).toHaveCount(0);
 
-    // Run diagnostic test send against the local Stalwart stand-in.
+    // Run diagnostic test send against the local native mail stand-in.
     await section.getByLabel("Recipient address").fill("bob@openworkspace.test");
     await section.getByLabel("Sender address (optional)").fill("no-reply@openworkspace.test");
     await section.getByRole("button", { name: "Send test email" }).click();
-    await expect(section).toContainText("Submitted to Stalwart for bob@openworkspace.test");
+    await expect(section).toContainText("Submitted to the mail server for bob@openworkspace.test");
 
     // Mobile viewport (390×844): zero horizontal overflow.
     await admin.setViewportSize({ width: 390, height: 844 });
@@ -156,7 +156,7 @@ test("DLV-AT-02: Admin runs live DNS deliverability checks, reviews copy-paste D
     }
     await call(admin, "mailfixture.provider.point", { endpoints: {}, dns: { reset: true } }).catch(() => undefined);
     await call(admin, "organization.domain.remove", { domain: "acme.example" }).catch(() => undefined);
-    for (const key of ["mail.stalwart.mode", "mail.stalwart.url", "mail.stalwart.secret"]) {
+    for (const key of ["mail.native.mode", "mail.native.url", "mail.native.secret"]) {
       await setSetting(admin, key, undefined).catch(() => undefined);
     }
     await closeAccounts(accounts);

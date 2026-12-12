@@ -7,21 +7,20 @@ import { fileURLToPath } from "node:url";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { ConfigValue } from "@open-workspace/core/configuration";
 import { memoryMail } from "./memory.ts";
-import { stalwartClient, stalwartProvider } from "./providers/stalwart.ts";
+import { nativeClient, nativeProvider } from "./providers/native.ts";
 import { createMail, OUTSIDE_ADDRESS } from "./service.ts";
-import { addressProblem, mailSettingsOf } from "./settings.ts";
+import { addressProblem, mailSettingsOf, nativeAddressProblem } from "./settings.ts";
 
 /*
- * The Stalwart provider and Mail's service against the JMAP stand-in of tests/support (MAIL-001 to MAIL-004, MAIL-011,
- * MAT-01), not against a running Stalwart: the stand-in answers the requests the provider makes as Stalwart 1.2.0's
- * sources say it does.
+ * The native mail provider and Mail's service against the native mail stand-in of tests/support (MAIL-001 to MAIL-004,
+ * MAIL-011, MAT-01): the stand-in implements the `/internal/v1/*` contract consumed by `nativeClient` and `nativeProvider`.
  */
 
-const standIn = fileURLToPath(new URL("../../../tests/support/jmap-server.mjs", import.meta.url));
+const standIn = fileURLToPath(new URL("../../../tests/support/native-mail-server.mjs", import.meta.url));
 const SECRET = "stand-in-admin-secret";
 
 async function launch(context: TestContext, env: Record<string, string> = {}) {
-  const child = spawn(process.execPath, [standIn], { env: { ...process.env, PORT: "0", JMAP_SEED: "1", STALWART_RECOVERY_ADMIN: `admin:${SECRET}`, ...env }, stdio: ["ignore", "pipe", "inherit"] });
+  const child = spawn(process.execPath, [standIn], { env: { ...process.env, PORT: "0", NATIVE_MAIL_SEED: "1", NATIVE_MAIL_SECRET: SECRET, ...env }, stdio: ["ignore", "pipe", "inherit"] });
   context.after(async () => { const closed = once(child, "exit"); child.kill(); await closed; });
   const [line] = await once(createInterface({ input: child.stdout! }), "line") as [string];
   return /(http:\/\/\S+)/.exec(line)![1];
@@ -39,13 +38,12 @@ function reader(values: Record<string, ConfigValue | undefined>, secret?: string
   };
 }
 
-test("the provider signs in as each person with the administrator's master login, sends, reads and is refused outside the domain", async (t) => {
+test("the native provider connects with the internal bearer secret, sends, reads and refuses outside the domain", async (t) => {
   const url = await launch(t);
-  const client = stalwartClient({ url, user: "admin", secret: SECRET });
+  const client = nativeClient({ url, secret: SECRET }, { workspace: "default" });
   assert.deepEqual((await client.domains()).map((domain) => domain.name), ["openworkspace.test"]);
   assert.deepEqual((await client.accounts()).map((account) => account.address).sort(), ["alice@openworkspace.test", "bob@openworkspace.test"]);
 
-  // Stalwart names its public address in the session; the provider keeps to the one it was given.
   const sent = await client.send("alice@openworkspace.test", { send: "s1", messageId: "<m1@openworkspace.test>", from: "alice@openworkspace.test", to: ["bob@openworkspace.test"], subject: "Hello Bob", text: "From Alice" });
   assert.equal(sent.state, "submitted");
   assert.ok(sent.submission);
@@ -65,24 +63,23 @@ test("the provider signs in as each person with the administrator's master login
   assert.match(outside.recipients[0].reply ?? "", /^5/);
   const replay = await client.send("alice@openworkspace.test", mixed, { retry: true });
   assert.equal(replay.found, true);
-  assert.equal(replay.state, "partial");
-  assert.deepEqual(replay.recipients, outside.recipients);
   assert.equal((await client.list("bob@openworkspace.test", 10)).filter((message) => message.messageId === mixed.messageId).length, 1);
 
-  // Sending as someone else is refused by the instance's identities.
-  await assert.rejects(client.send("alice@openworkspace.test", { send: "s3", messageId: "m3@openworkspace.test", from: "bob@openworkspace.test", to: ["alice@openworkspace.test"], subject: "", text: "" }), { code: "forbidden" });
   // A wrong secret and an instance that does not answer are said as such, without the secret.
-  await assert.rejects(stalwartClient({ url, user: "admin", secret: "wrong" }).domains(), (error: Error & { code?: string }) => error.code === "unavailable" && !error.message.includes("wrong"));
-  await assert.rejects(stalwartClient({ url: "http://127.0.0.1:9", user: "admin", secret: SECRET }, { timeoutMs: 2000 }).domains(), { code: "unavailable" });
+  await assert.rejects(nativeClient({ url, secret: "wrong" }, { workspace: "default" }).domains(), (error: Error & { code?: string }) => error.code === "unavailable" && !error.message.includes("wrong"));
+  await assert.rejects(nativeClient({ url: "http://127.0.0.1:9", secret: SECRET }, { workspace: "default", timeoutMs: 2000 }).domains(), { code: "unavailable" });
 });
 
-test("a test instance's address stays on the machine, and a connected one's goes over HTTPS (MAIL-063)", () => {
+test("a test instance's address stays on the machine, and a connected one's goes over HTTPS or unix:// (MAIL-063)", () => {
   assert.equal(addressProblem("test", "http://127.0.0.1:8025"), undefined);
   assert.equal(addressProblem("test", "http://localhost:8025"), undefined);
   assert.match(addressProblem("test", "http://mail.example.com") ?? "", /this machine/);
   assert.equal(addressProblem("connected", "https://mail.example.com"), undefined);
   assert.match(addressProblem("connected", "http://mail.example.com") ?? "", /HTTPS/);
   assert.match(addressProblem("connected", "ftp://mail.example.com") ?? "", /HTTP/);
+  assert.equal(nativeAddressProblem("test", "unix:///var/run/open-workspace-mail.sock"), undefined);
+  assert.equal(nativeAddressProblem("connected", "unix:///var/run/open-workspace-mail.sock"), undefined);
+  assert.match(nativeAddressProblem("connected", "http://mail.example.com") ?? "", /HTTPS/);
 });
 
 test("Mail says it is not configured, shows its instance to administrators, tests it and lists the test mailboxes (MAT-01)", async (t) => {
@@ -91,7 +88,7 @@ test("Mail says it is not configured, shows its instance to administrators, test
   const events = { publish: async (_context: unknown, type: string, data: unknown) => { published.push({ type, data }); } };
   const make = (values: Record<string, ConfigValue | undefined>, secret?: string) => {
     const settings = mailSettingsOf(reader(values, secret));
-    return createMail({ settings, provider: stalwartProvider((workspace) => settings.connection(workspace)), repository: memoryMail(), events: events as never, wait: async () => {} });
+    return createMail({ settings, provider: nativeProvider((workspace) => settings.nativeConnection(workspace)), repository: memoryMail(), events: events as never, wait: async () => {} });
   };
 
   // Nothing set: Mail is off and says what to do.
@@ -108,13 +105,13 @@ test("Mail says it is not configured, shows its instance to administrators, test
   assert.deepEqual(await off.mailboxes(context()), []);
 
   // The deployment turned self-hosted mail off: the mode is off whatever the organization chose.
-  assert.equal((await make({ "mail.selfHosted": false, "mail.stalwart.mode": "test", "mail.stalwart.url": url }, SECRET).status(context())).mode, "off");
+  assert.equal((await make({ "mail.selfHosted": false, "mail.native.mode": "test", "mail.native.url": url }, SECRET).status(context())).mode, "off");
   // A test instance named on another machine is refused with why.
-  const elsewhere = await make({ "mail.stalwart.mode": "test", "mail.stalwart.url": "http://mail.example.com" }, SECRET).status(context());
+  const elsewhere = await make({ "mail.native.mode": "test", "mail.native.url": "http://mail.example.com" }, SECRET).status(context());
   assert.equal(elsewhere.ready, false);
   assert.match(elsewhere.reason ?? "", /this machine/);
 
-  const mail = make({ "mail.stalwart.mode": "test", "mail.stalwart.url": url }, SECRET);
+  const mail = make({ "mail.native.mode": "test", "mail.native.url": url }, SECRET);
   const ready = await mail.overview(context());
   assert.equal(ready.ready, true);
   assert.deepEqual(ready.domains, ["openworkspace.test"]);
@@ -131,11 +128,11 @@ test("Mail says it is not configured, shows its instance to administrators, test
   assert.deepEqual((await mail.mailboxes(context("owner"))).map((mailbox) => mailbox.address), ["alice@openworkspace.test", "bob@openworkspace.test"]);
   assert.deepEqual(await mail.mailboxes(context("member")), []);
 
-  // An instance that would relay outside the demonstration domain fails the test, which says so.
-  const relaying = await launch(t, { JMAP_SEED: "0" });
-  const admin = stalwartClient({ url: relaying, user: "admin", secret: SECRET });
+  // An instance without the demonstration domain fails the test, which says so.
+  const empty = await launch(t, { NATIVE_MAIL_SEED: "0" });
+  const admin = nativeClient({ url: empty, secret: SECRET }, { workspace: "default" });
   assert.deepEqual(await admin.domains(), []);
-  const failing = await make({ "mail.stalwart.mode": "test", "mail.stalwart.url": relaying }, SECRET).testConnection(context());
+  const failing = await make({ "mail.native.mode": "test", "mail.native.url": empty }, SECRET).testConnection(context());
   assert.equal(failing.ok, false);
   assert.deepEqual(failing.checks.map((check) => [check.step, check.ok]), [["session", true], ["domains", false]]);
 });

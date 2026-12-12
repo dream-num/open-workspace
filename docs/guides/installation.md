@@ -93,7 +93,7 @@ A single machine running Open Workspace (API, collaboration, and worker), its da
 | Growing company | 50–150 (15–30 active) | 8 vCPU | 16 GB | Local NVMe SSD (≥ 10,000 IOPS) | **`postgres` 15+** | 20 | ≥ 1 TB |
 | Full Business Plus | 150–300 (30–60 active) | 8–12 vCPU | 32 GB | Dedicated NVMe SSD / RAID-1 (≥ 25,000 IOPS) | **`postgres` 15+** | 30 | ≥ 2.5 TB (or S3 for Drive blobs) |
 
-For 150–300 seats on PostgreSQL 15+, configure `shared_buffers=4GB`, `effective_cache_size=16GB`, `max_connections=150`, `max_locks_per_transaction=256`, `work_mem=24MB`, and `NODE_OPTIONS="--max-old-space-size=8192"`. See [performance.md](performance.md) for optional Meet media/Stalwart add-ons, measured p50/p95/p99 latencies, and how to run `pnpm bench:300`.
+For 150–300 seats on PostgreSQL 15+, configure `shared_buffers=4GB`, `effective_cache_size=16GB`, `max_connections=150`, `max_locks_per_transaction=256`, `work_mem=24MB`, and `NODE_OPTIONS="--max-old-space-size=8192"`. See [performance.md](performance.md) for optional Meet media/`open-workspace-mail` add-ons, measured p50/p95/p99 latencies, and how to run `pnpm bench:300`.
 
 ## Choosing the database
 

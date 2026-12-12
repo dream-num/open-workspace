@@ -36,7 +36,7 @@ export async function qualifyMigration(t: TestContext, options: {
   search: { sender: string; shared: string; privateSubject: string; sharedSubject: string; arrival: string; seedShared(): Promise<void>; measureSearch?: boolean;
     browser?(options: { origin: string; cookie: string; revoke(): Promise<void> }): Promise<void> };
   restartWorker?: { crash(): Promise<void>; start(): Promise<void> };
-  teamProvider: "Dovecot" | "Stalwart"; teamMailboxes(): Promise<TeamMailbox[]>;
+  teamProvider: "Dovecot" | "Native"; teamMailboxes(): Promise<TeamMailbox[]>;
   personalBrowser?(options: { origin: string; cookie: string; allowImport(value: boolean): Promise<unknown> }): Promise<void>;
   password: string; serverSecret: string; beforeCopy(): Promise<void>; checkTarget(): Promise<void>; beforePersonal(): Promise<void>; checkPersonal(count?: number): Promise<void>; allowSourceLogin(allowed: boolean): Promise<void>;
 }) {
@@ -79,7 +79,7 @@ export async function qualifyMigration(t: TestContext, options: {
   const { capability, mcp, database, person, organization, server, call, app, confirm } = await accountsServer(t, {
     WORKSPACE_MODULES: "organization,authorization,admin,mail,notifications", WORKSPACE_TESTING: "1",
     ...(options.webRoot && { WORKSPACE_WEB_ROOT: options.webRoot, WORKSPACE_URL: "http://127.0.0.1:" + options.webPort }), WORKSPACE_WORKER: "embedded", WORKSPACE_SECRET_KEY: key.toString("base64"),
-    WORKSPACE_MAIL_STALWART_MODE: "test", WORKSPACE_MAIL_STALWART_URL: options.base, WORKSPACE_MAIL_STALWART_SECRET: options.serverSecret,
+    WORKSPACE_MAIL_NATIVE_MODE: "test", WORKSPACE_MAIL_NATIVE_URL: options.base, WORKSPACE_MAIL_NATIVE_SECRET: options.serverSecret,
     WORKSPACE_MAIL_GOOGLE_AUTHORIZE_ENDPOINT: provider.http + "/google/authorize", WORKSPACE_MAIL_GOOGLE_TOKEN_ENDPOINT: provider.http + "/google/token",
     WORKSPACE_MAIL_MICROSOFT_LOGIN_ENDPOINT: provider.http + "/microsoft",
     WORKSPACE_MAIL_IMPORT_URL: "http://127.0.0.1:" + socket.port, WORKSPACE_MAIL_IMPORT_SECRET: token,
@@ -176,7 +176,7 @@ export async function qualifyMigration(t: TestContext, options: {
           assert.deepEqual(answer.messages.map(row => [row.subject, row.from, row.receivedAt, row.hasAttachment]), [[wanted, sender, at, true]]);
           return elapsed;
         }
-        assert.ok(Date.now() < deadline, "Stalwart did not index " + wanted);
+        assert.ok(Date.now() < deadline, "Mail server did not index " + wanted);
         await wait(100);
       }
     }
@@ -324,7 +324,7 @@ export async function qualifyMigration(t: TestContext, options: {
   assert.equal((await readFile(secretFile, "utf8")).includes(options.password), false);
   const gate = { staged: latch(), release: latch() };
   held = gate;
-  // This second, valid sign-in uses Stalwart's master login for just the chosen mailbox.
+  // This second, valid sign-in uses an alternate login for just the chosen mailbox.
   const competing = call("POST", mailImportPrivateSourceRoute, { ...login, revision: replaced.body.revision,
     login: source + "%admin", credential: options.serverSecret }, admin);
   try {
@@ -536,7 +536,7 @@ export async function qualifyMigration(t: TestContext, options: {
       const deadline = Date.now() + 20_000;
       for (;;) {
         const { messages } = await ok<{ messages: { subject: string }[] }>("mail.message.search", query, actor);
-        // Binding a member's first local Stalwart mailbox asynchronously delivers the first-day welcome email into INBOX.
+        // Binding a member's first local native mailbox asynchronously delivers the first-day welcome email into INBOX.
         const migrated = messages.filter((row) => row.subject !== "Welcome to your Open Workspace");
         assert.ok(migrated.length <= 2, JSON.stringify(migrated));
         if (migrated.length === 2) {

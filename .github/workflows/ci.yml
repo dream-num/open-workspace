@@ -105,7 +105,7 @@ jobs:
           grep -Eq '^((compose(\.chat)?\.yaml|Dockerfile|\.dockerignore|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml)$|\.github/workflows/)' <<< "$changed" && image=true
           if [ "$code" = false ] && grep -Fxq docs/parity/business-plus.md <<< "$changed"; then echo "parity_only=true" >> "$GITHUB_OUTPUT"; fi
           if grep -Eq '^(apps/server/mail\.testing\.mjs$|services/mail-import/|modules/mail/|apps/server/(bin/mail\.mjs|mail\.test\.ts)$|apps/api/src/testing-mail-(import|inbox|shared|signature|vacation|writing)\.ts$|tests/support/(connected-imap-native|deferred-mail|mail-vacation-native)\.ts$|\.github/workflows/ci\.yml$)' <<< "$changed"; then echo "native_mail=true" >> "$GITHUB_OUTPUT"; fi
-          if grep -Eq '^(apps/server/mail\.testing\.mjs$|modules/calendar/(contracts/booking|server/(index|booking-[^/]+|public-booking|visitor-booking|invitations|service))\.ts$|modules/meet/server/(index|service)\.ts$|modules/notifications/server/(outbound/|service\.ts$)|platform/intl/src/icalendar\.ts$|modules/mail/server/providers/stalwart\.ts$|apps/(api/src/(workspace-mail-stalwart\.test|testing-mail-inbox)\.ts|server/bin/mail\.mjs)$|platform/(server-core/src/outbound-mail|database/src/(sqlite|postgres|schema)/calendar)\.ts$|\.github/workflows/ci\.yml$)' <<< "$changed"; then echo "booking_mail=true" >> "$GITHUB_OUTPUT"; fi
+          if grep -Eq '^(apps/server/mail\.testing\.mjs$|modules/calendar/(contracts/booking|server/(index|booking-[^/]+|public-booking|visitor-booking|invitations|service))\.ts$|modules/meet/server/(index|service)\.ts$|modules/notifications/server/(outbound/|service\.ts$)|platform/intl/src/icalendar\.ts$|modules/mail/server/providers/native\.ts$|apps/(api/src/(workspace-mail-native\.test|testing-mail-inbox)\.ts|server/bin/mail\.mjs)$|platform/(server-core/src/outbound-mail|database/src/(sqlite|postgres|schema)/calendar)\.ts$|\.github/workflows/ci\.yml$)' <<< "$changed"; then echo "booking_mail=true" >> "$GITHUB_OUTPUT"; fi
           if grep -Eq '^(apps/server/mail\.testing\.mjs|apps/server/bin/mail\.mjs|apps/cli/src/operations\.ts|platform/(server-core/src/operations/(backup|restore)|database/src/operations)\.ts|tests/support/(mail-recovery-native|postgres-mail-native)\.ts|\.github/(scripts/postgres-recovery-client\.sh|workflows/ci\.yml))$' <<< "$changed"; then echo "mail_recovery=true" >> "$GITHUB_OUTPUT"; fi
           if grep -Eq '^(services/(media|recorder)/|modules/(meet|rtc|recording|transcription)/|platform/(core|server-core)/src/(call|record|transcrib|media-service)|apps/server/build-service\.mjs$|tests/meeting-organizer-transcript\.spec\.ts$|\.github/workflows/ci\.yml$)' <<< "$changed"; then echo "native_recording=true" >> "$GITHUB_OUTPUT"; fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
@@ -179,7 +179,7 @@ jobs:
       - name: Enable persistent Node compile cache
         run: echo "NODE_COMPILE_CACHE=$HOME/.cache/ow-node-compile" >> "$GITHUB_ENV"
       - name: Verify the PR reuse and scheduling rules
-        run: node --test .github/scripts/*.test.mjs
+        run: node --test .github/scripts/*.test.mjs .github/scripts/__tests__/verified-pr-tree.spec.mjs
       - run: pnpm install --frozen-lockfile --prefer-offline
       - run: pnpm check
         env:
@@ -377,76 +377,27 @@ jobs:
       - name: Enable Node compile cache
         run: echo "NODE_COMPILE_CACHE=$HOME/.cache/ow-node-compile" >> "$GITHUB_ENV"
       - run: node scripts/modules.mjs
-      - uses: actions/cache@v4
-        with:
-          path: ${{ runner.temp }}/open-workspace-mail-archives
-          key: native-mail-${{ runner.os }}-${{ runner.arch }}-stalwart-1.2.0-vandelay-1.0.8-${{ needs.changes.outputs.native_mail == 'true' && 'both' || 'stalwart' }}
-          restore-keys: native-mail-${{ runner.os }}-${{ runner.arch }}-stalwart-1.2.0-vandelay-1.0.8-
-      - name: Prepare native mail archives
-        id: mail_archives
-        env:
-          NEED_VANDELAY: ${{ needs.changes.outputs.native_mail }}
-        run: |
-          # Verify cache hits and fresh downloads before passing an archive to any fixture.
-          cache="$RUNNER_TEMP/open-workspace-mail-archives"
-          mkdir -p "$cache"
-          fetch_release() {
-            local repo="$1" tag="$2" file="$3" expected="$4"
-            if ! echo "$expected  $cache/$file-$tag" | sha256sum --check --status 2>/dev/null; then
-              curl --fail --location --silent --show-error --retry 3 --max-time 180 \
-                "https://github.com/stalwartlabs/$repo/releases/download/$tag/$file" -o "$RUNNER_TEMP/$file" || return 1
-              echo "$expected  $RUNNER_TEMP/$file" | sha256sum --check --status || return 1
-              mv "$RUNNER_TEMP/$file" "$cache/$file-$tag" || return 1
-            fi
-            printf '%s=%s\n' "$repo" "$cache/$file-$tag" >> "$GITHUB_OUTPUT"
-          }
-          fetch_release stalwart v1.2.0 stalwart-x86_64-unknown-linux-gnu.tar.gz ee79b1552acc3c89e4354405c7a716874826e4db7537a4b32c7b1677e08688c8
-          if [ "$NEED_VANDELAY" = "true" ]; then
-            fetch_release vandelay v1.0.8 vandelay-x86_64-unknown-linux-gnu.tar.gz adc6c985515f27c2288b60e5638c67ab9993e66154d6f0de6d5f152f974dbbc0
-          fi
-
-      # Each selected drill still runs after archive preparation when a preceding drill fails.
-      - name: Real Stalwart mail settings, delivery and Vandelay migration
+      - name: Install mail import dependencies
+        if: ${{ !cancelled() && needs.changes.outputs.native_mail == 'true' }}
+        run: pnpm --dir services/mail-import install --frozen-lockfile --prefer-offline
+      - name: Native mail launcher and import worker tests
         shell: bash
-        if: ${{ !cancelled() && steps.mail_archives.outcome == 'success' && needs.changes.outputs.native_mail == 'true' }}
+        if: ${{ !cancelled() && needs.changes.outputs.native_mail == 'true' }}
         env:
           WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/postgres
-          WORKSPACE_TEST_STALWART: "1"
-          WORKSPACE_TEST_STALWART_ARCHIVE: ${{ steps.mail_archives.outputs.stalwart }}
-          WORKSPACE_TEST_VANDELAY_ARCHIVE: ${{ steps.mail_archives.outputs.vandelay }}
         run: |
-          pnpm --dir services/mail-import install --frozen-lockfile --prefer-offline
-          node --test --test-reporter=tap --test-concurrency=1 apps/server/mail.test.ts services/mail-import/*.test.ts tests/support/mail-vacation-native.ts | tee "$RUNNER_TEMP/native-mail.tap"
+          node --experimental-strip-types --test --test-reporter=tap --test-concurrency=1 apps/server/mail.test.ts services/mail-import/copy.test.ts services/mail-import/server.test.ts | tee "$RUNNER_TEMP/native-mail.tap"
           grep -Eq '^# pass [1-9][0-9]*$' "$RUNNER_TEMP/native-mail.tap"
           grep -Fx '# skipped 0' "$RUNNER_TEMP/native-mail.tap"
 
-      - name: Restore encrypted managed Mail on SQLite and PostgreSQL
-        if: ${{ !cancelled() && steps.mail_archives.outcome == 'success' && needs.changes.outputs.mail_recovery == 'true' }}
-        shell: bash
-        env:
-          POSTGRES: ${{ job.services.postgres.id }}
-          WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/postgres
-          WORKSPACE_TEST_STALWART_ARCHIVE: ${{ steps.mail_archives.outputs.stalwart }}
-        run: |
-          clients=$(mktemp -d "$RUNNER_TEMP/mail-recovery-clients.XXXXXX")
-          printf '%s\n' "$POSTGRES" > "$clients/service"
-          for tool in pg_dump pg_restore psql; do install -m 0755 .github/scripts/postgres-recovery-client.sh "$clients/$tool"; done
-          export PATH="$clients:$PATH"
-          pg_dump --version
-          node --test --test-reporter=tap --test-concurrency=1 tests/support/mail-recovery-native.ts | tee "$RUNNER_TEMP/mail-recovery.tap"
-          grep -Fx '# pass 9' "$RUNNER_TEMP/mail-recovery.tap"
-          grep -Fx '# skipped 0' "$RUNNER_TEMP/mail-recovery.tap"
-
-      - name: Deliver bookings and localized invitations to real Stalwart recipients
-        if: ${{ !cancelled() && steps.mail_archives.outcome == 'success' && needs.changes.outputs.booking_mail == 'true' }}
+      - name: Deliver bookings and localized invitations via native mail stand-in
+        if: ${{ !cancelled() && needs.changes.outputs.booking_mail == 'true' }}
         shell: bash
         env:
           WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/postgres
-          WORKSPACE_TEST_STALWART: "1"
-          WORKSPACE_TEST_STALWART_ARCHIVE: ${{ steps.mail_archives.outputs.stalwart }}
         run: |
-          node --test --test-reporter=tap --test-concurrency=1 --test-name-pattern='APT-04 a guest receives|GAT-12 delivers localized invitations' apps/api/src/workspace-mail-stalwart.test.ts | tee "$RUNNER_TEMP/booking-mail.tap"
-          grep -Fx '# pass 4' "$RUNNER_TEMP/booking-mail.tap"
+          node --experimental-strip-types --test --test-reporter=tap --test-concurrency=1 apps/api/src/workspace-mail-native.test.ts | tee "$RUNNER_TEMP/booking-mail.tap"
+          grep -Eq '^# pass [1-9][0-9]*$' "$RUNNER_TEMP/booking-mail.tap"
           grep -Fx '# skipped 0' "$RUNNER_TEMP/booking-mail.tap"
 
   # The required check covers static, every unit shard and any native mail drill selected by the changed paths.

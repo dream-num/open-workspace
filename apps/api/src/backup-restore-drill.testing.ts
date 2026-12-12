@@ -25,7 +25,7 @@ const baseEnv: Record<string, string> = JSON.parse(readFileSync(0, "utf8"));
 const dataDir = baseEnv.WORKSPACE_DATA;
 const mailDir = baseEnv.WORKSPACE_MAIL_BACKUP_DIR;
 const journalDir = baseEnv.WORKSPACE_JOURNAL;
-const mailArchiveDbPath = join(mailDir, "stalwart-archive.sqlite3");
+const mailArchiveDbPath = join(mailDir, "mail-archive.sqlite3");
 const backupDir = join(work, "backup-set");
 const keyFile = join(work, "backup.key");
 const evidence = join(work, "before-wipe.bin");
@@ -111,7 +111,7 @@ async function readOrganizationSetting(server: Awaited<ReturnType<typeof account
 }
 
 async function backup(context: TestContext) {
-  // Seed configured external Stalwart mail archive directory (SQLite mail store + raw EML + binary attachment).
+  // Seed configured external native mail archive directory (SQLite mail store + raw EML + binary attachment).
   mkdirSync(join(mailDir, "messages"), { recursive: true });
   mkdirSync(join(mailDir, "attachments"), { recursive: true });
   const emlBytes = Buffer.from("From: ada@company.test\r\nTo: grace@company.test\r\nSubject: Q4 Budget\r\n\r\nAttached is the signed Q4 budget.\r\n");
@@ -147,9 +147,9 @@ async function backup(context: TestContext) {
 
   // Populate workspace mail metadata (bindings, shared mailbox, members, sends, deliveries).
   const seededAt = Date.now();
-  await live.database.mail.putBinding({ workspace: "default", user: "ada", address: "ada@company.test", provider: "stalwart", state: "active", createdAt: seededAt });
-  await live.database.mail.putBinding({ workspace: "default", user: "grace", address: "grace@company.test", provider: "stalwart", state: "active", createdAt: seededAt });
-  await live.database.mail.addSharedMailbox({ workspace: "default", address: "support@company.test", name: "Support Desk", provider: "stalwart", createdBy: "ada", createdAt: seededAt });
+  await live.database.mail.putBinding({ workspace: "default", user: "ada", address: "ada@company.test", provider: "native", state: "active", createdAt: seededAt });
+  await live.database.mail.putBinding({ workspace: "default", user: "grace", address: "grace@company.test", provider: "native", state: "active", createdAt: seededAt });
+  await live.database.mail.addSharedMailbox({ workspace: "default", address: "support@company.test", name: "Support Desk", provider: "native", createdBy: "ada", createdAt: seededAt });
   await live.database.mail.putMember({ workspace: "default", address: "support@company.test", user: "ada", read: true, sendAs: true, manage: true, updatedAt: seededAt });
   await live.database.mail.putMember({ workspace: "default", address: "support@company.test", user: "grace", read: true, sendAs: false, manage: false, updatedAt: seededAt });
   await live.database.mail.addSend({

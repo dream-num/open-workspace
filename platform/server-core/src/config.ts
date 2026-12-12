@@ -151,10 +151,14 @@ export interface Config {
    */
   journal?: JournalSettings;
   /**
-   * Optional Stalwart mail archive or backup directory included in online backups and restored alongside the workspace
+   * Optional mail archive or backup directory included in online backups and restored alongside the workspace
    * data (BP44; BKP-001, BKP-002), from WORKSPACE_MAIL_BACKUP_DIR.
    */
   mailBackupDir?: string;
+  /**
+   * Native Rust mail service settings (`open-workspace-mail`, decision 0105), read from WORKSPACE_MAIL_*.
+   */
+  nativeMail: NativeMailSettings;
   /**
    * Optional allowlist of directories permitted for organization/department SQLite data-sync connections (BP52),
    * from WORKSPACE_DATA_SYNC_SQLITE_DIR (comma-separated absolute paths). When unset, local SQLite connections still
@@ -182,6 +186,70 @@ export interface Config {
 
 export interface LogSettings { format: "text" | "json"; level: "error" | "warn" | "info" | "debug" }
 export interface MetricsSettings { host: string; port: number; token?: string }
+
+export interface NativeMailSettings {
+  /** Self-hosted mail backend (`native` via `open-workspace-mail`, decision 0105). */
+  engine: "native";
+  /** Whether WORKSPACE_MAIL_ENGINE was explicitly set in the deployment environment. */
+  engineExplicit: boolean;
+  /** Internal endpoint where API reaches `open-workspace-mail` (UDS path or URL), from WORKSPACE_MAIL_ENDPOINT. */
+  endpoint?: string;
+  /** Shared bearer secret for internal API <-> open-workspace-mail calls, from WORKSPACE_MAIL_INTERNAL_SECRET. Never printed. */
+  internalSecret?: string;
+  /** Internal API gateway URL where `open-workspace-mail` calls back into the workspace API, from WORKSPACE_MAIL_GATEWAY_URL. */
+  gatewayUrl?: string;
+  /** Inbound SMTP bind address (e.g. `0.0.0.0:25`), from WORKSPACE_MAIL_SMTP_BIND. */
+  smtpBind?: string;
+  /** Client SMTP submission bind addresses (e.g. `0.0.0.0:587,0.0.0.0:465`), from WORKSPACE_MAIL_SUBMISSION_BIND. */
+  submissionBind?: string;
+  /** Client IMAPS bind address (e.g. `0.0.0.0:993`), from WORKSPACE_MAIL_IMAP_BIND. */
+  imapBind?: string;
+  /** Whether L4 load balancers send PROXY Protocol v2 headers, from WORKSPACE_MAIL_PROXY_PROTOCOL. */
+  proxyProtocol: boolean;
+  /** Optional TLS certificate and key paths for SMTP/IMAP listeners, from WORKSPACE_MAIL_TLS_CERT / _KEY. */
+  tlsCert?: string;
+  tlsKey?: string;
+  /** Optional Rspamd HTTP URL (Apache-2.0 companion), from WORKSPACE_MAIL_RSPAMD_URL. */
+  rspamdUrl?: string;
+  /** Behavior when Rspamd is unreachable: `open` (default) or `closed` (temporary 451), from WORKSPACE_MAIL_RSPAMD_FAIL_MODE. */
+  rspamdFailMode: "open" | "closed";
+  /** Optional external ClamAV daemon address, from WORKSPACE_MAIL_CLAMAV_ADDR. */
+  clamavAddr?: string;
+  /** Test-only loopback SMTP peer override (honoured only when WORKSPACE_TESTING=1), from WORKSPACE_MAIL_TEST_PEER_ADDR. */
+  testPeerAddr?: string;
+}
+
+/** WORKSPACE_MAIL_* native Rust mail engine settings (decision 0105). */
+export function nativeMailOf(env: NodeJS.ProcessEnv): NativeMailSettings {
+  const rawEngine = env.WORKSPACE_MAIL_ENGINE?.trim().toLowerCase();
+  const engineExplicit = Boolean(rawEngine);
+  const engine = rawEngine || "native";
+  if (engine !== "native") {
+    throw new Error(`WORKSPACE_MAIL_ENGINE=${engine} is unsupported; only "native" (open-workspace-mail) is supported.`);
+  }
+  const failMode = env.WORKSPACE_MAIL_RSPAMD_FAIL_MODE?.trim().toLowerCase() || "open";
+  if (failMode !== "open" && failMode !== "closed") {
+    throw new Error(`WORKSPACE_MAIL_RSPAMD_FAIL_MODE=${failMode} is not one of open and closed.`);
+  }
+  const testing = env.WORKSPACE_TESTING === "1";
+  return {
+    engine,
+    engineExplicit,
+    ...(env.WORKSPACE_MAIL_ENDPOINT?.trim() ? { endpoint: env.WORKSPACE_MAIL_ENDPOINT.trim() } : {}),
+    ...(env.WORKSPACE_MAIL_INTERNAL_SECRET?.trim() ? { internalSecret: env.WORKSPACE_MAIL_INTERNAL_SECRET.trim() } : {}),
+    ...(env.WORKSPACE_MAIL_GATEWAY_URL?.trim() ? { gatewayUrl: env.WORKSPACE_MAIL_GATEWAY_URL.trim() } : {}),
+    ...(env.WORKSPACE_MAIL_SMTP_BIND?.trim() ? { smtpBind: env.WORKSPACE_MAIL_SMTP_BIND.trim() } : {}),
+    ...(env.WORKSPACE_MAIL_SUBMISSION_BIND?.trim() ? { submissionBind: env.WORKSPACE_MAIL_SUBMISSION_BIND.trim() } : {}),
+    ...(env.WORKSPACE_MAIL_IMAP_BIND?.trim() ? { imapBind: env.WORKSPACE_MAIL_IMAP_BIND.trim() } : {}),
+    proxyProtocol: /^(1|true)$/i.test(env.WORKSPACE_MAIL_PROXY_PROTOCOL?.trim() ?? ""),
+    ...(env.WORKSPACE_MAIL_TLS_CERT?.trim() ? { tlsCert: resolve(env.WORKSPACE_MAIL_TLS_CERT.trim()) } : {}),
+    ...(env.WORKSPACE_MAIL_TLS_KEY?.trim() ? { tlsKey: resolve(env.WORKSPACE_MAIL_TLS_KEY.trim()) } : {}),
+    ...(env.WORKSPACE_MAIL_RSPAMD_URL?.trim() ? { rspamdUrl: env.WORKSPACE_MAIL_RSPAMD_URL.trim() } : {}),
+    rspamdFailMode: failMode,
+    ...(env.WORKSPACE_MAIL_CLAMAV_ADDR?.trim() ? { clamavAddr: env.WORKSPACE_MAIL_CLAMAV_ADDR.trim() } : {}),
+    ...(testing && env.WORKSPACE_MAIL_TEST_PEER_ADDR?.trim() ? { testPeerAddr: env.WORKSPACE_MAIL_TEST_PEER_ADDR.trim() } : {}),
+  };
+}
 
 /** WORKSPACE_LOG and WORKSPACE_LOG_LEVEL, read. */
 export function logOf(format: string | undefined, level: string | undefined): LogSettings {
@@ -442,6 +510,7 @@ export function readConfig(given: NodeJS.ProcessEnv = process.env): Config {
     trustedProxies: trustedProxiesOf(env.WORKSPACE_TRUSTED_PROXIES, deploymentFile),
     journal: journalOf(env.WORKSPACE_JOURNAL),
     ...(env.WORKSPACE_MAIL_BACKUP_DIR?.trim() ? { mailBackupDir: resolve(env.WORKSPACE_MAIL_BACKUP_DIR.trim()) } : {}),
+    nativeMail: nativeMailOf(env),
     ...(env.WORKSPACE_DATA_SYNC_SQLITE_DIR?.trim()
       ? { dataSyncSqliteDirs: env.WORKSPACE_DATA_SYNC_SQLITE_DIR.split(",").map((dir) => dir.trim()).filter(Boolean).map((dir) => resolve(dir)) }
       : {}),

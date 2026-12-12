@@ -8,10 +8,10 @@ import { call, closeAccounts, prepareAccounts, sessionUserId, visit } from "./su
  * BP23 Mail import E2E tests (MIG-001 to MIG-005, MIG-AT-01 to MIG-AT-03):
  * Exercises Admin › Apps › Mail › Bulk mail migration (<100 people) wizard and
  * Web Mail › Mail settings › Import old mail (policy-disabled state, IMAP & MBOX/EML personal import)
- * against a deterministic local fake IMAP server and Stalwart JMAP stand-in at 1440×900 and 390×844.
+ * against a deterministic local fake IMAP server and native mail stand-in at 1440×900 and 390×844.
  */
 
-const SECRET = "bp23-e2e-stalwart-secret";
+const SECRET = "bp23-e2e-native-secret";
 const ALICE = "alice@openworkspace.test";
 const GRACE_PASS = "Grace-E2E-Secret-1234!";
 const ALICE_PASS = "Alice-E2E-Secret-5678!";
@@ -21,8 +21,8 @@ test.afterAll(() => { standIn?.child.kill(); });
 
 async function startStandIn() {
   if (standIn) return standIn.address;
-  const child = spawn(process.execPath, ["tests/support/jmap-server.mjs"], {
-    env: { ...process.env, PORT: "0", JMAP_SEED: "1", STALWART_RECOVERY_ADMIN: `admin:${SECRET}` },
+  const child = spawn(process.execPath, ["tests/support/native-mail-server.mjs"], {
+    env: { ...process.env, PORT: "0", NATIVE_MAIL_SEED: "1", NATIVE_MAIL_SECRET: SECRET },
     stdio: ["ignore", "pipe", "inherit"],
   });
   const line = await new Promise<string>((resolve) => createInterface({ input: child.stdout! }).once("line", resolve));
@@ -157,10 +157,10 @@ test("BP23: Admin runs bulk <100-person IMAP migration wizard with CSV, folder p
   const accounts = await prepareAccounts(browser, "Grace Hopper");
   const [hedy] = accounts;
   try {
-    const jmapUrl = await startStandIn();
-    await setSetting(hedy, "mail.stalwart.mode", "test");
-    await setSetting(hedy, "mail.stalwart.url", jmapUrl);
-    await setSetting(hedy, "mail.stalwart.secret", SECRET);
+    const mailUrl = await startStandIn();
+    await setSetting(hedy, "mail.native.mode", "test");
+    await setSetting(hedy, "mail.native.url", mailUrl);
+    await setSetting(hedy, "mail.native.secret", SECRET);
 
     await hedy.setViewportSize({ width: 1440, height: 900 });
     await visit(hedy, "#/admin/p/mail.settings");
@@ -211,9 +211,9 @@ test("BP23: Admin runs bulk <100-person IMAP migration wizard with CSV, folder p
       const target = binding.serviceAccount ? { serviceAccount: binding.serviceAccount } : binding.user ? { user: binding.user } : undefined;
       if (target) await call(hedy, "mail.admin.binding.set", { ...target, address: binding.address, bound: false }).catch(() => undefined);
     }
-    await setSetting(hedy, "mail.stalwart.mode", undefined).catch(() => undefined);
-    await setSetting(hedy, "mail.stalwart.url", undefined).catch(() => undefined);
-    await setSetting(hedy, "mail.stalwart.secret", undefined).catch(() => undefined);
+    await setSetting(hedy, "mail.native.mode", undefined).catch(() => undefined);
+    await setSetting(hedy, "mail.native.url", undefined).catch(() => undefined);
+    await setSetting(hedy, "mail.native.secret", undefined).catch(() => undefined);
     await closeAccounts(accounts);
   }
 });
@@ -242,10 +242,10 @@ test("BP23: Member self-service mail import respects org policy and imports pers
   const accounts = await prepareAccounts(browser, "Grace Hopper");
   const [hedy, grace] = accounts;
   try {
-    const jmapUrl = await startStandIn();
-    await setSetting(hedy, "mail.stalwart.mode", "test");
-    await setSetting(hedy, "mail.stalwart.url", jmapUrl);
-    await setSetting(hedy, "mail.stalwart.secret", SECRET);
+    const mailUrl = await startStandIn();
+    await setSetting(hedy, "mail.native.mode", "test");
+    await setSetting(hedy, "mail.native.url", mailUrl);
+    await setSetting(hedy, "mail.native.secret", SECRET);
     await setSetting(hedy, "mail.import.personal", false);
 
     const graceId = await sessionUserId(grace);
@@ -312,9 +312,9 @@ test("BP23: Member self-service mail import respects org policy and imports pers
       if (target) await call(hedy, "mail.admin.binding.set", { ...target, address: binding.address, bound: false }).catch(() => undefined);
     }
     await setSetting(hedy, "mail.import.personal", undefined).catch(() => undefined);
-    await setSetting(hedy, "mail.stalwart.mode", undefined).catch(() => undefined);
-    await setSetting(hedy, "mail.stalwart.url", undefined).catch(() => undefined);
-    await setSetting(hedy, "mail.stalwart.secret", undefined).catch(() => undefined);
+    await setSetting(hedy, "mail.native.mode", undefined).catch(() => undefined);
+    await setSetting(hedy, "mail.native.url", undefined).catch(() => undefined);
+    await setSetting(hedy, "mail.native.secret", undefined).catch(() => undefined);
     await closeAccounts(accounts);
   }
 });

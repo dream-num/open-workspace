@@ -75,7 +75,7 @@ const mailbox: JsonSchema = {
   properties: {
     address: { type: "string" }, name: { type: "string" }, provider: { type: "string", enum: [...mailProviderKinds] },
     kind: { type: "string", enum: ["personal", "shared", "delegated"] },
-    personalSettings: { type: "boolean", description: "The caller owns a bound personal Stalwart mailbox and can open its signature and vacation settings." },
+    personalSettings: { type: "boolean", description: "The caller owns a bound personal organization mailbox and can open its signature and vacation settings." },
     rights: { type: "object", properties: { read: { type: "boolean" }, sendAs: { type: "boolean" }, manage: { type: "boolean" } } },
     conditions: {
       type: "array", description: "What mail is found by here, each with why not where the provider cannot answer it on its server (MAIL-027).",
@@ -155,7 +155,7 @@ const deliveryRecordSchema: JsonSchema = {
     reason: { type: "string", description: "The mail server's answer for a failure." },
     attempts: { type: "integer", description: "How many different answers the mail server gave for this recipient." },
     at: { type: "integer", description: "When it last changed, in milliseconds since 1970." }, firstAt: { type: "integer", description: "When the first answer came." },
-    tries: { type: "integer", description: "How many times the mail server tried to deliver it, from its own queue, where it reports one (Stalwart)." },
+    tries: { type: "integer", description: "How many times the mail server tried to deliver it, from its own outbox queue, where it reports one." },
     nextAt: { type: "integer", description: "When the mail server tries next, in milliseconds since 1970, while it is still trying." },
     queue: { type: "string", description: "The mail server's queue entry the send was joined to, for a diagnosis on the server." },
     host: { type: "string", description: "The receiving server that answered last, where the queue names it." },
@@ -314,7 +314,7 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
       run: (input, context) => imports.personalList(context, String(input.target)) },
     { definition: { ...base, id: "mail.import.personal.create", kind: "command", effect: "external", openWorld: true, idempotent: true, requires: { scopes: ["write"] },
       acts: [{ act: "create", resource: "mail.mailbox", target: "target", reaches: ["outside"] }], input: personalImportCreateInput, output: mailImportViewSchema,
-      description: "Prepare an IMAP import into the caller's own assigned Stalwart mailbox where the organization allows it. The member enters the source credential directly in Web Mail." },
+      description: "Prepare an IMAP import into the caller's own assigned organization mailbox where the organization allows it. The member enters the source credential directly in Web Mail." },
       run: (input, context) => imports.createPersonal(context, input as unknown as PersonalMailImport) },
     ...importOperations.map((action): Capability => ({
       definition: { ...base, id: "mail.import.personal." + action, kind: "command", effect: action === "end" ? "destructive" : "external", openWorld: true, idempotent: false,
@@ -1023,10 +1023,10 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
     administrative({
       id: "mail.admin.mailbox.retain", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
       acts: [{ act: "manage_access", resource: "mail.binding", target: "address", reaches: ["people", "outside"] }],
-      description: "For organization administrators. Give an active successor read-only access to a suspended leaver's original Stalwart mailbox. First deny the original user's authentication and sending and grant the successor Read Items on every folder in Stalwart. The operator handles existing protocol sessions and the receiving policy separately. Publishes mail.mailbox.retained.",
+      description: "For organization administrators. Give an active successor read-only access to a suspended leaver's original organization mailbox. First disable direct authentication and mark the original mailbox as retained. The operator handles existing protocol sessions and the receiving policy separately. Publishes mail.mailbox.retained.",
       input: { type: "object", additionalProperties: false, required: ["former", "successor", "address", "via"], properties: {
         former: { type: "string", minLength: 1, maxLength: 128 }, successor: { type: "string", minLength: 1, maxLength: 128 }, address,
-        via: { ...address, description: "The active successor's own Stalwart mailbox." },
+        via: { ...address, description: "The active successor's own organization mailbox." },
       } },
       output: { type: "object", required: ["former", "successor", "address", "via", "account", "readOnly", "sessionDrain"], properties: {
         former: { type: "string" }, successor: { type: "string" }, address, via: address, account: { type: "string" },
@@ -1036,7 +1036,7 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
     administrative({
       id: "mail.admin.binding.set", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
       acts: [{ act: "manage_access", resource: "mail.binding", reaches: ["people", "outside"] }],
-      description: "Give an existing Stalwart mailbox to a person (user) or reserve an unassigned dedicated address for a service account (serviceAccount). Supply exactly one. Only a signed-in organization administrator assigns a service sender. The service can send new mail only through a human-approved organization workflow. Set bound to false to revoke.",
+      description: "Give an existing organization mailbox to a person (user) or reserve an unassigned dedicated address for a service account (serviceAccount). Supply exactly one. Only a signed-in organization administrator assigns a service sender. The service can send new mail only through a human-approved organization workflow. Set bound to false to revoke.",
       input: { type: "object", additionalProperties: false, required: ["address", "bound"], properties: {
         user: { type: "string", minLength: 1, maxLength: 128 }, serviceAccount: { type: "string", minLength: 1, maxLength: 128 }, address, bound: { type: "boolean" },
       } },
@@ -1046,7 +1046,7 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
       return input.serviceAccount ? mail.bindSender(context, input as never) : mail.bind(context, input as never);
     }),
 
-    // --- BP22: Mail core on Stalwart (aliases, POP/IMAP policy, spam/virus, org rules, gateway, legal sig, sender block, bulk send, domain provisioning) ---
+    // --- BP22: Mail core on the native mail engine (aliases, POP/IMAP policy, spam/virus, org rules, gateway, legal sig, sender block, bulk send, domain provisioning) ---
     {
       definition: {
         ...base, id: "mail.alias.list", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
@@ -1063,17 +1063,17 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
     administrative({
       id: "mail.alias.add", kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] },
       acts: [{ act: "edit", resource: "mail.mailbox", target: "mailbox", reaches: ["outside"] }],
-      description: "For organization administrators: adds an alias email address pointing to an existing primary Stalwart mailbox on a held domain, updates Stalwart delivery routing, and publishes mail.alias.added.",
+      description: "For organization administrators: adds an alias email address pointing to an existing primary organization mailbox on a held domain, updates delivery routing, and publishes mail.alias.added.",
       input: {
         type: "object", additionalProperties: false, required: ["alias", "mailbox"],
-        properties: { alias: { ...address, description: "The alias email address to create." }, mailbox: { ...address, description: "The primary Stalwart mailbox address that receives mail sent to the alias." } },
+        properties: { alias: { ...address, description: "The alias email address to create." }, mailbox: { ...address, description: "The primary organization mailbox address that receives mail sent to the alias." } },
       },
       output: { type: "object", required: ["alias"], properties: { alias: { type: "object", required: ["alias", "mailbox", "createdBy", "createdAt"], properties: { alias: { type: "string" }, mailbox: { type: "string" }, createdBy: { type: "string" }, createdAt: { type: "integer" } } } } },
     }, (input, context) => mail.aliasAdd(context, input as never)),
     administrative({
       id: "mail.alias.remove", kind: "command", effect: "destructive", idempotent: false, requires: { scopes: ["write"] },
       acts: [{ act: "delete", resource: "mail.mailbox", reaches: ["outside"] }],
-      description: "For organization administrators: removes an email alias address from its primary Stalwart mailbox, updates Stalwart routing, and publishes mail.alias.removed.",
+      description: "For organization administrators: removes an email alias address from its primary organization mailbox, updates delivery routing, and publishes mail.alias.removed.",
       input: { type: "object", additionalProperties: false, required: ["alias"], properties: { alias: { ...address, description: "The alias email address to remove." } } },
       output: { type: "object", required: ["alias", "mailbox", "removed"], properties: { alias: { type: "string" }, mailbox: { type: "string" }, removed: { type: "boolean" } } },
     }, (input, context) => mail.aliasRemove(context, input as never)),
@@ -1123,6 +1123,91 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
         },
       },
     }, (input, context) => mail.accessPolicySet(context, input as never)),
+    {
+      definition: {
+        ...base, id: "mail.app.password.list", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
+        acts: [{ act: "read", resource: "mail.account" }],
+        description: "Lists the signed-in caller's active application-specific passwords for external IMAP, POP, and SMTP clients, including display label, non-secret prefix, creation time, and last-used time.",
+        input: empty,
+        output: {
+          type: "array",
+          items: {
+            type: "object",
+            required: ["id", "name", "prefix", "createdAt"],
+            properties: {
+              id: { type: "string" },
+              name: { type: "string" },
+              prefix: { type: "string" },
+              createdAt: { type: "integer" },
+              lastUsedAt: { type: "integer" },
+            },
+          },
+        },
+      },
+      run: (_input: Input, context: ExecutionContext) => mail.appPasswordList(context),
+    },
+    {
+      definition: {
+        ...base, id: "mail.app.password.create", kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] },
+        channels: ["http", "cli"],
+        leftOut: {
+          mcp: "Application passwords grant direct external IMAP and SMTP credentials, so only an interactive person creates them.",
+          automation: "Application passwords grant direct external IMAP and SMTP credentials, so automated flows cannot mint them.",
+        },
+        acts: [{ act: "create", resource: "mail.account" }],
+        description: "Generates a new per-user application-specific password for external IMAP, POP, or SMTP clients and returns the plaintext secret once. Fails when external IMAP and POP access are disabled.",
+        input: {
+          type: "object",
+          additionalProperties: false,
+          required: ["name"],
+          properties: {
+            name: { type: "string", minLength: 1, maxLength: 80, description: "Display label for the external mail client or device." },
+          },
+        },
+        output: {
+          type: "object",
+          required: ["appPassword", "secret"],
+          properties: {
+            appPassword: {
+              type: "object",
+              required: ["id", "name", "prefix", "createdAt"],
+              properties: {
+                id: { type: "string" },
+                name: { type: "string" },
+                prefix: { type: "string" },
+                createdAt: { type: "integer" },
+              },
+            },
+            secret: { type: "string" },
+          },
+        },
+      },
+      run: (input: Input, context: ExecutionContext) => mail.appPasswordCreate(context, input as { name: string }),
+    },
+    {
+      definition: {
+        ...base, id: "mail.app.password.revoke", kind: "command", effect: "destructive", idempotent: true, requires: { scopes: ["write"] },
+        acts: [{ act: "disconnect", resource: "mail.account" }],
+        description: "Revokes one of the signed-in caller's application-specific passwords by ID so external IMAP, POP, or SMTP clients presenting it can no longer sign in.",
+        input: {
+          type: "object",
+          additionalProperties: false,
+          required: ["id"],
+          properties: {
+            id: { type: "string", minLength: 1, maxLength: 128, description: "The application password ID to revoke." },
+          },
+        },
+        output: {
+          type: "object",
+          required: ["id", "revoked"],
+          properties: {
+            id: { type: "string" },
+            revoked: { type: "boolean" },
+          },
+        },
+      },
+      run: (input: Input, context: ExecutionContext) => mail.appPasswordRevoke(context, input as { id: string }),
+    },
     {
       definition: {
         ...base, id: "mail.security.policy.get", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
@@ -1356,13 +1441,13 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
     administrative({
       id: "mail.admin.mailbox.create", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
       acts: [{ act: "create", resource: "mail.mailbox", reaches: ["people", "outside"] }],
-      description: "For organization administrators: provisions a domain-bound personal Stalwart mailbox (optionally requiring the domain to be verified in the organization) and binds it to an organization member.",
+      description: "For organization administrators: provisions a domain-bound personal organization mailbox (optionally requiring the domain to be verified in the organization) and binds it to an organization member.",
       input: {
         type: "object", additionalProperties: false, required: ["user", "address"],
         properties: {
           user: { type: "string", minLength: 1, maxLength: 128, description: "The organization member's user ID." },
-          address: { ...address, description: "The full company email address to provision on Stalwart." },
-          name: { type: "string", maxLength: 200, description: "Optional display name for the Stalwart account." },
+          address: { ...address, description: "The full company email address to provision on the mail server." },
+          name: { type: "string", maxLength: 200, description: "Optional display name for the mailbox." },
           requireVerifiedDomain: { type: "boolean", description: "When true, refuses provisioning unless the domain is verified in this organization." },
         },
       },
@@ -1374,7 +1459,7 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
     administrative({
       id: "mail.inbound.receive", kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] },
       acts: [{ act: "create", resource: "mail.message", reaches: ["outside"] }],
-      description: "For organization administrators and mail delivery hooks: evaluates an incoming message against the 50 MB inbound attachment limit, malware/EICAR scanner, spam scorer, organization inbound filtering rules, mailbox aliases, and personal sender blocking, then delivers to the target Stalwart folder.",
+      description: "For organization administrators and mail delivery hooks: evaluates an incoming message against the 50 MB inbound attachment limit, malware/EICAR scanner, spam scorer, organization inbound filtering rules, mailbox aliases, and personal sender blocking, then delivers to the target mailbox folder.",
       input: {
         type: "object", additionalProperties: false, required: ["from", "to", "subject", "text"],
         properties: {
@@ -1665,7 +1750,7 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
       administrative({
         id: "mail.deliverability.records", kind: "query", effect: "none", idempotent: true, audited: true,
         acts: [{ act: "read", resource: "mail.server" }],
-        description: "For organization administrators: generates copy-paste DNS records (MX, SPF, DKIM with Stalwart's active signing key, DMARC, PTR, MTA-STS, and TLS-RPT) tailored to an organization's mail domain and mail host without making live DNS queries.",
+        description: "For organization administrators: generates copy-paste DNS records (MX, SPF, DKIM with the mail server's active signing key, DMARC, PTR, MTA-STS, and TLS-RPT) tailored to an organization's mail domain and mail host without making live DNS queries.",
         input: {
           type: "object", additionalProperties: false,
           properties: {
@@ -1703,7 +1788,7 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
             domain: { type: "string", minLength: 3, maxLength: 253, description: "Mail domain to verify; defaults to the mail server's primary domain." },
             mailHost: { type: "string", minLength: 3, maxLength: 253, description: "Optional expected mail server hostname (e.g. mail.example.com)." },
             outboundIp: { type: "string", minLength: 3, maxLength: 64, description: "Optional outbound IPv4 or IPv6 address to check reverse DNS (PTR) and FCrDNS." },
-            dkimSelector: { type: "string", minLength: 1, maxLength: 63, description: "Optional DKIM selector to verify; defaults to Stalwart's active selector or 'default'." },
+            dkimSelector: { type: "string", minLength: 1, maxLength: 63, description: "Optional DKIM selector to verify; defaults to the mail server's active selector or 'default'." },
             checkMtaStsPolicy: { type: "boolean", description: "When true and supported by the resolver, also validates the HTTPS MTA-STS policy file." },
           },
         },
@@ -1744,7 +1829,7 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
       administrative({
         id: "mail.deliverability.test", kind: "command", effect: "external", idempotent: false, openWorld: true, audited: true, requires: { scopes: ["write"] },
         acts: [{ act: "test_connection", resource: "mail.server", reaches: ["people", "outside"] }],
-        description: "For organization administrators: sends a diagnostic test email to a chosen external or internal recipient via the organization's Stalwart server or enabled outgoing SMTP gateway, returning submission diagnostics and DNS preflight warnings. Publishes mail.deliverability.tested.",
+        description: "For organization administrators: sends a diagnostic test email to a chosen external or internal recipient via the organization's native mail server or enabled outgoing SMTP gateway, returning submission diagnostics and DNS preflight warnings. Publishes mail.deliverability.tested.",
         input: {
           type: "object", additionalProperties: false, required: ["to"],
           properties: {
@@ -1758,7 +1843,7 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
           type: "object", required: ["ok", "from", "to", "domain", "route", "messageId", "detail", "preflightWarnings"],
           properties: {
             ok: { type: "boolean" }, from: { type: "string" }, to: { type: "string" }, domain: { type: "string" },
-            route: { type: "string", enum: ["stalwart", "gateway"] }, messageId: { type: "string" },
+            route: { type: "string", enum: ["native", "gateway"] }, messageId: { type: "string" },
             submission: { type: "string" }, envId: { type: "string" }, detail: { type: "string" },
             preflightStatus: { type: "string", enum: [...deliverabilityStatuses] },
             preflightWarnings: { type: "array", items: { type: "string" } },
@@ -1904,7 +1989,7 @@ function bp23ImportCapabilities(
               type: "object", additionalProperties: false, required: ["sourceAddress", "targetAddress"],
               properties: {
                 sourceAddress: { type: "string", minLength: 3, maxLength: 320, description: "Source mailbox email address." },
-                targetAddress: { type: "string", minLength: 3, maxLength: 320, description: "Destination Stalwart mailbox address." },
+                targetAddress: { type: "string", minLength: 3, maxLength: 320, description: "Destination organization mailbox address." },
                 sourceUser: { type: "string", maxLength: 320, description: "Optional IMAP login user name; defaults to sourceAddress." },
                 password: { type: "string", maxLength: 2048, description: "Optional IMAP password; immediately sealed and never returned or logged." },
                 token: { type: "string", maxLength: 8192, description: "Optional IMAP OAuth access token; immediately sealed and never returned or logged." },
@@ -2011,7 +2096,7 @@ function bp23ImportCapabilities(
           type: "object", additionalProperties: false, required: ["sourceKind", "targetAddress"],
           properties: {
             sourceKind: { type: "string", enum: [...mailImportSourceKinds], description: "Source type: imap, mbox, or eml." },
-            targetAddress: { type: "string", minLength: 3, maxLength: 320, description: "The member's own assigned Stalwart mailbox address." },
+            targetAddress: { type: "string", minLength: 3, maxLength: 320, description: "The member's own assigned organization mailbox address." },
             name: { type: "string", maxLength: 120, description: "Optional display label for this personal import." },
             provider: { type: "string", enum: [...mailImportProviderPresets], description: "Optional IMAP preset: gmail, microsoft, or imap." },
             host: { type: "string", minLength: 1, maxLength: 253, description: "Source IMAP host (for sourceKind imap)." },

@@ -13,6 +13,7 @@ on:
     paths:
       - "apps/server/**"
       - "engines/**"
+      - "services/mail/**"
       - "scripts/*engines*.mjs"
       - "scripts/engine-licenses.mjs"
       - ".github/workflows/rust-engines.yml"
@@ -70,25 +71,37 @@ jobs:
           pnpm --filter @universpace/ows run build
           npm pack ./apps/server/dist --pack-destination "$RUNNER_TEMP/server-package"
           cp apps/server/verify-{install,service}.mjs "$RUNNER_TEMP/server-package"
-          # Offline installers have no registry. Stage only their own platform's bindings.
+          # Offline installers have no registry. Stage only their own platform's bindings and native binaries.
           for platform in linux-x64-gnu darwin-arm64 win32-x64-msvc; do
             destination="$RUNNER_TEMP/server-$platform"
             mkdir "$destination"
             node --input-type=module - "$platform" <<'JS'
-          import { copyFileSync } from "node:fs";
+          import { chmodSync, copyFileSync, mkdirSync, rmSync } from "node:fs";
           import { join } from "node:path";
-          import { engines } from "./scripts/engines.mjs";
-          for (const { dir, name } of engines()) {
-            copyFileSync(join(process.env.RUNNER_TEMP, "engines", name + "-" + process.argv[2], name + ".node"),
-              join("apps/server/dist/runtime", dir, name + ".node"));
+          import { engineFilename, engines } from "./scripts/engines.mjs";
+          const platform = process.argv[2];
+          rmSync(join("apps/server/dist", "native"), { recursive: true, force: true });
+          for (const engine of engines()) {
+            const filename = engineFilename(engine, platform);
+            const src = join(process.env.RUNNER_TEMP, "engines", engine.name + "-" + platform, filename);
+            if (engine.kind === "napi") {
+              copyFileSync(src, join("apps/server/dist/runtime", engine.dir, filename));
+            } else if (engine.kind === "binary") {
+              const nativeDir = join("apps/server/dist", "native");
+              mkdirSync(nativeDir, { recursive: true });
+              const dst = join(nativeDir, filename);
+              copyFileSync(src, dst);
+              if (!platform.startsWith("win32-")) chmodSync(dst, 0o755);
+            }
           }
           JS
             npm pack ./apps/server/dist --pack-destination "$destination"
             cp apps/server/verify-install.mjs "$destination"
           done
           # Exercise the same native API and local fallback against both database adapters.
-          node --input-type=module -e 'import { copyFileSync } from "node:fs"; import { engines } from "./scripts/engines.mjs"; for (const e of engines()) copyFileSync(process.env.RUNNER_TEMP+"/engines/"+e.name+"-linux-x64-gnu/"+e.name+".node",e.dir+"/"+e.name+".node")'
+          node --input-type=module -e 'import { chmodSync, copyFileSync } from "node:fs"; import { engineFilename, engines } from "./scripts/engines.mjs"; for (const e of engines()) { const f = engineFilename(e, "linux-x64-gnu"); const dst = e.dir + "/" + f; copyFileSync(process.env.RUNNER_TEMP + "/engines/" + e.name + "-linux-x64-gnu/" + f, dst); if (e.kind === "binary") chmodSync(dst, 0o755); }'
           node --experimental-strip-types --test --test-concurrency=1 apps/api/src/knowledge-{tantivy,opensearch,graph}.test.ts
+          WORKSPACE_TEST_REQUIRE_MAIL=1 node --experimental-strip-types --test --test-concurrency=1 apps/server/mail-native.test.ts apps/api/src/mail-native-e2e.test.ts
       - uses: actions/upload-artifact@v4
         with:
           name: server-install

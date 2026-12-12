@@ -70,7 +70,7 @@ export interface OrganizationFacts {
 
 /**
  * An organization's own mail server, offered for the workspace's own mail by the module that runs it (the mail
- * module's Stalwart). The provider submits through it and never reads its credentials.
+ * module's native mail server). The provider submits through it and never reads its credentials.
  */
 export interface OrganizationMailServer {
   /** The module that offers it, for the reasons given when it cannot send. */

@@ -20,7 +20,7 @@ test("SUT-08: first-day mail links open the personal guide, the invitation direc
       expect(response.status(), response.ok() ? id : id + ": " + result.message).toBe(200);
       return result;
     };
-    for (const [key, value] of [["mail.stalwart.mode", "test"], ["mail.stalwart.url", mailbox.url], ["mail.stalwart.secret", mailbox.secret]]) {
+    for (const [key, value] of [["mail.native.mode", "test"], ["mail.native.url", mailbox.url], ["mail.native.secret", mailbox.secret]]) {
       await call("admin.setting.change", { key, value, expectedVersion: 0 });
     }
     const session = await (await page.request.get(server.origin + "/workspace-api/session")).json();

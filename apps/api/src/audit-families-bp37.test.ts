@@ -31,12 +31,12 @@ import { accountsServer, type Headers } from "./testing.ts";
  *      delegated department admin scoping, OWASP-safe CSV/JSON export, and strict cross-org isolation.
  */
 
-const JMAP_SECRET = "bp37-audit-jmap-secret";
-const jmapStandIn = fileURLToPath(new URL("../../../tests/support/jmap-server.mjs", import.meta.url));
+const MAIL_SECRET = "bp37-audit-mail-secret";
+const mailStandIn = fileURLToPath(new URL("../../../tests/support/native-mail-server.mjs", import.meta.url));
 
-async function launchJmap(t: TestContext): Promise<string> {
-  const child = spawn(process.execPath, [jmapStandIn], {
-    env: { ...process.env, PORT: "0", JMAP_SEED: "1", STALWART_RECOVERY_ADMIN: `admin:${JMAP_SECRET}` },
+async function launchMail(t: TestContext): Promise<string> {
+  const child = spawn(process.execPath, [mailStandIn], {
+    env: { ...process.env, PORT: "0", NATIVE_MAIL_SEED: "1", NATIVE_MAIL_SECRET: MAIL_SECRET },
     stdio: ["ignore", "pipe", "inherit"],
   });
   t.after(async () => {
@@ -65,7 +65,7 @@ after(async () => { await pgServer?.stop(); });
 
 for (const engine of ["sqlite", "postgres"] as const) {
   test(`${engine}: BP37 all 6 S15 audit families, structured filters, Takeout parity, MCP/HTTP/CSV, ACLs and cross-org isolation`, async (t) => {
-    const jmapUrl = await launchJmap(t);
+    const mailUrl = await launchMail(t);
     let nowMs = Date.now();
     const server = await accountsServer(
       t,
@@ -117,9 +117,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
     // =========================================================================
     // 1. EMAIL ACTIVITY & MAIL ORG RULE EXECUTION (AUD-BP-001, AUD-BP-005)
     // =========================================================================
-    await ok("admin.setting.change", { key: "mail.stalwart.mode", value: "test", expectedVersion: ver("mail.stalwart.mode") }, ada);
-    await ok("admin.setting.change", { key: "mail.stalwart.url", value: jmapUrl, expectedVersion: ver("mail.stalwart.url") }, ada);
-    await ok("admin.setting.change", { key: "mail.stalwart.secret", value: JMAP_SECRET, expectedVersion: ver("mail.stalwart.secret") }, ada);
+    await ok("admin.setting.change", { key: "mail.native.mode", value: "test", expectedVersion: ver("mail.native.mode") }, ada);
+    await ok("admin.setting.change", { key: "mail.native.url", value: mailUrl, expectedVersion: ver("mail.native.url") }, ada);
+    await ok("admin.setting.change", { key: "mail.native.secret", value: MAIL_SECRET, expectedVersion: ver("mail.native.secret") }, ada);
 
     await ok("mail.admin.mailbox.create", { user: graceId, address: "grace@openworkspace.test", name: "Grace Hopper" }, ada);
     await ok("mail.admin.mailbox.create", { user: linusId, address: "linus@openworkspace.test", name: "Linus Torvalds" }, ada);
@@ -166,7 +166,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const emailAll = await ok<AuditRecord[]>("admin.audit.list", { family: "email", limit: 200 }, ada);
     assert.ok(emailAll.length >= 4, `expected >=4 email audit records, got ${emailAll.length}`);
     assert.doesNotMatch(JSON.stringify(emailAll), new RegExp(SECRET_MAIL_BODY));
-    assert.doesNotMatch(JSON.stringify(emailAll), new RegExp(JMAP_SECRET));
+    assert.doesNotMatch(JSON.stringify(emailAll), new RegExp(MAIL_SECRET));
 
     const bySender = await ok<AuditRecord[]>("admin.audit.list", { family: "email", sender: "grace@openworkspace.test", limit: 100 }, ada);
     assert.ok(bySender.some((r) => r.capability === "mail.message.send" && r.operation?.mail?.sender === "grace@openworkspace.test"));
@@ -355,7 +355,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const orgEntries = readZipArchive(orgZipRes.rawPayload);
     assert.ok(orgEntries.has("mail/mailboxes.json"), "Org Takeout archive must contain mail/mailboxes.json");
     assert.ok(orgEntries.has("mail/rules.json"), "Org Takeout archive must contain mail/rules.json");
-    assert.doesNotMatch(Buffer.concat([...orgEntries.values()]).toString("utf8"), new RegExp(JMAP_SECRET));
+    assert.doesNotMatch(Buffer.concat([...orgEntries.values()]).toString("utf8"), new RegExp(MAIL_SECRET));
 
     // Non-admin member cannot download org archive
     assert.equal((await server.server.app.inject({ method: "GET", url: orgReady.downloadUrl!, headers: grace })).statusCode, 403);

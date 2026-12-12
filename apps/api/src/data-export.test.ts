@@ -112,7 +112,7 @@ async function on(context: TestContext, engine: Engine) {
   const totpSecret = typeof (totpStart.body as { secret?: string })?.secret === "string" ? (totpStart.body as { secret: string }).secret : undefined;
 
   // Store a sealed secret setting so secrets table holds a real secret.
-  assert.equal((await capability("admin.setting.change", { key: "mail.stalwart.secret", value: MAIL_SECRET, expectedVersion: 0 }, ada)).status, 200);
+  assert.equal((await capability("admin.setting.change", { key: "mail.native.secret", value: MAIL_SECRET, expectedVersion: 0 }, ada)).status, 200);
 
   // Open administration over MCP and connect an app for Ada and a non-admin app for Grace.
   const listed = (await capability("admin.setting.list", { scope: "organization" }, ada)).body as { key: string; own?: { version: number } }[];

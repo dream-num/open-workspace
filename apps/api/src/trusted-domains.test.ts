@@ -39,9 +39,9 @@ async function startMatrix(context: TestContext) {
   return /(http:\/\/\S+)/.exec(line)![1];
 }
 
-async function startJmap(context: TestContext) {
-  const child = spawn(process.execPath, [support("jmap-server.mjs")], {
-    env: { ...process.env, PORT: "0", JMAP_SEED: "1", STALWART_RECOVERY_ADMIN: `admin:${MAIL_SECRET}` },
+async function startNativeMail(context: TestContext) {
+  const child = spawn(process.execPath, [support("native-mail-server.mjs")], {
+    env: { ...process.env, PORT: "0", NATIVE_MAIL_SEED: "1", NATIVE_MAIL_SECRET: MAIL_SECRET },
     stdio: ["ignore", "pipe", "inherit"],
   });
   context.after(async () => { const closed = once(child, "exit"); child.kill(); await closed; });
@@ -50,9 +50,9 @@ async function startJmap(context: TestContext) {
 }
 
 async function on(context: TestContext, engine: Engine) {
-  const [matrixUrl, jmapUrl, pg] = await Promise.all([
+  const [matrixUrl, mailUrl, pg] = await Promise.all([
     startMatrix(context),
-    startJmap(context),
+    startNativeMail(context),
     engine === "postgres" ? startTestPostgres() : Promise.resolve(undefined),
   ]);
   if (pg) context.after(() => pg.stop());
@@ -112,10 +112,10 @@ async function on(context: TestContext, engine: Engine) {
   };
 
   const adaId = ((await call("GET", "/workspace-api/session", undefined, ada)).body as { principal: { user: { id: string } } }).principal.user.id;
-  // Wire the JMAP stand-in so outgoing mail checks run end-to-end as well.
-  assert.equal((await capability("admin.setting.change", { key: "mail.stalwart.mode", value: "test", expectedVersion: 0 }, ada)).status, 200);
-  assert.equal((await capability("admin.setting.change", { key: "mail.stalwart.url", value: jmapUrl, expectedVersion: 0 }, ada)).status, 200);
-  assert.equal((await capability("admin.setting.change", { key: "mail.stalwart.secret", value: MAIL_SECRET, expectedVersion: 0 }, ada)).status, 200);
+  // Wire the native mail stand-in so outgoing mail checks run end-to-end as well.
+  assert.equal((await capability("admin.setting.change", { key: "mail.native.mode", value: "test", expectedVersion: 0 }, ada)).status, 200);
+  assert.equal((await capability("admin.setting.change", { key: "mail.native.url", value: mailUrl, expectedVersion: 0 }, ada)).status, 200);
+  assert.equal((await capability("admin.setting.change", { key: "mail.native.secret", value: MAIL_SECRET, expectedVersion: 0 }, ada)).status, 200);
   assert.equal((await capability("mail.admin.binding.set", { user: adaId, address: ADA_MAILBOX, bound: true }, ada)).status, 200);
 
   return { server, ada, connected, join, tool, capability, call, sessionOf, tokenIn, memberships };

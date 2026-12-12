@@ -237,3 +237,27 @@ test("Admin › Apps › Calendar and External calendars render completely in zh
     await resetPreferences({ request });
   }
 });
+
+for (const keep of ["ows", "google"] as const) {
+  test(`the conflict notice's occurrence link lets the owner keep the ${keep} time`, async ({ page }) => {
+    const title = "Time choice " + keep;
+    await page.goto("/#/calendar");
+    const created = await page.request.post("/workspace-api/capabilities/calendar.event.create", { data: {
+      title, time: { kind: "zoned", start: "2028-03-08T10:00:00", end: "2028-03-08T10:30:00", timeZone: "UTC" }, recurrence: "FREQ=WEEKLY;COUNT=2",
+    } });
+    expect(created.ok()).toBe(true);
+    const event = await created.json() as { id: string; calendar: string };
+    const recurrenceId = "2028-03-08T10:00:00";
+    try {
+      // The dual-database test supplies the Google transport. Here the viewer receives its two reviewed intervals.
+      await page.route("**/capabilities/calendar.conflict.get", route => route.fulfill({ json: { accountId: "account", revision: "reviewed",
+        owsStart: "2028-03-08T10:00:00Z", owsEnd: "2028-03-08T10:30:00Z", googleStart: "2028-03-08T11:00:00Z", googleEnd: "2028-03-08T11:30:00Z" } }));
+      await page.route("**/capabilities/calendar.conflict.resolve", route => route.fulfill({ json: { changed: 1 } }));
+      await page.goto("/#/calendar/day/2028-03-08?" + new URLSearchParams({ event: event.id, calendar: event.calendar, occurrence: recurrenceId }));
+      const sent = page.waitForRequest(request => request.url().endsWith("/calendar.conflict.resolve"));
+      await page.getByRole("dialog", { name: title }).getByRole("button", { name: keep === "ows" ? "Keep OWS time" : "Keep Google time" }).click();
+      expect((await sent).postDataJSON()).toEqual({ accountId: "account", revision: "reviewed", event: event.id, recurrenceId, keep });
+      await expect(page.getByText("Time saved for this occurrence", { exact: true })).toBeVisible();
+    } finally { await page.request.post("/workspace-api/capabilities/calendar.event.delete", { data: { event: event.id } }); }
+  });
+}

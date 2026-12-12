@@ -1,37 +1,59 @@
 import assert from "node:assert/strict";
 
-/** Read the inbox over JMAP with the recipient's own credentials, independently of the sending provider. */
-export async function recipientInbox(url: string, address: string, password: string) {
-  const headers = { authorization: `Basic ${Buffer.from(`${address}:${password}`).toString("base64")}`, "content-type": "application/json" };
-  const session = await fetch(`${url}/.well-known/jmap`, { headers });
-  assert.equal(session.status, 200);
-  const mail = "urn:ietf:params:jmap:mail";
-  const { primaryAccounts } = await session.json() as { primaryAccounts: Record<string, string> };
-  const accountId = primaryAccounts[mail];
-  assert.ok(accountId);
-  async function get<T>(calls: unknown[], method: string) {
-    const reply = await fetch(`${url}/jmap/`, { method: "POST", headers,
-      body: JSON.stringify({ using: ["urn:ietf:params:jmap:core", mail], methodCalls: calls }) });
-    assert.equal(reply.status, 200);
-    const { methodResponses } = await reply.json() as { methodResponses: [string, unknown, string][] };
-    for (const [name] of methodResponses) assert.notEqual(name, "error");
-    const result = methodResponses.find(([name]) => name === method);
-    assert.ok(result);
-    return result[1] as T;
-  }
-  const folders = await get<{ list: { id: string; role?: string }[] }>([["Mailbox/get", { accountId, ids: null, properties: ["id", "role"] }, "boxes"]], "Mailbox/get");
-  const folder = folders.list.find(box => box.role === "inbox");
-  assert.ok(folder);
+/** Read the inbox via the native mail internal API, independently of the sending provider. */
+export async function recipientInbox(url: string, address: string, secret: string, workspaceId = "default") {
+  const headers = { authorization: `Bearer ${secret}`, "x-workspace-id": workspaceId };
+  const mbxRes = await fetch(`${url}/internal/v1/mailboxes?workspaceId=${encodeURIComponent(workspaceId)}&address=${encodeURIComponent(address)}`, { headers });
+  assert.equal(mbxRes.status, 200);
+  const { mailboxes } = (await mbxRes.json()) as { mailboxes: { id: string; address: string }[] };
+  const mailboxId = mailboxes[0]?.id;
+  assert.ok(mailboxId, `Mailbox ${address} not found on native mail server`);
+
   return async () => {
     type Part = { partId: string | null; type: string; language?: string[] | null; "header:Content-Type"?: string; subParts?: Part[] };
     type Message = {
       subject: string; from: { email: string }[]; to: { email: string }[];
       bodyStructure: Part; bodyValues: Record<string, { value: string }>;
     };
-    const messages = await get<{ list: Message[] }>([["Email/query", { accountId, filter: { inMailbox: folder.id } }, "found"],
-      ["Email/get", { accountId, "#ids": { resultOf: "found", name: "Email/query", path: "/ids" },
-        properties: ["subject", "from", "to", "bodyStructure", "bodyValues"],
-        bodyProperties: ["partId", "type", "language", "header:Content-Type"], fetchAllBodyValues: true }, "messages"]], "Email/get");
-    return messages.list;
+    const searchRes = await fetch(`${url}/internal/v1/mailboxes/${encodeURIComponent(mailboxId)}/search?folder=inbox&limit=50`, { headers });
+    assert.equal(searchRes.status, 200);
+    const { messages } = (await searchRes.json()) as { messages: { id: string }[] };
+    const result: Message[] = [];
+    for (const summary of messages) {
+      const detailRes = await fetch(`${url}/internal/v1/mailboxes/${encodeURIComponent(mailboxId)}/messages/${encodeURIComponent(summary.id)}`, { headers });
+      assert.equal(detailRes.status, 200);
+      const detail = (await detailRes.json()) as {
+        subject: string;
+        from: { email: string }[];
+        to: { email: string }[];
+        bodyText: string;
+        languages?: string[];
+        attachments: { blobId: string; type: string; name: string }[];
+      };
+      const rawRes = await fetch(`${url}/internal/v1/mailboxes/${encodeURIComponent(mailboxId)}/messages/${encodeURIComponent(summary.id)}/raw`, { headers });
+      const raw = rawRes.ok ? await rawRes.text() : "";
+      const bodyValues: Record<string, { value: string }> = { text: { value: detail.bodyText } };
+      const subParts: Part[] = [{ partId: "text", type: "text/plain", ...(detail.languages ? { language: detail.languages } : {}) }];
+      const calAtt = detail.attachments.find((a) => a.type.startsWith("text/calendar"));
+      if (calAtt) {
+        const blobRes = await fetch(`${url}/internal/v1/mailboxes/${encodeURIComponent(mailboxId)}/blobs/${encodeURIComponent(calAtt.blobId)}`, { headers });
+        const calBytes = blobRes.ok ? await blobRes.text() : "";
+        bodyValues.cal = { value: calBytes };
+        const calCtMatch = /^Content-Type:\s*(text\/calendar[^\r\n]*)/im.exec(raw);
+        subParts.push({
+          partId: "cal",
+          type: "text/calendar",
+          "header:Content-Type": calCtMatch?.[1]?.trim() ?? calAtt.type,
+        });
+      }
+      result.push({
+        subject: detail.subject,
+        from: detail.from,
+        to: detail.to,
+        bodyStructure: { partId: null, type: "multipart/mixed", subParts },
+        bodyValues,
+      });
+    }
+    return result;
   };
 }

@@ -2,7 +2,7 @@ import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capa
 import type { EventDefinition } from "@open-workspace/core/event";
 import { instantSchema } from "@open-workspace/core/localization";
 
-/** Stalwart's automatic reply. A missing start means now and a missing end means until the owner ends it. */
+/** Automatic vacation reply on the organization's mail server. A missing start means now and a missing end means until the owner ends it. */
 export interface VacationMessage { start?: string; end?: string; subject?: string; text?: string }
 export interface VacationReply extends VacationMessage {
   mailbox: string;
@@ -24,12 +24,12 @@ const target = { resource: "mail.mailbox", target: "mailbox" } as const;
 export const vacationCapabilities = {
   get: {
     ...base, id: "mail.vacation.get", kind: "query", effect: "none", openWorld: false, requires: { scopes: ["read"] },
-    description: "Read the automatic vacation reply for your bound personal Stalwart mailbox, its provider state and any restriction on editing the plain text.",
+    description: "Read the automatic vacation reply for your bound personal organization mailbox, its provider state and any restriction on editing the plain text.",
     input: object({ mailbox }, ["mailbox"]), output, acts: [{ ...target, act: "read", reaches: ["outside"] }],
   },
   update: {
     ...base, id: "mail.vacation.update", kind: "command", effect: "external", openWorld: true, requires: { scopes: ["write"] },
-    description: "Enable, schedule or end automatic replies from your own Stalwart mailbox. Use the state from mail.vacation.get. An enabled reply can reach future outside senders. Supply message to replace its plain text and optional time window, or omit it to keep existing content. End with enabled false.",
+    description: "Enable, schedule or end automatic replies from your own organization mailbox. Use the state from mail.vacation.get. An enabled reply can reach future outside senders. Supply message to replace its plain text and optional time window, or omit it to keep existing content. End with enabled false.",
     input: object({ mailbox, expectedState: state, enabled: { type: "boolean" }, message: object(fields, []) }, ["mailbox", "expectedState", "enabled"]),
     output, acts: [{ ...target, act: "change", reaches: ["outside"] }],
   },

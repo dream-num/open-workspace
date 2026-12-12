@@ -4,7 +4,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { api, call, closeAccounts, prepareAccounts, visit, workIn } from "./support/accounts";
 
 /*
- * Web Mail's folders, labels and drafts (E2's second part; MAIL-023), against the JMAP stand-in of tests/support,
+ * Web Mail's folders, labels and drafts (E2's second part; MAIL-023), against the native mail stand-in of tests/support,
  * started here as a process of its own and connected as the local test by the organization's settings, then set off
  * again: new mail appears in an open inbox without reloading, with the inbox's unread count; a label is made from a
  * conversation's Labels menu and found in the navigation; a conversation is archived, deleted to the Trash and moved
@@ -18,8 +18,8 @@ let standIn: ChildProcess | undefined;
 test.afterAll(() => { standIn?.kill(); });
 
 async function startStandIn() {
-  const child = spawn(process.execPath, ["tests/support/jmap-server.mjs"], {
-    env: { ...process.env, PORT: "0", JMAP_SEED: "1", STALWART_RECOVERY_ADMIN: `admin:${SECRET}` }, stdio: ["ignore", "pipe", "inherit"],
+  const child = spawn(process.execPath, ["tests/support/native-mail-server.mjs"], {
+    env: { ...process.env, PORT: "0", NATIVE_MAIL_SEED: "1", NATIVE_MAIL_SECRET: SECRET }, stdio: ["ignore", "pipe", "inherit"],
   });
   const line = await new Promise<string>((resolve) => createInterface({ input: child.stdout! }).once("line", resolve));
   standIn = child;
@@ -46,9 +46,9 @@ test("new mail appears as it arrives, labels, Archive, Delete and Move to Inbox,
       await workIn(page, organization.id);
     }
     const address = await startStandIn();
-    await setting(hedy, "mail.stalwart.mode", "test");
-    await setting(hedy, "mail.stalwart.url", address);
-    await setting(hedy, "mail.stalwart.secret", SECRET);
+    await setting(hedy, "mail.native.mode", "test");
+    await setting(hedy, "mail.native.url", address);
+    await setting(hedy, "mail.native.secret", SECRET);
     const members = await call<{ userId: string; name: string }[]>(hedy, "organization.member.list");
     const idOf = (name: string) => members.find((member) => member.name === name)!.userId;
     for (const binding of [{ user: idOf("Ada Lovelace"), address: ALICE }, { user: idOf("Grace Hopper"), address: BOB }]) {
@@ -207,7 +207,7 @@ test("new mail appears as it arrives, labels, Archive, Delete and Move to Inbox,
       await call(hedy, "mail.admin.binding.set", { ...binding, bound: false }).catch(() => undefined);
     }
     if (inFixtureOrganization) {
-      for (const key of ["mail.stalwart.mode", "mail.stalwart.url", "mail.stalwart.secret"]) {
+      for (const key of ["mail.native.mode", "mail.native.url", "mail.native.secret"]) {
         await setting(hedy, key).catch(() => undefined);
       }
     }

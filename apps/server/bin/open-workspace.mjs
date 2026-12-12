@@ -257,9 +257,12 @@ if (command === "start" || command.startsWith("--")) {
   await enrollLocalService(config, "chat", port, values.organization);
   console.log("The private Chat homeserver is enrolled. Start or restart the workspace to run it.");
 } else if (command === "add" && args[1] === "mail") {
-  const { values } = parseArgs({ args: args.slice(2), options: { data: { type: "string" }, test: { type: "boolean" } } });
+  const { values } = parseArgs({ args: args.slice(2), options: { data: { type: "string" }, test: { type: "boolean" }, engine: { type: "string" } } });
   if (!values.test) throw new Error("Only the local test can be added on this machine for now: ows add mail --test. Connect a mail server of your own in Admin › Apps › Mail.");
-  await addMailTest({ data: dataPath(values.data) });
+  if (values.engine && values.engine !== "native") {
+    throw new Error("Only the native mail engine (--engine native) is supported.");
+  }
+  await addMailTest({ data: dataPath(values.data), ...(values.engine ? { engine: values.engine } : {}) });
 } else if (["cluster", "init", "token", "join", "leave", "node", "status", "lb"].includes(command)) {
   // The cluster's commands (N2): they act on this machine's data directory, the default one unless --data or WORKSPACE_DATA says.
   const at = args.indexOf("--data");

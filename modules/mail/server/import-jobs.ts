@@ -12,6 +12,7 @@ import {
   MAIL_IMPORT_MAX_MESSAGE_BYTES,
   MAIL_IMPORT_MAX_MESSAGES_PER_ITEM,
   MAIL_IMPORT_PRESET_SERVERS,
+  isSelfHostedProvider,
   parseMailboxMappingCsv,
   sanitizeFolderName,
   type MailImportFolderProgress,
@@ -27,7 +28,7 @@ import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import { parseMessage } from "./mime.ts";
 import { astring, imapSession, OAuthUnsupported, ServerUnreachable, SignInRefused, type ImapSecret, type ImapSession } from "./providers/imap-client.ts";
-import type { StalwartClient } from "./providers/stalwart.ts";
+import type { SelfHostedMailboxClient } from "./providers/backend.ts";
 import { parseIpv6Groups, privateAddress } from "./remote.ts";
 import type { MailImportItemRecord, MailImportJobRecord, MailRepository } from "./repository.ts";
 import { hostAllowed, type MailSettings } from "./settings.ts";
@@ -38,7 +39,7 @@ import { hostAllowed, type MailSettings } from "./settings.ts";
  * Supports:
  * 1. Admin-driven bulk IMAP migration jobs (<= 100 mailboxes per job, CSV or structured mapping,
  *    folder/label preservation, flags, attachments, partial-error reporting, idempotent resume/retry, cancel).
- * 2. Member self-service personal mail imports (IMAP, MBOX, EML) into their own assigned Stalwart mailbox,
+ * 2. Member self-service personal mail imports (IMAP, MBOX, EML) into their own assigned organization mailbox,
  *    strictly governed by organization policy `mail.import.personal`.
  * 3. SSRF & DNS-rebinding defense: resolves host once, blocks all private/link-local/metadata/multicast IPs,
  *    allows loopback ONLY in test mode, and pins the validated IP into the socket's `lookup` callback.
@@ -384,7 +385,7 @@ export interface RetryImportJobInput {
 export interface MailImportJobsDeps {
   repository: MailRepository;
   settings: MailSettings;
-  stalwartClientOf: (workspace: string) => Promise<StalwartClient>;
+  mailClientOf: (workspace: string) => Promise<SelfHostedMailboxClient>;
   secrets?: SecretStore;
   events?: Events;
   memberships?: Memberships;
@@ -476,7 +477,7 @@ export function createMailImportJobs(deps: MailImportJobsDeps) {
       throw new WorkspaceError("forbidden", "Only active members of this organization may import personal mail.");
     }
     const bindings = await deps.repository.bindings(context.workspace, context.actor.id);
-    const owned = bindings.some((b) => b.address.toLowerCase() === normalized && b.provider === "stalwart" && b.state === "active" && (!b.kind || b.kind === "personal"));
+    const owned = bindings.some((b) => b.address.toLowerCase() === normalized && isSelfHostedProvider(b.provider) && b.state === "active" && (!b.kind || b.kind === "personal"));
     if (owned) return normalized;
     // In local test mode, administrators may also use the unowned demonstration mailboxes (never another user's or a shared mailbox).
     if (await isTestMode(context.workspace) && administers(context.role) && TEST_DEMO_MAILBOXES.has(normalized)) {
@@ -484,7 +485,7 @@ export function createMailImportJobs(deps: MailImportJobsDeps) {
       const boundToOther = allBindings.some((b) => b.address.toLowerCase() === normalized && b.user !== context.actor.id);
       const isShared = Boolean(await deps.repository.sharedMailbox(context.workspace, normalized));
       if (!boundToOther && !isShared) {
-        const client = await deps.stalwartClientOf(context.workspace);
+        const client = await deps.mailClientOf(context.workspace);
         if (await client.hasMailbox(normalized)) return normalized;
       }
     }
@@ -531,7 +532,7 @@ export function createMailImportJobs(deps: MailImportJobsDeps) {
   async function syncImapItem(
     job: MailImportJobRecord,
     item: MailImportItemRecord,
-    client: StalwartClient,
+    client: SelfHostedMailboxClient,
     pinned: { host: string; lookup: LookupFunction },
   ): Promise<MailImportItemRecord> {
     const secret = await openCredential(item.secretRef);
@@ -737,12 +738,12 @@ export function createMailImportJobs(deps: MailImportJobsDeps) {
     }
     const items = await deps.repository.importItems(context.workspace, jobId);
 
-    // Pre-flight Stalwart client and SSRF/DNS pinning BEFORE transitioning job to "running",
+    // Pre-flight native mail client and SSRF/DNS pinning BEFORE transitioning job to "running",
     // and catch any failure so jobs never strand in "running" or leak active-job slots.
-    let client: StalwartClient;
+    let client: SelfHostedMailboxClient;
     let pinned: { host: string; lookup: LookupFunction } | undefined;
     try {
-      client = await deps.stalwartClientOf(context.workspace);
+      client = await deps.mailClientOf(context.workspace);
       if (job.sourceKind === "imap") {
         const allowLoopback = await isTestMode(context.workspace);
         const allowedHosts = job.scope === "personal" ? await deps.settings.imapServers(context.workspace) : undefined;
@@ -811,7 +812,7 @@ export function createMailImportJobs(deps: MailImportJobsDeps) {
     item: MailImportItemRecord,
     rawMessages: { folder: string; raw: Buffer }[],
   ): Promise<MailImportJobView> {
-    const client = await deps.stalwartClientOf(context.workspace);
+    const client = await deps.mailClientOf(context.workspace);
     const runningJob: MailImportJobRecord = { ...job, state: "running", updatedAt: now() };
     await deps.repository.putImportJob(runningJob);
     await emit(context, "mail.import.job.updated", runningJob);
@@ -917,7 +918,7 @@ export function createMailImportJobs(deps: MailImportJobsDeps) {
         throw new WorkspaceError("invalid_input", `A small-team migration job supports at most ${MAIL_IMPORT_MAX_MAILBOXES} mailboxes.`);
       }
 
-      const client = await deps.stalwartClientOf(context.workspace);
+      const client = await deps.mailClientOf(context.workspace);
       const orgBindings = await deps.repository.bindings(context.workspace);
       const seenTargets = new Set<string>();
       const validated: { sourceAddress: string; sourceUser: string; targetAddress: string; targetUser: string; credential?: SealedCredential }[] = [];
@@ -932,7 +933,7 @@ export function createMailImportJobs(deps: MailImportJobsDeps) {
         const pairKey = `${sourceAddress}\u0000${targetAddress}`;
         if (seenTargets.has(pairKey)) continue;
         seenTargets.add(pairKey);
-        const binding = orgBindings.find((b) => b.address.toLowerCase() === targetAddress && b.provider === "stalwart" && b.state === "active");
+        const binding = orgBindings.find((b) => b.address.toLowerCase() === targetAddress && isSelfHostedProvider(b.provider) && b.state === "active");
         if (binding) {
           if (!binding.kind || binding.kind === "personal") {
             if (!(await isWorkspaceMember(context.workspace, binding.user))) {
@@ -1090,7 +1091,7 @@ export function createMailImportJobs(deps: MailImportJobsDeps) {
       return jobView(job, items);
     },
 
-    /** Member: start a personal mail import (IMAP, MBOX, or EML) into their own Stalwart mailbox. */
+    /** Member: start a personal mail import (IMAP, MBOX, or EML) into their own organization mailbox. */
     async startPersonalJob(context: ExecutionContext, input: StartPersonalImportJobInput): Promise<MailImportJobView> {
       requirePerson(context, true);
       if (!(await deps.settings.personalImports(context.workspace))) {

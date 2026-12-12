@@ -1,0 +1,49 @@
+[package]
+name = "open-workspace-mail"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "open-workspace-mail"
+path = "src/main.rs"
+
+[dependencies]
+open-workspace-mail-model.workspace = true
+open-workspace-mail-mime.workspace = true
+open-workspace-mail-store.workspace = true
+open-workspace-mail-search.workspace = true
+open-workspace-mail-smtp-out.workspace = true
+open-workspace-mail-smtp-in.workspace = true
+open-workspace-mail-imap.workspace = true
+open-workspace-mail-cluster.workspace = true
+async-trait.workspace = true
+axum.workspace = true
+base64.workspace = true
+bytes.workspace = true
+chrono.workspace = true
+clap.workspace = true
+futures-util.workspace = true
+http.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+rcgen.workspace = true
+reqwest.workspace = true
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+sqlx.workspace = true
+subtle.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+tower.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio.workspace = true
+tower.workspace = true

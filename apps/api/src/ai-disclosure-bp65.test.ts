@@ -674,11 +674,11 @@ test("Round 1 regression: Mail disclosure distinguishes human vs AI emails, HTML
   assert.equal(afterBlock1Edit.find((m) => m.id === "m-1")?.humanEdited, true);
   assert.equal(afterBlock1Edit.find((m) => m.id === "m-2")?.humanEdited, false);
 
-  // 2. Mail positive + negative disclosure + HTML label XSS escaping via local JMAP stand-in
-  const jmapScript = fileURLToPath(new URL("../../../tests/support/jmap-server.mjs", import.meta.url));
+  // 2. Mail positive + negative disclosure + HTML label XSS escaping via local native mail stand-in
+  const mailScript = fileURLToPath(new URL("../../../tests/support/native-mail-server.mjs", import.meta.url));
   const secret = "bp65-mail-disclosure-secret";
-  const child = spawn(process.execPath, [jmapScript], {
-    env: { ...process.env, PORT: "0", JMAP_SEED: "1", STALWART_RECOVERY_ADMIN: `admin:${secret}` },
+  const child = spawn(process.execPath, [mailScript], {
+    env: { ...process.env, PORT: "0", NATIVE_MAIL_SEED: "1", NATIVE_MAIL_SECRET: secret },
     stdio: ["ignore", "pipe", "inherit"],
   });
   t.after(async () => {
@@ -687,16 +687,16 @@ test("Round 1 regression: Mail disclosure distinguishes human vs AI emails, HTML
     await closed;
   });
   const [line] = await once(createInterface({ input: child.stdout! }), "line") as [string];
-  const jmapUrl = /(http:\/\/\S+)/.exec(line)![1];
+  const mailUrl = /(http:\/\/\S+)/.exec(line)![1];
 
   const ws = await accountsServer(t, {
     WORKSPACE_MODULES: "organization,admin,models,mail",
     WORKSPACE_REGION_ID: "jp-tokyo",
   });
   const ada = await ws.person("ada", "owner", "default");
-  await ws.capability("admin.setting.change", { key: "mail.stalwart.mode", value: "test", expectedVersion: 0 }, ada);
-  await ws.capability("admin.setting.change", { key: "mail.stalwart.url", value: jmapUrl, expectedVersion: 0 }, ada);
-  await ws.capability("admin.setting.change", { key: "mail.stalwart.secret", value: secret, expectedVersion: 0 }, ada);
+  await ws.capability("admin.setting.change", { key: "mail.native.mode", value: "test", expectedVersion: 0 }, ada);
+  await ws.capability("admin.setting.change", { key: "mail.native.url", value: mailUrl, expectedVersion: 0 }, ada);
+  await ws.capability("admin.setting.change", { key: "mail.native.secret", value: secret, expectedVersion: 0 }, ada);
   await ws.capability("mail.admin.binding.set", { user: "ada", address: "alice@openworkspace.test", bound: true }, ada);
 
   // Configure an adversarial interaction label with HTML metacharacters to verify escaping!

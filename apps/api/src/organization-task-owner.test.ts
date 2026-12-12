@@ -138,7 +138,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a team ca
   const local = await firstDayInbox();
   t.after(() => local.stop());
   for (const [name, value] of [["mode", "test"], ["url", local.url], ["secret", local.secret]]) {
-    await ok("admin.setting.change", { key: "mail.stalwart." + name, value, expectedVersion: 0 });
+    await ok("admin.setting.change", { key: "mail.native." + name, value, expectedVersion: 0 });
   }
   const mailbox = "alice@openworkspace.test";
   assert.ok((await ok("mail.mailbox.list", {})).mailboxes.some((entry: { address: string }) => entry.address === mailbox));

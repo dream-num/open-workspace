@@ -19,15 +19,15 @@ import { accountsServer, type Headers } from "./testing.ts";
  * proved. Whose an address is comes from the accounts module (ACCOUNT_ADDRESSES) and whether they belong here from the
  * organization module (MEMBERSHIPS.membersByAddress). A send reaches outside, so by default it is still asked first:
  * a covered send waits for its person's confirmation, an uncovered one is refused for the missing grant with nobody
- * asked. The mail server is the JMAP stand-in.
+ * asked. The mail server is the native mail stand-in.
  */
 
 const SECRET = "mail-audience-api-test-secret";
-const standIn = fileURLToPath(new URL("../../../tests/support/jmap-server.mjs", import.meta.url));
+const standIn = fileURLToPath(new URL("../../../tests/support/native-mail-server.mjs", import.meta.url));
 const ALICE = "alice@openworkspace.test", OUTSIDE = "chen@customer.example";
 
 async function launch(context: TestContext) {
-  const child = spawn(process.execPath, [standIn], { env: { ...process.env, PORT: "0", JMAP_SEED: "1", STALWART_RECOVERY_ADMIN: `admin:${SECRET}` }, stdio: ["ignore", "pipe", "inherit"] });
+  const child = spawn(process.execPath, [standIn], { env: { ...process.env, PORT: "0", NATIVE_MAIL_SEED: "1", NATIVE_MAIL_SECRET: SECRET }, stdio: ["ignore", "pipe", "inherit"] });
   context.after(async () => { const closed = once(child, "exit"); child.kill(); await closed; });
   const [line] = await once(createInterface({ input: child.stdout! }), "line") as [string];
   return /(http:\/\/\S+)/.exec(line)![1];
@@ -68,9 +68,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.equal(answer.status, 200, `${id}: ${JSON.stringify(answer.body)}`);
       return answer.body as T;
     };
-    await ok("admin.setting.change", { key: "mail.stalwart.mode", value: "test", expectedVersion: 0 }, hedy);
-    await ok("admin.setting.change", { key: "mail.stalwart.url", value: url, expectedVersion: 0 }, hedy);
-    await ok("admin.setting.change", { key: "mail.stalwart.secret", value: SECRET, expectedVersion: 0 }, hedy);
+    await ok("admin.setting.change", { key: "mail.native.mode", value: "test", expectedVersion: 0 }, hedy);
+    await ok("admin.setting.change", { key: "mail.native.url", value: url, expectedVersion: 0 }, hedy);
+    await ok("admin.setting.change", { key: "mail.native.secret", value: SECRET, expectedVersion: 0 }, hedy);
     await ok("mail.admin.binding.set", { user: "ada", address: ALICE, bound: true }, hedy);
     const assistant = await app("Ada's internal mailer", ada, { items: [
       { type: authorizationDetailType, actions: ["send_as"], resource: { kind: "mail.mailbox", id: ALICE }, audience: "organization" },

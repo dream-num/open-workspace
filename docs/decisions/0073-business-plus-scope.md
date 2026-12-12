@@ -1,6 +1,6 @@
 # 0073 Business Plus scope for phase 1: internal services first, external connectors verified by the owner, no SAML IdP, retention port before policy deletion
 
-Date: 2026-12-05. Status: accepted, by the owner's review of all 256 unfinished rows of [the Business Plus feature matrix](../parity/business-plus.md) on 2026-12-05. Extends [decision 0027](0027-mail-providers-and-stalwart.md) (Mail providers and Stalwart), [decision 0015](0015-calls-meetings-and-minutes.md) (calls and the media service), [decision 0028](0028-every-app-for-programs-and-agents.md) (every app for programs and agents) and [decision 0055](0055-connections-to-outside-services.md) (connections to outside services).
+Date: 2026-12-05. Status: accepted, by the owner's review of all 256 unfinished rows of [the Business Plus feature matrix](../parity/business-plus.md) on 2026-12-05. Extends [decision 0105](0105-native-rust-mail-engine.md) (native Apache-2.0 Rust mail engine `open-workspace-mail`), [decision 0015](0015-calls-meetings-and-minutes.md) (calls and the media service), [decision 0028](0028-every-app-for-programs-and-agents.md) (every app for programs and agents) and [decision 0055](0055-connections-to-outside-services.md) (connections to outside services).
 
 ## Context
 
@@ -15,7 +15,7 @@ Several architectural boundaries also had to be settled so builders do not diver
 ## Decision
 
 1. **Internal first, external too.**
-   - **Internal services count as workspace features built now:** Mail on the workspace's own optional Stalwart service (resuming E1, E2, E4 and E5 in BP22) and Meet media on the workspace's own optional media service (resuming R3 and R4 in BP27).
+   - **Internal services count as workspace features built now:** Mail on the workspace's own optional native Rust mail engine `open-workspace-mail` (resuming E1, E2, E4 and E5 in BP22) and Meet media on the workspace's own optional media service (resuming R3 and R4 in BP27).
    - **External connections are built after the internal path:** Gmail and Microsoft 365 connected accounts (BP40 / E3), webmail imports (BP23), CRM and GitHub connectors (BP29), mail deliverability on a real domain (BP42), TURN behind restricted networks (BP43) and CardDAV with real clients (BP50). Builders verify them against fakes and contract tests; only the owner accepts them against real external accounts and networks. Until the owner accepts one, its parity row stays `partial` with "awaiting the owner's acceptance".
 2. **Programs can do everything people can.** Every action in every Business Plus package — including meeting media (audio, transcript, recording) — is a declared capability over HTTP, MCP, the command line and flows, and every state change is a declared event ([decision 0028](0028-every-app-for-programs-and-agents.md)).
 3. **CRM and GitHub are workspace connectors, not app-specific features.** One connector point in Copilot (`BP29`) serves any CRM and GitHub (or an uploaded code folder) so the assistant uses that context across Mail, Chat, Calendar and Docs alike. No Salesforce-only path is built.

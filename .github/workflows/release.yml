@@ -143,7 +143,7 @@ jobs:
           cp dist/open-workspace.sbom.cdx.json dist/release/open-workspace.sbom.cdx.json
           cp dist/third-party-licenses.txt dist/release/third-party-licenses.txt
           cp packages/client/dist/openapi.json dist/release/openapi.json
-          cp packages/client/dist/*.tgz engines/dist/*.node dist/release/
+          cp packages/client/dist/*.tgz engines/dist/*.node engines/dist/open-workspace-mail-* dist/release/
           for package in engines/dist/*/; do
             npm pack "./$package" --pack-destination dist/release
           done
@@ -159,7 +159,7 @@ jobs:
             LICENSE NOTICE dist
           (
             cd dist/release
-            sha256sum "open-workspace-${RELEASE_TAG}.tar.gz" open-workspace.sbom.cdx.json third-party-licenses.txt openapi.json *.tgz *.node > SHA256SUMS
+            sha256sum "open-workspace-${RELEASE_TAG}.tar.gz" open-workspace.sbom.cdx.json third-party-licenses.txt openapi.json open-workspace-mail-* *.tgz *.node > SHA256SUMS
             sha256sum --check SHA256SUMS
           )
 
@@ -189,6 +189,7 @@ jobs:
             dist/release/SHA256SUMS \
             dist/release/openapi.json \
             dist/release/*.node \
+            dist/release/open-workspace-mail-* \
             dist/release/*.tgz; do
             cosign sign-blob --yes --new-bundle-format --bundle "${file}.sigstore.json" "$file"
             cosign verify-blob \
@@ -210,6 +211,7 @@ jobs:
             dist/release/openapi.json
             dist/release/*.tgz
             dist/release/*.node
+            dist/release/open-workspace-mail-*
 
       - name: Attest CycloneDX SBOM for release artifacts
         if: env.DRY_RUN != 'true'
@@ -219,6 +221,7 @@ jobs:
             dist/release/open-workspace-*.tar.gz
             dist/release/*.tgz
             dist/release/*.node
+            dist/release/open-workspace-mail-*
           sbom-path: dist/open-workspace.sbom.cdx.json
 
       - name: Retain release artifacts for inspection

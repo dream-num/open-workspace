@@ -52,9 +52,9 @@ for (const engine of engines) {
     const auditor = await server.person("auditor", "member");
     const plainMember = await server.person("plain", "member");
 
-    // Configure test Stalwart mail server and fixtures (group, chat space, service account).
+    // Configure test native mail server and fixtures (group, chat space, service account).
     for (const [name, value] of [["mode", "test"], ["url", inbox.url], ["secret", inbox.secret]]) {
-      await ok("admin.setting.change", { key: "mail.stalwart." + name, value, expectedVersion: 0 }, owner);
+      await ok("admin.setting.change", { key: "mail.native." + name, value, expectedVersion: 0 }, owner);
     }
     const group = await ok<Group>("organization.group.save", { name: "Ops Team" }, owner);
     const space = await ok<{ id: string }>("chat.conversation.create", { kind: "space", name: "Ops Space", people: ["svc"] }, owner);

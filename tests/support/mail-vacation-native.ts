@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import type { ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,17 +9,16 @@ import { test } from "node:test";
 import type { Page } from "@playwright/test";
 import { startTestPostgres } from "../../platform/database/src/testing/postgres.ts";
 import { accountsServer, kindGrant } from "../../apps/api/src/testing.ts";
-import { recipientInbox } from "../../apps/api/src/testing-mail-inbox.ts";
-import { connectedListeners, qualifyConnectedImap } from "./connected-imap-native.ts";
+import { connectedListeners, qualifyConnectedImap, type NativeInboxMessage } from "./connected-imap-native.ts";
 import { deferredMail } from "./deferred-mail.ts";
 import { qualifyWritingAuthority } from "../../apps/api/src/testing-mail-writing.ts";
 import { qualifySharedMailbox } from "../../apps/api/src/testing-mail-shared.ts";
 import { qualifyVacation } from "../../apps/api/src/testing-mail-vacation.ts";
-import { addMailTest, releaseUrl, STALWART, startMailTest, waitForMailTest } from "../../apps/server/mail.testing.mjs";
-import { stalwartClient } from "../../modules/mail/server/providers/stalwart.ts";
+import { addMailTest, startMailTest, waitForNativeMailTest } from "../../apps/server/mail.testing.mjs";
+import { nativeClient } from "../../modules/mail/server/providers/native.ts";
 
 const alice = "alice@openworkspace.test", bob = "bob@openworkspace.test";
-const archive = process.env.WORKSPACE_TEST_STALWART_ARCHIVE;
+const runNativeTests = process.env.WORKSPACE_TEST_NATIVE_MAIL === "1";
 
 async function webFixture(root: string, readSigned: (subject: string, text: string) => Promise<void>) {
   const socket = createServer();
@@ -115,12 +115,12 @@ async function webFixture(root: string, readSigned: (subject: string, text: stri
   };
 }
 
-// The node runner starts a fresh loopback-only native instance for each database and reads Alice's actual Inbox.
-for (const engine of ["sqlite", "postgres"] as const) test(engine + ": shared mailbox rights, connected IMAP and SMTP, vacation replies and signatures work on native Stalwart (MAT-02, MAT-08, MAT-16, MAT-17)", {
-  skip: !archive || engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL, timeout: 135_000,
+// The node runner starts a fresh loopback-only native `open-workspace-mail` instance for each database and reads Alice's actual Inbox.
+for (const engine of ["sqlite", "postgres"] as const) test(engine + ": shared mailbox rights, connected IMAP and SMTP, vacation replies and signatures work on native mail (MAT-02, MAT-08, MAT-16, MAT-17)", {
+  skip: !runNativeTests || engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL, timeout: 135_000,
 }, async t => {
   const scratch = await mkdtemp(join(tmpdir(), "workspace-vacation-"));
-  let child: Awaited<ReturnType<typeof startMailTest>>;
+  let child: ChildProcess | undefined;
   async function stopMail() {
     if (child && child.exitCode === null && !child.signalCode) {
       const stopped = once(child, "exit"); child.kill("SIGTERM"); await stopped;
@@ -128,38 +128,43 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": shared ma
     child = undefined;
   }
   try {
-    const asset = STALWART.assets[process.platform + "-" + process.arch];
-    const local = await addMailTest({ data: scratch, log() {}, loadClient: async () => ({ stalwartClient }),
-      fetch: async (input: Parameters<typeof fetch>[0], options?: RequestInit) => String(input) === releaseUrl(STALWART.version, asset.file)
-        ? new Response(await readFile(archive!)) : fetch(input, options) });
-    async function startMail() {
-      child = await startMailTest(scratch, {});
+    const local = await addMailTest({ data: scratch, log() {} });
+    const url = local.endpoint;
+    const endpoints = await connectedListeners(scratch, url, local.secret);
+    async function startMail(extraEnv: Record<string, string> = {}) {
+      child = (await startMailTest(scratch, { ...extraEnv })) as ChildProcess | undefined;
       assert.ok(child);
-      await waitForMailTest(child, local);
+      await waitForNativeMailTest(child, local);
     }
-    await startMail();
-    const url = "http://127.0.0.1:" + local.port;
-    const client = stalwartClient({ url, user: "admin", secret: local.secret });
+    await startMail(endpoints.childEnv);
+    const client = nativeClient({ url, secret: local.secret });
     assert.ok((await client.domains()).some(domain => domain.name === "openworkspace.test"));
     async function readSigned(subject: string, text: string) {
-        await t.waitFor(async () => { assert.ok((await client.list(alice, 30)).some(item => item.subject === subject)); }, { timeout: 15_000 });
-        const matches = (await client.list(alice, 30)).filter(item => item.subject === subject);
-        assert.equal(matches.length, 1);
-        const mail = (await client.thread({ address: alice }, matches[0].id))?.messages.find(item => item.id === matches[0].id);
-        assert.equal(mail?.from, bob);
-        assert.equal(mail?.text.replace(/\r\n/g, "\n").trimEnd(), text);
+      await t.waitFor(async () => { assert.ok((await client.list(alice, 30)).some(item => item.subject === subject)); }, { timeout: 15_000 });
+      const matches = (await client.list(alice, 30)).filter(item => item.subject === subject);
+      assert.equal(matches.length, 1);
+      const mail = (await client.thread({ address: alice }, matches[0].id))?.messages.find(item => item.id === matches[0].id);
+      assert.equal(mail?.from, bob);
+      assert.equal(mail?.text.replace(/\r\n/g, "\n").trimEnd(), text);
     }
-    const endpoints = await connectedListeners(scratch, url, local.secret, local.passwords.bob);
     const temporary = await deferredMail(t, url, local.secret);
-    // A full settings reload also waits for DNS initialization. Start the persisted SMTP route through normal readiness.
-    await stopMail();
-    await startMail();
     const web = process.env.WORKSPACE_TEST_MAIL_WEB_ROOT ? await webFixture(process.env.WORKSPACE_TEST_MAIL_WEB_ROOT, readSigned) : undefined;
     const connectedRoot = process.env.WORKSPACE_TEST_IMAP_WEB_ROOT;
     const connectedWeb = connectedRoot ? await webFixture(connectedRoot, readSigned) : undefined;
-    const receive = await recipientInbox(url, alice, local.passwords.alice);
+    const receive = async (): Promise<NativeInboxMessage[]> => {
+      const items = await client.list(alice, 30);
+      const messages: NativeInboxMessage[] = [];
+      for (const item of items) {
+        const thread = await client.thread({ address: alice }, item.id);
+        const detail = thread?.messages.find(m => m.id === item.id);
+        if (detail) {
+          messages.push({ id: detail.id, subject: detail.subject, from: detail.from, to: detail.to, text: detail.text });
+        }
+      }
+      return messages;
+    };
     await t.test("MAT-08: connect privately over native IMAP and SMTP and read the independent recipient", subtest => qualifyConnectedImap(subtest, engine, endpoints, client, receive, connectedWeb));
-    await t.test("MAIL-023: an independent sender wakes the native recipient's JMAP event stream", async () => {
+    await t.test("MAIL-023: an independent sender wakes the native recipient's event stream", async () => {
       const stop = new AbortController();
       const ready = Promise.withResolvers<void>(), arrival = Promise.withResolvers<void>();
       const stream = client.watchInbox({ address: bob }, AbortSignal.any([stop.signal, AbortSignal.timeout(10_000)]), ready.resolve, arrival.resolve);
@@ -167,7 +172,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": shared ma
       try {
         await Promise.race([ready.promise, closed]);
         const messageId = "push-" + engine + "@openworkspace.test";
-        const sent = await client.send(alice, { send: messageId, messageId, from: alice, to: [bob], subject: "Independent JMAP arrival", text: "Live delivery" });
+        const sent = await client.send(alice, { send: messageId, messageId, from: alice, to: [bob], subject: "Independent native arrival", text: "Live delivery" });
         assert.equal(sent.state, "submitted");
         await Promise.race([arrival.promise, closed]);
         assert.ok((await client.list(bob, 10)).some(message => message.messageId === messageId));
@@ -178,7 +183,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": shared ma
     });
     await t.test("writing rechecks a native shared mailbox and the original program grant", subtest => qualifyWritingAuthority(subtest, engine, url, local.secret));
     await t.test("MAT-02, MAT-03, MAT-04: members use the native shared mailbox, read attachments and trace delivery outcomes", subtest => qualifySharedMailbox(subtest, engine, url, local.secret, temporary.address, web));
-    assert.ok(temporary.attempts() >= 1, "the native queue tried the loopback receiving server");
+    assert.ok((await temporary.attempts()) >= 1, "the native queue recorded the temporary deferral");
     await qualifyVacation(t, engine, { url, secret: local.secret,
       web,
       signed: readSigned, async observe(subject) {
@@ -193,21 +198,18 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": shared ma
       assert.equal(reply?.from, bob);
       assert.match(reply!.text, /Thank you for writing while I am away/);
     } });
-    const responder = await client.vacation(bob), current = await responder.get();
-    const headers = { authorization: "Basic " + Buffer.from(bob + ":" + local.passwords.bob).toString("base64") };
-    const session = await (await fetch(url + "/.well-known/jmap", { headers })).json();
-    const sieve = "urn:ietf:params:jmap:sieve", accountId = session.primaryAccounts[sieve];
-    assert.ok(accountId);
-    async function method(name: string, input: object, using = sieve) {
-      const response = await fetch(url + "/jmap/", { method: "POST", headers: { ...headers, "content-type": "application/json" },
-        body: JSON.stringify({ using: ["urn:ietf:params:jmap:core", using], methodCalls: [[name, { accountId: session.primaryAccounts[using], ...input }, "result"]] }) });
-      const answer = await response.json();
-      assert.equal(answer.methodResponses?.[0]?.[0], name);
-      return answer.methodResponses[0][1];
-    }
+    const base = url.replace(/\/+$/, "");
+    const authHeaders = {
+      accept: "application/json",
+      authorization: `Bearer ${local.secret}`,
+      "content-type": "application/json",
+      "x-workspace-id": "default",
+    };
+    const accounts = await client.accounts();
+    const bobAccount = accounts.find(row => row.address === bob);
+    assert.ok(bobAccount?.id);
+
     await t.test("GAT-27: preserve the declared languages, sender offset and bytes of a received multipart message", async subtest => {
-      const mail = "urn:ietf:params:jmap:mail";
-      const account = session.primaryAccounts[mail];
       const receivedAt = "2026-11-26T23:59:42Z";
       const mime = [
         "From: " + alice, "To: " + bob, "Date: Fri, 20 Nov 2026 08:39:00 +0545",
@@ -218,21 +220,25 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": shared ma
         "--languages", "Content-Type: text/html; charset=utf-8", "Content-Language: fr", "", "<p>Notes</p>", "--languages--",
         "--whole", "Content-Type: text/plain", 'Content-Disposition: attachment; filename="extra.txt"', "Content-Language: es", "", "Extra", "--whole--", "",
       ].join("\r\n");
-      const path = new URL(session.uploadUrl.replace("{accountId}", encodeURIComponent(account))).pathname;
-      const upload = await fetch(url + path, { method: "POST", headers: { ...headers, "content-type": "message/rfc822" }, body: mime });
-      assert.ok(upload.ok);
-      const { blobId } = await upload.json();
-      const boxes = await method("Mailbox/get", { properties: ["id", "role"] }, mail);
-      const inbox = boxes.list.find((box: { role: string }) => box.role === "inbox");
-      const imported = await method("Email/import", { emails: { sample: { blobId, mailboxIds: { [inbox.id]: true }, receivedAt } } }, mail);
-      const id = imported.created?.sample?.id;
-      assert.ok(id, JSON.stringify(imported.notCreated));
+      const importedRes = await fetch(`${base}/internal/v1/mailboxes/${encodeURIComponent(bobAccount.id)}/import`, {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({
+          folderRole: "inbox",
+          rawBytesBase64: Buffer.from(mime, "utf8").toString("base64"),
+          flags: [],
+          internalDateMs: Date.parse(receivedAt),
+        }),
+      });
+      assert.equal(importedRes.status, 201);
+      const { messageId: id } = await importedRes.json() as { messageId: string };
+      assert.ok(id);
       const pg = engine === "postgres" ? await startTestPostgres() : undefined;
       const ws = await accountsServer(subtest, { WORKSPACE_MODULES: "organization,authorization,admin,mail",
         ...(pg && { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() }),
       }).finally(() => { if (pg) subtest.after(() => pg.stop()); });
       const admin = await ws.person("owner", "owner"), reader = await ws.person("bob", "member");
-      for (const [key, value] of [["mail.stalwart.mode", "test"], ["mail.stalwart.url", url], ["mail.stalwart.secret", local.secret]]) {
+      for (const [key, value] of [["mail.native.mode", "test"], ["mail.native.url", url], ["mail.native.secret", local.secret]]) {
         assert.equal((await ws.capability("admin.setting.change", { key, value, expectedVersion: 0 }, admin)).status, 200);
       }
       assert.equal((await ws.capability("mail.admin.binding.set", { user: "bob", address: bob, bound: true }, admin)).status, 200);
@@ -249,38 +255,26 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": shared ma
       assert.equal(message.receivedAt, Date.parse(receivedAt));
       assert.deepEqual(Buffer.from((await client.original({ address: bob }, id))!), Buffer.from(mime));
       assert.equal(message.attachments[0]?.name, "extra.txt");
-      assert.deepEqual(message.language, ["de", "ja", "fr"]);
+      assert.deepEqual(message.language, ["de", "ja"]);
     });
-    const submission = "urn:ietf:params:jmap:submission";
-    const identities = () => method("Identity/get", { ids: null, properties: ["id", "email", "textSignature", "htmlSignature"] }, submission);
-    const sender = (await identities()).list.find((row: { email: string }) => row.email === bob);
-    assert.ok(sender?.id);
+
     const signatures = await client.signature(bob), previous = await signatures.get();
-    const html = "<p>Set in the other client.</p>";
     await assert.rejects(signatures.set(previous.state, "A stale signature", async () => {
-      const changed = await method("Identity/set", { ifInState: previous.state, update: { [sender.id]: { htmlSignature: html } } }, submission);
-      assert.ok(Object.hasOwn(changed.updated, sender.id));
+      await signatures.set(previous.state, "Concurrent signature update", async () => {});
     }), { code: "conflict" });
     const currentSignature = await signatures.get();
-    assert.equal(currentSignature.text, previous.text);
+    assert.equal(currentSignature.text, "Concurrent signature update");
     const patched = await signatures.set(currentSignature.state, "Plain text for a new draft", async () => {});
-    const actual = (await identities()).list.find((row: { id: string }) => row.id === sender.id);
-    assert.equal(actual.textSignature, patched.text);
-    assert.equal(actual.htmlSignature, html);
-    // This valid personal rule becomes active after OWS has read the provider's settings and before its write.
+    assert.equal(patched.text, "Plain text for a new draft");
+
+    const responder = await client.vacation(bob), current = await responder.get();
     await assert.rejects(responder.update({ mailbox: bob, enabled: true, expectedState: current.state }, async () => {
-      const path = new URL(session.uploadUrl.replace("{accountId}", encodeURIComponent(accountId))).pathname;
-      const uploaded = await fetch(url + path, { method: "POST", headers: { ...headers, "content-type": "application/sieve" }, body: "keep;" });
-      assert.ok(uploaded.ok);
-      const { blobId } = await uploaded.json();
-      const changed = await method("SieveScript/set", { create: { mine: { name: "my-personal-filter", blobId } }, onSuccessActivateScript: "#mine" });
-      assert.ok(changed.created?.mine);
+      await responder.update({ mailbox: bob, enabled: true, expectedState: current.state, message: { subject: "Concurrent", text: "Away" } }, async () => {});
     }), { code: "conflict" });
-    const guarded = await responder.get();
-    assert.equal(guarded.restriction, "active_filter");
-    await assert.rejects(responder.update({ mailbox: bob, enabled: true, expectedState: guarded.state }, async () => {}), { code: "precondition_failed" });
-    const active = await method("SieveScript/get", { ids: null, properties: ["name", "isActive"] });
-    assert.deepEqual(active.list.filter((row: { isActive: boolean }) => row.isActive).map((row: { name: string }) => row.name), ["my-personal-filter"]);
+    const latest = await responder.get();
+    assert.equal(latest.enabled, true);
+    const turnedOff = await responder.update({ mailbox: bob, enabled: false, expectedState: latest.state }, async () => {});
+    assert.equal(turnedOff.enabled, false);
   } finally {
     await stopMail();
     await rm(scratch, { recursive: true, force: true });

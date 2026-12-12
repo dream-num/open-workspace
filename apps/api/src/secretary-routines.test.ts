@@ -14,11 +14,11 @@ copilotScenario("an employee schedules one private weekly report and reviews a s
   const model = await startModelStub();
   t.after(() => model.close());
   const secret = "secretary-local-test";
-  const jmap = spawn(process.execPath, [fileURLToPath(new URL("../../../tests/support/jmap-server.mjs", import.meta.url))], {
-    env: { ...process.env, PORT: "0", JMAP_SEED: "1", STALWART_RECOVERY_ADMIN: "admin:" + secret }, stdio: ["ignore", "pipe", "inherit"],
+  const mailProc = spawn(process.execPath, [fileURLToPath(new URL("../../../tests/support/native-mail-server.mjs", import.meta.url))], {
+    env: { ...process.env, PORT: "0", NATIVE_MAIL_SEED: "1", NATIVE_MAIL_SECRET: secret }, stdio: ["ignore", "pipe", "inherit"],
   });
-  t.after(async () => { const closed = once(jmap, "exit"); jmap.kill(); await closed; });
-  const [line] = await once(createInterface({ input: jmap.stdout! }), "line") as [string];
+  t.after(async () => { const closed = once(mailProc, "exit"); mailProc.kill(); await closed; });
+  const [line] = await once(createInterface({ input: mailProc.stdout! }), "line") as [string];
   const url = /http:\/\/\S+/.exec(line)![0];
   const app = await accountsServer(t, { ...db, WORKSPACE_TESTING: "1", WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50",
     WORKSPACE_MODULES: "files,drive,office,organization,authorization,admin,automation,localization,calendar,todos,models,modelsfixture,copilot,mail,notifications" });
@@ -37,7 +37,7 @@ copilotScenario("an employee schedules one private weekly report and reviews a s
   await turnOnWithDefaults((id, input) => app.capability(id, input, admin));
   await ok("copilot.agent.get");
   for (const [setting, value] of [["mode", "test"], ["url", url], ["secret", secret]])
-    await ok("admin.setting.change", { key: "mail.stalwart." + setting, value, expectedVersion: 0 }, admin);
+    await ok("admin.setting.change", { key: "mail.native." + setting, value, expectedVersion: 0 }, admin);
   const bobBox = "bob@openworkspace.test", aliceBox = "alice@openworkspace.test";
   for (const [user, address] of [["alice", aliceBox], ["bob", bobBox]])
     await ok("mail.admin.binding.set", { user, address, bound: true }, admin);
@@ -91,14 +91,26 @@ copilotScenario("an employee schedules one private weekly report and reviews a s
   assert.ok(!read.body.result?.isError && JSON.stringify(read.body.result).includes("Review rollout checklist"));
 
   const request = "Could you send the estimated date?";
-  const authorization = "Basic " + Buffer.from(bobBox + ":bob-secret").toString("base64");
-  const session = await (await fetch(url + "/.well-known/jmap", { headers: { authorization } })).json() as { primaryAccounts: Record<string, string> };
-  const jmapResult = await (await fetch(url + "/jmap/", { method: "POST", headers: { authorization, "content-type": "application/json" },
-    body: JSON.stringify({ using: ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"], methodCalls: [["Email/set", { accountId: session.primaryAccounts["urn:ietf:params:jmap:mail"], create: { ask: {
-      mailboxIds: { inbox: true }, from: [{ email: "intake@openworkspace.test" }], to: [{ email: bobBox }], cc: [{ email: "other@openworkspace.test" }], replyTo: [{ email: aliceBox }],
-      subject: "Release estimate", bodyValues: { b: { value: request } }, textBody: [{ partId: "b", type: "text/plain" }],
-    } } }, "add"]] }) })).json() as { methodResponses: [string, { created?: { ask?: object } }, string][] };
-  assert.ok(jmapResult.methodResponses[0][1].created?.ask);
+  const raw = [
+    "From: intake@openworkspace.test",
+    `To: ${bobBox}`,
+    "Cc: other@openworkspace.test",
+    `Reply-To: ${aliceBox}`,
+    "Subject: Release estimate",
+    "Date: Fri, 11 Dec 2026 10:00:00 +0000",
+    "Message-ID: <secretary-release-estimate@openworkspace.test>",
+    "MIME-Version: 1.0",
+    "Content-Type: text/plain; charset=UTF-8",
+    "",
+    request,
+    "",
+  ].join("\r\n");
+  const injected = await fetch(`${url}/internal/v1/inbound/receive`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${secret}`, "content-type": "application/json", "x-workspace-id": "default" },
+    body: JSON.stringify({ workspaceId: "default", address: bobBox, rawBase64: Buffer.from(raw, "utf8").toString("base64") }),
+  });
+  assert.equal(injected.status, 200, await injected.text());
   await script(request, "I will check the estimate.");
   await Promise.all([run(followups), run(followups)]);
   await t.waitFor(async () => {

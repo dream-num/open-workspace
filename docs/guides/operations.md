@@ -35,13 +35,13 @@ A deployment without a journal can still be restored; it is told that revocation
 2. Run, while the server runs:
 
    ```sh
-   ows backup --to /mnt/backups/workspace-$(date +%Y%m%d-%H%M) --key-file /etc/workspace/backup.key [--mail-dir /var/lib/stalwart-archive]
+   ows backup --to /mnt/backups/workspace-$(date +%Y%m%d-%H%M) --key-file /etc/workspace/backup.key [--mail-dir /var/lib/open-workspace-mail-archive]
    ```
 
    It prints the set's id, the time it was taken, how many parts it holds, whether it is encrypted, whether an external mail archive was included and the journal's last entry, then notes about what it left out. The set is one directory:
    - `database/`: SQLite's `workspace.sqlite` and `collaboration.sqlite`, copied with `VACUUM INTO`, which gives a consistent copy while the server writes; or PostgreSQL's `workspace.dump`, made by `pg_dump` from one snapshot. For PostgreSQL install its client tools (`pg_dump`, `pg_restore`) of the server's version or newer;
    - `data/`: the originals of files and everything else in the data directory (brand images, extensions, the license file), copied after the database so that every original the copy names is there. With `WORKSPACE_STORAGE=s3`, `objects/` holds the bucket's originals, exports and collaboration files instead;
-   - `mail-archive/` (when `--mail-dir` or `WORKSPACE_MAIL_BACKUP_DIR` is set outside `WORKSPACE_DATA`): external Stalwart mail archive files, raw messages, attachments and online `VACUUM INTO` snapshots of any SQLite store in that directory, each hashed with SHA-256 and encrypted when `--key-file` is supplied;
+   - `mail-archive/` (when `--mail-dir` or `WORKSPACE_MAIL_BACKUP_DIR` is set outside `WORKSPACE_DATA`): optional external mail archive files, raw messages, attachments and online `VACUUM INTO` snapshots of any SQLite store in that directory, each hashed with SHA-256 and encrypted when `--key-file` is supplied;
    - `configuration/`: the deployment file and the `WORKSPACE_` variables, without those that hold a secret (passwords, client secrets, access keys, the database's address): keep those in your own store of secrets;
    - `secret.key.sealed`: the deployment's secret key, only in an encrypted set;
    - `manifest.json`, written last: each part's size and SHA-256. A directory without it is a backup that did not finish.
@@ -49,13 +49,13 @@ A deployment without a journal can still be restored; it is told that revocation
    With `--key-file`, every part is encrypted with AES-256-GCM under a key derived from yours, and the manifest is sealed. Without it the set is not encrypted and holds no secret key: then keep the secret key apart, and give it to the restore.
    A workspace with `ows add mail --test` requires `--key-file`. The set seals the local mail credentials and the installed executable, and includes a consistent SQLite snapshot of the running mail server on either workspace database. Incoming mail, attachments and mailbox accounts live in this snapshot. To capture the workspace permissions and mail at the same cut, pause mail traffic and administrative changes during the backup. A keyless set that contains managed Mail is refused during restore. Take a new encrypted set from the running installation. An independently operated mail server needs its own provider backup.
 
-   **Connected Stalwart on PostgreSQL.** Give the workspace and Stalwart separate PostgreSQL databases and non-superuser accounts. Each account should own its database. Remove public CONNECT from those databases and grant access only to the corresponding service and authorized operators. For one recovery point, stop mail admission, finish active deliveries and pause changes to mail and workspace permissions. Stop both services before taking the workspace set and the provider snapshot. Store them together under the same recovery time. When PostgreSQL holds all the provider's data and blobs, run the following with the provider's PostgreSQL client credentials supplied by your secret manager:
+   **Connected `open-workspace-mail` on PostgreSQL.** Because `open-workspace-mail` stores its metadata tables in the workspace database (`mail_native` schema) and raw `.eml`/attachment blobs in `connectors/storage` (`mail/v1/sha256/...`), the workspace database backup (`pg_dump`) and blob backup already capture mail state together at one consistent cut. Where an operator runs a dedicated PostgreSQL database or separate mail archive volume for mail, give each database its own non-superuser account, remove public `CONNECT`, stop mail admission to finish active deliveries, and back up the separate mail database alongside the workspace set:
 
    ```sh
    pg_dump --format=custom --no-owner --no-privileges --file=provider.dump
    ```
 
-   Encrypt the provider dump with your backup service. The workspace key protects the workspace set. Back up the provider's separate blob store too if you configured one. Keep its bootstrap settings and credential references in the deployment backup. [Stalwart storage](https://stalw.art/docs/storage/backends/postgresql/) · [Stalwart backup and restore](https://stalw.art/docs/management/backup/)
+   Encrypt any separate mail database dump with your backup service. The workspace key protects the workspace set. Back up any separate mail blob store too if configured outside `connectors/storage`, and keep its bootstrap settings and credential references in the deployment backup. See [services/mail/README.md](../../services/mail/README.md) and [decision 0105](../decisions/0105-native-rust-mail-engine.md).
 
 3. Check the set, here or wherever you copied it:
 
@@ -77,7 +77,7 @@ Restore into an empty data directory and, for PostgreSQL, an empty database, so 
 3. Restore:
 
    ```sh
-   ows restore /mnt/backups/workspace-20261125-0200 --key-file /etc/workspace/backup.key [--mail-dir /var/lib/stalwart-archive]
+   ows restore /mnt/backups/workspace-20261125-0200 --key-file /etc/workspace/backup.key [--mail-dir /var/lib/open-workspace-mail-archive]
    ```
 
    - The journal is read from `WORKSPACE_JOURNAL` when it is a directory or a bucket. When it is syslog, export the collector's messages of `open-workspace` to a file and add `--journal /tmp/journal.log`.
@@ -110,13 +110,13 @@ A drill restores the latest backup into a separate environment, under another ad
 
    For an installation using the SQLite Office store, open a known sheet in the restored copy and check a saved value and its history. Reopen a comment and a draft worktree and download an existing attachment. A release test runs these commands against an encrypted set and compares native revisions, sheet blocks, comment generations, worktree membership and attachment bytes with the source at backup time. Later source edits stay in the original installation.
 
-For a **connected Stalwart restore**, create two empty databases for the drill. Restore the workspace set with `--apart`. Restore the provider dump into the other empty database, with that destination's credentials in the environment:
+For a **connected `open-workspace-mail` restore** with a separate mail database, create empty databases for the drill, restore the workspace set with `--apart`, and restore any separate mail dump into its empty destination database with that destination's credentials in the environment:
 
 ```sh
 pg_restore --exit-on-error --single-transaction --no-owner --no-privileges --dbname="$PGDATABASE" provider.dump
 ```
 
-Point the drill's Stalwart bootstrap at the restored provider database and its restored blob store. Isolate the drill from production endpoints and outbound SMTP before starting either service. Set the restored workspace's Mail connection to the drill's Stalwart. Verify an existing recipient can sign in, an old message opens with its original attachment bytes, and a read-only shared mailbox member can read but cannot send. Check the original delivery receipt for each recipient as well. The [native recovery test](../../tests/support/mail-recovery-native.ts) compares the original message ID and its delivery and bounce results with both source databases rejecting connections. The [official container rehearsal](../../.github/workflows/mail-container-rehearsal.yml) also checks that separate PostgreSQL service logins cannot connect to each other's database and that replacing Stalwart preserves a private Inbox. It runs manually on an isolated Linux x64 host with the official Stalwart 1.2.0 and PostgreSQL 16 images.
+Point the drill's `open-workspace-mail` service at the restored database and blob store. Isolate the drill from production endpoints and outbound SMTP before starting either service. Set the restored workspace's Mail connection (`mail.native.url`) to the drill's `open-workspace-mail` endpoint. Verify an existing recipient can sign in, an old message opens with its original attachment bytes, and a read-only shared mailbox member can read but cannot send. Check the original delivery receipt (`mail_delivery_events`) for each recipient as well. The [native recovery test](../../tests/support/mail-recovery-native.ts) compares the original message ID and its delivery and bounce results with both source databases rejecting connections. PostgreSQL container rehearsals also verify database isolation and container replacement on Linux x64 with PostgreSQL 16 and `open-workspace-mail`.
 
 **Automated backup-wipe-restore-compare drill (BP44).** To run the self-contained drill locally on both SQLite and PostgreSQL (exercising online encrypted backup, `backup verify`, complete wipe of DB/blobs/mail archive, restore with revocation replay, byte-for-byte comparison across users, Drive blobs, mail records/attachments and organization settings, plus `upgrade` automatic rollback):
 

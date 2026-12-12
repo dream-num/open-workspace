@@ -4,7 +4,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { importImapProviders, type ImportImapProvider, type PrivateImportGrant } from "@open-workspace/core/mail-import";
 import { administers } from "@open-workspace/core/organization";
 import {
-  mailConnectKinds, type MailAccount, type MailboxAccess, type MailConnectKind, type MailConnectOption, type MailExternalSync, type MailServerAddress, type MailSharedCandidate,
+  isSelfHostedProvider, mailConnectKinds, type MailAccount, type MailboxAccess, type MailConnectKind, type MailConnectOption, type MailExternalSync, type MailServerAddress, type MailSharedCandidate,
 } from "@open-workspace/mail-contracts";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { SecretStore } from "@open-workspace/server-core/config/secrets";
@@ -307,7 +307,7 @@ export function createAccounts(deps: AccountsDeps) {
         const current = (await store.bindings(workspace, binding.user)).find(entry => entry.address === binding.address);
         if (!current || current.provider !== binding.provider || current.secret !== binding.secret || current.state === "reconnect") return;
         await store.putBinding({ ...current, state: "reconnect", reason });
-        if (current.provider !== "stalwart") {
+        if (!isSelfHostedProvider(current.provider)) {
           const prior = await store.externalSync(workspace, current.user, current.address);
           await store.putExternalSync({
             workspace, user: current.user, address: current.address, provider: current.provider,
@@ -371,7 +371,7 @@ export function createAccounts(deps: AccountsDeps) {
       ...(mappedSync ? { sync: mappedSync } : {}),
     };
   }
-  const connectedOf = async (workspace: string, user: string) => (await repository.bindings(workspace, user)).filter((binding) => binding.provider !== "stalwart");
+  const connectedOf = async (workspace: string, user: string) => (await repository.bindings(workspace, user)).filter((binding) => !isSelfHostedProvider(binding.provider));
 
   /** Keeps a mailbox a person connected, in place of one at the same address, and forgets the credential it replaced. */
   async function keep(context: ExecutionContext, binding: MailBindingRecord) {
@@ -385,7 +385,7 @@ export function createAccounts(deps: AccountsDeps) {
         before = rows.find(row => row.user === binding.user && row.address === binding.address);
         if (before && before.provider !== binding.provider) throw new WorkspaceError("conflict", `You have ${binding.address} already, at another provider. Remove it first.`);
         await store.putBinding({ ...binding, createdAt: before?.createdAt ?? binding.createdAt });
-        if (binding.provider !== "stalwart") {
+        if (!isSelfHostedProvider(binding.provider)) {
           const prior = await store.externalSync(context.workspace, binding.user, binding.address);
           syncRecord = {
             workspace: context.workspace, user: binding.user, address: binding.address, provider: binding.provider,
@@ -428,9 +428,9 @@ export function createAccounts(deps: AccountsDeps) {
   /** Takes a mailbox away with what reaches through it, revoking/forgetting its credential and purging sync state. */
   async function drop(context: ExecutionContext, user: string, address: string) {
     const all = await repository.bindings(context.workspace, user);
-    const target = all.find((entry) => entry.address === address && entry.provider !== "stalwart");
+    const target = all.find((entry) => entry.address === address && !isSelfHostedProvider(entry.provider));
     if (!target) return false;
-    for (const binding of [target, ...all.filter((entry) => entry.via === address && entry.provider !== "stalwart")]) {
+    for (const binding of [target, ...all.filter((entry) => entry.via === address && !isSelfHostedProvider(entry.provider))]) {
       await revokeAtProvider(context.workspace, binding);
       await repository.removeBinding(context.workspace, user, binding.address);
       await repository.removeExternalSync(context.workspace, user, binding.address);
@@ -592,7 +592,7 @@ export function createAccounts(deps: AccountsDeps) {
 
     /** For administrators: everyone's connected mailboxes, with whose they are. */
     async everyone(workspace: string) {
-      return (await repository.bindings(workspace)).filter((binding) => binding.provider !== "stalwart");
+      return (await repository.bindings(workspace)).filter((binding) => !isSelfHostedProvider(binding.provider));
     },
 
     /**

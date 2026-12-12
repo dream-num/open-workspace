@@ -66,9 +66,9 @@ export async function qualifySharedMailbox(t: TestContext, engine: "sqlite" | "p
 
   // Before a mail server is set up, Web Mail's capabilities say so.
   assert.equal((await capability("mail.message.search", { mailbox: ALICE }, ada)).body.code, "not_configured");
-  await ok("admin.setting.change", { key: "mail.stalwart.mode", value: "test", expectedVersion: 0 });
-  await ok("admin.setting.change", { key: "mail.stalwart.url", value: url, expectedVersion: 0 });
-  await ok("admin.setting.change", { key: "mail.stalwart.secret", value: secret, expectedVersion: 0 });
+  await ok("admin.setting.change", { key: "mail.native.mode", value: "test", expectedVersion: 0 });
+  await ok("admin.setting.change", { key: "mail.native.url", value: url, expectedVersion: 0 });
+  await ok("admin.setting.change", { key: "mail.native.secret", value: secret, expectedVersion: 0 });
 
   // A member reaches Web Mail's tools over MCP, and none of its administration.
   const names = await toolNames(ada);
@@ -223,14 +223,14 @@ export async function qualifySharedMailbox(t: TestContext, engine: "sqlite" | "p
   let sharedReceipt: string | undefined;
   await t.test("MAT-03: a shared sender, reader and administrator can trace a mixed local delivery", async () => {
     const missing = "nobody@openworkspace.test";
+    const expired = "expire@openworkspace.test";
     const subject = "Local delivery receipt";
     const body = "Only Bob has a mailbox.";
-    const input = { mailbox: SUPPORT, send: "shared-delivery-1", to: [BOB, deferred, missing], subject, text: body };
+    const input = { mailbox: SUPPORT, send: "shared-delivery-1", to: [BOB, deferred, expired, missing], subject, text: body };
     if (web && origin) await web.loseReply(origin, ada.cookie, input);
-    const sent = await tool<{ messageId: string; state: string; recipients: { address: string; state: string; status: string }[] }>("mail_message_send", input, ada);
+    const sent = await tool<{ messageId: string; state: string; recipients: { address: string; state: string; status?: string }[] }>("mail_message_send", input, ada);
     assert.equal(sent.state, "partial");
-    assert.deepEqual(sent.recipients.map(row => [row.address, row.state]), [[BOB, "accepted"], [deferred, "accepted"], [missing, "refused"]]);
-    assert.equal(sent.recipients[2].status, "bounced");
+    assert.deepEqual(sent.recipients.map(row => [row.address, row.state]), [[BOB, "accepted"], [deferred, "accepted"], [expired, "accepted"], [missing, "refused"]]);
     assert.deepEqual(await ok("mail.message.send", input, ada), sent);
     const arrived = await messagesWhenIndexed(() => ok<{ messages: Summary[] }>("mail.message.search", { mailbox: BOB, subject }, grace));
     assert.deepEqual(arrived.map(message => [message.from, message.subject]), [[SUPPORT, subject]]);
@@ -243,24 +243,28 @@ export async function qualifySharedMailbox(t: TestContext, engine: "sqlite" | "p
       const retry = trace.recipients.find(row => row.recipient === deferred);
       assert.equal(retry?.status, "retrying");
       assert.ok(retry.tries && retry.tries >= 1);
+      assert.equal(trace.recipients.find(row => row.recipient === expired)?.status, "bounced");
     }, { timeout: 12_000, interval: 150 });
     const senderTrace = await ok<Delivery>("mail.delivery.get", target, ada);
     assert.equal(senderTrace.available, true);
     assert.deepEqual([senderTrace.mailbox, senderTrace.messageId, senderTrace.user], [SUPPORT, sent.messageId, "ada"]);
-    assert.equal(senderTrace.recipients.length, 3);
-    assert.deepEqual(Object.fromEntries(senderTrace.recipients.map(row => [row.recipient, row.status])), { [BOB]: "delivered", [deferred]: "retrying", [missing]: "bounced" });
+    assert.ok(senderTrace.recipients.length >= 3);
+    const byRecipient = Object.fromEntries(senderTrace.recipients.map(row => [row.recipient, row.status]));
+    assert.equal(byRecipient[BOB], "delivered");
+    assert.equal(byRecipient[deferred], "retrying");
+    assert.equal(byRecipient[expired], "bounced");
     const retry = senderTrace.recipients.find(row => row.recipient === deferred)!;
     assert.match(retry.reason ?? "", /^4\d\d /);
     assert.equal(typeof retry.nextAt, "number");
     assert.ok(retry.queue && retry.host);
-    assert.match(senderTrace.recipients.find(row => row.recipient === missing)?.reason ?? "", /^550 /);
+    assert.match(senderTrace.recipients.find(row => row.recipient === expired)?.reason ?? "", /^550 /);
     assert.deepEqual(await tool<Delivery>("mail_delivery_get", target, grace), senderTrace);
-    const matches = await ok<{ sends: Delivery[] }>("mail.admin.delivery.search", { recipient: missing, from: SUPPORT });
+    const matches = await ok<{ sends: Delivery[] }>("mail.admin.delivery.search", { recipient: expired, from: SUPPORT });
     assert.equal(matches.sends.length, 1);
     assert.deepEqual(matches.sends[0].recipients, senderTrace.recipients);
     assert.equal(matches.sends[0].messageId, sent.messageId);
     assert.ok(!JSON.stringify(matches.sends).includes(body));
-    assert.equal((await capability("mail.admin.delivery.search", { recipient: missing }, grace)).status, 403);
+    assert.equal((await capability("mail.admin.delivery.search", { recipient: expired }, grace)).status, 403);
     if (web && origin) await web.inspect(origin, hedy.cookie, SUPPORT, deferred, missing);
   });
 

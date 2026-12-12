@@ -48,7 +48,7 @@ export async function checkCloudImport(section: Locator, personal: boolean, targ
 }
 
 
-/** Optional native fixture: the page and its worker share the same isolated Stalwart and database as the HTTP and MCP checks. */
+/** Optional native fixture: the page and its worker share the same isolated native mail service and database as the HTTP and MCP checks. */
 export async function migrationPage(options: { origin: string; cookie: string; source: string; target: string; imapPort: number; privatePassword: string; screenshots?: string; engine: string }) {
   const browser = await chromium.launch({ channel: "chrome" });
   try {

@@ -19,7 +19,7 @@ import { memoryMail } from "./memory.ts";
 import { gmailProvider } from "./providers/gmail.ts";
 import { imapProvider } from "./providers/imap.ts";
 import { microsoftProvider } from "./providers/microsoft.ts";
-import { stalwartProvider } from "./providers/stalwart.ts";
+import { nativeProvider } from "./providers/native.ts";
 import { createMail } from "./service.ts";
 import { mailSettingsOf } from "./settings.ts";
 
@@ -133,7 +133,7 @@ function setUp(stand: { http: string }, overrides: Record<string, ConfigValue> =
   imap = imapProvider(accounts.credentials);
   microsoft = microsoftProvider(accounts.credentials);
   const mail = createMail({
-    settings, repository, events, audit, accounts, watchEveryMs, provider: stalwartProvider(async () => undefined),
+    settings, repository, events, audit, accounts, watchEveryMs, provider: nativeProvider(async () => undefined),
     providers: { gmail: gmailProvider(accounts.credentials), microsoft, imap },
   });
   return { mail, accounts, repository, secrets, audit, published, settings, values };
@@ -740,7 +740,7 @@ test("an organization sending grant reserves the address against employee connec
   const stand = await launch(t);
   const { accounts, repository, secrets } = setUp(stand);
   const grace = as("grace");
-  await repository.putBinding({ workspace: grace.workspace, user: "operations", address: GRACE, provider: "stalwart", kind: "organization-sender", senderGrant: "current-grant", state: "active", createdAt: 1 });
+  await repository.putBinding({ workspace: grace.workspace, user: "operations", address: GRACE, provider: "native", kind: "organization-sender", senderGrant: "current-grant", state: "active", createdAt: 1 });
   const connect = () => accounts.addImap(grace, { address: GRACE, password: PASSWORD, ...imapServer(stand) });
   await assert.rejects(connect(), { code: "conflict" });
   assert.deepEqual(await repository.bindings(grace.workspace, grace.actor.id), []);

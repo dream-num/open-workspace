@@ -158,21 +158,27 @@ export async function nativeMailServer(t: TestContext, engine: "sqlite" | "postg
       await exited;
     }
   });
-  const pg = engine === "postgres" ? await startTestPostgres() : undefined;
-  if (pg) t.after(() => pg.stop());
-  const pgUrl = pg ? await pg.database() : undefined;
   const internalSecret = `e2e-native-secret-${randomBytes(8).toString("hex")}`;
   const peer = await startPeerSmtp(t);
+  const pg = engine === "postgres" ? await startTestPostgres() : undefined;
+  let srv: Awaited<ReturnType<typeof accountsServer>>;
+  let pgUrl: string | undefined;
+  try {
+    pgUrl = pg ? await pg.database() : undefined;
 
-  const srv = await accountsServer(t, {
-    WORKSPACE_TESTING: "1",
-    WORKSPACE_MODULES: "organization,authorization,admin,localization,notifications,outbound,calendar,todos,rtc,meet,files,drive,mail",
-    WORKSPACE_WORKER: "embedded",
-    WORKSPACE_WORKER_INTERVAL: "80",
-    WORKSPACE_MAIL_ENGINE: "native",
-    WORKSPACE_MAIL_INTERNAL_SECRET: internalSecret,
-    ...(pgUrl ? { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: pgUrl } : {}),
-  });
+    srv = await accountsServer(t, {
+      WORKSPACE_TESTING: "1",
+      WORKSPACE_MODULES: "organization,authorization,admin,localization,notifications,outbound,calendar,todos,rtc,meet,files,drive,mail",
+      WORKSPACE_WORKER: "embedded",
+      WORKSPACE_WORKER_INTERVAL: "80",
+      WORKSPACE_MAIL_ENGINE: "native",
+      WORKSPACE_MAIL_INTERNAL_SECRET: internalSecret,
+      ...(pgUrl ? { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: pgUrl } : {}),
+    });
+  } finally {
+    // The worker and database pools must close before their PostgreSQL process stops.
+    if (pg) t.after(() => pg.stop());
+  }
 
   const gatewayOrigin = await srv.server.app.listen({ port: 0, host: "127.0.0.1" });
   const [nativePort, imapPort, subPort, smtpPort, imapStarttlsPort, smtpsPort] = await freePorts(6);

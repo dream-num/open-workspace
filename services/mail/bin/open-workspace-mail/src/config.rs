@@ -168,12 +168,19 @@ fn client_binds(
         } else {
             (part, None)
         };
-        if let Some(addr) = parse_optional_addr(addr, name)? {
-            if tls.unwrap_or_else(|| implicit_tls(addr.port())) {
-                binds.tls = Some(addr);
-            } else {
-                binds.starttls = Some(addr);
+        let Some(addr) = parse_optional_addr(addr, name)? else {
+            if tls.is_some() {
+                return Err(MailError::new(
+                    ErrorCode::InvalidInput,
+                    format!("Expected a socket address in {name}={part}"),
+                ));
             }
+            continue;
+        };
+        if tls.unwrap_or_else(|| implicit_tls(addr.port())) {
+            binds.tls = Some(addr);
+        } else {
+            binds.starttls = Some(addr);
         }
     }
     Ok(binds)
@@ -412,6 +419,8 @@ mod tests {
         assert_eq!(submission(custom).unwrap(), expected);
         assert_eq!(imap(custom).unwrap(), expected);
         assert_eq!(imap("off").unwrap(), ClientBinds::default());
+        assert!(imap("starttls://").is_err());
+        assert!(submission("tls://off").is_err());
         assert!(submission("plain://127.0.0.1:587").is_err());
     }
 }

@@ -2240,15 +2240,7 @@ pub(crate) fn is_sqlite_busy(e: &sqlx::Error) -> bool {
 async fn begin_sqlite_write(
     pool: &sqlx::SqlitePool,
 ) -> Result<sqlx::Transaction<'static, sqlx::Sqlite>, MailError> {
-    pool.begin_with("BEGIN IMMEDIATE").await.map_err(|err| {
-        if is_sqlite_busy(&err) {
-            let mut busy = MailError::new(ErrorCode::Unavailable, "Mail storage is busy");
-            busy.retryable = Some(true);
-            busy
-        } else {
-            db_err(err)
-        }
-    })
+    pool.begin_with("BEGIN IMMEDIATE").await.map_err(db_err)
 }
 
 pub(crate) async fn acquire_sqlite_immediate(

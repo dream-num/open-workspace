@@ -362,6 +362,23 @@ export function builtinChatProvider(options: BuiltinProviderOptions): ChatProvid
       }
       return found;
     },
+    async readMany(workspace, rooms) {
+      const found = new Map<string, Map<string, ProviderEvent>>();
+      const unique = new Set<string>();
+      for (const [room, ids] of rooms) {
+        found.set(room, new Map());
+        for (const id of ids) unique.add(id);
+      }
+      if (!unique.size) return found;
+      const rows = await repository.providerEventsByIds(workspace, [...rooms.keys()], [...unique]);
+      for (const row of rows) {
+        // The database filters both sets independently. A requested event can belong to a different requested room.
+        if (!rooms.get(row.room)?.includes(row.eventId)) continue;
+        const event = toProviderEvent(row);
+        if (event) found.get(row.room)!.set(row.eventId, event);
+      }
+      return found;
+    },
     async search(workspace, rooms, term, next) {
       const tokens = tokenizeSearch(term);
       if (!rooms.length || !tokens.length) return { hits: [] };

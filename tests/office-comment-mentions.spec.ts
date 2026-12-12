@@ -53,18 +53,31 @@ async function reply(thread: Locator, text: string) {
 }
 
 let accounts: Page[];
+const originallyQuiet: Page[] = [];
 let ada: string, grace: string;
 test.beforeAll(async ({ browser }, info) => {
   info.setTimeout(120_000);
   accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
   const [hedy, adaPage, gracePage] = accounts;
+  // These notification assertions require opt-in even when the test directory retained an earlier choice.
+  for (const page of [adaPage, gracePage]) {
+    if ((await call<{ quiet: boolean }>(page, "office.mention.preference.get")).quiet) {
+      originallyQuiet.push(page);
+      await call(page, "office.mention.preference.set", { quiet: false });
+    }
+  }
   ada = await idOf(adaPage);
   grace = await idOf(gracePage);
   await call(hedy, "admin.setting.change", { key: DELAY_KEY, value: DELAY_SECONDS, expectedVersion: await version(hedy) });
 });
 test.afterAll(async () => {
   if (accounts?.[0]) await call(accounts[0], "admin.setting.change", { key: DELAY_KEY, expectedVersion: await version(accounts[0]) }).catch(() => {});
-  await closeAccounts(accounts ?? []);
+  try {
+    for (const page of originallyQuiet) await call(page, "office.mention.preference.set", { quiet: true });
+  } finally {
+    originallyQuiet.length = 0;
+    await closeAccounts(accounts ?? []);
+  }
 });
 
 test("Docs: someone who may only comment mentions a person in a new thread; the panel's keys send nothing and keep the draft, nobody is told before it is sent, and the mention reaches the other's editor", async () => {

@@ -187,6 +187,7 @@ test("OD3-AT-02: a space agent's sources are chosen in the workspace's picker: f
   });
   await page.goto(origin + "/#/chat/c/" + space.id);
   await menu(page).click();
+  await page.locator(".ch-conversation-menu").getByText("Manage conversation", { exact: true }).click();
   await page.getByRole("button", { name: "Agent for this space" }).click();
   const dialog = page.getByRole("dialog", { name: "Agent for this space" });
   await dialog.getByRole("button", { name: "Add from Drive" }).click();

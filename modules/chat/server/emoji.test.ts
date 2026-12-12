@@ -42,6 +42,10 @@ test("organization emoji respect upload, review and removal across messages, rea
   const first = await send(":blob_joy:");
   const reaction = { conversation: room.id, message: first.id, emoji: token };
   await assert.rejects(send(token), { code: "invalid_input" });
+  await assert.rejects(send("- *" + token + "*"), { code: "invalid_input" });
+  for (const literal of ["`" + token + "`", "```\n" + token + "\n```", "https://example.org/" + token + "/docs"]) {
+    assert.equal((await send(literal)).text, literal);
+  }
   await assert.rejects(call("chat.reaction.add", reaction, other), { code: "invalid_input" });
   await call("chat.admin.emoji.review", review, owner);
   assert.equal((await list()).items[0].status, "approved");

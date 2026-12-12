@@ -8,6 +8,20 @@ export function readRich(draft: ComposerDraft): RichDraft {
   const { text, picked } = draft;
   const plain: RichDraft = { ...draft, styles: [] };
   if (!/[*_~\x60]|\[(?:b|s|i|code)\]|^(?:\s*[-•]|\s*\d+[.)])\s/m.test(text)) return plain;
+  // The reader accepts an unfinished fence. While typing, keep its delimiters until it has a body and a closing line.
+  if (text.includes("```")) {
+    const lines = text.split("\n");
+    let opening = -1;
+    for (let index = 0; index < lines.length; index++) {
+      if (lines[index].trim() !== "```") continue;
+      if (opening === -1) opening = index;
+      else {
+        if (!lines.slice(opening + 1, index).join("\n")) return plain;
+        opening = -1;
+      }
+    }
+    if (opening !== -1) return plain;
+  }
   const mentions = picked.flatMap(({ ref, start, length }) => ref ? [{ ref, start, length }] : []);
   const result: RichDraft = { text: "", styles: [], picked: [] };
   let offset = 0;

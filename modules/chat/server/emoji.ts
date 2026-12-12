@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { CHAT_EMOJI_BYTES, CHAT_EMOJI_NAME, CHAT_EMOJI_PATH, imageEmojiPattern, type ChatEmoji, type ChatEmojiList } from "@open-workspace/chat-contracts";
+import { blocks, type Inline, type Mention } from "@open-workspace/chat-contracts/text";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
@@ -72,11 +73,21 @@ export function createEmojiService(repository: ChatRepository, settings: ChatSet
       return { id, status };
     },
 
-    async check(workspace: string, text?: string) {
+    async check(workspace: string, text?: string, mentions?: Mention[], everyone?: boolean) {
       if (!text?.includes(":org_")) return;
       const names = new Set<string>();
-      for (const [, pack, name] of text.matchAll(imageEmojiPattern)) {
-        if (pack === "org") names.add(name);
+      function collect(nodes: Inline[]) {
+        for (const node of nodes) {
+          if ("children" in node) collect(node.children);
+          if (node.type !== "text") continue;
+          for (const [, pack, name] of node.text.matchAll(imageEmojiPattern)) {
+            if (pack === "org") names.add(name);
+          }
+        }
+      }
+      for (const block of blocks(text, mentions, everyone)) {
+        if (block.type === "paragraph") collect(block.children);
+        if (block.type === "list") block.items.forEach(collect);
       }
       if (names.size > 24) throw new WorkspaceError("invalid_input", "Use at most 24 different custom emoji per message.");
       for (const name of names) {

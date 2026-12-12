@@ -9,6 +9,9 @@ publish = false
 [lib]
 crate-type = ["cdylib"]
 
+[features]
+chat-bench = []
+
 [dependencies]
 napi.workspace = true
 napi-derive.workspace = true

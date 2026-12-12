@@ -14,6 +14,7 @@ import type { ChatMessage } from "../../modules/chat/contracts/index.ts";
 import type { ChatRepository } from "../../modules/chat/server/repository.ts";
 import { HEARTBEAT_MS, type ClusterView } from "../../platform/core/src/cluster.ts";
 import { readConfig } from "../../platform/server-core/src/config.ts";
+import { writeLoad } from "./metrics.ts";
 import { expectedIds, searchTerms, type ChatFixture } from "./fixture.ts";
 
 type Call = <T>(name: string, input: object) => Promise<T>;
@@ -58,7 +59,7 @@ export async function prepareCluster(t: TestContext, data: string, url: string, 
 }
 
 async function run(api: Api, address: string, repository: ChatRepository, owner: Call, reader: Call, fixture: ChatFixture,
-  measure: (backend: "search-1" | "search-2") => Promise<void>) {
+  measure: (backend: "search-1" | "search-2") => Promise<void>, distribution: Parameters<typeof writeLoad>[0]["distribution"]) {
   await api.database.accounts.addAdministrator("operator@example.com", Date.now());
   const admin = await api.person("operator", "admin", "default", 7 * 86400_000);
   await api.database.accounts.claimAdministrator("operator@example.com", "operator");
@@ -143,6 +144,15 @@ async function run(api: Api, address: string, repository: ChatRepository, owner:
     assert.ok(queries.every(n => n > 0) && sql === 0, "both nodes must serve queries with no database fallback");
 
     const { id: control } = await owner<{ id: string }>("chat.conversation.create", { kind: "space", name: "Failover probes", people: ["reader"] });
+    if (process.env.CHAT_BENCH_REPLICA_WRITES === "1") {
+      // Measure the cost of the freshness check separately from the read-only matrix.
+      const baseline = Date.now();
+      await Promise.all([a.refresh(baseline), b.refresh(baseline)]);
+      const beforeWrites = sql;
+      const load = await writeLoad({ conversation: control, writer: owner, reader, distribution,
+        terms: [searchTerms.common, searchTerms.rare, searchTerms.absent] });
+      report({ event: "replica_writes", fallbackCalls: sql - beforeWrites, ...load });
+    }
     const send = (text: string) => owner<ChatMessage>("chat.message.send", { conversation: control, text });
     const recalled = await send("recallsearchprobe"), revoked = await send("revokesearchprobe");
     const written = Date.now();

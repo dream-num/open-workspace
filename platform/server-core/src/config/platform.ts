@@ -24,7 +24,7 @@ export const serviceLanHttpsSetting = deployment("service.lanHttps", "WORKSPACE_
 export const platformSettings: ConfigDefinition[] = translateSettings([
   deployment("data", "WORKSPACE_DATA", "string", "Data directory", "Where the server keeps uploaded bytes, converted files and, with SQLite, its databases.", { default: ".data" }),
   deployment("database", "WORKSPACE_DATABASE", "enum", "Database", "Which database holds the workspace's data.", { options: ["sqlite", "postgres"], default: "sqlite" }),
-  deployment("searchEngine", "WORKSPACE_SEARCH_ENGINE", "enum", "Local keyword search", "Use the embedded Tantivy index when available or search the workspace database directly.", { options: ["tantivy", "database"], default: "tantivy" }),
+  deployment("searchEngine", "WORKSPACE_SEARCH_ENGINE", "enum", "Keyword search", "Use embedded Tantivy, search the database directly or send queries to dedicated search nodes.", { options: ["tantivy", "database", "replicas"], default: "tantivy" }),
   deployment("ocrPort", "WORKSPACE_OCR_PORT", "integer", "Local OCR port", "The optional OCR service listens on this machine's loopback address.", { minimum: 1, maximum: 65535 }),
   deployment("ocrRegion", "WORKSPACE_OCR_REGION", "string", "Local OCR region", "The region where the local service processes uploaded images and scanned pages."),
   deployment("databaseUrl", "WORKSPACE_DATABASE_URL", "secret", "PostgreSQL address", "The address of the PostgreSQL database. It holds a password."),
@@ -58,7 +58,7 @@ export const platformSettings: ConfigDefinition[] = translateSettings([
   deployment("appleApps", "WORKSPACE_APPLE_APPS", "list", "iOS apps", "The iOS apps that open the workspace's links, each as its team id and bundle id: ABCDE12345.com.example.workspace.", { default: [] }),
   deployment("androidApps", "WORKSPACE_ANDROID_APPS", "list", "Android apps", "The Android apps that open the workspace's links, each as its package and the SHA-256 fingerprint of its signing certificate: com.example.workspace@AB:CD:….", { default: [] }),
   deployment("worker", "WORKSPACE_WORKER", "enum", "Worker", "Whether this process delivers events and runs tasks: embedded beside the API, off for the API alone, only for the worker alone. Several processes share the queues.", { options: ["embedded", "off", "only"], default: "embedded" }),
-  deployment("roles", "WORKSPACE_ROLES", "list", "Roles", "What this process runs: api, collab and worker in any mix, or gateway alone. Without it, the roles the machine joined its cluster for, or all three. ows start --roles sets it."),
+  deployment("roles", "WORKSPACE_ROLES", "list", "Roles", "What this process runs: api, collab and worker in any mix, or gateway or search alone. Without it, the roles the machine joined its cluster for, or all three. ows start --roles sets it."),
   deployment("drainSeconds", "WORKSPACE_DRAIN_SECONDS", "integer", "Drain time", "How long, in seconds, a process asked to stop lets requests and tasks in hand finish before it gives back the tasks left to other workers.", { default: 30, minimum: 0 }),
   serviceLanHttpsSetting,
   deployment("gateway.tlsCertificate", "WORKSPACE_GATEWAY_TLS_CERT", "string", "Gateway certificate", "The PEM file of the certificate the gateway serves TLS with. Without it and its key, plain HTTP behind something that serves TLS."),

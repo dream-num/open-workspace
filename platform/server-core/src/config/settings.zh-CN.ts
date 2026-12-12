@@ -99,8 +99,8 @@ export default {
     description: "本地服务处理上传图片和扫描页所在的区域。",
   },
   "workspace.searchEngine": {
-    label: "本地关键词搜索",
-    description: "在内置 Tantivy 索引可用时使用该索引，或直接搜索工作区数据库。",
+    label: "关键词搜索",
+    description: "使用内置 Tantivy 索引、直接搜索工作区数据库或将查询发送到独立搜索节点。",
   },
   "workspace.databaseFailoverWait": {
     label: "故障切换等待时间",
@@ -271,7 +271,7 @@ export default {
   },
   "workspace.roles": {
     label: "角色",
-    description: "此进程运行的内容：api、collab 和 worker 的任意组合，或单独的 gateway。未设置时，使用机器加入集群时的角色，或全部三项。ows start --roles 会设置它。",
+    description: "此进程运行的内容：api、collab 和 worker 的任意组合，或单独的 gateway 或 search。未设置时，使用机器加入集群时的角色，或全部三项。ows start --roles 会设置它。",
   },
   "workspace.s3.accessKeyId": {
     label: "访问密钥 ID",

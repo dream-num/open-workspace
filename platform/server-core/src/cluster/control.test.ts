@@ -4,6 +4,7 @@ import { createServer } from "node:net";
 import { test } from "node:test";
 import { parseJoinToken, type ClusterRole } from "@open-workspace/core/cluster";
 import type { ExecutionContext } from "@open-workspace/core/context";
+import { searchReplicas } from "../search-replicas.ts";
 import { memoryAudit } from "../audit.ts";
 import { createMemoryBus } from "../bus/bus.ts";
 import { createNotices, type Notices } from "../bus/notices.ts";
@@ -48,9 +49,9 @@ async function cluster(t: test.TestContext, options: { notices?: Notices } = {})
   };
   const member = await startMember({ cluster: service, identity: api, listen: { host: "127.0.0.1", port } });
   t.after(() => member.close());
-  const join = async (roles: ClusterRole[], name: string) => {
+  const join = async (roles: ClusterRole[], name: string, address = "127.0.0.1:4999") => {
     const token = parseJoinToken((await service.createToken(olga, { roles })).token)!;
-    const made = makeJoinRequest(token, { name, roles, address: "127.0.0.1:4999", version: "1.0.0", features: FEATURES });
+    const made = makeJoinRequest(token, { name, roles, address, version: "1.0.0", features: FEATURES });
     const answer = await service.join(made.request);
     const given = openJoinAnswer(answer, token, made.request.claims, made.exchangeKey);
     const identity: NodeIdentity = {
@@ -168,4 +169,35 @@ test("CL-04 with the bus: a machine removed while it runs stops at once, and an 
   assert.ok(changes > before, "the media machine was told the roster changed");
   assert.equal((await call(second.identity)).status, 403, "and refuses the removed machine at once");
   assert.equal((await call(api)).status, 200, "and still takes the others' calls");
+});
+
+test("search replicas balance, skip stale and stopped nodes and refuse other roles over the control listener", async t => {
+  const { service, api, join } = await cluster(t);
+  const client = searchReplicas(service, api);
+  t.after(() => client.close());
+  const start = async (name: string) => {
+    const port = await freePort();
+    const { identity } = await join(["search"], name, "127.0.0.1:" + port);
+    const replica = searchReplicas(service, identity);
+    replica.register<string, string[]>("sources", input => Promise.resolve(input === name ? undefined : input === "miss" ? [] : [name]));
+    const member = await startMember({ cluster: service, identity, listen: { host: "127.0.0.1", port }, search: replica.execute });
+    t.after(() => member.close());
+    return { identity, member, replica };
+  };
+  const a = await start("alpha"), b = await start("beta");
+  const query = (value: string) => client.query<string[]>("sources", value);
+  assert.deepEqual(new Set([...(await query("ok"))!, ...(await query("ok"))!]), new Set(["alpha", "beta"]));
+  assert.deepEqual(await query("alpha"), ["beta"]);
+  assert.deepEqual(await query("miss"), []);
+  const { identity } = await join(["media"], "media");
+  const refused = await callNode(identity, a.identity.address, "/cluster/search", { key: "sources", input: "ok" });
+  assert.equal(refused.status, 403);
+  await a.member.close();
+  assert.deepEqual(await query("ok"), ["beta"]);
+  assert.deepEqual(await query("ok"), ["beta"]);
+  await service.drain(b.identity.node);
+  assert.equal(await query("ok"), undefined);
+  assert.equal(client.stats().searchFallbacks, 1);
+  assert.equal(client.stats().searchInFlight, 0);
+  assert.ok(client.stats().searchFailures >= 1);
 });

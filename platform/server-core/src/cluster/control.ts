@@ -1,4 +1,4 @@
-import { request as httpsRequest, createServer, type Server } from "node:https";
+import { type Agent as HttpsAgent, request as httpsRequest, createServer, type Server } from "node:https";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { availableParallelism, freemem, loadavg, totalmem } from "node:os";
 import { checkServerIdentity, type PeerCertificate, type TLSSocket } from "node:tls";
@@ -84,14 +84,27 @@ function listen(server: Server, address: { host: string; port: number }) {
   });
 }
 
+export type SearchHandler = (input: unknown) => Promise<unknown>;
+
 /** The control listener of a machine that holds the stores. */
-export function serveControl(cluster: Cluster, identity: NodeIdentity, address: { host: string; port: number }) {
+export function serveControl(cluster: Cluster, identity: NodeIdentity, address: { host: string; port: number }, search?: SearchHandler) {
   const server = createServer({ key: identity.privateKey, cert: identity.certificate, ca: identity.authority, requestCert: true, rejectUnauthorized: true }, async (request, response) => {
     try {
       const serial = serialOf(request.socket as TLSSocket);
       const caller = serial && await cluster.authenticate(serial);
       if (!caller) throw new WorkspaceError("forbidden", "This machine is not in the cluster, or was removed from it.");
       const path = request.url?.split("?")[0];
+      if (request.method === "POST" && path === "/cluster/search" && search && identity.roles.includes("search")) {
+        if (caller.state !== "active" || !caller.roles.some(role => role === "api" || role === "worker")) {
+          throw new WorkspaceError("forbidden", "Only API and worker nodes can request candidates.");
+        }
+        try {
+          const result = await search(await body(request));
+          return result === undefined ? send(response, 503, {}) : send(response, 200, { result });
+        } catch {
+          return send(response, 503, {});
+        }
+      }
       if (request.method === "POST" && path === "/cluster/heartbeat") {
         const given = await body(request) as { load?: NodeLoad };
         const node = await cluster.heartbeat(caller.id, given.load ?? {});
@@ -126,14 +139,14 @@ export function serveControl(cluster: Cluster, identity: NodeIdentity, address: 
 }
 
 /** Calls another machine of the cluster over TLS with certificates on both sides. `node` pins the machine expected to answer. */
-export function callNode<T = unknown>(identity: NodeIdentity, address: string, path: string, input?: unknown, options: { node?: string; method?: string; timeoutMs?: number; signal?: AbortSignal } = {}) {
+export function callNode<T = unknown>(identity: NodeIdentity, address: string, path: string, input?: unknown, options: { node?: string; agent?: HttpsAgent; method?: string; timeoutMs?: number; signal?: AbortSignal } = {}) {
   const { host, port } = split(address);
   const text = input === undefined ? undefined : JSON.stringify(input);
   return new Promise<{ status: number; body: T }>((resolve, reject) => {
     const call = httpsRequest({
       host, port, path, method: options.method ?? (text === undefined ? "GET" : "POST"), key: identity.privateKey, cert: identity.certificate, ca: identity.authority,
       headers: text === undefined ? {} : { "content-type": "application/json", "content-length": Buffer.byteLength(text) },
-      agent: false, timeout: options.timeoutMs ?? 10_000, ...(options.signal ? { signal: options.signal } : {}),
+      agent: options.agent ?? false, timeout: options.timeoutMs ?? 10_000, ...(options.signal ? { signal: options.signal } : {}),
       // The certificate must be the expected machine's, by the id the authority signed into it; else the address's.
       checkServerIdentity: (name, certificate) => options.node
         ? (certificate.subject?.CN === options.node ? undefined : new Error(`The machine at ${address} is not ${options.node}.`))
@@ -291,14 +304,17 @@ export async function startAgent(options: {
  * process takes nothing new; `state` is told the machine's state at each heartbeat, `draining` once it is leaving.
  */
 export async function startMember(options: {
+  search?: SearchHandler;
   cluster: Cluster; identity: NodeIdentity; listen?: { host: string; port: number };
   serves?: { process: string; entries: { role: "api" | "collab"; address: string }[] };
   load?(): NodeLoad; heartbeatMs?: number; removed?(): void; onError?(error: unknown): void; state?(state: NodeState): void;
 }) {
   const { cluster, identity, serves } = options;
-  const listener = options.listen ? await serveControl(cluster, identity, options.listen) : undefined;
   let stopped = false;
   let draining = false;
+  const search = options.search;
+  const dispatch = search ? async (input: unknown) => draining || stopped ? undefined : search(input) : undefined;
+  const listener = options.listen ? await serveControl(cluster, identity, options.listen, dispatch) : undefined;
   let closing: Promise<void> | undefined;
   const publishing = new Set<Promise<void>>();
   async function publish(state: "ready" | "draining") {

@@ -51,19 +51,71 @@ jobs:
           cargo build --manifest-path engines/Cargo.toml -p ow-engine-search --release --locked --target-dir "$RUNNER_TEMP/search-build"
           cp "$RUNNER_TEMP/search-build/release/libow_engine_search.so" engines/search/search.node
       - name: Check candidate order and visibility on a small corpus
-        if: hashFiles('scripts/chat-search-bench/run.ts') != ''
         env:
           CHAT_BENCH_ROOMS: '4'
           CHAT_BENCH_PER_ROOM: '1000'
           CHAT_BENCH_SAMPLES: '8'
-        run: node scripts/chat-search-bench/run.ts | tee "$RUNNER_TEMP/chat-search-smoke.log"
+        run: |
+          node --test scripts/chat-search-bench/tantivy-parity.ts
+          node scripts/chat-search-bench/run.ts | tee "$RUNNER_TEMP/chat-search-smoke.log"
         shell: bash
-      - name: Measure 100 rooms with 200,000 messages per room
-        if: hashFiles('scripts/chat-search-bench/run.ts') != ''
-        run: node scripts/chat-search-bench/run.ts | tee "$RUNNER_TEMP/chat-search-full.log"
+      - name: Start one API and one PostgreSQL corpus for the full comparison
         shell: bash
+        working-directory: ${{ runner.temp }}
+        run: |
+          cat > wait-for-record <<'SH'
+          #!/usr/bin/env bash
+          set -eu
+          cd "$RUNNER_TEMP"
+          last=0
+          test ! -f chat-search.line || read -r last < chat-search.line
+          while ! grep -Fq "$1" chat-search-full.log; do
+            if test -f chat-search.exit; then tail -50 chat-search-full.log; exit 1; fi
+            lines=$(wc -l < chat-search-full.log)
+            if (( lines > last )); then
+              sed -n "$(( last + 1 )),${lines}p" chat-search-full.log
+              last=$lines
+              echo "$last" > chat-search.line
+            fi
+            sleep 10
+          done
+          grep -F "$1" chat-search-full.log | tail -1
+          SH
+          chmod +x wait-for-record
+          (
+            cd "$GITHUB_WORKSPACE"
+            if node scripts/chat-search-bench/run.ts; then code=0; else code=$?; fi
+            echo "$code" > "$RUNNER_TEMP/chat-search.exit"
+          ) > "$RUNNER_TEMP/chat-search-full.log" 2>&1 < /dev/null &
+      - name: Seed exactly 20 million messages
+        run: |
+          "$RUNNER_TEMP/wait-for-record" '"event":"backend","backend":"sql"'
+      - name: Measure the existing SQL path
+        run: |
+          "$RUNNER_TEMP/wait-for-record" '"event":"authorization","backend":"sql"'
       - uses: actions/upload-artifact@v4
-        if: always() && hashFiles('scripts/chat-search-bench/run.ts') != ''
+        with:
+          name: chat-search-sql
+          path: ${{ runner.temp }}/chat-search-full.log
+          retention-days: 7
+      - name: Build the GIN index and measure pg_trgm
+        run: |
+          "$RUNNER_TEMP/wait-for-record" '"event":"authorization","backend":"pg_trgm"'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chat-search-pg-trgm
+          path: ${{ runner.temp }}/chat-search-full.log
+          retention-days: 7
+      - name: Build the Tantivy candidate index
+        run: |
+          "$RUNNER_TEMP/wait-for-record" '"event":"backend","backend":"tantivy"'
+      - name: Measure Tantivy, write visibility and authorization
+        run: |
+          "$RUNNER_TEMP/wait-for-record" '"event":"complete","cells":54'
+          while ! test -f "$RUNNER_TEMP/chat-search.exit"; do sleep 1; done
+          test "$(cat "$RUNNER_TEMP/chat-search.exit")" = 0
+      - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: chat-search-measurements
           path: ${{ runner.temp }}/chat-search-*.log

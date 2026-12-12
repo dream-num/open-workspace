@@ -1661,6 +1661,15 @@ export function createChat(deps: ChatDeps) {
       return rows.sort((left, right) => right.lastActivityAt - left.lastActivityAt || (left.id < right.id ? -1 : 1));
     },
 
+    /** Search needs the reader's history floor and provider room without rendering a conversation preview. */
+    async searchConversations(context: ExecutionContext, ids?: readonly string[]) {
+      const role = await callerRole(context);
+      const rows = await repository.activeConversationMemberships(context.workspace, context.actor.id, ids);
+      return rows.filter(({ conversation }) => conversation.kind !== "ephemeral"
+        && (conversation.kind !== "self" || conversation.lastPosition > 0)
+        && (role !== "guest" || admitsGuests(conversation)));
+    },
+
     async conversations(context: ExecutionContext, filter: { kind?: ConversationKind; unread?: boolean; starred?: boolean } = {}) {
       const role = await callerRole(context);
       const memberships = (await repository.memberships(context.workspace, context.actor.id)).filter((member) => member.state === "active");

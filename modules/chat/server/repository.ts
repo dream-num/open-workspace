@@ -110,6 +110,7 @@ export interface StoredMember {
   addedAt: number;
   notify: NotifyLevel;
   muted: boolean;
+  conversationPausedUntil?: number;
   starred: boolean;
   /** Epoch ms when the member pinned this conversation, independent of starring (CHAT-154). */
   pinnedAt?: number;
@@ -186,6 +187,14 @@ export interface StoredMessage {
   clip?: MessageClip;
   /** Accepted outside https link preview stored on this message (CHAT-131). */
   linkPreview?: OutsideLinkPreview;
+}
+
+export interface StoredEmoji {
+  id: string;
+  name: string;
+  status: "pending" | "approved" | "removed";
+  creator: string;
+  blob: string;
 }
 
 export interface StoredReaction { workspace: string; conversation: string; message: string; user: string; emoji: string; eventId: string; at: number }
@@ -774,7 +783,7 @@ export interface ChatRepository {
   /** Current roles of just the active readers in a live delivery. */
   readerRoles(workspace: string, conversation: string, users: string[]): Promise<Map<string, ConversationRole>>;
   /** Notification preferences for active members. With a selection, include those users and unmuted All subscribers. */
-  projectionMembers(workspace: string, conversation: string, selected?: string[]): Promise<Pick<StoredMember, "user" | "notify" | "muted">[]>;
+  projectionMembers(workspace: string, conversation: string, selected?: string[]): Promise<Pick<StoredMember, "user" | "notify" | "muted" | "conversationPausedUntil">[]>;
   /** A person's memberships, whatever their state. */
   memberships(workspace: string, user: string): Promise<StoredMember[]>;
   putMember(entry: StoredMember): Promise<void>;
@@ -837,6 +846,10 @@ export interface ChatRepository {
   /** Messages with files in a conversation, newest first (CHAT-045). */
   withFiles(workspace: string, conversation: string, query: { before?: number; from: number; limit: number; now?: number }): Promise<StoredMessage[]>;
 
+  emojis(workspace: string, viewer: string, admin: boolean): Promise<StoredEmoji[]>;
+  emoji(workspace: string, name: string): Promise<StoredEmoji | undefined>;
+  addEmoji(workspace: string, emoji: StoredEmoji): Promise<boolean>;
+  reviewEmoji(workspace: string, id: string, action: "approve" | "reject" | "remove"): Promise<StoredEmoji | undefined>;
   reactions(workspace: string, messages: string[]): Promise<StoredReaction[]>;
   reactionByEvent(workspace: string, eventId: string): Promise<StoredReaction | undefined>;
   putReaction(entry: StoredReaction): Promise<void>;

@@ -38,6 +38,14 @@ export default {
     label: "组织消息自动过期天数",
     description: "组织聊天消息通过保留策略端口自动过期的天数（0 表示关闭）。有效的法律保全和保留规则始终会保护消息不被删除。",
   },
+  "chat.emojiUploads": {
+    label: "允许成员上传表情",
+    description: "成员可以为组织上传自定义聊天表情。管理员始终可以上传。",
+  },
+  "chat.emojiReview": {
+    label: "审核成员上传的表情",
+    description: "成员新上传的表情需要管理员审核通过后，才能在消息和回应中使用。",
+  },
   "chat.autoAcceptInvitations": {
     label: "自动接受聊天邀请",
     description: "开启时，受邀加入内部聊天室或私聊的组织成员会自动加入；关闭时，邀请会进入待处理队列，需成员手动接受或拒绝。",
@@ -174,6 +182,7 @@ export default {
     label: "预览我发送的外部链接",
     description: "个人偏好设置：关闭后，你发送的外部 https 链接保持为普通链接，不附带预览卡片。",
   },
+  "chat.notificationPauseMinutes": { label: "会话通知暂停时长", description: "暂停单个会话通知时可选的时长，以分钟为单位。" },
   "chat.quickReactions": {
     label: "快捷回应表情",
     description: "消息悬浮工具栏上显示的最近使用的 3 个表情，未满 3 个时由默认表情补足。",

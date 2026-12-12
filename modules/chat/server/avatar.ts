@@ -80,12 +80,21 @@ export function sanitizeConversationAvatar(base64Content: string): { avatarKey: 
 }
 
 export function createConversationAvatarStore(blobs?: BlobStorage): ConversationAvatarStore {
+  return createChatImageStore(blobs, sanitizeConversationAvatar, mediaTypeForAvatarKey);
+}
+
+/** Chat cover and emoji stores use separate areas and validation rules. */
+export function createChatImageStore(
+  blobs: BlobStorage | undefined,
+  sanitize: typeof sanitizeConversationAvatar,
+  mediaTypeOf: typeof mediaTypeForAvatarKey,
+): ConversationAvatarStore {
   /** In-memory fallback only when tests omit BLOB_STORAGE. */
   const memory = new Map<string, Buffer>();
 
   return {
     async put(workspace, conversation, base64Content) {
-      const { avatarKey, bytes, mediaType } = sanitizeConversationAvatar(base64Content);
+      const { avatarKey, bytes, mediaType } = sanitize(base64Content);
       const fullKey = blobKeyOf(workspace, conversation, avatarKey);
       if (blobs) {
         if (!await blobs.stat(fullKey)) {
@@ -105,7 +114,7 @@ export function createConversationAvatarStore(blobs?: BlobStorage): Conversation
     },
 
     async read(workspace, conversation, avatarKey) {
-      const mediaType = mediaTypeForAvatarKey(avatarKey);
+      const mediaType = mediaTypeOf(avatarKey);
       if (!mediaType) return undefined;
       const fullKey = blobKeyOf(workspace, conversation, avatarKey);
       if (blobs) {
@@ -124,7 +133,7 @@ export function createConversationAvatarStore(blobs?: BlobStorage): Conversation
     },
 
     async remove(workspace, conversation, avatarKey) {
-      if (!avatarKey || !CHAT_CONVERSATION_AVATAR_KEY.test(avatarKey)) return;
+      if (!avatarKey || !mediaTypeOf(avatarKey)) return;
       const fullKey = blobKeyOf(workspace, conversation, avatarKey);
       if (blobs) {
         await blobs.remove(fullKey).catch(() => undefined);

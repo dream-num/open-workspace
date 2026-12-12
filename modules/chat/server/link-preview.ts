@@ -291,13 +291,13 @@ function crc32(bytes: Buffer): number {
   return (c ^ 0xffffffff) >>> 0;
 }
 
-function validDimensions(width: number, height: number): boolean {
+function validDimensions(width: number, height: number, limit: number): boolean {
   return Number.isInteger(width) && Number.isInteger(height)
     && width >= 1 && height >= 1
-    && width <= LINK_PREVIEW_MAX_IMAGE_DIM && height <= LINK_PREVIEW_MAX_IMAGE_DIM;
+    && width <= limit && height <= limit;
 }
 
-function sanitizePng(bytes: Buffer): Buffer | undefined {
+function sanitizePng(bytes: Buffer, limit: number, keepAnimation: boolean): Buffer | undefined {
   if (bytes.length < 33 || !bytes.subarray(0, 8).equals(PNG_SIG)) return undefined;
   const kept: Buffer[] = [PNG_SIG];
   let offset = 8;
@@ -317,13 +317,13 @@ function sanitizePng(bytes: Buffer): Buffer | undefined {
       if (sawIhdr || length !== 13) return undefined;
       const width = bytes.readUInt32BE(offset + 8);
       const height = bytes.readUInt32BE(offset + 12);
-      if (!validDimensions(width, height)) return undefined;
+      if (!validDimensions(width, height, limit)) return undefined;
       sawIhdr = true;
     } else if (type === "IDAT") {
       sawIdat = true;
     }
 
-    if (SAFE_PNG_CHUNKS.has(type)) {
+    if (SAFE_PNG_CHUNKS.has(type) || (keepAnimation && ["acTL", "fcTL", "fdAT"].includes(type))) {
       kept.push(bytes.subarray(offset, chunkEnd));
     }
     offset = chunkEnd;
@@ -336,7 +336,7 @@ function sanitizePng(bytes: Buffer): Buffer | undefined {
   return Buffer.concat(kept);
 }
 
-function sanitizeJpeg(bytes: Buffer): Buffer | undefined {
+function sanitizeJpeg(bytes: Buffer, limit: number): Buffer | undefined {
   if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return undefined;
   const kept: Buffer[] = [Buffer.from([0xff, 0xd8])];
   let offset = 2;
@@ -381,7 +381,7 @@ function sanitizeJpeg(bytes: Buffer): Buffer | undefined {
       if (segLen < 7) return undefined;
       const height = bytes.readUInt16BE(offset + 3);
       const width = bytes.readUInt16BE(offset + 5);
-      if (!validDimensions(width, height)) return undefined;
+      if (!validDimensions(width, height, limit)) return undefined;
       sawSof = true;
     }
 
@@ -394,7 +394,7 @@ function sanitizeJpeg(bytes: Buffer): Buffer | undefined {
   return Buffer.concat(kept);
 }
 
-function sanitizeWebp(bytes: Buffer): Buffer | undefined {
+function sanitizeWebp(bytes: Buffer, limit: number): Buffer | undefined {
   if (bytes.length < 30 || bytes.subarray(0, 4).toString("latin1") !== "RIFF" || bytes.subarray(8, 12).toString("latin1") !== "WEBP") {
     return undefined;
   }
@@ -442,7 +442,7 @@ function sanitizeWebp(bytes: Buffer): Buffer | undefined {
     offset = chunkEnd;
   }
 
-  if (!sawFrame || !validDimensions(width, height)) return undefined;
+  if (!sawFrame || !validDimensions(width, height, limit)) return undefined;
   const payload = Buffer.concat(chunks);
   const header = Buffer.alloc(12);
   header.write("RIFF", 0, "latin1");
@@ -451,13 +451,13 @@ function sanitizeWebp(bytes: Buffer): Buffer | undefined {
   return Buffer.concat([header, payload]);
 }
 
-function sanitizeGif(bytes: Buffer): Buffer | undefined {
+function sanitizeGif(bytes: Buffer, limit: number): Buffer | undefined {
   if (bytes.length < 14) return undefined;
   const header = bytes.subarray(0, 6).toString("latin1");
   if (header !== "GIF87a" && header !== "GIF89a") return undefined;
   const width = bytes.readUInt16LE(6);
   const height = bytes.readUInt16LE(8);
-  if (!validDimensions(width, height)) return undefined;
+  if (!validDimensions(width, height, limit)) return undefined;
 
   const packed = bytes[10]!;
   const hasGct = (packed & 0x80) !== 0;
@@ -489,6 +489,7 @@ function sanitizeGif(bytes: Buffer): Buffer | undefined {
     if (introducer === 0x2c) {
       // Image descriptor
       if (offset + 10 > bytes.length) return undefined;
+      if (!validDimensions(bytes.readUInt16LE(offset + 5), bytes.readUInt16LE(offset + 7), limit)) return undefined;
       const imgPacked = bytes[offset + 9]!;
       const lctSize = (imgPacked & 0x80) !== 0 ? 3 * (1 << ((imgPacked & 0x07) + 1)) : 0;
       const dataStart = offset + 10 + lctSize + 1; // +1 for LZW minimum code size
@@ -524,6 +525,7 @@ export function sanitizePreviewImage(
   raw: Buffer,
   contentType?: string,
   maxBytes = LINK_PREVIEW_MAX_IMAGE_BYTES,
+  options: { maxDimension?: number; keepPngAnimation?: boolean } = {},
 ): { bytes: Buffer; extension: PreviewImageExtension; mediaType: string } | undefined {
   if (!raw.length || raw.length > maxBytes) return undefined;
   if (contentType) {
@@ -538,13 +540,14 @@ export function sanitizePreviewImage(
     return undefined;
   }
 
-  const png = sanitizePng(raw);
+  const limit = options.maxDimension ?? LINK_PREVIEW_MAX_IMAGE_DIM;
+  const png = sanitizePng(raw, limit, options.keepPngAnimation ?? false);
   if (png) return { bytes: png, extension: "png", mediaType: IMAGE_MEDIA_TYPES.png };
-  const jpg = sanitizeJpeg(raw);
+  const jpg = sanitizeJpeg(raw, limit);
   if (jpg) return { bytes: jpg, extension: "jpg", mediaType: IMAGE_MEDIA_TYPES.jpg };
-  const webp = sanitizeWebp(raw);
+  const webp = sanitizeWebp(raw, limit);
   if (webp) return { bytes: webp, extension: "webp", mediaType: IMAGE_MEDIA_TYPES.webp };
-  const gif = sanitizeGif(raw);
+  const gif = sanitizeGif(raw, limit);
   if (gif) return { bytes: gif, extension: "gif", mediaType: IMAGE_MEDIA_TYPES.gif };
   return undefined;
 }

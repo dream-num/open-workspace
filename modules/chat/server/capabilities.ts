@@ -3,7 +3,7 @@ import type { chatForwardRules } from "./forward-rules.ts";
 import type { chatForwarding } from "./forward.ts";
 import { createHash } from "node:crypto";
 import {
-  CHAT_SECTION_MAX_COUNT, CHAT_SECTION_MAX_NAME, CONVERSATION, MESSAGE, chatAuthorSchema, chatConnectorSchema, chatPersonSchema as person, conversationKinds,
+  CHAT_EMOJI_BYTES, CHAT_EMOJI_NAME, CHAT_SECTION_MAX_COUNT, CHAT_SECTION_MAX_NAME, CONVERSATION, MESSAGE, chatAuthorSchema, chatConnectorSchema, chatPersonSchema as person, conversationKinds,
   externalPolicies, fileSharingPolicies, historyDefaults, historyModes, historyToggleRoles, messageTakeBackModes, notifyLevels, outsideLinkPreviewSchema, removalKinds, searchMessageTypes, thirdPartyAppsPolicies, threadTaskSchema,
   transcriptStates, voiceMediaTypes, WAVEFORM_BARS, WAVEFORM_MAX, type ConversationKind, type EphemeralPolicy, type HistoryGrant, type MeetingCard, type Mention, type NotifyLevel, type OutsideLinkPreview, type SharedRole,
 } from "@open-workspace/chat-contracts";
@@ -67,6 +67,10 @@ const chatSectionSchema: JsonSchema = {
     changedAt: { type: "integer" },
   },
 };
+const customEmoji: JsonSchema = {
+  type: "object", required: ["id", "name", "status"],
+  properties: { id: { type: "string" }, name: { type: "string" }, status: { enum: ["pending", "approved"] } },
+};
 const permission: JsonSchema = { type: "object", required: ["allowed"], properties: { allowed: { type: "boolean" }, reason: { type: "string" }, why: { type: "string" } } };
 const history: JsonSchema = {
   type: "object", required: ["mode"], description: "How much of what was written before someone added may read: none, the last `count` messages, or all.",
@@ -98,7 +102,7 @@ const conversation: JsonSchema = {
     starred: { type: "boolean" }, pinned: { type: "boolean", description: "Whether the caller pinned this conversation, independent of starring." },
     pinnedAt: { type: "integer", description: "When the caller pinned this conversation, in milliseconds since 1970." },
     clearedBeforePosition: { type: "integer", description: "Monotonic personal clear floor: messages at or before this position are hidden for this reader." },
-    muted: { type: "boolean" }, notify: { type: "string", enum: [...notifyLevels] },
+    muted: { type: "boolean" }, conversationPausedUntil: { type: "integer" }, notify: { type: "string", enum: [...notifyLevels] },
     unread: { type: "integer", description: "Unread messages of the main timeline." }, threadUnread: { type: "integer", description: "Followed threads with unread replies." },
     mentions: { type: "integer", description: "Unread messages that mention the caller." }, readPosition: { type: "integer" }, createdAt: { type: "integer" }, lastActivityAt: { type: "integer" },
     last: {
@@ -190,6 +194,8 @@ const chatPolicySchema: JsonSchema = {
     historyToggleAllowedBy: { type: "string", enum: [...historyToggleRoles] },
     historyOffExpiryHours: { type: "integer", minimum: 1, maximum: 168 },
     messageExpiryDays: { type: "integer", minimum: 0 },
+    emojiUploads: { type: "boolean" },
+    emojiReview: { type: "boolean" },
     autoAcceptInvitations: { type: "boolean" },
     externalMessaging: { type: "string", enum: [...externalPolicies] },
     externalSpaces: { type: "string", enum: [...externalPolicies] },
@@ -425,19 +431,21 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
             ephemeral: ephemeralPolicySchema,
             hasMailbox: { type: "boolean", description: "Whether the caller has a workspace mailbox for Forward to inbox." },
             hasTasks: { type: "boolean", description: "Whether Tasks is installed and enabled for Add to Tasks." },
+            notificationPauseMinutes: { type: "array", items: { type: "integer", minimum: 1 } },
             quickReactions: { type: "array", items: { type: "string" }, description: "The caller's three recent quick-reaction emoji." },
           },
         },
       },
       run: async (_input: Input, context: ExecutionContext) => {
-        const [state, ephemeral, hasMailbox, hasTasks, quickReactions] = await Promise.all([
+        const [state, ephemeral, hasMailbox, hasTasks, quickReactions, notificationPauseMinutes] = await Promise.all([
           deps.provider.state(context.workspace),
           deps.settings.ephemeral(context.workspace),
           chat.hasMailbox(context),
           chat.hasTasks(context),
           chat.quickReactions(context),
+          deps.settings.notificationPauseMinutes(context.workspace),
         ]);
-        return { configured: state.configured, ready: state.ready, ...(state.reason ? { reason: state.reason } : {}), ephemeral, hasMailbox, hasTasks, quickReactions };
+        return { configured: state.configured, ready: state.ready, ...(state.reason ? { reason: state.reason } : {}), ephemeral, hasMailbox, hasTasks, quickReactions, notificationPauseMinutes };
       },
     },
     query({
@@ -631,6 +639,29 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       }, ["conversation"]),
       output: conversation,
     }, (input, context) => chat.update(context, input as never)),
+    query({
+      id: "chat.emoji.list", description: "List organization emoji for messages and reactions, visible pending submissions and the caller's upload policy.",
+      acts: [{ act: "read", resource: "workspace.module" }],
+      input: object({}),
+      output: { type: "object", required: ["items", "canUpload", "requiresReview"], properties: {
+        items: { type: "array", items: customEmoji }, canUpload: { type: "boolean" }, requiresReview: { type: "boolean" },
+      } },
+    }, (_, context) => chat.emoji.list(context)),
+    command({
+      id: "chat.emoji.upload", idempotent: false,
+      description: "Submit a PNG, JPEG, WebP or GIF up to 256 KB and 1024 pixels per side. Use :org_name: in Chat messages or reactions once approved.",
+      acts: [{ act: "edit", resource: "workspace.module", reaches: ["people"] }],
+      input: object({ name: { type: "string", pattern: CHAT_EMOJI_NAME.source },
+        content: { type: "string", minLength: 1, maxLength: Math.ceil(CHAT_EMOJI_BYTES / 3) * 4 } }, ["name", "content"]),
+      output: customEmoji,
+    }, (input, context) => chat.emoji.upload(context, String(input.name), String(input.content))),
+    administrative({
+      id: "chat.admin.emoji.review", kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] },
+      description: "Approve or reject a pending emoji, or remove a published emoji from this organization.",
+      acts: [{ act: "edit", resource: "workspace.module" }],
+      input: object({ id: string("The submission from chat.emoji.list."), action: { enum: ["approve", "reject", "remove"] } }, ["id", "action"]),
+      output: { type: "object", required: ["id", "status"], properties: { id: { type: "string" }, status: { enum: ["approved", "rejected", "removed"] } } },
+    }, (input, context) => chat.emoji.review(context, String(input.id), input.action as "approve" | "reject" | "remove")),
     command({
       id: "chat.conversation.avatar.set", idempotent: true,
       acts: [{ act: "edit", resource: "chat.conversation", target: "conversation", reaches: ["people"] }],
@@ -731,19 +762,20 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
     command({
       id: "chat.preference.update", idempotent: true,
       acts: [{ act: "edit", resource: "chat.preference" }],
-      description: "Sets the caller's own preferences: a conversation starred, pinned (independently of starring), muted, or notifying All, the default (mentions and followed threads) or None; a pause of every Chat notification until a time (null ends it); whether outside https links they send generate preview cards; or the caller's three quick-reaction emoji.",
+      description: "Sets the caller's own preferences: a conversation starred, pinned (independently of starring), muted, or notifying All, the default (mentions and followed threads) or None; a timed pause for just that conversation or for every Chat notification (null resumes); whether outside https links they send generate preview cards; or the caller's three quick-reaction emoji.",
       input: object({
         conversation: conversationId,
         starred: { type: "boolean", description: "Star or unstar the conversation." },
         pinned: { type: "boolean", description: "Pin or unpin this conversation at the top of your list, independently of starring." },
         muted: { type: "boolean", description: "Mute or unmute notifications for the conversation." },
         notify: { type: "string", enum: [...notifyLevels], description: "Notification level for the conversation." },
+        conversationPausedUntil: { type: ["integer", "null"], minimum: 0, maximum: 8_640_000_000_000_000, description: "Pause this conversation until this Unix timestamp in milliseconds. Null resumes its chosen level." },
         pausedUntil: { type: ["integer", "null"], description: "Milliseconds since 1970 until which nothing notifies; null resumes." },
         outsideLinkPreviews: { type: "boolean", description: "Personal toggle for generating outside https link previews on messages you send." },
         quickReactions: { type: "array", items: { type: "string", minLength: 1 }, maxItems: 3, description: "Up to three recent quick-reaction emoji stored per person across devices." },
       }),
       output: { type: "object", required: ["pausedUntil"], properties: { pausedUntil: { type: ["integer", "null"] }, outsideLinkPreviews: { type: "boolean" }, quickReactions: { type: "array", items: { type: "string" } } } },
-    }, (input, context) => chat.preference(context, input as { conversation?: string; starred?: boolean; pinned?: boolean; muted?: boolean; notify?: NotifyLevel; pausedUntil?: number | null; outsideLinkPreviews?: boolean; quickReactions?: string[] })),
+    }, (input, context) => chat.preference(context, input as { conversation?: string; starred?: boolean; pinned?: boolean; muted?: boolean; notify?: NotifyLevel; conversationPausedUntil?: number | null; pausedUntil?: number | null; outsideLinkPreviews?: boolean; quickReactions?: string[] })),
     query({
       id: "chat.message.list", version: 2, description: "Reads a page of a conversation's main timeline, or of one thread, oldest first: before or after a position, or around a message. Each message has its text, mentions, files as the reader may open them, reactions and, in the timeline, its thread's replies and unread count.",
       // A thread is a resource of its own: reading one asks for it alone, so a task held to its thread can read it (AGP-085).
@@ -1286,6 +1318,8 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
         historyToggleAllowedBy: { type: "string", enum: [...historyToggleRoles], description: "Who may toggle per-conversation history when not locked: participants, managers, or admins." },
         historyOffExpiryHours: { type: "integer", minimum: 1, maximum: 168, description: "Hours after sending before ordinary messages sent with history off expire (1 to 168, default 24)." },
         messageExpiryDays: { type: "integer", minimum: 0, description: "Automatic organization message expiry in days (0 disables expiry)." },
+        emojiUploads: { type: "boolean", description: "Allow members to upload organization emoji." },
+        emojiReview: { type: "boolean", description: "Require approval for new member emoji submissions." },
         autoAcceptInvitations: { type: "boolean", description: "Whether internal Chat invitations are accepted automatically." },
         externalMessaging: { type: "string", enum: [...externalPolicies], description: "Policy for direct and group messages with external people." },
         externalSpaces: { type: "string", enum: [...externalPolicies], description: "Policy for spaces with external members." },
@@ -1326,6 +1360,9 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
     }, async (input, context) => {
       if (!deps.configuration) throw new WorkspaceError("unsupported", "Chat policy updates require the configuration service.");
       const departmentId = typeof input.departmentId === "string" ? input.departmentId.trim() : undefined;
+      if (departmentId && (input.emojiUploads !== undefined || input.emojiReview !== undefined)) {
+        throw new WorkspaceError("invalid_input", "Emoji policy applies to the whole organization.");
+      }
       if (departmentId && ["messageTakeBack", "recallWindowMinutes", "recallReedit", "recallReeditMinutes"].some((field) => input[field] !== undefined)) {
         throw new WorkspaceError("invalid_input", "Message take-back policy is set for the whole organization, not per department.");
       }
@@ -1344,6 +1381,8 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
         ["historyToggleAllowedBy", "chat.historyToggleAllowedBy"],
         ["historyOffExpiryHours", "chat.historyOffExpiryHours"],
         ["messageExpiryDays", "chat.messageExpiryDays"],
+        ["emojiUploads", "chat.emojiUploads"],
+        ["emojiReview", "chat.emojiReview"],
         ["autoAcceptInvitations", "chat.autoAcceptInvitations"],
         ["externalMessaging", "chat.externalMessaging"],
         ["externalSpaces", "chat.externalSpaces"],

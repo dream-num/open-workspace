@@ -1,5 +1,5 @@
 import {
-  DEFAULT_HISTORY_OFF_EXPIRY_HOURS, DEFAULT_QUICK_REACTIONS, defaultEphemeralPolicy, forwardDestinationKey, forwardPolicySettings, forwardCopySettings, historyPolicy, SCREEN_RECORDING_SECONDS, SCREEN_RECORDING_SECONDS_LIMIT, VIDEO_MESSAGE_SECONDS, VOICE_MESSAGE_SECONDS,
+  DEFAULT_HISTORY_OFF_EXPIRY_HOURS, DEFAULT_NOTIFICATION_PAUSE_MINUTES, DEFAULT_QUICK_REACTIONS, defaultEphemeralPolicy, forwardDestinationKey, forwardPolicySettings, forwardCopySettings, historyPolicy, SCREEN_RECORDING_SECONDS, SCREEN_RECORDING_SECONDS_LIMIT, VIDEO_MESSAGE_SECONDS, VOICE_MESSAGE_SECONDS,
   historyDefaults, historyToggleRoles, externalPolicies, fileSharingPolicies, thirdPartyAppsPolicies, messageTakeBackModes,
   type ChatPolicyView, type EphemeralPolicy, type ExternalPolicy, type FileSharingPolicy, type HistoryDefault, type HistoryMode, type HistoryPolicy,
   type HistoryToggleRole, type MessageEditDeletePolicy, type MessageTakeBackMode, type TakeBackPolicy, type ThirdPartyAppsPolicy,
@@ -141,6 +141,10 @@ export const chatSettings: ConfigDefinition[] = [
     description: "Hours after sending before ordinary messages accepted while conversation history is off expire automatically (1 to 168; default 24 hours per Google Chat history, https://support.google.com/chat/answer/7664687?hl=en; CHAT-157)." }),
   setting({ key: "chat.messageExpiryDays", scopes: [...policyScopes], type: "integer", default: 0, minimum: 0, label: "Expire organization messages automatically (days)",
     description: "Days after which organization Chat messages expire automatically through the retention port; 0 disables automatic expiry. Active legal holds and keep rules always preserve messages (CHT-BP-003)." }),
+  setting({ key: "chat.emojiUploads", scopes: [...organization], type: "boolean", default: false, label: "Allow member emoji uploads",
+    description: "Members can submit custom Chat emoji for this organization. Administrators can always upload." }),
+  setting({ key: "chat.emojiReview", scopes: [...organization], type: "boolean", default: true, label: "Review member emoji uploads",
+    description: "Require administrator approval before new member uploads can be used in messages and reactions." }),
   setting({ key: "chat.autoAcceptInvitations", scopes: [...policyScopes], type: "boolean", default: true, label: "Accept invitations automatically",
     description: "When on, internal organization members invited to Chat conversations join automatically. When off, invitations wait in a pending queue until explicitly accepted or declined (CHT-BP-004)." }),
   setting({ key: "chat.externalMessaging", scopes: [...policyScopes], type: "enum", options: [...externalPolicies], default: "anyone", narrows: true, label: "External messaging policy",
@@ -204,6 +208,8 @@ export const chatSettings: ConfigDefinition[] = [
   setting({ key: "chat.linkPreviews.personal", scopes: ["user"], type: "boolean", default: true, label: "Preview outside links I send",
     description: "Personal preference: when off, outside https links you send stay plain links without preview cards (CHAT-132)." }),
   // CHAT-139: per-person most recently used quick reactions, synced across devices via user-scoped settings.
+  setting({ key: "chat.notificationPauseMinutes", type: "list", default: DEFAULT_NOTIFICATION_PAUSE_MINUTES.map(String), label: "Conversation notification pause durations",
+    description: "Duration options in minutes for pausing notifications in one conversation." }),
   setting({ key: "chat.quickReactions", scopes: ["user"], type: "list", default: [...DEFAULT_QUICK_REACTIONS], label: "Quick reactions",
     description: "The caller's three most recently used emoji shown on the message hover bar, filled with defaults until three have been used (CHAT-139)." }),
 ];
@@ -233,8 +239,19 @@ export function chatSettingsOf(reader: SettingsReader) {
     const jwtKey = await reader.secret("chat.matrix.jwtKey", { organization: workspace });
     return jwtKey ? { url: url.replace(/\/+$/, ""), jwtKey } : undefined;
   }
+  async function emojiPolicy(workspace: string) {
+    const [emojiUploads, emojiReview] = await Promise.all([
+      value<boolean>(workspace, "chat.emojiUploads"), value<boolean>(workspace, "chat.emojiReview"),
+    ]);
+    return { emojiUploads, emojiReview };
+  }
   return {
-    value, guestsAllowed, backend,
+    value, guestsAllowed, backend, emojiPolicy,
+    async notificationPauseMinutes(workspace: string) {
+      const configured = await value<string[]>(workspace, "chat.notificationPauseMinutes");
+      const minutes = configured.map(Number).filter(n => Number.isSafeInteger(n) && n > 0 && Number.isFinite(new Date(Date.now() + n * 60_000).getTime()));
+      return minutes.length ? [...new Set(minutes)] : [...DEFAULT_NOTIFICATION_PAUSE_MINUTES];
+    },
     async outsidePolicy(workspace: string, conversation: string) {
       const scope = await value<string>(workspace, forwardPolicySettings.scope);
       const destinations = await value<string[]>(workspace, forwardPolicySettings.destinations);
@@ -361,7 +378,7 @@ export function chatSettingsOf(reader: SettingsReader) {
       const atValue = async <T extends ConfigValue>(key: string) =>
         (await reader.value<T>(key, place)) ?? defaults.get(key) as T;
       const [
-        historyDefault, historyDefaultLockedSetting, historyEffective, historyToggleAllowedBy, historyOffExpiryHours, messageExpiryDays, autoAcceptInvitations,
+        historyDefault, historyDefaultLockedSetting, historyEffective, historyToggleAllowedBy, historyOffExpiryHours, messageExpiryDays, autoAcceptInvitations, emoji,
         externalMessaging, externalSpaces, fileSharing, externalFileSharing, thirdPartyApps, thirdPartyAppsAllowlist,
         trustedDomainsOnly, identityAppAccess, messageTakeBack, recallWindowMinutes, recallReedit, recallReeditMinutes,
         messageEditEnabled, messageEditWindowMinutes, messageDeleteEnabled, messageDeleteWindowMinutes,
@@ -375,7 +392,7 @@ export function chatSettingsOf(reader: SettingsReader) {
         atValue<HistoryToggleRole>("chat.historyToggleAllowedBy"),
         atValue<number>("chat.historyOffExpiryHours"),
         atValue<number>("chat.messageExpiryDays"),
-        atValue<boolean>("chat.autoAcceptInvitations"),
+        atValue<boolean>("chat.autoAcceptInvitations"), emojiPolicy(workspace),
         atValue<ExternalPolicy>("chat.externalMessaging"),
         atValue<ExternalPolicy>("chat.externalSpaces"),
         atValue<FileSharingPolicy>("chat.fileSharing"),
@@ -416,6 +433,7 @@ export function chatSettingsOf(reader: SettingsReader) {
         historyOffExpiryHours,
         messageExpiryDays,
         autoAcceptInvitations,
+        ...emoji,
         externalMessaging,
         externalSpaces,
         fileSharing,

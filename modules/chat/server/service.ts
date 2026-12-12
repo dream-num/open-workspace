@@ -1,6 +1,6 @@
 import { createHmac, randomUUID } from "node:crypto";
 import {
-  TODO_REMINDER_MESSAGE_PREFIX, VIDEO_MESSAGE_SECONDS, type MessageClip,
+  imageEmojiUrl, TODO_REMINDER_MESSAGE_PREFIX, VIDEO_MESSAGE_SECONDS, type MessageClip,
   CHAT_COLLAGE_MAX_MEMBERS, CHAT_SECTION_MAX_COUNT, CHAT_SECTION_MAX_NAME, CHAT_VOICE_MESSAGE_USE, chatConversationAvatarUrl, chatRoute, chosenHistory, conversationKinds, CONVERSATION, CONVERSATION_SUBJECT, DEFAULT_QUICK_REACTIONS, defaultSpaceSettings, describeHistory, extractFirstOutsideUrl, INBOX, MESSAGE,
   quoteOf, validateEphemeralTimers, type MessageQuote, type AnswerKept, type AgentAnswerState, type BridgeRecallWarning, type ChatApprovalCard, type ChatAuthor, type ChatConnector, type ChatInvitationView, type ChatSectionView, type ConversationAgent, type ChatMessage, type ChatNotification, type ChatPerson, type ConversationKind, type ConversationRole, type ConversationView,
   type EphemeralConversationView, type FileCard, type HistoryGrant, type MeetingCard, type Mention, type MessageEditDeletePolicy, type MessageTakeBackMode, type Notice, type NotifyLevel, type OutsideLinkPreview, type Permission, type RecalledText, type RemovalKind, type RemoveMessageResult, type RetentionSweepResult, type SharedRole, type SpaceSettings, type StarredMessageView, type TakeBackPolicy, type ThreadState, type TodoReminderCard,
@@ -27,6 +27,7 @@ import type { SpaceTodos } from "@open-workspace/server-core/space-todos";
 import type { Mentionable } from "@open-workspace/server-core/mentionable";
 import { displayMentions, draftMentions, offersApps, offersGoals, personWriting, referenceNames as directoryNames } from "./mentions.ts";
 import type { Events } from "@open-workspace/server-core/events";
+import type { BlobStorage } from "@open-workspace/server-core/storage";
 import type { MemberDisplayInfo, Memberships } from "@open-workspace/server-core/memberships";
 import type { RetentionPort } from "@open-workspace/server-core/retention";
 import type { TrustedDomains } from "@open-workspace/server-core/trusted-domains";
@@ -36,6 +37,7 @@ import type { ModelService } from "@open-workspace/server-core/models";
 import type { AiDisclosurePort } from "@open-workspace/server-core/ai-disclosure";
 import type { ResourceLinkResolveItem, ResourceLinks } from "@open-workspace/server-core/resource-links";
 import type { StorageQuotaPort } from "@open-workspace/server-core/storage-quota";
+import { createEmojiService } from "./emoji.ts";
 import { createConversationAvatarStore, type ConversationAvatarStore } from "./avatar.ts";
 import type { LinkPreviewService } from "./link-preview.ts";
 import { cardKindFromFileKind, formatCardPreview, isDriveFileCardType, normalizeMessageLinks, resolveResourceCards } from "./resource-cards.ts";
@@ -59,6 +61,7 @@ import { readRecording, recordingName, type Recording, type RecordingInput } fro
  */
 
 export interface ChatDeps {
+  emojiBlobs?: BlobStorage;
   /** How long the organization holds a mention before its person is told, in seconds; absent or 0, mentions alert at once (MN1). */
   mentionDelay?(workspace: string): Promise<number>;
   repository: ChatRepository;
@@ -185,6 +188,7 @@ function confirmedAudience(context: ExecutionContext): { audience?: string[] } {
 export function createChat(deps: ChatDeps) {
   const { repository, provider, settings, memberships, documents, authorization, events, models } = deps;
   const now = deps.now ?? Date.now;
+  const emojiService = createEmojiService(repository, settings, deps.emojiBlobs, events);
   /** Transcripts being made: work that goes on after the message was sent, and that closing waits for. */
   const transcribing = new Set<Promise<void>>();
   /** Messages sent in the last minute, by person: the rate limit of CHAT-015. */
@@ -195,7 +199,7 @@ export function createChat(deps: ChatDeps) {
     for (const item of raw ?? []) {
       if (typeof item !== "string") continue;
       const clean = item.trim();
-      if (!clean || [...clean].length > 8 || out.includes(clean)) continue;
+      if (!clean || ([...clean].length > 8 && !imageEmojiUrl(clean)) || out.includes(clean)) continue;
       out.push(clean);
       if (out.length === 3) break;
     }
@@ -759,6 +763,7 @@ export function createChat(deps: ChatDeps) {
         ...(member.pinnedAt !== undefined ? { pinnedAt: member.pinnedAt } : {}),
         ...(member.clearedBeforePosition ? { clearedBeforePosition: member.clearedBeforePosition } : {}),
         muted: member.muted, notify: member.notify,
+        ...((member.conversationPausedUntil ?? 0) > now() ? { conversationPausedUntil: member.conversationPausedUntil } : {}),
         unread: ephemeralEnded ? 0 : (counts?.unread ?? 0),
         threadUnread: ephemeralEnded ? 0 : (counts?.threadUnread ?? 0),
         mentions: ephemeralEnded ? 0 : (counts?.mentions ?? 0),
@@ -1600,6 +1605,7 @@ export function createChat(deps: ChatDeps) {
   // What the capabilities call.
 
   const service = {
+    emoji: emojiService,
     repository,
     rolesOf,
     people: peopleOf,
@@ -2446,9 +2452,10 @@ export function createChat(deps: ChatDeps) {
       return { conversation: conversation.id, user: input.user, role: input.role };
     },
 
-    async preference(context: ExecutionContext, input: { conversation?: string; starred?: boolean; pinned?: boolean; muted?: boolean; notify?: NotifyLevel; pausedUntil?: number | null; outsideLinkPreviews?: boolean; quickReactions?: string[] }) {
+    async preference(context: ExecutionContext, input: { conversation?: string; starred?: boolean; pinned?: boolean; muted?: boolean; notify?: NotifyLevel; conversationPausedUntil?: number | null; pausedUntil?: number | null; outsideLinkPreviews?: boolean; quickReactions?: string[] }) {
       await callerRole(context);
       const at = now();
+      if (input.conversationPausedUntil !== undefined && !input.conversation) throw new WorkspaceError("invalid_input", "Choose a conversation to pause or resume.");
       if (input.pausedUntil !== undefined) {
         await repository.atomically(context.workspace, async (store) => {
           await store.putPause(context.workspace, context.actor.id, input.pausedUntil && input.pausedUntil > at ? input.pausedUntil : undefined);
@@ -2470,15 +2477,18 @@ export function createChat(deps: ChatDeps) {
         await publish(context, "chat.preference.changed", { conversation: null, thread: null }, context.actor.id);
       }
       if (input.conversation) {
-        const { member } = await within(context, input.conversation);
-        const hasMemberFields = input.starred !== undefined || input.muted !== undefined || input.notify !== undefined;
+        const { conversation } = await within(context, input.conversation);
+        const hasMemberFields = input.starred !== undefined || input.muted !== undefined || input.notify !== undefined || input.conversationPausedUntil !== undefined;
         await repository.atomically(context.workspace, async (store) => {
+          const member = await store.member(context.workspace, conversation.id, context.actor.id);
+          if (member?.state !== "active") throw notFound();
           if (hasMemberFields) {
             const changed: StoredMember = {
               ...member,
               ...(input.starred !== undefined ? { starred: input.starred } : {}),
               ...(input.muted !== undefined ? { muted: input.muted } : {}),
               ...(input.notify !== undefined ? { notify: input.notify } : {}),
+              ...(input.conversationPausedUntil !== undefined ? { conversationPausedUntil: input.conversationPausedUntil && input.conversationPausedUntil > at ? input.conversationPausedUntil : undefined } : {}),
               changedAt: at,
             };
             await store.putMember(changed);
@@ -2855,6 +2865,7 @@ export function createChat(deps: ChatDeps) {
     async send(context: ExecutionContext, input: { conversation: string; text?: string; thread?: string; quote?: string; mentions?: Mention[]; everyone?: boolean; files?: string[]; links?: StoredResourceLink[]; meeting?: MeetingCard; linkPreview?: OutsideLinkPreview | null; id?: string; share?: SharedRole; clip?: MessageClip }, forwardedAudience?: string[], authorize?: () => Promise<void>) {
       // Every active member admitted by within() may post unless organization policy blocks external messaging.
       const { conversation, member } = await within(context, input.conversation);
+      await emojiService.check(context.workspace, input.text);
       if (conversation.kind === "ephemeral") {
         if (conversation.ephemeralEndedAt !== undefined) {
           throw new WorkspaceError("precondition_failed", "This ephemeral conversation has ended.");
@@ -3101,6 +3112,7 @@ export function createChat(deps: ChatDeps) {
       const stored = await oneMessage(context, conversation, member, input.message);
       if (stored.app || stored.sender !== context.actor.id || stored.notice) throw new WorkspaceError("forbidden", "Only its author edits a message.");
       if (stored.removedAt) throw new WorkspaceError("conflict", "That message was removed.");
+      await emojiService.check(context.workspace, input.text);
       if (stored.voice) throw new WorkspaceError("invalid_input", "A voice message's text is its transcript and cannot be edited. Remove it and record again.");
       await checkPostPermission(context, conversation);
       // CHAT-156: enforce independent admin edit switch and age window on authors' own ordinary messages.
@@ -3357,9 +3369,10 @@ export function createChat(deps: ChatDeps) {
       const stored = await oneMessage(context, conversation, member, input.message);
       if (stored.removedAt || stored.notice) throw new WorkspaceError("conflict", "That message was removed.");
       const emoji = input.emoji.trim();
-      if (!emoji || [...emoji].length > 8) throw new WorkspaceError("invalid_input", "A reaction is one emoji.");
+      if (!emoji || ([...emoji].length > 8 && !imageEmojiUrl(emoji))) throw new WorkspaceError("invalid_input", "A reaction is one emoji.");
       const mine = (await repository.reactions(context.workspace, [stored.id])).find((entry) => entry.user === context.actor.id && entry.emoji === emoji);
       if (input.on && !mine) {
+        await emojiService.check(context.workspace, emoji);
         const sent = await provider.react(context.workspace, room(conversation), context.actor.id, stored.eventId, emoji, `react-${stored.id}-${randomUUID()}`);
         await projectSent(context, conversation, { room: room(conversation), eventId: sent.eventId, at: sent.at, sender: context.actor.id, type: "reaction", target: stored.eventId, emoji });
       } else if (!input.on && mine) {

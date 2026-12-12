@@ -255,6 +255,93 @@ export function extractFirstOutsideUrl(text: string, publicOrigin?: string): str
   return undefined;
 }
 
+export const CHAT_EMOJI_PATH = "/workspace-api/chat/emoji";
+export const CHAT_EMOJI_BYTES = 256 * 1024;
+export const CHAT_EMOJI_NAME = /^[a-z0-9][a-z0-9_]{1,31}$/;
+// The first row of each category also makes up the featured page. Use the
+// corresponding Unicode entry for localized names and search synonyms.
+export const emojiPacks = {
+  "anim": {
+    faces: {
+      joy: "😂", smile: "😊", giggle: "🤭", sunglasses: "😎", wink: "😉",
+      grin: "😁", tonguewink: "😜", smilehappy: "😄", angel: "😇", derpyhappy: "🤪",
+      owo: "😮", aww: "🥺", uwu: "🥰", nwn: "☺️", derpy: "🙃",
+      surpriseblush: "😳", hearteyes: "😍", whistle: "😗", squish: "🫠", drool: "🤤",
+    },
+    gestures: {
+      wave: "👋", nod: "🙂‍↕️", headshake: "🙂‍↔️", salute: "🫡", pats: "🫳",
+      shrug: "🤷", peek: "🫣", thinking: "🤔", raisehand: "🙋", attention: "👀",
+      kiss: "😘", smooch: "😚", couple: "💑", sadpats: "🫂", thinkingeyes: "🧐",
+      nomcookie: "🍪", popcorn: "🍿", nom: "😋", lurk: "🫥", stare: "👁️",
+    },
+    moods: {
+      cry: "😭", sadrain: "😢", panic: "😱", nervous: "😰", rage: "😡",
+      melt: "🫠", sleepy: "😪", woah: "😲", unamused: "😒", rollingeyes: "🙄",
+      sigh: "😮‍💨", sweating: "😓", dizzy: "😵", flushed: "😳", grimace: "😬",
+      scream: "😨", sleeping: "😴", goodnight: "🌙", weary: "😩", painrain: "🌧️",
+    },
+    party: {
+      cheer: "🙌", jam: "🎧", bounce: "🥳", party: "🎉", hype: "🤩",
+      guitar: "🎸", saxophone: "🎷", drum: "🥁", microphone: "🎤", keyboard: "🎹",
+      dancer: "💃", maracas: "🪇", note: "🎵", whee: "😆", hop: "🐇",
+      blastoff: "🚀", wobroll: "🤸", enjoyrain: "🌈", caramelldansen: "🕺", gift: "🎁",
+    },
+  },
+  "3d": {
+    faces: {
+      face_with_tears_of_joy: "😂", rolling_on_the_floor_laughing: "🤣", grinning_face: "😀", smiling_face_with_hearts: "🥰", smiling_face_with_sunglasses: "😎",
+      beaming_face_with_smiling_eyes: "😁", winking_face: "😉", zany_face: "🤪", upside_down_face: "🙃", face_savoring_food: "😋",
+      grinning_face_with_sweat: "😅", hugging_face: "🤗", smiling_face_with_halo: "😇", nerd_face: "🤓", smirking_face: "😏",
+      face_with_tongue: "😛", winking_face_with_tongue: "😜", face_blowing_a_kiss: "😘", smiling_face_with_heart_eyes: "😍", cowboy_hat_face: "🤠",
+    },
+    gestures: {
+      thumbs_up: "👍", thumbs_down: "👎", waving_hand: "👋", clapping_hands: "👏", folded_hands: "🙏",
+      heart_hands: "🫶", handshake: "🤝", victory_hand: "✌️", ok_hand: "👌", flexed_biceps: "💪",
+      crossed_fingers: "🤞", call_me_hand: "🤙", raising_hands: "🙌", raised_fist: "✊", oncoming_fist: "👊",
+      person_facepalming: "🤦", person_raising_hand: "🙋", eyes: "👀", shushing_face: "🤫", thinking_face: "🤔",
+    },
+    moods: {
+      melting_face: "🫠", loudly_crying_face: "😭", angry_face: "😠", pleading_face: "🥺", astonished_face: "😲",
+      face_with_rolling_eyes: "🙄", yawning_face: "🥱", face_with_monocle: "🧐", face_with_spiral_eyes: "😵‍💫", cold_face: "🥶",
+      anxious_face_with_sweat: "😰", face_screaming_in_fear: "😱", unamused_face: "😒", grimacing_face: "😬", face_holding_back_tears: "🥹",
+      flushed_face: "😳", sleepy_face: "😪", face_with_medical_mask: "😷", drooling_face: "🤤", pouting_face: "😡",
+    },
+    party: {
+      fire: "🔥", party_popper: "🎉", rocket: "🚀", star: "⭐", beating_heart: "💓",
+      birthday_cake: "🎂", clinking_glasses: "🥂", partying_face: "🥳", star_struck: "🤩", rainbow: "🌈",
+      heart_on_fire: "❤️‍🔥", musical_notes: "🎶", man_dancing: "🕺", woman_dancing: "💃", glowing_star: "🌟",
+      heart_with_arrow: "💘", revolving_hearts: "💞", heart_with_ribbon: "💝", sparkling_heart: "💖", shooting_star: "🌠",
+    },
+  },
+};
+export type ImagePack = keyof typeof emojiPacks;
+export type ImageCategory = keyof typeof emojiPacks[ImagePack];
+
+export const imageEmojiPattern = /:(3d|anim|fluent|blob|org)_([a-z0-9][a-z0-9_]{1,31}):/g;
+const imageEmojiToken = new RegExp(`^${imageEmojiPattern.source}$`);
+export function imageEmojiUrl(value: string) {
+  const match = imageEmojiToken.exec(value);
+  if (!match) return;
+  const [, pack, name] = match;
+  if (pack === "org") return `${CHAT_EMOJI_PATH}/${name}`;
+  // Earlier messages used the source collection as their prefix.
+  const threeD = pack === "3d" || pack === "fluent";
+  const groups = emojiPacks[threeD ? "3d" : "anim"];
+  if (Object.values(groups).some(group => Object.hasOwn(group, name))) {
+    return `/emoji/${threeD ? "fluent" : "blob"}/${name}.webp`;
+  }
+}
+export interface ChatEmoji {
+  id: string;
+  name: string;
+  status: "pending" | "approved";
+}
+export interface ChatEmojiList {
+  items: ChatEmoji[];
+  canUpload: boolean;
+  requiresReview: boolean;
+}
+
 export interface Reaction { emoji: string; count: number; mine: boolean; people: string[] }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -422,6 +509,8 @@ export interface ChatApprovalCard {
   dueAt?: number;
   decidedByName?: string;
 }
+
+export const DEFAULT_NOTIFICATION_PAUSE_MINUTES = [30, 60, 240, 480] as const;
 
 /** Google Chat's default three quick-reaction emoji used until a person fills their recent-3 list (CHAT-139). */
 export const DEFAULT_QUICK_REACTIONS = ["👍", "😂", "❤️"] as const;
@@ -802,6 +891,7 @@ export interface ConversationView {
   /** Server-side personal clear position floor; messages at or before this position are hidden for this reader (CHAT-155). */
   clearedBeforePosition?: number;
   muted: boolean;
+  conversationPausedUntil?: number;
   notify: NotifyLevel;
   /** Unread messages of the main timeline. */
   unread: number;
@@ -1016,6 +1106,8 @@ export interface ChatPolicyView {
   /** Hours before messages sent with history off expire; default 24 (Google Chat reference, CHAT-157). */
   historyOffExpiryHours?: number;
   messageExpiryDays: number;
+  emojiUploads: boolean;
+  emojiReview: boolean;
   autoAcceptInvitations: boolean;
   externalMessaging: ExternalPolicy;
   externalSpaces: ExternalPolicy;
@@ -1175,6 +1267,8 @@ const message = id("The message, as chat.message.list gives it.");
 const thread = { type: ["string", "null"], description: "The root of the thread, or null for the main timeline." };
 
 export const chatEvents: EventDefinition[] = [
+  inboxEvent("chat.emoji.changed", "The status of a custom emoji submission changed. Its image is only available through the protected Chat route.",
+    { emoji: id("Submission identifier."), status: { enum: ["pending", "approved", "rejected", "removed"] } }),
   conversationEvent(organizationGoalAddressed, "An employee addressed one message to the approved organization agent in this space. Only its published flow revision may receive that message.",
     { conversation, message, author: id("The employee who selected the agent."), address: id("The approved agent address in this space.") }),
   conversationEvent(forwardRuleMessage, "The ordered Chat cursor offers one posted message to this rule's own Flow. Its current reader must fetch the message separately.",

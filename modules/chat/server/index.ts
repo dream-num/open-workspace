@@ -109,6 +109,7 @@ import { routingChatProvider } from "./providers/routing.ts";
 import { CHAT_REPOSITORY } from "./repository.ts";
 import { chatResourceLinkResolver, chatResourceLinks } from "./resource-links.ts";
 import { chatSearch } from "./search.ts";
+import { registerEmojiRoute } from "./emoji.ts";
 import { CHAT_AVATARS_AREA, createConversationAvatarStore, registerConversationAvatarRoute } from "./avatar.ts";
 import { createLinkPreviewService, LINK_PREVIEW_FETCHER, registerLinkPreviewRoute, type LinkPreviewService } from "./link-preview.ts";
 import { spacePlaceMemoryPolicy } from "./place-memory.ts";
@@ -293,6 +294,7 @@ export const chat: ServerModule = {
     let linkPreviewService: LinkPreviewService | undefined;
     const conversationAvatars = createConversationAvatarStore(services.find(BLOB_STORAGE)?.area(CHAT_AVATARS_AREA));
     const service = createChat({
+      emojiBlobs: services.find(BLOB_STORAGE)?.area("chat-emoji"),
       // The notifications module keeps the delay before a mention is told; without it Chat's mentions alert at once.
       mentionDelay: async (workspace) => await services.find(MENTION_DELAY)?.seconds(workspace) ?? 0,
       spaceAgents: {
@@ -354,6 +356,7 @@ export const chat: ServerModule = {
       checkConversation: (context, conversationId) => service.conversationGuestCheck(context, conversationId),
     });
     registerLinkPreviewRoute({ app, allow }, linkPreviewService);
+    registerEmojiRoute({ app, allow }, service.emoji);
     registerConversationAvatarRoute(
       { app, allow },
       (workspace, userId, conversationId, avatarKey) => service.canReadAvatar(workspace, userId, conversationId, avatarKey),

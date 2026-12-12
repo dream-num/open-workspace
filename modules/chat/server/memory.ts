@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { isMessageExpired, readableFloor } from "./lifecycle.ts";
 import type {
-  ChatRepository, ForwardDelivery, StoredForwardRule, EditState, Follow, ReadPosition, StoredConversation, StoredMember, StoredMessage, StoredNotification, StoredReaction,
+  ChatRepository, ForwardDelivery, StoredForwardRule, EditState, Follow, ReadPosition, StoredConversation, StoredMember, StoredMessage, StoredNotification, StoredReaction, StoredEmoji,
   StoredSpaceAgent, UnpromptedMessage, ThreadResolution, StoredFaq, AnswerFeedback, DigestSubscriber, StoredDigest, StoredDecision,
   StoredTodoReminder, StoredTodoPreference, StoredTodoWeekly, StoredSpaceMeeting,
   StoredPin, PendingWelcome, StoredFlag, StoredInactiveProposal, MemberActivity,
@@ -23,6 +23,7 @@ interface Tables {
   conversations: Map<string, StoredConversation>;
   members: Map<string, StoredMember>;
   messages: Map<string, StoredMessage>;
+  emojis: Map<string, StoredEmoji & { workspace: string }>;
   reactions: Map<string, StoredReaction>;
   edits: Map<string, EditState>;
   reads: Map<string, ReadPosition>;
@@ -84,7 +85,7 @@ const copy = <T>(value: T): T => structuredClone(value);
 export function memoryChat(): ChatRepository {
   let tables: Tables = {
     rules: new Map(), forwardBindings: new Map(), forwards: new Map(),
-    conversations: new Map(), members: new Map(), messages: new Map(), edits: new Map(), reactions: new Map(), reads: new Map(), follows: new Map(),
+    conversations: new Map(), members: new Map(), messages: new Map(), edits: new Map(), emojis: new Map(), reactions: new Map(), reads: new Map(), follows: new Map(),
     notifications: new Map(), mentionHolds: new Set(), pauses: new Map(), streams: new Map(), counters: new Map(), spaceAgents: new Map(), unprompted: new Map(), resolutions: new Map(), faqs: new Map(), feedback: new Map(),
     subscribers: new Map(), digests: new Map(), decisions: new Map(),
     todoReminders: new Map(), todoPrefs: new Map(), todoWeeklies: new Map(), spaceMeetings: new Map(),
@@ -488,7 +489,7 @@ export function memoryChat(): ChatRepository {
         return [...t().members.values()]
           .filter(entry => entry.workspace === workspace && entry.conversation === conversation && entry.state === "active" &&
             (!users || users.has(entry.user) || (entry.notify === "all" && !entry.muted)))
-          .map(({ user, notify, muted }) => ({ user, notify, muted }));
+          .map(({ user, notify, muted, conversationPausedUntil }) => ({ user, notify, muted, conversationPausedUntil }));
       },
       memberships: async (workspace, user) => copy([...t().members.values()].filter((entry) => entry.workspace === workspace && entry.user === user)),
       async putMember(entry) {
@@ -678,6 +679,25 @@ export function memoryChat(): ChatRepository {
         return copy(messagesOf(workspace).filter((entry) => entry.conversation === conversation && entry.files.length && !entry.removedAt && entry.position >= from
           && (now === undefined || !isMessageExpired(entry, now))
           && (before === undefined || entry.position < before)).sort((left, right) => right.position - left.position).slice(0, limit));
+      },
+      emojis: async (workspace, viewer, admin) => copy([...t().emojis.values()].filter(entry => entry.workspace === workspace &&
+        (entry.status === "approved" || (entry.status === "pending" && (admin || entry.creator === viewer))))),
+      emoji: async (workspace, name) => {
+        const entry = t().emojis.get(key(workspace, name));
+        return entry?.status === "removed" ? undefined : copy(entry);
+      },
+      async addEmoji(workspace, entry) {
+        const k = key(workspace, entry.name);
+        if (t().emojis.has(k)) return false;
+        t().emojis.set(k, { ...entry, workspace });
+        return true;
+      },
+      async reviewEmoji(workspace, id, action) {
+        const entry = [...t().emojis.values()].find(row => row.workspace === workspace && row.id === id);
+        if (entry?.status !== (action === "remove" ? "approved" : "pending")) return;
+        if (action === "reject") t().emojis.delete(key(workspace, entry.name));
+        else entry.status = action === "approve" ? "approved" : "removed";
+        return copy(entry);
       },
       reactions: async (workspace, messages) => copy([...t().reactions.values()].filter((entry) => entry.workspace === workspace && messages.includes(entry.message))
         .sort((left, right) => left.at - right.at || (left.eventId < right.eventId ? -1 : 1))),

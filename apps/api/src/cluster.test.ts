@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { createHash } from "node:crypto";
+import type { KnowledgeSearchPage } from "@open-workspace/core/knowledge";
 import { clusterRoutes, parseJoinToken, type ClusterView, type NodeView, type TokenView } from "@open-workspace/core/cluster";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { createBusNetwork } from "@open-workspace/server-core/bus";
@@ -48,15 +50,15 @@ const fetchOf = (server: Server): typeof fetch => (async (url: string | URL, ini
 }) as typeof fetch;
 
 for (const engine of ["sqlite", "postgres"] as const) {
-  const start = async (t: test.TestContext, shared: boolean) => {
-    const pg = engine === "postgres" ? await startTestPostgres() : undefined;
-    if (pg) t.after(() => pg.stop());
+  const start = async (t: test.TestContext, shared: boolean, modules = MODULES, database?: Awaited<ReturnType<typeof startTestPostgres>>) => {
+    const pg = database ?? (engine === "postgres" ? await startTestPostgres() : undefined);
+    if (pg && !database) t.after(() => pg.stop());
     const stores: Record<string, string> = pg ? { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database() } : {};
     const objects: Record<string, string> = shared ? {
       WORKSPACE_STORAGE: "s3", WORKSPACE_S3_FORCE_PATH_STYLE: "true", WORKSPACE_S3_ENDPOINT: standIn!.url, WORKSPACE_S3_BUCKET: "workspace", WORKSPACE_S3_PREFIX: `n2-${Date.now()}`,
       WORKSPACE_S3_ACCESS_KEY_ID: "stand-in-key", WORKSPACE_S3_SECRET_ACCESS_KEY: "stand-in-secret",
     } : {};
-    const app = await accountsServer(t, { WORKSPACE_MODULES: MODULES, WORKSPACE_TESTING: "1", ...stores, ...objects });
+    const app = await accountsServer(t, { WORKSPACE_MODULES: modules, WORKSPACE_TESTING: "1", ...stores, ...objects });
     const hedy = await app.person("hedy", "owner");
     await app.database.accounts.addAdministrator("olga@example.com", Date.now());
     const olga = await app.person("olga", "admin");
@@ -77,6 +79,54 @@ for (const engine of ["sqlite", "postgres"] as const) {
       .map((record) => [record.outcome, record.operation?.cluster?.refusal ?? null]);
     return { app, hedy, olga, grace, http, view, join, audit, stores, objects };
   };
+
+  if (engine === "postgres") test("joined search nodes rank Drive passages and an API still enforces revocation (SRC-006)", {
+    skip: !existsSync(new URL("../../../engines/search/search.node", import.meta.url)) && "Build the native search engine.",
+  }, async parent => {
+    const database = await startTestPostgres();
+    parent.after(() => database.stop());
+    await parent.test("page and revoke through the API", async t => {
+      const modules = MODULES + ",files,drive,knowledge";
+      const first = await start(t, true, modules, database);
+      const terminal = { out: () => {}, err: () => {}, fetch: fetchOf(first.app) };
+      const env = { WORKSPACE_DATA: first.app.data, WORKSPACE_URL: "http://127.0.0.1:4999", WORKSPACE_AUTH: "oidc", ...first.stores, ...first.objects };
+      assert.equal(await runCluster(["init", "--address", "127.0.0.1:" + await freePort(), "--name", "first"], env, terminal), 0);
+      const api = await accountsServer(t, { ...env, WORKSPACE_MODULES: modules, WORKSPACE_ROLES: "api,worker",
+        WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_SEARCH_ENGINE: "replicas" });
+      const { version, features } = await first.view();
+      const { token } = await first.http<{ token: string }>("workspace.cluster.token.create", { roles: ["search"] });
+      const data = mkdtempSync(join(tmpdir(), "search-member-"));
+      parent.after(() => rmSync(data, { recursive: true, force: true }));
+      const { node } = await joinCluster({ url: env.WORKSPACE_URL, token, roles: ["search"], name: "search", address: "127.0.0.1:" + await freePort(), data, version, features }, terminal);
+      const replica = await accountsServer(t, { WORKSPACE_DATA: data, WORKSPACE_MODULES: modules });
+      assert.deepEqual(replica.config.roles, ["search"]);
+      assert.equal((await replica.call("GET", "/workspace-api/cluster/join")).status, 421);
+      const subject = { kind: "user", id: "grace" };
+      const ids: string[] = [];
+      for (const name of ["Jasperite one", "Jasperite two"]) {
+        const { id } = await first.http<{ id: string }>("drive.folder.create", { name }, first.hedy);
+        ids.push(id);
+        await first.http("drive.access.grant", { id, subject, role: "viewer" }, first.hedy);
+      }
+      const search = async (limit: number, cursor?: string) => {
+        const result = await api.capability("knowledge.search", { query: "Jasperite", ranking: "keyword", module: "drive", limit, cursor }, first.grace);
+        assert.equal(result.status, 200);
+        return result.body as KnowledgeSearchPage;
+      };
+      const model = createHash("sha256").update(JSON.stringify([null, null, null, "replicas:tantivy:v1:" + node])).digest("hex");
+      await t.waitFor(async () => {
+        const { nextCursor } = await search(1);
+        assert.ok(nextCursor);
+        assert.equal(JSON.parse(Buffer.from(nextCursor.split(".")[0], "base64url").toString()).model, model);
+      }, { timeout: 45_000, interval: 300 });
+      const page = await search(1);
+      assert.ok(page.nextCursor);
+      const next = await search(1, page.nextCursor);
+      assert.deepEqual([...page.passages, ...next.passages].map(p => p.resource.id).sort(), [...ids].sort());
+      await first.http("drive.access.revoke", { id: ids[0], subject }, first.hedy);
+      assert.deepEqual((await search(10)).passages.map(p => p.resource.id), [ids[1]]);
+    });
+  });
 
   test(`${engine}: Admin › Cluster's capabilities are the deployment's administrators', over HTTP and MCP where administration is opened`, async (t) => {
     const { app, hedy, olga, grace, http, view } = await start(t, false);

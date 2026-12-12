@@ -6,6 +6,8 @@ on:
     paths:
       - ".github/workflows/knowledge-search-cluster.yml"
       - "apps/api/src/knowledge-search-cluster.integration.ts"
+      - "apps/api/src/cluster.test.ts"
+      - "platform/server-core/src/search-replicas.ts"
       - "apps/api/src/testing-search-cluster.ts"
       - "engines/search/**"
       - "engines/Cargo.lock"
@@ -53,6 +55,10 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:engines
+      - name: Check authenticated search replicas, signed pagination and Drive revocation
+        run: node --test --test-name-pattern="joined search nodes" apps/api/src/cluster.test.ts
+        env:
+          WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/workspace
       - name: Exercise both API nodes through cutover, disconnection and recovery
         run: node --test apps/api/src/knowledge-search-cluster.integration.ts
         env:

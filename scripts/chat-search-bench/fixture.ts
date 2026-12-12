@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import type { PoolClient } from "pg";
 import type { Queryable } from "../../platform/database/src/postgres/database.ts";
 
 export const searchTerms = { common: "weekly", rare: "quartzcheckpoint", absent: "zeppelinmissing", chinese: "项目进展" } as const;
@@ -80,8 +81,24 @@ export function expectedIds(fixture: ChatFixture, term: string, room?: string, o
   return ids;
 }
 
-export async function seedChatFixture(db: Queryable, call: Capability, options: {
+// These objects are rebuilt from the disposable database's actual migration output before the first search.
+async function bulkLoadDefinitions(db: Queryable) {
+  const { rows } = await db.query<{ drop_sql: string; create_sql: string }>(`WITH tables AS (
+    SELECT unnest(ARRAY['chat_messages'::regclass, 'chat_provider_events'::regclass, 'chat_files'::regclass]) AS id
+  ) SELECT format('ALTER TABLE %s DROP CONSTRAINT %I', c.conrelid::regclass, c.conname) AS drop_sql,
+      format('ALTER TABLE %s ADD CONSTRAINT %I %s', c.conrelid::regclass, c.conname, pg_get_constraintdef(c.oid)) AS create_sql
+    FROM pg_constraint c JOIN tables t ON t.id = c.conrelid WHERE c.contype IN ('p', 'u', 'f')
+    UNION ALL
+    SELECT format('DROP INDEX %s', i.indexrelid::regclass), pg_get_indexdef(i.indexrelid)
+    FROM pg_index i JOIN tables t ON t.id = i.indrelid
+    WHERE NOT EXISTS (SELECT FROM pg_constraint c WHERE c.conrelid = i.indrelid AND c.conindid = i.indexrelid)
+    ORDER BY 1`);
+  return rows;
+}
+
+export async function seedChatFixture(db: PoolClient, call: Capability, options: {
   rooms: number; perRoom: number; reader: string; imageId: string; onBatch?: (inserted: number, total: number) => void | Promise<void>;
+  onIndex?: (built: number, total: number) => void;
 }): Promise<ChatFixture> {
   const { rooms, perRoom, reader, imageId } = options;
   assert.ok(Number.isSafeInteger(rooms) && rooms > 0 && Number.isSafeInteger(perRoom) && perRoom >= 4);
@@ -112,6 +129,16 @@ export async function seedChatFixture(db: Queryable, call: Capability, options: 
   const position = Number(counters.position) - seeds;
   const since = Date.now() - total;
   const batchSize = 8192;
+  const { rows: [target] } = await db.query("SELECT current_database() AS name");
+  assert.match(target.name, /^workspace_test_[0-9a-f]+$/, "bulk loading requires a disposable test database");
+  await db.query(`CREATE TEMP TABLE chat_bench_templates AS
+    SELECT m.*, e.payload::jsonb AS body FROM chat_messages m JOIN chat_provider_events e
+      ON e.workspace_id = m.workspace_id AND e.event_id = m.event_id
+    WHERE m.workspace_id = 'default' AND m.id = ANY($1::text[])`, [fixture.templates]);
+  await db.query("ANALYZE chat_bench_templates");
+  const definitions = await bulkLoadDefinitions(db);
+  assert.ok(definitions.length, "expected migrated Chat indexes");
+  await db.query(definitions.map(row => row.drop_sql).join(";"));
   // Each statement commits one bounded batch of events, metadata and file references atomically.
   for (let first = seeds + 1; first <= total; first += batchSize) {
     const last = Math.min(total, first + batchSize - 1);
@@ -119,11 +146,7 @@ export async function seedChatFixture(db: Queryable, call: Capability, options: 
       const index = first + i - 1;
       return messageText(index % rooms, Math.floor(index / rooms) + 1, perRoom);
     });
-    await db.query(`WITH templates AS MATERIALIZED (
-      SELECT m.*, e.payload::jsonb AS body FROM chat_messages m JOIN chat_provider_events e
-        ON e.workspace_id = m.workspace_id AND e.event_id = m.event_id
-      WHERE m.workspace_id = 'default' AND m.id = ANY($1::text[])
-    ), words AS (
+    await db.query(`WITH words AS (
       SELECT ($2::integer + ix - 1)::integer AS n, words FROM unnest($3::text[]) WITH ORDINALITY AS source(words, ix)
     ), batch AS MATERIALIZED (
       SELECT w.*, left(md5(w.n::text), 8) || '-6000-4000-8000-' || lpad(w.n::text, 12, '0') AS id,
@@ -135,18 +158,25 @@ export async function seedChatFixture(db: Queryable, call: Capability, options: 
       INSERT INTO chat_provider_events (workspace_id, seq, room_id, event_id, tx_key, event_type, sender, at, payload, search_text)
       SELECT 'default', $5::bigint+b.n, b.room, '$ow_'||b.id, 'msg:'||b.room||':'||t.sender||':'||b.id, 'message',
         t.sender, $7::bigint+b.n, jsonb_set(jsonb_set(t.body, '{message,id}', to_jsonb(b.id)), '{message,text}', to_jsonb(b.words))::text,
-        lower(b.words) FROM batch b JOIN templates t ON t.id=b.template
+        lower(b.words) FROM batch b JOIN chat_bench_templates t ON t.id=b.template
     ), messages AS (
       INSERT INTO chat_messages (workspace_id, id, conversation_id, event_id, position, thread_id, sender, sent_at, mentions,
         everyone, files, history_enabled, has_image, has_video, has_file, has_link, classified_at)
       SELECT 'default', b.id, b.conversation, '$ow_'||b.id, $6::bigint+b.n, t.thread_id, t.sender, $7::bigint+b.n, t.mentions,
         t.everyone, t.files, t.history_enabled, t.has_image, t.has_video, t.has_file, t.has_link, $7::bigint+b.n
-      FROM batch b JOIN templates t ON t.id=b.template
+      FROM batch b JOIN chat_bench_templates t ON t.id=b.template
     ) INSERT INTO chat_files (workspace_id, message_id, file_id, conversation_id, position)
-      SELECT 'default', b.id, $8, b.conversation, $6::bigint+b.n FROM batch b JOIN templates t ON t.id=b.template
+      SELECT 'default', b.id, $8, b.conversation, $6::bigint+b.n FROM batch b JOIN chat_bench_templates t ON t.id=b.template
       WHERE t.files <> '[]'`, [fixture.templates, first, texts, rooms, seq, position, since, imageId, providerRooms, fixture.conversations]);
     await options.onBatch?.(last, total);
   }
+  // Bulk sorts avoid random per-row writes across every B-tree as the database grows beyond RAM.
+  for (const [i, definition] of definitions.entries()) {
+    await db.query(definition.create_sql);
+    options.onIndex?.(i + 1, definitions.length);
+  }
+  assert.deepEqual(await bulkLoadDefinitions(db), definitions, "restore every migrated Chat key and index");
+  await db.query("DROP TABLE pg_temp.chat_bench_templates");
   await db.query("UPDATE chat_provider_counters SET value = $1 WHERE workspace_id = 'default'", [seq + total]);
   await db.query("UPDATE chat_counters SET value = $1 WHERE workspace_id = 'default'", [position + total]);
   await db.query(`UPDATE chat_conversations c SET last_position = $1::bigint+r.ix, last_activity_at = $2::bigint+r.ix

@@ -5,11 +5,14 @@ on:
 permissions:
   contents: read
 
+env:
+  WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/postgres
+
 jobs:
-  benchmark:
+  corpus:
     runs-on: ubuntu-24.04
     timeout-minutes: 360
-    services:
+    services: &services
       postgres:
         image: postgres:15
         command: postgres -c shared_buffers=1GB -c maintenance_work_mem=512MB
@@ -21,29 +24,47 @@ jobs:
           - 5432:5432
         options: >-
           --shm-size=1g --health-cmd "pg_isready -U workspace" --health-interval 5s --health-timeout 5s --health-retries 12
-    env:
-      WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/postgres
     steps:
-      - uses: actions/checkout@v4
-      - name: Record available resources
+      - &checkout
+        uses: actions/checkout@v4
+      - &resources
+        name: Record available resources and PostgreSQL client versions
         run: |
           df -hT /
           free -h
           lscpu | head -25
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+          # The archive and its restoring client must match the PostgreSQL service.
+          mkdir -p "$RUNNER_TEMP/pg-client"
+          cat > "$RUNNER_TEMP/pg-client/pg_dump" <<'SH'
+          #!/usr/bin/env bash
+          exec docker run --rm -i --network host --user "$(id -u):$(id -g)" -v "$RUNNER_TEMP:$RUNNER_TEMP" -e PGHOST -e PGPORT -e PGDATABASE -e PGUSER -e PGPASSWORD -e PGSSLMODE postgres:15 "$(basename "$0")" "$@"
+          SH
+          chmod +x "$RUNNER_TEMP/pg-client/pg_dump"
+          ln -s pg_dump "$RUNNER_TEMP/pg-client/pg_restore"
+          export PATH="$RUNNER_TEMP/pg-client:$PATH"
+          echo "$RUNNER_TEMP/pg-client" >> "$GITHUB_PATH"
+          pg_dump --version
+          pg_restore --version
+      - &pnpm
+        uses: pnpm/action-setup@v4
+      - &node
+        uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: pnpm
-      - run: pnpm install --frozen-lockfile --prefer-offline
-      - run: node scripts/modules.mjs
-      - name: Restore the matching native search engine
+      - &install
+        run: pnpm install --frozen-lockfile --prefer-offline
+      - &modules
+        run: node scripts/modules.mjs
+      - &native
+        name: Restore the matching native search engine
         id: native
         uses: actions/cache@v4
         with:
           path: engines/search/search.node
           key: chat-capacity-linux-x64-search-v1-${{ hashFiles('engines/Cargo.lock', 'engines/Cargo.toml', 'engines/search/**') }}
-      - name: Build the native search engine
+      - &build
+        name: Build the native search engine
         if: steps.native.outputs.cache-hit != 'true'
         run: |
           cargo build --manifest-path engines/Cargo.toml -p ow-engine-search --release --locked --target-dir "$RUNNER_TEMP/search-build"
@@ -55,66 +76,66 @@ jobs:
           CHAT_BENCH_SAMPLES: '8'
         run: |
           node --test scripts/chat-search-bench/tantivy-parity.ts
-          node scripts/chat-search-bench/run.ts | tee "$RUNNER_TEMP/chat-search-smoke.log"
+          CHAT_BENCH_SNAPSHOT_EXPORT="$RUNNER_TEMP/chat-search-smoke-corpus" node scripts/chat-search-bench/run.ts
+          CHAT_BENCH_SNAPSHOT_IMPORT="$RUNNER_TEMP/chat-search-smoke-corpus" node scripts/chat-search-bench/run.ts | tee "$RUNNER_TEMP/chat-search-smoke.log"
         shell: bash
-      - name: Start one API and one PostgreSQL corpus for the full comparison
+      - name: Generate and verify 100 rooms with 200,000 messages each
+        env:
+          CHAT_BENCH_SNAPSHOT_EXPORT: ${{ runner.temp }}/chat-search-corpus
+        run: timeout --kill-after=30s 320m node scripts/chat-search-bench/run.ts | tee "$RUNNER_TEMP/chat-search-seed.log"
         shell: bash
-        working-directory: ${{ runner.temp }}
-        run: |
-          cat > wait-for-record <<'SH'
-          #!/usr/bin/env bash
-          set -eu
-          cd "$RUNNER_TEMP"
-          last=0
-          test ! -f chat-search.line || read -r last < chat-search.line
-          while ! grep -Fq "$1" chat-search-full.log; do
-            if test -f chat-search.exit; then tail -50 chat-search-full.log; exit 1; fi
-            lines=$(wc -l < chat-search-full.log)
-            if (( lines > last )); then
-              sed -n "$(( last + 1 )),${lines}p" chat-search-full.log
-              last=$lines
-              echo "$last" > chat-search.line
-            fi
-            sleep 10
-          done
-          grep -F "$1" chat-search-full.log | tail -1
-          SH
-          chmod +x wait-for-record
-          (
-            cd "$GITHUB_WORKSPACE"
-            if node scripts/chat-search-bench/run.ts; then code=0; else code=$?; fi
-            echo "$code" > "$RUNNER_TEMP/chat-search.exit"
-          ) > "$RUNNER_TEMP/chat-search-full.log" 2>&1 < /dev/null &
-      - name: Seed exactly 20 million messages
-        run: |
-          "$RUNNER_TEMP/wait-for-record" '"event":"backend","backend":"sql"'
-      - name: Measure the existing SQL path
-        run: |
-          "$RUNNER_TEMP/wait-for-record" '"event":"authorization","backend":"sql"'
-      - uses: actions/upload-artifact@v4
+      - name: Save the shared synthetic corpus for independent retries
+        uses: actions/upload-artifact@v4
         with:
-          name: chat-search-sql
-          path: ${{ runner.temp }}/chat-search-full.log
-          retention-days: 7
-      - name: Build the GIN index and measure pg_trgm
-        run: |
-          "$RUNNER_TEMP/wait-for-record" '"event":"authorization","backend":"pg_trgm"'
-      - uses: actions/upload-artifact@v4
-        with:
-          name: chat-search-pg-trgm
-          path: ${{ runner.temp }}/chat-search-full.log
-          retention-days: 7
-      - name: Build the Tantivy candidate index
-        run: |
-          "$RUNNER_TEMP/wait-for-record" '"event":"backend","backend":"tantivy"'
-      - name: Measure Tantivy, write visibility and authorization
-        run: |
-          "$RUNNER_TEMP/wait-for-record" '"event":"complete","cells":54'
-          while ! test -f "$RUNNER_TEMP/chat-search.exit"; do sleep 1; done
-          test "$(cat "$RUNNER_TEMP/chat-search.exit")" = 0
+          name: chat-search-corpus
+          path: ${{ runner.temp }}/chat-search-corpus/
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: chat-search-measurements
+          name: chat-search-setup
           path: ${{ runner.temp }}/chat-search-*.log
           retention-days: 30
+
+  measure:
+    needs: corpus
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { backend: sql, scope: room, report: sql-room }
+          - { backend: sql, scope: all, report: sql-all }
+          - { backend: pg_trgm, report: pg_trgm }
+          - { backend: tantivy, report: tantivy }
+    services: *services
+    steps:
+      - *checkout
+      - *resources
+      - *pnpm
+      - *node
+      - *install
+      - *modules
+      - *native
+      - *build
+      - uses: actions/download-artifact@v4
+        with:
+          name: chat-search-corpus
+          path: ${{ runner.temp }}/chat-search-corpus
+      - name: Restore the corpus and measure search, writes and visibility
+        env:
+          CHAT_BENCH_SNAPSHOT_IMPORT: ${{ runner.temp }}/chat-search-corpus
+          CHAT_BENCH_BACKEND: ${{ matrix.backend }}
+          CHAT_BENCH_SCOPE: ${{ matrix.scope }}
+        run: timeout --kill-after=30s 335m node scripts/chat-search-bench/run.ts | tee "$RUNNER_TEMP/chat-search-$CHAT_BENCH_BACKEND.log"
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: chat-search-${{ matrix.report }}
+          path: ${{ runner.temp }}/chat-search-${{ matrix.backend }}.log
+          retention-days: 30
+          if-no-files-found: error

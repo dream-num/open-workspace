@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { mkdtemp } from "node:fs/promises";
+import { request, type IncomingMessage } from "node:http";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
@@ -9,6 +12,7 @@ import { installed } from "../../apps/api/src/modules.ts";
 import { accountsServer, type Headers } from "../../apps/api/src/testing.ts";
 import { openPostgres } from "../../platform/database/src/postgres/database.ts";
 import { startTestPostgres } from "../../platform/database/src/testing/postgres.ts";
+import { removeTestDirectory } from "../../platform/database/src/testing/directory.ts";
 import { PLATFORM_API, type ServerModule } from "../../platform/server-core/src/module.ts";
 import { expectedIds, expectedImage, expectedText, explainSearchPlans, fixtureBytes, installTrigram, measureMessageLookup, readCandidateBatch, searchTerms, seedChatFixture } from "./fixture.ts";
 import type { createTantivyCandidateStore } from "./tantivy.ts";
@@ -26,6 +30,14 @@ function option(name: string, fallback: number, min = 1) {
 }
 const rooms = option("CHAT_BENCH_ROOMS", 100), perRoom = option("CHAT_BENCH_PER_ROOM", 200_000);
 const samples = option("CHAT_BENCH_SAMPLES", 24), timeoutMs = option("CHAT_BENCH_TIMEOUT_MS", 600_000);
+const backendNames: Backend[] = ["sql", "pg_trgm", "tantivy"];
+const selection = process.env.CHAT_BENCH_BACKEND;
+const backends = backendNames.filter(backend => !selection || backend === selection);
+assert.ok(backends.length, "CHAT_BENCH_BACKEND must be sql, pg_trgm or tantivy");
+const scopeChoice = process.env.CHAT_BENCH_SCOPE;
+const scopes = ["room", "all"].filter(scope => !scopeChoice || scope === scopeChoice);
+assert.ok(scopes.length, "CHAT_BENCH_SCOPE must be room or all");
+const privateTerm = "privatebenchmarkprobe";
 const decimal = (value: number) => Number(value.toFixed(2));
 function distribution(values: number[]) {
   assert.ok(values.length);
@@ -34,14 +46,35 @@ function distribution(values: number[]) {
   return { p50Ms: percentile(.50), p95Ms: percentile(.95), p99Ms: percentile(.99), maxMs: decimal(times.at(-1)!) };
 }
 
+// The HTTP request deadline applies to both headers and body, including a slow query's first byte.
+async function requestJson<T>(name: string, url: URL, method: "POST" | "PATCH", headers: Headers, payload: string | Buffer): Promise<T> {
+  const start = performance.now();
+  try {
+    const response = await new Promise<IncomingMessage>((resolve, reject) => {
+      const call = request(url, { method, headers, signal: AbortSignal.timeout(timeoutMs) }, resolve);
+      call.on("error", reject);
+      call.end(payload);
+    });
+    response.setEncoding("utf8");
+    let body = "";
+    for await (const chunk of response) body += chunk;
+    assert.equal(response.statusCode, 200, body.slice(0, 250));
+    return JSON.parse(body) as T;
+  } catch (cause) {
+    const elapsedMs = decimal(performance.now() - start);
+    const code = cause && typeof cause === "object" && "code" in cause ? String(cause.code) : undefined;
+    const detail = cause instanceof Error && cause.cause !== undefined ? String(cause.cause) : undefined;
+    report({ event: "request_error", name, elapsedMs, timeoutMs, code, error: String(cause), detail });
+    throw new Error(`${name} failed after ${elapsedMs} ms: ${String(cause)}`, { cause });
+  }
+}
+
 async function sharedImage(address: string, owner: Headers, call: Call) {
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jQ90AAAAASUVORK5CYII=", "base64");
   const { url } = await call<{ url: string }>("drive.upload.start", { name: "chat-benchmark.png", mediaType: "image/png",
     size: png.length, sha256: createHash("sha256").update(png).digest("hex") });
-  const saved = await fetch(new URL(url, address), { method: "PATCH", headers: { ...owner, "Upload-Offset": "0", "content-type": "application/offset+octet-stream" },
-    body: png, signal: AbortSignal.timeout(timeoutMs) });
-  assert.equal(saved.status, 200, "upload benchmark image");
-  const { id } = await saved.json() as { id: string };
+  const { id } = await requestJson<{ id: string }>("upload benchmark image", new URL(url, address), "PATCH",
+    { ...owner, "Upload-Offset": "0", "content-type": "application/offset+octet-stream" }, png);
   await call("drive.access.grant", { id, subject: { kind: "user", id: "reader" }, role: "viewer" });
   return id;
 }
@@ -60,12 +93,13 @@ function expectedPage(fixture: Fixture, term: string, room: string | undefined, 
 }
 
 async function matrix(backend: Backend, fixture: Fixture, read: Call) {
-  for (const scope of ["room", "all"]) {
+  for (const scope of scopes) {
     const room = scope === "room" ? fixture.conversations[0] : undefined;
     for (const [kind, term] of Object.entries(searchTerms)) {
       const input = { conversation: room, query: term, limit: 20 };
       const search = (cursor?: string) => read<Page>("chat.message.search", { ...input, cursor });
       const check = expectedPage(fixture, term, room, 0, 20);
+      report({ event: "query_start", backend, scope, term: kind });
       const first = await search();
       check(first);
       if (first.cursor) expectedPage(fixture, term, room, 20, 20)(await search(first.cursor));
@@ -125,9 +159,8 @@ async function staleCandidate(repository: ChatRepository, term: string, search: 
   assert.deepEqual(page.results, [], "a previously selected candidate lost access while the HTTP search was in flight");
 }
 
-async function liveChecks(backend: Backend, repository: ChatRepository, writer: Call, reader: Call, conversation: string,
+async function liveChecks(backend: Backend, repository: ChatRepository, writer: Call, reader: Call, control: string, conversation: string,
   initialMessages: number, publish: () => Promise<void>) {
-  const { id: control } = await writer<{ id: string }>("chat.conversation.create", { kind: "space", name: "Search permissions " + backend, people: ["reader"] });
   const search = (query: string) => reader<Page>("chat.message.search", { conversation: control, query });
   const send = (room: string, text: string) => writer<ChatMessage>("chat.message.send", { conversation: room, text });
   const recalled = "recallprobe" + backend.replace("_", ""), revoked = "permissionprobe" + backend.replace("_", "");
@@ -215,23 +248,37 @@ async function liveChecks(backend: Backend, repository: ChatRepository, writer: 
 }
 
 test("compare authenticated Chat search against one PostgreSQL corpus", async t => {
+  const save = process.env.CHAT_BENCH_SNAPSHOT_EXPORT, restore = process.env.CHAT_BENCH_SNAPSHOT_IMPORT;
+  assert.ok(!(save && restore), "Choose a snapshot export or import");
   const pg = await startTestPostgres();
   const url = await pg.database().catch(async error => { await pg.stop(); throw error; });
   let repository!: ChatRepository;
   const adapter: ServerModule = { manifest: { id: "chatbench", version: "1.0.0", platform: PLATFORM_API, requires: [CHAT_REPOSITORY], testing: true },
     start(_host, services) { repository = services.get(CHAT_REPOSITORY); return {}; } };
-  const api = await accountsServer(t, { WORKSPACE_MODULES: "organization,authorization,admin,files,drive,chat,chatbench", WORKSPACE_DATABASE: "postgres",
-    WORKSPACE_DATABASE_URL: url, WORKSPACE_TESTING: "1" }, [...installed, adapter]).finally(() => t.after(() => pg.stop()));
+  let data: string | undefined, fixture: Fixture | undefined;
+  let api: Awaited<ReturnType<typeof accountsServer>>;
+  try {
+    if (restore) {
+      data = await mkdtemp(join(tmpdir(), "chat-search-restore-"));
+      const { restoreSnapshot } = await import("./snapshot.ts");
+      const start = performance.now();
+      report({ event: "restore_start", rooms, perRoom });
+      fixture = await restoreSnapshot(restore, url, data);
+      assert.equal(fixture.conversations.length, rooms);
+      assert.equal(fixture.perRoom, perRoom);
+      report({ event: "restore_complete", rooms, perRoom, elapsedMs: decimal(performance.now() - start) });
+    }
+    api = await accountsServer(t, { WORKSPACE_MODULES: "organization,authorization,admin,files,drive,chat,chatbench", WORKSPACE_DATABASE: "postgres",
+      WORKSPACE_DATABASE_URL: url, WORKSPACE_TESTING: "1", ...(data && { WORKSPACE_DATA: data }) }, [...installed, adapter]);
+  } finally {
+    if (data) { const directory = data; t.after(() => removeTestDirectory(directory)); }
+    t.after(() => pg.stop());
+  }
   const address = await api.server.app.listen({ host: "127.0.0.1", port: 0 });
   const ownerSession = await api.person("owner", "owner", "default", 7 * 86400_000);
   function signedIn(headers: Headers): Call {
-    return async <T>(name: string, input: object) => {
-      const response = await fetch(address + "/workspace-api/capabilities/" + name, { method: "POST",
-        headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(input), signal: AbortSignal.timeout(timeoutMs) });
-      const body = await response.text();
-      assert.equal(response.status, 200, name + " " + body.slice(0, 250));
-      return JSON.parse(body) as T;
-    };
+    return <T>(name: string, input: object) => requestJson<T>(name, new URL("/workspace-api/capabilities/" + name, address), "POST",
+      { ...headers, "content-type": "application/json" }, JSON.stringify(input));
   }
   const owner = signedIn(ownerSession), reader = signedIn(await api.person("reader", "member", "default", 7 * 86400_000));
   const database = await openPostgres(url, []);
@@ -239,37 +286,55 @@ test("compare authenticated Chat search against one PostgreSQL corpus", async t 
   let native: Native | undefined, afterSeq = 0;
   async function publish(initial = false) {
     if (!native) return;
+    let submitted = 0, nextProgress = 1_000_000;
     for (;;) {
       const batch = await readCandidateBatch(database.pool, afterSeq, 4096);
       if (!batch.length) break;
       if (initial) await native.append(batch);
       else await native.add(batch);
       afterSeq = batch.at(-1)!.seq;
+      submitted += batch.length;
+      if (initial && submitted >= nextProgress) {
+        const { docs } = await native.stats("default");
+        report({ event: "native_import", submitted, published: docs, afterSeq });
+        nextProgress += 1_000_000;
+      }
     }
     await native.commit();
   }
   try {
-    report({ event: "configuration", rooms, perRoom, samples, timeoutMs, node: process.version });
+    report({ event: "configuration", rooms, perRoom, samples, timeoutMs, backends, scopes, node: process.version });
     await owner("chat.policy.update", { messageTakeBack: "recall" });
-    const imageId = await sharedImage(address, ownerSession, owner);
-    const connection = await database.pool.connect();
-    let progress = -1;
-    const fixture = await seedChatFixture(connection, owner, { rooms, perRoom, imageId, reader: "reader",
-      onBatch(inserted, total) { const step = Math.floor(10 * inserted / total); if (step > progress) { progress = step; report({ event: "seed", inserted, total }); } },
-    }).finally(() => connection.release());
-    const privateSpace = await owner<{ id: string }>("chat.conversation.create", { kind: "space", name: "Private benchmark control", people: [] });
-    await owner("chat.message.send", { conversation: privateSpace.id, text: searchTerms.common + " " + searchTerms.rare });
+    if (!fixture) {
+      const imageId = await sharedImage(address, ownerSession, owner);
+      // Creating a space also calculates the owner's unread totals in every joined space.
+      const privateSpace = await owner<{ id: string }>("chat.conversation.create", { kind: "space", name: "Private benchmark control", people: [] });
+      await owner("chat.message.send", { conversation: privateSpace.id, text: [searchTerms.common, searchTerms.rare, privateTerm].join(" ") });
+      const connection = await database.pool.connect();
+      let progress = -1;
+      fixture = await seedChatFixture(connection, owner, { rooms, perRoom, imageId, reader: "reader",
+        onBatch(inserted, total) { const step = Math.floor(10 * inserted / total); if (step > progress) { progress = step; report({ event: "seed", inserted, total }); } },
+        onIndex(built, total) { report({ event: "corpus_index", built, total }); },
+      }).finally(() => connection.release());
+    }
+    report({ event: "corpus_verified", rooms: fixture.conversations.length, perRoom: fixture.perRoom, messages: rooms * perRoom });
+    if (save) {
+      const { saveSnapshot } = await import("./snapshot.ts");
+      report({ event: "snapshot_start", messages: rooms * perRoom });
+      await saveSnapshot(save, url, api.data, fixture);
+      report({ event: "snapshot_saved", messages: rooms * perRoom });
+      return;
+    }
     const { rows: sample } = await database.pool.query<{ event_id: string }>(
       "SELECT event_id FROM chat_provider_events WHERE workspace_id='default' AND event_type='message' ORDER BY seq DESC LIMIT 51");
     const events = sample.map(row => row.event_id);
     report({ event: "message_lookup", editIndex: false, plan: await measureMessageLookup(database.pool, events) });
 
-    const backends = ["sql", "pg_trgm", "tantivy"] as const;
     for (const backend of backends) {
       const start = performance.now();
       if (backend === "pg_trgm") await installTrigram(database.pool);
       if (backend === "tantivy") {
-        await database.pool.query("DROP INDEX chat_bench_search_trgm");
+        await database.pool.query("DROP INDEX IF EXISTS chat_bench_search_trgm");
         const { createTantivyCandidateStore } = await import("./tantivy.ts");
         native = createTantivyCandidateStore(join(api.data, "chat-benchmark-index"));
         await publish(true);
@@ -286,17 +351,20 @@ test("compare authenticated Chat search against one PostgreSQL corpus", async t 
       report({ event: "backend", backend, buildMs, bytes: await fixtureBytes(database.pool), ...(native && { index: await native.stats("default") }) });
       if (!native) report({ event: "plans", backend, plans: await explainSearchPlans(database.pool, fixture) });
       await matrix(backend, fixture, reader);
+      if (!scopes.includes("all")) continue;
+      assert.deepEqual((await reader<Page>("chat.message.search", { query: privateTerm })).results, [], "a private space's unique term must be hidden");
       const writerId = "writer-" + backend.replace("_", "-");
       const writer = signedIn(await api.person(writerId, "member", "default", 7 * 86400_000));
-      const conversation = fixture.conversations.at(-1 - backends.indexOf(backend) % fixture.conversations.length)!;
+      const { id: control } = await writer<{ id: string }>("chat.conversation.create", { kind: "space", name: "Search permissions " + backend, people: ["reader"] });
+      const conversation = fixture.conversations.at(-1 - backendNames.indexOf(backend) % fixture.conversations.length)!;
       await owner("chat.member.add", { conversation, people: [writerId] });
       const { rows: [room] } = await database.pool.query("SELECT count(*) AS messages FROM chat_messages WHERE workspace_id='default' AND conversation_id=$1 AND notice IS NULL", [conversation]);
-      await liveChecks(backend, repository, writer, reader, conversation, Number(room.messages), publish);
+      await liveChecks(backend, repository, writer, reader, control, conversation, Number(room.messages), publish);
     }
     // This experiment runs only after every timed HTTP request and touches only the disposable database.
     await database.pool.query("CREATE INDEX chat_bench_edit_event ON chat_messages (workspace_id, edit_event) WHERE edit_event IS NOT NULL");
     report({ event: "message_lookup", editIndex: true, plan: await measureMessageLookup(database.pool, events) });
-    report({ event: "complete", cells: 54, samplesPerCell: samples });
+    report({ event: "complete", cells: 9 * scopes.length * backends.length, samplesPerCell: samples });
   } catch (error) {
     report({ event: "failed", error: String(error) });
     throw error;

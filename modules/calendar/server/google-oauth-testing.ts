@@ -80,7 +80,7 @@ export async function fixture(stores?: Stores) {
   };
   const connect = async (id?: string, write?: boolean) => (await run("google.finish", await start(id, write))).accountId as string;
   const view = async () => (await run("externalAccount.list")).accounts[0];
-  return { run, start, connect, state, notes, withdrawn, view, worker, provider };
+  return { run, start, connect, state, notes, withdrawn, view, worker, provider, calendarRepository };
 }
 
 export async function verifyGoogleRecovery(stores?: Stores) {

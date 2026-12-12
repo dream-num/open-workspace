@@ -105,3 +105,26 @@ for (const action of ["externalAccount.disconnect", "provider.delete"]) {
     assert.deepEqual(withdrawn, [notes[0].key]);
   });
 }
+
+for (const path of ["consent", "settings"]) {
+  test(path + " keeps the private mirror paused across an interrupted write downgrade and a later upgrade", async () => {
+    const { run, connect, calendarRepository, view } = await fixture();
+    const accountId = await connect();
+    await run("google.sync", { accountId, enabled: true, calendarId: "secondary" });
+    const write = (enabled: boolean) => path === "consent" ? connect(accountId, enabled)
+      : run("externalAccount.update", { id: accountId, userWriteEnabled: enabled });
+    const transaction = calendarRepository.atomically;
+    calendarRepository.atomically = async () => { throw Error("mirror unavailable"); };
+    await assert.rejects(write(false), /mirror unavailable/);
+    assert.equal((await view()).userWriteEnabled, false);
+    assert.equal((await view()).meetingSyncEnabled, false);
+    await assert.rejects(write(true), /mirror unavailable/);
+    calendarRepository.atomically = transaction;
+    await write(true);
+    assert.equal((await view()).canWrite, true);
+    assert.equal((await view()).meetingSyncEnabled, false);
+    await assert.rejects(run("google.sync", { accountId }), /Enable private meeting/);
+    await run("google.sync", { accountId, enabled: true });
+    assert.equal((await view()).meetingSyncEnabled, true);
+  });
+}

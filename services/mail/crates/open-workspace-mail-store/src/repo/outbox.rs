@@ -1069,6 +1069,8 @@ impl MailStore {
         for entry in &entries {
             let status = match entry.state {
                 OutboxState::Queued => DeliveryStatus::Queued,
+                // A worker has claimed the first attempt but has no SMTP outcome yet.
+                OutboxState::Sending if entry.attempt_count == 0 => DeliveryStatus::Queued,
                 OutboxState::Sending | OutboxState::Retrying => DeliveryStatus::Retrying,
                 OutboxState::Accepted => DeliveryStatus::Accepted,
                 OutboxState::Bounced | OutboxState::Expired => DeliveryStatus::Bounced,

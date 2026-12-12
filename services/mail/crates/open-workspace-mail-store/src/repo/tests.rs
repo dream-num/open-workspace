@@ -14,8 +14,8 @@ use open_workspace_mail_model::api::{
 };
 use open_workspace_mail_model::events::NoopMailEventSink;
 use open_workspace_mail_model::{
-    blob_key_for_sha256, ErrorCode, FolderRole, MailboxKind, MailboxStatus, OutboxState,
-    OutgoingDraft,
+    blob_key_for_sha256, DeliveryStatus, ErrorCode, FolderRole, MailboxKind, MailboxStatus,
+    OutboxState, OutgoingDraft,
 };
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -864,6 +864,22 @@ async fn run_full_store_suite(store: &MailStore) {
         .unwrap();
     assert_eq!(claimed.len(), 1);
     assert_eq!(claimed[0].state, OutboxState::Sending);
+    let query = DeliverySearchQuery {
+        workspace_id: "ws-1".to_string(),
+        sender: None,
+        recipient: None,
+        message_id: None,
+        send_id: Some("send-1".to_string()),
+        after: None,
+        before: None,
+        limit: None,
+        cursor: None,
+    };
+    let first = store.search_delivery(&query).await.unwrap();
+    let recipient = &first.items[0].recipients[0];
+    assert_eq!(recipient.status, DeliveryStatus::Queued);
+    assert_eq!(recipient.tries, Some(0));
+    assert_eq!(recipient.reason, None);
     // Still leased -> second claim returns empty
     assert!(store
         .claim_outbox_batch("node-b", 10_000, 60_000, 10)
@@ -878,23 +894,32 @@ async fn run_full_store_suite(store: &MailStore) {
     assert_eq!(reclaimed.len(), 1);
     assert_eq!(reclaimed[0].lease_owner.as_deref(), Some("node-b"));
     store
-        .mark_outbox_delivered(&reclaimed[0].id, "mx.remote.org", 250, "250 OK", 71_000)
+        .reschedule_outbox(
+            &reclaimed[0].id,
+            1,
+            80_000,
+            Some("mx.remote.org"),
+            Some(451),
+            "451 Try later",
+            71_000,
+        )
         .await
         .unwrap();
-    let dsr = store
-        .search_delivery(&DeliverySearchQuery {
-            workspace_id: "ws-1".to_string(),
-            sender: None,
-            recipient: None,
-            message_id: None,
-            send_id: Some("send-1".to_string()),
-            after: None,
-            before: None,
-            limit: None,
-            cursor: None,
-        })
+    let retry = store
+        .claim_outbox_batch("node-b", 80_000, 60_000, 10)
         .await
         .unwrap();
+    assert_eq!(retry.len(), 1);
+    let pending = store.search_delivery(&query).await.unwrap();
+    let recipient = &pending.items[0].recipients[0];
+    assert_eq!(recipient.status, DeliveryStatus::Retrying);
+    assert_eq!(recipient.tries, Some(1));
+    assert_eq!(recipient.reason.as_deref(), Some("451 Try later"));
+    store
+        .mark_outbox_delivered(&retry[0].id, "mx.remote.org", 250, "250 OK", 81_000)
+        .await
+        .unwrap();
+    let dsr = store.search_delivery(&query).await.unwrap();
     assert_eq!(dsr.items.len(), 1);
     assert_eq!(dsr.items[0].state, OutboxState::Accepted);
 

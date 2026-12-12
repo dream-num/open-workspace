@@ -51,3 +51,33 @@ test("Chat candidates preserve literal substring matching, recency and recall ac
   await check(["edited"]);
   assert.equal((await store.stats("w")).docs, rows.filter(row => row.workspace === "w").length);
 });
+
+test("concurrent Chat searches stay ordered while new batches publish", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "chat-tantivy-write-"));
+  const store = createTantivyCandidateStore(directory);
+  t.after(async () => {
+    try { await store.close(); } finally { await rm(directory, { recursive: true, force: true }); }
+  });
+  const append = async (seq: number) => {
+    await store.add([{ workspace: "w", room: "r", eventId: String(seq), seq, searchText: "shared text" }]);
+    await store.commit();
+  };
+  await append(1);
+  let done = false;
+  async function write() {
+    try {
+      for (let i = 2; i <= 18; i++) await append(i);
+    } finally { done = true; }
+  }
+  async function observe() {
+    let last = 0;
+    do {
+      const [latest] = await store.searchProviderEvents("w", ["r"], ["shared"], undefined, 1);
+      assert.ok(latest.seq >= last);
+      last = latest.seq;
+    } while (!done);
+  }
+  const results = await Promise.allSettled([write(), observe(), observe(), observe()]);
+  for (const result of results) if (result.status === "rejected") throw result.reason;
+  assert.equal((await store.stats("w")).docs, 18);
+});

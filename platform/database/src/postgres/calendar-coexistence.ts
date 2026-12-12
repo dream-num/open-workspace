@@ -158,5 +158,5 @@ export function postgresCalendarCoexistence(database: PostgresDatabase): Calenda
       );
       return res.rowCount ?? 0;
     },
-  }, { joinMethods: ["googleEventLinks", "putGoogleEventLink", "removeGoogleEventLink"] });
+  }, { joinMethods: ["externalAccounts", "providerConnection", "googleEventLinks", "putGoogleEventLink", "removeGoogleEventLink"] });
 }

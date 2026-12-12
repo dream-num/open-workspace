@@ -113,5 +113,5 @@ export function sqliteCalendarCoexistence(database: SqliteDatabase): CalendarCoe
     },
     clearExternalBusyForAccount: (workspace, accountId) => void clearBusy.run(workspace, accountId),
     pruneExpiredBusySpans: (workspace, now) => pruneBusy.run(workspace, now).changes,
-  }, { joinMethods: ["googleEventLinks", "putGoogleEventLink", "removeGoogleEventLink"] });
+  }, { joinMethods: ["externalAccounts", "providerConnection", "googleEventLinks", "putGoogleEventLink", "removeGoogleEventLink"] });
 }

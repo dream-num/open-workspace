@@ -1049,8 +1049,16 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
 
   const starLabel = t(view.starred ? "chat.unstar" : "chat.star");
   const pinLabel = t(view.pinned ? "chat.unpinConversation" : "chat.pinConversation");
-  const notificationsSilent = roomPaused || view.muted || view.notify === "none";
-  const notificationStatus = view.muted || view.notify === "none" ? "chat.notificationsOff" : "chat.notificationsPaused";
+  const notificationsOff = view.muted || view.notify === "none";
+  let resumeTime: string | undefined;
+  if (!notificationsOff && roomPaused && view.conversationPausedUntil) {
+    const day = displayFormats()?.day ?? dayIn(deviceTimeZone());
+    const until = view.conversationPausedUntil;
+    resumeTime = day(until) === day(Date.now()) ? formatTime(until)
+      : displayDate(until, locale, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  }
+  const notificationStatus = notificationsOff ? t("chat.notificationsOff")
+    : resumeTime ? t("chat.notificationsPaused", { time: resumeTime }) : undefined;
   return <section className={`ch-panel ch-conversation ${openThread ? "with-thread" : ""}`} aria-label={name}>
     <header className="ch-conversation-head" data-kind={view.kind}>
       <a className="ch-icon-button ch-back" href="#/chat" aria-label={t("chat.backHome")} title={t("chat.backHome")}><ArrowLeft size={20}/></a>
@@ -1101,9 +1109,9 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
         </>}
         <Popover className="ch-menu ch-conversation-menu" label={t("chat.moreOptions")} icon={<EllipsisVertical size={20}/>}>
           <div className="ch-menu-shortcuts">
-            <button type="button" aria-haspopup="dialog" aria-description={notificationsSilent ? t(notificationStatus) : undefined}
-              title={t(notificationsSilent ? notificationStatus : "chat.notifications")} onClick={() => setDialog("notifications")}>
-              {notificationsSilent ? <BellOff size={18}/> : <Bell size={18}/>}<span>{t("chat.notificationsShortcut")}</span>
+            <button type="button" aria-haspopup="dialog" aria-description={notificationStatus}
+              title={notificationStatus ?? t("chat.notifications")} onClick={() => setDialog("notifications")}>
+              {notificationsOff ? <BellOff size={18}/> : resumeTime ? <Clock3 size={18}/> : <Bell size={18}/>}<span>{t("chat.notificationsShortcut")}</span>
             </button>
             <button type="button" aria-label={starLabel} title={starLabel} aria-pressed={!!view.starred} disabled={savingShortcut} onClick={event => { event.stopPropagation(); void saveShortcut("starred", !view.starred); }}>
               <Star size={18} filled={view.starred}/><span>{t(view.starred ? "chat.starred" : "chat.star")}</span>
@@ -1112,6 +1120,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
               <Pin size={18} filled={view.pinned}/><span>{t(view.pinned ? "chat.pinned" : "chat.pin")}</span>
             </button>}
           </div>
+          {notificationStatus && <div className="ch-notification-status" aria-hidden>{notificationStatus}</div>}
           <ConversationMenuGroup label={t("chat.people")} icon={<Users size={18}/>}>
             <button type="button" onClick={() => setDialog("members")}>{t("chat.viewMembers")}</button>
             {view.kind !== "ephemeral" && <button type="button" disabled={!view.may.addMembers.allowed} title={refused(view.may.addMembers)} onClick={() => setDialog("add")}>{t("chat.addPeople")}</button>}
@@ -1261,7 +1270,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
     {ask && !view.mentionableOrganizationAgents?.some(agent => agent.id === ask) && <Dialog title={t("chat.spaceQuestion.unavailable")} onClose={() => askRoute()}>
       <div className="dialog-actions"><button type="button" className="text-button" onClick={() => askRoute()}>{t("chat.close")}</button></div>
     </Dialog>}
-    {dialog === "notifications" && <NotificationsDialog conversation={view} pauseDurations={pauseDurations} pausedUntil={roomPaused ? view.conversationPausedUntil : undefined} onClose={() => setDialog(undefined)} onSaved={() => { setDialog(undefined); void refreshView(); onChanged(); }}/>}
+    {dialog === "notifications" && <NotificationsDialog conversation={view} pauseDurations={pauseDurations} resumeTime={resumeTime} onClose={() => setDialog(undefined)} onSaved={() => { setDialog(undefined); void refreshView(); onChanged(); }}/>}
     {dialog === "apps" && view.may.enableApps.allowed && <Dialog title={t("chat.appsAndIntegrations")} onClose={() => setDialog(undefined)}>
       <div className="ch-app-list">
         {view.mentionableConnectors.map(app => <div key={app.id}><strong>{app.name}</strong><p>{app.description}</p></div>)}

@@ -14,12 +14,12 @@ interface ChatIndex {
   close(): Promise<void>;
 }
 
-// A benchmark build is local to this checkout. Released Knowledge bindings do not expose ChatIndex.
+// The isolated benchmark uses the same binding as a joined Chat search replica.
 export function createChatIndexStore(directory: string) {
   const { ChatIndex } = createRequire(import.meta.url)("../../engines/search/search.node") as {
     ChatIndex?: new (directory: string) => ChatIndex;
   };
-  assert.ok(ChatIndex, "Build ow-engine-search with --features chat-bench");
+  assert.ok(ChatIndex, "Build the current ow-engine-search binding");
   const Binding = ChatIndex;
   const indexes = new Map<string, ChatIndex>();
 

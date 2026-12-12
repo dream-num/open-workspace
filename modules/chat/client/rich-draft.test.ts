@@ -17,6 +17,12 @@ test("CHAT-010: rendered positions exclude markup and preserve code, lists and l
   assert.equal(styled(readRich({ text: "2*3*4 snake_case_name", picked: [] })), false);
 });
 
+test("CHAT-010: empty and unfinished code fences remain editable while typing", () => {
+  for (const text of ["```", "```\n", "```\n*literal*", "```\n```", "```\n\n```"]) {
+    assert.equal(readRich({ text, picked: [] }).text, text);
+  }
+});
+
 test("CHAT-011: edits across styled text preserve only untouched mention identities", () => {
   const text = "🚀 *Ready* @all";
   const visible = readRich({ text, picked: [{ start: text.indexOf("@"), length: 4 }] });

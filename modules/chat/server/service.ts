@@ -2865,7 +2865,7 @@ export function createChat(deps: ChatDeps) {
     async send(context: ExecutionContext, input: { conversation: string; text?: string; thread?: string; quote?: string; mentions?: Mention[]; everyone?: boolean; files?: string[]; links?: StoredResourceLink[]; meeting?: MeetingCard; linkPreview?: OutsideLinkPreview | null; id?: string; share?: SharedRole; clip?: MessageClip }, forwardedAudience?: string[], authorize?: () => Promise<void>) {
       // Every active member admitted by within() may post unless organization policy blocks external messaging.
       const { conversation, member } = await within(context, input.conversation);
-      await emojiService.check(context.workspace, input.text);
+      await emojiService.check(context.workspace, input.text, input.mentions, input.everyone);
       if (conversation.kind === "ephemeral") {
         if (conversation.ephemeralEndedAt !== undefined) {
           throw new WorkspaceError("precondition_failed", "This ephemeral conversation has ended.");
@@ -3112,7 +3112,7 @@ export function createChat(deps: ChatDeps) {
       const stored = await oneMessage(context, conversation, member, input.message);
       if (stored.app || stored.sender !== context.actor.id || stored.notice) throw new WorkspaceError("forbidden", "Only its author edits a message.");
       if (stored.removedAt) throw new WorkspaceError("conflict", "That message was removed.");
-      await emojiService.check(context.workspace, input.text);
+      await emojiService.check(context.workspace, input.text, input.mentions, input.everyone);
       if (stored.voice) throw new WorkspaceError("invalid_input", "A voice message's text is its transcript and cannot be edited. Remove it and record again.");
       await checkPostPermission(context, conversation);
       // CHAT-156: enforce independent admin edit switch and age window on authors' own ordinary messages.

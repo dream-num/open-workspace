@@ -592,6 +592,37 @@ test("CAT-06: people added with no history, the last 20 messages and all of it r
   assert.deepEqual(notices.map((notice) => notice.kind === "added" && [notice.people, notice.history]), [[["bob"], { mode: "none" }], [["mei"], { mode: "last", count: 20 }], [["lee"], { mode: "all" }]]);
 });
 
+test("a conversation pause suppresses only its alerts until the deadline and preserves the notification level", async () => {
+  let now = Date.now();
+  const setup = chatFor(homeserver.url, { "chat.notificationPauseMinutes": ["15", "90", "15", "invalid"] }, { now: () => now });
+  const { call } = setup;
+  const status = await call<{ notificationPauseMinutes: number[] }>("chat.status.get", {}, as("grace"));
+  assert.deepEqual(status.notificationPauseMinutes, [15, 90]);
+  const room = await space(setup, ["grace", "bob"]);
+  const dm = await call<ConversationView>("chat.conversation.create", { kind: "direct", people: ["grace"] }, as("ada"));
+  const grace = as("grace");
+  const view = () => call<ConversationView>("chat.conversation.get", { conversation: room.id }, grace);
+  const send = (conversation: string) => call("chat.message.send", { conversation, text: "hello" }, as("ada"));
+  const alerts = () => setup.of("chat.notification.created").filter(event => event.subject === "grace").map(event => (event.data as { conversation: string }).conversation);
+  const until = now + 60_000;
+  await call("chat.preference.update", { conversation: room.id, notify: "all", conversationPausedUntil: until }, grace);
+  assert.equal((await view()).conversationPausedUntil, until);
+  await send(room.id);
+  await send(dm.id);
+  now = until - 1;
+  await send(room.id);
+  assert.deepEqual(alerts(), [dm.id]);
+  now = until;
+  assert.equal((await view()).conversationPausedUntil, undefined);
+  assert.equal((await view()).notify, "all");
+  await send(room.id);
+  assert.deepEqual(alerts(), [dm.id, room.id]);
+  await call("chat.preference.update", { conversation: room.id, conversationPausedUntil: now + 60_000 }, grace);
+  await call("chat.preference.update", { conversation: room.id, conversationPausedUntil: null }, grace);
+  await send(room.id);
+  assert.deepEqual(alerts(), [dm.id, room.id, room.id]);
+});
+
 test("CAT-22 and CAT-24: direct messages, mentions and followed replies notify by the person's settings; plain space messages only mark unread", async () => {
   const setup = chatFor(homeserver.url);
   const { call } = setup;

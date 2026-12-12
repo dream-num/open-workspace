@@ -189,7 +189,7 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
         await store.holdMentionMarks(workspace, conversation.id, message.id, [member.user], deps.now());
         await publish(MENTION_ALERT_REQUESTED, { conversation: conversation.id, thread: thread || null, message: message.id, person: member.user }, conversation.id);
       }
-      if (!reason || ((await store.pausedUntil(workspace, member.user)) ?? 0) > deps.now()) continue;
+      if (!reason || (member.conversationPausedUntil ?? 0) > deps.now() || ((await store.pausedUntil(workspace, member.user)) ?? 0) > deps.now()) continue;
       const id = randomUUID();
       await store.putNotification({ workspace, id, user: member.user, conversation: conversation.id, thread, message: message.id, position, reason, at: deps.now() });
       await publish("chat.notification.created", { notification: id, conversation: conversation.id, thread: thread || null, message: message.id, reason }, member.user);
@@ -346,10 +346,10 @@ export async function raiseMentionAlert(store: ChatRepository, deps: Pick<Projec
 }
 
 /** Whether a mention alerts this member now: not where they muted the conversation, chose None there or paused notifications. */
-async function alerts(store: ChatRepository, now: () => number, message: StoredMessage, member: Pick<StoredMember, "user" | "notify" | "muted">) {
+async function alerts(store: ChatRepository, now: () => number, message: StoredMessage, member: Pick<StoredMember, "user" | "notify" | "muted" | "conversationPausedUntil">) {
   const conversation = await store.conversation(message.workspace, message.conversation);
   return Boolean(conversation && notificationReason({ kind: conversation.kind, notify: member.notify, muted: member.muted, mentioned: true, reply: Boolean(message.thread), following: true }))
-    && ((await store.pausedUntil(message.workspace, member.user)) ?? 0) <= now();
+    && (member.conversationPausedUntil ?? 0) <= now() && ((await store.pausedUntil(message.workspace, member.user)) ?? 0) <= now();
 }
 
 /**

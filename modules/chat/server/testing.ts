@@ -24,6 +24,26 @@ const message = (id: string, position: number, change: Partial<StoredMessage> = 
 });
 
 export function chatRepositoryContract(name: string, make: () => ChatRepository | Promise<ChatRepository>) {
+  test(`${name}: organization emoji are private until approved and published names stay reserved`, async () => {
+    const store = await make();
+    const item = { id: "one", name: "team", status: "pending" as const, creator: "ada", blob: "one.gif" };
+    assert.equal(await store.addEmoji("default", item), true);
+    assert.equal(await store.addEmoji("default", { ...item, id: "two" }), false);
+    assert.deepEqual(await store.emojis("default", "bob", false), []);
+    assert.equal((await store.emojis("default", "ada", false))[0].name, "team");
+    assert.equal((await store.emojis("default", "bob", true))[0].status, "pending");
+    assert.equal(await store.reviewEmoji("other", item.id, "approve"), undefined);
+    assert.equal((await store.reviewEmoji("default", item.id, "approve"))?.status, "approved");
+    assert.equal(await store.reviewEmoji("default", item.id, "reject"), undefined);
+    assert.equal((await store.emojis("default", "bob", false))[0].name, item.name);
+    assert.equal((await store.reviewEmoji("default", item.id, "remove"))?.status, "removed");
+    assert.equal(await store.emoji("default", item.name), undefined);
+    assert.equal(await store.addEmoji("default", { ...item, id: "three" }), false);
+    assert.equal(await store.addEmoji("other", item), true);
+    assert.equal((await store.reviewEmoji("other", item.id, "reject"))?.blob, item.blob);
+    assert.equal(await store.addEmoji("other", { ...item, id: "new" }), true);
+  });
+
   test(`${name}: a space keeps its agent, found by its appointment and its appointer, and what it is given stays when the appointment ends`, async () => {
     const store = await make();
     for (const id of ["c1", "c2", "c3"]) await store.putConversation(conversation(id));

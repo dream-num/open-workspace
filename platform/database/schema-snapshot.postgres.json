@@ -1,7 +1,7 @@
 {
   "engine": "postgres",
-  "lastMigrationId": 845,
-  "migrationCount": 343,
+  "lastMigrationId": 847,
+  "migrationCount": 345,
   "migrations": {
     "1": {
       "name": "files",
@@ -1374,9 +1374,17 @@
     "845": {
       "name": "native mail full-text search indexes for SQLite FTS5 and PostgreSQL GIN",
       "sha256": "bededeb44fc2c8a5de22aa363928acae9c3c4b30203c66a7c646513db0da3a7c"
+    },
+    "846": {
+      "name": "chat: organization emoji submissions and approvals",
+      "sha256": "bd22fc4e601d9f3b5e547c1794bb977e9903be12d20756a52a85b306a092c2a0"
+    },
+    "847": {
+      "name": "chat: pause notifications for one conversation member",
+      "sha256": "8826a1ad51da9dc677f76f85c97f2d75a83dde981db70945e9af83bc2c25c654"
     }
   },
-  "migrationsHash": "4660b33fc78067ec2e80cfa0e3f2bfb2db6f4452980930a819b5a81115fd417b",
+  "migrationsHash": "0224686f741830c27367aa5768e4feb62591ad1b711f64ebd62adb659aa76e74",
   "schemaVersion": 1,
   "tables": {
     "account_links": {
@@ -11254,6 +11262,76 @@
       ],
       "uniqueConstraints": []
     },
+    "chat_emojis": {
+      "columns": {
+        "blob_key": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "creator": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "name": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 2,
+          "type": "text"
+        },
+        "status": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 1,
+          "type": "text"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {},
+      "primaryKey": [
+        "workspace_id",
+        "name"
+      ],
+      "uniqueConstraints": [
+        [
+          "workspace_id",
+          "id"
+        ]
+      ]
+    },
     "chat_files": {
       "columns": {
         "conversation_id": {
@@ -11821,6 +11899,13 @@
           "notNull": true,
           "primaryKey": 0,
           "type": "text"
+        },
+        "paused_until": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "bigint"
         },
         "pinned_at": {
           "default": null,

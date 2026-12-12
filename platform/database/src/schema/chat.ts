@@ -1,6 +1,6 @@
 import type { HistoryGrant, MeetingCard, MessageClip, Notice, OutsideLinkPreview, SpaceSettings } from "@open-workspace/chat-contracts";
 import type {
-  ChatRepository, StoredForwardRule, Follow, ReadPosition, StoredConversation, StoredEphemeralConfig, StoredMember, StoredMessage, StoredNotification, StoredReaction, StoredSpaceAgent, StoredVoice,
+  ChatRepository, StoredEmoji, StoredForwardRule, Follow, ReadPosition, StoredConversation, StoredEphemeralConfig, StoredMember, StoredMessage, StoredNotification, StoredReaction, StoredSpaceAgent, StoredVoice,
   UnpromptedMessage, ThreadResolution, StoredFaq, AnswerFeedback, DigestSubscriber, StoredDecision, StoredDigest,
   StoredTodoReminder, StoredTodoPreference, StoredTodoWeekly, StoredSpaceMeeting,
   StoredPin, PendingWelcome, StoredFlag, StoredInactiveProposal, MemberActivity,
@@ -724,6 +724,19 @@ const chatConversationAvatar = `
   ALTER TABLE chat_conversations ADD COLUMN avatar_key TEXT;
 `;
 
+const customEmoji = `
+  CREATE TABLE chat_emojis (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    creator TEXT NOT NULL,
+    status TEXT NOT NULL,
+    blob_key TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, name),
+    UNIQUE (workspace_id, id)
+  );
+`;
+
 export const chatMigrations: Migration[] = [
   { id: 110, name: "chat: conversations, members, the index of messages, reads and notifications", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   { id: 111, name: "chat: track in-flight edits while retention runs", sqlite: guardEdits, postgres: guardEdits },
@@ -755,10 +768,12 @@ export const chatMigrations: Migration[] = [
   { id: 830, name: "chat: marks of a mention held back until its person is told (MN1)", sqlite: mentionHolds("INTEGER"), postgres: mentionHolds("BIGINT") },
   { id: 833, name: "chat: custom cover avatar key on group conversations and spaces", sqlite: chatConversationAvatar, postgres: chatConversationAvatar },
   { id: 834, name: "chat: a video message's description with its message (VM1)", sqlite: clip, postgres: clip },
+  { id: 846, name: "chat: organization emoji submissions and approvals", sqlite: customEmoji, postgres: customEmoji },
+  { id: 847, name: "chat: pause notifications for one conversation member", sqlite: "ALTER TABLE chat_members ADD COLUMN paused_until INTEGER;", postgres: "ALTER TABLE chat_members ADD COLUMN paused_until BIGINT;" },
 ];
 
 /** The tables, in an order that keeps their references, for moving an installation between databases. */
-export const chatTables = ["chat_mention_holds", "chat_forward_rules", "chat_forward_operations", "chat_forward_deliveries", "chat_conversations", "chat_members", "chat_counters", "chat_messages", "chat_mentions", "chat_files", "chat_reactions", "chat_reads",
+export const chatTables = ["chat_emojis", "chat_mention_holds", "chat_forward_rules", "chat_forward_operations", "chat_forward_deliveries", "chat_conversations", "chat_members", "chat_counters", "chat_messages", "chat_mentions", "chat_files", "chat_reactions", "chat_reads",
   "chat_follows", "chat_notifications", "chat_pauses", "chat_streams", "chat_upload_folders", "chat_space_agents", "chat_agent_unprompted", "chat_thread_resolutions", "chat_agent_faq", "chat_agent_feedback",
   "chat_digest_subscribers", "chat_agent_digests", "chat_agent_decisions", "chat_agent_todo_reminders", "chat_space_todo_prefs", "chat_agent_todo_weekly", "chat_agent_meetings", "chat_pins", "chat_welcome_pending", "chat_agent_flags", "chat_agent_inactive",
   "chat_polls", "chat_poll_votes", "chat_poll_receipts", "chat_poll_anon_votes", "chat_surveys", "chat_survey_receipts", "chat_survey_responses", "chat_standups", "chat_standup_rounds", "chat_standup_prompts", "chat_invitations",
@@ -793,13 +808,14 @@ const memberRow = (row: Row): StoredMember => ({
   workspace: String(row.workspace_id), conversation: String(row.conversation_id), user: String(row.user_id), role: row.role as StoredMember["role"],
   state: row.state as StoredMember["state"], firstPosition: Number(row.first_position), history: JSON.parse(String(row.history)) as HistoryGrant,
   ...(row.added_by !== null ? { addedBy: String(row.added_by) } : {}), addedAt: Number(row.added_at), notify: row.notify as StoredMember["notify"],
+  ...(row.paused_until != null ? { conversationPausedUntil: Number(row.paused_until) } : {}),
   muted: Boolean(Number(row.muted)), starred: Boolean(Number(row.starred)),
   ...(row.pinned_at !== undefined && row.pinned_at !== null ? { pinnedAt: Number(row.pinned_at) } : {}),
   clearedBeforePosition: Number(row.cleared_before_position ?? 0),
   changedAt: Number(row.changed_at),
 });
 const conversationMemberSelect = `SELECT c.*, m.conversation_id, m.user_id, m.role, m.state, m.first_position, m.history,
-    m.added_by, m.added_at, m.notify, m.muted, m.starred, m.pinned_at, m.cleared_before_position, m.changed_at AS member_changed_at
+    m.added_by, m.added_at, m.notify, m.muted, m.paused_until, m.starred, m.pinned_at, m.cleared_before_position, m.changed_at AS member_changed_at
   FROM chat_conversations c JOIN chat_members m ON m.workspace_id = c.workspace_id AND m.conversation_id = c.id`;
 const conversationMemberRow = (row: Row) => ({ conversation: conversationRow(row), member: memberRow({ ...row, changed_at: row.member_changed_at }) });
 const parseStringArray = (raw: unknown): string[] => {
@@ -846,6 +862,9 @@ const messageRow = (row: Row): StoredMessage => {
   if (row.preview_json != null) message.linkPreview = JSON.parse(String(row.preview_json)) as OutsideLinkPreview;
   return message;
 };
+const emojiRow = (row: Row): StoredEmoji => ({
+  id: String(row.id), name: String(row.name), creator: String(row.creator), blob: String(row.blob_key), status: row.status as StoredEmoji["status"],
+});
 const reactionRow = (row: Row): StoredReaction => ({
   workspace: String(row.workspace_id), conversation: String(row.conversation_id), message: String(row.message_id), user: String(row.user_id),
   emoji: String(row.emoji), eventId: String(row.event_id), at: Number(row.at),
@@ -1620,21 +1639,21 @@ export const chatStatements: ChatStatements = {
     const filters = ["notify = 'all' AND muted = 0"];
     if (users?.length) filters.push(`user_id IN (${list(users)})`);
     const selection = users ? ` AND (${filters.join(" OR ")})` : "";
-    const rows = yield q(`SELECT user_id, notify, muted FROM chat_members WHERE workspace_id = ? AND conversation_id = ? AND state = 'active'${selection}`, workspace, conversation, ...(users ?? []));
+    const rows = yield q(`SELECT user_id, notify, muted, paused_until FROM chat_members WHERE workspace_id = ? AND conversation_id = ? AND state = 'active'${selection}`, workspace, conversation, ...(users ?? []));
     const candidates = wanted && !users ? rows.filter(row => wanted.has(String(row.user_id)) || (row.notify === "all" && !Number(row.muted))) : rows;
-    return candidates.map(row => ({ user: String(row.user_id), notify: row.notify as StoredMember["notify"], muted: Boolean(Number(row.muted)) }));
+    return candidates.map(row => ({ user: String(row.user_id), notify: row.notify as StoredMember["notify"], muted: Boolean(Number(row.muted)), ...(row.paused_until != null ? { conversationPausedUntil: Number(row.paused_until) } : {}) }));
   },
   *memberships(workspace, user) {
     return (yield q("SELECT * FROM chat_members WHERE workspace_id = ? AND user_id = ? ORDER BY conversation_id", workspace, user)).map(memberRow);
   },
   *putMember(entry) {
-    yield q(`INSERT INTO chat_members (workspace_id, conversation_id, user_id, role, state, first_position, history, added_by, added_at, notify, muted, starred, pinned_at, cleared_before_position, changed_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    yield q(`INSERT INTO chat_members (workspace_id, conversation_id, user_id, role, state, first_position, history, added_by, added_at, notify, muted, paused_until, starred, pinned_at, cleared_before_position, changed_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (workspace_id, conversation_id, user_id) DO UPDATE SET role = excluded.role, state = excluded.state, first_position = excluded.first_position,
-        history = excluded.history, added_by = excluded.added_by, added_at = excluded.added_at, notify = excluded.notify, muted = excluded.muted,
+        history = excluded.history, added_by = excluded.added_by, added_at = excluded.added_at, notify = excluded.notify, muted = excluded.muted, paused_until = excluded.paused_until,
         starred = excluded.starred, pinned_at = excluded.pinned_at, cleared_before_position = excluded.cleared_before_position, changed_at = excluded.changed_at`,
     entry.workspace, entry.conversation, entry.user, entry.role, entry.state, entry.firstPosition, JSON.stringify(entry.history), entry.addedBy, entry.addedAt,
-    entry.notify, entry.muted, entry.starred, entry.pinnedAt, entry.clearedBeforePosition ?? 0, entry.changedAt);
+    entry.notify, entry.muted, entry.conversationPausedUntil, entry.starred, entry.pinnedAt, entry.clearedBeforePosition ?? 0, entry.changedAt);
   },
   *nextPosition(workspace) {
     const [row] = yield q(`INSERT INTO chat_counters (workspace_id, value) VALUES (?, 1)
@@ -1879,6 +1898,28 @@ export const chatStatements: ChatStatements = {
     return (yield q(`SELECT * FROM chat_messages m WHERE m.workspace_id = ? AND m.conversation_id = ? AND m.position >= ? AND m.removed_at IS NULL${now !== undefined ? " AND (m.expires_at IS NULL OR m.expires_at > ?)" : ""}
         AND EXISTS (SELECT 1 FROM chat_files x WHERE x.workspace_id = m.workspace_id AND x.message_id = m.id) ${before !== undefined ? "AND m.position < ?" : ""}
       ORDER BY m.position DESC LIMIT ?`, workspace, conversation, from, ...(now !== undefined ? [now] : []), ...(before !== undefined ? [before] : []), limit)).map(messageRow);
+  },
+  *emojis(workspace, viewer, admin) {
+    const rows = yield q(`SELECT * FROM chat_emojis WHERE workspace_id = ? AND
+      (status = 'approved' OR (status = 'pending' AND (creator = ? OR ? = 1))) ORDER BY status DESC, name`, workspace, viewer, admin ? 1 : 0);
+    return rows.map(emojiRow);
+  },
+  *emoji(workspace, name) {
+    const [row] = yield q("SELECT * FROM chat_emojis WHERE workspace_id = ? AND name = ? AND status <> 'removed'", workspace, name);
+    return row && emojiRow(row);
+  },
+  *addEmoji(workspace, emoji) {
+    const rows = yield q(`INSERT INTO chat_emojis (workspace_id, id, name, creator, status, blob_key)
+      VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING RETURNING id`, workspace, emoji.id, emoji.name, emoji.creator, emoji.status, emoji.blob);
+    return rows.length > 0;
+  },
+  *reviewEmoji(workspace, id, action) {
+    // Keep published names reserved so an old message can never acquire a different image.
+    const sql = action === "reject" ? "DELETE FROM chat_emojis" :
+      action === "approve" ? "UPDATE chat_emojis SET status = 'approved'" : "UPDATE chat_emojis SET status = 'removed'";
+    const [row] = yield q(`${sql} WHERE workspace_id = ? AND id = ? AND status = ? RETURNING *`,
+      workspace, id, action === "remove" ? "approved" : "pending");
+    return row && emojiRow(row);
   },
   *reactions(workspace, messages) {
     if (!messages.length) return [];

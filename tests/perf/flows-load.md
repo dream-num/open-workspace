@@ -24,6 +24,12 @@ done
 # Mix one-step runs with 50-step runs.
 FLOW_ORGS=4 FLOW_PEOPLE=32 FLOW_ROUNDS=3 FLOW_CONCURRENCY=32 FLOW_STEPS=50 \
   FLOW_WORKERS=2 node tests/perf/flows-load.mts
+
+# Repeat the long mix at the probe's concurrency ceiling with retained run history.
+for workers in 1 2; do
+  FLOW_ORGS=16 FLOW_PEOPLE=256 FLOW_ROUNDS=4 FLOW_CONCURRENCY=256 FLOW_STEPS=50 FLOW_TRIALS=3 \
+    FLOW_WORKERS=$workers node tests/perf/flows-load.mts
+done
 ```
 
 The [probe](flows-load.mts) creates real membership and session records with the API test factory. Each member creates and activates a private Flow. Within each organization, alternating users get one or `FLOW_STEPS` (default four) `set` steps. Each step copies a request marker. The driver submits `FLOW_PEOPLE × FLOW_ROUNDS` live runs in round-robin order with up to `FLOW_CONCURRENCY` outstanding requests. A new request takes a slot as soon as the API answers. There is no barrier between rounds.
@@ -68,7 +74,7 @@ Separating one worker from the revised API raised median throughput by 22%. A se
 
 Repeating the same three bursts with all 100 members in one organization gave a different result. All 3,600 runs passed. The revised embedded worker, one separate worker and two separate workers completed a median 47.14, 55.01 and 46.84 runs/s respectively. Completion p95 was 5,916, 4,609 and 5,238 ms. Each configuration peaked at two running tasks. Another worker can take over an expired lease but cannot raise the organization's share.
 
-The following skewed workload and 50-step mix each used one measured burst per configuration.
+The skewed workload below used one measured burst per configuration.
 
 | 200 members, 90% from one organization | One worker | Two workers |
 | --- | ---: | ---: |
@@ -79,4 +85,23 @@ The following skewed workload and 50-step mix each used one measured burst per c
 | Completion p95 | 17,879 ms | 16,601 ms |
 | Peak active tasks | 4 | 8 |
 
-The second worker gave smaller organizations faster access to slots in this burst. Aggregate throughput barely changed. In the 50-step mix, both workers together completed 96 runs with 2,448 verified steps and a completion p95 of 1,025 ms.
+The second worker gave smaller organizations faster access to slots in this burst. Aggregate throughput barely changed.
+
+### Longer runs under pressure
+
+In the small 50-step mix, both workers together completed 96 runs with 2,448 verified steps and a completion p95 of 1,025 ms. Raising concurrency to 256 across 16 organizations produced a much larger backlog. Half the people had one-step Flows and half had 50-step Flows. Each burst comprised 1,024 runs and 26,112 steps. An initial burst on each configuration returned 38.46 and 55.20 runs/s for one and two workers respectively.
+
+The table reports a fresh three-burst comparison on the revised build. Each configuration kept the prior bursts' run history. Latencies are medians of the three burst percentiles.
+
+| 256 members, 16 organizations | One worker | Two workers |
+| --- | ---: | ---: |
+| Completed | 3,072 | 3,072 |
+| Runs/s by burst | 33.95, 36.49, 33.68 | 57.48, 54.12, 53.30 |
+| Median runs/s | 33.95 | 54.12 |
+| Admission p95 | 3,980 ms | 3,526 ms |
+| Queue p95 | 14,360 ms | 6,166 ms |
+| Execution p95 | 242 ms | 242 ms |
+| Completion p95 | 18,200 ms | 9,498 ms |
+| Completion p99 | 18,499 ms | 9,657 ms |
+
+For this mix, use two workers when several organizations are backlogged. The second worker raised median throughput by 59% and reduced completion p95 by 48%. The largest drop came from queue time. The observed peak rose from four to eight concurrent tasks while each organization stayed within its share of two. These figures describe the combined change in concurrency and Flow length relative to the shorter workload. They do not isolate the effect of step count alone.

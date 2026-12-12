@@ -17,7 +17,7 @@ export const skinClasses: readonly string[] = [
   "account-footer", "account-footer-action", "account-group", "account-invitation", "account-named", "account-note",
   "account-organization", "account-panel", "account-person", "account-person-details", "account-person-head", "account-person-meta",
   "account-pill", "account-quick", "account-quick-tile", "account-row", "account-row-label", "account-section",
-  "account-section-label", "account-text", "account-tooltip", "account-tooltip-line", "account-tooltip-org", "account-tooltip-person",
+  "account-section-label", "account-setup-count", "account-text", "account-tooltip", "account-tooltip-line", "account-tooltip-org", "account-tooltip-person",
   "account-trigger-name", "active", "agent", "app-dialog", "app-dialog-backdrop", "apps", "apps-card",
   "apps-count", "apps-group", "apps-group-grid", "apps-group-title", "apps-link-mark", "apps-links",
   "apps-panel-actions", "apps-panel-full", "apps-panel-open", "apps-panel-pin", "apps-panel-row", "apps-panels",

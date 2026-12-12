@@ -286,7 +286,7 @@ test("an answer streams, a schema gets JSON that fits it, and tools come back as
 
 test("a use takes the model confirmed for it and never its kind's default; one turned off, without a model, or not built yet is unavailable with the reason", async () => {
   const { service, repository } = await setUp();
-  const unconfigured = { state: "not_configured", reason: "No model that can serve Search is chosen for it. An administrator chooses one in Admin › Apps › AI models › Features." };
+  const unconfigured = { state: "not_configured", reason: "No model that can serve Search is chosen for it. An administrator chooses one in Admin › Apps › AI models and policies › Features." };
   assert.deepEqual(await service.available("knowledge.embedding", context), unconfigured);
   // A default is what Admin proposes when a feature is turned on, not a reason for a use to work (decision 0054).
   await repository.putDefault({ kind: "embedding", model: { connection: "c1", model: "text-embedding-3-small" }, changedAt: 1, changedBy: "ada" });
@@ -298,7 +298,7 @@ test("a use takes the model confirmed for it and never its kind's default; one t
 
   await repository.putUse({ workspace: "default", use: "minutes.summary", enabled: false, fallbacks: [], version: 2, changedAt: 2, changedBy: "ada" });
   const off = await service.available("minutes.summary", context);
-  assert.deepEqual(off, { state: "not_enabled", reason: "Summaries is turned off for your organization. An administrator can turn it on in Admin › Apps › AI models › Features." });
+  assert.deepEqual(off, { state: "not_enabled", reason: "Summaries is turned off for your organization. An administrator can turn it on in Admin › Apps › AI models and policies › Features." });
   await assert.rejects(service.generate(ask(), context), (error: WorkspaceError) => error.code === "not_enabled");
   // Another organization's choice is its own.
   assert.equal((await service.available("minutes.summary", { ...context, workspace: "other" })).state, "not_configured");

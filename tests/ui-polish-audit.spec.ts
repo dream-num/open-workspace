@@ -503,7 +503,7 @@ test.describe("UI polish, layout & interactive health audit", () => {
 
       // 7. Admin AI Models: cycle every tab cleanly
       await hedy.goto(`${ACCOUNTS_PAGE}/#/admin/p/models.ai`);
-      await expect(hedy.getByRole("heading", { name: "AI models", exact: true })).toBeVisible();
+      await expect(hedy.getByRole("heading", { name: "AI models and policies", exact: true })).toBeVisible();
       for (const tabName of ["Connections", "Models", "Features", "Policies", "Usage", "Learning", "Releases"]) {
         const tab = hedy.getByRole("tab", { name: new RegExp(tabName, "i") });
         await tab.click();
@@ -538,7 +538,7 @@ test.describe("UI polish, layout & interactive health audit", () => {
         "#/admin/p/automation.datasync",
         "#/admin/p/console.brand",
       ];
-      let prevAdminHeading = "AI models";
+      let prevAdminHeading = "AI models and policies";
       for (const route of adminRoutes) {
         await hedy.goto(`${ACCOUNTS_PAGE}/${route}`);
         const heading = hedy.locator(".ad-main h1").first();

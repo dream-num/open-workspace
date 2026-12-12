@@ -12,7 +12,7 @@ registerMessages("models", { "en-US": () => import("./messages"), "zh-CN": () =>
  */
 export const modelsPages: AdminPage[] = [
   {
-    id: "models.ai", section: "apps", name: "AI models", messages: "models", order: 30, Page: lazy(() => import("./Models")),
+    id: "models.ai", section: "apps", name: "AI models and policies", messages: "models", order: 30, Page: lazy(() => import("./Models")),
     // The first set-up's models steps (FR1), drawn by the set-up pages beside this page's tabs.
     setup: [
       { step: platformSteps.connection, Step: lazy(() => import("./Setup").then((module) => ({ default: module.Connection }))) },

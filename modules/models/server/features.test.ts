@@ -100,7 +100,7 @@ test("a new deployment starts with every feature off, and a feature that comes l
   assert.deepEqual((await repository.arrivals()).map((entry) => `${entry.feature} ${entry.announced}`), ["chat.dictation false", "chat.voiceTranscripts false", "minutes.notes false"]);
   // The default alone serves nothing: the feature is off.
   assert.deepEqual(await first.calls.service.available("minutes.summary", context), {
-    state: "not_enabled", reason: "Feature minutes.notes is turned off for your organization. An administrator can turn it on in Admin › Apps › AI models › Features.",
+    state: "not_enabled", reason: "Feature minutes.notes is turned off for your organization. An administrator can turn it on in Admin › Apps › AI models and policies › Features.",
   });
 
   const next = await setUp(repository, [minutes, chat, later]);

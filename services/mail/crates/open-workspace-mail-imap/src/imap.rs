@@ -1251,7 +1251,12 @@ impl ImapServer {
                             .await?;
                         }
                         Err(err) => {
-                            write_no(&mut stream, tag, None, &err.message).await?;
+                            let code = if err.message.to_ascii_lowercase().contains("quota") {
+                                Some(Code::OverQuota)
+                            } else {
+                                None
+                            };
+                            write_no(&mut stream, tag, code, &err.message).await?;
                         }
                     }
                 }
@@ -1311,10 +1316,11 @@ impl ImapServer {
                         write_no(&mut stream, tag, None, "Authenticate first").await?;
                         continue;
                     }
-                    let Some(ref sel) = selected else {
+                    let Some(ref mut sel) = selected else {
                         write_no(&mut stream, tag, None, "No mailbox selected").await?;
                         continue;
                     };
+                    self.refresh_selected_flags_in_place(sel).await;
                     if let Some(ref cs) = charset {
                         let s = cs.as_ref().to_ascii_uppercase();
                         if s != "US-ASCII" && s != "UTF-8" {
@@ -1360,8 +1366,10 @@ impl ImapServer {
                             }
                         }
                     }
-                    let modseq_out = if (has_modseq_key || condstore_enabled) && !results.is_empty()
-                    {
+                    if has_modseq_key {
+                        condstore_enabled = true;
+                    }
+                    let modseq_out = if has_modseq_key && !results.is_empty() {
                         NonZeroU64::new(highest_matched_modseq)
                     } else {
                         None
@@ -1387,6 +1395,7 @@ impl ImapServer {
                         write_no(&mut stream, tag, None, "No mailbox selected").await?;
                         continue;
                     };
+                    self.refresh_selected_flags_in_place(sel).await;
                     let changed_since = modifiers.iter().find_map(|m| match m {
                         FetchModifier::ChangedSince(v) => Some(v.get()),
                         FetchModifier::Vanished => None,
@@ -1800,7 +1809,12 @@ impl ImapServer {
                             write_ok(&mut stream, tag, code, "COPY completed").await?;
                         }
                         Err(err) => {
-                            write_no(&mut stream, tag, None, &err.message).await?;
+                            let code = if err.message.to_ascii_lowercase().contains("quota") {
+                                Some(Code::OverQuota)
+                            } else {
+                                None
+                            };
+                            write_no(&mut stream, tag, code, &err.message).await?;
                         }
                     }
                 }
@@ -1894,7 +1908,12 @@ impl ImapServer {
                             write_ok(&mut stream, tag, code, "MOVE completed").await?;
                         }
                         Err(err) => {
-                            write_no(&mut stream, tag, None, &err.message).await?;
+                            let code = if err.message.to_ascii_lowercase().contains("quota") {
+                                Some(Code::OverQuota)
+                            } else {
+                                None
+                            };
+                            write_no(&mut stream, tag, code, &err.message).await?;
                         }
                     }
                 }
@@ -2219,6 +2238,30 @@ impl ImapServer {
             highest_modseq,
             messages,
         })
+    }
+
+    /// Refreshes flags and modseq for UIDs already present in `sel.messages` without
+    /// altering sequence numbers (RFC 3501 §5.2 / §7.4.1 prohibits shifting sequence
+    /// numbers before untagged EXPUNGE is emitted on NOOP/CHECK/EXPUNGE/IDLE).
+    async fn refresh_selected_flags_in_place(&self, sel: &mut SelectedFolder) {
+        let Ok(fresh) = self
+            .store
+            .imap_fetch_uids(&sel.mailbox_id, &sel.folder_id, None)
+            .await
+        else {
+            return;
+        };
+        let fresh_map: HashMap<i64, _> = fresh.into_iter().map(|m| (m.imap_uid, m)).collect();
+        for meta in &mut sel.messages {
+            if let Some(updated) = fresh_map.get(&meta.imap_uid) {
+                meta.is_seen = updated.is_seen;
+                meta.is_flagged = updated.is_flagged;
+                meta.is_draft = updated.is_draft;
+                meta.is_answered = updated.is_answered;
+                meta.modseq = updated.modseq;
+                sel.highest_modseq = sel.highest_modseq.max(updated.modseq);
+            }
+        }
     }
 
     async fn sync_selected(

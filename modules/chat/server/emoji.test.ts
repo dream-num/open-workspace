@@ -55,8 +55,11 @@ test("organization emoji respect upload, review and removal across messages, rea
   assert.equal((await call<ChatEmojiList>("chat.emoji.list", {}, { ...other, channel: "mcp" })).items[0].name, input.name);
   const reacted = await call<ChatMessage>("chat.reaction.add", reaction, { ...other, channel: "mcp" });
   assert.equal(reacted.reactions[0].emoji, token);
+  assert.equal(await chat.emoji.available("acme", token), true);
+  assert.equal(await chat.emoji.available("other", token), false);
   await call("chat.admin.emoji.review", { ...review, action: "remove" }, owner);
   assert.equal(await chat.emoji.read("acme", input.name, "grace", false), undefined);
+  assert.equal(await chat.emoji.available("acme", token), false);
   await call("chat.reaction.remove", reaction, other);
   await assert.rejects(upload(), { code: "conflict" });
   assert.equal(of("chat.emoji.changed").length, 3);

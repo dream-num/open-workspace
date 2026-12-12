@@ -1,4 +1,4 @@
-import { chatPlace, chatRoute, DEFAULT_QUICK_REACTIONS, type ChatInvitationView, type ChatPerson, type ChatSectionView, type ConversationView, type EphemeralPolicy } from "@open-workspace/chat-contracts";
+import { chatPlace, chatRoute, DEFAULT_QUICK_REACTIONS, normalizeQuickReactions, type ChatInvitationView, type ChatPerson, type ChatSectionView, type ConversationView, type EphemeralPolicy } from "@open-workspace/chat-contracts";
 import { snippet } from "@open-workspace/chat-contracts/text";
 import { AccountMenu } from "@open-workspace/client-core/AccountMenu";
 import { AgentAvatar } from "@open-workspace/client-core/AgentAvatar";
@@ -79,7 +79,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
   const refreshStatus = useCallback(() => {
     void chatApi.status().then((answer) => {
       setStatus(answer);
-      if (answer.quickReactions?.length) setQuickReactions(answer.quickReactions.slice(0, 3));
+      setQuickReactions(normalizeQuickReactions(answer.quickReactions));
     }, (failure) => setStatus({ missing: failure instanceof CapabilityRefusal && failure.code !== "not_found" ? failure.message : t("chat.notOnServer") }));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -89,7 +89,10 @@ export default function Chat({ app, route, files }: AppPageProps) {
   const hasMailbox = Boolean(status && "hasMailbox" in status && status.hasMailbox);
   const hasTasks = Boolean(status && "hasTasks" in status && status.hasTasks);
   const onQuickReactionUsed = useCallback((emoji: string) => {
-    setQuickReactions((current) => [emoji, ...current.filter((item) => item !== emoji)].slice(0, 3));
+    setQuickReactions((current) => normalizeQuickReactions([emoji, ...current]));
+  }, []);
+  const onQuickReactionUnavailable = useCallback((emoji: string) => {
+    setQuickReactions(current => current.includes(emoji) ? normalizeQuickReactions(current.filter(item => item !== emoji)) : current);
   }, []);
   // Translation is offered only where a translator serves Chat (CAT-46); the answer belongs to the account it was read for.
   const [translation, setTranslation] = useState<{ scope: string; status: TranslationStatus }>();
@@ -167,7 +170,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
       load();
       void chatApi.preference({}).then((answer) => {
         setPausedUntil(answer.pausedUntil);
-        if (answer.quickReactions?.length) setQuickReactions(answer.quickReactions.slice(0, 3));
+        setQuickReactions(normalizeQuickReactions(answer.quickReactions));
       }, () => {});
     }
   }, [ready, load]);
@@ -584,7 +587,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
           : place.view === "task" ? <TaskView key={JSON.stringify([storage.scope, place.conversation, place.id, membershipVersion])} conversation={place.conversation} id={place.id} me={me}/>
           : place.view === "conversation" ? <Conversation key={JSON.stringify([storage.scope, place.conversation, membershipVersion])} storage={storage} id={place.conversation} thread={place.thread} message={place.message} ask={place.ask} me={me} catalog={files} translation={offered ? { automatic: offered.automatic.value } : undefined}
           pauseDurations={status && "configured" in status ? status.notificationPauseMinutes : undefined} ephemeralPolicy={ephemeralPolicy} onStartEphemeral={(person) => { setEphemeralTarget(person); setDialog("ephemeral"); }}
-          quickReactions={quickReactions} onQuickReactionUsed={onQuickReactionUsed} hasMailbox={hasMailbox} hasTasks={hasTasks}
+          quickReactions={quickReactions} onQuickReactionUsed={onQuickReactionUsed} onQuickReactionUnavailable={onQuickReactionUnavailable} hasMailbox={hasMailbox} hasTasks={hasTasks}
           onLeft={() => { load(); location.hash = "#/chat"; }} onChanged={load}/>
           : place.view === "mentions" ? <MentionsList conversations={conversations ?? []} me={me}/>
           : place.view === "starred" ? <StarredView conversations={conversations} me={me} refreshKey={starredVersion}/>

@@ -42,6 +42,7 @@ test.describe("Chat message toolbar and More menu (LK5: CHAT-139 to CHAT-146)", 
   test("hover toolbar, quick reactions sync, More menu order & keyboard navigation, unread mark, star/unstar, copy link", async () => {
     test.setTimeout(120_000);
     const [, ada, grace] = accounts;
+    const previous = await call<{ quickReactions: string[] }>(ada, "chat.status.get", {});
     const space = await call<ConversationView>(ada, "chat.conversation.create", {
       kind: "space",
       name: `LK5 Toolbar ${Date.now()}`,
@@ -49,6 +50,7 @@ test.describe("Chat message toolbar and More menu (LK5: CHAT-139 to CHAT-146)", 
     });
 
     try {
+      await call(ada, "chat.preference.update", { quickReactions: ["👍", "😂", "❤️"] });
       await openConversation(ada, space.id);
       await send(ada, "Alpha message from Ada");
       await send(ada, "Beta message from Ada");
@@ -165,6 +167,7 @@ test.describe("Chat message toolbar and More menu (LK5: CHAT-139 to CHAT-146)", 
       await grace.getByTestId("chat-starred-messages").getByRole("button", { name: "Unstar" }).first().click();
       await expect(grace.getByTestId("chat-starred-messages")).toContainText("No starred messages yet");
     } finally {
+      await call(ada, "chat.preference.update", { quickReactions: previous.quickReactions });
       await call(ada, "chat.conversation.delete", { conversation: space.id }).catch(() => {});
     }
   });
@@ -432,11 +435,13 @@ test.describe("Chat message toolbar and More menu (LK5: CHAT-139 to CHAT-146)", 
     const room = await call<ConversationView>(ada, "chat.conversation.create", {
       kind: "space", name: `Emoji policy ${Date.now()}`, people: [ids.grace],
     });
+    const previous = await call<{ quickReactions: string[] }>(grace, "chat.status.get", {});
     const name = `wave_${Date.now()}`;
     const token = `:org_${name}:`;
     const frame = "21f904000a0000002c0000000001000100000202440100";
     const gif = Buffer.from("47494638396101000100800000000000ffffff" + frame + frame.replace("4401", "4c01") + "3b", "hex");
     try {
+      await call(grace, "chat.preference.update", { quickReactions: ["👍", "😂", "❤️"] });
       await visit(hedy, "#/admin/p/chat.overview");
       const policy = hedy.getByRole("region", { name: "Chat policies" });
       await policy.getByLabel("Allow members to upload custom emoji").check();
@@ -496,11 +501,33 @@ test.describe("Chat message toolbar and More menu (LK5: CHAT-139 to CHAT-146)", 
       await reactions.getByRole("button", { name: "3D" }).click();
       await reactions.locator('button:has(img[alt=":3d_fire:"])').click();
       await expect(received.locator('.ch-reactions img[alt=":3d_fire:"]')).toHaveJSProperty("naturalWidth", 96);
+      const shortcuts = received.getByTestId("chat-quick-reaction");
+      await received.hover();
+      await expect(shortcuts.locator(`img[alt="${token}"]`)).toHaveJSProperty("naturalWidth", 1);
+      // A single unavailable image must not leak its shortcode or leave a gap in either toolbar.
+      const image = api("chat/emoji/" + name);
+      await grace.route(image, route => route.abort());
+      await openConversation(grace, room.id);
+      await received.hover();
+      await expect(shortcuts).toHaveCount(3);
+      await expect(shortcuts.first().locator('img[alt=":3d_fire:"]')).toBeVisible();
+      await expect(shortcuts.nth(1)).toHaveText("👍");
+      await expect(shortcuts.nth(2)).toHaveText("😂");
+      await grace.unroute(image);
+
       await row.getByRole("button", { name: "Remove" }).click();
       await row.getByRole("button", { name: "Remove" }).click();
       await expect(row).toHaveCount(0);
       expect((await grace.request.get(api("chat/emoji/" + name))).status()).toBe(404);
+      const status = await call<{ quickReactions: string[] }>(grace, "chat.status.get", {});
+      expect(status.quickReactions).toEqual([":3d_fire:", "👍", "😂"]);
+      await openConversation(grace, room.id);
+      await received.hover();
+      await expect(shortcuts).toHaveCount(3);
+      await expect(shortcuts.locator(`img[alt="${token}"]`)).toHaveCount(0);
+      await expect(shortcuts.nth(1)).toHaveText("👍");
     } finally {
+      await call(grace, "chat.preference.update", { quickReactions: previous.quickReactions });
       await call(hedy, "chat.policy.update", { emojiUploads: false, emojiReview: true });
       await call(ada, "chat.conversation.delete", { conversation: room.id }).catch(() => {});
     }

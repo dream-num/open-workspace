@@ -515,6 +515,24 @@ export const DEFAULT_NOTIFICATION_PAUSE_MINUTES = [30, 60, 240, 480] as const;
 /** Google Chat's default three quick-reaction emoji used until a person fills their recent-3 list (CHAT-139). */
 export const DEFAULT_QUICK_REACTIONS = ["👍", "😂", "❤️"] as const;
 
+/** Keep recency order and fill every empty quick slot with a distinct default. */
+export function normalizeQuickReactions(raw: readonly unknown[] = []): string[] {
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== "string") continue;
+    const value = item.trim();
+    if (!value || out.includes(value)) continue;
+    if ((value.startsWith(":") || [...value].length > 8) && !imageEmojiUrl(value)) continue;
+    out.push(value);
+    if (out.length === 3) return out;
+  }
+  for (const fallback of DEFAULT_QUICK_REACTIONS) {
+    if (!out.includes(fallback)) out.push(fallback);
+    if (out.length === 3) break;
+  }
+  return out;
+}
+
 /** Limits for personal custom sidebar sections in Chat. */
 export const CHAT_SECTION_MAX_NAME = 60;
 export const CHAT_SECTION_MAX_COUNT = 50;

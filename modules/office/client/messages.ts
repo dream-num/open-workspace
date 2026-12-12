@@ -3,6 +3,8 @@
 export default {
   "office.comments.attachments": "Attachments",
   "office.comments.unavailableAttachment": "Attachment unavailable",
+  "office.comments.openWithoutPreview": "Preview unavailable. Open {name} in Drive",
+  "office.comments.playVideo": "Play {name}",
   "office.comments.unavailableDocument": "This document is no longer available.",
   "office.comments.removeAttachment": "Remove {name}",
   "office.comments.attachFiles": "Attach files",

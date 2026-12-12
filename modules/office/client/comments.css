@@ -262,19 +262,27 @@
 .ow-office-comment-buttons > [type="submit"]:disabled { background: var(--ow-color-surface-disabled); color: var(--ow-color-on-surface-disabled); cursor: default; }
 
 .office-comment-tools, .office-comment-footer { position: relative; color: var(--ow-color-on-surface); }
-.office-comment-tools ul, .office-comment-reactions, .office-comment-tool-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 0; margin: 4px 0; }
-.office-comment-tools li, .office-comment-attachment a { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; overflow-wrap: anywhere; }
-.office-comment-tools li { padding-inline-start: 6px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); }
+.office-comment-reactions, .office-comment-tool-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 0; margin: 4px 0; }
 .office-comment-tools button, .office-comment-reactions button { display: inline-flex; align-items: center; justify-content: center; min-width: 28px; min-height: 28px; padding: 2px 4px; border: 0; border-radius: var(--ow-radius-8); background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer; }
 .office-comment-tools button:hover, .office-comment-reactions button:hover { background: var(--ow-color-state-hover); }
 .office-comment-reactions button[aria-pressed] { border: 1px solid var(--ow-color-outline-variant); padding-inline: 6px; }
 .office-comment-reactions button[aria-pressed="true"] { background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); }
 .office-comment-tools > .ow-emoji-picker, .office-comment-footer > .ow-emoji-picker { position: relative; inset: auto; display: grid; width: fit-content; max-width: 100%; grid-template-columns: repeat(6, minmax(24px, 1fr)); }
 .office-comment-tools .ow-emoji-picker button, .office-comment-footer .ow-emoji-picker button { width: 100%; }
-.office-comment-attachments, .office-comment-attachment { display: grid; gap: 4px; }
-.office-comment-attachments { margin-block: 6px; }
-.office-comment-attachment a { width: fit-content; color: var(--ow-color-primary); }
-.office-comment-attachment img, .office-comment-attachment video { display: block; max-width: 100%; max-height: 160px; border-radius: var(--ow-radius-8); }
+.office-comment-attachments { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0; padding: 0; list-style: none; }
+.office-comment-file, .office-comment-attachments li { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; overflow-wrap: anywhere; }
+.office-comment-file { color: var(--ow-color-primary); }
+.office-comment-file svg { flex-shrink: 0; }
+.office-comment-attachments li { position: relative; }
+.office-comment-attachments li:not(:has(.office-comment-media)) { padding-inline-start: 6px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); }
+.office-comment-media { position: relative; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; width: 96px; height: 64px; max-width: 100%; overflow: hidden; border-radius: var(--ow-radius-8); background: var(--ow-color-surface-container); }
+.office-comment-media img, .office-comment-media video { display: block; width: 100%; height: 100%; object-fit: cover; }
+.office-comment-media.is-playing { width: 240px; height: auto; aspect-ratio: 16 / 9; background: #000; }
+.office-comment-media.is-playing video { object-fit: contain; }
+.office-comment-media > .office-comment-play { position: absolute; inset: 0; display: grid; place-items: center; padding: 0; border: 0; border-radius: inherit; background: transparent; color: #fff; cursor: pointer; }
+.office-comment-media > .office-comment-play svg { box-sizing: content-box; padding: 4px; border-radius: 50%; background: rgb(0 0 0 / 64%); }
+.office-comment-attachments li:has(.office-comment-media) > .office-comment-remove { position: absolute; inset-block-start: 2px; inset-inline-end: 2px; border-radius: 50%; background: var(--ow-color-surface); box-shadow: var(--ow-elevation-control); }
+.office-comment-missing-preview { color: var(--ow-color-on-surface-variant); }
 .office-comment-unavailable { color: var(--ow-color-on-surface-variant); }
 @media (pointer: coarse) {
   .office-comment-tool-row button, .office-comment-reactions button, .office-comment-tools li button { min-width: 44px; min-height: 44px; }

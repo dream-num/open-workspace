@@ -4,11 +4,12 @@ import * as commentUi from "@univerjs/thread-comment-ui";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { FilePicker } from "@open-workspace/client-core/files/FilePicker";
 import { useT } from "@open-workspace/client-core/i18n";
+import { Miniature } from "@open-workspace/client-core/Miniature";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { errorText } from "@open-workspace/client-core/shell";
 import { fileAsNow } from "@open-workspace/client-core/storage";
 import { EmojiPicker } from "@open-workspace/client-core/ui/EmojiPicker";
-import { Paperclip, Smile, SmilePlus, X } from "@open-workspace/client-core/ui/icons";
+import { Paperclip, Play, Smile, SmilePlus, X } from "@open-workspace/client-core/ui/icons";
 import { uploadIcon, viewerFor } from "@open-workspace/client-core/uploads";
 import { routes } from "@open-workspace/core/api";
 import { OFFICE_COMMENT_REACTION_CHANGED } from "@open-workspace/core/office-mention";
@@ -26,7 +27,7 @@ interface ItemProps {
 }
 interface Reaction { emoji: string; count: number; mine: boolean }
 type SetReaction = (options: Pick<ItemProps, "unitId" | "subUnitId" | "threadId" | "commentId"> & { emoji: string; active: boolean }) => Promise<{ supported: boolean }>;
-type Attachment = { state: "restricted" } | { state: "available"; id: string; name: string; kind: string; mimeType?: string };
+type Attachment = { state: "restricted" } | { state: "available"; id: string; name: string; kind: string; mimeType?: string; preview?: string };
 interface CommentDetails {
   commentId: string; reactions?: Reaction[]; attachments?: Attachment[];
 }
@@ -65,18 +66,74 @@ function useThread(read: ReadThread, unit: string, thread?: string, attachments?
   return { details, refresh };
 }
 
+type AvailableAttachment = Extract<Attachment, { state: "available" }>;
+
+/** Image editor files keep a catalog thumbnail alongside their editable document. */
+function ImageDocumentAttachment({ file }: { file: AvailableAttachment }) {
+  const t = useT();
+  const [saved, setSaved] = useState<string | null>();
+  const [failedPreview, setFailedPreview] = useState<string>();
+  useEffect(() => {
+    if (file.preview !== undefined) return;
+    let active = true;
+    void fileAsNow(file.id).then((entry) => {
+      if (active) setSaved(entry ? entry.preview ?? "" : null);
+    }, () => { if (active) setSaved(null); });
+    return () => { active = false; };
+  }, [file]);
+
+  const preview = file.preview ?? saved;
+  if (preview === null) return <span className="office-comment-unavailable">{t("office.comments.unavailableAttachment")}</span>;
+  return <a className="office-comment-media" aria-label={file.name} href={"#" + documentRoute(file.id)} target="_blank" rel="noopener"
+    onError={() => setFailedPreview(preview)}>
+    <Miniature kind="image" preview={failedPreview === preview ? undefined : preview}/>
+  </a>;
+}
+
+function MediaAttachment({ file, kind }: { file: AvailableAttachment; kind: "image" | "video" }) {
+  const t = useT();
+  const video = useRef<HTMLVideoElement>(null);
+  const [failed, setFailed] = useState(false);
+  const [playing, setPlaying] = useState(false);
+  const href = "#" + documentRoute(file.id);
+  const src = routes.fileContent(encodeURIComponent(file.id));
+  if (failed) {
+    const Icon = uploadIcon({ name: file.name, mediaType: file.mimeType });
+    return <a className="office-comment-media office-comment-missing-preview" href={href} target="_blank" rel="noopener"
+      aria-label={t("office.comments.openWithoutPreview", { name: file.name })}><Icon size={24} aria-hidden/></a>;
+  }
+  if (kind === "image") return <a className="office-comment-media" href={href} target="_blank" rel="noopener">
+    <img src={src} alt={file.name} loading="lazy" onError={() => setFailed(true)}/>
+  </a>;
+
+  function showFrame(player: HTMLVideoElement) {
+    // The opening frame is often black. Seek a short way into the original without starting playback.
+    if (player.paused && player.duration > 0) player.currentTime = Math.min(1, player.duration / 4);
+  }
+  function play() {
+    const player = video.current;
+    if (!player) return;
+    if (player.readyState >= HTMLMediaElement.HAVE_METADATA) player.currentTime = 0;
+    void player.play().catch((cause: Error) => { if (cause.name !== "AbortError") setFailed(true); });
+  }
+  return <div className={playing ? "office-comment-media is-playing" : "office-comment-media"}>
+    <video ref={video} controls={playing} playsInline preload="metadata" src={src} aria-label={file.name}
+      onLoadedMetadata={(event) => showFrame(event.currentTarget)} onPlay={() => setPlaying(true)} onError={() => setFailed(true)}
+      onEnded={(event) => { setPlaying(false); showFrame(event.currentTarget); }}/>
+    {!playing && <button type="button" className="office-comment-play" aria-label={t("office.comments.playVideo", { name: file.name })}
+      onMouseDown={(event) => event.preventDefault()} onClick={play}><Play size={20} aria-hidden/></button>}
+  </div>;
+}
+
 function AttachmentCard({ file }: { file: Attachment }) {
   const t = useT();
   if (file.state === "restricted") return <span className="office-comment-unavailable">{t("office.comments.unavailableAttachment")}</span>;
+  if (file.kind === "image") return <ImageDocumentAttachment file={file}/>;
   const media = { name: file.name, mediaType: file.mimeType };
-  const Icon = uploadIcon(media);
   const viewer = file.kind === "upload" ? viewerFor(media) : undefined;
-  const src = routes.fileContent(encodeURIComponent(file.id));
-  return <div className="office-comment-attachment">
-    {viewer === "image" && <a href={"#" + documentRoute(file.id)} target="_blank" rel="noopener"><img src={src} alt={file.name} loading="lazy"/></a>}
-    {viewer === "video" && <video controls preload="metadata" src={src} aria-label={file.name}/>}
-    <a href={"#" + documentRoute(file.id)} target="_blank" rel="noopener"><Icon size={16} aria-hidden/>{file.name}</a>
-  </div>;
+  if (viewer === "image" || viewer === "video") return <MediaAttachment file={file} kind={viewer}/>;
+  const Icon = uploadIcon(media);
+  return <a className="office-comment-file" href={"#" + documentRoute(file.id)} target="_blank" rel="noopener"><Icon size={16} aria-hidden/>{file.name}</a>;
 }
 
 function ComposerTools({ tools, read }: { tools: ToolsProps; read: ReadThread }) {
@@ -85,16 +142,29 @@ function ComposerTools({ tools, read }: { tools: ToolsProps; read: ReadThread })
   const [choosing, setChoosing] = useState(false);
   const [emoji, setEmoji] = useState(false);
   const [error, setError] = useState("");
-  const [names, setNames] = useState<Map<string, string>>(() => new Map());
+  const [files, setFiles] = useState<Map<string, Attachment>>(() => new Map());
   const trigger = useRef<HTMLButtonElement>(null);
   const attachments = tools.attachments;
   const ids = JSON.stringify(attachments);
   useEffect(() => {
+    if (!attachments.length) { setFiles(new Map()); return; }
     let live = true;
-    void Promise.all(attachments.map(async (id) => [id, (await fileAsNow(id).catch(() => null))?.name] as const)).then((files) => {
-      if (live) setNames(new Map(files.flatMap(([id, name]) => name ? [[id, name] as const] : [])));
-    });
-    return () => { live = false; };
+    let pending = false;
+    async function refresh() {
+      if (pending) return;
+      pending = true;
+      const entries = await Promise.all(attachments.map(async (id): Promise<[string, Attachment]> => {
+        const file = await fileAsNow(id).catch(() => null);
+        return [id, file ? { state: "available", id, name: file.name, kind: file.kind, mimeType: file.mediaType, preview: file.preview ?? "" } : { state: "restricted" }];
+      }));
+      if (live) setFiles(new Map(entries));
+      pending = false;
+    }
+    void refresh();
+    const visible = () => { if (document.visibilityState === "visible") void refresh(); };
+    window.addEventListener("focus", visible);
+    const timer = window.setInterval(visible, 60_000);
+    return () => { live = false; window.removeEventListener("focus", visible); window.clearInterval(timer); };
   }, [ids]);
   const closePicker = () => { setChoosing(false); tools.setPending(false); };
   async function folder() {
@@ -111,11 +181,12 @@ function ComposerTools({ tools, read }: { tools: ToolsProps; read: ReadThread })
     } catch (cause) { setError(errorText(cause)); }
   }
   return <div className="office-comment-tools" onClick={(event) => event.stopPropagation()}>
-    {attachments.length > 0 && <ul aria-label={t("office.comments.attachments")}>
+    {attachments.length > 0 && <ul className="office-comment-attachments" aria-label={t("office.comments.attachments")}>
       {attachments.map((id) => {
-        const name = names.get(id) ?? t("office.comments.unavailableAttachment");
-        return <li key={id}><Paperclip size={14} aria-hidden/>{name}
-          <button type="button" disabled={tools.submitting} aria-label={t("office.comments.removeAttachment", { name })}
+        const file = files.get(id);
+        const name = file?.state === "available" ? file.name : t("office.comments.unavailableAttachment");
+        return <li key={id}>{file ? <AttachmentCard file={file}/> : <Paperclip size={16} aria-hidden/>}
+          <button type="button" className="office-comment-remove" disabled={tools.submitting} aria-label={t("office.comments.removeAttachment", { name })}
             onMouseDown={(event) => event.preventDefault()} onClick={() => tools.onAttachmentsChange(attachments.filter((other) => other !== id))}><X size={14}/></button></li>;
       })}
     </ul>}

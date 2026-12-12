@@ -28,7 +28,7 @@ import "./mentions.css";
 /*
  * @ in the text of the editors (MN2; decision 0094, points 1 and 4; PEO-003, PEO-004). Typing @ at the start of a word
  * in a document's body, header or footer, in a cell or in the formula bar, or in the text of a shape of any of the
- * three editors, opens the workspace's one mention panel, the
+ * four editors, opens the workspace's one mention panel, the
  * people list Chat and To-dos use, filled from the directory; picking a person replaces the @ and what followed it by a
  * `FIELD` with the person's id in its instruction (mention-text.ts). In a cell that is a formula the panel does not open.
  *
@@ -45,12 +45,14 @@ import "./mentions.css";
 
 /**
  * Where the editors take mentions: the document's own text, a cell's editor and the formula bar, the text of shapes, and
- * the comments of all five. A smart table and a whiteboard take them in comments alone.
+ * the comments of all five.
  */
 export interface MentionHost {
   kind: "doc" | "sheet" | "slide" | "base" | "board";
   injector: Injector;
   isCommentEditor(editorId: string): boolean;
+  /** Hosts that reuse one editor for other types of content can narrow which shapes accept mentions. */
+  isShapeEditor?(editorId: string): boolean;
   /** The texts of the document's shapes, for Undo to take a mention out of them. */
   shapes?(): ShapeText[];
 }
@@ -240,8 +242,8 @@ export function watchMentions(container: HTMLElement, host: MentionHost, file: {
   const stopCards = watchMentionCards(injector, file.id, (unit, range) => host.isCommentEditor(unit) ? comments.personOf(range) : undefined);
 
   /* ---- what is typed, wherever the person types it ---- */
-  const inText = host.kind === "doc" || host.kind === "sheet" || host.kind === "slide";
-  const takes = (unitId: string) => host.isCommentEditor(unitId) || (inText && (unitId === file.id ? host.kind === "doc" : isShapeEditor(unitId) || (host.kind === "sheet" && SHEET_EDITORS.has(unitId))));
+  const shapeEditorForHost = host.isShapeEditor ?? isShapeEditor;
+  const takes = (unitId: string) => host.isCommentEditor(unitId) || (host.kind === "doc" && unitId === file.id) || (host.kind === "sheet" && SHEET_EDITORS.has(unitId));
   /** The shape editor that was typed in last. Its text is the shape's once the editor closes, so Undo looks there too. */
   let shapeEditor: string | undefined;
   let pending = 0;
@@ -256,8 +258,9 @@ export function watchMentions(container: HTMLElement, host: MentionHost, file: {
       const params = command.params as IRichTextEditingMutationParams | undefined;
       if (!params || params.isSync) return;
       forgetDismissed(params.unitId);
-      if (isShapeEditor(params.unitId)) shapeEditor = params.unitId;
-      if (takes(params.unitId)) later(params.unitId);
+      const shape = host.shapes && shapeEditorForHost(params.unitId);
+      if (shape) shapeEditor = params.unitId;
+      if (shape || takes(params.unitId)) later(params.unitId);
     } else if (command.id === SetTextSelectionsOperation.id && state.asking) {
       const unitId = (command.params as { unitId?: string } | undefined)?.unitId;
       if (unitId === state.asking.editorId) later(unitId);
@@ -327,7 +330,9 @@ export function watchMentions(container: HTMLElement, host: MentionHost, file: {
     root = createRoot(holder);
     root.render(<MentionNotice app="office" resource={{ type: FILE_RESOURCE_TYPE, id: file.id }} onUndone={(mentions) => void takeOut(mentions)}/>);
   };
-  void callCapability<PendingMentions>(mentionHoldCapabilities.pending)
+  // Base's native field picker does not open the text editor. Listen for its committed assignments too.
+  if (host.kind === "base") showNotice();
+  else void callCapability<PendingMentions>(mentionHoldCapabilities.pending)
     .then((answer) => { if (answer.mentions.some((mention) => mention.resource?.id === file.id)) showNotice(); })
     .catch(() => { /* Without the notifications module nothing is held, and there is nothing to show. */ });
 

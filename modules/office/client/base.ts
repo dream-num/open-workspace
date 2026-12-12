@@ -26,12 +26,15 @@ import type { EditorContext, EditorSession, MountEditor } from "./session";
 import { commandEntry, exportEntry, fileMenu, fullScreen, helpMenu, undoRedo, watermarkMenu } from "./shared";
 import { session as readAccountSession } from "@open-workspace/client-core/account";
 import { callCapability } from "@open-workspace/client-core/capabilities";
+import { translate } from "@open-workspace/client-core/i18n";
+import { searchPeople } from "@open-workspace/client-core/people/directory";
 import {
   hasDecisionEvidencePicker,
   openDecisionEvidencePicker,
 } from "@open-workspace/client-core/decision-evidence-menu";
 import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import { contentRevision } from "@open-workspace/core/files";
+import { SEARCH_LIMIT } from "@open-workspace/core/people";
 import { ClipboardList } from "@open-workspace/client-core/ui/icons";
 import type { MenuGroup } from "@open-workspace/client-core/ui/menu";
 import type { ToolEntry } from "@open-workspace/client-core/ui/Toolbar";
@@ -109,6 +112,31 @@ export interface BaseSession extends EditorSession {
 /** On a phone the SDK's mobile interface draws the controls (phone.ts). */
 export const phone = true;
 
+/** Base filters its Person and Group choices locally. Only the ids go into the records. */
+async function loadBasePeople(api: EditorSession["api"], guest: string, active: () => boolean) {
+  const ui = api.getBaseUI();
+  type Option = ReturnType<typeof ui.getPersonOptions>[number];
+  const people = new Map<string, Option>();
+  const groups = new Map<string, Option>();
+  let offset = 0;
+  while (active()) {
+    const page = await searchPeople({ kinds: ["person", "group"], limit: SEARCH_LIMIT, offset }).catch(() => undefined);
+    if (!active() || !page?.results.length) break;
+    const previous = people.size + groups.size;
+    for (const entry of page.results) {
+      const name = entry.guest ? `${entry.name} · ${guest}` : entry.name;
+      if (entry.kind === "person") people.set(entry.id, { id: entry.id, name, ...(entry.picture ? { avatar: entry.picture } : {}) });
+      if (entry.kind === "group") groups.set(entry.id, { id: entry.id, name });
+    }
+    offset += page.results.length;
+    if (!page.more || people.size + groups.size === previous) break;
+    if (!previous) ui.setPersonOptions([...people.values()]);
+  }
+  if (!active()) return;
+  ui.setPersonOptions([...people.values()]);
+  ui.setGroupOptions([...groups.values()]);
+}
+
 export const mount: MountEditor<BaseSession> = async (container, file, data, options) => {
   const { locale, formFactor } = options;
   // A document collaborated on through the workspace server (W8) is loaded from it instead of made here.
@@ -147,6 +175,11 @@ export const mount: MountEditor<BaseSession> = async (container, file, data, opt
     const loaded = together && await together.loadUnit(univer, "base", file.id, !options.view) ? api.getBase(file.id) : null;
     if (together && !loaded) throw new Error("The workspace server could not give this smart table.");
     const base = loaded || api.createBase({ ...(data as Snapshot | undefined ?? getBasesEmptySnapshot(file.id)), id: file.id, name: file.name });
+    if (together) {
+      let active = true;
+      univer.onDispose(() => { active = false; });
+      void loadBasePeople(api, translate("workspace.people.guest", locale), () => active);
+    }
     let boundFormId = await linkedFormPromise;
     return {
       api,

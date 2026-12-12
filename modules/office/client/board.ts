@@ -1,4 +1,4 @@
-import { getBoardsEmptySnapshot, UniverBoardsPlugin } from "@univerjs-pro/boards";
+import { BoardElementType, getBoardsEmptySnapshot, IBoardElementService, UniverBoardsPlugin } from "@univerjs-pro/boards";
 import { UniverBoardsChartPlugin } from "@univerjs-pro/boards-chart";
 import { UniverBoardsChartUIPlugin } from "@univerjs-pro/boards-chart-ui";
 import { UniverBoardsLatexUIPlugin } from "@univerjs-pro/boards-latex-ui";
@@ -8,8 +8,8 @@ import { UniverBoardsTablePlugin } from "@univerjs-pro/boards-table";
 import { UniverBoardsPrintPlugin } from "@univerjs-pro/boards-print";
 import { UniverBoardsTableUIPlugin } from "@univerjs-pro/boards-table-ui";
 import { UniverBoardsThreadCommentUIPlugin } from "@univerjs-pro/boards-thread-comment-ui";
-import { BoardInteractionMode, IBoardElementStateService, SetBoardInteractionModeOperation, UniverBoardsUIPlugin } from "@univerjs-pro/boards-ui";
-import { ObjectPermissionService } from "@univerjs/core";
+import { BoardInteractionMode, BoardTextEditingService, IBoardElementStateService, SetBoardInteractionModeOperation, UniverBoardsUIPlugin } from "@univerjs-pro/boards-ui";
+import { createInternalEditorID, ObjectPermissionService } from "@univerjs/core";
 import { filter, take } from "rxjs";
 import { UniverDocsLatexPlugin } from "@univerjs-pro/docs-latex";
 import { UniverDocsLatexUIPlugin } from "@univerjs-pro/docs-latex-ui";
@@ -38,6 +38,7 @@ import "@univerjs-pro/boards-table/facade";
 import "@univerjs-pro/chart-ui/facade";
 import "@univerjs-pro/docs-latex/facade";
 import "@univerjs-pro/engine-chart/facade";
+import { shapeTexts, type ShapeText } from "./mention-shapes";
 import { dressComments } from "./comment-look";
 import { commandBridge, packLanguage } from "./commands";
 import { createProUniver } from "./pro";
@@ -48,6 +49,9 @@ import { translate } from "@open-workspace/client-core/i18n";
 import { routes } from "@open-workspace/client-core/server";
 import type { MenuGroup } from "@open-workspace/client-core/ui/menu";
 import { phoneFor } from "./phone";
+
+// Boards uses the same internal document for shapes, standalone text and connector labels.
+const BOARD_TEXT = createInternalEditorID("BOARD_SHAPE_TEXT");
 
 const localePacks = {
   "en-US": () => Promise.all([
@@ -191,6 +195,7 @@ export const mount: MountEditor<BoardSession> = async (container, file, data, op
     if (joined) together!.register(univer, joined.plugins);
 
     const api = newAPI();
+    const injector = univer.__getInjector();
     stopTheme = syncEditorTheme(api);
     const isCommentEditor = dressComments(univer, api, container, locale);
     type Data = NonNullable<Parameters<typeof api.createBoard>[0]>;
@@ -198,7 +203,7 @@ export const mount: MountEditor<BoardSession> = async (container, file, data, op
       await together.prepare(univer, api, "board", options, file, container);
       if (!options.readOnly && !options.view && !options.presentation) {
         // The board starts in Viewing while its permissions load. The SDK checks edit permission again when entering Editing.
-        const permissions = univer.__getInjector().get(ObjectPermissionService);
+        const permissions = injector.get(ObjectPermissionService);
         const initial = permissions.unitChanges$.pipe(filter((unitId) => unitId === file.id), take(1)).subscribe(() => {
           void api.executeCommand(SetBoardInteractionModeOperation.id, { unitId: file.id, mode: BoardInteractionMode.Editing });
         });
@@ -211,13 +216,33 @@ export const mount: MountEditor<BoardSession> = async (container, file, data, op
     return {
       api, commands: commandBridge(univer),
       ...(together ? { collaboration: together.collaborationState(univer, api, file.id, joined!.openHistory) } : {}),
-      // @ in a comment, on a board shared through the workspace server (MN3).
-      ...(together && !options.view ? { mentionHost: { kind: "board" as const, isCommentEditor, injector: univer.__getInjector() } } : {}),
+      ...(together && !options.view && !options.presentation ? { mentionHost: {
+        kind: "board" as const, isCommentEditor, injector,
+        isShapeEditor(editorId: string) {
+          if (editorId !== BOARD_TEXT) return false;
+          const editing = injector.get(BoardTextEditingService).getEditing();
+          if (!editing?.visible || editing.unitId !== file.id) return false;
+          const type = injector.get(IBoardElementService).getElementById(file.id, editing.subUnitId, editing.shapeId)?.element.type;
+          return type === BoardElementType.Shape || type === BoardElementType.Text;
+        },
+        shapes(): ShapeText[] {
+          // Standalone text has its own rich-text Facade, separate from the common Shape handles.
+          const texts = shapeTexts(api, board.getShapes());
+          for (const element of Object.values(board.getElements())) {
+            if (element.type !== BoardElementType.Text) continue;
+            texts.push({
+              data: () => board.getTextContent(element.id)?.getData(),
+              write: (data) => { board.setTextContent(element.id, api.newRichTextFromDocumentData(data)); },
+            });
+          }
+          return texts;
+        },
+      } } : {}),
       focusPassage({ anchor }) {
         if (anchor.kind !== "boardElement") return false;
         const data = board.getData(), pageId = data.activePageId ?? data.pageOrder[0];
         if ((anchor.pageId && anchor.pageId !== pageId) || !board.getElement(anchor.elementId)) return false;
-        univer.__getInjector().get(IBoardElementStateService).selectElements({ unitId: file.id, subUnitId: pageId }, [anchor.elementId], anchor.elementId);
+        injector.get(IBoardElementStateService).selectElements({ unitId: file.id, subUnitId: pageId }, [anchor.elementId], anchor.elementId);
         return true;
       },
       save: () => board.save(), dispose: () => { stopTheme?.(); univer.dispose(); },

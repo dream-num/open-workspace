@@ -6,17 +6,23 @@ import type { IWorktreeDatabaseAdapter, UniverCollabWorktreeService } from "@uni
 import { UniverType } from "@univerjs/protocol";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { OFFICE_MENTION_FIELD } from "@open-workspace/core/office-mention";
+import type { Authorization } from "@open-workspace/server-core/authorization";
+import type { ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { Events } from "@open-workspace/server-core/events";
 import { RetryLater, type Tasks } from "@open-workspace/server-core/tasks";
+import { assignmentEvents, baseChanges, publishBaseAssignments } from "./base-assignments.ts";
+import { quietMentions } from "./tools/mention-preferences.ts";
 import { commitNotices } from "./commit-events.ts";
 import { bringsVersionBack, changeMaker, compareMentions, mayChangeMentions, mentionsOf, officeMentionEvents, publishMentionChanges, writesMention, type MentioningKind, type MentionTelling } from "./mentions.ts";
 import { officeEvents } from "./tools/events.ts";
 
 /** The documents whose text is read for mentions. */
-const MENTIONING: Partial<Record<UniverType, MentioningKind>> = { [UniverType.UNIVER_DOC]: "doc", [UniverType.UNIVER_SHEET]: "sheet", [UniverType.UNIVER_SLIDE]: "slide" };
+const MENTIONING: Partial<Record<UniverType, MentioningKind>> = {
+  [UniverType.UNIVER_DOC]: "doc", [UniverType.UNIVER_SHEET]: "sheet", [UniverType.UNIVER_SLIDE]: "slide", [UniverType.UNIVER_BOARD]: "board",
+};
 
 interface Intent {
-  file: string; draft?: string; revision: number; submission: string;
+  file: string; draft?: string; revision: number; submission: string; quiet?: boolean;
   actor: Pick<ExecutionContext, "workspace" | "actor" | "channel" | "requestId" | "correlationId" | "causationId">;
 }
 const digest = (parts: unknown[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
@@ -26,7 +32,7 @@ const submission = (record: ChangesetRecord) => digest([record.userID, record.me
 /** A durable intent precedes the SDK's CAS. Only its winner's stored changeset is delivered, even after a restart. */
 export function registerCommitDelivery(service: UniverCollabService, worktrees: UniverCollabWorktreeService,
   drafts: IWorktreeDatabaseAdapter, dataOf: (type: UniverType, data: UnitLoadDataWithBlocks) => Promise<unknown>,
-  events: Events, tasks: Tasks, log: (error: unknown) => void, mentions?: Omit<MentionTelling, "events">) {
+  events: Events, tasks: Tasks, log: (error: unknown) => void, mentions?: Omit<MentionTelling, "events"> & { configuration: ConfigurationService; authorization?: Authorization }) {
   const kind = "office.commit.deliver";
   const database = { userID: "workspace", customData: {}, request: {} };
   const queued = new WeakMap<object, string>();
@@ -76,9 +82,17 @@ export function registerCommitDelivery(service: UniverCollabService, worktrees: 
       }
       // Mentions in the text (MN2): what the main document's committed content holds now against the revision before.
       // A draft of a worktree tells nobody; its merge is a commit of the main document, compared like any other.
+      if (draft || !mentions || revision <= 0) return;
+      const source = type === UniverType.UNIVER_BASE ? assignmentEvents : officeMentionEvents;
+      if (!events.definition(source.created.type)) return;
+      if (type === UniverType.UNIVER_BASE) {
+        const changes = baseChanges(mutations);
+        if (changes.length) await publishBaseAssignments({ ...mentions, events }, actor, file, revision, changes, unitData,
+          intent.quiet !== false || bringsVersionBack(mutations));
+        return;
+      }
       const kind = MENTIONING[type];
-      if (!draft && mentions && kind && revision > 0 && mayChangeMentions(kind, mutations)
-        && events.definitions().some((event) => event.type === officeMentionEvents.created.type)) {
+      if (kind && mayChangeMentions(kind, mutations)) {
         const before = mentionsOf(kind, file, await unitData(revision - 1));
         // A deletion in a document that held no mention, the commonest case, needs nothing more read.
         if (before.length || writesMention(mutations) || bringsVersionBack(mutations)) {
@@ -106,6 +120,10 @@ export function registerCommitDelivery(service: UniverCollabService, worktrees: 
     if (!draft && ctx.changeset.mutations.some(({ data }) => data.includes(OFFICE_MENTION_FIELD))) Object.assign(ctx.changeset.metadata, changeMaker(caller));
     const intent: Intent = { file, revision, submission: submission(ctx.changeset), ...(draft ? { draft } : {}),
       actor: { workspace, actor, channel, requestId, causationId, correlationId } };
+    // A later preference change must not affect an assignment already made.
+    if (mentions && !draft && ctx.changeset.type === UniverType.UNIVER_BASE && actor.kind === "person" && channel === "page") {
+      intent.quiet = await mentions.configuration.value<boolean>(quietMentions.key, { organization: workspace, user: actor.id }) ?? false;
+    }
     const task = await tasks.enqueue(kind, intent, { workspace, actor: SYSTEM_ACTOR, channel: "automation", scopes: [], requestId },
       { priority: "batch", runAfter: Date.now() + 2_000 });
     queued.set(ctx.request, task.id);

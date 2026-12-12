@@ -759,7 +759,7 @@ export const office: ServerModule = {
         if (refusal) throw new WorkspaceError(refusal.code, refusal.message, refusal);
         return async () => { await registry.execute("drive.access.grant", input, context); };
       },
-    }), ...rangeTools(kit), ...slideTools(kit, embedded, getAiDisclosure, currentNames), ...baseTools(kit, getBaseRecordLocks), ...boardTools(kit), ...exportTools({
+    }), ...rangeTools(kit), ...slideTools(kit, embedded, getAiDisclosure, currentNames), ...baseTools(kit, getBaseRecordLocks), ...boardTools(kit, currentNames), ...exportTools({
       documents, collaboration, convert: services.find(DOCUMENT_EXPORT)?.convert, fileOf, events, repository, locales, tasks: services.find(TASKS),
     })];
     const reportingBaseKind: UnitKind<Base> = {

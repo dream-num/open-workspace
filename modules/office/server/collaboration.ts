@@ -33,6 +33,7 @@ import { isPresentableKind } from "@open-workspace/core/call-presentation";
 import type { CallPresentations, PresentationCollab, PresentationPageContent } from "@open-workspace/server-core/call-presentations";
 import { mergeBaseRecordLocks, type BaseRecordLocks } from "@open-workspace/server-core/office-tables";
 import type { Memberships } from "@open-workspace/server-core/memberships";
+import { collectJson1Leaves, type Json1Leaf } from "./base-operations.ts";
 import { peopleOf } from "./people.ts";
 import { officeParts, paramsOf, REVERT, type OfficeParts } from "./parts.ts";
 import type { Authorization } from "@open-workspace/server-core/authorization";
@@ -192,34 +193,6 @@ export async function reviewedRevision(context: { customData: CustomData; expect
 }
 
 const denied = (message: string) => new CollabError("PERMISSION_DENIED", message);
-
-interface Json1Leaf {
-  path: (string | number)[];
-  op: Record<string, unknown>;
-}
-
-/** Flattens a JSON1 operation tree into leaf path+component entries; returns false if malformed so callers fail closed. */
-function collectJson1Leaves(node: unknown, prefix: (string | number)[], out: Json1Leaf[]): boolean {
-  if (!Array.isArray(node) || node.length === 0) return false;
-  const currentPath = [...prefix];
-  let i = 0;
-  while (i < node.length && (typeof node[i] === "string" || typeof node[i] === "number")) {
-    currentPath.push(node[i] as string | number);
-    i += 1;
-  }
-  if (i >= node.length) return false;
-  for (; i < node.length; i += 1) {
-    const item = node[i];
-    if (Array.isArray(item)) {
-      if (!collectJson1Leaves(item, currentPath, out)) return false;
-    } else if (item !== null && typeof item === "object") {
-      out.push({ path: currentPath, op: item as Record<string, unknown> });
-    } else {
-      return false;
-    }
-  }
-  return true;
-}
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);

@@ -1,4 +1,6 @@
+import type { ExecutionContext } from "@open-workspace/core/context";
 import type { Capability } from "@open-workspace/server-core/capabilities";
+import { mentionsOf } from "../mentions.ts";
 import { addToBoard, boardChanges, changeBoard, openBoard, previewOf, readBoard, shapes, stickyColors, type Board, type BoardChange, type NewItem } from "./boards.ts";
 import { capability, command, id, kinds, query } from "./define.ts";
 import type { ToolKit } from "./kit.ts";
@@ -33,7 +35,7 @@ const boardView = {
   },
 };
 
-export function boardTools(kit: ToolKit): Capability[] {
+export function boardTools(kit: ToolKit, currentNames: (context: ExecutionContext, people: string[]) => Promise<ReadonlyMap<string, string>>): Capability[] {
   return [
     capability<{ id: string }>({
       ...query, id: "office.board.read",
@@ -43,7 +45,10 @@ export function boardTools(kit: ToolKit): Capability[] {
       output: boardView,
     }, async ({ id: given }, context) => {
       const file = await kit.fileOf(context, given, "board");
-      return kit.read(context, file, boards, (_api, board) => readBoard(board));
+      return kit.read(context, file, boards, async (_api, board) => {
+        const people = mentionsOf("board", file.id, board.save()).map((mention) => mention.person);
+        return readBoard(board, people.length ? await currentNames(context, people) : undefined);
+      });
     }),
     capability<{ id: string; items: NewItem[] }>({
       ...command, id: "office.board.add", idempotent: false,

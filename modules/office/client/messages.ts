@@ -15,7 +15,7 @@ export default {
   "office.comments.addReaction": "Add reaction",
   "office.comments.reaction": "{emoji} {count}",
   "office.mention.quiet": "Silent mentions",
-  "office.mention.quietHint": "Skip @ notifications in Office text and comments",
+  "office.mention.quietHint": "Mute Office @ mentions and Base assignments",
   "office.mention.quietError": "Couldn’t sync. Mentions are silent in this editor.",
   "office.mention.share": "Share and mention",
   "office.mention.withoutNotifying": "Mention without notifying",

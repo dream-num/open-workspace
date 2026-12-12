@@ -1,5 +1,6 @@
 import type { FUniver } from "@univerjs/core/facade";
 import { createBoardStickyElement, getBoardsEmptySnapshot, type IBoardData } from "@univerjs-pro/boards";
+import { boardTextBody, withCurrentNames } from "../mentions.ts";
 import { ToolInputError } from "./define.ts";
 
 /*
@@ -45,14 +46,16 @@ export interface BoardElementView {
 export interface BoardView { name: string; elements: BoardElementView[] }
 
 /** Everything on the board, from back to front, as the Facade describes it. */
-export function readBoard(board: Board): BoardView {
+export function readBoard(board: Board, names?: ReadonlyMap<string, string>): BoardView {
   return {
     name: board.getName(),
     elements: board.describeElements().map((element) => {
       const { left = 0, top = 0, width = 0, height = 0 } = element.bounds ?? element.transform ?? {};
       const joined = element as { startElementId?: string; endElementId?: string };
+      const named = names?.size && element.text?.includes("@") ? withCurrentNames(boardTextBody(board.getElement(element.id)), names) : undefined;
+      const text = (named?.dataStream.replace(/\r\n$/, "").replace(/\r/g, "\n") ?? element.text)?.replace(/[\u001e\u001f]/g, "");
       return {
-        id: element.id, type: element.type, ...(element.subtype ? { subtype: element.subtype } : {}), ...(element.text ? { text: element.text } : {}),
+        id: element.id, type: element.type, ...(element.subtype ? { subtype: element.subtype } : {}), ...(text ? { text } : {}),
         left, top, width, height,
         ...(joined.startElementId ? { from: joined.startElementId } : {}), ...(joined.endElementId ? { to: joined.endElementId } : {}),
       };

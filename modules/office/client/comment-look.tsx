@@ -1,15 +1,17 @@
-import { forwardRef, useEffect, useLayoutEffect, useState, type ComponentType, type RefAttributes } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ComponentType, type RefAttributes } from "react";
 import { DefaultUserInfo, ISidebarService, USER_INFO_COMPONENT, useDependency, type IUserInfoProps } from "@univerjs/ui";
 import type { FUniver } from "@univerjs/core/facade";
 import * as commentUi from "@univerjs/thread-comment-ui";
 import { ThreadCommentModel } from "@univerjs/thread-comment";
-import { isCommentEditorID, LocaleService, type IDocumentBody, type ILanguagePack, type Univer } from "@univerjs/core";
+import { OFFICE_MENTION_WITHOUT_NOTIFYING } from "@open-workspace/core/office-mention";
+import { CustomRangeType, isCommentEditorID, LocaleService, type IDocumentBody, type ILanguagePack, type Univer } from "@univerjs/core";
 import { displayFormats } from "@open-workspace/client-core/localization";
 import { translateText, useT, type Locale } from "@open-workspace/client-core/i18n";
 import { MentionChip, PersonName } from "@open-workspace/client-core/people/PersonCard";
 import { readCard } from "@open-workspace/client-core/people/directory";
 import { Avatar } from "@open-workspace/client-core/PersonAvatar";
 import { CommentLink, commentLinkComponent, CommentLinkDraft, markCommentLinks } from "./comment-links";
+import { quietReply } from "./mention-preference";
 import { commentTime } from "./comment-time";
 import { univerLocale } from "./commands";
 import "./comments.css";
@@ -89,6 +91,15 @@ function registerCommentEditors(api: FUniver, univer: Univer) {
 
   const mounted = new Map<string, number>();
   const MentionEditor = forwardRef<EditorRef, EditorProps>((props, ref) => {
+    const editor = useRef<EditorRef>(null);
+    useImperativeHandle(ref, () => ({
+      reply(text) {
+        if (!quietReply(api)) return editor.current?.reply(text);
+        const customRanges = text.customRanges?.map((range) => range.rangeType === CustomRangeType.MENTION
+          ? { ...range, properties: { ...range.properties, [OFFICE_MENTION_WITHOUT_NOTIFYING]: true } } : range);
+        editor.current?.reply({ ...text, customRanges });
+      },
+    }), []);
     useLayoutEffect(() => {
       const id = props.editorId;
       mounted.set(id, (mounted.get(id) ?? 0) + 1);
@@ -99,9 +110,9 @@ function registerCommentEditors(api: FUniver, univer: Univer) {
       };
     }, [props.editorId]);
     // Forward the complete native draft, including attachments, save callbacks and the addressed-reply ref.
-    if (!commentLinkComponent) return <Editor {...props} ref={ref}/>;
+    if (!commentLinkComponent) return <Editor {...props} ref={editor}/>;
     return <CommentLinkDraft editorId={props.editorId} injector={univer.__getInjector()}>
-      <Editor {...props} ref={ref} onSave={async (draft) => props.onSave?.({ ...draft, text: markCommentLinks(draft.text) })}/>
+      <Editor {...props} ref={editor} onSave={async (draft) => props.onSave?.({ ...draft, text: markCommentLinks(draft.text) })}/>
     </CommentLinkDraft>;
   });
   api.registerComponent(sdk.THREAD_COMMENT_EDITOR_COMPONENT, MentionEditor);

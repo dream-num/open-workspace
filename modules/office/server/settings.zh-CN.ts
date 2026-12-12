@@ -2,6 +2,10 @@
 import type { SettingTranslation } from "@open-workspace/core/configuration";
 
 export default {
+  "office.mention.quiet": {
+    label: "静默提及",
+    description: "在办公编辑器的正文和评论中提及他人时，不发送提及通知。",
+  },
   "exchange.clusterLicense": {
     label: "Office 服务端许可",
     description: "部署管理员在「Office 导入和导出」中设置的 Univer 许可凭据，以加密形式保存。",

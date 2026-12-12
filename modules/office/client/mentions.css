@@ -1,4 +1,23 @@
 /* The @ panel in the editors' text (MN2): the platform's people list (interfaces/google/skin/people.css), placed by the
    SDK's popup beside the text rather than under a field of its own. */
 .pp-popup.office-mention-panel { position: static; inset: auto; width: min(400px, calc(100vw - 32px)); max-height: min(392px, 45dvh); }
+.office-mention-panel { display: flex; flex-direction: column; }
+.office-mention-panel > .pp-list { min-height: 0; overflow: auto; }
+.office-mention-quiet {
+  display: flex; align-items: center; gap: 12px; flex: none; width: 100%; padding: 10px 16px;
+  border: 0; border-top: 1px solid var(--ow-color-divider-soft); background: transparent; text-align: start;
+  color: var(--ow-color-on-surface); cursor: pointer; font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body);
+}
+.office-mention-quiet:hover { background: var(--ow-color-state-hover); }
+.office-mention-quiet > span { flex: 1; }
+.office-mention-quiet > span > span:last-child { display: block; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); }
+.office-mention-quiet[aria-checked="true"] svg { color: var(--ow-color-primary); }
+.office-mention-quiet::after {
+  content: ""; box-sizing: border-box; width: 36px; height: 22px; border-radius: 12px; border: 2px solid var(--ow-color-outline);
+  background: radial-gradient(circle at 9px center, var(--ow-color-outline) 5px, transparent 6px) var(--ow-color-surface-container);
+}
+.office-mention-quiet[aria-checked="true"]::after {
+  border-color: var(--ow-color-primary);
+  background: radial-gradient(circle at 23px center, var(--ow-color-on-primary) 7px, transparent 8px) var(--ow-color-primary);
+}
 .office-mention-card { width: min(320px, calc(100vw - 16px)); }

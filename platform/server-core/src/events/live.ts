@@ -209,12 +209,13 @@ export function createLiveHub(options: {
   const fresh = (connection: Connection) => now() - connection.checkedAt < MAX_IDENTITY_AGE_MS;
   const unconfirmed = (connection: Connection) => close(connection, { type: "reset", reason: "Access could not be confirmed in time. Reconnect and reload." }, CLOSE.behind);
 
-  const usable = (connection: Connection, approval: ReadApproval) => fresh(connection)
-    && approval.identityKey === connection.identityKey && now() - approval.startedAt < MAX_IDENTITY_AGE_MS;
+  const usable = (connection: Connection, approval: ReadApproval, at: number) => at - connection.checkedAt < MAX_IDENTITY_AGE_MS
+    && approval.identityKey === connection.identityKey && at - approval.startedAt < MAX_IDENTITY_AGE_MS;
 
   /** A refresh cannot extend an earlier read decision. Write in the same turn that checks both deadlines. */
   async function deliverReadable(connection: Connection, event: EventEnvelope, read: (connection: Connection) => Promise<boolean>, encode?: () => string) {
     const deadline = now() + LIVE_PING_SECONDS * 1000;
+    let text: string | undefined;
     while (!connection.closed && now() < deadline) {
       if (!typeMatches(connection.types, event.type) || connection.recent.has(event.id)) return;
       if (!fresh(connection)) {
@@ -226,15 +227,21 @@ export function createLiveHub(options: {
           if (!connection.closed) unconfirmed(connection);
           return;
         }
+        if (now() >= deadline) break;
         if (connection.closed || !fresh(connection)) continue;
       }
       const approval = { identityKey: connection.identityKey, startedAt: now() };
       if (!await read(connection)) return;
       if (connection.closed || !typeMatches(connection.types, event.type) || connection.recent.has(event.id)) return;
-      if (!usable(connection, approval)) continue;
+      const message = { type: "event", event } satisfies LiveServerMessage;
+      text ??= encode?.() ?? JSON.stringify(message);
+      if (!canWrite(connection)) return;
+      const at = now();
+      if (at >= deadline) break;
+      if (!usable(connection, approval, at)) continue;
+      write(connection, message, text);
       connection.recent.add(event.id);
       if (connection.recent.size > REMEMBERED) connection.recent.delete(connection.recent.values().next().value!);
-      send(connection, { type: "event", event }, encode?.());
       return;
     }
     if (!connection.closed) unconfirmed(connection);
@@ -316,13 +323,18 @@ export function createLiveHub(options: {
     });
   }
 
-  function send(connection: Connection, message: LiveServerMessage, encoded?: string) {
-    if (connection.closed) return;
+  function canWrite(connection: Connection) {
+    if (connection.closed) return false;
     // A reader that does not keep up is told to reload, and closed: what it would be sent piles up in memory.
     if (connection.peer.buffered() > maxBuffered) {
-      return close(connection, { type: "reset", reason: "This connection fell too far behind. Reload, and connect again." }, CLOSE.behind);
+      close(connection, { type: "reset", reason: "This connection fell too far behind. Reload, and connect again." }, CLOSE.behind);
+      return false;
     }
-    write(connection, message, encoded);
+    return true;
+  }
+
+  function send(connection: Connection, message: LiveServerMessage) {
+    if (canWrite(connection)) write(connection, message);
   }
 
   function write(connection: Connection, message: LiveServerMessage, encoded?: string) {

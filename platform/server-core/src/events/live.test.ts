@@ -547,6 +547,45 @@ test("deliveries retry expired read decisions until a fresh result or the heartb
   }
 });
 
+test("an identity lookup admitted after a delivery deadline cannot start a resource read", async () => {
+  let time = 0, release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const { hub, connect, publish, questions } = workspace({ now: () => time });
+  for (let i = 0; i < 128; i++) {
+    const principal = person(String(i));
+    hub.open(principal, peer(), { channel: "page", credentials: String(i), again: async () => { await held; return principal; } });
+  }
+  const reader = connect(person("ada"));
+  reader.say({ type: "subscribe", types: ["notes.*"] });
+  time = 5_000;
+  const rechecking = hub.recheck();
+  try {
+    await publish("ada", "notes.note.changed", "late", "n1");
+    await settle();
+    time += LIVE_PING_SECONDS * 1000;
+    release();
+    await rechecking;
+    await settle();
+    assert.equal(questions(), 0);
+    assert.deepEqual(reader.end.messages.map(message => message.type), ["reset"]);
+  } finally { release(); await rechecking; hub.close(); }
+});
+
+test("the last clock check follows frame preparation and the peer buffer check", async () => {
+  let time = 0;
+  const { hub, publish, readable, questions } = workspace({ now: () => time });
+  const reader = peer(), ada = person("ada");
+  readable.add("ada:n1");
+  reader.buffered = () => { time = 5_000; readable.delete("ada:n1"); return 0; };
+  const connection = hub.open(ada, reader, { channel: "page", credentials: "ada", again: async () => ada })!;
+  connection.receive(JSON.stringify({ type: "subscribe", types: ["notes.*"] }));
+  await publish("ada", "notes.note.changed", "withdrawn", "n1");
+  await settle();
+  assert.equal(questions(), 2);
+  assert.deepEqual(reader.messages, []);
+  hub.close();
+});
+
 test("a connection that falls behind is told to reload and closed", async () => {
   const { publish, readable, connect } = workspace();
   readable.add("grace:n1");

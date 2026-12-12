@@ -61,6 +61,10 @@ Workspace search indexes local event titles, descriptions and locations (SRC-002
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
 
+For Google sign-in, enable the Calendar API, register a Google web client with the redirect URI shown under **Admin → Apps → Calendar** and enter its client ID and secret there. The redirect uses the configured workspace origin (HTTPS, or HTTP on loopback). Leave the provider endpoint empty. Members choose **External calendars → Connect with Google**. Availability needs calendar list and free/busy access. Event access requires the member and organization to allow writing. Meeting sync still needs a separate calendar selection and opt-in.
+
+Calendar renews Google access automatically. If Google rejects renewal, the owner receives a notification that opens sign-in for the same account. Reconnecting keeps the selected calendar and its private data. Signing in with a different Google account leaves the original connection paused. Existing manually supplied credentials still use manual replacement because they do not establish a verified Google identity.
+
 Google coexistence reads availability on the configured calendar ID. With organization and personal write consent, creating an event can send a copy to that calendar, including its recurrence rule, all-day dates and an attached Open Meet link when the workspace has a public URL. Later edits, cancellations and guest replies are not reconciled between the two copies. Incoming Google events contribute busy spans only.
 
 ## Rules here

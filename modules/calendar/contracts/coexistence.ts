@@ -45,6 +45,8 @@ export interface CalendarProviderConnectionView {
   endpointUrl?: string;
   clientId?: string;
   hasSecret?: boolean;
+  googleOAuth?: boolean;
+  redirectUri?: string;
   abilities: CalendarProviderAbilities;
   orgWriteAllowed: boolean;
   enabled: boolean;
@@ -64,6 +66,8 @@ export interface CalendarExternalAccountView {
   userWriteEnabled: boolean;
   orgWriteAllowed: boolean;
   canWrite: boolean;
+  autoRefresh?: boolean;
+  renewedAt?: Instant;
   meetingSyncEnabled?: boolean;
   pendingMeetings?: number;
   meetingCalendarId?: string;

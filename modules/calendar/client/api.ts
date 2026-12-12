@@ -193,7 +193,7 @@ export const calendarApi = {
     preferredStart?: string; maxSuggestions?: number; needRoom?: boolean; minCapacity?: number; requiredFeatures?: string[]; excludeEventId?: string;
   }) => callCapability<AiScheduleResult>("calendar.ai.schedule", input),
   providers: (input: { kind?: ExternalCalendarProviderKind; includeDisabled?: boolean } = {}) =>
-    callCapability<{ providers: CalendarProviderCatalogEntry[]; connections: CalendarProviderConnectionView[] }>("calendar.provider.list", input),
+    callCapability<{ googleRedirectUri?: string; providers: CalendarProviderCatalogEntry[]; connections: CalendarProviderConnectionView[] }>("calendar.provider.list", input),
   createProvider: (input: {
     kind: ExternalCalendarProviderKind; displayName: string; endpointUrl?: string; clientId?: string; clientSecret?: string;
     abilities?: Partial<CalendarProviderAbilities>; orgWriteAllowed?: boolean; enabled?: boolean;
@@ -207,6 +207,8 @@ export const calendarApi = {
   occurrenceConflict: (event: string, recurrenceId: string) => callCapability<Partial<OccurrenceTimeConflict>>("calendar.conflict.get", { event, recurrenceId }),
   resolveOccurrence: (input: OccurrenceTimeChoice & { accountId: string }) => callCapability<{ changed: number }>("calendar.conflict.resolve", input),
   syncMeetings: (accountId: string, enabled?: boolean, calendarId?: string) => callCapability<{ changed: number }>("calendar.google.sync", { accountId, enabled, calendarId }),
+  authorizeGoogle: (connectionId: string, write: boolean, accountId?: string) =>
+    callCapability<{ url: string }>("calendar.google.authorize", { connectionId, write, accountId }),
   externalAccounts: () =>
     callCapability<{ accounts: CalendarExternalAccountView[] }>("calendar.externalAccount.list").then((a) => a.accounts),
   connectExternalAccount: (input: {

@@ -13,7 +13,8 @@ import {
 } from "@open-workspace/intl/business";
 import { expandSeries } from "@open-workspace/intl/recurrence";
 import { addDays, createTimeService, dateOf, epochMilliseconds, explainResolution, instant, localDateTime, parseLocalDateTime, parsePlainDate, plainDate, type ITimeService } from "@open-workspace/intl/time";
-import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
+import { googleCallback } from "./google-oauth.ts";
+import { CAPABILITIES, contextFor, type Capability } from "@open-workspace/server-core/capabilities";
 import { ADMIN_PRIVILEGES } from "@open-workspace/server-core/admin-roles";
 import { SECRETS } from "@open-workspace/server-core/config/secrets";
 import { EVENTS, type Events } from "@open-workspace/server-core/events";
@@ -511,7 +512,25 @@ export const calendar: ServerModule = {
     if (registry) services.find(PASSAGE_SOURCES)?.register("calendar.event", calendarKnowledge(registry, repository, time, access,
       workspace => context.isOn(workspace, { fresh: true })));
     services.find(RESOURCE_LINKS)?.register(calendarResourceLinkResolver({ repository, access, nameOf }));
+    context.app.get<{ Querystring: { state?: string; code?: string; error?: string } }>(googleCallback, {
+      preHandler: context.allow("write"),
+      schema: { summary: "Return from Google Calendar sign-in", tags: ["calendar"],
+        querystring: { type: "object", properties: { state: { type: "string", maxLength: 2048 }, code: { type: "string", maxLength: 4096 }, error: { type: "string", maxLength: 200 } } } },
+    }, async (request, reply) => {
+      reply.header("cache-control", "no-store").header("referrer-policy", "no-referrer");
+      const { code, state, error } = request.query;
+      const back = "/#/calendar?googleAuth=";
+      if (error || !code || !state || !registry) return reply.redirect(back + (error ? "denied" : "failed"), 303);
+      try {
+        const caller = contextFor(request.principal!, "http", request.id);
+        const result = await registry.execute("calendar.google.finish", { code, state }, caller) as { accountId: string };
+        return reply.redirect(back + "connected&account=" + encodeURIComponent(result.accountId), 303);
+      } catch (failure) {
+        return reply.redirect(back + (failure instanceof WorkspaceError && failure.code === "conflict" ? "changed" : "failed"), 303);
+      }
+    });
     const coexistence = createCalendarCoexistence({
+      origin: context.config.url ?? `http://localhost:${context.config.port}`,
       repository: services.find(CALENDAR_COEXISTENCE_REPOSITORY) ?? memoryCalendarCoexistence(),
       calendarRepository: repository,
       notifications: () => services.find(NOTIFICATIONS),

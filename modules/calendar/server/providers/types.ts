@@ -65,6 +65,9 @@ export interface CalendarWriteEventResult {
 }
 
 export interface CalendarProviderCredential {
+  /** Retry one rejected Google token without persisting a callback. */
+  renew?: (rejected: string) => Promise<string>;
+  rejected?: () => Promise<void>;
   accessToken?: string;
   username?: string;
   password?: string;

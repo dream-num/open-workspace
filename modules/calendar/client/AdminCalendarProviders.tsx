@@ -29,6 +29,7 @@ const abilityKeys: readonly (keyof CalendarProviderAbilities)[] = [
 
 export default function AdminCalendarProviders() {
   const t = useT();
+  const [redirectUri, setRedirectUri] = useState<string>();
   const [providers, setProviders] = useState<CalendarProviderCatalogEntry[]>([]);
   const [connections, setConnections] = useState<CalendarProviderConnectionView[]>([]);
   const [problem, setProblem] = useState<string>();
@@ -47,6 +48,7 @@ export default function AdminCalendarProviders() {
   const load = useCallback(async () => {
     try {
       const answer = await calendarApi.providers({ includeDisabled: true });
+      setRedirectUri(answer.googleRedirectUri);
       setProviders(answer.providers);
       setConnections(answer.connections);
       setProblem(undefined);
@@ -151,6 +153,10 @@ export default function AdminCalendarProviders() {
             <input type="url" value={endpointUrl} required={kind === "caldav"} onChange={(e) => setEndpointUrl(e.target.value)}
               placeholder={kind === "caldav" ? t("calendar.coex.admin.caldavUrlPlaceholder") : t("calendar.coex.admin.endpointOptionalPlaceholder")}/>
           </label>
+          {kind === "google" && redirectUri && <label>
+            <span>{t("calendar.coex.oauth.redirect")}</span>
+            <input readOnly value={redirectUri} onFocus={e => e.currentTarget.select()}/>
+          </label>}
           <div className="cal-admin-row">
             <label>
               <span>{t("calendar.coex.admin.clientId")}</span>

@@ -285,3 +285,27 @@ test("a refresh reports pending Google meetings even when other meetings changed
   await expect(dialog.getByRole("status")).toHaveText("Meetings and availability refreshed");
   await expect(dialog).not.toContainText("still pending");
 });
+
+test("a Google reconnect notice opens consent for the paused account and cancel preserves the selection", async ({ page }) => {
+  const account = { id: "paused", connectionId: "web", providerKind: "google", connectionName: "Google", externalAccountLabel: "Calendar QA",
+    status: "reconnect_required", autoRefresh: true, orgWriteAllowed: true, userWriteEnabled: true, meetingCalendarId: "selected",
+    meetingCalendarName: "Private review", meetingSyncEnabled: true };
+  await page.route("**/capabilities/calendar.provider.list", route =>
+    route.fulfill({ json: { providers: [], connections: [{ id: "web", enabled: true, displayName: "Google", kind: "google", googleOAuth: true, orgWriteAllowed: true }] } }));
+  await page.route("**/capabilities/calendar.externalAccount.list", route => route.fulfill({ json: { accounts: [account] } }));
+  const attempts: object[] = [];
+  await page.route("**/capabilities/calendar.google.authorize", route => {
+    attempts.push(route.request().postDataJSON());
+    return route.fulfill({ json: { url: "https://accounts.google.com/o/oauth2/v2/auth?state=test" } });
+  });
+  await page.route("https://accounts.google.com/o/oauth2/v2/auth**", route =>
+    route.fulfill({ status: 302, headers: { location: new URL("/#/calendar?googleAuth=denied", page.url()).href } }));
+  await page.goto("/#/calendar?reconnect=paused");
+  const dialog = page.getByRole("dialog", { name: "External calendars" });
+  await expect(dialog.getByRole("alert")).toContainText("Google sign-in canceled");
+  expect(attempts).toEqual([{ connectionId: "web", accountId: "paused", write: true }]);
+  await expect(dialog.getByRole("button", { name: "Reconnect with Google" })).toBeEnabled();
+  await expect(dialog.getByText("Access token", { exact: true })).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "Refresh meetings and availability" })).toBeDisabled();
+  await expect(dialog.getByRole("option", { name: "Private review" })).toHaveCount(1);
+});

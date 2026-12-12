@@ -102,7 +102,7 @@ export function googleCalendarProvider(
     return token;
   };
 
-  async function request<T>(ctx: CalendarProviderContext, path: string, init: RequestInit = {}): Promise<T> {
+  async function request<T>(ctx: CalendarProviderContext, path: string, init: RequestInit = {}, retried = false): Promise<T> {
     const rules = rulesOf(ctx);
     const maxBytes = maxBytesOf(ctx);
     const url = `${baseOf(ctx)}${path}`;
@@ -131,6 +131,11 @@ export function googleCalendarProvider(
     }
     if (response.status === 401) {
       await response.body?.cancel().catch(() => undefined);
+      if (!retried && ctx.credential?.renew) {
+        ctx.credential.accessToken = await ctx.credential.renew(token);
+        return request<T>(ctx, path, init, true);
+      }
+      await ctx.credential?.rejected?.();
       throw new WorkspaceError("precondition_failed", "Google Calendar rejected the account credential; reconnect required.", {
         detail: { reconnect: true, provider: "google", status: 401 },
       });

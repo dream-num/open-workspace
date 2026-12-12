@@ -64,6 +64,12 @@ p.pc-line { margin: 12px 0 0; }
 .pc-action { display: inline-flex; align-items: center; gap: 6px; height: var(--ow-control-height-32); padding: 0 12px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-sm);
   background: none; color: var(--ow-color-on-surface-variant); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); cursor: pointer; transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing); }
 .pc-action:hover { background: var(--ow-color-state-hover); }
+.pc-action[aria-label] { justify-content: center; width: var(--ow-control-height-36); height: var(--ow-control-height-36); padding: 0; border: 0; border-radius: var(--ow-radius-pill); background: var(--ow-color-surface-container); }
+.pc-action[aria-label]:is(:hover, :focus-visible) { background: var(--ow-color-primary-container); color: var(--ow-color-primary); }
+.pc-action[aria-label]:active { background: var(--ow-color-state-active); }
+@media (pointer: coarse) {
+  .pc-action[aria-label] { width: var(--ow-control-height-40); height: var(--ow-control-height-40); }
+}
 .pc-action:focus-visible, .rp-chip button:focus-visible { outline: 2px solid var(--ow-color-focus-ring); outline-offset: 2px; }
 
 .pc-chip { display: inline-flex; align-items: center; vertical-align: middle; max-width: 100%; }

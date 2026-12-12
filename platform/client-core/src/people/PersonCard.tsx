@@ -6,7 +6,7 @@ import { useSession } from "../account";
 import { AgentAvatar } from "../AgentAvatar";
 import { callCapability } from "../capabilities";
 import { useLocale, useT } from "../i18n";
-import { CalendarDays, Copy, UserPlus } from "../ui/icons";
+import { CalendarDays, Check, Copy, UserPlus } from "../ui/icons";
 import { personActions, personSections } from "./actions";
 import { forgetCards, readCard } from "./directory";
 import { GroupCard } from "./GroupCard";
@@ -33,6 +33,11 @@ export function PersonCard({ card, onOpenPerson }: { card: RichPersonCard; onOpe
   const servicesOff = useSession()?.servicesOff;
   const [now, setNow] = useState(() => Date.now());
   const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 2000);
+    return () => clearTimeout(timer);
+  }, [copied]);
   const [adding, setAdding] = useState(false);
   const [added, setAdded] = useState(false);
   const [available, setAvailable] = useState<Record<string, boolean>>({});
@@ -161,12 +166,22 @@ export function PersonCard({ card, onOpenPerson }: { card: RichPersonCard; onOpe
     {(visibleActions.length > 0 || (!isFormer && email) || (!isFormer && source === "other" && contactId && !inPersonalContacts)) && <div className="pc-actions">
       {visibleActions.map((action) => {
         const Icon = action.icon;
-        return <button key={action.id} type="button" className="pc-action" data-action-id={action.id} onClick={() => action.run(card as DirectoryCard)}>{Icon && <Icon size={18}/>}{t(action.label)}</button>;
+        const label = t(action.label);
+        return <button key={action.id} type="button" className="pc-action" data-action-id={action.id}
+          aria-label={Icon ? label : undefined} onClick={() => action.run(card as DirectoryCard)}>
+          {Icon ? <Icon size={20}/> : label}
+        </button>;
       })}
-      {!isFormer && source === "other" && contactId && !inPersonalContacts && <button type="button" className="pc-action" disabled={adding || added} onClick={() => void promoteOther()}>
-        <UserPlus size={18}/>{added ? t("workspace.people.addedToContacts") : t("workspace.people.addToContacts")}</button>}
-      {!isFormer && email && <button type="button" className="pc-action" onClick={() => { void navigator.clipboard?.writeText(email).then(() => setCopied(true), () => undefined); }}>
-        <Copy size={18}/>{copied ? t("workspace.people.copied") : t("workspace.people.copyEmail")}</button>}
+      {!isFormer && source === "other" && contactId && !inPersonalContacts && <button type="button" className="pc-action" disabled={adding || added} onClick={() => void promoteOther()}
+        aria-label={added ? t("workspace.people.addedToContacts") : t("workspace.people.addToContacts")}>
+        {added ? <Check size={20}/> : <UserPlus size={20}/>}
+      </button>}
+      {!isFormer && email && <button type="button" className="pc-action"
+        aria-label={t("workspace.people.copyEmail")}
+        onClick={() => { void navigator.clipboard?.writeText(email).then(() => setCopied(true), () => undefined); }}>
+        {copied ? <Check size={20}/> : <Copy size={20}/>}
+      </button>}
+      <span className="sr-only" role="status">{copied ? t("workspace.people.copied") : ""}</span>
     </div>}
   </div>;
 }

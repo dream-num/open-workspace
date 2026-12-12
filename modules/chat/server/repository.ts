@@ -797,7 +797,7 @@ export interface ChatRepository {
   /** These messages of the organization that exist, by id, in one read: for a check of many at once. */
   messagesById(workspace: string, ids: string[]): Promise<StoredMessage[]>;
   /** The messages these events wrote or last edited. */
-  messagesByEvents(workspace: string, eventIds: string[]): Promise<StoredMessage[]>;
+  messagesByEvents(workspace: string, eventIds: string[], source?: "builtin"): Promise<StoredMessage[]>;
   editState(workspace: string, id: string): Promise<EditState | undefined>;
   putEditState(workspace: string, id: string, state: EditState): Promise<void>;
   /** Adds or replaces a message, with its mentions and files. */
@@ -902,6 +902,10 @@ export interface ChatRepository {
   /** Inside the organization's transaction, assign a sequence once or return the previous send. */
   appendProviderMessage(entry: Omit<StoredProviderEvent, "seq" | "type"> & { txKey: string }): Promise<StoredProviderEvent>;
   latestProviderSeq(workspace: string): Promise<number>;
+  providerSearchHeads(): Promise<{ workspace: string; seq: number }[]>;
+  providerSearchChanges(workspace: string, after: number, limit: number): Promise<{
+    room: string; eventId: string; seq: number; searchText?: string; remove?: string;
+  }[]>;
   providerEvent(workspace: string, eventId: string): Promise<StoredProviderEvent | undefined>;
   providerEventByTx(workspace: string, txKey: string): Promise<StoredProviderEvent | undefined>;
   putProviderEvent(entry: StoredProviderEvent): Promise<void>;

@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { BlobStorage } from "@open-workspace/server-core/storage";
+import type { SearchReplicas } from "@open-workspace/server-core/search-replicas";
+import { replicaCandidates } from "../search-replica.ts";
 import type { ChatProvider, ProviderEvent, ProviderMessage, ProviderState } from "../provider.ts";
 import type { ChatRepository, StoredProviderEvent } from "../repository.ts";
 
@@ -79,6 +81,7 @@ function abortError(): Error {
 
 export interface BuiltinProviderOptions {
   repository: ChatRepository;
+  replicas?: SearchReplicas;
   /** Shared blob area (`chat-voice`) for voice recordings; falls back to an in-memory map only in isolated unit tests. */
   blobs?: BlobStorage;
   now?: () => number;
@@ -383,7 +386,9 @@ export function builtinChatProvider(options: BuiltinProviderOptions): ChatProvid
       const tokens = tokenizeSearch(term);
       if (!rooms.length || !tokens.length) return { hits: [] };
       const beforeSeq = next && /^\d+$/.test(next) ? Number(next) : undefined;
-      const rows = await repository.searchProviderEvents(workspace, rooms, tokens, beforeSeq, SEARCH_PAGE_SIZE + 1);
+      const limit = SEARCH_PAGE_SIZE + 1;
+      const candidates = options.replicas && await replicaCandidates(options.replicas, { workspace, rooms, tokens, before: beforeSeq, limit });
+      const rows = candidates ?? await repository.searchProviderEvents(workspace, rooms, tokens, beforeSeq, limit);
       const hasMore = rows.length > SEARCH_PAGE_SIZE;
       const page = hasMore ? rows.slice(0, SEARCH_PAGE_SIZE) : rows;
       return {

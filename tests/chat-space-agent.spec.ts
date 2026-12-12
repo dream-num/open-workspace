@@ -140,8 +140,10 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       const group = await call<ConversationView>(page, "chat.conversation.create", { kind: "group", people: ["grace", "bob"] });
       await page.goto(origin + "/#/chat/c/" + group.id);
       await menu(page).click();
-      await page.locator(".ch-conversation-menu").getByText("People", { exact: true }).click();
+      const people = page.locator(".ch-conversation-menu").getByText("People", { exact: true });
+      await people.click();
       await expect(page.getByRole("button", { name: "View members" })).toBeVisible();
+      await people.click();
       await page.locator(".ch-conversation-menu").getByText("Manage conversation", { exact: true }).click();
       await expect(page.getByRole("button", { name: "Agent for this space" })).toHaveCount(0);
       await page.keyboard.press("Escape");

@@ -9,7 +9,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Work packages | [SR](../docs/roadmap.md), embedded Knowledge search, and [RT1](../modules/chat/PLAN.md#rt1-live-delivery), live routing |
 | Decision | [0006](../docs/decisions/0006-chat-and-meet-built-here.md), which lists the candidates; [0015](../docs/decisions/0015-calls-meetings-and-minutes.md), which records two engines that are not Rust; [0001](../docs/decisions/0001-stack.md) |
 | Depends on | Nothing in the repository |
-| Today | Knowledge can use the [Tantivy binding](search/index.ts) on the server for keyword ranking (SRC-001 to SRC-009, SRC-012, SRC-014). The [Chat capacity experiment](#chat-search-capacity) has a separate build feature. The optional [live index](live/src/lib.rs) builds as portable WebAssembly without third-party crates. |
+| Today | Knowledge uses the [Tantivy binding](search/index.ts) for keyword ranking (SRC-001 to SRC-009, SRC-012, SRC-014). Search nodes can use the same binding for [literal Chat search](#chat-search-capacity) (CHAT-070). The optional [live index](live/src/lib.rs) builds as portable WebAssembly without third-party crates. |
 
 ## Owns
 
@@ -39,7 +39,7 @@ Run `node --experimental-strip-types --test scripts/knowledge-tantivy-10m.ts` fo
 
 ### Chat search capacity
 
-Run [Chat search capacity](../.github/workflows/chat-search-capacity.yml) with `extended` enabled to compare PostgreSQL with `pg_trgm`, the generic Tantivy adapter and a dedicated [Chat index](search/src/chat.rs). The `chat-bench` Cargo feature is off in release builds. Only the benchmark injects the candidate provider. Chat still reads messages and checks current membership, edits, recalls and expiry.
+Run [Chat search capacity](../.github/workflows/chat-search-capacity.yml) with `extended` enabled to compare PostgreSQL with `pg_trgm`, the generic Tantivy adapter and the dedicated [Chat index](search/src/chat.rs). The standard native build includes this index. Older runners can still pass `--features chat-bench`. The [Chat replica](../modules/chat/server/search-replica.ts) follows committed provider events. Chat reads the messages and checks current membership, edits, recalls and expiry.
 
 The jobs restore the same synthetic snapshot of 100 rooms with 200,000 messages each. All three use an index on edited event IDs. The [driver](../scripts/chat-search-bench/run.ts) checks ordered pages through authenticated HTTP and measures 64 first-page requests per query, scope and concurrency level. It also races searches with edits, recalls and revocation, and compares paced sends with and without eight searchers.
 

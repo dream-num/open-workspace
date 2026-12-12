@@ -14,7 +14,7 @@ documents before touching the database and can be regenerated from it.
 Use Tantivy (MIT) behind a Node-API binding built with napi-rs (MIT). Its library provides BM25,
 exact term filters and immutable segments in the server process. Reuse the workspace's word
 segmentation. Keep the database as the owner of passages, revisions, access checks and vectors.
-Only Knowledge talks to the binding. Neither the engine nor the optional OpenSearch cluster
+Knowledge and, under [0106](0106-search-replicas.md), built-in Chat use the binding. Neither the engine nor the optional OpenSearch cluster
 decides access. A projection of principals and labels narrows candidates. Current revisions,
 source permissions and graph provenance are checked again for each reader.
 

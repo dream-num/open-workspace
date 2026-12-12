@@ -208,9 +208,9 @@ export async function syncGoogleMeetings(options: SyncOptions) {
     const cached = parent.googleMeeting.instances?.[rid];
     const cancelled = remote.status === "cancelled";
     // A full representation may arrive after a partial page with the same ETag.
-    const fillsRoster = cached?.guestsIncomplete && !remote.attendeesOmitted;
-    if (cached?.id === remote.id && Boolean(cached.cancelled) === cancelled && (cancelled || (remote.etag && cached.etag === remote.etag && !fillsRoster))) return;
     const dirty = parent.version !== link.version;
+    const fillsRoster = !dirty && (cached?.extraEmails === undefined || (cached.guestsIncomplete && !remote.attendeesOmitted));
+    if (cached?.id === remote.id && Boolean(cached.cancelled) === cancelled && (cancelled || (remote.etag && cached.etag === remote.etag && !fillsRoster))) return;
     if (dirty) {
       // A prior attempt may have written this occurrence before another occurrence failed.
       const desired = parent.series.overrides?.find(value => value.recurrenceId === rid);
@@ -392,8 +392,20 @@ export async function syncGoogleMeetings(options: SyncOptions) {
       for (const change of items.values()) if (change.recurringEventId) await importInstance(change);
       const link = byGoogle.get(googleId);
       const record = link ? local.get(link.eventId) : generated.get(googleId);
-      if (record) await push(record);
-      else if (link?.cancelRequested) await cancelMaster(link);
+      if (record) {
+        await push(record);
+        // Older cursors have already consumed these exceptions. Read only the missing
+        // details, once, after local writes so a backfill cannot acknowledge a dirty edit.
+        const saved = local.get(record.id);
+        for (const [rid, cached] of Object.entries(saved?.googleMeeting?.instances ?? {})) {
+          if (cached.cancelled || cached.extraEmails !== undefined) continue;
+          await permitted();
+          const detail = await transport.get(provider, cached.id);
+          if (detail.id !== cached.id || detail.recurringEventId !== googleId || !detail.originalStartTime ||
+              originalId(time, detail.originalStartTime, record.series.time) !== rid) throw new MeetingConflict(rid);
+          await importInstance(detail);
+        }
+      } else if (link?.cancelRequested) await cancelMaster(link);
       continue;
     } catch (error) {
       const detail = error instanceof WorkspaceError && error.toBody().detail;

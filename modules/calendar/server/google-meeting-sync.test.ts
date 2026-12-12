@@ -320,3 +320,29 @@ test("a complete Google exception fills a partial replay and overrides inherited
   assert.equal(reset.responses?.[0].response, "accepted");
   assert.equal(reset.responses?.[0].recurrenceId, undefined);
 });
+
+for (const replay of [true, false]) {
+  test(`legacy Google exceptions acquire details once with ${replay ? "the same ETag" : "an advanced cursor"}`, async () => {
+    const f = await fixture();
+    const rid = "2026-12-01T10:00:00";
+    const first = { ...series, id: "first", recurringEventId: series.id, originalStartTime: series.start, location: "Studio",
+      attendees: [...series.attendees!, { email: "extra@example.test" }] };
+    await f.sync([series, first]);
+    const [record] = await f.records();
+    const cached = record.googleMeeting!.instances![rid];
+    await f.calendars.putEvent({ ...record, occurrences: [], googleMeeting: { ...record.googleMeeting!,
+      instances: { [rid]: { id: cached.id, etag: cached.etag, guests: cached.guests, cancelled: false } } } });
+    let reads = 0;
+    f.transport.get = async (_, id) => {
+      assert.equal(id, first.id);
+      reads++;
+      return first;
+    };
+    assert.equal(await f.sync(replay ? [series, first] : []), 1);
+    assert.equal(await f.sync([]), 0);
+    assert.equal(reads, replay ? 0 : 1);
+    const [updated] = await f.records();
+    assert.equal(updated.googleMeeting?.instances?.[rid].location, "Studio");
+    assert.deepEqual(updated.occurrences, [{ recurrenceId: rid, attendees: ["google-guest:extra@example.test"] }]);
+  });
+}

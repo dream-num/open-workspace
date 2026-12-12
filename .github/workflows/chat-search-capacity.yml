@@ -10,6 +10,14 @@ on:
         description: Measure HTTP requests with an index on edited message event IDs
         type: boolean
         default: false
+      replicas:
+        description: Measure one and two independent Search processes and verify recovery
+        type: boolean
+        default: false
+      corpus_run:
+        description: For replicas, reuse the synthetic corpus from a previous trusted capacity run in this repository
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -19,6 +27,7 @@ env:
 
 jobs:
   corpus:
+    if: ${{ !inputs.replicas || !inputs.corpus_run }}
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     services: &services
@@ -126,6 +135,7 @@ jobs:
           retention-days: 30
 
   measure:
+    if: ${{ !inputs.replicas }}
     needs: corpus
     runs-on: ubuntu-24.04
     timeout-minutes: 360
@@ -182,3 +192,59 @@ jobs:
           path: ${{ runner.temp }}/chat-search-${{ matrix.backend }}.log
           retention-days: 30
           if-no-files-found: error
+
+  replicas:
+    if: ${{ !cancelled() && inputs.replicas && (inputs.corpus_run || needs.corpus.result == 'success') }}
+    needs: corpus
+    permissions:
+      actions: read
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    services: *services
+    steps:
+      - *checkout
+      - *resources
+      - *pnpm
+      - *node
+      - *install
+      - *modules
+      - *native
+      - *build
+      - name: Verify independent processes and abrupt failover on a small corpus
+        env:
+          CHAT_BENCH_REPLICAS: '1'
+          CHAT_BENCH_ROOMS: '4'
+          CHAT_BENCH_PER_ROOM: '1000'
+          CHAT_BENCH_SAMPLES: '8'
+        run: node --test --test-reporter=spec scripts/chat-search-bench/run.ts
+      - name: Verify the source of an archived benchmark database
+        if: inputs.corpus_run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CORPUS_RUN: ${{ inputs.corpus_run }}
+        run: |
+          [[ "$CORPUS_RUN" =~ ^[0-9]+$ ]] || exit 1
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CORPUS_RUN" |
+            jq -e '(.event == "workflow_dispatch" or .event == "push") and .path == ".github/workflows/chat-search-capacity.yml" and .head_repository.full_name == env.GITHUB_REPOSITORY'
+      - uses: actions/download-artifact@v4
+        with:
+          name: chat-search-corpus
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.corpus_run || github.run_id }}
+          path: ${{ runner.temp }}/chat-search-corpus
+      - name: Replay the corpus on one and two Search nodes and force failures
+        env:
+          CHAT_BENCH_REPLICAS: '1'
+          CHAT_BENCH_SNAPSHOT_IMPORT: ${{ runner.temp }}/chat-search-corpus
+          CHAT_BENCH_EDIT_INDEX: ${{ inputs.edit_index && '1' || '0' }}
+        run: |
+          timeout --kill-after=30s 335m node --test --test-reporter=spec scripts/chat-search-bench/run.ts | tee "$RUNNER_TEMP/chat-replicas.log"
+          grep -Fq '"event":"complete","cells":60,"censored":0' "$RUNNER_TEMP/chat-replicas.log"
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: chat-search-replicas
+          path: ${{ runner.temp }}/chat-replicas.log
+          retention-days: 30

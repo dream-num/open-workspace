@@ -14,6 +14,7 @@ import { openPostgres } from "../../platform/database/src/postgres/database.ts";
 import { startTestPostgres } from "../../platform/database/src/testing/postgres.ts";
 import { removeTestDirectory } from "../../platform/database/src/testing/directory.ts";
 import { PLATFORM_API, type ServerModule } from "../../platform/server-core/src/module.ts";
+import { SEARCH_REPLICAS, type SearchReplicas } from "../../platform/server-core/src/search-replicas.ts";
 import { expectedIds, expectedImage, expectedText, explainSearchPlans, extendedSearchTerms, fixtureBytes, installTrigram, measureMessageLookup, readCandidateBatch, searchTerms, seedChatFixture } from "./fixture.ts";
 import { startMetrics, writeLoad } from "./metrics.ts";
 import { createChatIndexStore } from "./chat-index.ts";
@@ -26,9 +27,9 @@ type Page = { results: ChatMessage[]; cursor?: string };
 type Call = <T>(name: string, input: object) => Promise<T>;
 const report = (record: object) => console.log(JSON.stringify(record));
 const extended = process.env.CHAT_BENCH_EXTENDED === "1";
+const replicas = process.env.CHAT_BENCH_REPLICAS === "1";
 const useEditIndex = extended || process.env.CHAT_BENCH_EDIT_INDEX === "1";
 const terms = extended ? extendedSearchTerms : searchTerms;
-const levels = extended ? [1, 4, 8, 16, 32] : [1, 4, 8];
 const editIndexSql = "CREATE INDEX chat_bench_edit_event ON chat_messages (workspace_id, edit_event) WHERE edit_event IS NOT NULL";
 function option(name: string, fallback: number, min = 1) {
   const value = Number(process.env[name] ?? fallback);
@@ -36,7 +37,8 @@ function option(name: string, fallback: number, min = 1) {
   return value;
 }
 const rooms = option("CHAT_BENCH_ROOMS", 100), perRoom = option("CHAT_BENCH_PER_ROOM", 200_000);
-const samples = option("CHAT_BENCH_SAMPLES", extended ? 64 : 24), timeoutMs = option("CHAT_BENCH_TIMEOUT_MS", 600_000);
+const samples = option("CHAT_BENCH_SAMPLES", extended || replicas ? 64 : 24), timeoutMs = option("CHAT_BENCH_TIMEOUT_MS", 600_000);
+const levels = extended || (replicas && samples >= 32) ? [1, 4, 8, 16, 32] : [1, 4, 8];
 const backendNames: Backend[] = extended ? ["pg_trgm", "tantivy", "chat"] : ["sql", "pg_trgm", "tantivy"];
 // At 32 clients a ten-connection pool can queue three batches before its 10s acquisition timeout.
 const budgetMs = option("CHAT_BENCH_CANDIDATE_MS", 2500);
@@ -102,7 +104,7 @@ function expectedPage(fixture: Fixture, term: string, room: string | undefined, 
   };
 }
 
-async function matrix(backend: Backend, fixture: Fixture, read: Call, metrics: ReturnType<typeof startMetrics>, timeouts: () => number) {
+async function matrix(backend: Backend | "search-1" | "search-2", fixture: Fixture, read: Call, metrics: ReturnType<typeof startMetrics>, timeouts = () => 0) {
   let completed = 0, censored = 0;
   for (const scope of scopes) {
     const room = scope === "room" ? fixture.conversations[0] : undefined;
@@ -286,12 +288,15 @@ async function liveChecks(backend: Backend, repository: ChatRepository, writer: 
 test("compare authenticated Chat search against one PostgreSQL corpus", async t => {
   const save = process.env.CHAT_BENCH_SNAPSHOT_EXPORT, restore = process.env.CHAT_BENCH_SNAPSHOT_IMPORT;
   assert.ok(!(save && restore), "Choose a snapshot export or import");
+  if (replicas) assert.ok(!save && !extended && !selection && !scopeChoice, "Replica comparisons run both scopes with the original three query classes");
   const pg = await startTestPostgres();
   const url = await pg.database().catch(async error => { await pg.stop(); throw error; });
   let repository!: ChatRepository;
-  const adapter: ServerModule = { manifest: { id: "chatbench", version: "1.0.0", platform: PLATFORM_API, requires: [CHAT_REPOSITORY], testing: true },
-    start(_host, services) { repository = services.get(CHAT_REPOSITORY); return {}; } };
+  let remote: SearchReplicas | undefined;
+  const adapter: ServerModule = { manifest: { id: "chatbench", version: "1.0.0", platform: PLATFORM_API, requires: [CHAT_REPOSITORY], optional: [SEARCH_REPLICAS], testing: true },
+    start(_host, services) { repository = services.get(CHAT_REPOSITORY); remote = services.find(SEARCH_REPLICAS); return {}; } };
   let data: string | undefined, fixture: Fixture | undefined;
+  let cluster: Awaited<ReturnType<typeof import("./replicas.ts").prepareCluster>> | undefined;
   let api: Awaited<ReturnType<typeof accountsServer>>;
   try {
     if (restore) {
@@ -304,15 +309,20 @@ test("compare authenticated Chat search against one PostgreSQL corpus", async t 
       assert.equal(fixture.perRoom, perRoom);
       report({ event: "restore_complete", rooms, perRoom, elapsedMs: decimal(performance.now() - start) });
     }
+    if (replicas) {
+      data ??= await mkdtemp(join(tmpdir(), "chat-search-cluster-"));
+      const { prepareCluster } = await import("./replicas.ts");
+      cluster = await prepareCluster(t, data, url, Boolean(restore));
+    }
     const appUrl = new URL(url);
     if (extended && backends.includes("pg_trgm")) appUrl.searchParams.set("options", "-c statement_timeout=" + budgetMs);
     api = await accountsServer(t, { WORKSPACE_MODULES: "organization,authorization,admin,files,drive,chat,chatbench", WORKSPACE_DATABASE: "postgres",
-      WORKSPACE_DATABASE_URL: appUrl.toString(), WORKSPACE_TESTING: "1", ...(data && { WORKSPACE_DATA: data }) }, [...installed, adapter]);
+      WORKSPACE_DATABASE_URL: appUrl.toString(), WORKSPACE_TESTING: "1", ...(data && { WORKSPACE_DATA: data }), ...cluster?.settings }, [...installed, adapter]);
   } finally {
     if (data) { const directory = data; t.after(() => removeTestDirectory(directory)); }
     t.after(() => pg.stop());
   }
-  const address = await api.server.app.listen({ host: "127.0.0.1", port: 0 });
+  const address = await api.server.app.listen({ host: "127.0.0.1", port: cluster ? api.config.port : 0 });
   const ownerSession = await api.person("owner", "owner", "default", 7 * 86400_000);
   function signedIn(headers: Headers): Call {
     return <T>(name: string, input: object) => requestJson<T>(name, new URL("/workspace-api/capabilities/" + name, address), "POST",
@@ -342,7 +352,7 @@ test("compare authenticated Chat search against one PostgreSQL corpus", async t 
     if (submitted) await native.commit();
   }
   try {
-    report({ event: "configuration", rooms, perRoom, samples, timeoutMs, backends, scopes, useEditIndex, extended, levels, budgetMs, node: process.version });
+    report({ event: "configuration", rooms, perRoom, samples, timeoutMs, backends: replicas ? ["search-1", "search-2"] : backends, scopes, useEditIndex, extended, levels, budgetMs, node: process.version });
     await owner("chat.policy.update", { messageTakeBack: "recall" });
     if (!fixture) {
       const imageId = await sharedImage(address, ownerSession, owner);
@@ -374,6 +384,23 @@ test("compare authenticated Chat search against one PostgreSQL corpus", async t 
       report({ event: "edit_index_ready", buildMs: decimal(performance.now() - start) });
     }
 
+    if (cluster) {
+      const corpus = fixture;
+      let cells = 0;
+      await cluster.run(api, address, repository, owner, reader, corpus, async backend => {
+        assert.ok(remote);
+        const metrics = startMetrics(repository, api.server.app.server, distribution, remote);
+        try {
+          const result = await matrix(backend, corpus, reader, metrics);
+          cells += result.completed;
+          assert.equal(result.censored, 0);
+        } finally { metrics.close(); }
+      });
+      const expected = 2 * scopes.length * 3 * levels.length;
+      assert.equal(cells, expected);
+      report({ event: "complete", cells, censored: 0, expected, samplesPerCell: samples });
+      return;
+    }
     let cells = 0, censored = 0;
     for (const backend of backends) {
       await native?.close();

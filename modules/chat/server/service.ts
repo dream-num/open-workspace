@@ -405,6 +405,8 @@ export function createChat(deps: ChatDeps) {
     if (context.actor.kind !== "person" || !memberships) return context;
     const role = memberships.roles ? (await memberships.roles(context.workspace, [context.actor.id])).get(context.actor.id)
       : (await memberships.of(context.actor.id)).find(org => org.id === context.workspace)?.role;
+    // A delegated app can act as a member even when its owner administers the workspace.
+    if (context.delegation && context.role === "member" && administers(role)) return context;
     return role && { ...context, role };
   }
 

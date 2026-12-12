@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { insertTranscript, type VoiceEnding, type VoiceEngine, type VoiceState } from "@open-workspace/core/voice";
 import { callCapability } from "../capabilities";
 import { useT } from "../i18n";
-import { Mic, Send, Settings, Stop, X } from "../ui/icons";
+import { Mic, Send, Settings, SpeechToText, Stop, X } from "../ui/icons";
 import { deviceRecognizers, installDeviceLanguage, type DeviceRecognizers } from "./device";
 import { listen, type ListeningSession, type VoicePhase } from "./session";
 import { loadSkinPart } from "../interface";
@@ -27,16 +27,20 @@ export interface VoiceInputProps {
   encrypted?: boolean;
   /** Whether to show the inline voice settings trigger in the composer. Defaults to true. */
   showSettings?: boolean;
-  /**
-   * What the composer adds to the voice input's menu, under its own choices: Chat's choice between sending text and
-   * sending a voice message (VOI-034). The menu is shown for it even where voice input itself cannot be asked.
-   */
+  /** Additional controls for composers that expose inline settings. */
   children?: ReactNode;
+  /** Separate dictation action, available only with a configured model. Always inserts an editable draft. */
+  dictation?: {
+    label: string;
+    editor: RefObject<HTMLElement | null>;
+    selected: boolean;
+    onAvailable(available: boolean): void;
+  };
 }
 
 const WAVEFORM_BARS = [0.45, 0.85, 1, 0.72, 0.52] as const;
 
-export function VoiceInput({ use, editor, onText, language, hints, encrypted, showSettings = true, children }: VoiceInputProps) {
+export function VoiceInput({ use, editor, onText, language, hints, encrypted, showSettings = true, children, dictation }: VoiceInputProps) {
   const t = useT();
   const [settings, setSettings] = useState<VoiceState>();
   const [phase, setPhase] = useState<VoicePhase>();
@@ -60,10 +64,21 @@ export function VoiceInput({ use, editor, onText, language, hints, encrypted, sh
   const spoken = useRef<string | undefined>(undefined);
   // The recognizers last found, for a session started right after a refresh, before the component has drawn again.
   const found = useRef<DeviceRecognizers["recognizers"]>([]);
+  const dictate = Boolean(dictation);
   const refresh = useCallback(async () => {
     const version = ++revision.current;
-    // The server's engine needs nothing of the browser; an engine on the device needs the browser to have one for
-    // the language, so the state is asked with what this browser has. A browser with none asks as it always did.
+    // Check the administrator's model without offering browser fallbacks. An encrypted editor must
+    // additionally qualify for on-device recognition and never starts a server session.
+    if (dictate) {
+      const model = await callCapability<VoiceState>("models.voice.get", { use }).catch(() => undefined);
+      if (version !== revision.current) return;
+      const ready = model?.state === "ready" && model.engine === "server";
+      if (!ready || !encrypted) {
+        found.current = [];
+        setSettings(ready ? model : undefined);
+        return ready ? model : undefined;
+      }
+    }
     const ask = async (speaking: string) => {
       const has = { ...await deviceRecognizers(speaking), language: speaking };
       const state = await callCapability<VoiceState>("models.voice.get", { use, encrypted, ...(has.recognizers.length ? { recognizers: has.recognizers } : {}) }).catch(() => undefined);
@@ -79,13 +94,18 @@ export function VoiceInput({ use, editor, onText, language, hints, encrypted, sh
       setSettings(next);
     }
     return next;
-  }, [use, encrypted, language]);
+  }, [use, encrypted, language, dictate]);
   useEffect(() => {
     void refresh();
     window.addEventListener("focus", refresh);
     return () => { revision.current++; active.current?.cancel(); active.current = undefined; window.removeEventListener("focus", refresh); };
   }, [refresh]);
   const blocked = settings?.state !== "ready";
+  const onAvailable = dictation?.onAvailable;
+  useLayoutEffect(() => {
+    onAvailable?.(!blocked);
+    return () => onAvailable?.(false);
+  }, [blocked, onAvailable]);
   // Read when the words arrive, which is after the listening began: an administrator's change holds for them.
   const tidies = useRef(false);
   tidies.current = Boolean(settings?.tidy) && !encrypted;
@@ -108,7 +128,7 @@ export function VoiceInput({ use, editor, onText, language, hints, encrypted, sh
     const said = spoken.trim();
     const spokenIn = lang ?? language;
     resume.current(result.text, ending, result.cursor, { said, start: result.cursor - said.length, end: result.cursor, ...(spokenIn ? { language: spokenIn } : {}), tidy: tidies.current });
-    if (ending === "review") requestAnimationFrame(() => { input.focus(); input.setSelectionRange(result.cursor, result.cursor); });
+    if (ending === "review" && !dictation?.editor.current) requestAnimationFrame(() => { input.focus(); input.setSelectionRange(result.cursor, result.cursor); });
   }
   function reset() {
     active.current = undefined;
@@ -142,7 +162,7 @@ export function VoiceInput({ use, editor, onText, language, hints, encrypted, sh
     selected.current = { value: input.value, from, to: input.selectionEnd ?? from };
     setStatus("");
     engine.current = undefined;
-    active.current = listen({ use, encrypted, language, hints, ...(found.current.length ? { recognizers: found.current } : {}) }, {
+    active.current = listen({ use, encrypted, language, hints, reviewOnly: dictate, ...(found.current.length ? { recognizers: found.current } : {}) }, {
       engine(value) { engine.current = value; },
       phase(value) {
         setPhase(value);
@@ -155,7 +175,7 @@ export function VoiceInput({ use, editor, onText, language, hints, encrypted, sh
       result(spoken, ending, lang, reachedLimit) {
         reset();
         apply(spoken, ending, lang);
-        setStatus(reachedLimit ? t("workspace.voice.limit") : !spoken.trim() ? t("workspace.voice.empty") : ending === "send" ? t("workspace.voice.sent") : t("workspace.voice.reviewed"));
+        setStatus(reachedLimit ? t("workspace.voice.limit") : !spoken.trim() ? t("workspace.voice.empty") : ending === "send" ? t("workspace.voice.sent") : dictate ? "" : t("workspace.voice.reviewed"));
       },
       failed(problem, draft, detail) {
         reset();
@@ -178,10 +198,16 @@ export function VoiceInput({ use, editor, onText, language, hints, encrypted, sh
     // Chrome can return focus to the document after its microphone notification. Keep the active
     // composer's Stop and Cancel shortcuts until another control receives focus.
     const owner = active.current && focused === document.body ? lastFocused.current : focused;
-    if (!owner || (owner !== editor.current && !root.current?.contains(owner))) return;
-    if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.code === "KeyS") { event.preventDefault(); begin(); }
+    const inEditor = owner === editor.current || owner === dictation?.editor.current;
+    if (!owner || !root.current || (!inEditor && !root.current.contains(owner))) return;
+    if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.code === "KeyS") {
+      // Another composer action, such as recording an audio message, may have taken over the row.
+      if (!root.current.querySelector("button")?.getClientRects().length) return;
+      event.preventDefault();
+      begin();
+    }
     else if (active.current && event.key === "Escape") { event.preventDefault(); cancel(); }
-    else if (active.current && focused === editor.current && event.key === "Enter" && !event.shiftKey) { event.preventDefault(); active.current.stop("send"); }
+    else if (active.current && inEditor && event.key === "Enter" && !event.shiftKey) { event.preventDefault(); active.current.stop("send"); }
   };
   useEffect(() => {
     const rememberFocus = () => {
@@ -220,7 +246,8 @@ export function VoiceInput({ use, editor, onText, language, hints, encrypted, sh
     setStatus(done ? "" : t("workspace.voice.installFailed"));
     await refresh();
   }
-  const label = phase ? t("workspace.voice.stop") : t("workspace.voice.start");
+  if (dictation && (blocked || !dictation.selected) && !phase) return null;
+  const label = phase ? t("workspace.voice.stop") : dictation?.label ?? t("workspace.voice.start");
   return <div ref={root} className="ow-voice">
     <button type="button" className="ow-voice-mic" aria-label={label} aria-pressed={Boolean(phase)} aria-keyshortcuts="Control+Shift+S Meta+Shift+S"
       aria-disabled={!phase && blocked} title={blocked ? reason : `${label} (${shortcut})`}
@@ -249,9 +276,9 @@ export function VoiceInput({ use, editor, onText, language, hints, encrypted, sh
       // A finger held on the microphone speaks; it does not ask for the browser's menu, which would end the hold.
       onContextMenu={event => { if (gesture.current) event.preventDefault(); }}
       onClick={() => { if (suppressClick.current) { suppressClick.current = false; return; } begin(); }}>
-      <Mic aria-hidden="true" size={24} />
+      {dictate ? <SpeechToText aria-hidden="true" size={24} /> : <Mic aria-hidden="true" size={24} />}
     </button>
-    {showSettings && !phase && (settings || children) && <details className="ow-voice-settings">
+    {showSettings && !dictate && !phase && (settings || children) && <details className="ow-voice-settings">
       <summary aria-label={t("workspace.voice.settings")} title={t("workspace.voice.settings")}><Settings aria-hidden="true" size={24} /></summary>
       <div>
         {settings && <><label>{t("workspace.voice.language")}<input key={settings.language} defaultValue={settings.language ?? ""} maxLength={35}
@@ -281,7 +308,7 @@ export function VoiceInput({ use, editor, onText, language, hints, encrypted, sh
       <span className="ow-voice-words" aria-live="off">{text}</span>
       <button type="button" aria-label={t("workspace.voice.cancel")} onClick={cancel}><X aria-hidden="true" size={18} /></button>
       <button type="button" aria-label={t("workspace.voice.review")} disabled={phase === "transcribing"} onClick={() => active.current?.stop("review")}><Stop aria-hidden="true" size={20} /></button>
-      <button type="button" className="ow-voice-send" aria-label={t("workspace.voice.send")} disabled={phase === "transcribing"} onClick={() => active.current?.stop("send")}><Send aria-hidden="true" size={20} /></button>
+      {!dictate && <button type="button" className="ow-voice-send" aria-label={t("workspace.voice.send")} disabled={phase === "transcribing"} onClick={() => active.current?.stop("send")}><Send aria-hidden="true" size={20} /></button>}
     </>}
     <span className="ow-voice-status" role="status" aria-live="polite" aria-atomic="true">{status || (settings && blocked ? reason : "")}</span>
   </div>;

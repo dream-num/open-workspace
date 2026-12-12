@@ -235,6 +235,7 @@ export { ScreenShare } from "./ScreenShare";
 export { Hand } from "./Hand";
 export { ClosedCaption } from "./ClosedCaption";
 export { Mic } from "./Mic";
+export { SpeechToText } from "./SpeechToText";
 export { Stop } from "./Stop";
 export { CirclePause } from "./CirclePause";
 export { FlaskConical } from "./FlaskConical";

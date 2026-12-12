@@ -60,7 +60,7 @@ const map = {
   ChevronLeft: "chevron_left", VideoCall: "video_call", Phone: "call", PhoneOff: "call_end", SwitchCamera: "cameraswitch",
   MicOff: "mic_off", VideoOff: "videocam_off", ScreenShare: "present_to_all", Hand: "back_hand",
   ClosedCaption: "closed_caption",
-  Mic: "mic", Stop: "stop", CirclePause: "pause_circle", FlaskConical: "science", Compass: "explore", Bolt: "bolt",
+  Mic: "mic", SpeechToText: "speech_to_text", Stop: "stop", CirclePause: "pause_circle", FlaskConical: "science", Compass: "explore", Bolt: "bolt",
   ThumbUp: "thumb_up", ThumbDown: "thumb_down", Heart: "favorite", Flag: "flag",
   Pin: ["keep", "push_pin"], PinOff: ["keep_off", "push_pin"],
 };

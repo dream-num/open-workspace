@@ -1269,6 +1269,47 @@ impl OutboxWorker {
             .await;
         }
 
+        if self.config.allow_loopback_in_test {
+            if let Some(routes) = self
+                .config
+                .test_mx_routes
+                .as_ref()
+                .and_then(|m| m.get(&entry.rcpt_domain))
+            {
+                let mut last_transient: Option<SmtpDeliveryOutcome> = None;
+                for (exchange, addr) in routes {
+                    let res = deliver_direct_to_addr(
+                        *addr,
+                        exchange,
+                        exchange,
+                        &self.config.ehlo_domain,
+                        &entry.mail_from,
+                        &entry.rcpt_to,
+                        &entry.env_id,
+                        raw,
+                        true,
+                        DEFAULT_SMTP_TIMEOUT,
+                    )
+                    .await;
+                    match res {
+                        SmtpDeliveryOutcome::Accepted { .. }
+                        | SmtpDeliveryOutcome::PermanentFailure { .. } => return res,
+                        SmtpDeliveryOutcome::TransientFailure { .. } => {
+                            last_transient = Some(res);
+                        }
+                    }
+                }
+                return last_transient.unwrap_or_else(|| SmtpDeliveryOutcome::TransientFailure {
+                    remote_host: Some(entry.rcpt_domain.clone()),
+                    smtp_code: Some(451),
+                    smtp_reply: format!(
+                        "451 4.4.1 No reachable MX hosts for {}",
+                        entry.rcpt_domain
+                    ),
+                });
+            }
+        }
+
         let targets = match self.mx_resolver.resolve_mx(&entry.rcpt_domain).await {
             MxLookupOutcome::Targets(t) => t,
             MxLookupOutcome::NullMx => {

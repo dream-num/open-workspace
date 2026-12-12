@@ -6,7 +6,8 @@ use imap_codec::imap_types::core::{IString, NString, Vec1};
 use imap_codec::imap_types::envelope::{Address as ImapAddress, Envelope};
 use imap_codec::imap_types::fetch::{Part, Section};
 use mail_parser::{
-    AddressList, HeaderName, Message, MessageParser, MessagePart, MessageRef, PartKind,
+    Address as MailAddress, AddressList, HeaderName, Mailbox as MailMailbox, Message,
+    MessageParser, MessagePart, MessageRef, PartKind,
 };
 use std::num::NonZeroU32;
 
@@ -37,25 +38,50 @@ pub fn str_to_nstring(s: Option<&str>) -> NString<'static> {
     }
 }
 
+fn push_imap_mailbox(out: &mut Vec<ImapAddress<'static>>, mb: MailMailbox<'_>) {
+    let Some(addr) = mb.address() else {
+        return;
+    };
+    let (local, host) = match addr.split_once('@') {
+        Some((l, h)) => (l, h),
+        None => (addr, ""),
+    };
+    out.push(ImapAddress {
+        name: str_to_nstring(mb.name()),
+        adl: NString::NIL,
+        mailbox: str_to_nstring(Some(local)),
+        host: str_to_nstring(if host.is_empty() { None } else { Some(host) }),
+    });
+}
+
 fn convert_imap_addresses(list: Option<AddressList<'_>>) -> Vec<ImapAddress<'static>> {
     let Some(list) = list else {
         return Vec::new();
     };
     let mut out = Vec::new();
-    for mb in list.mailboxes() {
-        let Some(addr) = mb.address() else {
-            continue;
-        };
-        let (local, host) = match addr.split_once('@') {
-            Some((l, h)) => (l, h),
-            None => (addr, ""),
-        };
-        out.push(ImapAddress {
-            name: str_to_nstring(mb.name()),
-            adl: NString::NIL,
-            mailbox: str_to_nstring(Some(local)),
-            host: str_to_nstring(if host.is_empty() { None } else { Some(host) }),
-        });
+    for item in list.iter() {
+        match item {
+            MailAddress::Mailbox(mb) => push_imap_mailbox(&mut out, mb),
+            MailAddress::Group(grp) => {
+                // RFC 3501 §7.4.2: group start is (NIL NIL "group-name" NIL),
+                // followed by member mailboxes, terminated by (NIL NIL NIL NIL).
+                out.push(ImapAddress {
+                    name: NString::NIL,
+                    adl: NString::NIL,
+                    mailbox: str_to_nstring(grp.name()),
+                    host: NString::NIL,
+                });
+                for mb in grp.mailboxes() {
+                    push_imap_mailbox(&mut out, mb);
+                }
+                out.push(ImapAddress {
+                    name: NString::NIL,
+                    adl: NString::NIL,
+                    mailbox: NString::NIL,
+                    host: NString::NIL,
+                });
+            }
+        }
     }
     out
 }

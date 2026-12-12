@@ -2148,6 +2148,7 @@ dependencies = [
  "http",
  "hyper",
  "hyper-util",
+ "mail-auth 0.17.1",
  "open-workspace-mail-cluster",
  "open-workspace-mail-imap",
  "open-workspace-mail-mime",

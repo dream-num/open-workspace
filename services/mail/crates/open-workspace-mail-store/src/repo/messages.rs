@@ -60,21 +60,6 @@ impl MailStore {
         let parsed = parse_rfc5322(&input.raw_bytes, &input.limits)?;
         let rfc_id = parsed.message_id.clone();
 
-        // Fast-path idempotency check before storing blobs.
-        if let Some(ref idem) = input.idempotency_key {
-            if let Some(dup) = self
-                .find_duplicate_by_idem(&input.workspace_id, &input.mailbox_id, idem)
-                .await?
-            {
-                return Ok(dup);
-            }
-        } else if let Some(dup) = self
-            .find_duplicate_by_rfc_id(&input.workspace_id, &input.mailbox_id, &rfc_id)
-            .await?
-        {
-            return Ok(dup);
-        }
-
         let target_folder = if let Some(ref fid) = input.folder_id {
             self.get_folder_by_id(&input.workspace_id, &input.mailbox_id, fid)
                 .await?
@@ -87,6 +72,29 @@ impl MailStore {
                     MailError::new(ErrorCode::NotFound, "Target role folder not found.")
                 })?
         };
+
+        // Fast-path idempotency check before storing blobs.
+        // Scope RFC Message-ID deduplication to `target_folder.id` so a Sent copy
+        // (e.g. self-send, mailing-list echo, or IMAP APPEND to INBOX) never silently
+        // drops delivery into a different folder.
+        if let Some(ref idem) = input.idempotency_key {
+            if let Some(dup) = self
+                .find_duplicate_by_idem(&input.workspace_id, &input.mailbox_id, idem)
+                .await?
+            {
+                return Ok(dup);
+            }
+        } else if let Some(dup) = self
+            .find_duplicate_by_rfc_id(
+                &input.workspace_id,
+                &input.mailbox_id,
+                &rfc_id,
+                &target_folder.id,
+            )
+            .await?
+        {
+            return Ok(dup);
+        }
 
         // Store raw .eml and attachments in content-addressed blob storage.
         let raw_blob = self.store_blob("message/rfc822", &input.raw_bytes).await?;
@@ -134,9 +142,14 @@ impl MailStore {
                         {
                             return Ok(IngestTxOutcome::Duplicate(dup));
                         }
-                    } else if let Some(dup) =
-                        find_dup_rfc_sqlite(&mut conn, &input.workspace_id, &input.mailbox_id, &rfc_id)
-                            .await?
+                    } else if let Some(dup) = find_dup_rfc_sqlite(
+                        &mut conn,
+                        &input.workspace_id,
+                        &input.mailbox_id,
+                        &rfc_id,
+                        &target_folder.id,
+                    )
+                    .await?
                     {
                         return Ok(IngestTxOutcome::Duplicate(dup));
                     }
@@ -366,9 +379,14 @@ impl MailStore {
                         let _ = self.release_blob_refs(&stored_blob_keys, now).await;
                         return Ok(dup);
                     }
-                } else if let Some(dup) =
-                    find_dup_rfc_pg(&mut tx, &input.workspace_id, &input.mailbox_id, &rfc_id)
-                        .await?
+                } else if let Some(dup) = find_dup_rfc_pg(
+                    &mut tx,
+                    &input.workspace_id,
+                    &input.mailbox_id,
+                    &rfc_id,
+                    &target_folder.id,
+                )
+                .await?
                 {
                     tx.rollback().await.map_err(db_err)?;
                     let _ = self.release_blob_refs(&stored_blob_keys, now).await;
@@ -628,15 +646,16 @@ impl MailStore {
         workspace_id: &str,
         mailbox_id: &str,
         rfc_id: &str,
+        folder_id: &str,
     ) -> Result<Option<IngestMessageResult>, MailError> {
         match &self.db {
             DbPool::Sqlite(pool) => {
                 let mut conn = pool.acquire().await.map_err(db_err)?;
-                find_dup_rfc_sqlite(&mut conn, workspace_id, mailbox_id, rfc_id).await
+                find_dup_rfc_sqlite(&mut conn, workspace_id, mailbox_id, rfc_id, folder_id).await
             }
             DbPool::Postgres(pool) => {
                 let mut tx = pool.begin().await.map_err(db_err)?;
-                find_dup_rfc_pg(&mut tx, workspace_id, mailbox_id, rfc_id).await
+                find_dup_rfc_pg(&mut tx, workspace_id, mailbox_id, rfc_id, folder_id).await
             }
         }
     }
@@ -2905,18 +2924,21 @@ async fn find_dup_rfc_sqlite(
     workspace_id: &str,
     mailbox_id: &str,
     rfc_id: &str,
+    folder_id: &str,
 ) -> Result<Option<IngestMessageResult>, MailError> {
     let row = sqlx::query(
         "SELECT m.id, m.rfc_message_id, m.thread_id, m.modseq,
-                COALESCE(mf.folder_id, '') AS folder_id, COALESCE(mf.imap_uid, 0) AS imap_uid
+                mf.folder_id AS folder_id, mf.imap_uid AS imap_uid
          FROM mail_messages m
-         LEFT JOIN mail_message_folders mf ON mf.message_id = m.id
-         WHERE m.workspace_id = $1 AND m.mailbox_id = $2 AND m.rfc_message_id = $3
+         INNER JOIN mail_message_folders mf ON mf.message_id = m.id
+         WHERE m.workspace_id = $1 AND m.mailbox_id = $2
+           AND m.rfc_message_id = $3 AND mf.folder_id = $4
          LIMIT 1",
     )
     .bind(workspace_id)
     .bind(mailbox_id)
     .bind(rfc_id)
+    .bind(folder_id)
     .fetch_optional(conn)
     .await
     .map_err(db_err)?;
@@ -2937,18 +2959,21 @@ async fn find_dup_rfc_pg(
     workspace_id: &str,
     mailbox_id: &str,
     rfc_id: &str,
+    folder_id: &str,
 ) -> Result<Option<IngestMessageResult>, MailError> {
     let row = sqlx::query(
         "SELECT m.id, m.rfc_message_id, m.thread_id, m.modseq,
-                COALESCE(mf.folder_id, '') AS folder_id, COALESCE(mf.imap_uid, 0)::BIGINT AS imap_uid
+                mf.folder_id AS folder_id, mf.imap_uid::BIGINT AS imap_uid
          FROM mail_messages m
-         LEFT JOIN mail_message_folders mf ON mf.message_id = m.id
-         WHERE m.workspace_id = $1 AND m.mailbox_id = $2 AND m.rfc_message_id = $3
+         INNER JOIN mail_message_folders mf ON mf.message_id = m.id
+         WHERE m.workspace_id = $1 AND m.mailbox_id = $2
+           AND m.rfc_message_id = $3 AND mf.folder_id = $4
          LIMIT 1",
     )
     .bind(workspace_id)
     .bind(mailbox_id)
     .bind(rfc_id)
+    .bind(folder_id)
     .fetch_optional(&mut **tx)
     .await
     .map_err(db_err)?;

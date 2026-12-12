@@ -2,6 +2,7 @@ use open_workspace_mail_model::api::OutboundRelayOverride;
 use open_workspace_mail_model::gateway::OutboundRelayPolicy;
 use open_workspace_mail_store::DkimKeySealer;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fmt;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -83,6 +84,8 @@ pub struct OutboxWorkerConfig {
     pub ehlo_domain: String,
     pub relay: Option<SmtpRelayConfig>,
     pub test_peer_addr: Option<SocketAddr>,
+    /// Test-only per-domain MX failover target list `(exchange, addr)` (active only when `allow_loopback_in_test` is true).
+    pub test_mx_routes: Option<HashMap<String, Vec<(String, SocketAddr)>>>,
     pub allow_loopback_in_test: bool,
     pub test_mode: bool,
     pub sealer: Option<Arc<DkimKeySealer>>,
@@ -115,6 +118,7 @@ impl Default for OutboxWorkerConfig {
             ehlo_domain: "localhost".to_string(),
             relay: None,
             test_peer_addr: None,
+            test_mx_routes: None,
             allow_loopback_in_test: false,
             test_mode: false,
             sealer: None,

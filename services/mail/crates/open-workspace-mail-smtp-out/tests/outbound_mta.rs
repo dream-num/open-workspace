@@ -364,6 +364,7 @@ fn test_worker(
             ehlo_domain: "mx.openworkspace.test".to_string(),
             relay,
             test_peer_addr: peer_addr,
+            test_mx_routes: None,
             allow_loopback_in_test: allow_loopback,
             test_mode: false,
             sealer: None,

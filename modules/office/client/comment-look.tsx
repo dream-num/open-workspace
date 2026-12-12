@@ -9,6 +9,8 @@ import { displayFormats } from "@open-workspace/client-core/localization";
 import { translateText, useT, type Locale } from "@open-workspace/client-core/i18n";
 import { MentionChip, PersonName } from "@open-workspace/client-core/people/PersonCard";
 import { readCard } from "@open-workspace/client-core/people/directory";
+import { ChevronDown, ChevronUp } from "@open-workspace/client-core/ui/icons";
+import { CommentPermalink } from "./comment-permalink";
 import { Avatar } from "@open-workspace/client-core/PersonAvatar";
 import { CommentLink, commentLinkComponent, CommentLinkDraft, markCommentLinks } from "./comment-links";
 import { quietReply } from "./mention-preference";
@@ -119,11 +121,30 @@ function registerCommentEditors(api: FUniver, univer: Univer) {
   return (id: string) => mounted.has(id);
 }
 
+type HeaderProps = {
+  unitId: string; subUnitId: string; threadId: string; commentId: string;
+  onPrevious?: () => void; onNext?: () => void;
+};
+
+function CommentHeader({ onPrevious, onNext, ...target }: HeaderProps) {
+  const t = useT();
+  return <>
+    <button type="button" className="ow-comment-header-action" data-comment-prev aria-label={t("office.comments.previous")}
+      disabled={!onPrevious} onClick={onPrevious}><ChevronUp size={18}/></button>
+    <button type="button" className="ow-comment-header-action" data-comment-next aria-label={t("office.comments.next")}
+      disabled={!onNext} onClick={onNext}><ChevronDown size={18}/></button>
+    <span className="office-comment-divider" aria-hidden="true"/>
+    <CommentPermalink {...target}/>
+  </>;
+}
+
 /** Gives the comments the workspace's words, draws their authors the workspace's way and marks the side panel while it holds comments, for the stylesheet. */
 export function dressComments(univer: Univer, api: FUniver, container: HTMLElement, locale: Locale) {
   const injector = univer.__getInjector();
   injector.get(LocaleService).load({ [univerLocale(locale)]: commentTexts(locale) as never });
   api.registerComponent(USER_INFO_COMPONENT, CommentPerson);
+  const sdk: { THREAD_COMMENT_HEADER_COMPONENT?: string } = commentUi as object;
+  if (sdk.THREAD_COMMENT_HEADER_COMPONENT) api.registerComponent(sdk.THREAD_COMMENT_HEADER_COMPONENT, CommentHeader);
   if (commentLinkComponent) api.registerComponent(commentLinkComponent, CommentLink);
   const watching = injector.get(ISidebarService).sidebarOptions$.subscribe((options) => {
     const comments = /comment/i.test(`${options.id ?? ""} ${options.children?.label ?? ""}`);

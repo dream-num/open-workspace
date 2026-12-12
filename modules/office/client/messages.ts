@@ -1,6 +1,15 @@
 // The editors' messages in English whose source is not kept beside them in code.
 // Written by the catalog generator of G3.1; kept by hand from now on.
 export default {
+  "office.comments.previous": "Previous comment",
+  "office.comments.next": "Next comment",
+  "office.comments.copyFailed": "Couldn’t copy link",
+  "office.comments.translate": "Translate into {language}",
+  "office.comments.translating": "Translating…",
+  "office.comments.translated": "Translated into {language}",
+  "office.comments.sameLanguage": "No translation needed",
+  "office.comments.translationFailed": "Couldn’t translate this comment. Try again.",
+  "office.comments.hideTranslation": "Hide translation",
   "office.comments.attachments": "Attachments",
   "office.comments.unavailableAttachment": "Attachment unavailable",
   "office.comments.openWithoutPreview": "Preview unavailable. Open {name} in Drive",

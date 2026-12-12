@@ -1,6 +1,15 @@
 // The editors' messages in Simplified Chinese: app, file and template names, template content, and what the editors say.
 // Written by the catalog generator of G3.1; kept by hand from now on.
 export default {
+  "office.comments.previous": "上一条评论",
+  "office.comments.next": "下一条评论",
+  "office.comments.copyFailed": "无法复制链接",
+  "office.comments.translate": "翻译为{language}",
+  "office.comments.translating": "正在翻译…",
+  "office.comments.translated": "已翻译为{language}",
+  "office.comments.sameLanguage": "无需翻译",
+  "office.comments.translationFailed": "无法翻译这条评论，请重试。",
+  "office.comments.hideTranslation": "隐藏译文",
   "office.comments.attachments": "附件",
   "office.comments.unavailableAttachment": "附件不可访问",
   "office.comments.openWithoutPreview": "无法预览，在云端硬盘中打开{name}",

@@ -27,6 +27,7 @@ import {
 import { documentRoute } from "@open-workspace/core/navigation";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { translate, type Locale } from "@open-workspace/client-core/i18n";
+import { readCommentTarget } from "./link-target";
 import type { EditorSession } from "./session";
 
 const COMMENT_RESOURCES: Record<string, string> = {
@@ -600,16 +601,27 @@ async function openCommentTarget(
   subUnitId: string,
   threadId: string,
   ref?: string,
+  signal?: AbortSignal,
 ): Promise<boolean> {
-  if (kind === "sheet") {
-    let cellRef = ref;
-    if (!cellRef) {
-      const anchored = anchoredThreadsFromSnapshot(kind, readEditorSnapshot(session));
-      cellRef = anchored.find((entry) => entry.subUnitId === subUnitId && entry.threadId === threadId)?.ref;
+  const opened = await session.commands.openComment?.(kind, file, subUnitId, threadId, async (liveRef) => {
+    if (signal?.aborted) return false;
+    if (kind === "sheet") {
+      const cell = liveRef || ref;
+      if (cell && A1_RANGE_RE.test(cell.trim())) return focusSheetCellRef(session, file, subUnitId, cell);
+      const workbook = session.api.getWorkbook(file);
+      const sheet = workbook?.getSheetBySheetId(subUnitId);
+      if (!workbook || !sheet || sheet.isSheetHidden()) return false;
+      workbook.setActiveSheet(sheet);
     }
-    focusSheetCellRef(session, file, subUnitId, cellRef);
-  }
-  const opened = await session.commands.openComment?.(kind, file, subUnitId, threadId);
+    // The slide panel only renders the current page, even with its filter set to all.
+    if (kind === "slide" && !await session.focusLinkTarget?.({ slide: subUnitId })) return false;
+    if (kind === "base") {
+      if (!session.api.getBase(file)?.getTableById(subUnitId)) return false;
+      const ui = session.api.getBaseUI();
+      if (ui.getActiveTableId() !== subUnitId) await ui.activateTable(subUnitId);
+    }
+    return !signal?.aborted;
+  }, signal).catch(() => false);
   return Boolean(opened);
 }
 
@@ -808,7 +820,8 @@ export function watchPassage(container: HTMLElement, session: EditorSession, fil
     const docVersionParam = search.get("docVersion") ?? undefined;
     const nativeRevParam = search.get("nativeRevision") ?? undefined;
 
-    if ((!id || !revision) && !rawQuote) return;
+    const comment = readCommentTarget(search);
+    if (!comment && (!id || !revision) && !rawQuote) return;
 
     const urlQuote = normalizeAnchorQuote(
       rawQuote ? { exact: rawQuote, ...(prefix ? { prefix } : {}), ...(suffix ? { suffix } : {}) } : undefined,
@@ -820,6 +833,14 @@ export function watchPassage(container: HTMLElement, session: EditorSession, fil
     if (!isAlive(request)) return;
     if (!rights.canRead) {
       status = renderStatusBanner(container, locale, { status: "unavailable", reason: "unreadable" });
+      return;
+    }
+
+    if (comment) {
+      const opened = await openCommentTarget(session, kind, file, comment.subUnitId, comment.threadId, undefined, controller.signal);
+      if (isAlive(request) && !opened) {
+        status = renderStatusBanner(container, locale, { status: "unavailable", reason: "not_found" });
+      }
       return;
     }
 

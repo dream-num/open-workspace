@@ -17,7 +17,8 @@ export type { AppActions, Exchange, MountOptions, SelectionFormat } from "@open-
 export interface CommandBridge {
   has(id: string): boolean;
   execute(id: string, params?: object): Promise<boolean>;
-  openComment?(kind: string, unitId: string, subUnitId: string, threadId: string): Promise<boolean>;
+  /** Locate the live anchor only after the SDK has found this thread in the requested subunit. */
+  openComment?(kind: string, unitId: string, subUnitId: string, threadId: string, locate?: (ref: string) => boolean | Promise<boolean>, signal?: AbortSignal): Promise<boolean>;
   watchActiveComment?(
     listener: (info: { unitId: string; subUnitId: string; threadId: string; commentId: string; text?: string } | null) => void,
   ): () => void;

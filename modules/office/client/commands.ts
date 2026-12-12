@@ -1,7 +1,8 @@
-import { ICommandService, IContextService, type LocaleType, type Univer } from "@univerjs/core";
+import { ICommandService, IContextService, LifecycleService, LifecycleStages, type LocaleType, type Univer } from "@univerjs/core";
 import type { FUniver } from "@univerjs/core/facade";
 import type { ITextWatermarkConfig } from "@univerjs/engine-render";
 import type { Locale } from "@open-workspace/client-core/i18n";
+import { filter, firstValueFrom, fromEvent, map, merge, takeUntil, timer } from "rxjs";
 import type { CommandBridge } from "./session";
 
 const commentPanels: Record<string, string> = {
@@ -15,15 +16,33 @@ export function commandBridge(univer: Univer): CommandBridge {
   return {
     has: (id) => service.hasCommand(id),
     execute: (id, params) => service.executeCommand(id, params),
-    async openComment(kind, unitId, subUnitId, threadId) {
+    async openComment(kind, unitId, subUnitId, threadId, locate, signal) {
       const command = commentPanels[kind];
-      if (!command || !service.hasCommand(command)) return false;
-      const { ThreadCommentModel } = await import("@univerjs/thread-comment");
-      const root = injector.get(ThreadCommentModel).getRootComment(unitId, subUnitId, threadId);
-      if (!root || !await service.executeCommand(command)) return false;
-      const { ThreadCommentPanelService } = await import("@univerjs/thread-comment-ui");
-      injector.get(ThreadCommentPanelService).setActiveComment({ unitId, subUnitId, commentId: root.id });
-      return true;
+      if (!command || signal?.aborted) return false;
+      // Docs, Slides and Boards register their panel commands at the first render.
+      if (signal && !service.hasCommand(command)) {
+        await firstValueFrom(injector.get(LifecycleService).lifecycle$.pipe(
+          filter(stage => stage >= LifecycleStages.Rendered),
+          takeUntil(merge(fromEvent(signal, "abort"), timer(8_000))),
+        ), { defaultValue: undefined });
+      }
+      if (signal?.aborted || !service.hasCommand(command)) return false;
+      const [{ ThreadCommentModel }, { SetActiveCommentOperation }] = await Promise.all([
+        import("@univerjs/thread-comment"), import("@univerjs/thread-comment-ui"),
+      ]);
+      const model = injector.get(ThreadCommentModel);
+      // On a cold open the document can mount before its collaboration comments arrive.
+      // Wait for the SDK's own load, never fetch a user-supplied thread outside that document.
+      if (signal?.aborted) return false;
+      const read = () => model.getRootComment(unitId, subUnitId, threadId);
+      const root = read() ?? (signal && await firstValueFrom(model.commentUpdate$.pipe(
+        map(read), filter(Boolean), takeUntil(merge(fromEvent(signal, "abort"), timer(8_000))),
+      ), { defaultValue: undefined }));
+      if (!root || signal?.aborted || (locate && !await locate(root.ref))) return false;
+      if (!await service.executeCommand(command)) return false;
+      const current = read();
+      if (!current || signal?.aborted) return false;
+      return service.executeCommand(SetActiveCommentOperation.id, { unitId, subUnitId, commentId: current.id });
     },
     watchActiveComment(listener) {
       let active = true;

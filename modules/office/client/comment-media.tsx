@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import type { ReactNode } from "react";
 import type { FUniver } from "@univerjs/core/facade";
 import * as commentUi from "@univerjs/thread-comment-ui";
 import { callCapability } from "@open-workspace/client-core/capabilities";
@@ -14,6 +16,7 @@ import { uploadIcon, viewerFor } from "@open-workspace/client-core/uploads";
 import { routes } from "@open-workspace/core/api";
 import { OFFICE_COMMENT_REACTION_CHANGED } from "@open-workspace/core/office-mention";
 import { documentRoute } from "@open-workspace/core/navigation";
+import { CommentTranslationMenu, CommentTranslationResult, useCommentTranslationAvailable } from "./comment-translation";
 import { CommentFileIcon } from "./comment-file-icon";
 
 /** The optional public slots on the comment SDK. Older installations keep using the default editor. */
@@ -25,6 +28,7 @@ interface ToolsProps {
 }
 interface ItemProps {
   unitId: string; subUnitId: string; threadId: string; commentId: string; attachments: readonly string[]; canReply: boolean; resolved: boolean;
+  text?: string; actionsContainer?: HTMLElement;
 }
 interface Reaction { emoji: string; count: number; mine: boolean }
 type SetReaction = (options: Pick<ItemProps, "unitId" | "subUnitId" | "threadId" | "commentId"> & { emoji: string; active: boolean }) => Promise<{ supported: boolean }>;
@@ -234,6 +238,15 @@ function ComposerTools({ tools, read }: { tools: ToolsProps; read: ReadThread })
   </div>;
 }
 
+type MenuProps = Pick<ItemProps, "unitId" | "subUnitId" | "threadId" | "commentId"> & {
+  text: string; renderMenu(item?: ReactNode): ReactNode;
+};
+
+function CommentMenu({ renderMenu, ...comment }: MenuProps) {
+  const available = useCommentTranslationAvailable();
+  return renderMenu(available && comment.text.trim() ? <CommentTranslationMenu {...comment}/> : undefined);
+}
+
 function CommentFooter({ row, read, setReaction }: { row: ItemProps; read: ReadThread; setReaction?: SetReaction }) {
   const t = useT();
   const { details, refresh } = useThread(read, row.unitId, row.threadId, row.attachments);
@@ -258,15 +271,18 @@ function CommentFooter({ row, read, setReaction }: { row: ItemProps; read: ReadT
     } catch (cause) { setError(errorText(cause)); }
     finally { setSaving(false); }
   }
+  const action = enabled && <button type="button" ref={trigger} disabled={saving} aria-label={t("office.comments.addReaction")}
+    aria-haspopup="dialog" aria-expanded={choosing} onClick={() => setChoosing(!choosing)}><SmilePlus size={18}/></button>;
   return <div className="office-comment-footer" onClick={(event) => event.stopPropagation()}>
+    {row.text && <CommentTranslationResult unitId={row.unitId} subUnitId={row.subUnitId} threadId={row.threadId} commentId={row.commentId} text={row.text}/>}
     {attachments.length > 0 && <div className="office-comment-attachments" role="group" aria-label={t("office.comments.attachments")}>
       {attachments.map((file, index) => <AttachmentCard key={file.state === "available" ? file.id : index} file={file}/>)}
     </div>}
-    {(enabled || reactions.length > 0) && <div className="office-comment-reactions">
+    {row.actionsContainer && action && createPortal(action, row.actionsContainer)}
+    {((enabled && !row.actionsContainer) || reactions.length > 0) && <div className="office-comment-reactions">
       {reactions.map((each) => <button type="button" key={each.emoji} aria-pressed={each.mine} disabled={!enabled || saving}
         aria-label={t("office.comments.reaction", { emoji: each.emoji, count: each.count })} onClick={() => { void react(each.emoji); }}>{each.emoji} {each.count}</button>)}
-      {enabled && <button type="button" ref={trigger} disabled={saving} aria-label={t("office.comments.addReaction")} title={t("office.comments.addReaction")}
-        aria-haspopup="dialog" aria-expanded={choosing} onClick={() => setChoosing(!choosing)}><SmilePlus size={18}/></button>}
+      {!row.actionsContainer && action}
     </div>}
     {choosing && enabled && <EmojiPicker trigger={trigger} onClose={() => setChoosing(false)} onPick={(emoji) => { void react(emoji); }}/>}
     {error && <p role="alert">{error}</p>}
@@ -275,7 +291,7 @@ function CommentFooter({ row, read, setReaction }: { row: ItemProps; read: ReadT
 
 /** All mounted views of the same SDK thread share its in-flight request for this reader. */
 export function registerCommentMedia(api: Pick<FUniver, "registerComponent"> & { setCommentReactionAsync?: SetReaction }, file: string) {
-  const sdk: Partial<{ THREAD_COMMENT_EDITOR_TOOLS_COMPONENT: string; THREAD_COMMENT_ITEM_FOOTER_COMPONENT: string; THREAD_COMMENT_REPLY_ATTACHMENT_COMPONENT: string }> = commentUi as object;
+  const sdk: Partial<{ THREAD_COMMENT_EDITOR_TOOLS_COMPONENT: string; THREAD_COMMENT_ITEM_FOOTER_COMPONENT: string; THREAD_COMMENT_ITEM_MENU_COMPONENT: string; THREAD_COMMENT_REPLY_ATTACHMENT_COMPONENT: string }> = commentUi as object;
   if (!sdk.THREAD_COMMENT_EDITOR_TOOLS_COMPONENT || !sdk.THREAD_COMMENT_ITEM_FOOTER_COMPONENT) return;
   const pending = new Map<string | undefined, Promise<ThreadDetails>>();
   const read: ReadThread = (threadId, afterPending = false) => {
@@ -293,5 +309,6 @@ export function registerCommentMedia(api: Pick<FUniver, "registerComponent"> & {
   if (sdk.THREAD_COMMENT_REPLY_ATTACHMENT_COMPONENT) {
     api.registerComponent(sdk.THREAD_COMMENT_REPLY_ATTACHMENT_COMPONENT, (quote: QuotedFiles) => <ReplyAttachment quote={quote} read={read}/>);
   }
+  if (sdk.THREAD_COMMENT_ITEM_MENU_COMPONENT) api.registerComponent(sdk.THREAD_COMMENT_ITEM_MENU_COMPONENT, CommentMenu);
   api.registerComponent(sdk.THREAD_COMMENT_ITEM_FOOTER_COMPONENT, (row: ItemProps) => <CommentFooter row={row} read={read} setReaction={setReaction}/>);
 }

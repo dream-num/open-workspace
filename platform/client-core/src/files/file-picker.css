@@ -19,6 +19,10 @@
 .app-dialog.fp-dialog .fp-search input[type="search"] { flex: 1; min-width: 0; width: auto; height: 24px; padding: 0; border: 0; outline: 0; box-shadow: none;
   background: transparent; color: var(--ow-color-on-surface); font: var(--ow-font-size-16, 16px)/var(--ow-font-line-24) var(--ow-font-family-body); }
 .fp-tabs { display: flex; gap: 0; flex: 0 0 auto; padding-inline: 12px; border-block-end: 1px solid var(--ow-color-outline-variant); overflow-x: auto; scrollbar-width: none; }
+.fp-tabs[data-before] { --fp-start: transparent; }
+.fp-tabs[data-after] { --fp-end: transparent; }
+.fp-tabs:dir(rtl) { --fp-direction: to left; }
+.fp-tabs { mask-image: linear-gradient(var(--fp-direction, to right), var(--fp-start, black), black 16px, black calc(100% - 16px), var(--fp-end, black)); }
 .app-dialog .fp-tab { position: relative; flex: 0 0 auto; min-height: 48px; padding-inline: 16px; border: 0; background: transparent; cursor: pointer;
   color: var(--ow-color-on-surface-variant); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
 .app-dialog .fp-tab:hover { background: var(--ow-color-state-hover-variant); }
@@ -92,6 +96,9 @@
   .app-dialog.fp-dialog { width: 100vw; height: 100dvh; max-width: none; max-height: none; border-radius: 0; }
   .fp-row { grid-template-columns: 24px 24px minmax(0, 1fr) 40px; }
   .fp-where, .fp-when { display: none; }
+  .fp-tabs { padding-inline: 4px; }
+  .app-dialog .fp-tab { flex-grow: 1; padding-inline: 6px; white-space: nowrap; }
+  .app-dialog .fp-tab[aria-selected="true"]::after { inset-inline: 6px; }
   .fp-head, .fp-foot { padding-inline: 16px 8px; }
   .fp-search { margin-inline: 16px; }
 }

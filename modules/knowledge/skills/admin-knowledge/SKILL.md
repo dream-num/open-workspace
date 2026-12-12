@@ -68,9 +68,12 @@ Nothing, unless a private model connection is to be added for embeddings: that i
 
 ## Text in uploaded scans
 
-In Admin › Apps › Knowledge, a deployment administrator enters the Document Intelligence origin in `setting:knowledge.ocrUrl`, its processing region in `setting:knowledge.ocrRegion` and the subscription key in `setting:knowledge.ocrCredential`. The credential stays in the masked Admin field. Clear the old credential before changing origins. Use `capability:knowledge.ocr.test` or **Test OCR connection** to verify that the configured Read model is reachable within the organization's residency policy.
+In Admin › Apps › Knowledge, set **OCR mode**, `setting:knowledge.ocrMode`. New organizations start with **Off**. An existing organization keeps its old remote choice from `setting:knowledge.ocrEnabled` until its first mode selection. After that, use the mode for all changes. Resetting it returns to the deployment default.
 
-The organization controls the **Index scanned pages and images with OCR** switch, `setting:knowledge.ocrEnabled`. Set `setting:knowledge.uploadTextMaxMiB` to the permitted file size. Its default is 16 MiB. Check a shared sample with selectable text and a scanned page as an employee who can open it. A protected file is searchable by name. Redacted PDF originals stay out of the recognition service. Turning recognition off withdraws its existing excerpts and preserves locally extracted text.
+- **Remote** sends eligible uploads to a Document Intelligence Read API. A deployment administrator enters its origin in `setting:knowledge.ocrUrl`, its processing region in `setting:knowledge.ocrRegion` and the subscription key in `setting:knowledge.ocrCredential`. The credential stays in the masked Admin field. Clear the old credential before changing origins. Switching back to Remote reuses saved settings.
+- **Local** uses the optional OCR service on each machine. Select Tiny, Small (default) or Medium in `setting:knowledge.ocrLocalTier`. The reference figures describe the upstream benchmark. Test a sample before relying on it. An unavailable local model never triggers a remote request.
+
+A deployment administrator uses `capability:knowledge.ocr.test` or **Test OCR connection** to check the selected service within the organization's residency policy. Set `setting:knowledge.uploadTextMaxMiB` to the permitted file size. Its default is 16 MiB. Check a shared sample with selectable text and a scanned page as an employee who can open it. A protected file is searchable by name. Redacted PDF originals stay out of the recognition service. Turning recognition off withdraws its existing excerpts and preserves locally extracted text.
 
 ## Undo
 

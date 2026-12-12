@@ -4,6 +4,7 @@ KG1 is done by its scenarios. Drive, Office and Chat contribute indexed passages
 
 | Scenario | Held by |
 | --- | --- |
+| KG1, ADM-02, notice | `apps/api/src/knowledge-upload-text.test.ts` covers remote and local OCR, retained permissions, historical search, mode resets and reindexing on both databases. `tests/knowledge-opensearch.spec.ts` checks mode selection, model comparison and connection tests. |
 | KAT-01, KAT-02 | `apps/api/src/knowledge-chat.test.ts`: a document and a reply in a space’s thread retain their source locations and permissions. `apps/api/src/knowledge-products.test.ts` finds both alongside a message in the employee’s own mailbox and checks Bob’s narrower access |
 | KAT-03 | The same test: a direct message is found by its two people, and not by an owner of the organization, over HTTP and MCP |
 | KAT-04 | The same test: a removed message is not returned at the next query and leaves the index; a removed member finds nothing of the space; someone added without history does not find what was written before |

@@ -12,8 +12,8 @@ pub use dkim::{format_dkim_dns_value, generate_dkim_keypair, DkimAlg, DkimKeySea
 pub use open_workspace_mail_mime::MimeLimits;
 pub use repo::messages::{IngestMessageInput, IngestMessageResult};
 pub use repo::outbox::{
-    EnqueueOutboundRequest, FlagOp, ImapMessageMeta, ImapSearchCriteria, OutboxEntry,
-    RecordDeliveryEventInput,
+    EnqueueOutboundRequest, FlagOp, ImapFlagUpdate, ImapMessageMeta, ImapSearchCriteria,
+    OutboxEntry, RecordDeliveryEventInput,
 };
 pub use repo::{
     DkimSigningMaterial, MailStore, StoredBlobInfo, MAX_DECOMPRESSED_BLOB_BYTES,

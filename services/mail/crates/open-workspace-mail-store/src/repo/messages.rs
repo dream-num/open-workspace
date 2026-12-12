@@ -2666,7 +2666,11 @@ impl MailStore {
         Ok(())
     }
 
-    async fn current_modseq(&self, workspace_id: &str, mailbox_id: &str) -> Result<i64, MailError> {
+    pub(super) async fn current_modseq(
+        &self,
+        workspace_id: &str,
+        mailbox_id: &str,
+    ) -> Result<i64, MailError> {
         let val: Option<i64> = match &self.db {
             DbPool::Sqlite(pool) => sqlx::query_scalar(
                 "SELECT modseq FROM mail_mailboxes WHERE workspace_id = $1 AND id = $2",

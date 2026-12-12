@@ -114,6 +114,12 @@ pub enum FlagOp {
     Remove,
 }
 
+pub struct ImapFlagUpdate<'a> {
+    pub op: FlagOp,
+    pub flags: &'a [String],
+    pub unchanged_since: Option<u64>,
+}
+
 impl MailStore {
     // -------------------------------------------------------------------------
     // Signature & Vacation CAS + 7-day Dedup
@@ -1063,6 +1069,8 @@ impl MailStore {
         for entry in &entries {
             let status = match entry.state {
                 OutboxState::Queued => DeliveryStatus::Queued,
+                // A worker has claimed the first attempt but has no SMTP outcome yet.
+                OutboxState::Sending if entry.attempt_count == 0 => DeliveryStatus::Queued,
                 OutboxState::Sending | OutboxState::Retrying => DeliveryStatus::Retrying,
                 OutboxState::Accepted => DeliveryStatus::Accepted,
                 OutboxState::Bounced | OutboxState::Expired => DeliveryStatus::Bounced,
@@ -1250,9 +1258,42 @@ impl MailStore {
         op: FlagOp,
         flags: &[String],
     ) -> Result<i64, MailError> {
+        self.imap_update_flags(
+            workspace_id,
+            mailbox_id,
+            folder_id,
+            uids,
+            ImapFlagUpdate {
+                op,
+                flags,
+                unchanged_since: None,
+            },
+        )
+        .await
+        .map(|(modseq, _)| modseq)
+    }
+
+    /// Return the mailbox clock and UIDs rejected by UNCHANGEDSINCE. Check
+    /// each version after locking the mailbox in the same transaction as STORE.
+    pub async fn imap_update_flags(
+        &self,
+        workspace_id: &str,
+        mailbox_id: &str,
+        folder_id: &str,
+        uids: &[i64],
+        update: ImapFlagUpdate<'_>,
+    ) -> Result<(i64, BTreeSet<i64>), MailError> {
+        let ImapFlagUpdate {
+            op,
+            flags,
+            unchanged_since,
+        } = update;
+        let mut conflicts = BTreeSet::new();
         if uids.is_empty() {
-            let metas = self.imap_fetch_uids(mailbox_id, folder_id, None).await?;
-            return Ok(metas.into_iter().map(|m| m.modseq).max().unwrap_or(1));
+            return Ok((
+                self.current_modseq(workspace_id, mailbox_id).await?,
+                conflicts,
+            ));
         }
         let has_flag = |target: &str| flags.iter().any(|f| f.trim().eq_ignore_ascii_case(target));
         let f_seen = has_flag("\\Seen");
@@ -1278,7 +1319,7 @@ impl MailStore {
 
                 for &uid in uids {
                     let row = sqlx::query(
-                        "SELECT m.id, m.is_seen, m.is_flagged, m.is_draft, m.is_answered
+                        "SELECT m.id, m.modseq, m.is_seen, m.is_flagged, m.is_draft, m.is_answered
                          FROM mail_message_folders mf JOIN mail_messages m ON m.id = mf.message_id
                          WHERE mf.mailbox_id = $1 AND mf.folder_id = $2 AND mf.imap_uid = $3",
                     )
@@ -1289,6 +1330,11 @@ impl MailStore {
                     .await
                     .map_err(db_err)?;
                     let Some(r) = row else { continue };
+                    if unchanged_since.is_some_and(|limit| r.get::<i64, _>("modseq") as u64 > limit)
+                    {
+                        conflicts.insert(uid);
+                        continue;
+                    }
                     let mid: String = r.get("id");
                     let cur_seen = r.get::<i64, _>("is_seen") != 0;
                     let cur_flagged = r.get::<i64, _>("is_flagged") != 0;
@@ -1313,6 +1359,10 @@ impl MailStore {
                     .await
                     .map_err(db_err)?;
                 }
+                if conflicts.len() == uids.len() {
+                    tx.rollback().await.map_err(db_err)?;
+                    return Ok((modseq - 1, conflicts));
+                }
                 recompute_folder_counts_sqlite(&mut tx, folder_id).await?;
                 tx.commit().await.map_err(db_err)?;
             }
@@ -1330,7 +1380,7 @@ impl MailStore {
 
                 for &uid in uids {
                     let row = sqlx::query(
-                        "SELECT m.id, m.is_seen::BIGINT AS is_seen, m.is_flagged::BIGINT AS is_flagged,
+                        "SELECT m.id, m.modseq, m.is_seen::BIGINT AS is_seen, m.is_flagged::BIGINT AS is_flagged,
                                 m.is_draft::BIGINT AS is_draft, m.is_answered::BIGINT AS is_answered
                          FROM mail_message_folders mf JOIN mail_messages m ON m.id = mf.message_id
                          WHERE mf.mailbox_id = $1 AND mf.folder_id = $2 AND mf.imap_uid = $3",
@@ -1342,6 +1392,11 @@ impl MailStore {
                     .await
                     .map_err(db_err)?;
                     let Some(r) = row else { continue };
+                    if unchanged_since.is_some_and(|limit| r.get::<i64, _>("modseq") as u64 > limit)
+                    {
+                        conflicts.insert(uid);
+                        continue;
+                    }
                     let mid: String = r.get("id");
                     let cur_seen = r.get::<i64, _>("is_seen") != 0;
                     let cur_flagged = r.get::<i64, _>("is_flagged") != 0;
@@ -1366,6 +1421,10 @@ impl MailStore {
                     .await
                     .map_err(db_err)?;
                 }
+                if conflicts.len() == uids.len() {
+                    tx.rollback().await.map_err(db_err)?;
+                    return Ok((modseq - 1, conflicts));
+                }
                 recompute_folder_counts_pg(&mut tx, folder_id).await?;
                 tx.commit().await.map_err(db_err)?;
             }
@@ -1381,7 +1440,7 @@ impl MailStore {
                 },
             )
             .await;
-        Ok(modseq)
+        Ok((modseq, conflicts))
     }
 
     pub async fn imap_copy_uids(

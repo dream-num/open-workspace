@@ -6,6 +6,7 @@ use crate::imap_mime::{
 };
 use crate::{MailboxSignal, SHARED_NAMESPACE_PREFIX};
 use chrono::{DateTime as ChronoDateTime, Datelike, FixedOffset, TimeZone, Utc};
+use encodify::utf7;
 use imap_codec::encode::Encoder;
 use imap_codec::fragmentizer::{
     DecodeMessageError, FragmentInfo, Fragmentizer, LiteralAnnouncement,
@@ -42,7 +43,9 @@ use open_workspace_mail_model::gateway::GatewayClient;
 use open_workspace_mail_model::{
     AuthorizedMailbox, FolderRole, GatewayAuthRequest, MailboxKind, MailboxStatus,
 };
-use open_workspace_mail_store::{FlagOp, ImapMessageMeta, IngestMessageInput, MailStore};
+use open_workspace_mail_store::{
+    FlagOp, ImapFlagUpdate, ImapMessageMeta, IngestMessageInput, MailStore,
+};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::net::SocketAddr;
@@ -653,11 +656,10 @@ impl ImapServer {
                         continue;
                     };
                     let ref_str = mailbox_to_string(&reference);
-                    let pat_str = String::from_utf8_lossy(match &mailbox_wildcard {
+                    let pat_str = decode_mailbox_name(match &mailbox_wildcard {
                         imap_codec::imap_types::mailbox::ListMailbox::Token(t) => t.as_ref(),
                         imap_codec::imap_types::mailbox::ListMailbox::String(s) => s.as_ref(),
-                    })
-                    .into_owned();
+                    });
 
                     let delim = Some(QuotedChar::try_from('/').unwrap());
                     if pat_str.is_empty() {
@@ -667,7 +669,7 @@ impl ImapServer {
                             &Response::Data(Data::List {
                                 items: vec![FlagNameAttribute::Noselect],
                                 delimiter: delim,
-                                mailbox: Mailbox::try_from(root_name).unwrap_or(Mailbox::Inbox),
+                                mailbox: wire_mailbox(&root_name),
                             }),
                         )
                         .await?;
@@ -722,8 +724,7 @@ impl ImapServer {
                                                 ),
                                             ],
                                             delimiter: delim,
-                                            mailbox: Mailbox::try_from(container)
-                                                .unwrap_or(Mailbox::Inbox),
+                                            mailbox: wire_mailbox(&container),
                                         }),
                                     )
                                     .await?;
@@ -749,8 +750,7 @@ impl ImapServer {
                                 &Response::Data(Data::List {
                                     items: attrs,
                                     delimiter: delim,
-                                    mailbox: Mailbox::try_from(t.imap_name.clone())
-                                        .unwrap_or(Mailbox::Inbox),
+                                    mailbox: wire_mailbox(&t.imap_name),
                                 }),
                             )
                             .await?;
@@ -767,11 +767,10 @@ impl ImapServer {
                         continue;
                     };
                     let ref_str = mailbox_to_string(&reference);
-                    let pat_str = String::from_utf8_lossy(match &mailbox_wildcard {
+                    let pat_str = decode_mailbox_name(match &mailbox_wildcard {
                         imap_codec::imap_types::mailbox::ListMailbox::Token(t) => t.as_ref(),
                         imap_codec::imap_types::mailbox::ListMailbox::String(s) => s.as_ref(),
-                    })
-                    .into_owned();
+                    });
                     let full_pattern = combine_list_pattern(&ref_str, &pat_str);
                     let delim = Some(QuotedChar::try_from('/').unwrap());
                     let targets = self.resolve_accessible_folders(auth).await;
@@ -793,8 +792,7 @@ impl ImapServer {
                                 &Response::Data(Data::Lsub {
                                     items: attrs,
                                     delimiter: delim,
-                                    mailbox: Mailbox::try_from(t.imap_name.clone())
-                                        .unwrap_or(Mailbox::Inbox),
+                                    mailbox: wire_mailbox(&t.imap_name),
                                 }),
                             )
                             .await?;
@@ -1102,8 +1100,7 @@ impl ImapServer {
                         .unwrap_or_default();
                     let del_set =
                         self.get_deleted_set(&target.mailbox.mailbox_id, &target.folder.id);
-                    let highest_modseq =
-                        metas.iter().map(|m| m.modseq).max().unwrap_or(1).max(1) as u64;
+                    let highest_modseq = target.highest_modseq(&metas) as u64;
                     let mut items = Vec::new();
                     for item in item_names.as_ref() {
                         match item {
@@ -1151,8 +1148,7 @@ impl ImapServer {
                     write_response(
                         &mut stream,
                         &Response::Data(Data::Status {
-                            mailbox: Mailbox::try_from(target.imap_name.clone())
-                                .unwrap_or(Mailbox::Inbox),
+                            mailbox: wire_mailbox(&target.imap_name),
                             items: items.into(),
                         }),
                     )
@@ -1642,26 +1638,6 @@ impl ImapServer {
 
                     let target_indices =
                         resolve_matching_indices(&sel.messages, &sequence_set, uid);
-                    let mut failed_unchanged: Vec<NonZeroU32> = Vec::new();
-                    let mut apply_indices: Vec<usize> = Vec::new();
-                    for idx in target_indices {
-                        let meta = &sel.messages[idx];
-                        if let Some(limit) = unchanged_since {
-                            if (meta.modseq.max(0) as u64) > limit {
-                                let num = if uid {
-                                    meta.imap_uid.max(1) as u32
-                                } else {
-                                    (idx + 1) as u32
-                                };
-                                if let Some(nz) = NonZeroU32::new(num) {
-                                    failed_unchanged.push(nz);
-                                }
-                                continue;
-                            }
-                        }
-                        apply_indices.push(idx);
-                    }
-
                     let op = match kind {
                         StoreType::Replace => FlagOp::Set,
                         StoreType::Add => FlagOp::Add,
@@ -1674,24 +1650,44 @@ impl ImapServer {
                         .map(|f| f.to_string())
                         .collect();
 
-                    let apply_uids: Vec<i64> = apply_indices
-                        .iter()
-                        .map(|&i| sel.messages[i].imap_uid)
-                        .collect();
-                    if !apply_uids.is_empty() {
-                        let new_modseq = self
+                    let mut failed_unchanged = Vec::new();
+                    if !target_indices.is_empty() {
+                        let mut apply_uids: Vec<i64> = target_indices
+                            .iter()
+                            .map(|&i| sel.messages[i].imap_uid)
+                            .collect();
+                        let Ok((new_modseq, conflicts)) = self
                             .store
-                            .imap_store_flags(
+                            .imap_update_flags(
                                 &auth.workspace_id,
                                 &sel.mailbox_id,
                                 &sel.folder_id,
                                 &apply_uids,
-                                op,
-                                &flag_strings,
+                                ImapFlagUpdate {
+                                    op,
+                                    flags: &flag_strings,
+                                    unchanged_since,
+                                },
                             )
                             .await
-                            .unwrap_or(sel.highest_modseq + 1);
+                        else {
+                            write_no(&mut stream, tag, None, "Could not store flags").await?;
+                            continue;
+                        };
                         sel.highest_modseq = sel.highest_modseq.max(new_modseq);
+                        let mut apply_indices = Vec::new();
+                        for idx in target_indices {
+                            let id = sel.messages[idx].imap_uid;
+                            if conflicts.contains(&id) {
+                                let number = if uid { id as u32 } else { (idx + 1) as u32 };
+                                if let Some(n) = NonZeroU32::new(number) {
+                                    failed_unchanged.push(n);
+                                }
+                            } else {
+                                apply_indices.push(idx);
+                            }
+                        }
+                        apply_uids.retain(|id| !conflicts.contains(id));
 
                         self.update_deleted_uids(
                             &sel.mailbox_id,
@@ -2146,6 +2142,7 @@ impl ImapServer {
                     format!("{SHARED_NAMESPACE_PREFIX}{}/{base_name}", mbx.address)
                 };
                 out.push(ImapFolderTarget {
+                    mailbox_modseq: db_mbx.modseq,
                     imap_name,
                     special_use,
                     mailbox: mbx.clone(),
@@ -2169,7 +2166,7 @@ impl ImapServer {
             .await
             .unwrap_or_default();
         let writable = target.writable && !force_read_only;
-        let highest_modseq = messages.iter().map(|m| m.modseq).max().unwrap_or(1).max(1);
+        let highest_modseq = target.highest_modseq(&messages);
 
         let all_flags = vec![
             Flag::Answered,
@@ -2316,9 +2313,7 @@ impl ImapServer {
         sel.highest_modseq = fresh
             .iter()
             .map(|m| m.modseq)
-            .max()
-            .unwrap_or(sel.highest_modseq)
-            .max(1);
+            .fold(sel.highest_modseq, i64::max);
         sel.messages = fresh;
         Ok(())
     }
@@ -2465,7 +2460,9 @@ impl Drop for IdleGuard {
     }
 }
 
+#[derive(Clone)]
 struct ImapFolderTarget {
+    mailbox_modseq: i64,
     imap_name: String,
     special_use: Option<&'static str>,
     mailbox: AuthorizedMailbox,
@@ -2489,36 +2486,39 @@ fn primary_personal_mailbox(auth: &AuthSession) -> Option<&AuthorizedMailbox> {
 
 fn find_target_folder(targets: &[ImapFolderTarget], raw_name: &str) -> Option<ImapFolderTarget> {
     let cleaned = raw_name.trim().trim_end_matches('/');
-    if cleaned.eq_ignore_ascii_case("INBOX") {
-        if let Some(t) = targets
-            .iter()
-            .find(|t| t.imap_name.eq_ignore_ascii_case("INBOX"))
-        {
-            return Some(ImapFolderTarget {
-                imap_name: t.imap_name.clone(),
-                special_use: t.special_use,
-                mailbox: t.mailbox.clone(),
-                folder: t.folder.clone(),
-                writable: t.writable,
-            });
-        }
-    }
     targets
         .iter()
         .find(|t| t.imap_name.eq_ignore_ascii_case(cleaned))
-        .map(|t| ImapFolderTarget {
-            imap_name: t.imap_name.clone(),
-            special_use: t.special_use,
-            mailbox: t.mailbox.clone(),
-            folder: t.folder.clone(),
-            writable: t.writable,
-        })
+        .cloned()
+}
+
+impl ImapFolderTarget {
+    // An expunged message may have carried the largest visible MODSEQ.
+    // The persisted clock survives expunges, including an empty folder.
+    fn highest_modseq(&self, messages: &[ImapMessageMeta]) -> i64 {
+        messages
+            .iter()
+            .map(|m| m.modseq)
+            .fold(self.mailbox_modseq.max(1), i64::max)
+    }
+}
+
+// IMAP4rev1 uses modified UTF-7 on the wire. Match, authorize and store the
+// decoded names so the base64 alphabet is never compared case-insensitively.
+fn decode_mailbox_name(bytes: &[u8]) -> String {
+    utf7::IMAP
+        .decode(bytes)
+        .unwrap_or_else(|_| String::from_utf8_lossy(bytes).into_owned())
+}
+
+fn wire_mailbox(name: &str) -> Mailbox<'static> {
+    Mailbox::try_from(utf7::IMAP.encode(name)).unwrap_or(Mailbox::Inbox)
 }
 
 fn mailbox_to_string(mb: &Mailbox<'_>) -> String {
     match mb {
         Mailbox::Inbox => "INBOX".to_string(),
-        Mailbox::Other(other) => String::from_utf8_lossy(other.as_ref()).into_owned(),
+        Mailbox::Other(other) => decode_mailbox_name(other.as_ref()),
     }
 }
 

@@ -18,7 +18,8 @@ const CARD_LIFE = 60_000;
 const RECENT = "ow.people.recent";
 const RECENT_LIMIT = 20;
 
-export const searchPeople = (input: PeopleSearchInput) => callCapability<PeopleSearchResult>(peopleCapabilities.search.id, input);
+export const searchPeople = (input: PeopleSearchInput, signal?: AbortSignal) =>
+  callCapability<PeopleSearchResult>(peopleCapabilities.search.id, input, { signal });
 
 export async function searchAddressBook(input: AddressBookSearchInput): Promise<AddressBookSearchResult> {
   try {

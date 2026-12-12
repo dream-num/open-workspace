@@ -103,7 +103,7 @@ p.cp-context[data-sight="file"]::before { background: var(--ow-color-on-surface-
 .cp-ask-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 .cp-ask .cp-ask-elsewhere { margin: 8px 0 0; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
 .cp-failed, .cp-error, .cp-unavailable { margin: 0 16px 8px; padding: 8px 12px; border-radius: 8px; background: var(--ow-color-error-container); color: var(--ow-color-on-error-container); font-size: var(--ow-font-size-13); }
-.cp-unavailable[role="status"] { padding: 12px 16px; border-radius: var(--ow-radius-12); background: var(--ow-color-surface-tonal); color: var(--ow-color-on-surface-variant); line-height: var(--ow-font-line-20); }
+.cp-unavailable[data-off] { padding: 12px 16px; border-radius: var(--ow-radius-12); background: var(--ow-color-surface-tonal); color: var(--ow-color-on-surface-variant); line-height: var(--ow-font-line-20); }
 .cp-failed { margin: 0; }
 .cp-error { display: flex; align-items: center; gap: 8px; } .cp-error button { margin-inline-start: auto; border: 0; background: transparent; color: inherit; cursor: pointer; }
 .cp-note { margin: 0; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-13); }

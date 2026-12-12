@@ -1169,8 +1169,8 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
       </div>}
       <div ref={end}/>
     </div>
-    {typeof available === "string" && <p className="cp-unavailable" role={chatOff ? "status" : "alert"}>
-      {chatOff ? t("copilot.chatOff") : <><strong>{t("copilot.unavailable")}</strong> {available}</>}
+    {typeof available === "string" && <p className="cp-unavailable" role="alert" data-off={chatOff || undefined}>
+      <strong>{t("copilot.unavailable")}</strong> {chatOff ? t("copilot.chatOff") : available}
     </p>}
     {conversation.error && <p className="cp-error" role="alert">{conversation.error}
       <button type="button" aria-label={t("copilot.dismiss")} title={t("copilot.dismiss")} onClick={dismissError}><X size={18}/></button></p>}

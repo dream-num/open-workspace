@@ -3,7 +3,7 @@ import type { Principal } from "@open-workspace/core/api";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import { eventForActor, type EventDefinition, type EventEnvelope } from "@open-workspace/core/event";
-import { LIVE_LIMITS, readLiveClientMessage, typeMatches, type LiveServerMessage } from "@open-workspace/core/live";
+import { LIVE_LIMITS, LIVE_PING_SECONDS, readLiveClientMessage, typeMatches, type LiveServerMessage } from "@open-workspace/core/live";
 import { administers } from "@open-workspace/core/organization";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { Authorization } from "../authorization.ts";
@@ -89,6 +89,8 @@ const CLOSE = { normal: 1000, goingAway: 1001, refused: 1008, behind: 1013 } as 
 const REMEMBERED = 1000;
 // CHAT-121 bounds how long an earlier identity can authorize delivery, including while a recheck is waiting.
 const MAX_IDENTITY_AGE_MS = 5_000;
+// At 10,000 readers even 64 undelivered events represent 640,000 pending writes.
+const MAX_PENDING_DELIVERIES = 64;
 /** How the outbox is read when resuming. */
 const PAGE = 200;
 /**
@@ -112,9 +114,12 @@ interface Connection {
   recent: Set<string>;
   /** Sending in order: what is resumed goes before what arrives meanwhile. */
   queue: Promise<void>;
+  queued: number;
   closed: boolean;
   sent?: LiveRecord["sent"];
 }
+
+interface ReadApproval { identityKey: string; startedAt: number }
 
 export function createLiveHub(options: {
   now?: () => number;
@@ -151,7 +156,8 @@ export function createLiveHub(options: {
   }
   let stopListening: (() => void) | undefined;
   const idle = Promise.resolve();
-  const confirming = new Map<string, Promise<{ principal: Principal | undefined; checkedAt: number }>>();
+  type IdentityCheck = { principal: Principal | undefined; checkedAt: number };
+  const confirming = new Map<string, Promise<IdentityCheck>>();
   const waiting = new Set<() => void>();
   let identifying = 0;
 
@@ -159,20 +165,29 @@ export function createLiveHub(options: {
   function confirm(connection: Connection) {
     const pending = confirming.get(connection.credentials);
     if (pending) return pending;
-    async function lookup() {
-      if (identifying >= 128) await new Promise<void>(resolve => { waiting.add(resolve); });
-      else identifying++;
-      try {
+    const check = new Promise<IdentityCheck>((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        if (waiting.delete(start)) confirming.delete(connection.credentials);
+        reject(new Error("The live credential check timed out."));
+      }, LIVE_PING_SECONDS * 1000);
+      timeout.unref();
+      function start() {
+        identifying++;
         const checkedAt = now();
-        const principal = await checkingLiveCredentials.run(true, () => connection.again());
-        return { principal, checkedAt };
-      } finally {
-        const next = waiting.values().next().value;
-        if (next) { waiting.delete(next); next(); }
-        else identifying--;
+        // Even after a timeout, keep the actual lookup's slot until the provider returns.
+        void checkingLiveCredentials.run(true, async () => connection.again()).then(
+          principal => resolve({ principal, checkedAt }), reject,
+        ).finally(() => {
+          clearTimeout(timeout);
+          confirming.delete(connection.credentials);
+          identifying--;
+          const next = waiting.values().next().value;
+          if (next) { waiting.delete(next); next(); }
+        });
       }
-    }
-    const check = lookup().finally(() => confirming.delete(connection.credentials));
+      if (identifying < 128) start();
+      else waiting.add(start);
+    });
     confirming.set(connection.credentials, check);
     return check;
   }
@@ -192,29 +207,34 @@ export function createLiveHub(options: {
   }
 
   const fresh = (connection: Connection) => now() - connection.checkedAt < MAX_IDENTITY_AGE_MS;
-  const unconfirmed = (connection: Connection) => close(connection, { type: "reset", reason: "The session could not be confirmed in time. Reconnect and reload." }, CLOSE.behind);
+  const unconfirmed = (connection: Connection) => close(connection, { type: "reset", reason: "Access could not be confirmed in time. Reconnect and reload." }, CLOSE.behind);
 
-  /** An expired identity waits. The resource decision runs again if identity expired during that decision. */
-  async function allowedIdentity(connection: Connection, read: (connection: Connection) => Promise<boolean>) {
-    if (connection.closed) return;
-    if (fresh(connection)) {
-      const key = connection.identityKey;
-      if (!await read(connection)) return;
-      if (fresh(connection)) return key;
-    }
-    try {
-      const { principal, checkedAt } = await confirm(connection);
-      applyIdentity(connection, principal, checkedAt);
-    } catch (error) {
-      log(error);
-      if (!connection.closed) unconfirmed(connection);
-      return;
+  const usable = (connection: Connection, approval: ReadApproval) => fresh(connection)
+    && approval.identityKey === connection.identityKey && now() - approval.startedAt < MAX_IDENTITY_AGE_MS;
+
+  /** A session refresh cannot extend the lifetime of a resource decision already in flight. */
+  async function approvalFor(connection: Connection, read: (connection: Connection) => Promise<boolean>) {
+    async function check() {
+      const approval = { identityKey: connection.identityKey, startedAt: now() };
+      return await read(connection) ? approval : undefined;
     }
     if (connection.closed) return;
     if (fresh(connection)) {
-      const key = connection.identityKey;
-      return await read(connection) ? key : undefined;
+      const approval = await check();
+      if (!approval || usable(connection, approval)) return approval;
     }
+    if (!fresh(connection)) {
+      try {
+        const { principal, checkedAt } = await confirm(connection);
+        applyIdentity(connection, principal, checkedAt);
+      } catch (error) {
+        log(error);
+        if (!connection.closed) unconfirmed(connection);
+        return;
+      }
+    }
+    if (connection.closed) return;
+    if (fresh(connection)) return check();
     unconfirmed(connection);
   }
 
@@ -313,10 +333,10 @@ export function createLiveHub(options: {
   }
 
   /** Sends an event once: one sent already, live and resumed both, is not sent again. */
-  function sendEvent(connection: Connection, event: EventEnvelope, identityKey: string, encoded?: string) {
+  function sendEvent(connection: Connection, event: EventEnvelope, approval: ReadApproval, encoded?: string) {
     // A subscription may have been removed while history, authorization or a previous send was pending.
-    if (connection.closed || connection.identityKey !== identityKey || !typeMatches(connection.types, event.type) || connection.recent.has(event.id)) return;
-    if (!fresh(connection)) return unconfirmed(connection);
+    if (connection.closed || !typeMatches(connection.types, event.type) || connection.recent.has(event.id)) return;
+    if (!usable(connection, approval)) return unconfirmed(connection);
     connection.recent.add(event.id);
     if (connection.recent.size > REMEMBERED) connection.recent.delete(connection.recent.values().next().value!);
     send(connection, { type: "event", event }, encoded);
@@ -338,9 +358,15 @@ export function createLiveHub(options: {
 
   // Only this connection waits for its earlier sends and replay.
   function enqueue(connection: Connection, work: () => Promise<void>) {
-    const next = connection.queue.then(work).catch(log);
+    if (connection.closed) return;
+    if (connection.queued >= MAX_PENDING_DELIVERIES) {
+      return close(connection, { type: "reset", reason: "This connection fell too far behind. Reload what it shows." }, CLOSE.behind);
+    }
+    connection.queued++;
+    const next = connection.queue.then(() => { if (!connection.closed) return work(); }).catch(log);
     connection.queue = next;
     void next.then(() => {
+      connection.queued--;
       if (connection.queue === next) connection.queue = idle;
     });
   }
@@ -352,10 +378,10 @@ export function createLiveHub(options: {
     let encoded: string | undefined;
     for (const connection of interested) {
       enqueue(connection, async () => {
-        const key = await allowedIdentity(connection, read);
-        if (key === undefined) return;
+        const approval = await approvalFor(connection, read);
+        if (!approval) return;
         encoded ??= JSON.stringify({ type: "event", event } satisfies LiveServerMessage);
-        sendEvent(connection, event, key, encoded);
+        sendEvent(connection, event, approval, encoded);
       });
     }
   }
@@ -409,8 +435,8 @@ export function createLiveHub(options: {
     for (const event of missed.reverse()) {
       if (connection.closed) return;
       if (!typeMatches(types, event.type) || !typeMatches(connection.types, event.type)) continue;
-      const key = await allowedIdentity(connection, readsFor(event));
-      if (key !== undefined) sendEvent(connection, event, key);
+      const approval = await approvalFor(connection, readsFor(event));
+      if (approval) sendEvent(connection, event, approval);
     }
   }
 
@@ -457,7 +483,7 @@ export function createLiveHub(options: {
       }
       const connection: Connection = {
         id: randomUUID(), identityKey: principalKey(principal!), checkedAt: how.checkedAt ?? now(), peer, principal: principal!, context: contextFor(principal!, how.channel), workspace: principal!.workspace!.id,
-        channel: how.channel, credentials: how.credentials, again: how.again, types: new Set(), recent: new Set(), queue: idle, closed: false,
+        channel: how.channel, credentials: how.credentials, again: how.again, types: new Set(), recent: new Set(), queue: idle, queued: 0, closed: false,
         ...(options.record ? { sent: [] } : {}),
       };
       connections.add(connection);

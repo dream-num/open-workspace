@@ -475,6 +475,31 @@ test("an identity that expires during the resource lookup needs a new read decis
   assert.deepEqual(readers.map(reader => reader.end.events()), [[], []]);
 });
 
+test("refreshing a valid session cannot renew an older conversation read decision", async () => {
+  let time = 0, batches = 0;
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const { hub, publish, connect } = workspace({
+    now: () => time,
+    readChecks(_resource, readers) {
+      batches++;
+      const allowed = batches === 1;
+      return readers.map(async () => { if (allowed) await held; return allowed; });
+    },
+  });
+  const readers = [connect(person("ada")), connect(person("bea"))];
+  for (const reader of readers) reader.say({ type: "subscribe", types: ["notes.note.*"] });
+  await publish("ada", "notes.note.changed", "removed during read", "n1");
+  await settle();
+  time = 4_000;
+  await hub.recheck();
+  time = 6_000;
+  release();
+  await settle();
+  assert.equal(batches, 2);
+  assert.deepEqual(readers.map(reader => reader.end.events()), [[], []]);
+});
+
 test("a connection that falls behind is told to reload and closed", async () => {
   const { publish, readable, connect } = workspace();
   readable.add("grace:n1");
@@ -485,6 +510,23 @@ test("a connection that falls behind is told to reload and closed", async () => 
   await settle();
   assert.deepEqual(grace.end.messages.map((message) => message.type), ["reset"]);
   assert.equal(grace.end.state.closed?.code, 1013);
+});
+
+test("a stalled reader is reset when its pending application deliveries reach the limit", async () => {
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const { publish, readable, connect } = workspace({ beforeCheck: () => held });
+  readable.add("grace:n1");
+  const grace = connect(person("grace"));
+  grace.say({ type: "subscribe", types: ["notes.note.*"] });
+  try {
+    for (let i = 0; i < 65; i++) await publish("ada", "notes.note.added", String(i), "n1");
+    await settle();
+    assert.equal(grace.end.state.closed?.code, 1013);
+    assert.deepEqual(grace.end.messages.map(message => message.type), ["reset"]);
+  } finally { release(); }
+  await settle();
+  assert.deepEqual(grace.end.events(), []);
 });
 
 test("the bus is listened to while a connection is open, and the record shows what each was sent", async () => {

@@ -5,11 +5,11 @@ import { memoryChat } from "./memory.ts";
 import { builtinChatProvider } from "./providers/builtin.ts";
 import { serveChatSearch } from "./search-replica.ts";
 
-function loopback(): SearchReplicas {
+function loopback(signal: AbortSignal): SearchReplicas {
   let execute: (input: unknown) => Promise<unknown>;
   let stats: () => Record<string, number>;
   return {
-    serving: true,
+    serving: true, signal, routes: async () => [],
     register<I, O>(key: string, handler: (input: I) => Promise<O | undefined>) {
       assert.equal(key, "chat.events");
       execute = input => handler(input as I);
@@ -24,7 +24,8 @@ function loopback(): SearchReplicas {
 }
 
 test("a Chat replica distinguishes an empty page from a lagging or unavailable index", async t => {
-  const replicas = loopback();
+  const lifetime = new AbortController();
+  const replicas = loopback(lifetime.signal);
   const repository = memoryChat();
   const provider = builtinChatProvider({ repository, replicas });
   const room = "builtin:room";
@@ -58,4 +59,30 @@ test("a Chat replica distinguishes an empty page from a lagging or unavailable i
   await t.waitFor(() => assert.equal(replicas.stats().chatSyncFailures, 1));
   assert.deepEqual(await hits(), [second.eventId]);
   assert.equal(sql.mock.callCount(), 3);
+  lifetime.abort();
+});
+
+test("removal during replay stops a Chat replica before another read or commit", async t => {
+  const lifetime = new AbortController();
+  const repository = memoryChat();
+  const replicas = loopback(lifetime.signal);
+  const heads = t.mock.method(repository, "providerSearchHeads", async () => [{ workspace: "acme", seq: 2 }]);
+  const changes = t.mock.method(repository, "providerSearchChanges", async () => {
+    lifetime.abort();
+    return [{ room: "r", eventId: "e", seq: 1, searchText: "weekly" }];
+  });
+  const close = serveChatSearch(replicas, repository, "unused", 1, () => ({
+    async checkpoint() { return 0; },
+    async append() { assert.fail("No write after removal"); },
+    async remove() { assert.fail("No removal after stop"); },
+    async commit() { assert.fail("No commit after removal"); },
+    async search() { assert.fail("No query after removal"); },
+    async close() {},
+  }));
+  t.after(close);
+  await t.waitFor(() => assert.ok(lifetime.signal.aborted));
+  assert.equal(heads.mock.callCount(), 1);
+  assert.equal(changes.mock.callCount(), 1);
+  assert.equal(replicas.stats().chatSyncFailures, 0);
+  assert.equal(replicas.stats().chatIndexed, 0);
 });

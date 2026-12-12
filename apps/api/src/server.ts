@@ -1374,6 +1374,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   // A machine removed while it runs stops serving and taking tasks; the others refuse it already (CL-04).
   const member = await joinRoster(config, cluster, () => {
     removedFromCluster = true;
+    replicas?.close();
     closing = true;
     void keptOpen.stop();
     void worker?.stop();

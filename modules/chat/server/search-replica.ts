@@ -76,6 +76,7 @@ export function serveChatSearch(replicas: SearchReplicas, repository: ChatReposi
     let cursor = previous;
     while (!stopped && cursor < target && cursor - previous < 1_000_000) {
       const batch = await repository.providerSearchChanges(workspace, cursor, 4096);
+      if (stopped) return;
       if (!batch.length) throw new Error("The provider stream ended before its counter.");
       const documents: ChatSearchEvent[] = [], removed: string[] = [];
       for (const row of batch) {
@@ -112,10 +113,15 @@ export function serveChatSearch(replicas: SearchReplicas, repository: ChatReposi
       if (!stopped) timer = setTimeout(start, interval).unref();
     });
   }
-  start();
-  return async () => {
+  function stop() {
     stopped = true;
     clearTimeout(timer);
+  }
+  replicas.signal.addEventListener("abort", stop, { once: true });
+  if (!replicas.signal.aborted) start();
+  return async () => {
+    replicas.signal.removeEventListener("abort", stop);
+    stop();
     await running;
     for (const workspace of indexes.keys()) await release(workspace);
   };

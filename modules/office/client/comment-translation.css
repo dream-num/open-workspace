@@ -1,0 +1,61 @@
+[data-comment-menu] > .office-comment-translate {
+  display: grid;
+  grid-template-columns: 1fr 32px;
+  align-items: center;
+  white-space: nowrap;
+}
+[data-comment-menu] .office-comment-translate button:hover,
+[data-comment-menu] .office-comment-translate button[aria-expanded="true"] { background: var(--ow-color-state-hover-variant); }
+[data-comment-menu] .office-comment-translate > button[aria-expanded] { display: grid; place-items: center; padding-inline: 4px; }
+[dir="rtl"] .office-comment-translate > button svg { transform: scaleX(-1); }
+.office-comment-languages {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: max-content;
+  min-width: 168px;
+  max-width: calc(100vw - 16px);
+  max-height: min(640px, 100dvh - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px;
+  border: 1px solid var(--ow-color-outline-variant);
+  border-radius: var(--ow-radius-8);
+  background: var(--ow-color-surface);
+  color: var(--ow-color-on-surface);
+  box-shadow: var(--ow-elevation-control);
+}
+@supports not selector(:popover-open) {
+  .office-comment-languages { position: static; grid-column: 1 / -1; }
+  .office-comment-languages[data-open="false"] { display: none; }
+}
+.office-comment-translation {
+  margin-block: 6px;
+  padding-inline-start: 10px;
+  border-inline-start: 2px solid var(--ow-color-outline-variant);
+  overflow-wrap: anywhere;
+}
+.office-comment-translation > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--ow-color-on-surface-variant);
+  font-size: var(--ow-font-size-12);
+}
+.office-comment-translation button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.office-comment-translation button:hover { background: var(--ow-color-state-hover); }
+.office-comment-translation > span { display: block; white-space: pre-wrap; }
+@media (pointer: coarse) {
+  .office-comment-translate button, .office-comment-translation button { min-height: 44px; }
+}

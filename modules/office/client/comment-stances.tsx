@@ -419,7 +419,7 @@ export function watchCommentStances(
     const cards = [...document.querySelectorAll(everyCard)];
     // The SDK already supplies tooltips for Resolve, Re-open and Delete in the thread header.
     for (const card of cards) {
-      for (const button of card.querySelectorAll(":scope > .univer-mb-4 button:not([data-ow-custom-tooltip])")) {
+      for (const button of card.querySelectorAll(":scope > .univer-mb-4 button:not(.ow-comment-header-action, [data-ow-custom-tooltip])")) {
         button.setAttribute("data-ow-custom-tooltip", "");
       }
     }
@@ -428,7 +428,7 @@ export function watchCommentStances(
       : document.getElementById(`PANEL-${thread}`) ?? document.getElementById(`CELL-${thread}`));
 
     const first = (card: Element) => card.querySelector(".univer-max-h-80 > :first-child");
-    const sdkMore = (card: Element) => first(card)?.querySelector<HTMLElement>(":scope > .univer-h-6 button[aria-haspopup]");
+    const sdkMore = (card: Element) => first(card)?.querySelector<HTMLElement>(":scope > .univer-h-6 > div > button[aria-haspopup]");
     const nameOf = (card: Element) => card.id.slice(card.id.indexOf("-") + 1);
     const opened = cards.find((card) => sdkMore(card)?.dataset.state === "open");
     openMore = opened ? sdkMore(opened) ?? null : null;
@@ -452,7 +452,7 @@ export function watchCommentStances(
         ownMenus.set(card, place);
         changed = true;
       }
-      put(place.node, card);
+      put(place.node, first(card)?.querySelector("[data-comment-actions]") ?? card);
     }
     if (changed) {
       menu = { act, sdk: opened ? { node: sdkNode, card: nameOf(opened) } : null, own: [...ownMenus.values()] };

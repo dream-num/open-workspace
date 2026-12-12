@@ -48,6 +48,20 @@ export function watchOfficeLinkRoutes(
 
 export type OfficeLinkTarget = Pick<ResourceLinkTarget, "range" | "slide" | "heading">;
 
+export function commentLinkQuery(subUnitId: string, threadId: string): string {
+  return new URLSearchParams({ subUnit: subUnitId, commentThread: threadId }).toString();
+}
+
+/** A thread is addressed within one sheet, slide or other subunit of the already opened file. */
+export function readCommentTarget(query: URLSearchParams) {
+  const subUnits = query.getAll("subUnit");
+  const threads = query.getAll("commentThread");
+  if (subUnits.length !== 1 || threads.length !== 1) return;
+  const [subUnitId] = subUnits, [threadId] = threads;
+  if (!subUnitId || !threadId || subUnitId.length > 256 || threadId.length > 256) return;
+  return { subUnitId, threadId };
+}
+
 /** Extracts `?range=`, `?slide=`, or `?heading=` from `hash` when it addresses `fileId`. */
 export function readOfficeLinkTarget(hash: string, fileId: string): OfficeLinkTarget | undefined {
   const match = FILE_OR_ALIAS_ROUTE.exec(hash);

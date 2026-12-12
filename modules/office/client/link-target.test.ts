@@ -1,12 +1,24 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  commentLinkQuery,
   findHeadingOffset,
   normalizeOfficeLinkHash,
   parseSheetRangeTarget,
+  readCommentTarget,
   readOfficeLinkTarget,
   watchOfficeLinkTarget,
 } from "./link-target.ts";
+
+test("a comment link preserves opaque subunit and thread IDs without introducing other targets", () => {
+  const subUnitId = "slide / + #", threadId = "x&range=A1&slide=2";
+  const query = commentLinkQuery(subUnitId, threadId);
+  assert.deepEqual(readCommentTarget(new URLSearchParams(query)), { subUnitId, threadId });
+  assert.equal(readOfficeLinkTarget(`#/file/deck?${query}`, "deck"), undefined);
+  for (const invalid of ["range=A1", "commentThread=t", "subUnit=s&commentThread=", query + "&subUnit=s", query + "&commentThread=t"]) {
+    assert.equal(readCommentTarget(new URLSearchParams(invalid)), undefined);
+  }
+});
 
 test("normalizeOfficeLinkHash rewrites sheets/slides/docs alias routes to #/file/:id while preserving target queries", () => {
   const replaced: string[] = [];

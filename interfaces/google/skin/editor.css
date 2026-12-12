@@ -31,7 +31,7 @@
 .editor-return:hover { background: var(--ow-color-state-hover-variant); }
 .save-status { display: inline-flex; align-items: center; gap: 6px; min-width: 28px; height: var(--ow-control-height-28); translate: 0 1.5px; padding: 0 5px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-14); white-space: nowrap; }
 .save-status .icon-button { display: inline-flex; gap: 4px; }
-.editor-titleblock .ow-menubar { height: var(--ow-control-height-24); margin: 0 0 2px; padding: 0; }
+.editor-titleblock .ow-menubar { flex-wrap: wrap; min-height: var(--ow-control-height-24); margin: 0 0 2px; padding: 0; }
 .editor-people { list-style: none; margin: 0; padding: 4px 8px; }
 .editor-people li { display: flex; align-items: center; gap: 8px; padding-block: 4px; }
 
@@ -89,7 +89,7 @@
 .editor-mobile .editor-share > .popover-trigger span { display: none; }
 
 .ow-menubar { display: flex; align-items: center; padding-block: 0; padding-inline: 14px 16px; background: transparent; overflow: visible; }
-.ow-menubar-button { font: inherit; font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); color: var(--ow-color-on-surface); background: transparent; border: 0; border-radius: var(--ow-radius-4); padding: 2px 7px; cursor: pointer; transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing); }
+.ow-menubar-button { white-space: nowrap; font: inherit; font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); color: var(--ow-color-on-surface); background: transparent; border: 0; border-radius: var(--ow-radius-4); padding: 2px 7px; cursor: pointer; transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing); }
 .ow-menubar-button:hover, .ow-menubar-button[data-popup-open] { background: var(--ow-color-menu-bar-hover); }
 .ow-menubar-button:focus-visible { outline: 2px solid var(--ow-color-focus-ring); outline-offset: -2px; }
 
@@ -167,8 +167,16 @@
 .ow-list-mark { display: inline-flex; flex: 0 0 25px; color: var(--ow-color-on-surface-variant); }
 .ow-colors { padding: 8px; }
 
+/* Share the second row with the full menu when the presentation controls need the title row. */
+@media (min-width: 671px) and (max-width: 960px) {
+  .editor-desktop .editor-header { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; }
+  .editor-desktop .editor-home { grid-area: 1 / 1; margin-block: 0; }
+  .editor-desktop .editor-titleblock { display: contents; }
+  .editor-desktop .editor-titlerow { grid-area: 1 / 2; min-width: 0; }
+  .editor-desktop .editor-header-actions { grid-area: 1 / 3; height: var(--ow-control-height-48); gap: 4px; padding-inline-start: 8px; }
+  .editor-desktop .ow-menubar { grid-area: 2 / 2 / 3 / -1; }
+}
 @media (max-width: 670px) {
-  .ow-menubar { flex-wrap: wrap; }
   .ow-toolbar-bar { border-radius: var(--ow-radius-12); }
   .ow-search { display: none; }
 }

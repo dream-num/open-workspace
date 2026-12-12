@@ -143,8 +143,11 @@
 .ap-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
 
 @media (max-width: 860px) {
-  .ap-layout { grid-template-columns: 1fr; padding: 4px 10px 16px; }
-  .ap-nav { flex-direction: row; flex-wrap: wrap; align-items: center; }
+  .ap-layout { grid-template-columns: minmax(0, 1fr); padding: 4px 10px 16px; }
+  .ap-nav { flex-direction: row; align-items: center; overflow-x: auto; padding-block: 4px; }
+  .ap-nav button { flex: none; white-space: nowrap; padding-inline: 14px; }
+  .ap-nav-divider, .ap-nav button:not(.ap-create) svg { display: none; }
+  .ap-layout:has(.ap-panel > .ap-filters) .ap-nav .ap-create { display: none; }
   .ap-nav .ap-create { margin: 0; height: var(--ow-control-height-40); }
   .ap-detail-grid, .ap-modal-grid { grid-template-columns: 1fr; }
 }

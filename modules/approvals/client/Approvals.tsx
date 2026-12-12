@@ -445,6 +445,10 @@ export default function Approvals({ app, route }: AppPageProps) {
       {newModalTemplateId !== null && (
         <RequestModal
           templates={templates}
+          onOpenTemplates={canManage ? () => {
+            setNewModalTemplateId(null);
+            go("#/approvals/templates");
+          } : undefined}
           initialTemplateId={newModalTemplateId || undefined}
           onClose={() => setNewModalTemplateId(null)}
           onCreated={(created) => {

@@ -1,4 +1,6 @@
 export default {
+  "approvals.new.openTemplates": "前往审批模板",
+  "approvals.new.askAdmin": "暂无已发布的审批模板。请联系管理员发布模板后再发起审批。",
   "approvals.app.approvals.name": "审批",
   "approvals.app.approvals.description": "在一个中心处理全部审批请求、配置审批模板、条件分支与授权额度（DoA）审批链。",
   "approvals.loading": "正在加载审批…",

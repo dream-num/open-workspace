@@ -1,4 +1,6 @@
 export default {
+  "approvals.new.openTemplates": "Go to templates",
+  "approvals.new.askAdmin": "No templates have been published. Ask an administrator to publish one before starting a request.",
   "approvals.loading": "Loading approvals…",
   "approvals.yes": "Yes",
   "approvals.no": "No",

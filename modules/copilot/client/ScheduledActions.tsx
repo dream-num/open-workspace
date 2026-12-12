@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
-import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { translate, useLocale, useT } from "@open-workspace/client-core/i18n";
 import { formatWhen } from "@open-workspace/client-core/model";
 import { UserText } from "@open-workspace/client-core/text";
 import { Clock3, ExternalLink, Play, Plus, StopCircle, Trash2 } from "@open-workspace/client-core/ui/icons";
@@ -198,7 +198,8 @@ export function ScheduledActions() {
     </div>
 
     {data && !ready && <p className="ag-scheduled-disabled" role="status">
-      {data.availability.reason ?? t("copilot.scheduled.unavailable")}
+      {data.availability.reason === translate("copilot.scheduled.featureOff", "en-US") ? t("copilot.scheduled.featureOff")
+        : data.availability.reason ?? t("copilot.scheduled.unavailable")}
     </p>}
     {atLimit && ready && <p className="ag-detail" role="note">{t("copilot.scheduled.limitReached", { limit: String(data!.limit) })}</p>}
     {problem && <p className="cp-error" role="alert">{problem}</p>}

@@ -9,7 +9,7 @@ import { requestPage } from "@open-workspace/core/request";
 import { knowledgeCapabilities } from "@open-workspace/core/knowledge";
 import { UserText } from "@open-workspace/client-core/text";
 import { callCapability, capabilityLabel } from "@open-workspace/client-core/capabilities";
-import { useT } from "@open-workspace/client-core/i18n";
+import { translate, useT } from "@open-workspace/client-core/i18n";
 import type { WorkspaceFile } from "@open-workspace/client-core/model";
 import { errorText } from "@open-workspace/client-core/shell";
 import { createFile } from "@open-workspace/client-core/storage";
@@ -412,6 +412,7 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
   const who = useSession();
   const conversation = useConversation();
   const available = useAvailability();
+  const chatOff = available === translate("copilot.chatOff", "en-US");
   const active = useActiveContext(!setupStore && !privateThread);
   // A presentation from instructions (BP19), in a presentation: offered where the person may edit it and it is saved on
   // the collaboration service, and shown disabled with the reason otherwise. The form, once open, keeps the
@@ -1168,7 +1169,9 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
       </div>}
       <div ref={end}/>
     </div>
-    {typeof available === "string" && <p className="cp-unavailable" role="alert"><strong>{t("copilot.unavailable")}</strong> {available}</p>}
+    {typeof available === "string" && <p className="cp-unavailable" role={chatOff ? "status" : "alert"}>
+      {chatOff ? t("copilot.chatOff") : <><strong>{t("copilot.unavailable")}</strong> {available}</>}
+    </p>}
     {conversation.error && <p className="cp-error" role="alert">{conversation.error}
       <button type="button" aria-label={t("copilot.dismiss")} title={t("copilot.dismiss")} onClick={dismissError}><X size={18}/></button></p>}
     {attachmentNotice && <p className="cp-error" role="status">{attachmentNotice}

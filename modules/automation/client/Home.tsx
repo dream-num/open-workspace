@@ -7,7 +7,7 @@ import { agentStarterOf } from "@open-workspace/automation-contracts/judgment";
 import { startsOnIncomingWebhook } from "@open-workspace/automation-contracts/incoming-webhooks";
 import { requiresOrganizationReview } from "@open-workspace/automation-contracts/tree";
 import { flowDslVersion } from "@open-workspace/automation-contracts";
-import { translateText, useLocale, useT } from "@open-workspace/client-core/i18n";
+import { translate, translateText, useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { formatWhen } from "@open-workspace/client-core/model";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
@@ -69,6 +69,7 @@ export function Discover({ compact }: { compact?: boolean }) {
   const prompt = useRef<HTMLTextAreaElement>(null);
   const drafts = offered.value?.drafting;
   const ready = drafts?.state === "ready";
+  const unavailable = drafts?.reason === translate("flows.describe.off", "en-US") ? t("flows.describe.off") : drafts?.reason;
   const describe = async () => {
     if (!words.trim() || drafting) return;
     setDrafting(true);
@@ -118,7 +119,7 @@ export function Discover({ compact }: { compact?: boolean }) {
             if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.nativeEvent.isComposing) { event.preventDefault(); void describe(); }
           }} onChange={(event) => setWords(event.target.value)}/>
         <div className="fl-describe-actions">
-          <p id={`${id}-note`} className="fl-field-hint">{drafts && !ready ? drafts.reason ?? t("flows.describe.unavailable") : t("flows.describe.note")}</p>
+          <p id={`${id}-note`} className="fl-field-hint">{drafts && !ready ? unavailable ?? t("flows.describe.unavailable") : t("flows.describe.note")}</p>
           <button type="submit" className="fl-button primary fl-describe-create" disabled={!ready || drafting || !words.trim()}>
             <Sparkles size={18}/>{drafting ? t("flows.describe.creating") : t("flows.describe.create")}</button>
         </div>

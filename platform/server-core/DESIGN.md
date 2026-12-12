@@ -128,6 +128,8 @@ A person's own agent is asked here like an app (AP3 step 6, #480): its request n
 
 ## Live delivery (RT1)
 
+The live hub checks at most 128 distinct credentials concurrently in each recheck round. Connections sharing a credential keep one identity lookup. Other credentials continue as each lookup finishes. Every event still reaches the current resource authorization service immediately before delivery.
+
 Each event groups only readers ready in the same microtask. The authorization port can return independent decisions in request order, with the usual single check for other resolvers. An optional [Rust index](../../engines/DESIGN.md) narrows candidates. Every candidate still passes the same gates. An API process can discard and rebuild the index by reconnecting clients. [Decision 0101](../../docs/decisions/0101-chat-live-delivery.md) covers failure and deployment.
 
 ## The bus between machines (N3)

@@ -8,6 +8,7 @@ import { administers } from "@open-workspace/core/organization";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { Authorization } from "../authorization.ts";
 import { contextFor } from "../capabilities.ts";
+import { checkingLiveCredentials } from "../identity.ts";
 import { NO_ORGANIZATION } from "../module.ts";
 import { createLiveRouter } from "./live-router.ts";
 
@@ -70,7 +71,7 @@ export interface LiveHub {
    * it was identified by, so that connections opened with the same are asked about together; `again` asks again
    * who that is now.
    */
-  open(principal: Principal | undefined, peer: LivePeer, how: { channel: ExecutionContext["channel"]; credentials: string; again(): Promise<Principal | undefined> }): LiveConnection | undefined;
+  open(principal: Principal | undefined, peer: LivePeer, how: { channel: ExecutionContext["channel"]; credentials: string; checkedAt?: number; again(): Promise<Principal | undefined> }): LiveConnection | undefined;
   /** Asks again who each connection is, and closes those that may no longer read the organization's events. */
   recheck(): Promise<void>;
   /** A person's connections in an organization, with what each was sent. Empty unless the hub records. */
@@ -86,6 +87,8 @@ const CLOSE = { normal: 1000, goingAway: 1001, refused: 1008, behind: 1013 } as 
 
 /** How many ids of events sent each connection remembers, to send none twice. */
 const REMEMBERED = 1000;
+// CHAT-121 bounds how long an earlier identity can authorize delivery, including while a recheck is waiting.
+const MAX_IDENTITY_AGE_MS = 5_000;
 /** How the outbox is read when resuming. */
 const PAGE = 200;
 /**
@@ -96,6 +99,7 @@ const CATCH_UP_MARGIN_MS = 10_000;
 
 interface Connection {
   id: string;
+  checkedAt: number;
   peer: LivePeer;
   principal: Principal;
   context: ExecutionContext;
@@ -112,6 +116,7 @@ interface Connection {
 }
 
 export function createLiveHub(options: {
+  now?: () => number;
   source: LiveSource;
   history: LiveHistory;
   /** The kinds of event the modules declare, to find what each is about. */
@@ -130,6 +135,7 @@ export function createLiveHub(options: {
   maxReplay?: number;
   log?(error: unknown): void;
 }): LiveHub {
+  const now = options.now ?? (() => performance.now());
   const maxBuffered = options.maxBuffered ?? 1024 * 1024;
   const maxReplay = options.maxReplay ?? 1000;
   const log = options.log ?? (() => {});
@@ -243,6 +249,9 @@ export function createLiveHub(options: {
   function sendEvent(connection: Connection, event: EventEnvelope, encoded?: string) {
     // A subscription may have been removed while history, authorization or a previous send was pending.
     if (connection.closed || !typeMatches(connection.types, event.type) || connection.recent.has(event.id)) return;
+    if (now() - connection.checkedAt >= MAX_IDENTITY_AGE_MS) {
+      return close(connection, { type: "reset", reason: "The session could not be confirmed in time. Reconnect and reload." }, CLOSE.behind);
+    }
     connection.recent.add(event.id);
     if (connection.recent.size > REMEMBERED) connection.recent.delete(connection.recent.values().next().value!);
     send(connection, { type: "event", event }, encoded);
@@ -380,7 +389,7 @@ export function createLiveHub(options: {
         return undefined;
       }
       const connection: Connection = {
-        id: randomUUID(), peer, principal: principal!, context: contextFor(principal!, how.channel), workspace: principal!.workspace!.id,
+        id: randomUUID(), checkedAt: how.checkedAt ?? now(), peer, principal: principal!, context: contextFor(principal!, how.channel), workspace: principal!.workspace!.id,
         channel: how.channel, credentials: how.credentials, again: how.again, types: new Set(), recent: new Set(), queue: idle, closed: false,
         ...(options.record ? { sent: [] } : {}),
       };
@@ -397,8 +406,13 @@ export function createLiveHub(options: {
     },
     async recheck() {
       const groups = new Map<string, Connection[]>();
-      for (const connection of connections) groups.set(connection.credentials, [...groups.get(connection.credentials) ?? [], connection]);
-      await Promise.all([...groups.values()].map(async (group) => {
+      for (const connection of connections) {
+        const group = groups.get(connection.credentials);
+        if (group) group.push(connection);
+        else groups.set(connection.credentials, [connection]);
+      }
+      async function refresh(group: Connection[]) {
+        const checkedAt = now();
         let principal: Principal | undefined;
         try {
           principal = await group[0].again();
@@ -408,15 +422,22 @@ export function createLiveHub(options: {
         }
         const refusal = refusalOf(principal);
         for (const connection of group) {
+          if (connection.closed) continue;
           if (refusal) close(connection, { type: "error", ...refusal }, CLOSE.refused);
           else if (principal!.workspace!.id !== connection.workspace) {
             close(connection, { type: "reset", reason: "This session works in another organization now. Reload, and connect again." }, CLOSE.normal);
           } else {
+            connection.checkedAt = checkedAt;
             connection.principal = principal!;
             connection.context = contextFor(principal!, connection.channel);
           }
         }
-      }));
+      }
+      // Bound pending identity work without making other credentials wait for one slow provider.
+      const remaining = groups.values();
+      await checkingLiveCredentials.run(true, () => Promise.all(Array.from({ length: Math.min(groups.size, 128) }, async () => {
+        for (const group of remaining) await refresh(group);
+      })));
     },
     records(user, workspace) {
       return [...connections].filter((connection) => connection.sent && connection.principal.user.id === user && connection.workspace === workspace)

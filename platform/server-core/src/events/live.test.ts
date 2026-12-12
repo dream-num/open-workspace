@@ -39,6 +39,7 @@ function peer() {
 }
 
 function workspace({ beforeCheck, readChecks, ...options }: {
+  now?(): number;
   maxReplay?: number;
   beforeCheck?(resource: ResourceRef, context: ExecutionContext): Promise<void>;
   readChecks?: Authorization["readChecks"];
@@ -382,6 +383,72 @@ test("a role that changes changes what is sent", async () => {
   await publish("ada", "notes.board.cleared", "Cleared");
   await settle();
   assert.deepEqual(hedy.end.events(), []);
+});
+
+test("live rechecks bound concurrent identity work and keep going past a slow credential", async () => {
+  const { hub } = workspace();
+  const total = 400;
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  let started = 0, active = 0, peak = 0;
+  for (let i = 0; i < total; i++) {
+    const principal = person(String(i));
+    hub.open(principal, peer(), {
+      channel: "page", credentials: String(i),
+      async again() {
+        started++;
+        peak = Math.max(peak, ++active);
+        if (!i) await held;
+        else await Promise.resolve();
+        active--;
+        return principal;
+      },
+    });
+  }
+  const rechecking = hub.recheck();
+  try {
+    await settle();
+    assert.equal(started, total);
+    assert.ok(peak > 1 && peak < total);
+    assert.equal(active, 1);
+  } finally {
+    release();
+    await rechecking;
+    hub.close();
+  }
+});
+
+test("live and replay stop at the identity deadline while the recheck pool is occupied", async () => {
+  let time = 0;
+  const { hub, publish, connect, readable } = workspace({ now: () => time });
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  for (let i = 0; i < 128; i++) {
+    const principal = person(String(i));
+    hub.open(principal, peer(), { channel: "page", credentials: String(i), again: async () => { await held; return principal; } });
+  }
+  const live = connect(person("ada", "admin"));
+  const replay = connect(person("bea"));
+  readable.add("ada:n1").add("bea:n1");
+  live.say({ type: "subscribe", types: ["notes.*"] });
+  await publish("ada", "notes.note.added", "first", "n1");
+  await settle();
+  const last = (live.end.messages.at(-1) as { event: { id: string } }).event.id;
+  const rechecking = hub.recheck();
+  try {
+    time = 5_000;
+    await publish("ada", "notes.note.changed", "second", "n1");
+    replay.say({ type: "subscribe", types: ["notes.note.*"], after: last });
+    await settle();
+    assert.deepEqual(live.end.events(), ["first"]);
+    assert.deepEqual(replay.end.events(), []);
+    assert.equal(live.end.messages.at(-1)?.type, "reset");
+    assert.equal(replay.end.messages.at(-1)?.type, "reset");
+  } finally {
+    release();
+    await rechecking;
+    hub.close();
+  }
 });
 
 test("a connection that falls behind is told to reload and closed", async () => {

@@ -219,10 +219,21 @@ export default function AgentPage(props: AppPageProps) {
 
 function WorkPage({ app }: AppPageProps) {
   const t = useT();
+  const work = useWorkStatus();
+  return <div className="cp-page ag-page">
+    <ProductBar app={app}/>
+    <main className="ag-main" aria-label={t("copilot.work.title")}>
+      <TaskOverview work={work} includeSchedule/>
+    </main>
+  </div>;
+}
+
+export function TaskOverview({ work, includeSchedule }: { work: ReturnType<typeof useWorkStatus>; includeSchedule?: boolean }) {
+  const t = useT();
   const locale = useLocale();
   const modelsConfigured = useModelsConfigured();
   const { agent } = useAgent();
-  const { status, error, load } = useWorkStatus();
+  const { status, error, load } = work;
   const { asked, load: loadAsked } = useAsked(status ? status.agent.id : undefined);
   const [busy, setBusy] = useState("");
   const [problem, setProblem] = useState("");
@@ -236,9 +247,7 @@ function WorkPage({ app }: AppPageProps) {
   const waiting = (asked ?? []).filter((request) => request.state === "waiting" && request.mayDecide);
   const heldByMonthlyBudget = status?.state === "idle" && status.failures.some(failure => failure.budgetPeriod === "month");
 
-  return <div className="cp-page ag-page">
-    <ProductBar app={app}/>
-    <main className="ag-main" aria-label={t("copilot.work.title")}>
+  return <>
       {status === undefined && <p role="status">{t("copilot.loading")}</p>}
       {status === null && <>
         <p className={modelsConfigured ? "cp-error" : "ag-empty"} role={modelsConfigured ? "alert" : "status"}>{error || t("copilot.work.noAgent")}</p>
@@ -261,7 +270,7 @@ function WorkPage({ app }: AppPageProps) {
                 <MaterialButton variant="outlined" disabled={busy !== "" || !status.proactive.on || status.state === "notConfigured"} onClick={() => act("wake", () => callCapability("copilot.agent.wake"))}>{t("copilot.work.checkNow")}</MaterialButton>
                 <MaterialButton variant="outlined" icon={StopCircle} disabled={busy !== ""} onClick={() => act("stop", () => callCapability("copilot.agent.stop"))}>{t("copilot.work.stop")}</MaterialButton>
               </>}
-            <MaterialIconButton icon={Settings} href="#/copilot" label={t("copilot.work.settings")}/>
+            <MaterialIconButton icon={Settings} href="#/copilot/agent" label={t("copilot.work.settings")}/>
           </div>
         </header>
         {problem && <p className="cp-error" role="alert">{problem}</p>}
@@ -289,7 +298,7 @@ function WorkPage({ app }: AppPageProps) {
           <ul className="ag-list">{status.failures.map((failure) => <Failure key={failure.id} failure={failure} name={status.agent.name}/>)}</ul>
         </section>}
 
-        <ScheduledActions/>
+        {includeSchedule && <ScheduledActions/>}
 
         <section className="ag-section" aria-labelledby="ag-activity">
           <h2 id="ag-activity">{t("copilot.work.activity")}</h2>
@@ -327,11 +336,10 @@ function WorkPage({ app }: AppPageProps) {
           <MeetingPreparation/>
           <DailyReport/>
           <ApprovalRule/>
-          <a className="ag-link" href="#/copilot">{t("copilot.work.settings")}</a>
+          <a className="ag-link" href="#/copilot/agent">{t("copilot.work.settings")}</a>
         </section>
       </>}
-    </main>
-  </div>;
+  </>;
 }
 
 /**

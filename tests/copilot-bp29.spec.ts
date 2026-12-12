@@ -110,10 +110,12 @@ test("BP29: Workspace connectors (generic CRM, uploaded code folder, GitHub) and
     expect((await call("automation.connector.check", { connector: gh.id })).reads).toBe(1);
 
     await page.goto(site.origin + "/#/copilot");
-    const appsCard = page.getByRole("region", { name: "Connected workspace apps and privacy" });
+    const appsCard = page.getByRole("region", { name: "Connected apps" });
     await expect(appsCard).toBeVisible();
     await expect(appsCard).toContainText("Drive");
-    await expect(appsCard).toContainText("Organization-isolated assistant");
+    await appsCard.getByRole("button", { name: "This organization only" }).click();
+    await expect(appsCard.getByText(/that you have permission to use/)).toBeVisible();
+    await page.keyboard.press("Escape");
 
     // Open Connectors tab: unified ConnectionsOverview lists all 3 X6/X8 connectors and links to Settings & Admin.
     await page.getByRole("tab", { name: "Connectors" }).click();

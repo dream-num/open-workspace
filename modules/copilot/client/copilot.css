@@ -316,12 +316,13 @@ p.cp-context[data-sight="file"]::before { background: var(--ow-color-on-surface-
 .cp-sources { display: flex; flex-direction: column; gap: 8px; flex: 0 0 320px; box-sizing: border-box; padding: 16px; border: 1px solid var(--ow-color-outline-variant); border-radius: 16px; background: var(--ow-color-page); overflow: auto; }
 .cp-new { display: inline-flex; align-items: center; gap: 8px; align-self: flex-start; padding: 10px 16px; border: 0; border-radius: 16px; background: var(--ow-color-secondary-container);
   color: var(--ow-color-on-secondary-container); cursor: pointer; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); }
-.cp-tabs { display: flex; flex-wrap: wrap; gap: 6px; padding-block-end: 10px; border-block-end: 1px solid var(--ow-color-outline-variant); }
-.cp-tabs button { padding-block: 5px; padding-inline: 11px; border: 1px solid transparent; border-radius: var(--ow-radius-pill); background: transparent; cursor: pointer; color: var(--ow-color-on-surface-variant);
+.cp-tabs { display: flex; flex-direction: column; gap: 2px; padding-block-end: 10px; border-block-end: 1px solid var(--ow-color-outline-variant); }
+.cp-tabs button { display: flex; align-items: center; gap: 14px; text-align: start; min-height: 38px; padding-block: 6px; padding-inline: 14px; border: 1px solid transparent; border-radius: var(--ow-radius-pill); background: transparent; cursor: pointer; color: var(--ow-color-on-surface-variant);
   font: var(--ow-font-weight-medium) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-display); transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), color var(--ow-motion-duration-short) var(--ow-motion-easing); }
 .cp-tabs button:hover:not([aria-selected="true"]) { background: var(--ow-color-state-hover); color: var(--ow-color-on-surface); }
 .cp-tabs button[aria-selected="true"] { background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
-.cp-sources-body { flex: 1; min-height: 0; overflow: auto; }
+.cp-tabs svg { flex: none; }
+.cp-sources-body { flex: 1; min-height: 120px; overflow: auto; }
 .cp-main { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; overflow: auto; border-radius: var(--ow-radius-16); background: var(--ow-color-surface); border: 1px solid var(--ow-color-outline-variant); }
 .cp-page-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-block: 12px 6px; padding-inline: 24px 16px; }
 .cp-page-title { margin: 0; font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); }
@@ -337,8 +338,19 @@ p.cp-context[data-sight="file"]::before { background: var(--ow-color-on-surface-
 .cp-wide .cp-suggestions .cp-chip { width: auto; border-radius: var(--ow-radius-pill); padding-block: 10px; padding-inline: 18px;
   background: var(--ow-color-surface-container-low); border-color: color-mix(in srgb, var(--ow-color-outline-variant) 75%, transparent); }
 .cp-wide .cp-suggestions .cp-chip:hover:not(:disabled) { background: var(--ow-color-surface-container); border-color: var(--ow-color-outline); }
+.cp-mobile-head, .cp-icon.cp-nav-toggle { display: none; }
+.app-dialog.cp-nav-dialog { width: min(380px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); display: flex; flex-direction: column; padding: 0; overflow: hidden; }
+.cp-nav-dialog .cp-sources { flex: 1 1 auto; border: 0; border-radius: 0; }
+.cp-main .ag-main { min-width: 0; }
 @media (max-width: 899px) {
-  .cp-sources { display: none; }
+  .cp-page-body > .cp-sources { display: none; }
+  .cp-icon.cp-nav-toggle { display: inline-grid; flex: none; }
+  .cp-mobile-head, .cp-page-head { display: flex; align-items: center; gap: 8px; padding: 8px 12px; }
+  .cp-page-title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .cp-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cp-tabs button { min-height: 44px; gap: 8px; padding-inline: 10px; overflow-wrap: anywhere; }
+  .cp-nav-toggle.cp-icon { width: 40px; height: 40px; }
+  .cp-nav-dialog .cp-sources-body { flex: none; }
   .cp-agent-thread { border-radius: 0; }
 }
 @media (max-width: 600px) {
@@ -578,7 +590,10 @@ p.cp-context[data-sight="file"]::before { background: var(--ow-color-on-surface-
 .cp-bp-select { width: 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 10px 12px; border: 0; background: transparent; color: var(--ow-color-on-surface); text-align: start; cursor: pointer; font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
 .cp-bp-select small { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
 .cp-bp-badge { display: inline-flex; align-items: center; padding-block: 2px; padding-inline: 8px; border-radius: 999px; background: var(--ow-color-surface-container); color: var(--ow-color-on-surface-variant); font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); }
-.cp-bp-private { background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
+.cp-bp-private { margin-inline-start: auto; }
+.cp-bp-private .popover-trigger { display: inline-flex; align-items: center; gap: 6px; width: auto; height: auto; min-height: 32px; padding: 4px 10px; border-radius: var(--ow-radius-pill); background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); font: inherit; }
+.cp-bp-private .popover-items { width: min(300px, calc(100vw - 32px)); padding: 12px 16px; }
+.cp-bp-private p { margin: 0; white-space: normal; font: var(--ow-font-size-13)/var(--ow-font-line-20) var(--ow-font-family-body); }
 .cp-bp-fieldset { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 10px 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: 8px; }
 .cp-bp-fieldset legend { padding-inline: 4px; font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); color: var(--ow-color-on-surface-variant); }
 .cp-bp-result { padding: 12px; border-radius: 10px; background: var(--ow-color-surface-tonal); display: flex; flex-direction: column; gap: 8px; }

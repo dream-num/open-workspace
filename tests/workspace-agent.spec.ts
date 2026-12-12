@@ -138,7 +138,7 @@ test("Copilot offers the person's own agent; they rename it Mochi, change its fa
   // With less motion asked, the face is still.
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/#/copilot");
-  await page.getByRole("tab", { name: "Your agent", exact: true }).click();
+  await page.getByRole("tab", { name: "Personalization", exact: true }).click();
   const still = page.getByRole("form", { name: "Your agent" }).getByRole("img").first();
   await expect(still).toHaveAttribute("data-still", "true");
   // The still twin is the package's SVG, drawn in the page; nothing moves, so no canvas is mounted.
@@ -156,7 +156,7 @@ test("the agent's rules show who set each, a rule the organization fixed overrid
   await setForOrganization(request, "copilot.agentAutonomy", "suggest", "Agents propose everything during the pilot.");
   try {
     await page.goto("/#/copilot");
-    await page.getByRole("tab", { name: "Your agent", exact: true }).click();
+    await page.getByRole("tab", { name: "Personalization", exact: true }).click();
     const rules = page.getByRole("region", { name: "What your agent may do" });
     const autonomy = rules.getByRole("group", { name: "Autonomy" });
     await expect(autonomy.getByText("In effect: Suggest, set by the organization")).toBeVisible();

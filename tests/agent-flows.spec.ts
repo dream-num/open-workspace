@@ -94,7 +94,7 @@ test.describe("The Workspace Agent and flows", () => {
     await expect(noted.getByText("It read 1 source to decide.", { exact: true }).first()).toBeVisible();
     // The Agent page: the run waits for Ada.
     await page.goto("/#/agent");
-    const main = page.getByRole("main", { name: "Agent" });
+    const main = page.getByRole("main", { name: "Autonomous tasks" });
     const waiting = main.locator("li").filter({ hasText: "Run Send the signed contract to finance" }).first();
     await expect(waiting).toBeVisible();
     expect((await capability<unknown[]>(request, "automation.run.list", { format: "document", flow: made.body.id })).body).toEqual([]);
@@ -137,7 +137,7 @@ test.describe("The Workspace Agent and flows", () => {
 
   test("a person chooses which flows' approvals their agent gives for them, on the Agent page", async ({ page, request }) => {
     await page.goto("/#/agent");
-    const main = page.getByRole("main", { name: "Agent" });
+    const main = page.getByRole("main", { name: "Autonomous tasks" });
     const every = main.getByRole("checkbox", { name: "Every flow" });
     await expect(every).not.toBeChecked();
     // The box shows the state the server answers, so it is clicked rather than checked.

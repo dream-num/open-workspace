@@ -109,7 +109,7 @@ test("AX3: view, add, edit, and forget space memory and meeting series memory in
     // 2. Open Copilot Agent settings -> verify strict separation between personal "Memory" and "Space and meeting memory",
     //    and manage Meeting series memory (add, edit, clear).
     await ada.goto(`${origin}/#/copilot`);
-    await ada.getByRole("tab", { name: "Your agent", exact: true }).click();
+    await ada.getByRole("tab", { name: "Personalization", exact: true }).click();
     const personalRegion = ada.getByRole("region", { name: "Memory", exact: true });
     const placeRegion = ada.getByRole("region", { name: "Space and meeting memory", exact: true });
     await expect(personalRegion).toContainText(personalSecret);
@@ -145,7 +145,7 @@ test("AX3: view, add, edit, and forget space memory and meeting series memory in
     // Return to desktop Copilot settings and clear Meeting series memory; personal memory stays intact.
     await ada.setViewportSize({ width: 1440, height: 900 });
     await ada.goto(`${origin}/#/copilot`);
-    await ada.getByRole("tab", { name: "Your agent", exact: true }).click();
+    await ada.getByRole("tab", { name: "Personalization", exact: true }).click();
     await placeRegion.getByRole("tab", { name: "Meeting series memory" }).click();
     await placeRegion.getByLabel("Meeting series").selectOption(madeMeeting.meeting.id);
     await expect(placeRegion).toContainText(editedDecision);

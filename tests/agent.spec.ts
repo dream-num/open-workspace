@@ -70,7 +70,7 @@ async function openLauncher(page: Page) {
   await page.getByLabel("Apps").click();
   return page.locator(".apps-card");
 }
-const agentPage = (page: Page) => page.getByRole("main", { name: "Agent" });
+const agentPage = (page: Page) => page.getByRole("main", { name: "Autonomous tasks" });
 
 test("an administrator chooses a calendar interval for the checks employees see on the Agent page", async ({ page, request }, info) => {
   await agentOf(request);
@@ -145,12 +145,12 @@ test("with proactive mode on, the account menu has an Agent entry under the agen
   // The person's autonomous workspace agent lives in the personal Account menu alongside My agents.
   await page.locator(".popover.account > .popover-trigger").click();
   const accountPanel = page.locator(".account-panel");
-  const entry = accountPanel.getByRole("link", { name: agent.name, exact: true });
+  const entry = accountPanel.getByRole("link", { name: `Autonomous tasks · ${agent.name}`, exact: true });
   await expect(entry).toBeVisible();
   await expect(entry.locator(".cp-face")).toHaveAttribute("data-seed", agent.id);
   await entry.click();
   await expect(page).toHaveURL(/#\/agent$/);
-  await expect(page).toHaveTitle(`${agent.name} - Open Agent`);
+  await expect(page).toHaveTitle(`Autonomous tasks · ${agent.name} - Open Autonomous tasks`);
   await expect(page.getByRole("navigation", { name: "Account settings" })).toBeVisible();
   const main = agentPage(page);
   await expect(main.getByRole("heading", { level: 1, name: agent.label })).toBeVisible();
@@ -165,7 +165,7 @@ test("with proactive mode on, the account menu has an Agent entry under the agen
   await page.reload();
   await expect(main.getByText("Proactive mode off", { exact: true })).toBeVisible();
   await page.locator(".popover.account > .popover-trigger").click();
-  await expect(page.locator(".account-panel").getByRole("link", { name: agent.name, exact: true })).toHaveCount(0);
+  await expect(page.locator(".account-panel").getByRole("link", { name: `Autonomous tasks · ${agent.name}`, exact: true })).toHaveCount(0);
   await page.keyboard.press("Escape");
 
   const again = await openLauncher(page);
@@ -174,6 +174,8 @@ test("with proactive mode on, the account menu has an Agent entry under the agen
   await expect(again.getByRole("link", { name: agent.name, exact: true })).toHaveCount(0);
   await chat.click();
   await expect(page).toHaveTitle(`Ask ${agent.name} - Open Copilot`);
+  await expect(page.getByRole("tab", { name: "Autonomous tasks" })).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: "Scheduled actions" })).toHaveCount(0);
   const header = page.locator(".ph-logo");
   await expect(header).toHaveAccessibleName(`Ask ${agent.name}`);
   await expect(header.locator(".cp-face")).toHaveAttribute("data-seed", agent.id);

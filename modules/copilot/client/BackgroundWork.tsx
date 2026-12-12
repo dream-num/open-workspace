@@ -10,8 +10,11 @@ import { useWorkStatus } from "./work-store";
  * work while they talk to the same agent, opens its page, or stops it there. Nothing is shown while it does nothing.
  */
 export function BackgroundWork() {
+  return <WorkSummary {...useWorkStatus()}/>;
+}
+
+export function WorkSummary({ status, load }: ReturnType<typeof useWorkStatus>) {
   const t = useT();
-  const { status, load } = useWorkStatus();
   const [stopping, setStopping] = useState(false);
   if (!status || !status.current.length) return null;
   const stop = async () => {

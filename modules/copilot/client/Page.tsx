@@ -1,12 +1,13 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { useSession } from "@open-workspace/client-core/account";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { ProductBar } from "@open-workspace/client-core/home/bar";
 import { useT } from "@open-workspace/client-core/i18n";
 import { UnifiedSearch } from "@open-workspace/client-core/knowledge";
-import { Plus, SlidersHorizontal } from "@open-workspace/client-core/ui/icons";
+import { Modal } from "@open-workspace/client-core/shell";
+import { BookOpen, Clock3, FileText, History as HistoryIcon, ListChecks, Menu, Plus, Search, Settings, SlidersHorizontal, Sparkles, X } from "@open-workspace/client-core/ui/icons";
 import { AgentSettings } from "./Agent";
-import { BackgroundWork } from "./BackgroundWork";
+import { WorkSummary } from "./BackgroundWork";
 import { BriefingPanel } from "./BriefingPanel";
 import { ConnectionsOverview } from "./ConnectionsOverview";
 import { Conversation } from "./Conversation";
@@ -21,17 +22,21 @@ import { Skills } from "./Skills";
 import { WorkspaceAppsCard } from "./WorkspaceAppsCard";
 import { useAgent } from "./agent-store";
 import { startOver } from "./store";
+import { useWorkStatus } from "./work-store";
 import "./copilot.css";
 
 const Notebooks = lazy(() => import("./Notebooks"));
 
-type Tab = "history" | "search" | "notebooks" | "profile" | "agent" | "skills";
+const TaskOverview = lazy(() => import("./AgentPage").then((module) => ({ default: module.TaskOverview })));
+const ScheduledActions = lazy(() => import("./ScheduledActions").then((module) => ({ default: module.ScheduledActions })));
+
+type Tab = "tasks" | "scheduled" | "history" | "search" | "notebooks" | "profile" | "agent" | "skills";
 type MainMode = "chat" | "gems" | "research" | "briefing" | "images" | "decks" | "connectors";
 
 function routeTab(route: string): { tab: Tab; notebookId?: string; newSkill?: boolean } {
   const [, , section, sub] = route.split("/");
   if (section === "skills") return { tab: "skills", newSkill: sub === "new" };
-  if (section === "search") return { tab: "search" };
+  if (section === "search" || section === "tasks" || section === "scheduled" || section === "agent" || section === "profile") return { tab: section };
   if (section === "notebooks") return { tab: "notebooks", notebookId: sub ? decodeURIComponent(sub) : undefined };
   return { tab: "history" };
 }
@@ -49,37 +54,30 @@ export default function Page({ app, route }: AppPageProps) {
   const { agent } = useAgent();
   const title = agent ? t("copilot.askNamed", { name: agent.name }) : t("copilot.pageTitle");
   const initial = routeTab(route);
-  const [tab, setTab] = useState<Tab>(initial.tab);
+  const tab = initial.tab === "skills" && !modelsConfigured ? "history" : initial.tab;
   const [mode, setMode] = useState<MainMode>("chat");
   const [settingsTab, setSettingsTab] = useState<PersonalSettingsTab>();
-  const pendingTab = useRef<Tab | undefined>(undefined);
-  useEffect(() => {
-    if (pendingTab.current) {
-      const target = pendingTab.current;
-      pendingTab.current = undefined;
-      setTab(target);
-      return;
-    }
-    setTab(routeTab(route).tab);
-  }, [route]);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const work = useWorkStatus();
+  const showTasks = session?.principal?.workspace && session.principal.workspace.role !== "guest" && work.status?.proactive.on;
 
   function selectTab(next: Tab) {
-    setTab(next);
-    const targetHash = next === "search" || next === "notebooks" || next === "skills" ? `#/copilot/${next}` : "#/copilot";
-    if (window.location.hash !== targetHash) {
-      pendingTab.current = next;
-      window.location.hash = targetHash;
-    }
+    if (next === "search" || next === "notebooks" || next === "tasks" || next === "scheduled") setMenuOpen(false);
+    window.location.hash = next === "history" ? "#/copilot" : `#/copilot/${next}`;
   }
 
   useEffect(() => {
-    if (session !== undefined && !modelsConfigured) {
-      if (mode === "briefing") setMode("chat");
-      if (tab === "skills") setTab("history");
-    }
-  }, [session, modelsConfigured, mode, tab]);
+    if (session !== undefined && !modelsConfigured && mode === "briefing") setMode("chat");
+  }, [session, modelsConfigured, mode]);
 
-  const wideTool = tab === "search" || tab === "notebooks";
+  useEffect(() => {
+    if (tab === "agent" || tab === "skills" || tab === "profile") {
+      if (window.matchMedia("(max-width: 899px)").matches) setMenuOpen(true);
+    }
+  }, [tab]);
+
+  const taskTab = tab === "tasks" || tab === "scheduled";
+  const wideTool = tab === "search" || tab === "notebooks" || taskTab;
   const modes: { id: MainMode; label: string }[] = [
     { id: "chat", label: "copilot.bp29.mode.chat" },
     { id: "gems", label: "copilot.bp29.mode.gems" },
@@ -89,30 +87,59 @@ export default function Page({ app, route }: AppPageProps) {
     { id: "decks", label: "copilot.bp29.mode.decks" },
     { id: "connectors", label: "copilot.bp29.mode.connectors" },
   ];
+  const tabs: { id: Tab; label: string; Icon: typeof Search }[] = [
+    { id: "history", label: "copilot.nav.history", Icon: HistoryIcon },
+    { id: "search", label: "copilot.search.title", Icon: Search },
+    { id: "notebooks", label: "copilot.notebooks.title", Icon: BookOpen },
+  ];
+  if (showTasks) tabs.push(
+    { id: "tasks", label: "copilot.work.title", Icon: ListChecks },
+    { id: "scheduled", label: "copilot.scheduled.title", Icon: Clock3 },
+  );
+  if (modelsConfigured) tabs.push({ id: "skills", label: "copilot.skills.title", Icon: Sparkles });
+  tabs.push(
+    { id: "agent", label: "copilot.nav.personalize", Icon: Settings },
+    { id: "profile", label: "copilot.settings.tab.profile", Icon: FileText },
+  );
+  const active = tabs.find((entry) => entry.id === tab);
+  const heading = tab === "notebooks" ? t("copilot.notebooks.heading") : wideTool && active ? t(active.label) : title;
+  const menuButton = <button type="button" className="cp-icon cp-nav-toggle" aria-label={t("copilot.nav.title")} onClick={() => setMenuOpen(true)}><Menu size={20}/></button>;
+  function showChat() {
+    selectTab("history");
+    setMode("chat");
+    setMenuOpen(false);
+  }
+  const navigation = <>
+    <button type="button" className="cp-new" onClick={() => { showChat(); startOver(); }}><Plus size={20}/>{t("copilot.newConversation")}</button>
+    <div className="cp-tabs" role="tablist" aria-orientation="vertical" aria-label={t("copilot.nav.title")}>
+      {tabs.map(({ id, label, Icon }) => <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => selectTab(id)}>
+        <Icon size={18} aria-hidden/>{t(label)}
+      </button>)}
+    </div>
+    {!wideTool && <div className="cp-sources-body" role="tabpanel">
+      {tab === "history" ? <History onOpen={showChat}/> : tab === "profile" ? <Profile/> : tab === "skills" ? <Skills key={route} create={initial.newSkill}/> : <AgentSettings/>}
+    </div>}
+  </>;
   return <div className="cp-page">
     <ProductBar app={app}/>
     <div className="cp-page-body">
-      <aside className="cp-sources">
-        <button type="button" className="cp-new" onClick={() => { selectTab("history"); setMode("chat"); startOver(); }}><Plus size={20}/>{t("copilot.newConversation")}</button>
-        <div className="cp-tabs" role="tablist">
-          <button type="button" role="tab" aria-selected={tab === "history"} onClick={() => selectTab("history")}>{t("copilot.conversations")}</button>
-          <button type="button" role="tab" aria-selected={tab === "search"} onClick={() => selectTab("search")}>{t("copilot.search.title")}</button>
-          <button type="button" role="tab" aria-selected={tab === "notebooks"} onClick={() => selectTab("notebooks")}>{t("copilot.notebooks.title")}</button>
-          <button type="button" role="tab" aria-selected={tab === "profile"} onClick={() => selectTab("profile")}>{t("copilot.profile.title")}</button>
-          <button type="button" role="tab" aria-selected={tab === "agent"} onClick={() => selectTab("agent")}>{t("copilot.agent.title")}</button>
-          {modelsConfigured && <button type="button" role="tab" aria-selected={tab === "skills"} onClick={() => selectTab("skills")}>{t("copilot.skills.title")}</button>}
-        </div>
-        {!wideTool && (
-          <div className="cp-sources-body" role="tabpanel">
-            {tab === "history" ? <History/> : tab === "profile" ? <Profile/> : tab === "skills" ? <Skills key={route} create={initial.newSkill}/> : <AgentSettings/>}
-          </div>
-        )}
-      </aside>
-      <main className="cp-main" aria-label={tab === "search" ? t("copilot.search.title") : tab === "notebooks" ? t("copilot.notebooks.heading") : title}>
-        {tab === "search" ? <UnifiedSearch/> : tab === "notebooks" ? (
+      {menuOpen ? <Modal className="cp-nav-dialog" labelledBy="cp-nav-title" onClose={() => setMenuOpen(false)}>
+        <header className="cp-settings-header">
+          <h2 id="cp-nav-title">{t("copilot.nav.title")}</h2>
+          <button type="button" className="cp-icon" aria-label={t("copilot.close")} onClick={() => setMenuOpen(false)}><X size={20}/></button>
+        </header>
+        <div className="cp-sources">{navigation}</div>
+      </Modal> : <aside className="cp-sources">{navigation}</aside>}
+      <main className="cp-main" aria-label={heading}>
+        {wideTool && <div className="cp-mobile-head">{menuButton}<span className="cp-page-title">{tab === "tasks" ? heading : title}</span></div>}
+        {taskTab ? <div className="ag-main">
+          {!showTasks ? <p role="status">{work.status === undefined ? t("copilot.loading") : work.error || t("copilot.work.proactiveOff")}</p> :
+            <Suspense fallback={null}>{tab === "tasks" ? <TaskOverview work={work}/> : <ScheduledActions/>}</Suspense>}
+        </div> : tab === "search" ? <UnifiedSearch/> : tab === "notebooks" ? (
           <Suspense fallback={null}><Notebooks initialId={initial.notebookId}/></Suspense>
         ) : <>
           <div className="cp-page-head">
+            {menuButton}
             <h1 className="cp-page-title">{title}</h1>
             <button
               type="button"
@@ -131,8 +158,8 @@ export default function Page({ app, route }: AppPageProps) {
             </button>)}
           </div>
           {mode === "chat" && <>
-            <BackgroundWork/>
-            <Conversation wide onAgent={() => selectTab("agent")}/>
+            <WorkSummary {...work}/>
+            <Conversation wide onAgent={() => setSettingsTab("agent")}/>
           </>}
           {mode === "gems" && <GemsPanel/>}
           {mode === "research" && <ResearchPanel/>}

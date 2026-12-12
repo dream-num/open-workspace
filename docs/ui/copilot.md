@@ -166,7 +166,9 @@ There is no Google page to follow for the Agent page; its lists follow Workspace
 
 | Part | Copilot | From |
 | --- | --- | --- |
-| The launcher's entries | “Ask Mochi” opens the employee's conversation page at `#/copilot`. “Mochi” opens proactive work at `#/agent` while it is enabled. Both 40×40 tiles show the chosen face. The product header and browser tab follow a rename. | WSA-016, WAT-19 |
+| Personal work | “Ask Mochi” opens `#/copilot`. With proactive work enabled, Autonomous tasks and Scheduled actions open in Copilot. The account shortcut “Autonomous tasks · Mochi” keeps the combined view at `#/agent`. | WSA-016, WAT-19 |
+| Page navigation | The 320 px column uses 38 px rows with 18 px icons. Below 900 px the menu opens in a dialog with 44 px rows. | Workspace layout choice |
+| Connected apps | A 16 px shield opens the organization access explanation. A policy that requires private models for selected data has its own explanation. | BP29 |
 | My agents | Each of the person's organization cards shows its own 32×32 face. The card's accessible name includes the organization. A paused secretary shows the still waiting face. Reduced motion uses the still image. | AGP-040, WSA-001 |
 | The page | Under the product bar, one column at most 840 px wide with 24 px around it (16 px and 12 px at 600 px and below) | The interface pack's spacing |
 | Its head | The face 56×56, its state following the work; the label 22px/28px/400 in the display family; a chip 24 px high, radius 8 px, 12px/16px/500, filled with the secondary container while working and the error container while stopped, out of budget or not set up, outlined otherwise; the reason in 14px/20px; "Check now", "Stop" or "Resume", and the settings as a 40×40 icon button | Copilot's own chips above |

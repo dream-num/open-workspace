@@ -41,14 +41,13 @@ test("local keyword search defaults to Tantivy and accepts only a known engine",
   assert.throws(() => readConfig({ WORKSPACE_SEARCH_ENGINE: "other" }), /WORKSPACE_SEARCH_ENGINE/);
 });
 
-test("only explicitly provisioned local OCR listeners can be selected", () => {
+test("local OCR requires a deployment port and cannot be pointed at a remote host", () => {
   assert.equal(readConfig({}).localOcr, undefined);
-  assert.deepEqual(readConfig({ WORKSPACE_OCR_SMALL_PORT: " 8081 ", WORKSPACE_OCR_REGION: "here" }).localOcr,
-    { small: 8081, region: "here" });
+  assert.deepEqual(readConfig({ WORKSPACE_OCR_PORT: " 8081 ", WORKSPACE_OCR_REGION: "here" }).localOcr,
+    { port: 8081, region: "here" });
   for (const port of ["0", "65536", "8080/path", "https://example.org"]) {
-    assert.throws(() => readConfig({ WORKSPACE_OCR_MEDIUM_PORT: port }), /WORKSPACE_OCR_MEDIUM_PORT/);
+    assert.throws(() => readConfig({ WORKSPACE_OCR_PORT: port }), /WORKSPACE_OCR_PORT/);
   }
-  assert.throws(() => readConfig({ WORKSPACE_OCR_TINY_PORT: "8080", WORKSPACE_OCR_MEDIUM_PORT: "8080" }), /separate/);
 });
 
 /* Where the bytes of files are kept (N1). */

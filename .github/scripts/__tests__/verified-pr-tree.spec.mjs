@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-const verifier = fileURLToPath(new URL("./verified-pr-tree.sh", import.meta.url));
+const verifier = fileURLToPath(new URL("../verified-pr-tree.sh", import.meta.url));
 
 test("reuse requires an identical merge and the newest original run's five successful checks", t => {
   const cwd = mkdtempSync(join(tmpdir(), "verify-pr-tree-"));
@@ -60,6 +60,8 @@ test("reuse requires an identical merge and the newest original run's five succe
     GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/main", ...env,
   });
   assert.equal(pushed(squash), true);
+  assert.equal(proven([full], gates, squash), false);
+  assert.equal(pushed(squash, { GITHUB_REF: "refs/heads/topic" }), false);
   assert.equal(pushed(rebase), true);
   assert.equal(proven([full], gates, rebase), false);
   assert.equal(pushed(rebase, { GITHUB_REF: "refs/heads/topic" }), false);

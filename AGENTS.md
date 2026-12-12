@@ -159,7 +159,7 @@ Work is divided into the packages of [docs/roadmap.md](docs/roadmap.md). A packa
 - **Keep the part's plan true.** When a step is merged, tick it in the part's README and correct its "Today" line, in the same merge.
 - **A question goes to a person, not into the code.** A choice the documents do not settle is asked on the package's issue, labeled `question`, or written under "Open" in the design. It is not decided silently in an implementation; work that does not depend on it goes on.
 - **A number is not a question.** A duration, a limit, a size or a count the documents leave open takes a published default of the industry, Google Workspace's first, then Microsoft's, named with its source where it is written down, and is a setting administrators change.
-- **The pull request is the handover.** Its description is the handover below, with the requirement ids and the acceptance scenarios it passes. CI must pass. It is reviewed, before it is merged, by someone who did not build it, an agent or a person, against the scenarios; the reviewer runs what CI cannot, such as a look at the screen against the Google product. It is merged without squashing, so its commits, each doing one thing, stay as they are.
+- **The pull request is the handover.** Its description is the handover below, with the requirement ids and the acceptance scenarios it passes. CI must pass. It is reviewed, before it is merged, by someone who did not build it, an agent or a person, against the scenarios; the reviewer runs what CI cannot, such as a look at the screen against the Google product. Keep main linear. When squash merging, use the pull request title as the commit title.
 
 Brief for handing a package to an agent:
 
@@ -204,7 +204,7 @@ Everything here is written in English, like the code.
 
 **Pull request titles.** The same form as a commit's first line, `<type>(<scope>): <summary>`, at most 72 characters: `feat(server-core): deliver events to the page over one WebSocket`, `fix(office): keep a sheet's selection after a remote edit`, `docs(flows): describe the Flows app`.
 
-- It says what the whole pull request changes for whoever uses the thing; its commits keep their own messages, since nothing is squashed.
+- It says what the whole pull request changes for whoever uses it and is the default commit title for a squash merge.
 - The package's id is not in the title: it is in the branch name and on the description's first line.
 - No issue numbers, no "WIP": an unfinished pull request is a draft.
 

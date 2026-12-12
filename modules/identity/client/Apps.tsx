@@ -59,7 +59,10 @@ export default function Apps() {
       <p className="ad-lead">{t("identity.apps.offHint")}</p>
     </section>}
     {available?.clients && <AppClients/>}
-    {available?.accounts && <ServiceAccounts/>}
+    {available && (available.accounts ? <ServiceAccounts/> : <section className="ad-section id-auth-card" aria-labelledby="id-accounts-title">
+      <h2 id="id-accounts-title">{t("identity.sa.title")}</h2>
+      <p className="ad-lead">{t("identity.sa.unavailable")}</p>
+    </section>)}
   </>;
 }
 

@@ -70,6 +70,9 @@ async function checkSearchFlags(writer: ImapFlow, reader: ImapFlow) {
     const selected = ids.filter((_, mask) => mask & (1 << bit));
     assert.ok(await writer.messageFlagsAdd(selected, [flag], uid));
   }
+  // Only the reader participates in the 243 searches. On slower hosts they
+  // outlast an idle writer's socket timeout.
+  await writer.logout();
   for (let code = 0; code < 3 ** keys.length; code++) {
     const query: Partial<Record<typeof keys[number], boolean>> = {};
     let required = 0;
@@ -172,6 +175,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const sent = await readFolder(sender, "Sent");
     assert.deepEqual(sent.map((m) => m.envelope?.messageId).sort(), ids.filter((i) => i % 4 < 2).map(identity).sort());
     assert.deepEqual(await inboxUids(sender), initialSender);
+    await sender.logout();
     const inbox = await readFolder(left, "INBOX", initialReader);
     assert.deepEqual(inbox.map((m) => m.envelope?.messageId).sort(), ids.map(identity).sort());
     await right.mailboxOpen("INBOX");
@@ -191,6 +195,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
     // Both commands refer to the same snapshot. Each source UID has one owner.
     const moves = await Promise.all(clients.map((client, i) => client.messageMove(source, targets[i], uid)));
+    await Promise.all(clients.map((client) => client.logout()));
     const fresh = imap(t, reader);
     await fresh.connect();
     assert.deepEqual(await inboxUids(fresh), initialReader);
@@ -211,7 +216,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
       const delta = await fresh.fetchAll("1:*", { uid: true, flags: true }, { changedSince: clocks[i] });
       assert.deepEqual(delta.map((m) => m.uid), rows.map((m) => m.uid), "moved mail missing from incremental sync");
     }
-    await checkSearchFlags(left, right);
-    await checkReusedPath(left, right);
+    const writer = imap(t, reader, "starttls");
+    await writer.connect();
+    await checkReusedPath(writer, fresh);
+    await checkSearchFlags(writer, fresh);
   });
 }

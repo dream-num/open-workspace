@@ -1,0 +1,53 @@
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { createTantivyCandidateStore, type CandidateEvent } from "./tantivy.ts";
+
+test("Chat candidates preserve literal substring matching, recency and recall across pages", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "chat-tantivy-"));
+  const store = createTantivyCandidateStore(directory);
+  t.after(async () => {
+    try { await store.close(); } finally { await rm(directory, { recursive: true, force: true }); }
+  });
+  const event = (seq: number, searchText: string, room = "r", workspace = "w"): CandidateEvent => ({
+    workspace, room, eventId: "e" + seq, seq, searchText,
+  });
+  const rows = [
+    event(1, "ababa old %_\\\n\u{1f680}\u5317\u4eac"),
+    event(2, "ababa later %x\\"),
+    event(3, "ababa old", "other"),
+    event(4, "ababa old", "r", "another"),
+    // Both trigrams occur in every newer candidate, but the five-character substring does not.
+    ...Array.from({ length: 80 }, (_, i) => event(i + 5, "babab old")),
+  ];
+  await store.append(rows);
+  await store.commit();
+  async function check(tokens: string[], rooms = ["r"], before?: number, limit = 2) {
+    const expected = rows
+      .filter(row => tokens.length && row.workspace === "w" && rooms.includes(row.room) &&
+        (before === undefined || row.seq < before) && tokens.every(token => row.searchText.includes(token)))
+      .sort((a, b) => b.seq - a.seq)
+      .slice(0, limit)
+      .map(({ room, eventId, seq }) => ({ room, eventId, seq }));
+    assert.deepEqual(await store.searchProviderEvents("w", rooms, tokens, before, limit), expected);
+  }
+  await check(["ababa"]);
+  await check(["ababa", "old"], ["r", "other"]);
+  await check(["ababa", "old"], ["r", "other"], 3);
+  for (const query of ["%_\\", "%", "\\", "\u{1f680}\u5317", "bab", "absent"]) await check([query]);
+  await check(["bab"], [], 50);
+  await check([], ["r"], 50);
+  await check(["old"], ["r"], 70, 40);
+  await check(["old"], ["r"], 70, 0);
+
+  rows[0] = { ...rows[0], searchText: "edited term", seq: 100 };
+  await store.add([rows[0]]);
+  const recalled = rows.splice(1, 1)[0];
+  await store.remove(recalled.workspace, recalled.room, recalled.eventId);
+  await store.commit();
+  await check(["ababa"]);
+  await check(["edited"]);
+  assert.equal((await store.stats("w")).docs, rows.filter(row => row.workspace === "w").length);
+});

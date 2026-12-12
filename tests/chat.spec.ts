@@ -446,7 +446,9 @@ test("group header offers threads and files, groups its menu and saves notificat
   await expect(settings).toBeHidden();
   await ada.reload();
   await more.click();
-  await expect(notificationButton).toHaveAccessibleDescription("Notifications for this conversation are paused");
+  const status = menu.locator(".ch-notification-status");
+  await expect(status).toHaveText(/Notifications paused until .*\d:\d\d/);
+  await expect(notificationButton).toHaveAccessibleDescription(await status.innerText());
   await notificationButton.click();
   await expect(settings.getByRole("radio", { name: /^All/ })).toBeChecked();
   await expect(pause).toContainText("Until");
@@ -454,13 +456,14 @@ test("group header offers threads and files, groups its menu and saves notificat
   await settings.getByRole("button", { name: "Resume notifications" }).click();
   await settings.getByRole("button", { name: "Save" }).click();
   await more.click();
-  await expect(notificationButton).not.toHaveAccessibleDescription(/paused/);
+  await expect(status).toHaveCount(0);
   await notificationButton.click();
   await settings.getByRole("radio", { name: /^Off/ }).check();
   await expect(pause).toBeDisabled();
   await settings.getByRole("button", { name: "Save" }).click();
   await more.click();
-  await expect(notificationButton).toHaveAccessibleDescription("Notifications for this conversation are off");
+  await expect(status).toHaveText("Notifications are off");
+  await expect(notificationButton).toHaveAccessibleDescription("Notifications are off");
   await ada.keyboard.press("Escape");
   const bar = ada.locator(".ch-bar");
   const account = bar.locator(".account > .popover-trigger");

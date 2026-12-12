@@ -34,7 +34,8 @@ test("a member follows a Chat topic to its message and controls recommendations 
       await expect(setting.getByRole("button", { name: "Change" })).toBeVisible();
     }
     await page.goto(site.origin + "/#" + conversationRoute(space.id));
-    await page.getByRole("button", { name: "More options", exact: true }).first().click();
+    await page.locator(".ch-conversation-head").getByRole("button", { name: "More options", exact: true }).click();
+    await page.locator(".ch-conversation-menu").getByText("Manage conversation", { exact: true }).click();
     await page.getByRole("button", { name: "Space settings" }).click();
     const settings = page.getByRole("dialog", { name: "Space settings" });
     await settings.getByRole("checkbox", { name: "Include messages from this space in knowledge topic extraction" }).check();

@@ -29,7 +29,7 @@ export const skinClasses: readonly string[] = [
   "atmo-spotlight-active", "atmo-spotlight-flush", "avatar", "bare", "branded", "consent",
   "consent-actions", "consent-code", "consent-duration", "consent-everything", "consent-grants", "consent-items", "consent-note", "consent-notice", "consent-organization", "consent-other", "consent-scopes", "consent-wide",
   "current", "destructive", "dialog-actions", "disabled", "done", "dr-card-thumb", "dr-details", "draft-actions", "draft-compare", "draft-dialog", "draft-error", "draft-note", "editor-caret",
-  "editor-draft", "editor-error", "editor-freshness", "editor-header", "editor-header-actions", "editor-home", "editor-lost", "editor-message",
+  "editor-desktop", "editor-draft", "editor-error", "editor-freshness", "editor-header", "editor-header-actions", "editor-home", "editor-lost", "editor-message",
   "editor-mobile", "editor-name", "editor-people", "editor-return", "editor-round", "editor-share", "editor-shell", "editor-titleblock",
   "editor-titlerow", "editor-toast", "editor-tool", "editor-view-only", "emb-back", "emb-canvas", "emb-editor", "emb-file",
   "emb-files", "emb-message", "emb-picker", "emb-primary", "emb-search", "emb-tabs", "error", "expanded", "file-cover",
@@ -107,7 +107,7 @@ export const skinClasses: readonly string[] = [
  * The data attributes a skin may select on: the form factor and the print restriction the frames set, and the states
  * the behavior kit (Base UI) sets on its parts.
  */
-export const skinAttributes: readonly string[] = ["data-disabled", "data-form-factor", "data-highlighted", "data-initial", "data-panel", "data-panel-expanded", "data-phone-review", "data-popup-open", "data-print-restricted", "data-state", "data-theme", "data-tool", "data-tools-only"];
+export const skinAttributes: readonly string[] = ["data-after", "data-before", "data-disabled", "data-form-factor", "data-highlighted", "data-initial", "data-panel", "data-panel-expanded", "data-phone-review", "data-popup-open", "data-print-restricted", "data-state", "data-theme", "data-tool", "data-tools-only"];
 
 /** The rule preludes of a stylesheet: what stands before each block, without comments and quoted text. */
 function preludes(css: string): string[] {

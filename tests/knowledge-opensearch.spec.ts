@@ -42,7 +42,8 @@ test("an administrator verifies the search connection, watches synchronization a
     await expect(region("Local OCR model").locator(".ad-value")).toHaveText("Small");
     await expect(ocr.getByRole("rowheader")).toHaveText(["Tiny", "Small", "Medium"]);
     await expect(ocr.getByRole("row")).toHaveCount(4);
-    await expect(ocr.getByRole("row").filter({ hasText: "Small" })).toContainText("90.5%");
+    await expect(ocr.getByRole("columnheader", { name: "Overall accuracy" })).toBeVisible();
+    await expect(ocr.getByRole("row").filter({ hasText: "Small" })).toContainText("81.3%");
     await setting("Local OCR model", "medium");
     await expect(region("Local OCR model").locator(".ad-value")).toHaveText("Medium");
     await ocr.getByRole("button", { name: "Test OCR connection" }).click();

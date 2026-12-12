@@ -786,8 +786,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
         clockMs = expiring.expiresAt!;
       }
       // Change the real sources after the provider has read every candidate body, while the search is still in flight.
-      race.mock.method(chat, "providerEventsByIds", async (workspace: string, roomId: string, ids: string[]) => {
-        const rows = await read(workspace, roomId, ids);
+      race.mock.method(chat, "providerEventsByIds", async (workspace: string, rooms: string | string[], ids: string[]) => {
+        const rows = await read(workspace, rooms, ids);
         if (scanning && unread.size) {
           const remaining = unread.size;
           for (const row of rows) unread.delete(row.eventId);
@@ -813,7 +813,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       const result = await okHttp<SearchResultView>("chat.message.search", { query }, bob);
       assert.ok(changed, "the reader reached all four candidate bodies");
       await changed;
-      assert.equal(largestBatch, 3, "the provider reads all three messages from the shared room together");
+      assert.equal(largestBatch, expected.length, "the provider reads all four messages from both rooms together");
       assert.deepEqual(result.results.map(message => message.id), [keep.id]);
       assert.equal((await quoteRecall)?.mode, "recall");
       assert.deepEqual(result.results[0].quote, { state: "unavailable" });

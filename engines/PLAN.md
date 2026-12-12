@@ -11,6 +11,7 @@ Settled by [decision 0015](../docs/decisions/0015-calls-meetings-and-minutes.md)
 1. Use Tantivy behind an asynchronous TypeScript API. Verify ranking, exact filters, stable cursors, change checkpoints and physical deletion with the native binding.
 2. Build the native modules in the shared Cargo workspace and ship only the matching binary per platform.
 3. Verify the integrated Knowledge provider with both databases and the reference workload (KNO-050).
+4. Verify the Chat binding's literal matches, sequence cursors, redactions and restart behavior with the [native tests](search/index.test.ts) (CHAT-070).
 
 ## RT1 Portable live routing
 

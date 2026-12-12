@@ -134,6 +134,14 @@ Search uses the same view for the global entry and the current conversation acti
 
 The server assembles one result page and a possible continuation together. The built-in provider reads events in a batch and verifies each room and event ID pair. Other providers can read one room at a time. Thread counts use the history floor of the corresponding membership. The page shares author and file lookups for the current reader, while quotes, agent names, approval cards and file sharing details stay local to each conversation. Before returning results, Chat checks the reader's role, current memberships, edits, recalls and expiry again.
 
+### Built-in search replicas
+
+With `WORKSPACE_SEARCH_ENGINE=replicas`, an API asks a Search node for ordered event identifiers in the reader's eligible rooms. This serves discussion and review (CHAT-070, CHAT-153). Matrix continues to use its provider. Type-only requests use Chat's classification flags. For keyword requests the same signed cursor works across replicas and SQL. Chat resolves built-in edit and transcript events to their original message through the provider target and keeps only the current event. Its final visibility checks apply to every backend.
+
+On each Search node the [consumer](server/search-replica.ts) polls the committed provider counters at the worker interval and streams searchable text and redaction targets into a separate local Tantivy index for each workspace. The search directory under the node's own data root contains derived message text and must be protected accordingly. Each node holds a full copy. A cold workspace may use SQL while the node reopens its index. Missing bindings, interrupted builds and lag also allow another replica or SQL to answer. A successful empty match ends the search.
+
+The node compares its committed sequence with the database before every search. `chatIndexed` sums committed sequence positions, including events that have no searchable text. `chatPending` counts remaining positions, `chatReady` counts caught-up workspaces and `chatSyncFailures` counts failed sync attempts. After restoring an older database, start replicas with clean local data directories to rebuild derived indexes from that database.
+
 ### Emoji in discussions
 
 The composer, the message toolbar and the phone sheet share `client/Emoji.tsx`. Opening it loads `client/emoji-catalog.ts` and its generated data. To extend the keyboard, update the pinned Unicode and CLDR inputs in `scripts/chat-emoji.ts`, run `node scripts/chat-emoji.ts` and check the catalog tests against the updated counts and reaction length limit. The index contains the base character, English and Chinese names, search terms and an optional light-skin variant used to select a tone.

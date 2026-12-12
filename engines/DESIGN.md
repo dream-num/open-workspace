@@ -8,7 +8,9 @@ The [plan](PLAN.md) and [status](README.md) track the implementation.
 
 ## Contracts
 
-Each engine is a separate Cargo package in this workspace. The provider in Knowledge alone calls [search/index.ts](search/index.ts). The engine knows only opaque terms and passage identifiers. Knowledge supplies the tokens, hydrates hits and checks current access and revisions before revealing anything. This supports notice, preparation, discussion and review.
+Each engine is a separate Cargo package in this workspace. Knowledge and Chat call [search/index.ts](search/index.ts) through distinct interfaces. Knowledge supplies opaque terms and passage identifiers, hydrates hits and checks current access and revisions before revealing anything. This supports notice, preparation, discussion and review.
+
+For Chat, the index stores normalized searchable text alongside room and event IDs. It uses one- to three-character terms to find candidates, verifies literal substrings against the text and returns identifiers in descending sequence order. The provider sequence is part of the same Tantivy commit as its additions and removals. The workspace's data directory must have the same access restrictions as its message store.
 
 ## Index lifetime
 

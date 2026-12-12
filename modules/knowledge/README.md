@@ -36,6 +36,20 @@ SR (SRC-001 through SRC-014) prefers a synchronized [OpenSearch](../../services/
 
 In **Admin › Apps › Knowledge**, refresh the index status to see the local passage count, pending resources and bytes. **Rebuild local index** schedules a fresh copy on this host. Administrators can also run `knowledge.search.rebuild` over HTTP, MCP, CLI and Flows. Copying or backing up `search-index/` is unnecessary. Each node catches up from the durable change stream, including after restore. Restrict the index directory like the database. With a previous OpenSearch deployment, retire the obsolete v1 index after checking the new synchronized v2 copy.
 
+## Dedicated search members
+
+For a cluster with PostgreSQL, shared object storage and the cluster bus, use the same OWS release and native search build on each host. Each replica needs its own writable data directory. Keep the control listener private.
+
+1. In Admin › Cluster issue a join token for the **search** role alone. Alternatively run `ows token create --roles search`. Treat this as a trusted server. Like an API node it receives shared store credentials and the deployment key.
+2. On a dedicated host run `ows join https://work.example.com --token <token> --roles search --address search-a.example.com:3011`, then `ows start --roles search`. Repeat with another address and token for redundancy. The native engine must be present. Restrict public traffic to the API or gateway.
+3. Check the member's heartbeat in Admin › Cluster. The load includes Knowledge document counts and lag, plus `chatReady`, `chatIndexed`, `chatPending`, `chatSyncFailures` and routing counters. The local status and rebuild action on an API describe that process's own embedded index only.
+4. Set `WORKSPACE_SEARCH_ENGINE=replicas` on joined API and worker processes and restart them. Keep the setting at `tantivy` for embedded search, or `database` for SQL. A synchronized OpenSearch connection takes priority for Knowledge. The effect on built-in Chat is limited to keyword searches.
+5. Monitor member load and database traffic while draining or adding members. Stop a member before replacing its derived files. After restoring an older database, start each member with a clean index directory. Keep both `search-index/` and `search/chat-v1/` private and rebuild them from the database. Chat stores normalized text. Deleted terms may remain on disk until segment compaction. Retire a member's local data under the deployment's retention policy.
+
+Each member independently follows database changes. The API rotates first requests, retries an unavailable member and falls back to SQL on lag or outage. A Knowledge continuation remains bound to its original scoring member. Chat continues by event sequence. Under sustained writes, watch for increased SQL fallback. A full copy must fit on one host.
+
+## Entity filters
+
 Pass `entityType` for a visible type or published organization mapping. Use `expandEntities` for up to ten cited clues on the first current page. Private product passages cannot supply a shared audience. Scoped transcript dates use the speech time, while the global index uses the transcript's resource timestamp.
 
 The [selective-access benchmark](../../scripts/knowledge-tantivy-10m.ts) measured 50 warm top-50 searches on Windows x64, Node 24.14.1 and SQLite. All 10,000 readable passages used the live Drive and Office projection. The remaining private postings went directly into the index. At 300,000 passages, native and authorized API P95 were 2.36 and 19.44 ms. At 10,000,000 passages, they were 1.61 and 18.14 ms with 1,006,628 KiB peak process RSS and 2,283,903,756 bytes on disk. These figures measure frequent terms with a selective ACL filter. The [full PostgreSQL reference](../../scripts/knowledge-reference.mjs) remains a separate workload.

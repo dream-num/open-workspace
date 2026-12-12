@@ -150,6 +150,7 @@ Decisions so far:
 | [0103](decisions/0103-pictures-drawn-by-the-covers-service.md) | Pictures are decoded and drawn for programs on the optional covers service, with the canvas Chrome draws with, each in a process of its own within published limits; TIFF is read through a permissive library, HEIC only by a program the service's operator adds; a source's 24 MB limit goes on a workspace server |
 | [0104](decisions/0104-a-model-changes-a-picture.md) | What a model makes of a picture is a new picture in the same image file, beside the one that arrived; of a change to a part only the part is kept; absent without a model and the covers service |
 | [0105](decisions/0105-native-rust-mail-engine.md) | Native Apache-2.0 Rust mail engine (`open-workspace-mail` in `services/mail`): sole self-hosted mail backend alongside Gmail, Microsoft 365 and IMAP/SMTP — clean-room multi-tenant store, SMTP inbound/outbound, IMAP4rev1/Submission, permanent delivery tracing, and cluster alignment with 0017 behind `SelfHostedMailBackend` |
+| [0106](decisions/0106-search-replicas.md) | Dedicated full Tantivy replicas for workspace and Chat keyword candidates, with authenticated cluster routing and database fallback |
 
 ## Rules
 

@@ -21,7 +21,7 @@ import { viewerFor } from "@open-workspace/client-core/uploads";
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { chatApi } from "./api";
 import { EmojiGlyph, isSingleEmoji } from "./AnimatedEmoji";
-import { EmojiPicker } from "./Emoji";
+import { EmojiPicker } from "@open-workspace/client-core/ui/EmojiPicker";
 import { FileCardAccess } from "./FileCardAccess";
 import { ImageLightbox, InlineVideoCard } from "./MediaViewer";
 import { clock } from "./recording";

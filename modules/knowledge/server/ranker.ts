@@ -10,7 +10,7 @@ export interface KeywordRanker {
 }
 
 export interface RankingBackend {
-  ranker(context: ExecutionContext, tokens?: CallerSearchTokens): Promise<KeywordRanker | undefined>;
+  ranker(context: ExecutionContext, tokens?: CallerSearchTokens): Promise<KeywordRanker | KeywordRanker[] | undefined>;
 }
 
 export const placeKey = (ref: ResourceRef) => JSON.stringify([ref.type, ref.id, ref.source?.connection, ref.source?.id]);
@@ -26,7 +26,8 @@ export function searchRankers(authorization: Authorization | undefined, ...backe
       const available: KeywordRanker[] = [];
       for (const backend of backends) {
         const ranker = await backend.ranker(context, tokens).catch(() => undefined);
-        if (ranker) available.push(ranker);
+        if (Array.isArray(ranker)) available.push(...ranker);
+        else if (ranker) available.push(ranker);
       }
       return available;
     },

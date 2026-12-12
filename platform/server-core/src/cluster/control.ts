@@ -326,8 +326,9 @@ export async function startMember(options: {
   async function beat() {
     try {
       const node = await cluster.heartbeat(identity.node, { ...machineLoad(), ...options.load?.() });
+      if (node.state === "draining") draining = true;
       options.state?.(node.state);
-      await publish(draining || node.state === "draining" ? "draining" : "ready");
+      await publish(draining ? "draining" : "ready");
     } catch (error) {
       if (error instanceof WorkspaceError && (error.code === "forbidden" || error.code === "not_found")) {
         await stop();

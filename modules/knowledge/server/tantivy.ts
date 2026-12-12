@@ -44,10 +44,14 @@ export function tantivy(store: KnowledgeRepository, engine: SearchEngine | undef
     }, delay).unref();
   }
 
-  async function close() {
+  function stopSync() {
     stop.abort();
     clearTimeout(timer);
     clearInterval(poll);
+  }
+
+  async function close() {
+    stopSync();
     await running;
     await engine?.close();
   }
@@ -100,7 +104,7 @@ export function tantivy(store: KnowledgeRepository, engine: SearchEngine | undef
   }
 
   async function ensure(workspace: string) {
-    if (!engine) return;
+    if (!engine || stop.signal.aborted) return;
     // Other nodes may publish changes while this node is idle.
     poll ??= setInterval(() => {
       for (const id of observed.keys()) enqueue(id);
@@ -215,5 +219,5 @@ export function tantivy(store: KnowledgeRepository, engine: SearchEngine | undef
     await schedule(workspace);
   }
 
-  return { ranker, status, summary, schedule, ensure, close, erase, rebuild: recover, available: !!engine };
+  return { ranker, status, summary, schedule, ensure, stopSync, close, erase, rebuild: recover, available: !!engine };
 }

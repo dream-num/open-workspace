@@ -116,6 +116,21 @@ export function FilePicker(props: FilePickerProps) {
     if (element && rows && count < rows.length && element.scrollHeight - element.scrollTop - element.clientHeight < element.clientHeight) setDrawn({ view, count: count + DRAWN });
   };
 
+  useEffect(() => {
+    const strip = tabList.current;
+    if (!strip) return;
+    const reveal = () => strip.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    const update = () => {
+      const offset = Math.abs(strip.scrollLeft);
+      strip.toggleAttribute("data-before", offset > 1);
+      strip.toggleAttribute("data-after", offset + strip.clientWidth < strip.scrollWidth - 1);
+    };
+    const observer = new ResizeObserver(() => { reveal(); update(); });
+    observer.observe(strip);
+    strip.addEventListener("scroll", update);
+    return () => { observer.disconnect(); strip.removeEventListener("scroll", update); };
+  }, [tab, searching, offersUpload, locale]);
+
   const open = (next: PickerTab) => { setTab(next); setFolder(undefined); setQuery(""); };
   const choose = (file: WorkspaceFile) => { if (!unchoosable(file, options, held)) setChosen((current) => toggle(current, file.id, options)); };
   const finish = (ids = chosen) => {

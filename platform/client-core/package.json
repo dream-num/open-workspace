@@ -71,6 +71,7 @@
     "./surface": "./src/surface.ts",
     "./text": "./src/text.ts",
     "./theme": "./src/theme.ts",
+    "./ui/EmojiPicker": "./src/ui/EmojiPicker.tsx",
     "./ui/MaterialButton": "./src/ui/MaterialButton.tsx",
     "./ui/Checkbox": "./src/ui/Checkbox.tsx",
     "./ui/Toolbar": "./src/ui/Toolbar.tsx",

@@ -1,0 +1,3 @@
+.ow-emoji-picker { position: absolute; z-index: 30; bottom: 44px; inset-inline-end: 0; display: grid; grid-template-columns: repeat(8, 36px); gap: 2px; padding: 8px; border-radius: var(--ow-radius-12); background: var(--ow-color-surface); box-shadow: var(--ow-elevation-menu); }
+.ow-emoji-picker button { width: 36px; height: var(--ow-control-height-36); border: 0; border-radius: var(--ow-radius-8); background: transparent; font-size: var(--ow-font-size-20); }
+.ow-emoji-picker button:hover { background: var(--ow-color-state-hover); }

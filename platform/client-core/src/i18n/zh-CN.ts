@@ -1,6 +1,7 @@
 // The workspace's messages in Simplified Chinese.
 // Written by the catalog generator of G3.1; kept by hand from now on.
 export default {
+  "workspace.emoji": "表情符号",
   "workspace.capability.admin.setting.change": "更改管理设置",
   "workspace.capability.approvals.request.decide": "处理审批请求",
   "workspace.capability.ask_for_plan": "审核操作计划",

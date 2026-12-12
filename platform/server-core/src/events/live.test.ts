@@ -524,6 +524,29 @@ test("refreshing a valid session cannot renew an older conversation read decisio
   assert.deepEqual(readers.map(reader => reader.end.events()), [[], []]);
 });
 
+test("deliveries retry expired read decisions until a fresh result or the heartbeat deadline", async () => {
+  for (const recovers of [true, false]) {
+    let time = 0, batches = 0;
+    const { publish, connect } = workspace({
+      now: () => time,
+      readChecks(_resource, readers) {
+        batches++;
+        if (!recovers || batches <= 2) time += 5_000;
+        return readers.map(() => Promise.resolve(true));
+      },
+    });
+    const readers = [connect(person("ada")), connect(person("bea"))];
+    for (const reader of readers) reader.say({ type: "subscribe", types: ["notes.note.*"] });
+    await publish("ada", "notes.note.changed", "visible", "n1");
+    await settle();
+    for (const reader of readers) {
+      assert.deepEqual(reader.end.events(), recovers ? ["visible"] : []);
+      assert.equal(reader.end.state.closed?.code, recovers ? undefined : 1013);
+    }
+    assert.equal(batches, recovers ? 3 : LIVE_PING_SECONDS / 5);
+  }
+});
+
 test("a connection that falls behind is told to reload and closed", async () => {
   const { publish, readable, connect } = workspace();
   readable.add("grace:n1");

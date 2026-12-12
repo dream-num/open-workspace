@@ -212,30 +212,32 @@ export function createLiveHub(options: {
   const usable = (connection: Connection, approval: ReadApproval) => fresh(connection)
     && approval.identityKey === connection.identityKey && now() - approval.startedAt < MAX_IDENTITY_AGE_MS;
 
-  /** A session refresh cannot extend the lifetime of a resource decision already in flight. */
-  async function approvalFor(connection: Connection, read: (connection: Connection) => Promise<boolean>) {
-    async function check() {
-      const approval = { identityKey: connection.identityKey, startedAt: now() };
-      return await read(connection) ? approval : undefined;
-    }
-    if (connection.closed) return;
-    if (fresh(connection)) {
-      const approval = await check();
-      if (!approval || usable(connection, approval)) return approval;
-    }
-    if (!fresh(connection)) {
-      try {
-        const { principal, checkedAt } = await confirm(connection);
-        applyIdentity(connection, principal, checkedAt);
-      } catch (error) {
-        log(error);
-        if (!connection.closed) unconfirmed(connection);
-        return;
+  /** A refresh cannot extend an earlier read decision. Write in the same turn that checks both deadlines. */
+  async function deliverReadable(connection: Connection, event: EventEnvelope, read: (connection: Connection) => Promise<boolean>, encode?: () => string) {
+    const deadline = now() + LIVE_PING_SECONDS * 1000;
+    while (!connection.closed && now() < deadline) {
+      if (!typeMatches(connection.types, event.type) || connection.recent.has(event.id)) return;
+      if (!fresh(connection)) {
+        try {
+          const { principal, checkedAt } = await confirm(connection);
+          applyIdentity(connection, principal, checkedAt);
+        } catch (error) {
+          log(error);
+          if (!connection.closed) unconfirmed(connection);
+          return;
+        }
+        if (connection.closed || !fresh(connection)) continue;
       }
+      const approval = { identityKey: connection.identityKey, startedAt: now() };
+      if (!await read(connection)) return;
+      if (connection.closed || !typeMatches(connection.types, event.type) || connection.recent.has(event.id)) return;
+      if (!usable(connection, approval)) continue;
+      connection.recent.add(event.id);
+      if (connection.recent.size > REMEMBERED) connection.recent.delete(connection.recent.values().next().value!);
+      send(connection, { type: "event", event }, encode?.());
+      return;
     }
-    if (connection.closed) return;
-    if (fresh(connection)) return check();
-    unconfirmed(connection);
+    if (!connection.closed) unconfirmed(connection);
   }
 
   // The source is listened to while a connection is open, and not otherwise: confirming events costs a transaction.
@@ -332,16 +334,6 @@ export function createLiveHub(options: {
     if (connection.sent.length > REMEMBERED) connection.sent.shift();
   }
 
-  /** Sends an event once: one sent already, live and resumed both, is not sent again. */
-  function sendEvent(connection: Connection, event: EventEnvelope, approval: ReadApproval, encoded?: string) {
-    // A subscription may have been removed while history, authorization or a previous send was pending.
-    if (connection.closed || !typeMatches(connection.types, event.type) || connection.recent.has(event.id)) return;
-    if (!usable(connection, approval)) return unconfirmed(connection);
-    connection.recent.add(event.id);
-    if (connection.recent.size > REMEMBERED) connection.recent.delete(connection.recent.values().next().value!);
-    send(connection, { type: "event", event }, encoded);
-  }
-
   function detach(connection: Connection) {
     connection.closed = true;
     indexed(index => index.update(connection, new Set()));
@@ -376,13 +368,9 @@ export function createLiveHub(options: {
     const interested = candidates.filter(connection => connection.workspace === event.workspace && typeMatches(connection.types, event.type));
     const read = readsFor(event);
     let encoded: string | undefined;
+    const encode = () => encoded ??= JSON.stringify({ type: "event", event } satisfies LiveServerMessage);
     for (const connection of interested) {
-      enqueue(connection, async () => {
-        const approval = await approvalFor(connection, read);
-        if (!approval) return;
-        encoded ??= JSON.stringify({ type: "event", event } satisfies LiveServerMessage);
-        sendEvent(connection, event, approval, encoded);
-      });
+      enqueue(connection, () => deliverReadable(connection, event, read, encode));
     }
   }
 
@@ -417,9 +405,7 @@ export function createLiveHub(options: {
         enqueue(connection, async () => {
           for (const { event, read } of batch) {
             if (connection.closed) return;
-            if (connection.recent.has(event.id) || !typeMatches(connection.types, event.type)) continue;
-            const approval = await approvalFor(connection, read);
-            if (approval) sendEvent(connection, event, approval);
+            await deliverReadable(connection, event, read);
           }
         });
       }
@@ -446,8 +432,7 @@ export function createLiveHub(options: {
     for (const event of missed.reverse()) {
       if (connection.closed) return;
       if (!typeMatches(types, event.type) || !typeMatches(connection.types, event.type)) continue;
-      const approval = await approvalFor(connection, readsFor(event));
-      if (approval) sendEvent(connection, event, approval);
+      await deliverReadable(connection, event, readsFor(event));
     }
   }
 

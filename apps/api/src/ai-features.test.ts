@@ -134,7 +134,7 @@ scenario("AI-01: a connection and the defaults turn nothing on; the quick set-up
   const summaries = listed.find((entry) => entry.id === "modelsfixture.summaries")!;
   assert.deepEqual([summaries.new, summaries.uses[0].proposal, summaries.uses[0].model], [false, { connection, model: "gpt-4.1" }, undefined]);
   assert.deepEqual(await offered("modelsfixture.text.summarize"), {
-    state: "not_enabled", reason: "Test summaries is turned off for your organization. An administrator can turn it on in Admin › Apps › AI models › Features.",
+    state: "not_enabled", reason: "Test summaries is turned off for your organization. An administrator can turn it on in Admin › Apps › AI models and policies › Features.",
   });
   const refused = await capability("modelsfixture.text.summarize", { text: "Minutes" });
   assert.deepEqual([refused.status, refused.body.code], [403, "not_enabled"]);
@@ -187,7 +187,7 @@ scenario("AI-03: a feature turned off is not offered and says why; turned on aga
   // Turned off by a program over MCP: not offered, refused with the reason, and its tool is gone.
   const off = await tool("models_feature_disable", { feature: "modelsfixture.summaries", expectedVersion: 1 });
   assert.deepEqual([off.enabled, off.version, off.availability.state], [false, 2, "not_enabled"]);
-  const reason = "Test summaries is turned off for your organization. An administrator can turn it on in Admin › Apps › AI models › Features.";
+  const reason = "Test summaries is turned off for your organization. An administrator can turn it on in Admin › Apps › AI models and policies › Features.";
   assert.deepEqual(await offered("modelsfixture.text.summarize"), { state: "not_enabled", reason });
   const refused = await capability("modelsfixture.text.summarize", { text: "Minutes" });
   assert.deepEqual([refused.status, refused.body.code, refused.body.message], [403, "not_enabled", reason]);

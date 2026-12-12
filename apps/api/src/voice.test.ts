@@ -115,7 +115,7 @@ test("until voice input is turned on with a speech model the microphone says why
   const { capability, start, connect, listen } = await localServer(context);
   const before = (await capability("models.voice.get", { use: USE })).body;
   assert.deepEqual([before.state, before.refusal], ["unavailable", "off"]);
-  assert.match(before.reason, /Test voice input is turned off for your organization.*An administrator can turn it on in Admin › Apps › AI models › Features/);
+  assert.match(before.reason, /Test voice input is turned off for your organization.*An administrator can turn it on in Admin › Apps › AI models and policies › Features/);
   assert.deepEqual([before.engines, before.ending, before.silenceSeconds, before.maxSeconds], [["server", "device"], "send", 0, 120]);
   const refused = await start();
   assert.deepEqual([refused.status, refused.body.code, refused.body.detail], [403, "not_enabled", { voice: "off", resolution: "not_enabled" }]);

@@ -26,6 +26,7 @@ Every document of the project, what it answers, and the rules for keeping them. 
 | How do I ask my agent for help in a meeting and get the result afterward | [guides/meeting-agent.md](guides/meeting-agent.md) | Microphone opt-in, model setup and private meeting records |
 | How does the workspace send its own mail, and how is a domain set up for it | [guides/workspace-mail.md](guides/workspace-mail.md) | How the code works today |
 | How does an organization move incoming mail to the native mail engine (`open-workspace-mail`) | [guides/mail-cutover.md](guides/mail-cutover.md) | Mail import and DNS cutover |
+| How is the native mail engine verified for RFC conformance, concurrency, desktop clients and public MX interop | [guides/mail-interop-acceptance.md](guides/mail-interop-acceptance.md) | RFC conformance matrix, black-box stress harness and interoperability acceptance |
 | How is a server installed, run in a container, watched and moved | [guides/installation.md](guides/installation.md) | How the code works today |
 | What hardware and tuning does one machine need for up to 300 seats | [guides/performance.md](guides/performance.md) | Hardware sizing, PostgreSQL/Node tuning and measured 300-seat benchmarks (`PRF-001` to `PRF-003`) |
 | How do I run a local-network trial on a private IP (with local CA trust and phone QR) | [guides/trial.md](guides/trial.md) | How the code works today |

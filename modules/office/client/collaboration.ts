@@ -1,5 +1,7 @@
 import { ICommandService, IMentionIOService, LocaleService, ObjectPermissionService, UniverInstanceType, UserManagerService, type Plugin, type PluginCtor, type Univer } from "@univerjs/core";
 import type { FUniver } from "@univerjs/core/facade";
+import "@univerjs/thread-comment/facade";
+import "@univerjs/ui/facade";
 import { UniverCollaborationPlugin } from "@univerjs-pro/collaboration";
 import { CollaborationController, CollaborationStatus, DataLoaderService, getLocalCacheKey, ILocalCacheService, MemberService, UniverCollaborationClientPlugin } from "@univerjs-pro/collaboration-client";
 import { BrowserCollaborationSocketService, UniverCollaborationClientUIPlugin } from "@univerjs-pro/collaboration-client-ui";
@@ -274,7 +276,7 @@ export function takePresentationTarget(container: HTMLElement) {
 }
 
 /** The person the client works as, and its texts in the editor's language. */
-export async function prepare(univer: Univer, kind: OfficeKind, options: OfficeMountOptions, file?: { id: string; protected?: boolean }, container?: HTMLElement) {
+export async function prepare(univer: Univer, api: FUniver, kind: OfficeKind, options: OfficeMountOptions, file?: { id: string; protected?: boolean }, container?: HTMLElement) {
   const { user } = options.collaboration!;
   const injector = univer.__getInjector();
   // A protected file or a call presentation (AGH-131): the local cache is off before anything loads so nothing persists.
@@ -302,7 +304,7 @@ export async function prepare(univer: Univer, kind: OfficeKind, options: OfficeM
   }
   if (file && kind !== "pdf" && !options.view && !options.presentation && !token) {
     const { registerCommentMedia } = await import("./comment-media");
-    registerCommentMedia(univer, file.id);
+    registerCommentMedia(api, file.id);
   }
   for (const pack of await texts(kind, options.locale)) injector.get(LocaleService).load({ [univerLocale(options.locale)]: pack as never });
   if (file) {

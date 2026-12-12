@@ -9,6 +9,7 @@ export default {
   "office.comments.attach": "添加",
   "office.comments.insertEmoji": "插入表情符号",
   "office.comments.emojiInsertFailed": "无法插入表情符号。",
+  "office.comments.reactionsUnavailable": "该评论暂不支持表情回应。",
   "office.comments.addReaction": "添加表情回应",
   "office.comments.reaction": "{emoji} {count}",
   "office.mention.share": "分享并提及",

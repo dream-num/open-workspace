@@ -883,7 +883,7 @@ export function setUpCollaboration(options: CollaborationOptions) {
     }
   };
   // Older service packages have no reaction action. Register its policy as soon as that action is available.
-  if ("supportsCommentReactions" in comments && comments.supportsCommentReactions === true) {
+  if ("setCommentReaction" in comments && typeof comments.setCommentReaction === "function") {
     const service = comments as unknown as { use(action: "setCommentReaction", policy: typeof commenting): void };
     service.use("setCommentReaction", commenting);
   }

@@ -257,7 +257,7 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, op
     const api = FUniver.newAPI(univer);
     stopTheme = syncEditorTheme(api);
     dressComments(univer, container, locale);
-    if (together) await together.prepare(univer, "slide", options, file, container);
+    if (together) await together.prepare(univer, api, "slide", options, file, container);
     const loaded = together && await together.loadUnit(univer, "slide", file.id, !options.view) ? api.getPresentation(file.id) : null;
     if (together && !loaded) throw new Error("The workspace server could not give this presentation.");
     const template = localTemplate(file.templateId, locale);

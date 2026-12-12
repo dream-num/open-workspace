@@ -9,6 +9,7 @@ import { translateText, useT, type Locale } from "@open-workspace/client-core/i1
 import { MentionChip, PersonName } from "@open-workspace/client-core/people/PersonCard";
 import { readCard } from "@open-workspace/client-core/people/directory";
 import { Avatar } from "@open-workspace/client-core/PersonAvatar";
+import { CommentLink, commentLinkComponent, CommentLinkDraft, markCommentLinks } from "./comment-links";
 import { commentTime } from "./comment-time";
 import { univerLocale } from "./commands";
 import "./comments.css";
@@ -75,17 +76,19 @@ function CommentAuthor({ user, part, context }: IUserInfoProps) {
 }
 
 /** The SDK supplies each mounted draft's actual editor ID, including replies and edits. */
-function registerCommentEditors(api: FUniver) {
+function registerCommentEditors(api: FUniver, univer: Univer) {
+  type Draft = { text: IDocumentBody; attachments?: string[] };
+  type EditorProps = { editorId: string; onSave?: (draft: Draft) => Promise<boolean | void> };
   type EditorRef = { reply(text: IDocumentBody): void };
   const sdk: {
     THREAD_COMMENT_EDITOR_COMPONENT?: string;
-    ThreadCommentEditor?: ComponentType<{ editorId: string } & RefAttributes<EditorRef>>;
+    ThreadCommentEditor?: ComponentType<EditorProps & RefAttributes<EditorRef>>;
   } = commentUi as object;
   const Editor = sdk.ThreadCommentEditor;
   if (!sdk.THREAD_COMMENT_EDITOR_COMPONENT || !Editor) return isCommentEditorID;
 
   const mounted = new Map<string, number>();
-  const MentionEditor = forwardRef<EditorRef, { editorId: string }>((props, ref) => {
+  const MentionEditor = forwardRef<EditorRef, EditorProps>((props, ref) => {
     useLayoutEffect(() => {
       const id = props.editorId;
       mounted.set(id, (mounted.get(id) ?? 0) + 1);
@@ -96,7 +99,10 @@ function registerCommentEditors(api: FUniver) {
       };
     }, [props.editorId]);
     // Forward the complete native draft, including attachments, save callbacks and the addressed-reply ref.
-    return <Editor {...props} ref={ref}/>;
+    if (!commentLinkComponent) return <Editor {...props} ref={ref}/>;
+    return <CommentLinkDraft editorId={props.editorId} injector={univer.__getInjector()}>
+      <Editor {...props} ref={ref} onSave={async (draft) => props.onSave?.({ ...draft, text: markCommentLinks(draft.text) })}/>
+    </CommentLinkDraft>;
   });
   api.registerComponent(sdk.THREAD_COMMENT_EDITOR_COMPONENT, MentionEditor);
   return (id: string) => mounted.has(id);
@@ -107,6 +113,7 @@ export function dressComments(univer: Univer, api: FUniver, container: HTMLEleme
   const injector = univer.__getInjector();
   injector.get(LocaleService).load({ [univerLocale(locale)]: commentTexts(locale) as never });
   api.registerComponent(USER_INFO_COMPONENT, CommentPerson);
+  if (commentLinkComponent) api.registerComponent(commentLinkComponent, CommentLink);
   const watching = injector.get(ISidebarService).sidebarOptions$.subscribe((options) => {
     const comments = /comment/i.test(`${options.id ?? ""} ${options.children?.label ?? ""}`);
     // Each editor's plugin names the panel its own way, some by the button that opens it. It is one panel in all of them.
@@ -114,5 +121,5 @@ export function dressComments(univer: Univer, api: FUniver, container: HTMLEleme
     container.toggleAttribute("data-comments-open", Boolean(options.visible && comments));
   });
   univer.onDispose(() => watching.unsubscribe());
-  return registerCommentEditors(api);
+  return registerCommentEditors(api, univer);
 }

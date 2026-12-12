@@ -257,14 +257,17 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
       grants, repository.settings(workspace, type, ids), options.policy(workspace),
       defaultIds.length ? repository.grants(workspace, removedDefaults(type), defaultIds) : [],
     ]).then(([rows, settings, policy, removed]) => ({
-      grants: byResource(rows), settings: byResource(settings), policy, removed: byResource(removed), type,
+      grants: byResource(rows),
+      settings: byResource(settings), policy, removed: byResource(removed), type,
     }));
-    return { grants, facts, type };
+    let kinds: Promise<Set<Subject["kind"]>> | undefined;
+    const subjectKinds = () => kinds ??= grants.then(rows => new Set(rows.map(row => row.subject.kind)));
+    return { facts, subjectKinds, type };
   }
 
   async function forReader(context: ExecutionContext, lookup: ReturnType<typeof resourceFacts>, matchGrantedSubjects: boolean) {
     const memberships = matchGrantedSubjects
-      ? lookup.grants.then(rows => subjectsWithCeilings(context, new Set(rows.map(row => row.subject.kind))))
+      ? lookup.subjectKinds().then(kinds => subjectsWithCeilings(context, kinds))
       : subjectsWithCeilings(context);
     const [facts, { subjects, ceilings }, agent] = await Promise.all([lookup.facts, memberships, agentLine(context, lookup.type)]);
     return { ...facts, subjects, subjectKeys: new Set(subjects.map(subjectKey)), ceilings, agent };
@@ -354,10 +357,10 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
     };
   }
 
-  function decide(context: ExecutionContext, id: string, placement: Placement, data: Loaded, resolved?: ReturnType<typeof roleOf>) {
+  function decideActions<A extends Action>(requested: readonly A[], context: ExecutionContext, id: string, placement: Placement, data: Loaded, resolved?: ReturnType<typeof roleOf>) {
     const { role, owner, sources } = resolved ?? roleOf(context, id, placement, data);
-    const answers = {} as AccessExplanation["actions"];
-    for (const action of actions) {
+    const answers = {} as Pick<AccessExplanation["actions"], A>;
+    for (const action of requested) {
       if (!role) { answers[action] = { allowed: false, limitedBy: { kind: "role", needs: "viewer" } }; continue; }
       // Policy restrictions (such as BP30 sensitivity label noExternalSharing / noDownload) are hard ceilings evaluated
       // BEFORE any positive container/boundary action override so a shared drive can never defeat a label rule.
@@ -383,12 +386,16 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
     // An agent has its person's answers, cut to what its rules leave it (decision 0042): never more.
     const { agent } = data;
     if (role && agent && agent.access !== "change") {
-      for (const action of actions) {
+      for (const action of requested) {
         if (!answers[action].allowed || (agent.access === "read" && readingActions.has(action))) continue;
         answers[action] = { allowed: false, limitedBy: { kind: "agent", ...(agent.rule ? { rule: agent.rule } : {}), ...(agent.level ? { level: agent.level } : {}) } };
       }
     }
     return { role, owner, sources, answers };
+  }
+
+  function decide(context: ExecutionContext, id: string, placement: Placement, data: Loaded, resolved?: ReturnType<typeof roleOf>) {
+    return decideActions(actions, context, id, placement, data, resolved);
   }
 
   /** The setting in effect, once the value asked for was found to be one it may take there. */
@@ -893,7 +900,7 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
         const placement = placements.get(context);
         if (context.workspace !== workspace || !placement || placement.boundary?.hidden) return false;
         const data = await forReader(context, lookup, true);
-        const decision = decide(context, id, placement, data);
+        const decision = decideActions(["read"], context, id, placement, data);
         return Boolean(decision.role && decision.answers.read.allowed);
       });
     },

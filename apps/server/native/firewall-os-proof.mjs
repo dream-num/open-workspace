@@ -95,12 +95,18 @@ export async function nativeFirewallProbe(lans, run) {
   const sentinel = "New-NetFirewallRule -Name $env:OWS_PROOF_MARKER -DisplayName $env:OWS_PROOF_MARKER -Direction Inbound -Action Block -Protocol TCP -LocalPort 28001 -RemoteAddress 192.0.2.1 -Enabled True | Out-Null";
   await ps(sentinel);
   return { backend: "windows", lan, async ports(expected) {
-    const rows = JSON.parse(await ps([
+    const snapshot = [
       "$rows = @(Get-NetFirewallRule -Name 'OpenWorkspace-LAN-*' -PolicyStore ActiveStore -ErrorAction SilentlyContinue | Where-Object { $_.Enabled -eq 'True' } | ForEach-Object {",
       "$addr = $_ | Get-NetFirewallAddressFilter; $port = $_ | Get-NetFirewallPortFilter; $nic = $_ | Get-NetFirewallInterfaceFilter;",
       "[pscustomobject]@{local=@($addr.LocalAddress); remote=@($addr.RemoteAddress); port=@($port.LocalPort); protocol=$port.Protocol; iface=@($nic.InterfaceAlias); profile=$_.Profile.ToString(); action=$_.Action.ToString(); direction=$_.Direction.ToString()}});",
       "ConvertTo-Json -InputObject $rows -Compress",
-    ].join(" ")));
+    ].join(" ");
+    const rows = JSON.parse(await ps(snapshot).catch(error => {
+      // An expiring lease can disappear between enumerating a rule and reading its filters.
+      // Read the complete snapshot again so a missing filter never counts as an absent rule.
+      if (!/MI RESULT 6,Get-NetFirewall(?:Address|Port|Interface)Filter\b/.test(error.stderr)) throw error;
+      return ps(snapshot);
+    }));
     return rows.map(row => {
       assert.equal(row.action, "Allow"); assert.equal(row.direction, "Inbound");
       assert.deepEqual(row.iface, [lan.name]); assert.deepEqual(row.local, [lan.ip]);

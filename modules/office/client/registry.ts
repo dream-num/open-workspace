@@ -120,7 +120,7 @@ export async function load(kind: OfficeKind): Promise<EditorModule> {
           // @ in the text, for whoever may write in it (MN2), and in comments, for whoever may comment (MN3). Loaded with its editor's SDK packages, apart from the shell.
           let stopMentions: (() => void) | undefined, stopped = false;
           if (isInteractive && session.mentionHost && (file.capabilities?.canEdit !== false || file.capabilities.canComment)) {
-            void import("./mentions").then(({ watchMentions }) => { if (!stopped) stopMentions = watchMentions(container, session.mentionHost!, file); });
+            void import("./mentions").then(({ watchMentions }) => { if (!stopped) stopMentions = watchMentions(container, session.mentionHost!, file, session.api); });
           } else if (!app && !presenting && session.mentionHost) {
             void import("./mention-cards").then(({ watchMentionCards }) => { if (!stopped) stopMentions = watchMentionCards(session.mentionHost!.injector, file.id); });
           }

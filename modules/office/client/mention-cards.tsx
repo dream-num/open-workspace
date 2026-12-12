@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { CustomRangeType, isCommentEditorID, IUniverInstanceService, LifecycleService, LifecycleStages, UniverInstanceType, type Workbook, type ICustomRange, type IDisposable, type Injector } from "@univerjs/core";
+import { CustomRangeType, IUniverInstanceService, LifecycleService, LifecycleStages, UniverInstanceType, type Workbook, type ICustomRange, type IDisposable, type Injector } from "@univerjs/core";
 import { DocCanvasPopManagerService, DocEventManagerService } from "@univerjs/docs-ui";
 import { IRenderManagerService, Vector2, type IRender } from "@univerjs/engine-render";
 import { getCustomRangePosition, HoverManagerService, SheetCanvasPopManagerService } from "@univerjs/sheets-ui";
@@ -11,7 +11,7 @@ import { isMentionField } from "./mention-text";
 
 const CARD = "workspace.office.mention-card";
 
-export function watchMentionCards(injector: Injector, file: string, draftPerson?: (range: ICustomRange) => string | undefined) {
+export function watchMentionCards(injector: Injector, file: string, draftPerson?: (editorId: string, range: ICustomRange) => string | undefined) {
   const renders = injector.get(IRenderManagerService);
   const docPopups = injector.get(DocCanvasPopManagerService);
   const subscriptions = new Map<string, { unsubscribe(): void }>();
@@ -73,8 +73,7 @@ export function watchMentionCards(injector: Injector, file: string, draftPerson?
     const unit = render.unitId;
     const subscription = render.with(DocEventManagerService).hoverCustomRanges$.subscribe((ranges) => {
       for (const { range, segmentId } of ranges) {
-        const person = isCommentEditorID(unit) && range.rangeType === CustomRangeType.MENTION
-          ? draftPerson?.(range) : fieldPerson(range);
+        const person = range.rangeType === CustomRangeType.MENTION ? draftPerson?.(unit, range) : fieldPerson(range);
         if (!person) continue;
         hover(unit, `${segmentId}:${range.rangeId}`, () => docPopups.attachPopupToRange({ startOffset: range.startIndex, endOffset: range.endIndex + 1, collapsed: false, segmentId }, options(person), unit));
         return;

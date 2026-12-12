@@ -6,6 +6,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { currentRequestId } from "../../apps/api/src/logs.ts";
 import type { ChatMessage } from "../../modules/chat/contracts/index.ts";
 import type { ChatRepository } from "../../modules/chat/server/repository.ts";
+import type { SearchReplicas } from "../../platform/server-core/src/search-replicas.ts";
 
 type Distribution = (values: number[]) => { p50Ms: number; p95Ms: number; p99Ms: number; maxMs: number };
 type Call = <T>(name: string, input: object) => Promise<T>;
@@ -59,7 +60,7 @@ function phases(sample: Sample) {
 }
 
 /** Observe the injected repository after selecting a backend. The HTTP logger supplies a distinct ID per request. */
-export function startMetrics(repository: ChatRepository, server: Server, distribution: Distribution) {
+export function startMetrics(repository: ChatRepository, server: Server, distribution: Distribution, replicas?: SearchReplicas) {
   let active: Map<string, Sample> | undefined;
   function track(request: IncomingMessage, response: ServerResponse) {
     if (!active || request.url !== "/workspace-api/capabilities/chat.message.search") return;
@@ -80,6 +81,8 @@ export function startMetrics(repository: ChatRepository, server: Server, distrib
     };
   }
   const { conversationMembership, activeConversationMemberships, messagesByEvents, messagesById, searchProviderEvents } = repository;
+  const query = replicas?.query;
+  if (replicas && query) replicas.query = measure("candidates", query.bind(replicas)) as SearchReplicas["query"];
   repository.conversationMembership = measure("scope", conversationMembership);
   const initialScope = measure("scope", activeConversationMemberships);
   const recheck = measure("visibility", activeConversationMemberships);
@@ -112,6 +115,7 @@ export function startMetrics(repository: ChatRepository, server: Server, distrib
     close() {
       active = undefined;
       server.off("request", track);
+      if (replicas && query) replicas.query = query;
       Object.assign(repository, { conversationMembership, activeConversationMemberships, messagesByEvents, messagesById, searchProviderEvents });
     },
   };

@@ -4,7 +4,7 @@ import { hostname } from "node:os";
 import { clusterRoutes, holdsStores, storeRoles, type ClusterRole, type NodeLoad, type NodeState } from "@open-workspace/core/cluster";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Config } from "@open-workspace/server-core/config";
-import { startMember } from "@open-workspace/server-core/cluster/control";
+import { startMember, type SearchHandler } from "@open-workspace/server-core/cluster/control";
 import { JoinRefused, type Cluster } from "@open-workspace/server-core/cluster";
 
 /*
@@ -73,7 +73,7 @@ export function serveJoin(app: FastifyInstance, cluster: Cluster) {
  * First the machine says which release it runs (N7): the cluster refuses one that would make three releases run side
  * by side, and follows the last machine of an upgrade to the new one.
  */
-export async function joinRoster(config: Config, cluster: Cluster, removed: () => void, onError: (error: unknown) => void, state?: (state: NodeState) => void, load?: () => NodeLoad) {
+export async function joinRoster(config: Config, cluster: Cluster, removed: () => void, onError: (error: unknown) => void, state?: (state: NodeState) => void, load?: () => NodeLoad, search?: SearchHandler) {
   const node = config.node;
   if (!node || !holdsStores(node.roles)) return undefined;
   await cluster.arrive();
@@ -86,7 +86,7 @@ export async function joinRoster(config: Config, cluster: Cluster, removed: () =
   const owner = node.roles.find((role) => (storeRoles as readonly string[]).includes(role));
   const entries = config.worker === "only" ? [] : config.roles.filter((role): role is "api" | "collab" => role === "api" || role === "collab").map((role) => ({ role, address: reached }));
   return await startMember({
-    cluster, identity: node, ...(owner && (config.roles as readonly string[]).includes(owner) ? { listen: split(node.address) } : {}),
+    cluster, identity: node, ...(search ? { search } : {}), ...(owner && (config.roles as readonly string[]).includes(owner) ? { listen: split(node.address) } : {}),
     serves: { process: `${hostname()}:${process.pid}:${randomUUID().slice(0, 8)}`, entries }, removed, onError, ...(state ? { state } : {}), ...(load ? { load } : {}),
   });
 }

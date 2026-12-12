@@ -12,13 +12,13 @@ This optional Node 24 service invokes the CPU build of [qppocr 0.5.0](https://gi
 
 ## Choosing a model
 
-The [PaddleOCR benchmark](https://github.com/PaddlePaddle/PaddleOCR/blob/main/docs/version3.x/algorithm/PP-OCRv6/PP-OCRv6.md) reports recognition accuracy by scenario. Its time column measures the complete upstream pipeline on Xeon 8350C with OpenVINO. Measure the Rust service on representative files before planning capacity.
+The [PaddleOCR benchmark](https://github.com/PaddlePaddle/PaddleOCR/blob/main/docs/version3.x/algorithm/PP-OCRv6/PP-OCRv6.md) reports overall recognition accuracy as a weighted average across 15 scenarios. Its time column measures the complete upstream pipeline on Xeon 8350C with OpenVINO. Measure the Rust service on representative files before planning capacity.
 
-| Model | ONNX files | Printed Chinese | Screen text | Upstream ms/image |
+| Model | ONNX files | Overall accuracy | Screen text | Upstream ms/image |
 | --- | ---: | ---: | ---: | ---: |
-| Tiny | 6.2 MB | 86.7% | 71.2% | 200 |
-| Small (initial choice) | 31 MB | 90.5% | 79.7% | 590 |
-| Medium | 138.6 MB | 91.5% | 82.5% | 1,400 |
+| Tiny | 6.2 MB | 73.5% | 71.2% | 200 |
+| Small (initial choice) | 31 MB | 81.3% | 79.7% | 590 |
+| Medium | 138.6 MB | 83.2% | 82.5% | 1,400 |
 
 The service accepts PNG, JPEG, BMP and eligible scanned PDF pages. It renders only requested pages with the local PDFium WebAssembly module. It skips orientation classification. Each request runs alone, using two inference threads per image and a fresh process per page. Intermediate files are removed after use. A busy worker gets HTTP 429 and retries through the workspace queue. A large scan can exceed the 29-second service budget. Unsupported or unavailable recognition leaves the file name and selectable PDF text searchable. Local mode never tries a remote provider.
 

@@ -1,8 +1,30 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
-import { useT } from "@open-workspace/client-core/i18n";
+import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import type { KnowledgeSearchBackend } from "@open-workspace/core/knowledge";
+
+const reference = [
+  { name: "Tiny", overall: 0.735, screen: 0.712, ms: 200 },
+  { name: "Small", overall: 0.813, screen: 0.797, ms: 590 },
+  { name: "Medium", overall: 0.832, screen: 0.825, ms: 1400 },
+];
+
+function OcrReference() {
+  const t = useT(), locale = useLocale();
+  const percent = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 1 });
+  const time = new Intl.NumberFormat(locale);
+  return <div className="ad-setting">
+    <div className="ad-setting-head"><h3>{t("admin.ocr.reference")}</h3><p>{t("admin.ocr.benchmark")}</p></div>
+    <div className="ad-setting-body">
+      <table className="ad-table">
+        <thead><tr><th>{t("admin.ocr.model")}</th><th>{t("admin.ocr.overall")}</th><th>{t("admin.ocr.screen")}</th><th>{t("admin.ocr.time")}</th></tr></thead>
+        <tbody>{reference.map(({ name, overall, screen, ms }) =>
+          <tr key={name}><th scope="row">{name}</th><td>{percent.format(overall)}</td><td>{percent.format(screen)}</td><td>{time.format(ms)}</td></tr>)}</tbody>
+      </table>
+    </div>
+  </div>;
+}
 
 export default function SearchBackend({ deployment, mode, children }: {
   deployment: boolean; mode: "off" | "remote" | "local"; children: ReactNode;
@@ -51,15 +73,7 @@ export default function SearchBackend({ deployment, mode, children }: {
   </section><section aria-label={t("admin.ocr.title")}>
     <h3>{t("admin.ocr.title")}</h3>
     {children}
-    {mode === "local" && <div className="ad-setting">
-      <div className="ad-setting-head"><h3>{t("admin.ocr.reference")}</h3><p>{t("admin.ocr.benchmark")}</p></div>
-      <div className="ad-setting-body">
-        <table className="ad-table"><thead><tr><th>{t("admin.ocr.model")}</th><th>{t("admin.ocr.print")}</th><th>{t("admin.ocr.screen")}</th><th>{t("admin.ocr.time")}</th></tr></thead>
-          <tbody>{[["Tiny", "86.7%", "71.2%", 200], ["Small", "90.5%", "79.7%", 590], ["Medium", "91.5%", "82.5%", 1400]].map(([name, print, screen, time]) =>
-            <tr key={name}><th scope="row">{name}</th><td>{print}</td><td>{screen}</td><td>{time}</td></tr>)}</tbody>
-        </table>
-      </div>
-    </div>}
+    {mode === "local" && <OcrReference/>}
     {deployment && <div className="ad-setting-body">
       <div className="ad-actions"><button type="button" className="ad-button" disabled={busy || mode === "off"} onClick={() => void testOcr()}>{t("admin.ocr.test")}</button></div>
       {ocr && <p role="status">{t(ocr === "ready" ? (mode === "local" ? "admin.ocr.localReady" : "admin.ocr.ready")

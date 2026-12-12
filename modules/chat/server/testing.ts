@@ -290,6 +290,32 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
     assert.equal(await store.latestProviderSeq("default"), 2);
   });
 
+  test(`${name}: Chat search follows committed provider changes and hydrates only the current built-in event`, async () => {
+    const store = await make();
+    await store.putConversation(conversation("c1"));
+    await store.putMessage(message("m1", 1, { editEvent: "edit" }));
+    const base = { workspace: "default", room: "r1", sender: "ada", at: 10, payload: {} };
+    await store.atomically("default", async tx => {
+      await tx.appendProviderMessage({ ...base, txKey: "send", eventId: "$m1", searchText: "before" });
+      await tx.putProviderEvent({ ...base, seq: await tx.nextProviderSeq("default"), type: "edit", eventId: "edit", target: "$m1", searchText: "after" });
+    });
+    assert.deepEqual(await store.providerSearchHeads(), [{ workspace: "default", seq: 2 }]);
+    assert.deepEqual(await store.providerSearchChanges("default", 1, 1), [{ room: "r1", eventId: "edit", seq: 2, searchText: "after" }]);
+    assert.deepEqual(await store.providerSearchChanges("other", 0, 5), []);
+    const lookup = (ids: string[]) => store.messagesByEvents("default", ids, "builtin");
+    assert.deepEqual(await lookup(["$m1"]), []);
+    assert.deepEqual((await lookup(["$m1", "edit"])).map(row => row.id), ["m1"]);
+    await store.atomically("default", async tx => {
+      await tx.redactProviderEvent("default", "r1", "edit", 11);
+      await tx.putProviderEvent({ ...base, seq: await tx.nextProviderSeq("default"), type: "redaction", eventId: "delete", target: "edit" });
+    });
+    assert.deepEqual(await lookup(["edit"]), []);
+    assert.deepEqual(await store.providerSearchChanges("default", 1, 2), [
+      { room: "r1", eventId: "edit", seq: 2 },
+      { room: "r1", eventId: "delete", seq: 3, remove: "edit" },
+    ]);
+  });
+
   test(`${name}: members keep their role, state, history and preferences`, async () => {
     const store = await make();
     await store.putConversation(conversation("c1", { changedAt: 15 }));

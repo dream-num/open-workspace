@@ -157,6 +157,22 @@
   font: var(--ow-font-weight-medium) var(--ow-font-size-14)/18px var(--ow-font-family-display);
 }
 .office-comment-time { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; color: var(--ow-color-on-surface-variant); font: var(--ow-font-weight-regular) var(--ow-font-size-12)/14px var(--ow-font-family-body); }
+/* The 320px panels leave less than 150px beside the three row actions. */
+@container (max-width: 285px) {
+  [data-comment-thread-id] > .univer-max-h-80 > [data-comment-id] > .univer-h-6 {
+    height: auto;
+    min-height: 34px;
+    margin-bottom: 5px;
+  }
+  [data-comment-thread-id] > .univer-max-h-80 > [data-comment-id] > .univer-h-6 > :first-child {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+    gap: 2px;
+  }
+  [data-comment-id] :is(.office-comment-name, .office-comment-time) { max-width: 100%; }
+}
+
 /* Keep the target and excerpt together in both the draft and the saved reply. */
 :is([id^="PANEL-"], [id^="CELL-"]) [data-reply-to-comment-id] {
   isolation: isolate;

@@ -15,7 +15,7 @@ export default {
   "office.comments.addReaction": "添加表情回应",
   "office.comments.reaction": "{emoji} {count}",
   "office.mention.quiet": "静默提及",
-  "office.mention.quietHint": "开启后，所有办公文件的正文和评论都不发 @ 通知",
+  "office.mention.quietHint": "正文和评论中的 @、智能表格的人员和群组选择均不发通知",
   "office.mention.quietError": "设置同步失败，当前编辑器已静默提及",
   "office.mention.share": "分享并提及",
   "office.mention.withoutNotifying": "仅提及，不通知",

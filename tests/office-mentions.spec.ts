@@ -399,3 +399,123 @@ for (const kind of ["doc", "sheet"] as const) test(`${kind === "doc" ? "Docs" : 
   await pastTheDelay(ada);
   expect(await officeMentions(gracePage, file.id)).toEqual([]);
 });
+
+test("Boards: picking a person in a shape supports Undo, one notification and a silent mention", async () => {
+  test.setTimeout(180_000);
+  const [, ada, gracePage] = accounts;
+  await clear(gracePage);
+  const { id } = await call<{ id: string }>(ada, "office.document.create", { kind: "board", name: "Project outline" });
+  const { added: [elementId] } = await call<{ added: string[] }>(ada, "office.board.add", {
+    id, items: [{ type: "shape", text: "Owner", width: 290, height: 145, color: "#b4d8ff" }],
+  });
+  await call(ada, "drive.access.grant", { id, subject: { kind: "user", id: grace }, role: "viewer" });
+  const original = await call<{ quiet: boolean }>(ada, "office.mention.preference.get");
+  const target = { person: { id: grace, name: "Grace Hopper" }, place: "shape", pageId: expect.any(String), elementId };
+  const pick = async (silent = false) => {
+    // The board centers its only element in the available canvas above the bottom bar.
+    const { width, height } = ada.viewportSize()!;
+    await ada.mouse.dblclick(width / 2, height / 2 - 40);
+    await ada.waitForTimeout(1000);
+    await ada.keyboard.press(lineEnd);
+    await ada.keyboard.type(" @gra", { delay: 30 });
+    await expect(panel(ada).getByRole("option", { name: /Grace Hopper/ })).toBeVisible({ timeout: 15_000 });
+    const toggle = panel(ada).getByRole("switch", { name: "Silent mentions" });
+    await expect(toggle).toBeEnabled();
+    if (silent) {
+      await ada.keyboard.press("Alt+m");
+      await expect(toggle).toBeChecked();
+      await expect(toggle).toBeEnabled();
+    }
+    await ada.keyboard.press("Enter");
+    await expect(panel(ada)).toHaveCount(0);
+    await ada.mouse.click(width / 2 + 335, height / 2 + 200);
+  };
+  try {
+    await call(ada, "office.mention.preference.set", { quiet: false });
+    await visit(ada, `#/file/${id}`);
+    await saved(ada, 120_000);
+    await pick();
+    await expect.poll(() => mentioned(ada, id), { timeout: 20_000 }).toEqual([expect.objectContaining(target)]);
+    await notice(ada).getByRole("button", { name: "Undo", exact: true }).click({ timeout: 15_000 });
+    await expect.poll(() => mentioned(ada, id), { timeout: 20_000 }).toEqual([]);
+    await pastTheDelay(ada);
+    expect(await officeMentions(gracePage, id)).toEqual([]);
+
+    await pick();
+    await expect.poll(() => officeMentions(gracePage, id), { timeout: 40_000 })
+      .toEqual([expect.objectContaining({ title: "Ada Lovelace mentioned you", link: `/d/${id}` })]);
+    await visit(ada, `#/file/${id}`);
+    await saved(ada, 60_000);
+    const board = await call<{ elements: { text?: string }[] }>(gracePage, "office.board.read", { id });
+    expect(board.elements[0].text?.trim()).toMatch(/^Owner\s+@Grace Hopper$/);
+    await pick(true);
+    await expect.poll(() => mentioned(gracePage, id), { timeout: 20_000 }).toMatchObject([target, { ...target, withoutNotifying: true }]);
+    await pastTheDelay(ada);
+    expect(await officeMentions(gracePage, id)).toHaveLength(1);
+  } finally {
+    await call(ada, "office.mention.preference.set", { quiet: original.quiet });
+  }
+});
+
+test("Base: Person and Group picks persist and notify the reader, silent assignments stay quiet", async () => {
+  test.setTimeout(180_000);
+  const [hedy, ada, reader] = accounts;
+  await clear(reader);
+  const original = await call<{ quiet: boolean }>(ada, "office.mention.preference.get");
+  const name = `Design ${Date.now().toString().slice(-6)}`;
+  const group = await call<{ id: string }>(hedy, "organization.group.create", { name });
+  await call(hedy, "organization.group.member.add", { id: group.id, kind: "user", member: grace, role: "member" });
+  const { id } = await call<{ id: string }>(ada, "office.document.create", { kind: "base", name: "Project owners" });
+  await call(ada, "office.base.write", { id, records: [{ values: { Name: "Project review" } }, { values: { Name: "Follow-up" } }] });
+  await call(ada, "drive.access.grant", { id, subject: { kind: "user", id: grace }, role: "viewer" });
+  const rows = async () => (await call<{ records: { values: { Owner?: string; Team?: string[] } }[] }>(reader, "office.base.read", { id })).records;
+  const addField = async (type: "Person" | "Group", title: string, x: number) => {
+    // The grid draws its add-field button after the last column.
+    await ada.mouse.click(x, 162);
+    await expect(ada.getByText("Field title", { exact: true })).toBeVisible();
+    await ada.keyboard.press(process.platform === "darwin" ? "Meta+a" : "Control+a");
+    await ada.keyboard.type(title);
+    await ada.getByText("Text", { exact: true }).last().click();
+    await ada.getByText(type, { exact: true }).last().click();
+    await ada.getByText("Confirm", { exact: true }).last().click();
+    await expect(ada.getByText("Field title", { exact: true })).toHaveCount(0);
+    await saved(ada, 20_000);
+  };
+  const choose = async (member: boolean, row: number) => {
+    await ada.mouse.dblclick(member ? 540 : 710, 202 + 42 * row);
+    const search = ada.getByPlaceholder("Select or add an option");
+    await search.fill(member ? "Grace" : name);
+    const option = ada.getByText(member ? "Grace Hopper" : name, { exact: true }).last();
+    await expect(option).toBeVisible();
+    await option.click();
+    await ada.mouse.click(1000, 600);
+  };
+  try {
+    await call(ada, "office.mention.preference.set", { quiet: false });
+    await visit(ada, `#/file/${id}`);
+    await saved(ada, 90_000);
+    await addField("Person", "Owner", 510);
+    await addField("Group", "Team", 670);
+    await choose(true, 0);
+    await expect.poll(async () => (await rows())[0].values.Owner).toBe(grace);
+    await expect(notice(ada)).toContainText("Grace Hopper", { timeout: 15_000 });
+    await expect.poll(() => officeMentions(reader, id), { timeout: 40_000 }).toHaveLength(1);
+    await choose(false, 0);
+    await expect.poll(async () => (await rows())[0].values.Team).toEqual([group.id]);
+    await expect(notice(ada)).toContainText("Grace Hopper", { timeout: 15_000 });
+    await expect.poll(() => officeMentions(reader, id), { timeout: 40_000 }).toHaveLength(2);
+
+    await call(ada, "office.mention.preference.set", { quiet: true });
+    await ada.reload();
+    await saved(ada, 60_000);
+    await choose(true, 1);
+    await expect.poll(async () => (await rows())[1].values.Owner).toBe(grace);
+    await choose(false, 1);
+    await expect.poll(async () => (await rows())[1].values).toMatchObject({ Owner: grace, Team: [group.id] });
+    await pastTheDelay(ada);
+    expect(await officeMentions(reader, id)).toHaveLength(2);
+    expect(await officeMentions(hedy, id)).toEqual([]);
+  } finally {
+    await call(ada, "office.mention.preference.set", { quiet: original.quiet });
+  }
+});

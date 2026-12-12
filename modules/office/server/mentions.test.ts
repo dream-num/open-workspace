@@ -4,7 +4,7 @@ import { TextX, type IDocumentBody, type IDocumentData, type IWorkbookData } fro
 import type { MentionCreated } from "@open-workspace/core/mention";
 import { officeMentionInstruction } from "@open-workspace/core/office-mention";
 import type { ISlideData } from "@univerjs-pro/slides";
-import { bringsVersionBack, cellAddress, changeMaker, compareMentions, documentMentions, firstNamed, formulaMentionProblem, HISTORY_READ, mayChangeMentions, mentionKeyOf, partialTextProblem, presentationMentions, publishMentionChanges, withCurrentNames, workbookMentions, writesMention, type MentionTelling, type PastChange } from "./mentions.ts";
+import { bringsVersionBack, cellAddress, changeMaker, compareMentions, documentMentions, firstNamed, formulaMentionProblem, HISTORY_READ, mayChangeMentions, mentionKeyOf, mentionsOf, partialTextProblem, presentationMentions, publishMentionChanges, withCurrentNames, workbookMentions, writesMention, type MentionTelling, type PastChange } from "./mentions.ts";
 import { mentionEdit } from "./tools/mention-place.ts";
 
 /** A text with one mention of `person` after `before`, as the page writes it (the owner's integration note). */
@@ -91,7 +91,7 @@ test("a program reads each mention with the person's name now, and the paragraph
   assert.equal(withCurrentNames(body, new Map()), body);
 });
 
-test("the text of shapes is read in all three editors: each mention with its shape, and the sheet or the slide it is on", () => {
+test("the text of shapes is read in documents, sheets and slides with each mention's location", () => {
   const shape = (id: string, body: IDocumentBody) => ({ id, shapeType: "rect", shapeData: { shapeText: { isHorizontal: true, dataModel: { doc: { id: "d", body } } } } });
   const doc = { id: "f1", body: { dataStream: "\r\n" }, resources: [{ name: "DOC_SHAPE_PLUGIN", data: JSON.stringify([shape("sh1", mentioning("Ask ", "bob", "Bob", "r1"))]) }] } as unknown as IDocumentData;
   const where = ({ person, anchor, sheetId, pageId, elementId }: ReturnType<typeof documentMentions>[number]) => [person, anchor.place, anchor.mentionId, sheetId, pageId, elementId];
@@ -115,6 +115,30 @@ test("the text of shapes is read in all three editors: each mention with its sha
   ]);
 });
 
+test("a board keeps picked fields in its visible shapes and text boxes, including silent picks, until the text or shape is removed", () => {
+  const shape = { type: "shape", shapeData: { shapeText: { dataModel: { doc: { body: picked() } } } } };
+  const page = { elementOrder: ["note", "box", "plain", "hidden"], elements: {
+    note: shape,
+    box: { type: "text", textData: { body: picked({ mentionId: "pick-two", withoutNotifying: true }) } },
+    plain: { type: "text", textData: { body: { dataStream: "@Bob\r\n" } }, custom: { body: picked() } },
+    hidden: { ...shape, visible: false },
+  } };
+  const found = mentionsOf("board", "f1", { pageOrder: ["p"], pages: { p: page, removed: page } });
+  assert.deepEqual(found.map(({ person, anchor, pageId, elementId, pickedIn, withoutNotifying }) =>
+    [person, anchor.place, anchor.mentionId, pageId, elementId, pickedIn, withoutNotifying]), [
+    ["bob", "shape", "pick-one", "p", "note", "f1", undefined],
+    ["bob", "shape", "pick-two", "p", "box", "f1", true],
+  ]);
+  const legacy = mentionsOf("board", "f1", { slideOrder: ["p"], slides: { p: page } });
+  assert.deepEqual(compareMentions(found, legacy), { created: [], removed: [] });
+  const cleared = mentionsOf("board", "f1", { pageOrder: ["p"], pages: { p: { elementOrder: ["note"], elements: { note: { type: "shape" } } } } });
+  assert.deepEqual(compareMentions(found, cleared), { created: [], removed: found });
+  for (const id of ["board.mutation.update-element", "board.mutation.remove-element", "board.mutation.remove-element-only"]) {
+    assert.equal(mayChangeMentions("board", [{ id, params: { elementId: "note" } }]), true);
+  }
+  assert.equal(mayChangeMentions("board", [{ id: "board.mutation.set-page-background", params: {} }]), false);
+});
+
 test("a shape taken out, its text changed or a version brought back is compared; an element that only moves is not", () => {
   const change = (op: unknown[]) => ({ id: "slide.mutation.set-drawing-apply", params: { unitId: "p1", op } });
   assert.deepEqual([
@@ -127,7 +151,7 @@ test("a shape taken out, its text changed or a version brought back is compared;
     mayChangeMentions("sheet", [{ id: "sheet.mutation.remove-shape", params: {} }]),
   ], [false, false, true, true, true, true, true]);
   const revert = { id: "univer.mutation.revert-version", params: { unitId: "f1", revision: 3 } };
-  for (const kind of ["doc", "sheet", "slide"] as const) assert.equal(mayChangeMentions(kind, [revert]), true, kind);
+  for (const kind of ["doc", "sheet", "slide", "board"] as const) assert.equal(mayChangeMentions(kind, [revert]), true, kind);
   assert.deepEqual([writesMention([revert]), bringsVersionBack([revert])], [false, true]);
 });
 

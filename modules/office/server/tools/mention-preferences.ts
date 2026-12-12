@@ -8,7 +8,7 @@ import { capability, command, query } from "./define.ts";
 export const quietMentions: ConfigDefinition = {
   key: "office.mention.quiet", version: 1, type: "boolean", default: false, scopes: ["user"], effect: "live",
   label: "Silent mentions",
-  description: "Mention people in Office text and comments without sending a mention notification.",
+  description: "Mute notifications for mentions in Office text and comments and for Person and Group selections in smart tables.",
 };
 
 const preference = {
@@ -26,7 +26,7 @@ export function mentionPreferences(configuration: ConfigurationService): Capabil
   return [
     capability({
       ...query, id: "office.mention.preference.get", acts: [{ act: "read", resource: "office.preference" }],
-      description: "Reads the caller's silent mention preference for Office text and comments in this workspace.",
+      description: "Reads the caller's silent mention preference for Office text, comments and smart table assignments in this workspace.",
       input: { type: "object", additionalProperties: false, properties: {} }, output: preference,
     }, async (_, context) => ({ quiet: await configuration.value<boolean>(key, owner(context)) ?? false })),
     capability<{ quiet: boolean }>({

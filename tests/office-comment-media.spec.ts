@@ -3,7 +3,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { CommentUpdateEventType, type ICollaMsg } from "@univerjs/protocol";
 import * as commentUi from "@univerjs/thread-comment-ui";
 import { UniverCommentService } from "@univerjs-pro/collaboration-comment-service";
-import { api, call, closeAccounts, make, prepareAccounts, visit } from "./support/accounts";
+import { api, call, closeAccounts, make, prepareAccounts, remove, sessionUserId, visit } from "./support/accounts";
 import { menu, saved } from "./support/workspace";
 
 type Attachment = { state: "available"; id: string; name: string } | { state: "restricted" };
@@ -217,4 +217,70 @@ test("Office comments keep uploaded media and Drive permissions, emoji at the ca
     await expect(row(grace).getByRole("button", { name: "🎉 1" })).toBeVisible();
     await expect(row(grace).getByRole("link", { name: responseFile })).toHaveCount(0);
   } finally { await closeAccounts(accounts); }
+});
+
+test("Office comments share the image emoji catalog and keep removable reactions after withdrawal", async ({ browser }) => {
+  test.skip(!("supportsCommentReactions" in UniverCommentService.prototype), "Requires the comment SDK with reactions.");
+  test.setTimeout(150_000);
+  const accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
+  const [admin, ada, grace] = accounts;
+  const name = "team_" + Date.now();
+  const token = `:org_${name}:`;
+  let custom: { id: string } | undefined;
+  const files: string[] = [];
+  try {
+    custom = await call<{ id: string }>(admin, "chat.emoji.upload", { name, content: png.toString("base64") });
+    const { id } = await call<{ id: string }>(ada, "office.document.create", { kind: "sheet", name: "Launch checklist", rows: [["Artwork"]] });
+    files.push(id);
+    await call(ada, "drive.access.grant", { id, subject: { kind: "user", id: await sessionUserId(grace) }, role: "commenter" });
+    const { threadId, commentId } = await call<{ threadId: string; commentId: string }>(ada, "office.comment.add", { id, cell: "A1", text: "The new illustrations are ready." });
+    const open = async (page: Page) => {
+      await visit(page, `#/file/${id}`);
+      await saved(page, 60_000);
+      await page.getByRole("button", { name: "Comments", exact: true }).first().click();
+      await expect(row(page)).toBeVisible();
+    };
+    const row = (page: Page) => page.locator(`[data-u-comp="sidebar"] [data-comment-id="${commentId}"]`);
+    const chip = (page: Page, value: string) => row(page).locator(`button[aria-pressed]:has(img[alt="${value}"])`);
+    await open(grace);
+    await open(ada);
+    const picker = ada.getByRole("dialog", { name: "Emoji", exact: true });
+    for (const [pack, value] of [["Animated", ":anim_wave:"], ["3D", ":3d_fire:"], ["Custom", token]]) {
+      await row(ada).hover();
+      await row(ada).getByRole("button", { name: "Add reaction", exact: true }).click();
+      await picker.getByRole("button", { name: pack, exact: true }).click();
+      const panel = await picker.boundingBox();
+      const target = await row(ada).boundingBox();
+      if (panel && target && target.x > panel.width + 32) expect(panel.x + panel.width).toBeLessThanOrEqual(target.x);
+      await picker.locator(`button:has(img[alt="${value}"])`).click();
+      await expect(chip(ada, value)).toHaveAttribute("aria-pressed", "true");
+      await expect(chip(grace, value)).toHaveAttribute("aria-pressed", "false");
+    }
+    await chip(grace, ":3d_fire:").click();
+    await expect(chip(ada, ":3d_fire:")).toHaveText("2");
+    await open(ada);
+    await expect(chip(ada, ":3d_fire:")).toHaveAttribute("aria-pressed", "true");
+    await expect(chip(ada, ":anim_wave:")).toBeVisible();
+    await expect(chip(ada, token).locator("img")).toHaveJSProperty("naturalWidth", 2);
+    await call(admin, "chat.admin.emoji.review", { id: custom.id, action: "remove" });
+    custom = undefined;
+    const change = { id, threadId, commentId, emoji: token };
+    const refused = await grace.request.post(api("capabilities/office.comment.reaction.set"), { data: { ...change, active: true } });
+    expect(refused.status()).toBe(403);
+    await call(ada, "office.comment.reaction.set", { ...change, active: false });
+    await expect(chip(grace, token)).toHaveCount(0);
+
+    // Simulate a missing optional picker chunk without failing the comment thread.
+    await grace.route(/\/(?:Emoji-[^/]+\.js|Emoji\.tsx)(?:\?.*)?$/, route => route.abort());
+    await open(grace);
+    await row(grace).hover();
+    await row(grace).getByRole("button", { name: "Add reaction", exact: true }).click();
+    await grace.locator(".ow-emoji-picker").getByRole("button", { name: "👍", exact: true }).click({ timeout: 5000 });
+    await expect(row(ada).getByRole("button", { name: "👍 1" })).toBeVisible();
+  } finally {
+    try {
+      if (custom) await call(admin, "chat.admin.emoji.review", { id: custom.id, action: "remove" });
+      if (files.length) await remove(ada, ...files);
+    } finally { await closeAccounts(accounts); }
+  }
 });

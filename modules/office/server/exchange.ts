@@ -35,6 +35,7 @@ import { randomUUID } from "node:crypto";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { agentCall } from "@open-workspace/server-core/agents";
+import { EMOJI_CATALOG } from "@open-workspace/server-core/emoji";
 import { AI_DISCLOSURE_PORT, inspectAiProvenance, MAX_AI_INSPECT_BYTES } from "@open-workspace/server-core/ai-disclosure";
 import { BUS } from "@open-workspace/server-core/bus";
 import { CAPABILITIES, contextFor } from "@open-workspace/server-core/capabilities";
@@ -109,7 +110,7 @@ const settings: ConfigDefinition[] = [officeLicenseSetting, {
  */
 export const exchange: ServerModule = {
   manifest: {
-    id: "exchange", version: "0.1.0", platform: 1, requires: [COLLABORATION_STORAGE, CONFIGURATION], optional: [DOCUMENTS, BLOB_STORAGE, PARTS_IN_USE, MEMBERSHIPS, SERVICE_ACCOUNTS, TASKS, EVENTS, PASSAGE_SOURCES, BUS, OFFICE_REPOSITORY, CAPABILITIES, SERVER_SKILLS, { ...CALL_PRESENTATIONS, lookup: "on-use" }, { ...PENDING_CHANGES_PORT, lookup: "on-use" }, { ...BASE_RECORD_LOCKS, lookup: "on-use" }, { ...APPROVAL_BASE_RECORD_LOCKS, lookup: "on-use" }, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }, AUTHORIZATION, AUDIT_LOG],
+    id: "exchange", version: "0.1.0", platform: 1, requires: [COLLABORATION_STORAGE, CONFIGURATION], optional: [DOCUMENTS, EMOJI_CATALOG, BLOB_STORAGE, PARTS_IN_USE, MEMBERSHIPS, SERVICE_ACCOUNTS, TASKS, EVENTS, PASSAGE_SOURCES, BUS, OFFICE_REPOSITORY, CAPABILITIES, SERVER_SKILLS, { ...CALL_PRESENTATIONS, lookup: "on-use" }, { ...PENDING_CHANGES_PORT, lookup: "on-use" }, { ...BASE_RECORD_LOCKS, lookup: "on-use" }, { ...APPROVAL_BASE_RECORD_LOCKS, lookup: "on-use" }, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }, AUTHORIZATION, AUDIT_LOG],
     events: Object.values(assignmentEvents),
     provides: [COLLABORATION, OFFICE_COMMENTS, DOCUMENT_EXPORT, EDITOR_SNAPSHOTS, WORKTREE_ENGINE, PDF_PASSAGES, PRESENTATION_COLLAB, EMBEDDED_FILES], configuration: translateSettings(settings, { "zh-CN": settingsZhCN }),
     privileges: [
@@ -322,6 +323,7 @@ export const exchange: ServerModule = {
       baseRecordLocks: () => services.find(BASE_RECORD_LOCKS),
       approvalRecordLocks: () => services.find(APPROVAL_BASE_RECORD_LOCKS),
       aiDisclosure: () => services.find(AI_DISCLOSURE_PORT),
+      emojiCatalog: () => services.find(EMOJI_CATALOG),
       authorization: services.find(AUTHORIZATION), recordPart,
       brandedBlank: async (workspace, kind, id, name) => {
         const defaults = await readBrandingDefaults(configuration, workspace);

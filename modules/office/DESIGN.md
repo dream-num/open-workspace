@@ -240,6 +240,8 @@ The native Docs command sends a commenter's selected range with the root comment
 
 ## Discussions in the Office editors
 
+Comment reactions use the workspace emoji picker and renderer. The plain text composer requests Unicode only. With no catalog, the basic picker and text rendering remain available. After checking comment access, Office accepts Unicode emoji or image identifiers available in this workspace. Withdrawal prevents new reactions while existing reactions can still be removed. The SDK stores the identifier without interpreting it.
+
 The SDK orders the visible threads and owns permission checks on the native comment actions. The workspace adds navigation and a link to the thread header. On opening a link the editor rechecks read access, waits for the SDK to load the target in this file and selects its root. The URL contains the file, subunit and thread identifiers. Sharing it grants no access.
 
 The per-comment menu offers translation when the organization's message translator is available. `office.comment.translate` reads the saved text as the caller and rechecks the comment before model dispatch and before returning the answer. The viewer chooses a target from the workspace's language list. A translation lives in the mounted comment view and disappears on edit or reload. Attachments and directory lookups are excluded.

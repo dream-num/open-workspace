@@ -798,6 +798,10 @@ const memberRow = (row: Row): StoredMember => ({
   clearedBeforePosition: Number(row.cleared_before_position ?? 0),
   changedAt: Number(row.changed_at),
 });
+const conversationMemberSelect = `SELECT c.*, m.conversation_id, m.user_id, m.role, m.state, m.first_position, m.history,
+    m.added_by, m.added_at, m.notify, m.muted, m.starred, m.pinned_at, m.cleared_before_position, m.changed_at AS member_changed_at
+  FROM chat_conversations c JOIN chat_members m ON m.workspace_id = c.workspace_id AND m.conversation_id = c.id`;
+const conversationMemberRow = (row: Row) => ({ conversation: conversationRow(row), member: memberRow({ ...row, changed_at: row.member_changed_at }) });
 const parseStringArray = (raw: unknown): string[] => {
   const text = String(raw);
   return text === "[]" ? [] : JSON.parse(text) as string[];
@@ -965,7 +969,7 @@ const linkPreviewCacheRow = (row: Row): StoredLinkPreviewCache => ({
 export interface Query { sql: string; params: unknown[] }
 export type Steps<T> = Generator<Query, T, Row[]>;
 const q = (sql: string, ...params: unknown[]): Query => ({ sql, params: params.map((value) => value === undefined ? null : typeof value === "boolean" ? flag(value) : value) });
-const list = (values: unknown[]) => values.map(() => "?").join(", ");
+const list = (values: readonly unknown[]) => values.map(() => "?").join(", ");
 
 /** Every method of the repository but `atomically`, as steps. */
 export type ChatStatements = { [K in Exclude<keyof ChatRepository, "atomically">]: ChatRepository[K] extends (...input: infer I) => Promise<infer O> ? (...input: I) => Steps<O> : never };
@@ -1581,11 +1585,15 @@ export const chatStatements: ChatStatements = {
     return row && memberRow(row);
   },
   *conversationMembership(workspace, conversation, user) {
-    const [row] = yield q(`SELECT c.*, m.conversation_id, m.user_id, m.role, m.state, m.first_position, m.history,
-        m.added_by, m.added_at, m.notify, m.muted, m.starred, m.pinned_at, m.cleared_before_position, m.changed_at AS member_changed_at
-      FROM chat_conversations c JOIN chat_members m ON m.workspace_id = c.workspace_id AND m.conversation_id = c.id
-      WHERE c.workspace_id = ? AND c.id = ? AND m.user_id = ?`, workspace, conversation, user);
-    return row && { conversation: conversationRow(row), member: memberRow({ ...row, changed_at: row.member_changed_at }) };
+    const [row] = yield q(`${conversationMemberSelect} WHERE c.workspace_id = ? AND c.id = ? AND m.user_id = ?`, workspace, conversation, user);
+    return row && conversationMemberRow(row);
+  },
+  *activeConversationMemberships(workspace, user, ids) {
+    if (ids && !ids.length) return [];
+    const selection = ids ? ` AND c.id IN (${list(ids)})` : "";
+    const rows = yield q(`${conversationMemberSelect}
+      WHERE m.workspace_id = ? AND m.user_id = ? AND m.state = 'active' AND c.deleted_at IS NULL${selection}`, workspace, user, ...(ids ?? []));
+    return rows.map(conversationMemberRow);
   },
   *members(workspace, conversation) {
     return (yield q("SELECT * FROM chat_members WHERE workspace_id = ? AND conversation_id = ? ORDER BY added_at, user_id", workspace, conversation)).map(memberRow);

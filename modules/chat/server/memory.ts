@@ -425,14 +425,17 @@ export function memoryChat(): ChatRepository {
         return forgotten;
       },
       conversation: async (workspace, id) => copy(t().conversations.get(key(workspace, id))),
-      activeConversations: async (workspace, user) => {
-        const out: StoredConversation[] = [];
+      activeConversations: async (workspace, user) => (await repository.activeConversationMemberships(workspace, user)).map(row => row.conversation),
+      async activeConversationMemberships(workspace, user, ids) {
+        const selected = ids && new Set(ids);
+        const out: { conversation: StoredConversation; member: StoredMember }[] = [];
         for (const member of t().members.values()) {
           if (member.workspace !== workspace || member.user !== user || member.state !== "active") continue;
-          const conv = t().conversations.get(key(workspace, member.conversation));
-          if (conv && !conv.deletedAt) out.push(copy(conv));
+          if (selected && !selected.has(member.conversation)) continue;
+          const conversation = t().conversations.get(key(workspace, member.conversation));
+          if (conversation && conversation.deletedAt === undefined) out.push({ conversation, member });
         }
-        return out;
+        return copy(out);
       },
       conversationByRoom: async (workspace, room) => copy([...t().conversations.values()].find((entry) => entry.workspace === workspace && entry.room === room)),
       direct: async (workspace, directKey) => copy([...t().conversations.values()].find((entry) => entry.workspace === workspace && entry.directKey === directKey)),

@@ -295,6 +295,14 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
     assert.equal((await store.conversationMembership("default", "c1", "ada"))?.member.state, "left");
     assert.equal(await store.conversationMembership("other", "c1", "grace"), undefined);
     assert.equal(await store.conversationMembership("default", "c1", "lin"), undefined);
+    await store.putConversation(conversation("deleted", { deletedAt: 100 }));
+    await store.putMember(member("deleted", "grace"));
+    assert.deepEqual(await store.activeConversationMemberships("default", "grace"), [{ conversation: room, member: grace }]);
+    assert.deepEqual(await store.activeConversationMemberships("default", "grace", ["deleted", "c1", "c1"]), [{ conversation: room, member: grace }]);
+    assert.deepEqual(await store.activeConversationMemberships("default", "grace", ["deleted"]), []);
+    assert.deepEqual(await store.activeConversationMemberships("default", "grace", []), []);
+    assert.deepEqual(await store.activeConversationMemberships("default", "ada"), []);
+    assert.deepEqual(await store.activeConversationMemberships("other", "grace"), []);
   });
 
   test(`${name}: notification candidates include selected active members and unmuted All subscribers`, async () => {

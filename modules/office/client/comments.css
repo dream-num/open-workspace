@@ -147,7 +147,10 @@
 [data-comment-actions] > span { display: flex; }
 [data-comment-actions] > button.univer-size-6 { opacity: 1; }
 @media (hover: hover) {
-  [data-comment-thread-id]:not([data-comment-active="true"]) [data-comment-id]:not(:hover, :focus-within):not(:has([aria-expanded="true"], .popover.open)) [data-comment-actions]:not(:has(.office-comment-copy-notice)) { opacity: 0; }
+  /* Keep each row's space stable. Only the hovered row or the action being used stays visible. */
+  [data-comment-id]:not(:hover) [data-comment-actions]:not(:has(:focus-visible, [aria-expanded="true"], [data-state="open"], .popover.open)) > :not(.office-comment-copy-notice) {
+    opacity: 0;
+  }
 }
 [data-comment-menu] li > button:hover { background: var(--ow-color-state-hover-variant); }
 .office-comment-copy-notice {

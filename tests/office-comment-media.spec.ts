@@ -180,6 +180,14 @@ test("Office comments keep uploaded media and Drive permissions, emoji at the ca
     const row = (page: Page) => page.locator('[id^="PANEL-"] [data-comment-id="' + replyId + '"]');
     await open(ada);
     await panel(ada);
+    const replyActions = row(ada).locator("[data-comment-actions]");
+    const more = replyActions.locator("[data-comment-more]");
+    await row(ada).locator(".univer-select-text").last().click();
+    await ada.mouse.move(10, 10);
+    await expect(more).toHaveCSS("opacity", "0");
+    await row(ada).hover();
+    await expect(more).toHaveCSS("opacity", "1");
+    await expect(ada.locator(`[id^="PANEL-"] [data-comment-id="${root.commentId}"] [data-comment-more]`)).toHaveCSS("opacity", "0");
     await row(ada).getByRole("button", { name: "Add reaction", exact: true }).click();
     const [reaction] = await Promise.all([
       ada.waitForResponse((response) => response.url().endsWith("/universer-api/comment/unit/" + id + "/reaction") && response.request().method() === "POST"),
@@ -209,6 +217,8 @@ test("Office comments keep uploaded media and Drive permissions, emoji at the ca
     await row(hedy).hover();
     await row(hedy).locator("[data-comment-more]").click();
     const readerMenu = hedy.locator("[data-comment-menu]:visible");
+    await readerMenu.hover();
+    await expect(row(hedy).locator("[data-comment-more]")).toHaveCSS("opacity", "1");
     await expect(readerMenu.getByRole("button", { name: /^(Edit|Delete)$/ })).toHaveCount(0);
     await readerMenu.getByRole("button", { name: "Copy text", exact: true }).click();
     await expect.poll(() => hedy.evaluate(() => navigator.clipboard.readText())).toBe("Looks 👍good");

@@ -56,7 +56,7 @@ export interface OfficeComments {
   readonly supportsCommentReactions: boolean;
   react(context: ExecutionContext, file: string, thread: string, comment: string, emoji: string, active: boolean): Promise<readonly CommentReaction[]>;
   /** The threads the caller may read, each where its place is still there to see; only the one named, when one is. */
-  threads(context: ExecutionContext, file: string, thread?: string): Promise<KeptThread[]>;
+  threads(context: ExecutionContext, file: string, thread?: string, range?: { cursor?: string; take: number }): Promise<KeptThread[]>;
   start(context: ExecutionContext, file: string, place: CommentPlace, body: IDocumentBody, attachments?: string[]): Promise<{ threadId: string; commentId: string }>;
   reply(context: ExecutionContext, file: string, thread: string, body: IDocumentBody, replyToCommentId?: string, attachments?: string[]): Promise<{ threadId: string; commentId: string }>;
   /** Only one's own comment. */
@@ -161,13 +161,18 @@ export function officeComments({ comments, collaboration }: { comments: UniverCo
       if (!comments.supportsCommentReactions || !comments.setCommentReaction) throw new WorkspaceError("precondition_failed", "The installed comment service does not support reactions.");
       return asked(() => comments.setCommentReaction!({ unitID: file, threadID: thread, replyID: comment, emoji, active }, as(context)));
     },
-    async threads(context, file, thread) {
+    async threads(context, file, thread, range) {
       // Reading the document asks whether the caller may read it, and for a protected one whether from here.
       const { snapshot, kind } = await collaboration.read(callerOf(context), file);
       const places = commentLocations(kind, snapshot).filter((entry) => thread === undefined || entry.thread.threadId === thread);
+      const start = range?.cursor === undefined ? 0 : places.findIndex((entry) => entry.thread.threadId === range.cursor);
+      if (start < 0) return [];
+      const take = range?.take ?? places.length;
       const found: KeptThread[] = [];
-      for (let at = 0; at < places.length; at += PAGE) {
-        const page = places.slice(at, at + PAGE);
+      // An anchor can outlive its thread. Count only threads the service actually returned.
+      for (let at = start; at < places.length && found.length < take;) {
+        const page = places.slice(at, at + Math.min(PAGE, take - found.length));
+        at += page.length;
         const { comments: kept, users } = await asked(() => comments.listComments({ unitID: file, threadIDs: page.map((entry) => entry.thread.threadId) }, as(context)));
         for (const { subUnitId, thread: placed } of page) {
           const replies = kept[placed.threadId]?.replies ?? [];

@@ -109,6 +109,24 @@ async function workspace(context: TestContext, database: "sqlite" | "postgres", 
 }
 
 for (const database of ["sqlite", "postgres"] as const) {
+test(database + ": a small comment page reads only the requested threads and the next cursor", async (context) => {
+  const { ok, refused, ada } = await workspace(context, database, 1);
+  const { id } = await ok<{ id: string }>("office.document.create", { kind: "sheet", name: "Comments", rows: [["Review"]] }, ada);
+  for (const cell of ["A1", "A2", "A3", "A4"]) {
+    await ok<Made>("office.comment.add", { id, cell, text: cell }, ada);
+  }
+  const all = await ok<Threads>("office.comment.list", { id }, ada);
+  const ids = all.threads.map(thread => thread.threadId);
+  assert.equal(ids.length, 4);
+  const reads = context.mock.method(UniverCommentService.prototype, "listComments");
+  const first = await ok<Threads>("office.comment.list", { id, limit: 1 }, ada);
+  const next = await ok<Threads>("office.comment.list", { id, limit: 1, cursor: first.cursor }, ada);
+  assert.deepEqual([first.cursor, next.cursor], [ids[1], ids[2]]);
+  assert.deepEqual([...first.threads, ...next.threads], all.threads.slice(0, 2));
+  assert.equal((await refused("office.comment.list", { id, cursor: "gone" }, ada)).code, "invalid_input");
+  assert.deepEqual(reads.mock.calls.map(call => call.arguments[0].threadIDs), [ids.slice(0, 2), ids.slice(1, 3)]);
+});
+
 test(database + ": a person mentioned in a sent comment is told once after the delay if they may read the document; an edit tells only whom it newly names, and neither a list beside the text, a typed name nor a pasted mention tells anyone", async (context) => {
   const { ok, ada, bob, carol, dan, comment, events, told } = await workspace(context, database, 1);
   const doc = await ok<{ id: string }>("office.document.create", { kind: "doc", name: "Launch plan", text: "The launch is in May." }, ada);

@@ -165,13 +165,14 @@ export function commentTools({ kit, comments, documents, authorization, names, f
       } },
     }, async (input, context) => {
       const file = await kit.fileOf(context, input.id, ...KINDS);
-      const all = input.threadId !== undefined ? [await threadOf(context, file.id, input.threadId)] : await comments.threads(context, file.id);
-      const start = input.cursor === undefined ? 0 : all.findIndex((thread) => thread.threadId === input.cursor);
-      if (start < 0) throw new ToolInputError("The cursor's thread is gone. Read the comments again from the start.");
       const limit = input.limit ?? 50;
-      const page = all.slice(start, start + limit);
+      const threads = input.threadId !== undefined
+        ? [await threadOf(context, file.id, input.threadId)]
+        : await comments.threads(context, file.id, undefined, { cursor: input.cursor, take: limit + 1 });
+      if (input.cursor !== undefined && threads[0]?.threadId !== input.cursor) throw new ToolInputError("The cursor's thread is gone. Read the comments again from the start.");
+      const page = threads.slice(0, limit);
       const shown = await listed(context, file.id, page.flatMap((thread) => thread.comments));
-      const next = all[start + limit]?.threadId;
+      const next = threads[limit]?.threadId;
       return {
         id: file.id, supportsCommentAttachments: comments.supportsCommentAttachments, supportsCommentReactions: comments.supportsCommentReactions, ...(next ? { cursor: next } : {}),
         threads: page.map((thread) => ({ threadId: thread.threadId, resolved: thread.resolved, place: thread.place, comments: shown.splice(0, thread.comments.length) })),

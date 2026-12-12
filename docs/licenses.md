@@ -6,6 +6,10 @@ Keep this page true: a new dependency, service, image, model catalog or font is 
 
 ## Installed
 
+Chat's searchable emoji catalog derives from the [Unicode Emoji 16.0 keyboard data](https://www.unicode.org/Public/emoji/16.0/emoji-test.txt) and [CLDR 46.1 English and Chinese annotations](https://github.com/unicode-org/cldr-json/tree/46.1.0/cldr-json), under [Unicode License v3](../public/emoji/LICENSE.txt). Run `node scripts/chat-emoji.ts` to refresh the checked-in index. It loads on opening the picker (about 71 kB gzip). The page needs no external service, font download or additional package for emoji.
+
+Chat also ships two on-demand collections of animated WebP files (11,510,076 bytes together). The 80 [Microsoft Fluent animated emoji](https://github.com/microsoft/fluentui-emoji-animated/tree/daa0365c09795789ed2bc6e8b228c97736cb6669) are 96×96 derivatives of the APNG originals under the [MIT license](../public/emoji/fluent/LICENSE.txt). The 80 [Blob Emoji](https://blobs.gg/join-us) files come from the official [archive](https://files.lostluma.net/blobs.zip), under the [Apache License 2.0](../public/emoji/blob/LICENSE.txt). Each file in `public/emoji/blob` derives from `animated/ablob<name>.webp`. Both collections were resized, re-encoded with transparency and sampled at a reduced frame rate while retaining loop duration. No community submissions are included.
+
 Sites uses parse5 7.3.0 (MIT) and its dependency entities 6.0.1 (BSD-2-Clause) on the server to locate an HTML element in the original draft without rewriting neighboring markup.
 
 The build uses `openapi-typescript` 7.13.0 (MIT) to derive the public client's types from the running server's OpenAPI document. The client uses the platform fetch API at runtime.

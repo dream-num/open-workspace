@@ -235,4 +235,218 @@ test("Node clients against open-workspace-mail", { timeout: 120_000 }, async (t)
     assert.equal(revoked.revoked, true);
     await assert.rejects(imap(t, bob).connect(), { authenticationFailed: true });
   });
+
+  await t.test("NC-11: partial FETCH uses byte offsets, clips at EOF and leaves mail unread", async (t) => {
+    const client = imap(t);
+    await client.connect();
+    const path = "Ranges";
+    await client.mailboxCreate(path);
+    const id = await append(client, path, "Byte ranges", "before 日本語 after");
+    await client.mailboxOpen(path);
+    const full = await client.fetchOne(id, { source: true, size: true }, uid);
+    assert.ok(full && full.source);
+    const raw = full.source;
+    assert.equal(raw.length, full.size);
+    const start = raw.indexOf("日本語");
+    assert.ok(start > 0);
+    for (const offset of [0, start + 1, raw.length - 2, raw.length, raw.length + 5]) {
+      const part = await client.fetchOne(id, { source: { start: offset, maxLength: 7 } }, uid);
+      assert.ok(part);
+      assert.deepEqual(part.source, raw.subarray(offset, offset + 7));
+    }
+    assert.deepEqual(await client.search({ seen: false }, uid), [id]);
+  });
+
+  await t.test("NC-12: stream split base64, limit decoded bytes and fetch two attachments together", async (t) => {
+    const binary = Buffer.from(Array.from({ length: 8197 }, (_, i) => i % 256));
+    const note = Buffer.from("附件二");
+    const { messageId } = await smtp(t).sendMail({
+      from: ALICE, to: ALICE, subject: "NC-12 files", text: "Attachments",
+      attachments: [{ filename: "bytes.bin", content: binary }, { filename: "附件.txt", content: note }],
+    });
+    const client = imap(t);
+    await client.connect();
+    await client.mailboxOpen("INBOX");
+    const latest = await client.fetchOne("*", { envelope: true, uid: true });
+    assert.ok(latest && latest.envelope?.messageId === messageId);
+    for (const maxBytes of [1025, binary.length + 1]) {
+      const part = await client.download(latest.uid, "2", { uid: true, chunkSize: 509, maxBytes });
+      assert.ok(part.content);
+      assert.deepEqual(await buffer(part.content), binary.subarray(0, maxBytes));
+    }
+    const parts = await client.downloadMany(latest.uid, ["2", "3"], uid);
+    assert.deepEqual(parts["2"].content, binary);
+    assert.deepEqual(parts["3"].content, note);
+    assert.equal(parts["3"].meta.filename, "附件.txt");
+  });
+
+  await t.test("NC-13: stop FETCH early, reuse the connection and copy sparse UIDs after EXPUNGE", async (t) => {
+    const client = imap(t);
+    await client.connect();
+    const path = "Sparse";
+    const target = "Sparse copies";
+    await client.mailboxCreate(path);
+    await client.mailboxCreate(target);
+    const ids: number[] = [];
+    for (const subject of ["One", "Two", "Three", "Four"]) ids.push(await append(client, path, subject));
+    await client.mailboxOpen(path);
+    const read: number[] = [];
+    for await (const message of client.fetch("1:*", { uid: true, source: true })) {
+      read.push(message.uid);
+      break;
+    }
+    assert.deepEqual(read, [ids[0]]);
+    await client.noop();
+    assert.ok(await client.messageDelete(ids[1], uid));
+    const selected = [ids[0], ids[3]];
+    const copy = await client.messageCopy(selected, target, uid);
+    assert.ok(copy && copy.uidMap);
+    assert.deepEqual([...copy.uidMap.keys()], selected);
+    await client.mailboxOpen(target);
+    const copies = await client.fetchAll("1:*", { uid: true, envelope: true });
+    assert.deepEqual(copies.map((m) => m.uid), [...copy.uidMap.values()]);
+    assert.deepEqual(copies.map((m) => m.envelope?.subject), ["One", "Four"]);
+  });
+
+  await t.test("NC-14: preserve Unicode and literal ampersands across IMAP and Web Mail", async (t) => {
+    const client = imap(t);
+    await client.connect();
+    const path = "研发 & QA/📦";
+    const renamed = "完了/東京";
+    const web = "台北 &- Zürich";
+    const labels = async () => (await ok<{ labels: { name: string }[] }>("mail.folder.list", { mailbox: ALICE }, ada))
+      .labels.map((label) => label.name);
+    await client.mailboxCreate(path);
+    assert.ok((await labels()).includes(path));
+    await append(client, path, "Preserved");
+    await client.mailboxRename(path, renamed);
+    const names = await labels();
+    assert.ok(names.includes(renamed) && !names.includes(path));
+    await ok("mail.label.create", { mailbox: ALICE, name: web }, ada);
+    const next = imap(t);
+    await next.connect();
+    const listed = (await next.list()).map((item) => item.path);
+    assert.ok(listed.includes(web) && listed.includes(renamed));
+    assert.equal((await next.mailboxOpen(renamed)).exists, 1);
+    assert.equal((await next.mailboxOpen(web)).exists, 0);
+  });
+
+  await t.test("NC-15: conditional STORE skips a concurrent edit and applies the rest", async (t) => {
+    const stale = imap(t);
+    const writer = imap(t);
+    await stale.connect();
+    await writer.connect();
+    const path = "Conditional";
+    await stale.mailboxCreate(path);
+    const first = await append(stale, path, "Concurrent");
+    const second = await append(stale, path, "Unchanged");
+    const { highestModseq } = await stale.mailboxOpen(path);
+    assert.ok(highestModseq && stale.enabled.has("CONDSTORE"));
+    await writer.mailboxOpen(path);
+    assert.ok(await writer.messageFlagsAdd(first, ["\\Flagged"], uid));
+    await stale.messageFlagsSet([first, second], ["\\Seen", "\\Deleted"], { uid: true, unchangedSince: highestModseq });
+    assert.deepEqual(await writer.search({ flagged: true, seen: false }, uid), [first]);
+    assert.deepEqual(await writer.search({ deleted: true, seen: true }, uid), [second]);
+    assert.deepEqual(await writer.search({ deleted: true }, uid), [second]);
+  });
+
+  await t.test("NC-16: recover an SMTP pool after a rejected envelope without leaking a copy", async (t) => {
+    const pool = smtp(t, "pool");
+    const subject = "NC-16 pool";
+    await assert.rejects(pool.sendMail({ from: BOB, to: ALICE, subject, text: "Reject" }), { responseCode: 553 });
+    const { messageId } = await pool.sendMail({ from: ALICE, to: ALICE, subject, text: "Accept" });
+    const client = imap(t);
+    await client.connect();
+    for (const path of ["INBOX", "Sent"]) {
+      await client.mailboxOpen(path);
+      const matches = await client.search({ subject }, uid);
+      assert.ok(matches && matches.length === 1);
+      const saved = await client.fetchOne(matches[0], { envelope: true }, uid);
+      assert.ok(saved && saved.envelope?.messageId === messageId);
+    }
+  });
+
+  await t.test("NC-17: keep the sync clock and UID sequence after removing the last message", async (t) => {
+    const client = imap(t);
+    await client.connect();
+    const path = "Empty again";
+    await client.mailboxCreate(path);
+    const id = await append(client, path, "Temporary");
+    const { highestModseq, uidValidity } = await client.mailboxOpen(path);
+    assert.ok(highestModseq);
+    assert.ok(await client.messageDelete(id, uid));
+    await client.mailboxClose();
+    const status = await client.status(path, {
+      messages: true, unseen: true, uidNext: true, uidValidity: true, highestModseq: true,
+    });
+    assert.ok(status);
+    assert.equal(status.messages, 0);
+    assert.equal(status.unseen, 0);
+    assert.equal(status.uidNext, id + 1);
+    assert.equal(status.uidValidity, uidValidity);
+    assert.ok(status.highestModseq && status.highestModseq > highestModseq);
+    const next = imap(t);
+    await next.connect();
+    const reopened = await next.mailboxOpen(path);
+    assert.equal(reopened.highestModseq, status.highestModseq);
+    assert.equal(await append(next, path, "Next"), status.uidNext);
+  });
+
+  await t.test("NC-18: combine OR and NOT and request only selected headers", async (t) => {
+    const client = imap(t);
+    await client.connect();
+    const path = "Projections";
+    await client.mailboxCreate(path);
+    const first = await append(client, path, "Invoice", "Confidential");
+    const second = await append(client, path, "Notice", "Payment");
+    await append(client, path, "Invoice", "Payment", BOB);
+    await append(client, path, "Notice", "Unrelated");
+    await client.mailboxOpen(path);
+    const query = { or: [{ subject: "Invoice" }, { body: "Payment" }], not: { from: BOB } };
+    assert.deepEqual(await client.search(query, uid), [first, second]);
+    const mail = await client.fetchOne(first, { headers: ["subject", "from"] }, uid);
+    assert.ok(mail && mail.headers);
+    const fields = mail.headers.toString();
+    assert.match(fields, /^Subject: Invoice\r?$/im);
+    assert.ok(fields.includes(ALICE));
+    assert.doesNotMatch(fields, /^(To|Content-Type):|Confidential/im);
+  });
+
+  await t.test("NC-19: deliver a calendar request with both an alternative and a downloadable invite", async (t) => {
+    const content = [
+      "BEGIN:VCALENDAR", "VERSION:2.0", "METHOD:REQUEST", "BEGIN:VEVENT", "UID:meeting@openworkspace.test",
+      "DTSTAMP:20261212T080000Z", "DTSTART:20261218T090000Z", "SUMMARY:定例会", "END:VEVENT", "END:VCALENDAR", "",
+    ].join("\r\n");
+    const { messageId } = await smtp(t).sendMail({
+      from: ALICE, to: ALICE, subject: "NC-19 invite", text: "Join", html: "<p>Join</p>",
+      icalEvent: { filename: "invite.ics", method: "REQUEST", content },
+    });
+    const client = imap(t);
+    await client.connect();
+    await client.mailboxOpen("INBOX");
+    const saved = await client.fetchOne("*", { envelope: true, bodyStructure: true, uid: true });
+    assert.ok(saved && saved.envelope?.messageId === messageId);
+    const parts = saved.bodyStructure?.childNodes;
+    assert.ok(parts && parts[0].type === "multipart/alternative");
+    assert.equal(parts[0].childNodes?.[2].type, "text/calendar");
+    const invite = await client.download(saved.uid, "2", uid);
+    assert.equal(invite.meta?.filename, "invite.ics");
+    assert.ok(invite.content);
+    assert.equal((await buffer(invite.content)).toString(), content);
+  });
+
+  await t.test("NC-20: EXAMINE cannot set flags and a later SELECT can", async (t) => {
+    const client = imap(t);
+    await client.connect();
+    const path = "Read only";
+    await client.mailboxCreate(path);
+    const id = await append(client, path, "Do not change");
+    assert.ok((await client.mailboxOpen(path, { readOnly: true })).readOnly);
+    assert.equal(await client.messageFlagsAdd(id, ["\\Seen"], uid), false);
+    await client.mailboxClose();
+    assert.equal((await client.mailboxOpen(path)).readOnly, false);
+    assert.deepEqual(await client.search({ seen: false }, uid), [id]);
+    assert.ok(await client.messageFlagsAdd(id, ["\\Seen"], uid));
+    assert.deepEqual(await client.search({ seen: true }, uid), [id]);
+  });
 });

@@ -3,7 +3,7 @@ use crate::blob::LocalBlobStore;
 use crate::db::DbPool;
 use crate::dkim::DkimKeySealer;
 use crate::repo::messages::IngestMessageInput;
-use crate::repo::outbox::{EnqueueOutboundRequest, FlagOp, ImapSearchCriteria};
+use crate::repo::outbox::{EnqueueOutboundRequest, FlagOp, ImapFlagUpdate, ImapSearchCriteria};
 use crate::BLOB_GC_GRACE_MS;
 use bytes::Bytes;
 use open_workspace_mail_mime::MimeLimits;
@@ -914,7 +914,7 @@ async fn run_full_store_suite(store: &MailStore) {
         .await
         .unwrap();
     assert!(!uids.is_empty());
-    store
+    let limit = store
         .imap_store_flags(
             "ws-1",
             &alice_new.id,
@@ -925,6 +925,42 @@ async fn run_full_store_suite(store: &MailStore) {
         )
         .await
         .unwrap();
+    // Two writers share a snapshot. Only one can commit, and a rejected
+    // STORE must leave the mailbox clock and the winning flags unchanged.
+    let change = |flags| {
+        store.imap_update_flags(
+            "ws-1",
+            &alice_new.id,
+            &inbox.id,
+            &uids[..1],
+            ImapFlagUpdate {
+                op: FlagOp::Set,
+                flags,
+                unchanged_since: Some(limit as u64),
+            },
+        )
+    };
+    let seen = ["\\Seen".to_string()];
+    let answered = ["\\Answered".to_string()];
+    let (a, b) = tokio::join!(change(&seen), change(&answered));
+    let (a_clock, a_conflicts) = a.unwrap();
+    let (b_clock, b_conflicts) = b.unwrap();
+    assert_eq!((a_clock, b_clock), (limit + 1, limit + 1));
+    assert_ne!(
+        a_conflicts.contains(&uids[0]),
+        b_conflicts.contains(&uids[0])
+    );
+    assert_eq!(
+        store.current_modseq("ws-1", &alice_new.id).await.unwrap(),
+        limit + 1
+    );
+    let messages = store
+        .imap_fetch_uids(&alice_new.id, &inbox.id, None)
+        .await
+        .unwrap();
+    let updated = messages.iter().find(|m| m.imap_uid == uids[0]).unwrap();
+    assert_eq!(updated.is_seen, a_conflicts.is_empty());
+    assert_eq!(updated.is_answered, b_conflicts.is_empty());
     let copied = store
         .imap_copy_uids("ws-1", &alice_new.id, &inbox.id, &archive.id, &[uids[0]])
         .await

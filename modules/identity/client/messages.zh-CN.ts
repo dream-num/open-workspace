@@ -1,7 +1,8 @@
 // The identity module's Admin page in Chinese.
 export default {
   "identity.apps.off": "当前工作区未启用应用访问管理",
-  "identity.apps.offHint": "此工作区未提供应用授权和服务账号功能。如需使用，请联系管理员确认部署设置。",
+  "identity.apps.offHint": "当前工作区不支持应用授权。如需使用，请联系管理员确认部署设置。",
+  "identity.sa.unavailable": "服务账号供程序代表组织执行任务。请联系部署管理员确认工作区已启用组织账号和服务账号管理。启用后管理员可在这里创建和管理服务账号。",
   "identity.apps.checkFailed": "无法获取当前工作区的应用访问设置。",
   "identity.apps.retry": "重试",
   "identity.admin.security.apps.name": "应用访问权限控制",

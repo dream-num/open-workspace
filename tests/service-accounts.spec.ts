@@ -134,6 +134,8 @@ test("Hedy creates the service account Invoices import in Admin, sees its secret
     await expect(hedy.getByRole("heading", { name: "Apps people use", level: 2 })).toBeVisible();
     const section = hedy.getByRole("region", { name: "Service accounts" });
     await expect(section.getByRole("heading", { name: "Service accounts", level: 2 })).toBeVisible();
+    await expect(section.getByRole("button", { name: "Create service account" })).toBeEnabled();
+    await test.info().attach("service-accounts-enabled.png", { body: await section.screenshot(), contentType: "image/png" });
 
     // She creates it, with what it is for and who answers for it.
     await section.getByRole("button", { name: "Create service account" }).click();

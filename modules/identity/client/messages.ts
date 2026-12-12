@@ -1,7 +1,8 @@
 // The identity module's Admin page in English, its source (ICU MessageFormat).
 export default {
   "identity.apps.off": "App access management is unavailable",
-  "identity.apps.offHint": "This workspace does not provide app authorization or service accounts. Ask your administrator whether these features are enabled.",
+  "identity.apps.offHint": "This workspace does not support app authorization. Ask your administrator about the deployment settings.",
+  "identity.sa.unavailable": "Service accounts let programs work on behalf of your organization. Ask your deployment administrator to check that organization accounts and service account management are enabled. Administrators can then create service accounts here.",
   "identity.apps.checkFailed": "Could not check which access controls are available.",
   "identity.apps.retry": "Try again",
   "identity.apps.access": "Access",

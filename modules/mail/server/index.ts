@@ -230,7 +230,7 @@ export const mail = {
     imap = imapProvider(accounts.credentials);
     microsoft = microsoftProvider(accounts.credentials);
     const registry = services.find(CAPABILITIES);
-    if (registry) services.find(PASSAGE_SOURCES)?.registerQuery("mail.message", mailKnowledge(registry, services.find(ACCOUNT_ADDRESSES), services.find(MEMBERSHIPS)));
+    if (registry) services.find(PASSAGE_SOURCES)?.registerQuery("mail.message", mailKnowledge(registry, repository, services.find(ACCOUNT_ADDRESSES), services.find(MEMBERSHIPS)));
     const storageQuota = services.find(STORAGE_QUOTA_PORT);
     storageQuota?.registerContributor({
       app: "mail",

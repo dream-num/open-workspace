@@ -14,6 +14,7 @@ import type { CapabilityRegistry } from "@open-workspace/server-core/capabilitie
 import { productPassages } from "@open-workspace/server-core/knowledge-query";
 import { mailMessageRevision, resolveMailPartAnchor, type MailAnchorReader } from "./anchors.ts";
 import { mailKnowledge } from "./knowledge.ts";
+import { memoryMail } from "./memory.ts";
 
 const context: ExecutionContext = {
   workspace: "default",
@@ -104,6 +105,34 @@ test("productPassages preserves default source anchor and accepts static or per-
   });
 });
 
+test("live Mail keeps excluded mailbox queries and citation reads away from their provider", async () => {
+  const mailbox = "alice@openworkspace.test";
+  const repository = memoryMail();
+  await repository.putBinding({ workspace: context.workspace, user: "ada", address: mailbox, provider: "native", state: "active", createdAt: 0 });
+  const calls: string[] = [];
+  const registry = {
+    async execute(id: string) {
+      calls.push(id);
+      return { mailboxes: [{ address: mailbox, rights: { read: true } }] };
+    },
+  } as unknown as CapabilityRegistry;
+  const source = mailKnowledge(registry, repository);
+  const place = { workspace: context.workspace, type: "mail.mailbox", id: mailbox };
+  assert.deepEqual(await source.indexingPlace?.ancestors(place), []);
+  assert.equal(await source.indexingPlace?.ancestors({ ...place, workspace: "other" }), undefined);
+  assert.equal(source.route?.({ query: "renewal", module: "mail" }), "native");
+  assert.equal(source.route?.({ query: "renewal" }), "both");
+  const excluded = async (module: string, target?: unknown) => {
+    assert.equal(module, "mail");
+    assert.deepEqual(target, place);
+    return false;
+  };
+  assert.deepEqual(await source.search(context, { query: "renewal" }, excluded), { hits: [] });
+  const resource = { workspace: context.workspace, type: "mail.message", id: JSON.stringify([mailbox, "m-1"]) };
+  assert.equal(await source.get(context, resource, "subject", excluded), undefined);
+  assert.deepEqual(calls, ["mail.mailbox.list"]);
+});
+
 test("mailKnowledge produces mailPart anchors for plain and HTML paragraphs while keeping headers searchable", async () => {
   const mailbox = "alice@openworkspace.test";
   const plainMsg = sampleMessage({ id: "m-plain" });
@@ -145,7 +174,7 @@ test("mailKnowledge produces mailPart anchors for plain and HTML paragraphs whil
     },
   } as unknown as CapabilityRegistry;
 
-  const source = mailKnowledge(registry);
+  const source = mailKnowledge(registry, memoryMail());
   const plainResult = await source.search(context, { query: "prepayment", ranking: "keyword" });
   assert.equal(plainResult.hits.length, 1);
   const plainHit = plainResult.hits[0];

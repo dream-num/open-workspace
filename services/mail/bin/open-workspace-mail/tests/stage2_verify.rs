@@ -5,6 +5,7 @@ use axum::{Json, Router};
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use chrono::Utc;
+use futures_util::FutureExt;
 use open_workspace_mail_cluster::resp::{encode_resp_command, read_resp_frame, RespValue};
 use open_workspace_mail_imap::{
     ImapConfig, ImapServer, MailboxSignal, SubmissionConfig, SubmissionServer, SubmissionSink,
@@ -29,15 +30,14 @@ use open_workspace_mail_store::{
     BlobStore, DbPool, DkimKeySealer, IngestMessageInput, LocalBlobStore, MailStore, S3BlobStore,
     S3Config, BLOB_GC_GRACE_MS,
 };
-use reqwest::Method;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime};
 use rustls::{DigitallySignedStruct, SignatureScheme};
-use sha2::{Digest, Sha256};
 use sqlx::postgres::PgPoolOptions;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener as StdTcpListener};
+use std::panic::AssertUnwindSafe;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::str::FromStr;
@@ -51,23 +51,13 @@ use tokio_rustls::TlsConnector;
 use uuid::Uuid;
 
 fn resolve_test_s3_config(prefix: String) -> Option<S3Config> {
-    let endpoint = std::env::var("WORKSPACE_TEST_S3_ENDPOINT")
-        .or_else(|_| std::env::var("WORKSPACE_S3_ENDPOINT"))
-        .ok()?;
-    let bucket = std::env::var("WORKSPACE_TEST_S3_BUCKET")
-        .or_else(|_| std::env::var("WORKSPACE_S3_BUCKET"))
-        .ok()?;
-    let region = std::env::var("WORKSPACE_TEST_S3_REGION")
-        .or_else(|_| std::env::var("WORKSPACE_S3_REGION"))
-        .unwrap_or_else(|_| "us-east-1".to_string());
-    let access_key_id = std::env::var("WORKSPACE_TEST_S3_ACCESS_KEY_ID")
-        .or_else(|_| std::env::var("WORKSPACE_S3_ACCESS_KEY_ID"))
-        .ok()?;
-    let secret_access_key = std::env::var("WORKSPACE_TEST_S3_SECRET_ACCESS_KEY")
-        .or_else(|_| std::env::var("WORKSPACE_S3_SECRET_ACCESS_KEY"))
-        .ok()?;
+    let endpoint = std::env::var("WORKSPACE_TEST_S3_ENDPOINT").ok()?;
+    let bucket = std::env::var("WORKSPACE_TEST_S3_BUCKET").ok()?;
+    let region =
+        std::env::var("WORKSPACE_TEST_S3_REGION").unwrap_or_else(|_| "us-east-1".to_string());
+    let access_key_id = std::env::var("WORKSPACE_TEST_S3_ACCESS_KEY_ID").ok()?;
+    let secret_access_key = std::env::var("WORKSPACE_TEST_S3_SECRET_ACCESS_KEY").ok()?;
     let force_path_style = std::env::var("WORKSPACE_TEST_S3_FORCE_PATH_STYLE")
-        .or_else(|_| std::env::var("WORKSPACE_S3_FORCE_PATH_STYLE"))
         .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
         .unwrap_or(false);
     if endpoint.trim().is_empty()
@@ -165,124 +155,6 @@ fn build_test_server_tls() -> Arc<rustls::ServerConfig> {
             .with_single_cert(vec![cert_der], key_der)
             .unwrap(),
     )
-}
-
-fn hex_encode(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for &b in bytes {
-        out.push(HEX[(b >> 4) as usize] as char);
-        out.push(HEX[(b & 0x0f) as usize] as char);
-    }
-    out
-}
-
-fn hmac_sha256_raw(key: &[u8], data: &[u8]) -> [u8; 32] {
-    let mut k_block = [0u8; 64];
-    if key.len() > 64 {
-        let hashed = Sha256::digest(key);
-        k_block[..32].copy_from_slice(&hashed);
-    } else {
-        k_block[..key.len()].copy_from_slice(key);
-    }
-    let mut ipad = [0x36u8; 64];
-    let mut opad = [0x5cu8; 64];
-    for i in 0..64 {
-        ipad[i] ^= k_block[i];
-        opad[i] ^= k_block[i];
-    }
-    let mut inner = Sha256::new();
-    inner.update(ipad);
-    inner.update(data);
-    let inner_hash = inner.finalize();
-
-    let mut outer = Sha256::new();
-    outer.update(opad);
-    outer.update(inner_hash);
-    let res = outer.finalize();
-    let mut out = [0u8; 32];
-    out.copy_from_slice(&res);
-    out
-}
-
-fn uri_encode_component(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    for b in raw.bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(b as char);
-            }
-            _ => {
-                out.push_str(&format!("%{:02X}", b));
-            }
-        }
-    }
-    out
-}
-
-async fn s3_list_prefix_keys(cfg: &S3Config, prefix: &str) -> Vec<String> {
-    let client = reqwest::Client::builder()
-        .use_rustls_tls()
-        .timeout(Duration::from_secs(30))
-        .build()
-        .unwrap();
-    let host_header = format!("{}.s3.{}.amazonaws.com", cfg.bucket, cfg.region);
-    let now = Utc::now();
-    let amz_date = now.format("%Y%m%dT%H%M%SZ").to_string();
-    let date_stamp = now.format("%Y%m%d").to_string();
-    let payload_hash = hex_encode(&Sha256::digest(b""));
-    let canonical_query = format!("list-type=2&prefix={}", uri_encode_component(prefix));
-    let canonical_headers =
-        format!("host:{host_header}\nx-amz-content-sha256:{payload_hash}\nx-amz-date:{amz_date}\n");
-    let signed_headers = "host;x-amz-content-sha256;x-amz-date";
-    let canonical_request =
-        format!("GET\n/\n{canonical_query}\n{canonical_headers}\n{signed_headers}\n{payload_hash}");
-    let scope = format!("{date_stamp}/{}/s3/aws4_request", cfg.region);
-    let string_to_sign = format!(
-        "AWS4-HMAC-SHA256\n{amz_date}\n{scope}\n{}",
-        hex_encode(&Sha256::digest(canonical_request.as_bytes()))
-    );
-    let k_date = hmac_sha256_raw(
-        format!("AWS4{}", cfg.secret_access_key).as_bytes(),
-        date_stamp.as_bytes(),
-    );
-    let k_region = hmac_sha256_raw(&k_date, cfg.region.as_bytes());
-    let k_service = hmac_sha256_raw(&k_region, b"s3");
-    let k_signing = hmac_sha256_raw(&k_service, b"aws4_request");
-    let sig = hex_encode(&hmac_sha256_raw(&k_signing, string_to_sign.as_bytes()));
-    let auth = format!(
-        "AWS4-HMAC-SHA256 Credential={}/{}, SignedHeaders={}, Signature={}",
-        cfg.access_key_id, scope, signed_headers, sig
-    );
-
-    let url = format!("https://{host_header}/?{canonical_query}");
-    let resp = client
-        .request(Method::GET, &url)
-        .header("host", &host_header)
-        .header("x-amz-date", &amz_date)
-        .header("x-amz-content-sha256", &payload_hash)
-        .header("authorization", auth)
-        .send()
-        .await
-        .unwrap();
-    assert!(
-        resp.status().is_success(),
-        "S3 ListObjectsV2 status {}",
-        resp.status()
-    );
-    let xml = resp.text().await.unwrap();
-    let mut keys = Vec::new();
-    let mut rest = xml.as_str();
-    while let Some(start) = rest.find("<Key>") {
-        let after = &rest[start + 5..];
-        if let Some(end) = after.find("</Key>") {
-            keys.push(after[..end].to_string());
-            rest = &after[end + 6..];
-        } else {
-            break;
-        }
-    }
-    keys
 }
 
 fn sqlite_ddl() -> &'static str {
@@ -589,7 +461,7 @@ fn replace_pg_db(base_url: &str, db_name: &str) -> String {
 #[tokio::test]
 async fn live_s3_blob_store_zstd_dedup_range_bomb_and_gc() {
     let run_prefix = format!("mail-native-test/{}", Uuid::new_v4());
-    let Some(s3_cfg) = resolve_test_s3_config(run_prefix.clone()) else {
+    let Some(s3_cfg) = resolve_test_s3_config(run_prefix) else {
         if std::env::var("WORKSPACE_TEST_REQUIRE_S3").is_ok() {
             panic!("WORKSPACE_TEST_S3_* credentials are required when WORKSPACE_TEST_REQUIRE_S3 is set");
         }
@@ -603,7 +475,7 @@ async fn live_s3_blob_store_zstd_dedup_range_bomb_and_gc() {
     assert!(!dbg.contains(&s3_cfg.secret_access_key));
     assert!(dbg.contains("[REDACTED]"));
 
-    let s3 = Arc::new(S3BlobStore::new(s3_cfg.clone()).unwrap());
+    let s3 = Arc::new(S3BlobStore::new(s3_cfg).unwrap());
     s3.ping().await.expect("S3 ping failed");
 
     let dir = tempdir().unwrap();
@@ -625,20 +497,16 @@ async fn live_s3_blob_store_zstd_dedup_range_bomb_and_gc() {
         Arc::new(NoopMailEventSink),
     );
 
-    let s3_for_test = s3.clone();
-    let db_for_test = db.clone();
-    let store_for_test = store.clone();
-    let test_res = tokio::spawn(async move {
-        let s3 = s3_for_test;
-        let db = db_for_test;
-        let store = store_for_test;
-
+    // Keep the keys outside the assertions so cleanup also runs after a panic.
+    let mut keys = HashSet::new();
+    let test_res = AssertUnwindSafe(async {
         // 1. Upload compressible payload twice -> Zstd + SHA-256 deduplication (ref_count 1 -> 2).
         let text_payload = "Open Workspace native mail S3 deduplication test line.\n".repeat(120);
         let info1 = store
             .store_blob("text/plain", text_payload.as_bytes())
             .await
             .unwrap();
+        keys.insert(info1.blob_key.clone());
         assert_eq!(info1.compression, "zstd");
         assert!(info1.stored_size < info1.raw_size);
         assert!(s3.exists(&info1.blob_key).await.unwrap());
@@ -647,6 +515,7 @@ async fn live_s3_blob_store_zstd_dedup_range_bomb_and_gc() {
             .store_blob("text/plain", text_payload.as_bytes())
             .await
             .unwrap();
+        keys.insert(info2.blob_key.clone());
         assert_eq!(info1.blob_key, info2.blob_key);
 
         let DbPool::Sqlite(ref pool) = db else {
@@ -675,6 +544,7 @@ async fn live_s3_blob_store_zstd_dedup_range_bomb_and_gc() {
             .store_blob("application/pdf", bin_payload)
             .await
             .unwrap();
+        keys.insert(bin_info.blob_key.clone());
         assert_eq!(bin_info.compression, "none");
         let s3_slice = s3
             .get_range(&bin_info.blob_key, 10, Some(15))
@@ -688,6 +558,7 @@ async fn live_s3_blob_store_zstd_dedup_range_bomb_and_gc() {
             .store_blob("text/plain", &high_ratio_raw)
             .await
             .unwrap();
+        keys.insert(high_ratio_info.blob_key.clone());
         assert_eq!(high_ratio_info.compression, "none");
         let (decoded_uncompressed, decoded_comp) =
             store.get_blob_raw(&high_ratio_info.blob_key).await.unwrap();
@@ -699,12 +570,14 @@ async fn live_s3_blob_store_zstd_dedup_range_bomb_and_gc() {
             .store_blob("text/plain", &vec![b'Z'; 32 * 1024])
             .await
             .unwrap();
+        keys.insert(seed_info.blob_key.clone());
         assert_eq!(seed_info.compression, "zstd");
         let zst_bytes = s3.get(&seed_info.blob_key).await.unwrap();
         let adv_bomb_key = format!(
             "mail/blobs/sha256/advbomb{:057x}.zst",
             Utc::now().timestamp_nanos_opt().unwrap_or(1).unsigned_abs()
         );
+        keys.insert(adv_bomb_key.clone());
         s3.put_if_absent(&adv_bomb_key, zst_bytes).await.unwrap();
         let bomb_err = store.get_blob_raw(&adv_bomb_key).await.unwrap_err();
         assert_eq!(bomb_err.code, ErrorCode::InvalidInput);
@@ -755,38 +628,25 @@ async fn live_s3_blob_store_zstd_dedup_range_bomb_and_gc() {
             .unwrap();
         assert_eq!(swept_late, 1);
         assert!(!s3.exists(&info1.blob_key).await.unwrap());
+        keys.remove(&info1.blob_key);
     })
+    .catch_unwind()
     .await;
 
-    // Unwind-safe cleanup of every object under run_prefix AND any leftover `mail-native-test/` keys.
-    let root_s3 = S3BlobStore::new(S3Config {
-        prefix: String::new(),
-        ..s3_cfg.clone()
-    })
-    .unwrap();
-    for full_key in s3_list_prefix_keys(&s3_cfg, "mail-native-test/").await {
-        let _ = root_s3.delete(&full_key).await;
-    }
-    let final_remaining = s3_list_prefix_keys(&s3_cfg, &format!("{run_prefix}/")).await;
-    assert_eq!(
-        final_remaining.len(),
-        0,
-        "S3 test prefix still has {} remaining keys",
-        final_remaining.len()
-    );
-    let root_remaining = s3_list_prefix_keys(&s3_cfg, "mail-native-test/").await;
-    assert_eq!(
-        root_remaining.len(),
-        0,
-        "S3 mail-native-test/ prefix still has {} remaining keys",
-        root_remaining.len()
-    );
-    if let Err(join_err) = test_res {
-        if join_err.is_panic() {
-            std::panic::resume_unwind(join_err.into_panic());
+    // Use the same endpoint, addressing style and per-run prefix for every operation.
+    let mut remaining = Vec::new();
+    for key in keys {
+        if s3.delete(&key).await.is_err() || !matches!(s3.exists(&key).await, Ok(false)) {
+            remaining.push(key);
         }
-        panic!("S3 verification task failed: {join_err}");
     }
+    if let Err(panic) = test_res {
+        if !remaining.is_empty() {
+            eprintln!("S3 cleanup failed for {remaining:?}");
+        }
+        std::panic::resume_unwind(panic);
+    }
+    assert!(remaining.is_empty(), "S3 cleanup failed for {remaining:?}");
 }
 
 // -----------------------------------------------------------------------------

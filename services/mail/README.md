@@ -54,8 +54,11 @@ Both client bind settings accept comma-separated addresses, one per transport. P
 cd services/mail
 cargo check --workspace
 cargo test --workspace --locked -- --test-threads=1
+node --test scripts/s3-stand-in.test.mjs
 cargo deny check licenses advisories bans sources
 ```
+
+The Node test runs the Rust blob checks against an in-memory, path-style S3 endpoint and checks cleanup after success and failure. To run the Rust checks against a dedicated test bucket, set `WORKSPACE_TEST_S3_ENDPOINT`, `WORKSPACE_TEST_S3_BUCKET`, `WORKSPACE_TEST_S3_ACCESS_KEY_ID` and `WORKSPACE_TEST_S3_SECRET_ACCESS_KEY`. Set `WORKSPACE_TEST_S3_REGION` and `WORKSPACE_TEST_S3_FORCE_PATH_STYLE` as needed. Set `WORKSPACE_TEST_REQUIRE_S3=1` to fail when test settings are missing. The test ignores deployment settings.
 
 ## Protocol Conformance and Interoperability
 

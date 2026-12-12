@@ -740,7 +740,8 @@ test("CAT-26 and CAT-30 to CAT-33: guests in a space that allows them, what they
 
     // Each thing a guest may not do is refused with the reason (CAT-31).
     await katherine.locator(".ch-conversation-head").getByRole("button", { name: "More options" }).click();
-    await katherine.locator(".ch-conversation-menu").getByText("People", { exact: true }).click();
+    const people = katherine.locator(".ch-conversation-menu").getByText("People", { exact: true });
+    await people.click();
     await expect(katherine.getByRole("button", { name: "Add people" })).toBeDisabled();
     await expect(katherine.getByRole("button", { name: "Add people" })).toHaveAttribute("title", "Guests can't do this.");
     const refused = async (id: string, input: object) => {
@@ -754,6 +755,7 @@ test("CAT-26 and CAT-30 to CAT-33: guests in a space that allows them, what they
     const view = await call<{ may: Record<string, { allowed: boolean; reason?: string }> }>(katherine, "chat.conversation.get", { conversation: room.id });
     expect([view.may.enableApps, view.may.startTask]).toEqual([
       { allowed: false, reason: "Guests can't add apps.", why: "guest" }, { allowed: false, reason: "Guests can't start agent tasks.", why: "guest" }]);
+    await people.click();
     await katherine.locator(".ch-conversation-menu").getByText("Manage conversation", { exact: true }).click();
     await expect(katherine.getByRole("button", { name: "Apps & integrations" })).toBeDisabled();
     await katherine.keyboard.press("Escape");

@@ -31,6 +31,14 @@ export function createTantivyCandidateStore(directory: string) {
   let buffered = 0;
   let writes = Promise.resolve();
   const serialize = (op: () => Promise<void>) => (writes = writes.then(op));
+  const readers = new Set<Promise<unknown>>();
+  let publishing: Promise<void> | undefined;
+  async function read<T>(operation: () => Promise<T>) {
+    while (publishing) await publishing;
+    const request = operation();
+    readers.add(request);
+    try { return await request; } finally { readers.delete(request); }
+  }
   function batch(workspace: string) {
     let entries = pending.get(workspace);
     if (!entries) pending.set(workspace, entries = new Map());
@@ -61,7 +69,10 @@ export function createTantivyCandidateStore(directory: string) {
       const checkpoint = { version: (previous?.version ?? 0) + 1, key: "" };
       const documents = [...entries.values()].filter((doc): doc is SearchDocument => doc !== null);
       const resources = importing ? [] : [...entries.keys()];
-      await engine.applyBatch(workspace, { resources, documents, previous, checkpoint });
+      // A native reader can hold the old segment files or reopen meta.json during its replacement.
+      // Finish active reads before publishing. New searches include the wait in their measured latency.
+      publishing = Promise.allSettled(readers).then(() => engine.applyBatch(workspace, { resources, documents, previous, checkpoint }));
+      try { await publishing; } finally { publishing = undefined; }
       pending.delete(workspace);
     }
     buffered = 0;
@@ -116,7 +127,7 @@ export function createTantivyCandidateStore(directory: string) {
       });
     },
     commit: () => serialize(flush),
-    stats: (workspace: string) => engine.stats(workspace),
+    stats: (workspace: string) => read(() => engine.stats(workspace)),
     async searchProviderEvents(workspace: string, rooms: readonly string[], tokens: readonly string[], beforeSeq: number | undefined, limit: number): Promise<Hit[]> {
       if (!rooms.length || !tokens.length || limit <= 0) return [];
       const gram = selectGram(tokens);
@@ -124,9 +135,9 @@ export function createTantivyCandidateStore(directory: string) {
       const size = Math.max(32, Math.min(limit, 256));
       let before = beforeSeq;
       for (;;) {
-        const hits = await engine.search(workspace, [], {
+        const hits = await read(() => engine.search(workspace, [], {
           places: rooms, updatedTo: before, ...(gram !== undefined && { aclTokens: [gram] }),
-        }, size);
+        }, size));
         for (const hit of hits) {
           const seq = Number.MAX_SAFE_INTEGER - Number(hit.pid);
           before = seq;

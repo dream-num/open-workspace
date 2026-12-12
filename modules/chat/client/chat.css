@@ -287,6 +287,7 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-message:hover .ch-actions, .ch-message:focus-within .ch-actions, .ch-actions[data-menu-open="true"] { display: flex; }
 .ch-actions-pill { display: inline-flex; align-items: center; gap: 2px; padding: 2px 4px; border-radius: var(--ow-radius-20); background: var(--ow-color-surface); border: 1px solid var(--ow-color-outline-variant); box-shadow: var(--ow-elevation-menu); }
 .ch-actions-pill > button, .ch-more-trigger { display: grid; place-items: center; width: 28px; height: var(--ow-control-height-28); padding: 0; border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer; }
+:is(.ch-actions-reactions, .ch-sheet-reactions) > button:has(.ch-missing-emoji) { display: none; }
 .ch-actions-pill > button[aria-pressed="true"] { background: var(--ow-color-primary-container); }
 .ch-actions-pill > button:hover, .ch-more-trigger:hover { background: var(--ow-color-state-hover); }
 .ch-actions-pill > button:focus-visible, .ch-more-trigger:focus-visible { outline: 2px solid var(--ow-color-primary); outline-offset: 1px; }
@@ -465,42 +466,12 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-rec:has(.ch-voice-bars) .ch-rec-time { margin-inline-end: 0; }
 .ch-attached { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; padding: 10px 16px 0; }
 .ch-emoji-holder { position: relative; }
-.ch-emoji { position: fixed; inset: auto; z-index: 70; display: flex; flex-direction: column; width: min(360px, 100vw - 16px); height: 408px; margin: 0; padding: 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-20); color: var(--ow-color-on-surface); background: var(--ow-color-surface); box-shadow: var(--ow-elevation-menu); }
-.ch-emoji button, .ch-emoji select { display: grid; place-items: center; min-width: 0; height: 36px; padding: 0; border: 0; border-radius: var(--ow-radius-8); background: transparent; color: inherit; cursor: pointer; }
-.ch-emoji button:is(:hover, :focus-visible), .ch-emoji select:hover { background: var(--ow-color-state-hover); }
-.ch-emoji button:focus-visible { outline-offset: -2px; }
-.ch-emoji-head { display: flex; align-items: center; gap: 4px; }
-.ch-emoji-head label { display: flex; align-items: center; flex: 1; min-width: 0; gap: 8px; height: 36px; padding: 0 12px; border-radius: var(--ow-radius-20); color: var(--ow-color-on-surface-variant); background: var(--ow-color-surface-container); }
-.ch-emoji-head label:focus-within { box-shadow: inset 0 0 0 2px var(--ow-color-primary); }
-.ch-emoji-head input { width: 100%; min-width: 0; height: 100%; border: 0; padding: 0; background: transparent; font: inherit; color: inherit; }
-.ch-emoji-head input:focus { outline: none; box-shadow: none; }
-.ch-emoji-head select { display: inline-flex; align-items: center; width: 48px; padding-inline: 4px; font-size: var(--ow-font-size-20); }
-.ch-emoji-head button { width: 32px; }
-.ch-emoji-packs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; margin-top: 8px; }
-.ch-emoji-packs button, .ch-emoji-upload button { padding: 0 10px; border-radius: var(--ow-radius-20); font-size: var(--ow-font-size-14); font-weight: var(--ow-font-weight-medium); }
-.ch-emoji-packs button { padding: 0 3px; white-space: nowrap; }
-.ch-emoji-packs button[aria-pressed="true"], .ch-emoji-upload button:first-child { background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
-.ch-emoji-upload { display: grid; gap: 6px; padding: 4px; }
-.ch-emoji-upload input { width: 100%; min-width: 0; color: inherit; font: inherit; }
-.ch-emoji-upload input[type="text"] { padding: 8px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); background: transparent; }
-.ch-emoji-upload small, .ch-admin-emoji small { line-height: 1.4; color: var(--ow-color-on-surface-variant); }
-.ch-emoji-upload [role="alert"] { color: var(--ow-color-error); }
-.ch-emoji-upload > div, .ch-admin-emoji > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ch-admin-emoji small { line-height: 1.4; color: var(--ow-color-on-surface-variant); }
+.ch-admin-emoji > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .ch-admin-emoji { margin-block: 16px; }
 .ch-admin-emoji summary { cursor: pointer; font-weight: var(--ow-font-weight-medium); }
 .ch-admin-emoji > div { padding-block: 8px; border-bottom: 1px solid var(--ow-color-outline-variant); }
 .ch-admin-emoji span { margin-inline-end: auto; }
-.ch-emoji-categories { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); margin-top: 8px; padding-bottom: 6px; border-bottom: 1px solid var(--ow-color-outline-variant); }
-.ch-emoji-categories button { font-size: var(--ow-font-size-18); }
-.ch-emoji-categories button[aria-pressed="true"] { color: var(--ow-color-primary); background: var(--ow-color-primary-container); }
-.ch-emoji-scroll { flex: 1; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
-.ch-emoji-topics { grid-template-columns: repeat(5, minmax(0, 1fr)); }
-.ch-emoji-scroll p { padding: 8px 6px 4px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-14); font-weight: var(--ow-font-weight-medium); line-height: 20px; }
-.ch-emoji-grid { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); padding-block: 6px; }
-.ch-emoji-grid img { pointer-events: none; }
-.ch-emoji-grid button { height: 40px; font-size: 23px; line-height: 1; overflow: hidden; }
-.ch-emoji-large { grid-template-columns: repeat(5, minmax(0, 1fr)); }
-.ch-emoji-large button { height: 60px; font-size: 34px; }
 .ch-mentions { position: absolute; z-index: 30; bottom: calc(100% + 4px); inset-inline: 24px; max-height: min(392px, 45dvh); padding: 8px 0; overflow-y: auto; border: 2px solid var(--ow-color-surface-container); border-radius: var(--ow-radius-28); background: var(--ow-color-surface); box-shadow: var(--ow-elevation-menu); }
 .ch-mention-heading { padding: 8px 16px 4px; font-weight: var(--ow-font-weight-medium); color: var(--ow-color-on-surface-variant); }
 .ch-mentions [role="option"] { display: flex; align-items: center; gap: 12px; height: 44px; padding-inline: 16px 12px; cursor: pointer; }

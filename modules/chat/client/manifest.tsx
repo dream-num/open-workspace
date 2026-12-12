@@ -1,8 +1,15 @@
 import { lazy } from "react";
 import type { AppManifest } from "@open-workspace/client-core/apps";
+import { registerEmojiProvider } from "@open-workspace/client-core/emoji";
 import { registerMessages } from "@open-workspace/client-core/i18n";
 import { registerPersonAction } from "@open-workspace/client-core/people/actions";
 import { MessagesSquare } from "@open-workspace/client-core/ui/icons";
+
+registerEmojiProvider({
+  service: "chat",
+  loadPicker: async () => (await import("./Emoji")).EmojiPicker,
+  loadGlyph: async () => (await import("./AnimatedEmoji")).EmojiGlyph,
+});
 
 registerMessages("chat", { "en-US": () => import("./messages"), "zh-CN": () => import("./messages.zh-CN") });
 

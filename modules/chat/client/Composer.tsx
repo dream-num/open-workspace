@@ -29,7 +29,7 @@ import { CaptureButton, RecordingOptions, RecordingPanel, type CaptureOffer } fr
 import { sameRecordingPlace, screenRecording } from "./capture-recording";
 import { FilePicker } from "@open-workspace/client-core/files/FilePicker";
 import { ConversationFileAccess } from "./Dialogs";
-import { EmojiPicker } from "./Emoji";
+import { EmojiPicker } from "@open-workspace/client-core/ui/EmojiPicker";
 import { InlineVideoCard } from "./MediaViewer";
 import { animatedEmoji, EmojiGlyph } from "./AnimatedEmoji";
 import { useEmojiCompletion } from "./EmojiCompletion";

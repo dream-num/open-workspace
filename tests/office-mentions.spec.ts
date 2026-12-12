@@ -18,6 +18,14 @@ const DELAY_KEY = "notifications.mention.delaySeconds";
 const DELAY_SECONDS = 12;
 const notice = (page: Page) => page.getByTestId("mention-notice");
 const panel = (page: Page) => page.getByTestId("office-mention-panel");
+// Other scenarios in the same directory also invite people named Grace. Enter and Tab pick the active option.
+async function findGrace(page: Page, prefix: string, delay = 0) {
+  await page.keyboard.type(prefix + "@hop", { delay });
+  const grace = panel(page).getByRole("option", { name: /Grace Hopper/ });
+  await expect(grace).toBeVisible({ timeout: 15_000 });
+  await expect(grace).toHaveAttribute("aria-selected", "true");
+}
+
 const idOf = async (page: Page): Promise<string> => (await (await page.request.get(api("session"))).json()).principal.user.id;
 const version = async (hedy: Page) => (await call<{ key: string; own?: { version: number } }[]>(hedy, "admin.setting.list", { scope: "organization" }))
   .find((setting) => setting.key === DELAY_KEY)?.own?.version ?? 0;
@@ -68,8 +76,7 @@ test("Docs: @ opens the workspace's panel, the pick is a field with the person's
   await ada.locator(".univer-host canvas:visible").last().click({ position: { x: 600, y: 200 } });
 
   // @ at the start of a word opens the panel; what follows narrows it; Enter picks.
-  await ada.keyboard.type("Ask @gra");
-  await expect(panel(ada).getByRole("option", { name: /Grace Hopper/ })).toBeVisible({ timeout: 15_000 });
+  await findGrace(ada, "Ask ");
   await ada.keyboard.press("Enter");
   const access = ada.getByRole("dialog").filter({ has: ada.getByRole("button", { name: "Share and mention" }) });
   await expect(access).toContainText("Grace Hopper");
@@ -166,10 +173,9 @@ test("Sheets: @ in a cell writes the field into the cell's text and Undo takes i
   await saved(ada, 120_000);
   const canvas = ada.locator('.univer-host canvas[id^="univer-sheet-main-canvas_"]');
 
-  // A2: "Owner @gra", picked, then the cell is committed.
+  // A2: "Owner @hop", picked, then the cell is committed.
   await canvas.click({ position: { x: 76, y: 58 } });
-  await ada.keyboard.type("Owner @gra");
-  await expect(panel(ada).getByRole("option", { name: /Grace Hopper/ })).toBeVisible({ timeout: 15_000 });
+  await findGrace(ada, "Owner ");
   await ada.keyboard.press("Enter");
   await expect(panel(ada)).toHaveCount(0);
   await ada.keyboard.press("Enter");
@@ -206,20 +212,18 @@ test("Docs: the panel's keys, the editor's own Undo and Redo within the delay, a
   await ada.locator(".univer-host canvas:visible").last().click({ position: { x: 600, y: 200 } });
 
   // Escape closes the panel, and it stays closed while Ada types on after that @.
-  await ada.keyboard.type("@gra");
-  await expect(panel(ada).getByRole("option", { name: /Grace Hopper/ })).toBeVisible({ timeout: 15_000 });
+  await findGrace(ada, "");
   await ada.keyboard.press("ArrowDown");
   await ada.keyboard.press("ArrowUp");
   await expect(panel(ada).getByRole("option", { name: /Grace Hopper/ })).toHaveAttribute("aria-selected", "true");
   await ada.keyboard.press("Escape");
   await expect(panel(ada)).toHaveCount(0);
-  await ada.keyboard.type("c");
+  await ada.keyboard.type("p");
   await ada.waitForTimeout(800);
   await expect(panel(ada)).toHaveCount(0);
 
   // Tab picks, and Grace's editor has the field without reopening.
-  await ada.keyboard.type(" and @gra");
-  await expect(panel(ada).getByRole("option", { name: /Grace Hopper/ })).toBeVisible({ timeout: 15_000 });
+  await findGrace(ada, " and ");
   await ada.keyboard.press("Tab");
   await expect(panel(ada)).toHaveCount(0);
   const fields = async (page: Page) => ((await downloadSnapshot(page)) as { data: { body: { customRanges?: { rangeType: number }[] } } }).data.body.customRanges?.filter((range) => range.rangeType === 1).length ?? 0;
@@ -248,8 +252,7 @@ test("Sheets: a cell whose draft became a formula while it holds a mention is no
   await visit(ada, `#/file/${book.id}`);
   await saved(ada, 120_000);
   await ada.locator('.univer-host canvas[id^="univer-sheet-main-canvas_"]').click({ position: { x: 76, y: 58 } });
-  await ada.keyboard.type("1+ @gra");
-  await expect(panel(ada).getByRole("option", { name: /Grace Hopper/ })).toBeVisible({ timeout: 15_000 });
+  await findGrace(ada, "1+ ");
   await ada.keyboard.press("Enter");
   await expect(panel(ada)).toHaveCount(0);
   await ada.keyboard.press(lineStart);
@@ -275,8 +278,7 @@ test("Sheets: the formula bar is a place to mention someone, and closed for form
   // A2 is written in the bar: the panel opens under the @ there, not in the cell that mirrors it.
   await canvas.click({ position: { x: 76, y: 58 } });
   await bar.click({ position: { x: 100, y: 14 } });
-  await ada.keyboard.type("Owner @gra");
-  await expect(panel(ada).getByRole("option", { name: /Grace Hopper/ })).toBeVisible({ timeout: 15_000 });
+  await findGrace(ada, "Owner ");
   await expect(panel(ada)).toHaveCount(1);
   const [under, line] = [await panel(ada).boundingBox(), await bar.boundingBox()];
   expect(Math.abs(under!.y - (line!.y + line!.height))).toBeLessThan(20);
@@ -315,8 +317,7 @@ test("Slides: @ in a placeholder mentions someone; Undo takes it out, and left i
     await ada.mouse.dblclick(body.x, body.y);
     await ada.waitForTimeout(1000);
     await ada.keyboard.press(lineEnd);
-    await ada.keyboard.type(" @gra", { delay: 30 });
-    await expect(panel(ada).getByRole("option", { name: /Grace Hopper/ })).toBeVisible({ timeout: 15_000 });
+    await findGrace(ada, " ", 30);
     await ada.keyboard.press("Enter");
     await expect(panel(ada)).toHaveCount(0);
     await expect.poll(() => mentioned(ada, deck.id), { timeout: 20_000 })
@@ -359,8 +360,7 @@ test("Slides: @ in a table's cell mentions someone, and Undo takes it out of the
   const scale = 960 / width;
   await ada.mouse.dblclick(stage.x + (stage.width - 960) / 2 + table.left * scale + 20, stage.y + (stage.height - height * scale) / 2 + table.top * scale + 15);
   await ada.waitForTimeout(1000);
-  await ada.keyboard.type("see @gra", { delay: 30 });
-  await expect(panel(ada).getByRole("option", { name: /Grace Hopper/ })).toBeVisible({ timeout: 15_000 });
+  await findGrace(ada, "see ", 30);
   await ada.keyboard.press("Enter");
   await expect(panel(ada)).toHaveCount(0);
   await ada.mouse.click(stage.x + 1100, stage.y + 60);
@@ -384,8 +384,7 @@ for (const kind of ["doc", "sheet"] as const) test(`${kind === "doc" ? "Docs" : 
   await ada.waitForTimeout(1000);
   await ada.mouse.dblclick(stage.x + shape.x, stage.y + shape.y);
   await ada.waitForTimeout(1000);
-  await ada.keyboard.type("see @gra", { delay: 30 });
-  await expect(panel(ada).getByRole("option", { name: /Grace Hopper/ })).toBeVisible({ timeout: 15_000 });
+  await findGrace(ada, "see ", 30);
   await ada.keyboard.press("Enter");
   await expect(panel(ada)).toHaveCount(0);
   await ada.keyboard.type("ok", { delay: 30 });

@@ -142,6 +142,15 @@ test.describe("Captures from Chat's composer (CP1: CHAT-163 to CHAT-173)", () =>
       const capture = ada.getByTestId("chat-capture");
       await expect(capture.getByRole("button", { name: "Screenshot", exact: true })).toBeVisible();
       await expect(capture.getByRole("button", { name: "More ways to capture" })).toBeVisible();
+      const [scissors, arrow, video] = await ada.locator(".ch-capture button > svg, .ch-video-message > svg").evaluateAll(icons => icons.map(icon => {
+        const box = icon.getBoundingClientRect();
+        return { x: box.x + box.width / 2, y: box.y + box.height / 2, width: getComputedStyle(icon).width };
+      }));
+      expect(scissors.width).toBe("20px");
+      expect(scissors.y).toBe(arrow.y);
+      expect(Math.abs(arrow.x - scissors.x)).toBe(20);
+      expect(video.y).toBe(arrow.y);
+      expect(Math.abs(video.x - arrow.x)).toBe(32);
       // Google Chat's own buttons keep their order; the capture button stands after them and before the microphone.
       const order = await ada.locator(".ch-tools").evaluate((row) => [...row.children].map((child) => child.getAttribute("aria-label") ?? child.querySelector("button")?.getAttribute("aria-label") ?? child.className));
       expect(order.indexOf("Screenshot")).toBeGreaterThan(order.indexOf("Add from Drive"));

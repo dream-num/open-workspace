@@ -26,7 +26,22 @@ const thread = (page: Page) => page.getByRole("complementary", { name: "Thread" 
 const main = (page: Page) => page.locator(".ch-main");
 const message = (scope: Page | Locator, text: string) => scope.getByRole("article", { name: /^Message from / }).filter({ hasText: text });
 const field = (page: Page) => page.getByRole("textbox", { name: "Message", exact: true });
-const microphone = (scope: Locator) => scope.getByRole("button", { name: "Start voice input" });
+const microphone = (scope: Locator) => scope.getByRole("button", { name: "Record a voice message" });
+const dictate = (scope: Locator) => scope.getByRole("button", { name: "Dictate", exact: true });
+const chooseVoice = (scope: Locator) => scope.getByRole("button", { name: "Choose voice input", exact: true });
+async function selectMode(scope: Locator, mode: "record" | "dictate") {
+  await chooseVoice(scope).click();
+  const menu = scope.getByRole("dialog", { name: "Choose voice input" });
+  const record = menu.getByRole("button", { name: /^Voice message/ });
+  const text = menu.getByRole("button", { name: /^Dictate/ });
+  await expect(record).toContainText("Record audio to send");
+  await expect(text).toContainText("Turn speech into editable text");
+  await expect(menu.locator('button[aria-pressed="true"]')).toHaveCount(1);
+  await (mode === "record" ? record : text).click();
+  await expect(menu).toBeHidden();
+  await expect(mode === "record" ? microphone(scope) : dictate(scope)).toBeVisible();
+  await expect(mode === "record" ? dictate(scope) : microphone(scope)).toHaveCount(0);
+}
 const listening = (scope: Locator) => scope.locator(".ow-voice-status");
 const words = (scope: Locator) => scope.locator(".ow-voice-words");
 const sendButton = (scope: Locator) => scope.getByRole("button", { name: "Send message", exact: true });
@@ -92,15 +107,15 @@ test.afterAll(async () => {
   await closeAccounts(accounts ?? []);
 });
 
-/** Taps the microphone of a composer and speaks until the first words are shown. */
+/** Starts dictation in a composer and speaks until the first words are shown. */
 async function speak(scope: Locator, text: string) {
   await hears(text);
-  await microphone(scope).click();
+  await dictate(scope).click();
   await expect(listening(scope)).toHaveText("Listening");
   await expect(words(scope)).not.toBeEmpty({ timeout: 15_000 });
 }
 
-test("VAT-04 and VAT-09: what is said in a thread is sent there as a typed reply is; with voice input turned off for Chat the microphone says why and the server refuses", async () => {
+test("VAT-04 and VAT-09: dictation drafts a thread reply and turning it off leaves the recorder available", async () => {
   test.setTimeout(180_000);
   const [hedy, ada, grace] = accounts;
   const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: `Voice ${Date.now()}`, people: [ids.grace] });
@@ -108,26 +123,36 @@ test("VAT-04 and VAT-09: what is said in a thread is sent there as a typed reply
   await openConversation(ada, room.id);
   await openConversation(grace, room.id);
 
-  // On a computer the microphone stands with the row's other buttons, before Send, the size they are (VOI-031).
+  // Recording is the default. Picking a mode changes the primary action without starting capture.
   const mic = microphone(main(grace));
-  await expect(mic).toHaveAttribute("aria-disabled", "false");
-  await expect(mic).toHaveAttribute("title", /^Start voice input \((Ctrl|⌘)\+Shift\+S\)$/);
-  await expect(mic).toHaveCSS("width", "40px");
+  await expect(main(grace).getByLabel(/Voice input settings|Microphone settings/)).toHaveCount(0);
+  await expect(chooseVoice(main(grace))).toBeVisible();
+  await expect(dictate(main(grace))).toHaveCount(0);
+  await expect(mic).toHaveCSS("width", "32px");
   await expect(mic).toHaveCSS("height", "40px");
   const [micBox, sendBox] = await Promise.all([mic.boundingBox(), sendButton(main(grace)).boundingBox()]);
   expect(Math.round(micBox!.y)).toBe(Math.round(sendBox!.y));
   expect(micBox!.x).toBeLessThan(sendBox!.x);
 
-  // Grace opens the thread and speaks into its composer; finishing sends, with no second step (VOI-002).
+  await selectMode(main(grace), "dictate");
+  await expect(dictate(main(grace))).toHaveAttribute("title", /^Dictate \((Ctrl|⌘)\+Shift\+S\)$/);
+  await openConversation(grace, room.id);
+  await expect(dictate(main(grace))).toBeVisible();
+  // Even an existing auto-send preference cannot post a dictated reply.
+  await call(grace, "models.voice.set", { use: "chat.voice", ending: "send" });
   await message(timeline(grace), "When do we ship?").hover();
   await message(timeline(grace), "When do we ship?").getByRole("button", { name: "More options" }).click();
   await message(timeline(grace), "When do we ship?").getByRole("menuitem", { name: "Reply in thread" }).click();
   await expect(thread(grace)).toBeVisible();
   await speak(thread(grace), "We ship on Friday.");
-  // While it listens the row is the voice input's: its Send is the one Send.
+  await expect(thread(grace).getByRole("button", { name: "Send transcript" })).toHaveCount(0);
   await expect(sendButton(thread(grace))).toBeHidden();
   await expect(thread(grace).getByRole("button", { name: "Stop voice input" })).toHaveAttribute("aria-pressed", "true");
-  await thread(grace).getByRole("button", { name: "Send transcript" }).click();
+  await thread(grace).getByRole("button", { name: "Stop voice input" }).click();
+  const reply = thread(grace).getByRole("textbox", { name: "Reply in thread", exact: true });
+  await expect(reply).toHaveValue("We ship on Friday.");
+  await expect(message(thread(grace), "We ship on Friday.")).toHaveCount(0);
+  await sendButton(thread(grace)).click();
   await expect(message(thread(grace), "We ship on Friday.")).toBeVisible();
   await expect(thread(grace).getByRole("textbox", { name: "Reply in thread", exact: true })).toHaveValue("");
   // Ada reads it in that thread, a message like any other: text, by Grace, with nothing that says it was spoken.
@@ -153,29 +178,32 @@ test("VAT-04 and VAT-09: what is said in a thread is sent there as a typed reply
   await use(hedy, "chat.voice", { enabled: false });
   try {
     await openConversation(grace, room.id);
-    const off = microphone(main(grace));
-    await expect(off).toHaveAttribute("aria-disabled", "true");
-    await expect(off).toHaveAttribute("title", /Voice input is turned off for Chat voice input in your organization/);
-    // The button is there and says why; pressed all the same, it starts nothing.
-    await off.click({ force: true });
+    await expect(microphone(main(grace))).toBeEnabled();
+    await expect(chooseVoice(main(grace))).toHaveCount(0);
+    await expect(dictate(main(grace))).toHaveCount(0);
+    await field(grace).press("Control+Shift+s");
     await expect(main(grace).getByRole("button", { name: "Stop voice input" })).toHaveCount(0);
+    await microphone(main(grace)).click();
+    await expect(main(grace).locator(".ch-rec-status")).toHaveText("Recording");
+    await main(grace).getByRole("button", { name: "Delete recording" }).click();
     const refused = await grace.request.post(api("models/voice/sessions"), { data: { use: "chat.voice" } });
     expect([refused.status(), (await refused.json()).detail]).toEqual([403, { voice: "off", resolution: "not_enabled" }]);
     // Copilot's microphone is another use: it still listens.
     expect((await call<{ state: string }>(grace, "models.voice.get", { use: "copilot.voice" })).state).toBe("ready");
     expect((await grace.request.post(api("models/voice/sessions"), { data: { use: "copilot.voice" } })).status()).toBe(200);
     // Typing is as it was.
-    await field(grace).fill("Typed while the microphone is off");
+    await field(grace).fill("Typed while dictation is off");
     await field(grace).press("Enter");
-    await expect(message(timeline(ada), "Typed while the microphone is off")).toBeVisible();
+    await expect(message(timeline(ada), "Typed while dictation is off")).toBeVisible();
   } finally {
     await use(hedy, "chat.voice", { enabled: true });
   }
-  await microphone(main(grace)).focus();
-  await expect(microphone(main(grace))).toHaveAttribute("aria-disabled", "false");
+  await grace.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(dictate(main(grace))).toBeVisible();
+  await selectMode(main(grace), "record");
 });
 
-test("VAT-15: on a phone the microphone stands where Send is; hold, speak and release sends; locked, releasing does not end it until Send; a slide away sends nothing", async () => {
+test("VAT-15: on a phone the recorder replaces Send while empty and dictation gestures only draft or cancel", async () => {
   test.setTimeout(180_000);
   const [, ada, grace] = accounts;
   const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: `Phone ${Date.now()}`, people: [ids.grace] });
@@ -187,24 +215,32 @@ test("VAT-15: on a phone the microphone stands where Send is; hold, speak and re
     const scope = main(grace);
     const mic = microphone(scope);
     // The send button is a microphone while the composer is empty and the send button once it has text (VOI-031).
+    await expect(chooseVoice(scope)).toBeVisible();
     await expect(mic).toBeVisible();
-    await expect(mic).toHaveAttribute("aria-disabled", "false");
+    await expect(dictate(scope)).toHaveCount(0);
     await expect(sendButton(scope)).toBeHidden();
     // A target for a finger, at the end of the row (decision 0062).
     await expect(mic).toHaveCSS("width", "48px");
     await expect(mic).toHaveCSS("height", "48px");
-    const [row, box] = await Promise.all([scope.locator(".ch-tools").boundingBox(), mic.boundingBox()]);
+    const [row, box] = await Promise.all([scope.locator(".ch-tools").boundingBox(), chooseVoice(scope).boundingBox()]);
     expect(row!.x + row!.width - (box!.x + box!.width)).toBeLessThanOrEqual(12);
+    await selectMode(scope, "dictate");
     await field(grace).fill("Typed");
     await expect(sendButton(scope)).toBeVisible();
-    await expect(mic).toBeHidden();
+    await expect(dictate(scope)).toBeVisible();
+    for (const width of [390, 360, 320]) {
+      await grace.setViewportSize({ width, height: 844 });
+      const [voice, send] = await Promise.all([dictate(scope).boundingBox(), sendButton(scope).boundingBox()]);
+      expect(voice!.y + voice!.height / 2).toBeCloseTo(send!.y + send!.height / 2, 0);
+    }
+    await grace.setViewportSize({ width: 390, height: 844 });
     await field(grace).fill("");
-    await expect(mic).toBeVisible();
+    await expect(sendButton(scope)).toBeHidden();
     expect(await grace.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 
     await touch.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
     const press = async () => {
-      const at = (await mic.boundingBox())!;
+      const at = (await dictate(scope).boundingBox())!;
       const point = { x: Math.round(at.x + at.width / 2), y: Math.round(at.y + at.height / 2) };
       await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
       await expect(listening(scope)).toHaveText("Listening");
@@ -213,15 +249,18 @@ test("VAT-15: on a phone the microphone stands where Send is; hold, speak and re
     };
     const release = () => touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
 
-    // Hold the microphone, speak, release: the message is sent.
+    // Releasing dictation keeps a draft even with an old auto-send preference.
+    await call(grace, "models.voice.set", { use: "chat.voice", ending: "send" });
     await hears("Running five minutes late.");
     await press();
     await release();
-    await expect(message(timeline(grace), "Running five minutes late.")).toBeVisible();
+    await expect(field(grace)).toHaveValue("Running five minutes late.");
+    await expect(message(timeline(ada), "Running five minutes late.")).toHaveCount(0);
+    await sendButton(scope).click();
     await expect(message(timeline(ada), "Running five minutes late.")).toBeVisible();
     await expect(field(grace)).toHaveValue("");
 
-    // A slide up locks the microphone open: letting go does not end it, Send does.
+    // Slide up to keep dictating until Stop.
     await hears("Start without me.");
     const held = await press();
     await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: held.x, y: held.y - 70 }] });
@@ -231,7 +270,10 @@ test("VAT-15: on a phone the microphone stands where Send is; hold, speak and re
     await expect(listening(scope)).toHaveText("Listening");
     await expect(message(timeline(ada), "Start without me.")).toHaveCount(0);
     await touch.send("Emulation.setTouchEmulationEnabled", { enabled: false });
-    await scope.getByRole("button", { name: "Send transcript" }).click();
+    await scope.getByRole("button", { name: "Stop and review transcript" }).click();
+    await expect(field(grace)).toHaveValue("Start without me.");
+    await expect(message(timeline(ada), "Start without me.")).toHaveCount(0);
+    await sendButton(scope).click();
     await expect(message(timeline(grace), "Start without me.")).toBeVisible();
     await expect(message(timeline(ada), "Start without me.")).toBeVisible();
 
@@ -245,6 +287,8 @@ test("VAT-15: on a phone the microphone stands where Send is; hold, speak and re
     await expect(field(grace)).toHaveValue("");
     await grace.waitForTimeout(600);
     await expect(message(timeline(ada), "Never mind this one.")).toHaveCount(0);
+    await touch.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+    await selectMode(scope, "record");
   } finally {
     await touch.send("Emulation.setTouchEmulationEnabled", { enabled: false }).catch(() => {});
     await touch.detach().catch(() => {});
@@ -263,17 +307,11 @@ test("VAT-17: a voice message is recorded, heard, recorded again and sent; membe
   const scope = main(grace);
   const clip = (page: Page) => timeline(page).getByRole("group", { name: "Voice message" });
   try {
-    // In the microphone's menu Grace chooses what it sends; the choice is remembered on this device (VOI-034).
-    await scope.getByLabel("Voice input settings").click();
-    const choice = scope.getByLabel("The microphone sends");
-    await expect(choice).toHaveValue("text");
-    await choice.selectOption("message");
-    const record = scope.getByRole("button", { name: "Record a voice message" });
+    const record = microphone(scope);
+    await expect(chooseVoice(scope)).toBeVisible();
     await expect(record).toBeVisible();
-    await openConversation(grace, room.id);
-    await expect(record).toBeVisible();
-    await expect(microphone(scope)).toHaveCount(0);
-    await expect(record).toHaveCSS("width", "40px");
+    await expect(dictate(scope)).toHaveCount(0);
+    await expect(record).toHaveCSS("width", "32px");
 
     // Record, with a meter and a timer; stop, and listen to it before anything is sent (VOI-033).
     const status = scope.locator(".ch-rec-status");
@@ -361,23 +399,17 @@ test("VAT-17: a voice message is recorded, heard, recorded again and sent; membe
     await own.getByRole("button", { name: "More options" }).click();
     await expect(own.getByRole("menuitem", { name: "Delete", exact: true })).toBeVisible();
 
-    // The organization turns voice messages off, apart from voice input: the microphone is the voice input's again,
-    // and its menu says why the other choice is not offered (VOI-033, VOI-010).
+    // Recording and dictation follow separate organization settings.
     await setting(hedy, "chat.voiceMessages", false);
     await openConversation(grace, room.id);
-    await expect(microphone(scope)).toBeVisible();
+    await expect(dictate(scope)).toBeVisible();
     await expect(record).toHaveCount(0);
-    await scope.getByLabel("Voice input settings").click();
-    // Playwright asks an option's state of its select, which is enabled: the option's own property is what is meant.
-    await expect(scope.getByRole("option", { name: "A voice message" })).toHaveJSProperty("disabled", true);
-    await expect(scope.getByText("Your organization has turned voice messages off.")).toBeVisible();
+    await expect(chooseVoice(scope)).toHaveCount(0);
     // What was sent before is still there to be played.
     await expect(clip(grace)).toHaveCount(1);
   } finally {
     await setting(hedy, "chat.voiceMessages", true);
     await ada.setViewportSize({ width: 1440, height: 900 });
-    // Grace's microphone sends text again, for the cases after this one.
-    await grace.evaluate(() => { for (const key of Object.keys(localStorage)) if (key.startsWith("open-workspace.chat.microphone.")) localStorage.removeItem(key); });
   }
 });
 
@@ -422,7 +454,7 @@ async function recognizerOnDevice(page: Page) {
 }
 const say = (page: Page, text: string, final = false) => page.evaluate(({ text, final }) => (window as unknown as { fixtureSpeech: Fixture }).fixtureSpeech.current!.say(text, final), { text, final });
 
-test("VAT-11: in an encrypted conversation the microphone is disabled with the reason where only the server may listen; with the device allowed, speech is recognized there and no audio reaches the server", async ({ browser }) => {
+test("VAT-11: in an encrypted conversation dictation is hidden where only the server may listen; with the device allowed, speech is recognized there and no audio reaches the server", async ({ browser }) => {
   test.setTimeout(180_000);
   const [hedy, ada] = accounts;
   const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: `Sealed ${Date.now()}`, people: [ids.grace] });
@@ -438,28 +470,20 @@ test("VAT-11: in an encrypted conversation the microphone is disabled with the r
       await route.fulfill({ response, json: { ...await response.json(), encrypted: true } });
     });
     const scope = main(grace);
-    const mic = microphone(scope);
+    const mic = dictate(scope);
 
-    // Only the server's engines are allowed: the microphone says why it cannot listen, and the server refuses a session.
     await setting(hedy, "models.voice.onDevice", false);
     await openConversation(grace, room.id);
-    await expect(mic).toHaveAttribute("aria-disabled", "true");
-    await expect(mic).toHaveAttribute("title", /end-to-end encrypted.*does not allow recognition on the device/);
-    await mic.click({ force: true });
-    await expect(scope.getByRole("button", { name: "Stop voice input" })).toHaveCount(0);
+    await expect(mic).toHaveCount(0);
+    await expect(microphone(scope)).toHaveCount(0);
     const refused = await grace.request.post(api("models/voice/sessions"), { data: { use: "chat.voice", encrypted: true, recognizers: ["device"] } });
     expect([refused.status(), (await refused.json()).detail]).toEqual([403, { voice: "device_only" }]);
-    // A recording could not be kept encrypted yet, so a voice message is not offered here.
-    await scope.getByLabel("Voice input settings").click();
-    // Playwright asks an option's state of its select, which is enabled: the option's own property is what is meant.
-    await expect(scope.getByRole("option", { name: "A voice message" })).toHaveJSProperty("disabled", true);
-    await expect(scope.getByText("Voice messages are not sent in an end-to-end encrypted conversation yet.")).toBeVisible();
 
     // The organization allows engines on the device: the page listens there, and says so.
     await setting(hedy, "models.voice.onDevice", true);
     await fetch(`http://127.0.0.1:${speech.port}/stub/reset`, { method: "POST" });
     await openConversation(grace, room.id);
-    await expect(mic).toHaveAttribute("aria-disabled", "false");
+    await expect(dictate(scope)).toBeVisible();
     const requests: { path: string; type: string; body: string }[] = [];
     const sockets: string[] = [];
     grace.on("request", (request) => {
@@ -472,7 +496,10 @@ test("VAT-11: in an encrypted conversation the microphone is disabled with the r
     await say(grace, "The keys are");
     await expect(words(scope)).toHaveText("The keys are");
     await say(grace, "The keys are in the vault.", true);
-    await scope.getByRole("button", { name: "Send transcript" }).click();
+    await scope.getByRole("button", { name: "Stop and review transcript" }).click();
+    await expect(field(grace)).toHaveValue("The keys are in the vault.");
+    await expect(message(timeline(ada), "The keys are in the vault.")).toHaveCount(0);
+    await sendButton(scope).click();
     // The words arrive as the text message they became, for every member.
     await expect(message(timeline(grace), "The keys are in the vault.")).toBeVisible();
     await expect(message(timeline(ada), "The keys are in the vault.")).toBeVisible();
@@ -490,7 +517,7 @@ test("VAT-11: in an encrypted conversation the microphone is disabled with the r
     // The audit says that the session ran, on the device, and how it ended; it has neither audio nor words to say.
     const sessions = await call<{ operation: { use: string; engine: string; ending: string } }[]>(hedy, "admin.audit.list", { capability: "models.voice.session" });
     const session = sessions.find((entry) => entry.operation.engine === "device");
-    expect([session?.operation.use, session?.operation.ending]).toEqual(["chat.voice", "sent"]);
+    expect([session?.operation.use, session?.operation.ending]).toEqual(["chat.voice", "reviewed"]);
     expect(JSON.stringify(sessions)).not.toContain("vault");
   } finally {
     await setting(hedy, "models.voice.onDevice", true);

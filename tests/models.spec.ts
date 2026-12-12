@@ -56,8 +56,8 @@ const summarize = (request: APIRequestContext, text = "The team agreed to ship o
 
 async function openAiModels(page: Page) {
   await page.goto("/#/admin");
-  await openAdminPage(page, "Apps", "AI & knowledge", "AI models");
-  await expect(page.getByRole("heading", { name: "AI models", level: 1 })).toBeVisible();
+  await openAdminPage(page, "Apps", "AI & knowledge", "AI models and policies");
+  await expect(page.getByRole("heading", { name: "AI models and policies", level: 1 })).toBeVisible();
 }
 const tab = (page: Page, name: string) => page.getByRole("tab", { name, exact: true });
 
@@ -237,7 +237,7 @@ test("a feature turned off is shown off with the reason, and its capability is n
   await toggle.click();
   await expect(toggle).not.toBeChecked();
   await expect(summaries).toContainText("Off");
-  const reason = "Test summaries is turned off for your organization. An administrator can turn it on in Admin › Apps › AI models › Features.";
+  const reason = "Test summaries is turned off for your organization. An administrator can turn it on in Admin › Apps › AI models and policies › Features.";
 
   // Programs see the same: the capability is not ready, says why, is refused, and MCP does not list it.
   const catalog = await (await request.get(`${SERVER}/workspace-api/capabilities`)).json() as { id: string; availability: object }[];

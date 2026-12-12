@@ -86,8 +86,8 @@ test("Roles is the first tab, hides Images in when Main model supports vision, p
 
   // Opening Admin › Apps › AI models lands on Roles as the first tab (before Connections).
   await page.goto("/#/admin/p/models.ai");
-  await expect(page.getByRole("heading", { name: "AI models", level: 1 })).toBeVisible();
-  const allTabs = page.getByRole("tablist", { name: "AI models" }).getByRole("tab");
+  await expect(page.getByRole("heading", { name: "AI models and policies", level: 1 })).toBeVisible();
+  const allTabs = page.getByRole("tablist", { name: "AI models and policies" }).getByRole("tab");
   await expect(allTabs.nth(0)).toHaveText("Roles");
   await expect(allTabs.nth(0)).toHaveAttribute("aria-selected", "true");
   await expect(allTabs.nth(1)).toHaveText("Connections");

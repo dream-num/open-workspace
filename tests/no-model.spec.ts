@@ -78,8 +78,8 @@ test("an outside agent makes a sheet where no model is configured; Copilot says 
 
     // Admin › AI models: no call was made, and this month's cost is nothing on every line (AGP-073).
     await visit(hedy, "#/admin");
-    await openAdminPage(hedy, "Apps", "AI & knowledge", "AI models");
-    await expect(hedy.getByRole("heading", { name: "AI models", level: 1 })).toBeVisible();
+    await openAdminPage(hedy, "Apps", "AI & knowledge", "AI models and policies");
+    await expect(hedy.getByRole("heading", { name: "AI models and policies", level: 1 })).toBeVisible();
     await hedy.getByRole("tab", { name: "Usage", exact: true }).click();
     await expect(hedy.getByText("No model has been called yet.", { exact: true })).toBeVisible();
     await expect(hedy.getByText("Outside agents bring their own models", { exact: false })).toBeVisible();
@@ -136,15 +136,15 @@ test("BP70 Part P.3 without a model: AI pages/tabs hidden, approval due today P0
     // 2. Admin nav hides Processes, Skills, Workspace Agent, Setup help; AI models hides Roles, Learning, Releases tabs.
     await visit(hedy, "#/admin");
     const adminNav = await expandAdmin(hedy, "Apps", "AI & knowledge");
-    await expect(adminNav.getByRole("link", { name: "AI models", exact: true })).toBeVisible();
+    await expect(adminNav.getByRole("link", { name: "AI models and policies", exact: true })).toBeVisible();
     await expect(adminNav.getByRole("link", { name: "Processes", exact: true, includeHidden: true })).toHaveCount(0);
     await expect(adminNav.getByRole("link", { name: "Skills", exact: true, includeHidden: true })).toHaveCount(0);
     await expect(adminNav.getByRole("link", { name: "Workspace Agent", exact: true, includeHidden: true })).toHaveCount(0);
     await expect(adminNav.getByRole("link", { name: "Setup help", exact: true, includeHidden: true })).toHaveCount(0);
 
-    await adminNav.getByRole("link", { name: "AI models", exact: true }).click();
-    await expect(hedy.getByRole("heading", { name: "AI models", level: 1 })).toBeVisible();
-    const tablist = hedy.getByRole("tablist", { name: "AI models" });
+    await adminNav.getByRole("link", { name: "AI models and policies", exact: true }).click();
+    await expect(hedy.getByRole("heading", { name: "AI models and policies", level: 1 })).toBeVisible();
+    const tablist = hedy.getByRole("tablist", { name: "AI models and policies" });
     await expect(tablist.getByRole("tab", { name: "Connections", exact: true })).toBeVisible();
     await expect(tablist.getByRole("tab", { name: "Models", exact: true })).toBeVisible();
     await expect(tablist.getByRole("tab", { name: "Features", exact: true })).toBeVisible();

@@ -223,7 +223,7 @@ interface Call {
   signal?: AbortSignal;
 }
 
-const ON_A_PAGE = "Admin › Apps › AI models › Features";
+const ON_A_PAGE = "Admin › Apps › AI models and policies › Features";
 /** The audit log's name for a call of a model refused before it was queued (A2). */
 export const CALL_AUDIT = "models.call";
 const nameOf = (use: DeclaredUse) => `${use.declaration.label} (${use.declaration.id})`;

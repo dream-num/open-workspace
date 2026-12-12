@@ -51,7 +51,7 @@ export const FEATURES_WITHHELD = "models.features.withheld";
 
 export const featureSettings: ServerConfigDefinition[] = [{
   key: FEATURES_WITHHELD, version: 1, type: "list", label: "AI features not offered",
-  description: "AI features, by id (such as copilot.assistant), that no organization of this deployment may turn on. One that is on stops serving. Every other feature is each organization's to turn on in Admin › Apps › AI models › Features.",
+  description: "AI features, by id (such as copilot.assistant), that no organization of this deployment may turn on. One that is on stops serving. Every other feature is each organization's to turn on in Admin › Apps › AI models and policies › Features.",
   default: [], scopes: [], effect: "live", minimumItems: 0,
 }];
 
@@ -65,7 +65,7 @@ export function declaredFeatures(manifests: readonly Pick<ModuleManifest, "id" |
 
 /** Who changed a feature in the step that introduced features. */
 export const UPGRADE = "upgrade";
-const PAGE = "Admin › Apps › AI models › Features";
+const PAGE = "Admin › Apps › AI models and policies › Features";
 /** The usage a feature shows: its calls of the last 30 days, the period Google's Gemini reports count by default. */
 const USAGE_DAYS = 30;
 

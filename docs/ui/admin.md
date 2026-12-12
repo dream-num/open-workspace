@@ -18,7 +18,7 @@ At 1440×900 the workspace uses a 272 px rail, a 16 px end inset, a 4 px selecti
 
 The panel width controls the layout when the navigation rail is open. At 680 px of available space or less, the organization actions follow the introduction. At 760 px or less, users, roles, queues and audit entries use stacked records. At a 768 px viewport the department introduction has 416 px available, up from 28 px. Queue names go above the waiting, running and failed counts.
 
-The report notice uses the minimum group size supplied by the report. App access control checks the capability catalog before requesting clients or service accounts. An unavailable catalog offers a retry. An installation with neither list explains why the actions are absent.
+The report notice uses the minimum group size supplied by the report. App access control checks the capability catalog before requesting clients or service accounts. An unavailable catalog offers a retry. When the service account list is unavailable, the Service accounts heading and an explanation remain visible. Only a deployment that offers the list shows the create action.
 
 Users and Audit and investigation keep the desktop tables. On a phone the same rows wrap into records with 16 px padding, the status beside the name or time and the actions below. At 390 × 844 the Users introduction has 358 px for the text, up from 72 px. Import and Invite follow it.
 
@@ -63,7 +63,7 @@ The workspace's AI model settings were built with A1 on 2026-11-22; Features and
 
 | Part | Google Admin console | Here |
 | --- | --- | --- |
-| Where | Apps › Google Workspace › Gemini (generative AI), and a service's settings rows for its AI features | Apps › AI models, one page after the services' settings |
+| Where | Apps › Google Workspace › Gemini (generative AI), and a service's settings rows for its AI features | Apps › AI & knowledge › AI models and policies, one page after the services' settings |
 | Layout | A service's page: settings as rows of a card, a row opening to change it | Tabs under the heading, 48 px high with a 3 px underline on the chosen one: Connections, Models, Features, Policies, Usage. Tables on the console's card (`ad-table`), switches and buttons of the console's rows |
 | Connections | Not there: Google runs its own models | A table with the name and address, the provider, the region, whether data leaves the company, whether a key is set, and the last test (working with its count of models, or the reason it failed); Add connection opens a dialog with the provider, name, address, key and region, and "Runs on our own machines"; each row has Test, Edit and Remove |
 | Models | Not there | A table with what each model can do as chips, its price per million tokens, whether its data leaves the company, a switch, and Edit for capabilities and price |

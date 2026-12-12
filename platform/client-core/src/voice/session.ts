@@ -36,7 +36,7 @@ const DEVICE_START_MS = 10_000;
  * leaves the latest recognized words for review. With an engine on the device nothing heard and nothing recognized
  * leaves the page: the server is asked to start the session and told how it ended, and that is all (V4).
  */
-export function listen(request: VoiceSessionRequest, events: ListeningEvents, input?: MediaStreamTrack): ListeningSession {
+export function listen({ reviewOnly, ...request }: VoiceSessionRequest & { reviewOnly?: boolean }, events: ListeningEvents, input?: MediaStreamTrack): ListeningSession {
   const lifetime = new AbortController();
   let microphone: Microphone | undefined;
   let socket: WebSocket | undefined;
@@ -51,7 +51,8 @@ export function listen(request: VoiceSessionRequest, events: ListeningEvents, in
   let stopping = false;
   let captureEnded = false;
   let stopSent = false;
-  let ending: VoiceEnding | undefined;
+  // A draft-only composer must also override saved defaults on silence and early completion.
+  let ending: VoiceEnding | undefined = reviewOnly ? "review" : undefined;
   let bytes = 0;
   let lastVoice = 0;
   let voiced = false;
@@ -108,7 +109,7 @@ export function listen(request: VoiceSessionRequest, events: ListeningEvents, in
   }
   function stop(how?: VoiceEnding) {
     if (terminal || stopping) return;
-    ending = how ?? grant?.ending;
+    ending = reviewOnly ? "review" : how ?? grant?.ending;
     stopping = true;
     events.phase("transcribing");
     if (!microphone) {

@@ -133,14 +133,13 @@ async function startHarness(t: TestContext, engine: "sqlite" | "postgres") {
 
   const mailProc = spawn(
     process.execPath,
-    [fileURLToPath(new URL("../../../tests/support/jmap-server.mjs", import.meta.url))],
+    [fileURLToPath(new URL("../../../tests/support/native-mail-server.mjs", import.meta.url))],
     {
       env: {
         ...process.env,
         PORT: "0",
-        JMAP_SEED: "1",
-        JMAP_SEED_ACCOUNTS: "grace",
-        STALWART_RECOVERY_ADMIN: `admin:${jwtKey}`,
+        NATIVE_MAIL_SEED: "1",
+        NATIVE_MAIL_SECRET: jwtKey,
       },
       stdio: ["ignore", "pipe", "inherit"],
     },
@@ -152,6 +151,11 @@ async function startHarness(t: TestContext, engine: "sqlite" | "postgres") {
   });
   const [mailLine] = (await once(createInterface({ input: mailProc.stdout! }), "line")) as [string];
   const mailEndpoint = /http:\/\/\S+/.exec(mailLine)![0];
+  await fetch(`${mailEndpoint}/internal/v1/mailboxes`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${jwtKey}`, "content-type": "application/json", "x-workspace-id": "default" },
+    body: JSON.stringify({ workspaceId: "default", address: "grace@openworkspace.test", displayName: "Grace" }),
+  });
 
   const stub = await startModelStub();
   t.after(() => stub.close());
@@ -279,12 +283,12 @@ for (const engine of ["sqlite", "postgres"] as const) {
     // BP93: Enable `ai.extraction` (default OFF) before testing BP92 forward-only evidence extraction.
     await okHttp("admin.featureSuites.set", { suiteId: "ai.extraction", enabled: true }, ada);
 
-    // Configure JMAP mail binding for Ada.
+    // Configure native mail binding for Ada.
     const adaMailbox = "alice@openworkspace.test";
     for (const [settingKey, value] of [
-      ["mail.stalwart.mode", "test"],
-      ["mail.stalwart.url", h.mailEndpoint],
-      ["mail.stalwart.secret", h.jwtKey],
+      ["mail.native.mode", "test"],
+      ["mail.native.url", h.mailEndpoint],
+      ["mail.native.secret", h.jwtKey],
     ] as const) {
       await okHttp("admin.setting.change", { key: settingKey, value, expectedVersion: 0 }, ada);
     }

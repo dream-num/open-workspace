@@ -24,7 +24,7 @@ const copy = {
   },
 } as const;
 
-/** A local-only installation can place the same message in its own Stalwart without enabling outside mail. */
+/** A local-only installation can place the same message in its own native mail server without enabling outside mail. */
 export function welcomeNewMailboxes(events: Events, options: {
   page: string; memberships: Memberships; repository: MailRepository; settings: MailSettings; tasks: Tasks; sender?: OutboundMail; localize?: LocalizationResolver;
   deliverLocal(workspace: string, address: string, id: string, message: { subject: string; text: string; language: string }, retry: boolean): Promise<void>;
@@ -36,7 +36,7 @@ export function welcomeNewMailboxes(events: Events, options: {
       options.memberships.of(user).then(entries => entries.find(entry => entry.id === workspace)),
       options.repository.bindings(workspace, user),
     ]);
-    const own = bindings.find(binding => binding.provider === "stalwart" && binding.state === "active" && (!binding.kind || binding.kind === "personal"));
+    const own = bindings.find(binding => binding.provider === "native" && binding.state === "active" && (!binding.kind || binding.kind === "personal"));
     if (member && own && !await options.repository.sharedMailbox(workspace, own.address)) return { member, address: own.address };
   }
   options.tasks.defineQueue({ name: kind, concurrency: 2, timeoutMs: 60_000, maxWaiting: 100_000, maxWaitingPerOrganization: 10_000, organizationShare: 1 });

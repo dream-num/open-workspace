@@ -139,7 +139,7 @@ For a self-contained local trial with internal mailboxes between members:
 ows add mail --test --data ./workspace-data
 ```
 
-Restart `ows start --lan-https --port 3443 --data ./workspace-data` so the local Stalwart test server starts alongside the workspace, or connect your own internal Stalwart instance in **Admin › Apps › Mail** ([workspace-mail.md](workspace-mail.md)).
+Restart `ows start --lan-https --port 3443 --data ./workspace-data` so the local `open-workspace-mail` test server starts alongside the workspace, or connect your own internal `open-workspace-mail` instance in **Admin › Apps › Mail** ([workspace-mail.md](workspace-mail.md)).
 
 ### Local-network Meet calls
 

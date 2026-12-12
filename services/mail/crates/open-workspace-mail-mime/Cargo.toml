@@ -1,0 +1,13 @@
+[package]
+name = "open-workspace-mail-mime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+chrono.workspace = true
+mail-builder.workspace = true
+mail-parser.workspace = true
+open-workspace-mail-model.workspace = true
+uuid.workspace = true

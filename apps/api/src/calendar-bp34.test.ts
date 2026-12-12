@@ -20,12 +20,12 @@ import { accountsServer, type Headers } from "./testing.ts";
 const MODULES = "files,drive,organization,authorization,admin,localization,models,mail,calendar";
 const MAIL_SECRET = "bp34-mail-secret";
 const MODEL_KEY = "stub-key-for-tests";
-const jmapStandIn = fileURLToPath(new URL("../../../tests/support/jmap-server.mjs", import.meta.url));
+const mailStandIn = fileURLToPath(new URL("../../../tests/support/native-mail-server.mjs", import.meta.url));
 const modelStandIn = fileURLToPath(new URL("../../../tests/support/model-stub.mjs", import.meta.url));
 
-async function launchJmap(context: TestContext) {
-  const child = spawn(process.execPath, [jmapStandIn], {
-    env: { ...process.env, PORT: "0", JMAP_SEED: "1", STALWART_RECOVERY_ADMIN: `admin:${MAIL_SECRET}` },
+async function launchMail(context: TestContext) {
+  const child = spawn(process.execPath, [mailStandIn], {
+    env: { ...process.env, PORT: "0", NATIVE_MAIL_SEED: "1", NATIVE_MAIL_SECRET: MAIL_SECRET },
     stdio: ["ignore", "pipe", "inherit"],
   });
   context.after(async () => { const closed = once(child, "exit"); child.kill(); await closed; });
@@ -47,7 +47,7 @@ after(async () => { await pgServer?.stop(); });
 
 for (const engine of ["sqlite", "postgres"] as const) {
   test(`${engine}: BP34 calendar parity — rooms/resources, working locations/OOO, Time Insights, shared team calendars, events from Mail, AI scheduling over HTTP and MCP`, async (t) => {
-    const jmapUrl = await launchJmap(t);
+    const mailUrl = await launchMail(t);
     const stub = await launchModelStub(t);
     const app = await accountsServer(t, {
       WORKSPACE_MODULES: MODULES,
@@ -312,10 +312,10 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.ok((await published("calendar.subscription.changed")).length >= 2);
 
     /* ---- 5. Events automatically from Mail ---- */
-    // Connect local Stalwart stand-in and bind alice@openworkspace.test to Grace.
-    await setSetting("mail.stalwart.mode", "test");
-    await setSetting("mail.stalwart.url", jmapUrl);
-    await setSetting("mail.stalwart.secret", MAIL_SECRET);
+    // Connect local native mail stand-in and bind alice@openworkspace.test to Grace.
+    await setSetting("mail.native.mode", "test");
+    await setSetting("mail.native.url", mailUrl);
+    await setSetting("mail.native.secret", MAIL_SECRET);
     await http("mail.admin.binding.set", { user: "grace", address: "alice@openworkspace.test", bound: true }, hedy);
 
     // Deliver 3 structured emails to Grace's mailbox via mail.inbound.receive:

@@ -6,7 +6,7 @@ import type { Mailbox } from "@open-workspace/mail-contracts";
 export type ListAction = "archive" | "trash" | "inbox" | "read" | "unread";
 
 export function rowActions(mailbox: Mailbox | undefined, view: string, unread: boolean): ListAction[] {
-  if (!mailbox?.rights.read || mailbox.state === "reconnect" || (mailbox.provider === "stalwart" && mailbox.kind === "delegated")) return [];
+  if (!mailbox?.rights.read || mailbox.state === "reconnect" || (mailbox.provider === "native" && mailbox.kind === "delegated")) return [];
   const available = (ability: "archive" | "trash") => mailbox.abilities?.some(entry => entry.ability === ability && entry.available);
   const actions: ListAction[] = [];
   if (view === "trash" || view === "spam" || view === "archive") {

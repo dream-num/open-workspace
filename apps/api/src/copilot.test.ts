@@ -1703,11 +1703,11 @@ copilotScenario("a spoken meeting task belongs to the connected employee and sur
   const matrix = createHomeserver({ jwtKey: secret, jwtIssuer: "open-workspace", jwtAudience: "open-workspace-chat" });
   const matrixPort = await matrix.listen(0);
   t.after(() => matrix.close());
-  const jmap = spawn(process.execPath, [fileURLToPath(new URL("../../../tests/support/jmap-server.mjs", import.meta.url))], {
-    env: { ...process.env, PORT: "0", JMAP_SEED: "1", STALWART_RECOVERY_ADMIN: "admin:" + secret }, stdio: ["ignore", "pipe", "inherit"],
+  const mailProc = spawn(process.execPath, [fileURLToPath(new URL("../../../tests/support/native-mail-server.mjs", import.meta.url))], {
+    env: { ...process.env, PORT: "0", NATIVE_MAIL_SEED: "1", NATIVE_MAIL_SECRET: secret }, stdio: ["ignore", "pipe", "inherit"],
   });
-  t.after(async () => { const closed = once(jmap, "exit"); jmap.kill(); await closed; });
-  const [line] = await once(createInterface({ input: jmap.stdout! }), "line") as [string];
+  t.after(async () => { const closed = once(mailProc, "exit"); mailProc.kill(); await closed; });
+  const [line] = await once(createInterface({ input: mailProc.stdout! }), "line") as [string];
   const mailUrl = /http:\/\/\S+/.exec(line)![0];
   const site = await accountsServer(t, { ...db, WORKSPACE_TESTING: "1", WORKSPACE_MODULES: MODULES + ",rtc,meet,automation,chat,mail,knowledge,exchange",
     WORKSPACE_CHAT_MATRIX_URL: `http://127.0.0.1:${matrixPort}`, WORKSPACE_CHAT_MATRIX_JWT_KEY: secret,
@@ -1727,7 +1727,7 @@ copilotScenario("a spoken meeting task belongs to the connected employee and sur
   };
   const mailbox = "alice@openworkspace.test";
   for (const [key, value] of [["mode", "test"], ["url", mailUrl], ["secret", secret]])
-    await ok("admin.setting.change", { key: "mail.stalwart." + key, value, expectedVersion: 0 }, admin);
+    await ok("admin.setting.change", { key: "mail.native." + key, value, expectedVersion: 0 }, admin);
   await ok("mail.admin.binding.set", { user: "employee", address: mailbox, bound: true }, admin);
   await ok("mail.message.send", { mailbox, to: [mailbox], subject: "Marzipan delivery time", text: "We can deliver on Tuesday." });
   await ok("office.document.create", { kind: "doc", name: "Marzipan estimates", text: "Marzipan requires blue granite." });

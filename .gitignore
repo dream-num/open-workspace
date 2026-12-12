@@ -14,3 +14,4 @@ workspace.features.json
 apps/api/src/modules.ts
 apps/web/src/apps/modules.ts
 apps/web/src/apps/admin.ts
+services/mail/target/

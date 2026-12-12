@@ -152,7 +152,7 @@ export default {
   },
   "workspace.mailBackupDir": {
     label: "邮件归档目录",
-    description: "可选的 Stalwart 邮件归档或备份目录，会在在线备份时一并纳入并在恢复时随工作区数据恢复。",
+    description: "可选的邮件归档或备份目录，会在在线备份时一并纳入并在恢复时随工作区数据恢复。",
   },
   "workspace.mcpAdministration": {
     label: "通过 MCP 管理",
@@ -169,6 +169,69 @@ export default {
   "workspace.modules": {
     label: "模块",
     description: "此服务器加载的模块；不设置则全部加载，none 表示一个都不加载。",
+  },
+  "workspace.nativeMail.clamavAddr": {
+    label: "ClamAV 地址",
+    description: "供 `open-workspace-mail` 使用的可选 ClamAV 辅助服务 TCP 或套接字地址。",
+  },
+  "workspace.nativeMail.endpoint": {
+    label: "原生邮件服务地址",
+    description: "工作区连接 `open-workspace-mail` 的地址（`unix:///...`、`http://...` 或 `https://...`）。",
+  },
+  "workspace.nativeMail.engine": {
+    label: "邮件引擎",
+    description: "自托管邮件引擎：`native`（`open-workspace-mail`）。",
+    options: {
+      native: "原生引擎",
+    },
+  },
+  "workspace.nativeMail.gatewayUrl": {
+    label: "原生邮件网关回调地址",
+    description: "`open-workspace-mail` 回调 `/internal/mail-gateway/v1/*` 时使用的基础 URL。",
+  },
+  "workspace.nativeMail.imapBind": {
+    label: "邮件 IMAP 监听地址",
+    description: "`open-workspace-mail` 监听 IMAP 连接的地址。",
+  },
+  "workspace.nativeMail.internalSecret": {
+    label: "原生邮件内部密钥",
+    description: "API 服务器与 `open-workspace-mail` 之间使用的共享 Bearer 密钥。",
+  },
+  "workspace.nativeMail.proxyProtocol": {
+    label: "邮件 PROXY 协议",
+    description: "`open-workspace-mail` 的外部监听器是否期待 HAProxy PROXY 协议标头。",
+  },
+  "workspace.nativeMail.rspamdFailMode": {
+    label: "Rspamd 失败策略",
+    description: "可选的 Rspamd 辅助服务不可达时的处理策略。",
+    options: {
+      open: "放行",
+      closed: "拒绝",
+    },
+  },
+  "workspace.nativeMail.rspamdUrl": {
+    label: "Rspamd 地址",
+    description: "供 `open-workspace-mail` 使用的可选 Rspamd 辅助服务 URL。",
+  },
+  "workspace.nativeMail.smtpBind": {
+    label: "邮件 SMTP 监听地址",
+    description: "`open-workspace-mail` 监听入站 SMTP 的地址。",
+  },
+  "workspace.nativeMail.submissionBind": {
+    label: "邮件 Submission 监听地址",
+    description: "`open-workspace-mail` 监听认证后 SMTP 发信提交的地址。",
+  },
+  "workspace.nativeMail.testPeerAddr": {
+    label: "邮件测试对端地址",
+    description: "仅在测试模式下用于模拟外部投递的回环对端覆盖地址。",
+  },
+  "workspace.nativeMail.tlsCert": {
+    label: "邮件 TLS 证书",
+    description: "`open-workspace-mail` 监听器使用的 PEM 格式 TLS 证书路径。",
+  },
+  "workspace.nativeMail.tlsKey": {
+    label: "邮件 TLS 私钥",
+    description: "`open-workspace-mail` 监听器使用的 PEM 格式 TLS 私钥路径。",
   },
   "workspace.oidc.clientId": {
     label: "客户端 ID",

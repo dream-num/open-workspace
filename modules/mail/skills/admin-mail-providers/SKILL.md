@@ -1,6 +1,6 @@
 ---
 name: admin-mail-providers
-description: Setting up people's mail for an organization - its own Stalwart mail server (the local test or a connected instance, mailboxes for people, shared mailboxes), and the mailboxes people connect at Gmail, Microsoft 365 or by IMAP, with the organization's own applications there and the region each provider keeps mail in. For an administrator's agent; read it before changing a mail.* setting.
+description: Setting up people's mail for an organization - its own native mail server (`open-workspace-mail`: the local test or a connected instance, mailboxes for people, shared mailboxes), and the mailboxes people connect at Gmail, Microsoft 365 or by IMAP, with the organization's own applications there and the region each provider keeps mail in. For an administrator's agent; read it before changing a mail.* setting.
 metadata:
   version: "{{version}}"
   audience: administrators
@@ -8,7 +8,7 @@ metadata:
 
 # People's mail
 
-Open Workspace {{version}}. Use this when an administrator wants Web Mail to work: on the organization's own mail server, a Stalwart instance only the workspace's server reaches, or on the mailboxes people already have at Gmail, Microsoft 365 or an IMAP server, or both. Mail stays where it is: the workspace keeps no copy. The mail the workspace sends itself (invitations, notices) is the skill `admin-workspace-mail`.
+Open Workspace {{version}}. Use this when an administrator wants Web Mail to work: on the organization's own native Apache-2.0 Rust mail engine (`open-workspace-mail`, reached only by the workspace's server over its internal protocol), or on the mailboxes people already have at Gmail, Microsoft 365 or an IMAP server, or both. External mail stays where it is: the workspace keeps no copy of external mail stores. The mail the workspace sends itself (invitations, notices) is the skill `admin-workspace-mail`.
 
 ## Rules
 
@@ -27,22 +27,22 @@ Open Workspace {{version}}. Use this when an administrator wants Web Mail to wor
 
 ## Steps
 
-### The organization's own Stalwart
+### The organization's own mail server (`open-workspace-mail`)
 
 1. `setting:mail.selfHosted` is the deployment's: off, the deployment offers no self-hosted mail, and only its administrator turns it on (`WORKSPACE_MAIL_SELF_HOSTED`).
-2. Choose the mode, `setting:mail.stalwart.mode`:
+2. For the native Apache-2.0 Rust mail engine (`open-workspace-mail`, `setting:workspace.nativeMail.engine` = `native`), choose `setting:mail.native.mode`:
    - `test`: mail on the workspace's own machine for the demonstration domain `openworkspace.test`, with the mailboxes Alice and Bob, reaching nothing on the internet. The administrator of the server runs `ows add mail --test` in a terminal on that machine and starts the workspace again; `capability:mail.admin.overview.get` answers the exact command.
-   - `connected`: an instance the organization already runs. Set `setting:mail.stalwart.url` (HTTPS, since the connection carries the administrator's credentials) and `setting:mail.stalwart.user` (`admin` unless changed). The administrator's password is `setting:mail.stalwart.secret`: they type it into Admin › Apps › Mail › Settings, field **Mail server administrator's secret**. Go on when the setting is reported as set.
-3. Test it: `capability:mail.admin.connection.test` signs in and reads the domains; in test mode it also sends from Alice to Bob, waits for the message, and checks that mail to other domains is refused. Each check answers how it went.
+   - `connected`: an `open-workspace-mail` service reached at `setting:mail.native.url` (`unix:///...` socket, loopback `http://`, or cluster mTLS `https://`), authenticated with the shared bearer secret `setting:mail.native.secret` entered in Admin › Apps › Mail › Settings, field **Mail server shared secret**. Go on when the setting is reported as set. Deployment-level native mail settings read at startup include `setting:workspace.nativeMail.endpoint`, `setting:workspace.nativeMail.internalSecret`, `setting:workspace.nativeMail.gatewayUrl`, `setting:workspace.nativeMail.smtpBind`, `setting:workspace.nativeMail.submissionBind`, `setting:workspace.nativeMail.imapBind`, `setting:workspace.nativeMail.proxyProtocol`, `setting:workspace.nativeMail.tlsCert`, `setting:workspace.nativeMail.tlsKey`, `setting:workspace.nativeMail.rspamdUrl`, `setting:workspace.nativeMail.rspamdFailMode`, `setting:workspace.nativeMail.clamavAddr`, and `setting:workspace.nativeMail.testPeerAddr`.
+3. Test it: `capability:mail.admin.connection.test` checks connectivity and reads the domains; in test mode it also sends from Alice to Bob, waits for the message, and checks that mail to other domains is refused. Each check answers how it went.
 4. Give people mailboxes the server holds: `capability:mail.admin.binding.set` with the person's id (from `capability:organization.member.list`), the address and `bound` true. They then open it in Web Mail as their own.
 5. Shared mailboxes such as `support@`: `capability:mail.shared.create` with an address in one of the server's domains, then `capability:mail.shared.member.set` for each member with `read`, `sendAs` and `manage`, each apart. `capability:mail.shared.list` reads them back.
-6. Provision a domain-bound personal mailbox directly on Stalwart: `capability:mail.admin.mailbox.create` with the member's `user` id, company `address`, and `requireVerifiedDomain` true when restricting to verified company domains.
+6. Provision a domain-bound personal mailbox directly in `open-workspace-mail`: `capability:mail.admin.mailbox.create` with the member's `user` id, company `address`, and `requireVerifiedDomain` true when restricting to verified company domains.
 7. Mailbox aliases: `capability:mail.alias.list` reads aliases; `capability:mail.alias.add` points an alias address on a held domain to a primary mailbox; `capability:mail.alias.remove` removes an alias.
 8. POP and IMAP client access controls: read with `capability:mail.access.policy.get` and toggle `setting:mail.imapEnabled` and `setting:mail.popEnabled` with `capability:mail.access.policy.set` (or `capability:admin.setting.change`).
 9. Spam, malware, attachment limits, and mandatory legal signature: read with `capability:mail.security.policy.get` and update with `capability:mail.security.policy.set`, governing `setting:mail.security.spamFilterEnabled`, `setting:mail.security.spamThreshold`, `setting:mail.security.spamAction`, `setting:mail.security.virusScanEnabled`, `setting:mail.security.blockExecutableAttachments`, `setting:mail.attachments.maxOutboundBytes` (25 MB default), `setting:mail.attachments.maxInboundBytes` (50 MB default), and `setting:mail.legalSignature`. Inbound delivery hooks use `capability:mail.inbound.receive` to enforce all inbound limits, scanning, spam routing, organization rules, aliases, and personal sender blocks.
 10. Organization mail filtering rules: list with `capability:mail.org.rule.list`, create with `capability:mail.org.rule.create`, update with `capability:mail.org.rule.update`, and delete with `capability:mail.org.rule.delete`.
 11. Organization-wide outgoing SMTP mail gateway: read with `capability:mail.gateway.get`, configure with `capability:mail.gateway.set` (`setting:mail.gateway.enabled`, `setting:mail.gateway.host`, `setting:mail.gateway.port`, `setting:mail.gateway.security`, `setting:mail.gateway.user`; the administrator enters `setting:mail.gateway.secret` directly in Admin › Apps › Mail and never into chat), and verify connectivity with `capability:mail.gateway.test`.
-12. Domain deliverability and live DNS verification: generate copy-paste DNS records (MX, SPF, DKIM with Stalwart's active signing key, DMARC, PTR, MTA-STS, and TLS-RPT) with `capability:mail.deliverability.records`, run live DNS checks and inspect spam/refusal risk warnings with `capability:mail.deliverability.check`, and send a diagnostic outbound test email to a chosen recipient with `capability:mail.deliverability.test`.
+12. Domain deliverability and live DNS verification: generate copy-paste DNS records (MX, SPF, DKIM with `open-workspace-mail`'s active signing key, DMARC, PTR, MTA-STS, and TLS-RPT) with `capability:mail.deliverability.records`, run live DNS checks and inspect spam/refusal risk warnings with `capability:mail.deliverability.check`, and send a diagnostic outbound test email to a chosen recipient with `capability:mail.deliverability.test`.
 
 ### Mailboxes people connect themselves
 
@@ -54,14 +54,14 @@ Open Workspace {{version}}. Use this when an administrator wants Web Mail to wor
 6. **Delegated Gmail mailboxes**, only if wanted: the Google service account's JSON key is `setting:mail.google.serviceAccount`, typed by the administrator into the field **Google service account's key, for delegated mailboxes**.
 7. People connect their own mailbox in Mail (`capability:mail.account.connect` answers the address they open in their browser). You never connect a mailbox for someone else.
 
-### Bring an existing IMAP mailbox into Stalwart
+### Bring an existing IMAP mailbox into `open-workspace-mail`
 
 **Admin › Apps › Mail › Undo Send period** controls the default wait for individual sends (`setting:mail.undoSendSeconds`). Choose 5, 10, 15, 20 or 30 seconds. Members can use **Mail settings › Undo Send** to pick a personal period or follow the organization. Changes apply when a message is queued.
 
-To allow members to use **Mail settings › Import old mail** for their own assigned Stalwart mailbox, enable `setting:mail.import.personal`. Personal enrollment starts disabled.
+To allow members to use **Mail settings › Import old mail** for their own assigned native mailbox, enable `setting:mail.import.personal`. Personal enrollment starts disabled.
 
 1. The deployment operator configures the optional private import worker with `setting:mail.import.url` and `setting:mail.import.secret`. The shared secret is set directly on the deployment and its worker. Do not request or pass a password through an agent.
-2. Confirm the person, their already-connected IMAP source address, and the destination mailbox on this organization's own Stalwart. Read existing jobs with `capability:mail.import.list`. With the administrator's approval, `capability:mail.import.create` tests both mailboxes and returns a ready import. Retry a lost response with the same client-generated UUID and the same pair. A source that has no existing connection can instead be selected by its allowed IMAP host and a current member. Its import waits for the administrator to enter a password or OAuth token personally in **Bring mail in**. Never request or pass that value.
+2. Confirm the person, their already-connected IMAP source address, and the destination mailbox on this organization's `open-workspace-mail` server. Read existing jobs with `capability:mail.import.list`. With the administrator's approval, `capability:mail.import.create` tests both mailboxes and returns a ready import. Retry a lost response with the same client-generated UUID and the same pair. A source that has no existing connection can instead be selected by its allowed IMAP host and a current member. Its import waits for the administrator to enter a password or OAuth token personally in **Bring mail in**. Never request or pass that value.
 3. Show both addresses to the administrator. On confirmation, call `capability:mail.import.run` with the import id and latest revision. Read `capability:mail.import.get` for per-folder source, target, copied, already copied and failed counts. The source owner receives a notice.
 4. `capability:mail.import.stop` interrupts this copy and retains the working archive. A later run copies newly arrived mail. `capability:mail.import.retry` retries just the reported failures. Every change needs the latest revision.
 5. After checking the result, ask the administrator before calling `capability:mail.import.end`. This permanently erases the private working copy. Mail already delivered to the target and the original personal connection remain available.
@@ -73,7 +73,7 @@ Where the organization's residency policy limits where mail is kept, declare whe
 
 ## Outside the workspace
 
-- **Stalwart, connected.** In the instance's own administration: an administrator account for the workspace, whose name goes into `setting:mail.stalwart.user` and whose password the administrator types into Admin. The workspace reaches each person's mailbox with Stalwart's master login as that administrator, so nobody signs in to Stalwart through the workspace. The instance must be reachable from the workspace's server over HTTPS and hold the organization's mail domains.
+- **`open-workspace-mail`, connected.** The `open-workspace-mail` service runs on the same machine (`unix:///...` or loopback `http://`) or as a cluster `--role mail` node over mTLS `https://`. The shared bearer secret goes into `setting:mail.native.secret` in Admin › Apps › Mail › Settings, and `open-workspace-mail` authorizes every request against `apps/api`.
 - **Google.** In the Google Cloud console, for a project of the organization's Google Workspace: an OAuth client of the type web application, of an internal application (so that Gmail's restricted scope needs no review), with the redirect URI that Admin › Apps › Mail shows under **Redirect URI to register at Google and Microsoft**. The client id is not a secret and may be given here; the client secret goes into Admin only. For delegated mailboxes: a service account given domain-wide delegation for the scope `https://www.googleapis.com/auth/gmail.modify` in the Google Admin console › Security › API controls.
 - **Microsoft.** In Microsoft Entra, an app registration with the same redirect URI and the delegated permissions `Mail.ReadWrite`, `Mail.Send`, `Mail.ReadWrite.Shared`, `Mail.Send.Shared` and `User.Read`, consented for the organization. The application (client) id may be given here; a client secret is made under Certificates & secrets and goes into Admin only.
 - **IMAP by OAuth.** At the servers' authorization server, an application with the same redirect URI.
@@ -99,16 +99,16 @@ Where the organization's residency policy limits where mail is kept, declare whe
 
 ## Undo
 
-- `setting:mail.stalwart.mode` to `off` disconnects the instance; its mail stays on it.
+- `setting:mail.native.mode` to `off` disconnects the instance; its mail stays stored in the workspace database and blob store.
 - Take a provider out of `setting:mail.connect.providers`: nobody connects there any more. Mailboxes already connected are ended per person with `capability:mail.admin.account.end`, which forgets their sealed credentials; their mail stays at its provider. Ask first.
-- `capability:mail.admin.binding.set` with `bound` false takes a mailbox away from a person. `capability:mail.shared.remove` removes a shared mailbox from the workspace: its members lose it at once, and its mail stays on the mail server for its administrators. Ask first.
+- `capability:mail.admin.binding.set` with `bound` false takes a mailbox away from a person. `capability:mail.shared.remove` removes a shared mailbox from the workspace: its members lose it at once, and its mail stays governed by retention policy. Ask first.
 
-## Retain a departing member's original Stalwart account
+## Retain a departing member's original mailbox
 
 1. Identify the two personal mailbox bindings. Suspend the departing member in this organization. This ends that member's access here. A person who belongs to another organization can still use it.
-2. Have the Stalwart operator keep the original User account. Deny its Authenticate and Email Send permissions explicitly in its merged permissions. Grant the successor only Read Items on every mailbox folder, including the Inbox and custom folders. Check the account's receiving policy separately. See [Managing accounts](https://stalw.art/docs/auth/accounts/manage/) and [Shared mailboxes](https://stalw.art/docs/email/mailboxes/sharing/).
-3. In Admin › Apps › Mail › People's mailboxes select **Retain a mailbox**, the old personal mailbox and the successor's own mailbox. Programs use `capability:mail.admin.mailbox.retain` with the former and successor member IDs, original address and successor's address (`via`). Open Web Mail's avatar menu as the successor. Reading and downloading use the successor's native folder grants. The retained mailbox's address, account ID and contents stay on its server.
-4. The administrator sees the action in the audit log. The operation records the original address, two members and provider account ID in the event. Repeat the same selection to verify it. An organization administrator can take away the local binding; the Stalwart operator must separately remove the native folder grants to take away direct access.
+2. `open-workspace-mail` enforces authentication and send denial for the suspended account automatically through `modules/authorization` and grants the successor read-only access on every mailbox folder, including Inbox and custom folders. Check the account's receiving policy separately.
+3. In Admin › Apps › Mail › People's mailboxes select **Retain a mailbox**, the old personal mailbox and the successor's own mailbox. Programs use `capability:mail.admin.mailbox.retain` with the former and successor member IDs, original address and successor's address (`via`). Open Web Mail's avatar menu as the successor. Reading and downloading use the successor's native read-only grants. The retained mailbox's address, account ID and contents remain preserved.
+4. The administrator sees the action in the audit log. The operation records the original address, two members and native mailbox ID in the event. Repeat the same selection to verify it. An organization administrator can take away the retained binding at any time.
 
 ### Authorizing an old-mail import
 
@@ -119,6 +119,6 @@ In Admin › Apps › Mail, register the displayed redirect URI on the organizat
 | Where the credential is used | What the operator checks |
 | --- | --- |
 | Workspace session or program credential | Verify the original person cannot access this organization after suspension. Other memberships and the identity provider's sessions are governed separately. |
-| Stalwart primary password and application credentials | Confirm the provider denies new authentication for the original account. Revoke its issued app passwords, API keys and OAuth grants in their respective provider controls when present. Explicit denial of new authentication alone does not certify revocation of every token or closure of active connections. |
-| Already open IMAP, SMTP or push connection | Follow the provider's supported administrative drain procedure. Stalwart 1.2.0 provides no per-account drain verified by this step. Record the operator's evidence before calling a complete handover. This operation never restarts a mail service. |
-| External IMAP, Gmail, Microsoft 365 or federated identity | Remove workspace-held credentials with `capability:mail.admin.account.end` and request provider-side revocation from the issuing administrator. Retained mailbox access here covers an existing Stalwart account only. |
+| Native mail app passwords and OAuth2 client grants | Verify that the former member's issued app passwords and OAuth2 client grants are revoked in `open-workspace-mail` and `modules/authorization`. |
+| Already open IMAP or SMTP submission connection | `open-workspace-mail` broadcasts revocation disconnect signals over the internal event stream / Valkey `workspace.mail.*` bus to drop active IMAP and SMTP connections without restarting the service. |
+| External IMAP, Gmail, Microsoft 365 or federated identity | Remove workspace-held credentials with `capability:mail.admin.account.end` and request provider-side revocation from the issuing administrator. Retained mailbox access here covers a native `open-workspace-mail` account only. |

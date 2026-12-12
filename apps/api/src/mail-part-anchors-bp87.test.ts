@@ -40,44 +40,50 @@ async function seedHtmlEmail(
   mailbox: string,
   message: { from: string; subject: string; text: string; html: string },
 ) {
-  const login = `Basic ${Buffer.from(`${mailbox}%admin:${SECRET}`).toString("base64")}`;
-  const session = await (await fetch(`${endpoint}/.well-known/jmap`, { headers: { authorization: login } })).json() as {
-    primaryAccounts: Record<string, string>;
-  };
-  const accountId = session.primaryAccounts["urn:ietf:params:jmap:mail"];
-  const response = await fetch(`${endpoint}/jmap/`, {
+  const headers = { authorization: `Bearer ${SECRET}`, "x-workspace-id": "default", "content-type": "application/json" };
+  const listRes = await fetch(`${endpoint}/internal/v1/mailboxes?workspaceId=default&address=${encodeURIComponent(mailbox)}`, { headers });
+  assert.equal(listRes.status, 200);
+  const { mailboxes } = (await listRes.json()) as { mailboxes: { id: string }[] };
+  const mailboxId = mailboxes[0].id;
+  const crlf = "\r\n";
+  const b64 = (s: string) => Buffer.from(s, "utf8").toString("base64");
+  const alt = "bp87-alt";
+  const raw = [
+    `From: ${message.from}`,
+    `To: ${mailbox}`,
+    `Subject: ${message.subject}`,
+    "MIME-Version: 1.0",
+    `Content-Type: multipart/alternative; boundary="${alt}"`,
+    "",
+    `--${alt}`,
+    "Content-Type: text/plain; charset=UTF-8",
+    "Content-Transfer-Encoding: base64",
+    "",
+    b64(message.text),
+    `--${alt}`,
+    "Content-Type: text/html; charset=UTF-8",
+    "Content-Transfer-Encoding: base64",
+    "",
+    b64(message.html),
+    `--${alt}--`,
+    "",
+  ].join(crlf);
+  const response = await fetch(`${endpoint}/internal/v1/mailboxes/${encodeURIComponent(mailboxId)}/import`, {
     method: "POST",
-    headers: { authorization: login, "content-type": "application/json" },
+    headers,
     body: JSON.stringify({
-      using: ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"],
-      methodCalls: [[
-        "Email/set",
-        {
-          accountId,
-          create: {
-            m: {
-              mailboxIds: { inbox: true },
-              keywords: {},
-              from: [{ email: message.from }],
-              to: [{ email: mailbox }],
-              subject: message.subject,
-              bodyValues: { t: { value: message.text }, h: { value: message.html } },
-              textBody: [{ partId: "t", type: "text/plain" }],
-              htmlBody: [{ partId: "h", type: "text/html" }],
-            },
-          },
-        },
-        "s",
-      ]],
+      folderRole: "inbox",
+      rawBytesBase64: Buffer.from(raw, "utf8").toString("base64"),
+      flags: [],
     }),
   });
-  assert.equal(response.status, 200);
+  assert.equal(response.status, 201);
 }
 
 for (const engine of ["sqlite", "postgres"] as const) {
   test(`${engine}: BP87 mailPart anchors produced, Web Annotation mapped, resolved, and ACL-enforced over HTTP & MCP`, async (t) => {
-    const mail = spawn(process.execPath, [fileURLToPath(new URL("../../../tests/support/jmap-server.mjs", import.meta.url))], {
-      env: { ...process.env, PORT: "0", JMAP_SEED: "1", STALWART_RECOVERY_ADMIN: `admin:${SECRET}` },
+    const mail = spawn(process.execPath, [fileURLToPath(new URL("../../../tests/support/native-mail-server.mjs", import.meta.url))], {
+      env: { ...process.env, PORT: "0", NATIVE_MAIL_SEED: "1", NATIVE_MAIL_SECRET: SECRET },
       stdio: ["ignore", "pipe", "inherit"],
     });
     t.after(async () => {
@@ -110,7 +116,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
     const aliceBox = "alice@openworkspace.test";
     const bobBox = "bob@openworkspace.test";
-    for (const [key, value] of [["mail.stalwart.mode", "test"], ["mail.stalwart.url", endpoint], ["mail.stalwart.secret", SECRET]] as const) {
+    for (const [key, value] of [["mail.native.mode", "test"], ["mail.native.url", endpoint], ["mail.native.secret", SECRET]] as const) {
       await ok("admin.setting.change", { key, value, expectedVersion: 0 }, admin);
     }
     await ok("mail.admin.binding.set", { user: "ada", address: aliceBox, bound: true }, admin);

@@ -26,7 +26,7 @@ export interface OrganizationPostureSignal {
 }
 
 export interface MailPostureSignal {
-  stalwartMode: string;
+  nativeMailMode: string;
   configuredDomains: number;
   dkimReadyDomains: number;
   spfReadyDomains: number;

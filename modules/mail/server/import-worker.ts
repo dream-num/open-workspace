@@ -4,23 +4,44 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { RetryLater } from "@open-workspace/server-core/tasks";
 import type { MailAccounts, MailCredentials } from "./accounts.ts";
 import type { MailImportRecord } from "./repository.ts";
+import type { SelfHostedMailboxClient } from "./providers/backend.ts";
 import { imapSession } from "./providers/imap-client.ts";
-import { stalwartClient } from "./providers/stalwart.ts";
+import { nativeClient } from "./providers/native.ts";
 import { hostAllowed, isLoopback, type MailSettings } from "./settings.ts";
 
 export interface RemoteImport { revision: number; state: Exclude<MailImportState, "ready"> | "ending"; reason?: MailImportReason; folders?: MailImportView["folders"]; failures?: MailImportView["failures"] }
 
-export function importWorker(settings: MailSettings, credentials: MailCredentials, allowImap: (context: ExecutionContext, provider: "imap") => Promise<void>, oauth?: MailAccounts["importOAuth"], checkProviderLogin?: (server: ImportSourceServer, user: string, token: string) => Promise<void>) {
+export function importWorker(
+  settings: MailSettings,
+  credentials: MailCredentials,
+  allowImap: (context: ExecutionContext, provider: "imap") => Promise<void>,
+  oauth?: MailAccounts["importOAuth"],
+  checkProviderLogin?: (server: ImportSourceServer, user: string, token: string) => Promise<void>,
+  clientOf?: (workspace: string) => Promise<SelfHostedMailboxClient>,
+) {
   async function verifyHost(record: MailImportRecord, context: ExecutionContext, server: ImportSourceServer) {
     await allowImap(context, "imap");
     if (!hostAllowed(server.host, await settings.imapServers(record.workspace)) || server.security === "none" && !isLoopback(server.host)) {
       throw new WorkspaceError("forbidden", "Choose an allowed IMAP host with a protected connection.");
     }
   }
-  async function targetOf(record: MailImportRecord) {
-    const connection = await settings.connection(record.workspace);
+  async function resolveClient(workspace: string): Promise<SelfHostedMailboxClient> {
+    if (clientOf) {
+      try {
+        return await clientOf(workspace);
+      } catch (error) {
+        if (error instanceof WorkspaceError && error.code === "not_configured") {
+          throw new WorkspaceError("precondition_failed", "Connect the organization's mail server first.");
+        }
+        throw error;
+      }
+    }
+    const connection = await settings.nativeConnection(workspace);
     if (!connection || "reason" in connection) throw new WorkspaceError("precondition_failed", "Connect the organization's mail server first.");
-    const client = stalwartClient(connection);
+    return nativeClient(connection, { workspace });
+  }
+  async function targetOf(record: MailImportRecord) {
+    const client = await resolveClient(record.workspace);
     if (!(await client.accounts()).some(account => account.address === record.target)) {
       throw new WorkspaceError("not_found", "Select an existing mailbox on the organization's mail server.");
     }

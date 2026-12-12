@@ -17,18 +17,18 @@ import { startModelStub, STUB_KEY } from "./support/model-stub.mjs";
  */
 
 const MAIL_SECRET = "bp34-e2e-mail-secret";
-let jmapStandIn: { address: string; child: ChildProcess } | undefined;
-test.afterAll(() => { jmapStandIn?.child.kill(); });
+let nativeMailStandIn: { address: string; child: ChildProcess } | undefined;
+test.afterAll(() => { nativeMailStandIn?.child.kill(); });
 
-async function startJmap() {
-  if (jmapStandIn) return jmapStandIn.address;
-  const child = spawn(process.execPath, ["tests/support/jmap-server.mjs"], {
-    env: { ...process.env, PORT: "0", JMAP_SEED: "1", STALWART_RECOVERY_ADMIN: `admin:${MAIL_SECRET}` },
+async function startNativeMail() {
+  if (nativeMailStandIn) return nativeMailStandIn.address;
+  const child = spawn(process.execPath, ["tests/support/native-mail-server.mjs"], {
+    env: { ...process.env, PORT: "0", NATIVE_MAIL_SEED: "1", NATIVE_MAIL_SECRET: MAIL_SECRET },
     stdio: ["ignore", "pipe", "inherit"],
   });
   const line = await new Promise<string>((resolve) => createInterface({ input: child.stdout! }).once("line", resolve));
-  jmapStandIn = { address: /(http:\/\/\S+)/.exec(line)![1], child };
-  return jmapStandIn.address;
+  nativeMailStandIn = { address: /(http:\/\/\S+)/.exec(line)![1], child };
+  return nativeMailStandIn.address;
 }
 
 const side = (page: Page) => page.getByRole("complementary", { name: "Calendars" });
@@ -286,7 +286,7 @@ test("BP34: Team creates a shared team calendar, shares with writers and readers
 
 test("BP34: Member syncs structured flight, hotel and invitation events automatically from Mail without duplicates", async ({ browser }) => {
   test.setTimeout(90_000);
-  const jmapUrl = await startJmap();
+  const mailUrl = await startNativeMail();
   const pages = await prepareAccounts(browser, "Grace Hopper");
   const [hedy, grace] = pages;
   const address = "alice@openworkspace.test";
@@ -298,9 +298,9 @@ test("BP34: Member syncs structured flight, hotel and invitation events automati
     await call(hedy, "admin.setting.change", { key, value, expectedVersion: own?.version ?? 0 });
   };
   try {
-    await setSetting("mail.stalwart.mode", "test");
-    await setSetting("mail.stalwart.url", jmapUrl);
-    await setSetting("mail.stalwart.secret", MAIL_SECRET);
+    await setSetting("mail.native.mode", "test");
+    await setSetting("mail.native.url", mailUrl);
+    await setSetting("mail.native.secret", MAIL_SECRET);
     for (const shared of (await call<{ shared: { address: string }[] }>(hedy, "mail.shared.list")).shared) {
       await call(hedy, "mail.shared.remove", { mailbox: shared.address });
     }
@@ -338,7 +338,7 @@ test("BP34: Member syncs structured flight, hotel and invitation events automati
       // Mail tests sharing this organization must not inherit Grace's calendar import mailbox.
       if (boundUser) await call(hedy, "mail.admin.binding.set", { user: boundUser, address, bound: false });
     } finally {
-      await setSetting("mail.stalwart.mode", "off").catch(() => {});
+      await setSetting("mail.native.mode", "off").catch(() => {});
       await closeAccounts(pages);
     }
   }

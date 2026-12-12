@@ -1,59 +1,42 @@
 import assert from "node:assert/strict";
-import { once } from "node:events";
-import { createServer, type Socket } from "node:net";
-import { createInterface } from "node:readline";
 import type { TestContext } from "node:test";
+import { nativeClient } from "../../modules/mail/server/providers/native.ts";
 
-/** Give one reserved test domain a loopback SMTP peer which defers its recipient. Every other route stays local. */
-export async function deferredMail(t: TestContext, origin: string, secret: string) {
-  const domain = "feedback.openworkspace.test";
-  const sockets = new Set<Socket>();
-  let attempts = 0;
-  const server = createServer(socket => {
-    sockets.add(socket);
-    socket.once("close", () => sockets.delete(socket));
-    socket.on("error", () => {});
-    socket.write("220 feedback.openworkspace.test ESMTP\r\n");
-    const lines = createInterface({ input: socket, crlfDelay: Infinity });
-    lines.on("line", line => {
-      if (/^RCPT TO:<receiver@feedback\.openworkspace\.test>/i.test(line)) {
-        attempts++;
-        socket.write("451 4.3.0 Temporary test delay\r\n");
-      } else if (/^QUIT$/i.test(line)) {
-        socket.end("221 Goodbye\r\n");
-      } else if (/^(EHLO |HELO |MAIL FROM:|RSET$)/i.test(line)) {
-        socket.write("250 OK\r\n");
-      } else {
-        socket.write("502 Unsupported command\r\n");
+/**
+ * Provides a deferred recipient on the native mail test domain (`defer@openworkspace.test`)
+ * and inspects `/internal/v1/delivery` to confirm retry attempts were recorded.
+ */
+export async function deferredMail(_t: TestContext, origin: string, secret: string) {
+  const domain = "openworkspace.test";
+  const address = `defer@${domain}`;
+  const client = nativeClient({ url: origin, secret });
+  await client.ensureDomain(domain);
+  const base = origin.replace(/\/+$/, "");
+  const headers = {
+    accept: "application/json",
+    authorization: `Bearer ${secret}`,
+    "x-workspace-id": "default",
+  };
+  return {
+    address,
+    async attempts(): Promise<number> {
+      const response = await fetch(`${base}/internal/v1/delivery?workspaceId=default`, {
+        headers,
+        signal: AbortSignal.timeout(10_000),
+      });
+      assert.equal(response.status, 200);
+      const body = await response.json() as {
+        items?: { recipients?: { recipient: string; status: string; tries?: number }[] }[];
+      };
+      let total = 0;
+      for (const item of body.items ?? []) {
+        for (const rec of item.recipients ?? []) {
+          if (rec.recipient.toLowerCase() === address && rec.status === "retrying") {
+            total += Math.max(1, rec.tries ?? 1);
+          }
+        }
       }
-    });
-  });
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  t.after(async () => {
-    for (const socket of sockets) socket.destroy();
-    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
-  });
-  const local = server.address();
-  assert.ok(local && typeof local === "object");
-  const headers = { authorization: "Basic " + Buffer.from("admin:" + secret).toString("base64"), "content-type": "application/json" };
-  async function set(method: string, args: object) {
-    const response = await fetch(origin + "/jmap/", { method: "POST", headers, signal: AbortSignal.timeout(10_000), body: JSON.stringify({
-      using: ["urn:ietf:params:jmap:core", "urn:stalwart:jmap"], methodCalls: [[method, args, "test"]],
-    }) });
-    assert.equal(response.status, 200);
-    const { methodResponses } = await response.json();
-    const [name, value] = methodResponses[0];
-    assert.equal(name, method);
-    assert.deepEqual(Object.keys(value.notCreated ?? {}), [], method);
-    assert.deepEqual(Object.keys(value.notUpdated ?? {}), [], method);
-    return value;
-  }
-  const made = await set("x:Domain/set", { create: { hold: { name: domain } } });
-  await set("x:Account/set", { create: { receiver: { "@type": "User", name: "receiver", domainId: made.created.hold.id } } });
-  await set("x:MtaRoute/set", { create: { peer: { "@type": "Relay", name: "fixture-retry", host: "127.0.0.1", port: local.port, protocol: "smtp", implicitTls: false } } });
-  await set("x:MtaOutboundStrategy/set", { update: { singleton: { route: {
-    match: { 0: { if: "rcpt_domain == '" + domain + "'", then: "'fixture-retry'" } }, else: "'local'",
-  } } } });
-  return { address: "receiver@" + domain, attempts: () => attempts };
+      return total;
+    },
+  };
 }

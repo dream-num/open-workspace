@@ -1,7 +1,7 @@
 {
   "engine": "sqlite",
-  "lastMigrationId": 843,
-  "migrationCount": 341,
+  "lastMigrationId": 845,
+  "migrationCount": 343,
   "migrations": {
     "1": {
       "name": "files",
@@ -1366,9 +1366,17 @@
     "843": {
       "name": "meet: Drive files sent in a call",
       "sha256": "af03fb0b7e09cd7e839382d43ccbd8b448242278fb969b906cd1977bbf2881f7"
+    },
+    "844": {
+      "name": "native rust mail multi-tenant store, durable outbound queue, permanent delivery events and app passwords",
+      "sha256": "23ff04e5f32af3640a8febf7710c8fa5bd3af5e5589d84597b29a80092e247d5"
+    },
+    "845": {
+      "name": "native mail full-text search indexes for SQLite FTS5 and PostgreSQL GIN",
+      "sha256": "d6523437d9b5cab2f1e9cf6e9ed95b9ab099db063aae9c2623dc3d91b9eda96b"
     }
   },
-  "migrationsHash": "262c25f14cba9479b24ae5a9c0eef4c0ed5b3319538526c4e7eaa53a3e68e1ce",
+  "migrationsHash": "7e62157d572052a591b399bf803b62cd624b3e20cf33bc9fa0c223e5dac15bf5",
   "schemaVersion": 1,
   "tables": {
     "account_links": {
@@ -27967,6 +27975,237 @@
       ],
       "uniqueConstraints": []
     },
+    "mail_app_passwords": {
+      "columns": {
+        "created_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "id": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 1,
+          "type": "TEXT"
+        },
+        "last_used_at": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "name": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "prefix": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "revoked_at": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "secret_hash": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "user_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "mail_app_passwords_prefix": {
+          "definition": "CREATE INDEX mail_app_passwords_prefix ON mail_app_passwords (prefix) WHERE revoked_at IS NULL",
+          "unique": false
+        },
+        "mail_app_passwords_user": {
+          "definition": "CREATE INDEX mail_app_passwords_user ON mail_app_passwords (workspace_id, user_id)",
+          "unique": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "uniqueConstraints": []
+    },
+    "mail_attachments": {
+      "columns": {
+        "blob_key": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "cid": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "content_type": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "filename": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "id": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 1,
+          "type": "TEXT"
+        },
+        "is_inline": {
+          "default": "0",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "mailbox_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "message_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "part_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "size": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "blob_key"
+          ],
+          "onDelete": "NO ACTION",
+          "onUpdate": "NO ACTION",
+          "table": "mail_blobs",
+          "to": [
+            "blob_key"
+          ]
+        },
+        {
+          "from": [
+            "mailbox_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "mail_mailboxes",
+          "to": [
+            "id"
+          ]
+        },
+        {
+          "from": [
+            "message_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "mail_messages",
+          "to": [
+            "id"
+          ]
+        },
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "mail_attachments_message": {
+          "definition": "CREATE INDEX mail_attachments_message ON mail_attachments (workspace_id, message_id)",
+          "unique": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "uniqueConstraints": []
+    },
     "mail_bindings": {
       "columns": {
         "address": {
@@ -28077,6 +28316,77 @@
         "workspace_id",
         "user_id",
         "address"
+      ],
+      "uniqueConstraints": []
+    },
+    "mail_blobs": {
+      "columns": {
+        "blob_key": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 1,
+          "type": "TEXT"
+        },
+        "compression": {
+          "default": "'zstd'",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "created_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "raw_size": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "ref_count": {
+          "default": "1",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "sha256": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "stored_size": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "unreferenced_at": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        }
+      },
+      "foreignKeys": [],
+      "indexes": {
+        "mail_blobs_gc": {
+          "definition": "CREATE INDEX mail_blobs_gc ON mail_blobs (unreferenced_at) WHERE unreferenced_at IS NOT NULL",
+          "unique": false
+        }
+      },
+      "primaryKey": [
+        "blob_key"
       ],
       "uniqueConstraints": []
     },
@@ -28254,6 +28564,400 @@
       ],
       "uniqueConstraints": []
     },
+    "mail_delivery_events": {
+      "columns": {
+        "attempt": {
+          "default": "1",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "created_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "id": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 1,
+          "type": "TEXT"
+        },
+        "queue_id": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "recipient": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "remote_host": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "rfc_message_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "send_id": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "smtp_code": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "smtp_reply": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "status": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "mail_delivery_events_retention": {
+          "definition": "CREATE INDEX mail_delivery_events_retention ON mail_delivery_events (workspace_id, created_at)",
+          "unique": false
+        },
+        "mail_delivery_events_send": {
+          "definition": "CREATE INDEX mail_delivery_events_send ON mail_delivery_events (workspace_id, send_id, created_at ASC)",
+          "unique": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "uniqueConstraints": []
+    },
+    "mail_domains": {
+      "columns": {
+        "created_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "dkim_alg": {
+          "default": "'ed25519'",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "dkim_next_public_key": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "dkim_next_secret_ref": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "dkim_next_selector": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "dkim_public_key": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "dkim_secret_ref": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "dkim_selector": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "domain": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "id": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 1,
+          "type": "TEXT"
+        },
+        "outbound_mode": {
+          "default": "'direct'",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "updated_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "verified": {
+          "default": "0",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "mail_domains_workspace": {
+          "definition": "CREATE INDEX mail_domains_workspace ON mail_domains (workspace_id)",
+          "unique": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "uniqueConstraints": [
+        [
+          "domain"
+        ]
+      ]
+    },
+    "mail_drafts": {
+      "columns": {
+        "ai_generated": {
+          "default": "0",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "attachments_json": {
+          "default": "'[]'",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "bcc_json": {
+          "default": "'[]'",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "body_text": {
+          "default": "''",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "cc_json": {
+          "default": "'[]'",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "from_address": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "headers_json": {
+          "default": "'{}'",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "id": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 1,
+          "type": "TEXT"
+        },
+        "in_reply_to": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "mailbox_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "references_json": {
+          "default": "'[]'",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "rfc_message_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "saved_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "subject": {
+          "default": "''",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "to_json": {
+          "default": "'[]'",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "mailbox_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "mail_mailboxes",
+          "to": [
+            "id"
+          ]
+        },
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "mail_drafts_mailbox": {
+          "definition": "CREATE INDEX mail_drafts_mailbox ON mail_drafts (workspace_id, mailbox_id, saved_at DESC)",
+          "unique": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "uniqueConstraints": []
+    },
     "mail_external_sync": {
       "columns": {
         "address": {
@@ -28366,6 +29070,141 @@
         "address"
       ],
       "uniqueConstraints": []
+    },
+    "mail_folders": {
+      "columns": {
+        "created_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "id": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 1,
+          "type": "TEXT"
+        },
+        "mailbox_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "name": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "next_uid": {
+          "default": "1",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "parent_id": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "role": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "total_count": {
+          "default": "0",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "uid_validity": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "unread_count": {
+          "default": "0",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "mailbox_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "mail_mailboxes",
+          "to": [
+            "id"
+          ]
+        },
+        {
+          "from": [
+            "parent_id"
+          ],
+          "onDelete": "SET NULL",
+          "onUpdate": "NO ACTION",
+          "table": "mail_folders",
+          "to": [
+            "id"
+          ]
+        },
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "mail_folders_mailbox": {
+          "definition": "CREATE INDEX mail_folders_mailbox ON mail_folders (workspace_id, mailbox_id)",
+          "unique": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "uniqueConstraints": [
+        [
+          "mailbox_id",
+          "name"
+        ],
+        [
+          "mailbox_id",
+          "role"
+        ]
+      ]
     },
     "mail_import_items": {
       "columns": {
@@ -28782,6 +29621,548 @@
       ],
       "uniqueConstraints": []
     },
+    "mail_mailboxes": {
+      "columns": {
+        "address": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "created_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "display_name": {
+          "default": "''",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "domain_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "id": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 1,
+          "type": "TEXT"
+        },
+        "kind": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "modseq": {
+          "default": "1",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "quota_bytes": {
+          "default": "10737418240",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "status": {
+          "default": "'active'",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "text_signature": {
+          "default": "''",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "updated_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "used_bytes": {
+          "default": "0",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "vacation_json": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "version": {
+          "default": "1",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "domain_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "mail_domains",
+          "to": [
+            "id"
+          ]
+        },
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "mail_mailboxes_active_addr": {
+          "definition": "CREATE UNIQUE INDEX mail_mailboxes_active_addr ON mail_mailboxes (workspace_id, address) WHERE status = 'active'",
+          "unique": true
+        },
+        "mail_mailboxes_workspace_addr": {
+          "definition": "CREATE INDEX mail_mailboxes_workspace_addr ON mail_mailboxes (workspace_id, address)",
+          "unique": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "uniqueConstraints": []
+    },
+    "mail_message_folders": {
+      "columns": {
+        "added_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "folder_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 1,
+          "type": "TEXT"
+        },
+        "imap_uid": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "mailbox_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "message_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 2,
+          "type": "TEXT"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "folder_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "mail_folders",
+          "to": [
+            "id"
+          ]
+        },
+        {
+          "from": [
+            "mailbox_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "mail_mailboxes",
+          "to": [
+            "id"
+          ]
+        },
+        {
+          "from": [
+            "message_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "mail_messages",
+          "to": [
+            "id"
+          ]
+        },
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "mail_message_folders_msg": {
+          "definition": "CREATE INDEX mail_message_folders_msg ON mail_message_folders (workspace_id, mailbox_id, message_id)",
+          "unique": false
+        }
+      },
+      "primaryKey": [
+        "folder_id",
+        "message_id"
+      ],
+      "uniqueConstraints": [
+        [
+          "folder_id",
+          "imap_uid"
+        ]
+      ]
+    },
+    "mail_messages": {
+      "columns": {
+        "ai_generated": {
+          "default": "0",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "bcc_json": {
+          "default": "'[]'",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "body_text": {
+          "default": "''",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "cc_json": {
+          "default": "'[]'",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "created_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "from_json": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "has_attachment": {
+          "default": "0",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "id": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 1,
+          "type": "TEXT"
+        },
+        "idempotency_key": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "in_reply_to_json": {
+          "default": "'[]'",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "is_answered": {
+          "default": "0",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "is_draft": {
+          "default": "0",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "is_flagged": {
+          "default": "0",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "is_seen": {
+          "default": "0",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "languages_json": {
+          "default": "'[]'",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "mailbox_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "modseq": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "preview": {
+          "default": "''",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "raw_blob_key": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "raw_size": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "received_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "references_json": {
+          "default": "'[]'",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "reply_to_json": {
+          "default": "'[]'",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "rfc_message_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "sent_at": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "sent_offset": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "subject": {
+          "default": "''",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "thread_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "to_json": {
+          "default": "'[]'",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "mailbox_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "mail_mailboxes",
+          "to": [
+            "id"
+          ]
+        },
+        {
+          "from": [
+            "raw_blob_key"
+          ],
+          "onDelete": "NO ACTION",
+          "onUpdate": "NO ACTION",
+          "table": "mail_blobs",
+          "to": [
+            "blob_key"
+          ]
+        },
+        {
+          "from": [
+            "thread_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "mail_threads",
+          "to": [
+            "id"
+          ]
+        },
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "mail_messages_idem": {
+          "definition": "CREATE UNIQUE INDEX mail_messages_idem ON mail_messages (workspace_id, mailbox_id, idempotency_key) WHERE idempotency_key IS NOT NULL",
+          "unique": true
+        },
+        "mail_messages_mailbox_recv": {
+          "definition": "CREATE INDEX mail_messages_mailbox_recv ON mail_messages (workspace_id, mailbox_id, received_at DESC)",
+          "unique": false
+        },
+        "mail_messages_rfc_id": {
+          "definition": "CREATE INDEX mail_messages_rfc_id ON mail_messages (workspace_id, mailbox_id, rfc_message_id)",
+          "unique": false
+        },
+        "mail_messages_thread": {
+          "definition": "CREATE INDEX mail_messages_thread ON mail_messages (workspace_id, mailbox_id, thread_id, received_at ASC)",
+          "unique": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "uniqueConstraints": []
+    },
+    "mail_messages_fts": {
+      "definition": "CREATE VIRTUAL TABLE mail_messages_fts USING fts5( subject, body_text, from_json, to_json, content='mail_messages', content_rowid='rowid', tokenize='unicode61 remove_diacritics 2' )",
+      "using": "fts5",
+      "virtual": true
+    },
     "mail_org_rules": {
       "columns": {
         "action": {
@@ -28883,6 +30264,210 @@
       },
       "primaryKey": [
         "workspace_id",
+        "id"
+      ],
+      "uniqueConstraints": []
+    },
+    "mail_outbox_queue": {
+      "columns": {
+        "attempt_count": {
+          "default": "0",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "created_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "env_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "expires_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "id": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 1,
+          "type": "TEXT"
+        },
+        "last_smtp_code": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "last_smtp_reply": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "lease_owner": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "lease_until": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "mail_from": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "mailbox_id": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "next_retry_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "raw_blob_key": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "rcpt_domain": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "rcpt_to": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "remote_host": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "rfc_message_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "send_id": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "state": {
+          "default": "'queued'",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "updated_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "mailbox_id"
+          ],
+          "onDelete": "SET NULL",
+          "onUpdate": "NO ACTION",
+          "table": "mail_mailboxes",
+          "to": [
+            "id"
+          ]
+        },
+        {
+          "from": [
+            "raw_blob_key"
+          ],
+          "onDelete": "NO ACTION",
+          "onUpdate": "NO ACTION",
+          "table": "mail_blobs",
+          "to": [
+            "blob_key"
+          ]
+        },
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "mail_outbox_due": {
+          "definition": "CREATE INDEX mail_outbox_due ON mail_outbox_queue (state, next_retry_at) WHERE state IN ('queued', 'retrying', 'sending')",
+          "unique": false
+        },
+        "mail_outbox_env": {
+          "definition": "CREATE INDEX mail_outbox_env ON mail_outbox_queue (env_id, rcpt_to)",
+          "unique": false
+        },
+        "mail_outbox_send": {
+          "definition": "CREATE INDEX mail_outbox_send ON mail_outbox_queue (workspace_id, send_id)",
+          "unique": false
+        }
+      },
+      "primaryKey": [
         "id"
       ],
       "uniqueConstraints": []
@@ -29366,6 +30951,86 @@
       "indexes": {},
       "primaryKey": [
         "workspace_id",
+        "id"
+      ],
+      "uniqueConstraints": []
+    },
+    "mail_threads": {
+      "columns": {
+        "id": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 1,
+          "type": "TEXT"
+        },
+        "last_received_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "mailbox_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "message_count": {
+          "default": "0",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "subject_norm": {
+          "default": "''",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "mailbox_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "mail_mailboxes",
+          "to": [
+            "id"
+          ]
+        },
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "mail_threads_mailbox_time": {
+          "definition": "CREATE INDEX mail_threads_mailbox_time ON mail_threads (workspace_id, mailbox_id, last_received_at DESC)",
+          "unique": false
+        }
+      },
+      "primaryKey": [
         "id"
       ],
       "uniqueConstraints": []

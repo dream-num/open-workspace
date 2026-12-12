@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { signatureChanged } from "@open-workspace/mail-contracts/signature";
 import { vacationChanged } from "@open-workspace/mail-contracts/vacation";
-import { MAILBOX_RESOURCE, MAIL_ASSISTANT_USE, MAIL_WRITING_USE, mailEvents } from "@open-workspace/mail-contracts";
+import { isSelfHostedProvider, MAILBOX_RESOURCE, MAIL_ASSISTANT_USE, MAIL_WRITING_USE, mailEvents } from "@open-workspace/mail-contracts";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import { ADMIN_PRIVILEGES } from "@open-workspace/server-core/admin-roles";
@@ -18,6 +18,7 @@ import { LOCALIZATION } from "@open-workspace/server-core/localization";
 import { FLOW_TASK_REVIEWERS, ORGANIZATION_SENDERS, SERVICE_ACCOUNTS } from "@open-workspace/server-core/service-accounts";
 import { ADDRESS_BOOK } from "@open-workspace/server-core/address-book";
 import { ACCOUNT_ADDRESSES, MEMBERSHIPS } from "@open-workspace/server-core/memberships";
+import { IDENTITY } from "@open-workspace/server-core/identity";
 import { TRUSTED_DOMAINS } from "@open-workspace/server-core/trusted-domains";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { TASKS } from "@open-workspace/server-core/tasks";
@@ -42,37 +43,42 @@ import { mailImports } from "./imports.ts";
 import { createMailImportJobs } from "./import-jobs.ts";
 import { importWorker } from "./import-worker.ts";
 import { mailCapabilities } from "./capabilities.ts";
-import { stalwartOutbound } from "./outbound.ts";
+import { registerMailInternalGateway } from "./internal-gateway.ts";
+import { dynamicSelfHostedOutbound } from "./outbound.ts";
 import { gmailProvider } from "./providers/gmail.ts";
 import { imapProvider } from "./providers/imap.ts";
 import { microsoftProvider } from "./providers/microsoft.ts";
-import { stalwartProvider } from "./providers/stalwart.ts";
+import { nativeAbilities, nativeClient, nativeProvider } from "./providers/native.ts";
+import type { SelfHostedMailBackend } from "./providers/backend.ts";
 import { MAIL_REPOSITORY } from "./repository.ts";
 import { mailRegions } from "./residency.ts";
 import { activeOrganizationSender, createMail } from "./service.ts";
 import { mailSettings, mailSettingsOf } from "./settings.ts";
 export { mailMessageRevision, resolveMailPartAnchor, type MailAnchorReader } from "./anchors.ts";
+export { registerMailInternalGateway, type MailInternalGatewayOptions } from "./internal-gateway.ts";
+export { dynamicSelfHostedOutbound, nativeOutbound } from "./outbound.ts";
+export { nativeAbilities, nativeClient, nativeProvider } from "./providers/native.ts";
 
 /*
- * Company mail (E1, E2; modules/mail/README.md): the contract and its first provider, Stalwart over JMAP, one instance
- * per organization (decision 0027). The instance is run apart and reached by URL (decision 0016): the local test by
- * `ows add mail --test` (apps/server/bin/mail.mjs), a company's own by the address its administrators
- * set. Without one, Mail says so and nothing else changes. E2 adds Web Mail's capabilities, people's and shared
- * mailboxes, and sends kept until their outcome is known, in Mail's own tables (MAIL_REPOSITORY). E3 adds the
- * mailboxes people connect themselves at Gmail, Microsoft 365 or by IMAP and SMTP, with their credentials sealed
+ * Company mail (E1, E2; modules/mail/README.md): the contract and its native Apache-2.0 Rust mail engine
+ * (`open-workspace-mail`, decision 0105). The service is run apart and reached over Unix domain socket, HTTP, or HTTPS
+ * (decision 0016): the local test by `ows add mail --test` (apps/server/bin/mail.mjs), a company's own by the address
+ * its administrators set. Without one, Mail says so and nothing else changes. E2 adds Web Mail's capabilities, people's
+ * and shared mailboxes, and sends kept until their outcome is known, in Mail's own tables (MAIL_REPOSITORY). E3 adds
+ * the mailboxes people connect themselves at Gmail, Microsoft 365 or by IMAP and SMTP, with their credentials sealed
  * (SECRETS), and the address Google, Microsoft and an IMAP server's sign-in service send people back to after they
  * signed in (OAUTH_CALLBACK); Gmail's delegated mailboxes through the organization's service account. E4 adds
  * each recipient's delivery, messages as .eml files, cleaned HTML with remote pictures fetched by the workspace on
  * request, and the cards of the workspace's files a message links to, as Drive answers for the reader (DOCUMENTS).
  * E2's second part adds drafts kept at the provider, labels, archive and the Trash, counts, and new mail told to an
  * open Web Mail: a mailbox is a resource the authorization service asks Mail about (AUTHORIZATION), so that the live
- * channel sends its events only to those who may read it. The organization's Stalwart is offered to OUTBOUND_MAIL as
+ * channel sends its events only to those who may read it. The organization's mail server is offered to OUTBOUND_MAIL as
  * the way the workspace's own mail may leave (invitations, notification mail, notices), where something provides it.
  */
 export const mail = {
   manifest: {
     id: "mail", version: "0.3.0", platform: PLATFORM_API, provides: [ORGANIZATION_SENDERS, INBOX_FORWARD],
-    requires: [CONFIGURATION, MAIL_REPOSITORY], optional: [ADDRESS_BOOK, PASSAGE_SOURCES, ACCOUNT_ADDRESSES, REQUESTS, FLOW_TASK_REVIEWERS, SERVICE_ACCOUNTS, TASKS, NOTIFICATIONS, EVENTS, AUDIT_LOG, MEMBERSHIPS, ADMIN_PRIVILEGES, TRUSTED_DOMAINS, SECRETS, CAPABILITIES, DOCUMENTS, AUTHORIZATION, REGION_POLICY, OUTBOUND_MAIL, SERVER_SKILLS, LOCALIZATION, MODELS, STORAGE_QUOTA_PORT, TIME, DATA_EXPORTERS, { ...OUTSIDE_CONNECTIONS_PORT, lookup: "on-use" }, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }],
+    requires: [CONFIGURATION, MAIL_REPOSITORY], optional: [ADDRESS_BOOK, PASSAGE_SOURCES, ACCOUNT_ADDRESSES, REQUESTS, FLOW_TASK_REVIEWERS, SERVICE_ACCOUNTS, TASKS, NOTIFICATIONS, EVENTS, AUDIT_LOG, MEMBERSHIPS, ADMIN_PRIVILEGES, TRUSTED_DOMAINS, SECRETS, CAPABILITIES, DOCUMENTS, AUTHORIZATION, REGION_POLICY, OUTBOUND_MAIL, SERVER_SKILLS, LOCALIZATION, MODELS, STORAGE_QUOTA_PORT, TIME, DATA_EXPORTERS, { ...IDENTITY, lookup: "on-use" }, { ...OUTSIDE_CONNECTIONS_PORT, lookup: "on-use" }, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }],
     privileges: [
       {
         id: "mail.policy.manage",
@@ -141,10 +147,17 @@ export const mail = {
   async start(context, services, checkProviderLogin?: Parameters<typeof importWorker>[4]) {
     // Its skills for agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
     services.find(SERVER_SKILLS)?.add("mail", new URL("../skills/", import.meta.url));
-    const settings = mailSettingsOf(services.get(CONFIGURATION), { testing: context.config.testing });
-    const provider = stalwartProvider((workspace) => settings.connection(workspace));
-    const memberships = services.find(MEMBERSHIPS);
+    const settings = mailSettingsOf(services.get(CONFIGURATION), {
+      testing: context.config.testing,
+      native: context.config.nativeMail,
+    });
     const repository = services.get(MAIL_REPOSITORY);
+    const native = nativeProvider((workspace) => settings.nativeConnection(workspace), { repository });
+    const provider: SelfHostedMailBackend & { kindOf(workspace: string): Promise<"native"> } = {
+      ...native,
+      kindOf: async () => "native",
+    };
+    const memberships = services.find(MEMBERSHIPS);
     services.provide(ORGANIZATION_SENDERS, { async addresses(workspace, service) {
       return (await repository.bindings(workspace, service)).filter(activeOrganizationSender).map(binding => binding.address);
     } });
@@ -255,10 +268,10 @@ export const mail = {
         deliverLocal: async (workspace, address, id, message, retry) => (await provider.client(workspace)).welcomeLocal(address, id, message, retry),
       });
     }
-    const imports = mailImports(repository, importWorker(settings, accounts.credentials, accounts.allowed, accounts.importOAuth, checkProviderLogin), tasks, events, services.find(NOTIFICATIONS),
+    const imports = mailImports(repository, importWorker(settings, accounts.credentials, accounts.allowed, accounts.importOAuth, checkProviderLogin, (workspace) => provider.client(workspace)), tasks, events, services.find(NOTIFICATIONS),
       memberships, settings.personalImports, accounts.importOAuth);
     const importJobs = createMailImportJobs({
-      repository, settings, stalwartClientOf: (workspace) => provider.client(workspace),
+      repository, settings, mailClientOf: (workspace) => provider.client(workspace),
       secrets: services.find(SECRETS), events, memberships,
     });
     // Secrets are entered directly in a human session. A generic capability may pass its input to an approval or automation.
@@ -366,7 +379,7 @@ export const mail = {
         const readable = new Set<string>();
         for (const mailbox of await service.mailboxes({ ...asked, workspace }).catch(() => [])) {
           if (!mailbox.rights.read) continue;
-          if (mailbox.provider === "stalwart" && mailbox.kind === "delegated") {
+          if (isSelfHostedProvider(mailbox.provider) && mailbox.kind === "delegated") {
             if (!ids.some(id => id.trim().toLowerCase() === mailbox.address)) continue;
             try { await service.folders({ ...asked, workspace }, { mailbox: mailbox.address }); } catch { continue; }
           }
@@ -380,7 +393,7 @@ export const mail = {
     // The organization's own mail server for the workspace's own mail (K3): whoever sends it chooses this way when the
     // organization's administrators did, and hands each message here. Mail names the port as optional, so it starts
     // after its provider and offers nothing where there is none.
-    sender?.register?.({ server: stalwartOutbound({ connection: (workspace) => settings.connection(workspace) }) });
+    sender?.register?.({ server: dynamicSelfHostedOutbound({ settings }) });
 
     // LK5 (CHAT-144): deliver a forwarded workspace message strictly into the caller's own workspace mailbox.
     const ownWorkspaceMailbox = async (asked: ExecutionContext) => {
@@ -388,7 +401,7 @@ export const mail = {
       if (!await context.isOn(asked.workspace, { fresh: true })) return undefined;
       if (await settings.mode(asked.workspace) === "off") return undefined;
       const list = await service.mailboxes(asked).catch(() => []);
-      return list.find((mailbox) => mailbox.provider === "stalwart" && mailbox.kind === "personal");
+      return list.find((mailbox) => isSelfHostedProvider(mailbox.provider) && mailbox.kind === "personal");
     };
     services.provide(INBOX_FORWARD, {
       async available(asked) {
@@ -402,7 +415,7 @@ export const mail = {
         if (!mailbox) {
           throw new WorkspaceError("not_configured", "You do not have a workspace mailbox to forward messages to.");
         }
-        await regions.check(asked, "stalwart");
+        await regions.check(asked, isSelfHostedProvider(mailbox.provider) ? mailbox.provider : await provider.kindOf(asked.workspace));
         const subject = message.subject.trim().slice(0, 300) || "Forwarded message";
         const bodyText = message.link && !message.text.includes(message.link)
           ? `${message.text}\n\n${message.link}`
@@ -448,6 +461,18 @@ export const mail = {
         return reply.redirect(`/#/mail?connect=${why}`, 303);
       }
     });
+    registerMailInternalGateway({
+      app: context.app,
+      internalSecret: () => context.config.nativeMail.internalSecret,
+      repository,
+      settings,
+      authorization: () => services.find(AUTHORIZATION),
+      identity: () => services.find(IDENTITY),
+      memberships: () => services.find(MEMBERSHIPS),
+      events,
+      clientOf: (workspace) => provider.client(workspace),
+    });
+
     return { capabilities, status: () => ({ ready: true }) };
   },
 } satisfies ServerModule;

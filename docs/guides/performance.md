@@ -8,17 +8,17 @@ For initial server setup, database migration (`pnpm db:move`), and containers, s
 
 ## 1. Single-machine hardware sizing table
 
-A single-machine deployment runs all workspace roles (`api`, `collab`, `worker`) inside one Node.js process alongside PostgreSQL (or SQLite for small teams) and optional services (Stalwart Mail, Tuwunel Chat, Meet media worker).
+A single-machine deployment runs all workspace roles (`api`, `collab`, `worker`) inside one Node.js process alongside PostgreSQL (or SQLite for small teams) and optional services (native `open-workspace-mail`, Tuwunel Chat, Meet media worker).
 
 | Tier | Seats (typical concurrent active) | vCPU | RAM | Storage IOPS & media | Recommended database | `WORKSPACE_DATABASE_POOL` | Disk sizing breakdown (Drive + Mail + PostgreSQL + Backups) |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| **Small team** | 1–50 seats (5–10 active) | 4 vCPU | 8 GB | Local SSD / NVMe (≥ 3,000 IOPS) | `sqlite` (or `postgres` 15+) | 10 (if Postgres) | **Total ≥ 250 GB**: Drive blobs 100 GB · Stalwart Mail 50 GB · DB & WAL 20 GB · Local staging/backups 80 GB (replicate encrypted backups off-host) |
-| **Growing company** | 50–150 seats (15–30 active) | 8 vCPU | 16 GB | Local NVMe SSD (≥ 10,000 IOPS) | **`postgres` 15+** | 20 | **Total ≥ 1 TB**: Drive blobs 500 GB · Stalwart Mail 200 GB · PostgreSQL data + WAL 80 GB · Local backup staging 250 GB (+ off-host backup/S3) |
-| **Full Business Plus** | 150–300 seats (30–60 active) | 8–12 vCPU | 32 GB | Dedicated NVMe SSD / RAID-1 (≥ 25,000 IOPS) | **`postgres` 15+** | 30 | **Total ≥ 2.5 TB** (or S3 object store for Drive blobs): Drive blobs 1.5 TB · Stalwart Mail 450 GB · PostgreSQL data + WAL 150 GB · Backup staging & temp 400 GB (+ off-host backup/S3) |
+| **Small team** | 1–50 seats (5–10 active) | 4 vCPU | 8 GB | Local SSD / NVMe (≥ 3,000 IOPS) | `sqlite` (or `postgres` 15+) | 10 (if Postgres) | **Total ≥ 250 GB**: Drive blobs 100 GB · `open-workspace-mail` blobs 50 GB · DB & WAL 20 GB · Local staging/backups 80 GB (replicate encrypted backups off-host) |
+| **Growing company** | 50–150 seats (15–30 active) | 8 vCPU | 16 GB | Local NVMe SSD (≥ 10,000 IOPS) | **`postgres` 15+** | 20 | **Total ≥ 1 TB**: Drive blobs 500 GB · `open-workspace-mail` blobs 200 GB · PostgreSQL data + WAL 80 GB · Local backup staging 250 GB (+ off-host backup/S3) |
+| **Full Business Plus** | 150–300 seats (30–60 active) | 8–12 vCPU | 32 GB | Dedicated NVMe SSD / RAID-1 (≥ 25,000 IOPS) | **`postgres` 15+** | 30 | **Total ≥ 2.5 TB** (or S3 object store for Drive blobs): Drive blobs 1.5 TB · `open-workspace-mail` blobs 450 GB · PostgreSQL data + WAL 150 GB · Backup staging & temp 400 GB (+ off-host backup/S3) |
 
 ### Optional services capacity add-ons (150–300 seats)
 
-- **Stalwart Mail (`services/mail` or external Stalwart)**: reserve 2 vCPU and 2–4 GB RAM on the same host (or a dedicated VM) plus ~1.5 GB/seat/year average mailbox growth.
+- **Native Mail (`services/mail`, `open-workspace-mail`)**: reserve 1–2 vCPU and 1–2 GB RAM on the same host (or a dedicated `--role mail` node) plus ~1.5 GB/seat/year average mailbox growth (stored in `connectors/storage` under `mail/v1/sha256/...` with SHA-256 deduplication and Zstd compression).
 - **Meet media (`services/media`, mediasoup) & recording (`services/recorder`)**: reserve 2–4 vCPU and 2–4 GB RAM when hosting simultaneous 10–25 participant video calls or active recordings.
 - **File cover renderer (`services/covers`)**: reserve 1–2 vCPU and 2 GB RAM for headless Chromium snapshot rendering.
 - **Private AI models (`services/llm`)**: always run on a separate GPU host reached by URL ([decision 0016](../decisions/0016-heavy-work-optional-and-queued.md)); never co-locate local LLM inference on the 300-seat application machine.
@@ -28,13 +28,13 @@ A single-machine deployment runs all workspace roles (`api`, `collab`, `worker`)
 
 ## 2. PostgreSQL tuning by deployment tier
 
-Apply these baseline settings in `postgresql.conf` (or container command flags) on a dedicated single machine sharing RAM with Open Workspace, Stalwart, and the OS page cache:
+Apply these baseline settings in `postgresql.conf` (or container command flags) on a dedicated single machine sharing RAM with Open Workspace, `open-workspace-mail`, and the OS page cache:
 
 | Setting | 1–50 seats (8 GB RAM) | 50–150 seats (16 GB RAM) | 150–300 seats (32 GB RAM) | Why |
 | --- | --- | --- | --- | --- |
 | `shared_buffers` | `1GB` | `2GB` | `4GB` | Keeps hot catalog, grants, department, and FTS indexes resident in PostgreSQL memory without starving Node.js and OS page cache |
 | `effective_cache_size` | `3GB` | `8GB` | `16GB` | Guides the planner toward index scans over sequential scans |
-| `max_connections` | `60` | `100` | `150` | Covers `WORKSPACE_DATABASE_POOL` (`30`) + collaboration SDK pool + admin/backup (`pg_dump`) + Stalwart (if sharing PostgreSQL) with headroom |
+| `max_connections` | `60` | `100` | `150` | Covers `WORKSPACE_DATABASE_POOL` (`30`) + collaboration SDK pool + admin/backup (`pg_dump`) + `open-workspace-mail` (sharing PostgreSQL) with headroom |
 | `max_locks_per_transaction` | `128` | `256` | `256` | Prevents `out of shared memory` lock-table exhaustion across wide schema migrations and concurrent multi-store transactions |
 | `work_mem` | `8MB` | `16MB` | `24MB` | Keeps catalog/department/calendar sorts and `tsvector` ranking in RAM |
 | `maintenance_work_mem` | `256MB` | `512MB` | `1GB` | Accelerates `VACUUM`, `ANALYZE`, and index creation during upgrades |
@@ -75,7 +75,7 @@ WORKSPACE_DATABASE=postgres
 WORKSPACE_DATABASE_URL=postgres://workspace:…@127.0.0.1:5432/workspace
 WORKSPACE_DATABASE_POOL=30
 
-# Node.js V8 heap limit (leave RAM headroom for PostgreSQL, Stalwart, media worker, and OS page cache)
+# Node.js V8 heap limit (leave RAM headroom for PostgreSQL, open-workspace-mail, media worker, and OS page cache)
 # - 8 GB host:  --max-old-space-size=2048
 # - 16 GB host: --max-old-space-size=4096
 # - 32 GB host: --max-old-space-size=8192

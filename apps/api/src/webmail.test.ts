@@ -11,15 +11,15 @@ import { qualifySharedMailbox } from "./testing-mail-shared.ts";
  * databases, over HTTP and MCP: an administrator gives Ada alice@ and Grace bob@, makes support@ and lets Ada read and
  * send and Grace only read. Both find it among their mailboxes; Ada replies as support@, Grace sees the reply in its
  * sent mail and the audit names Ada; Grace's send as support@ is refused; once she is taken off, support@ is gone from
- * her list and refused. A send given the same id twice goes once. The native Stalwart qualification invokes the same scenario.
+ * her list and refused. A send given the same id twice goes once. The native mail qualification invokes the same scenario.
  * The browser exercises the mailbox switcher in tests/mail.spec.ts.
  */
 
 const SECRET = "webmail-api-test-secret";
-const standIn = fileURLToPath(new URL("../../../tests/support/jmap-server.mjs", import.meta.url));
+const standIn = fileURLToPath(new URL("../../../tests/support/native-mail-server.mjs", import.meta.url));
 
 async function launch(context: TestContext) {
-  const child = spawn(process.execPath, [standIn], { env: { ...process.env, PORT: "0", JMAP_SEED: "1", STALWART_RECOVERY_ADMIN: `admin:${SECRET}` }, stdio: ["ignore", "pipe", "inherit"] });
+  const child = spawn(process.execPath, [standIn], { env: { ...process.env, PORT: "0", NATIVE_MAIL_SEED: "1", NATIVE_MAIL_SECRET: SECRET }, stdio: ["ignore", "pipe", "inherit"] });
   context.after(async () => { const closed = once(child, "exit"); child.kill(); await closed; });
   const [line] = await once(createInterface({ input: child.stdout! }), "line") as [string];
   return /(http:\/\/\S+)/.exec(line)![1];

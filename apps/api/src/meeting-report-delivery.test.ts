@@ -82,7 +82,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": Bob accep
   await ok("identity.serviceaccount.update", { id: account.id, expectedVersion: account.version, name: "Cedar",
     agentProfile: { face: { ...face, color: "#f2384b" }, persona: "precise" } });
   for (const [name, value] of [["mode", "test"], ["url", inbox.url], ["secret", inbox.secret]]) {
-    await ok("admin.setting.change", { key: "mail.stalwart." + name, value, expectedVersion: 0 });
+    await ok("admin.setting.change", { key: "mail.native." + name, value, expectedVersion: 0 });
   }
   const sender = "alice@openworkspace.test", recipient = "bob@openworkspace.test", subject = "Accepted weekly report";
   await ok("mail.admin.binding.set", { serviceAccount: account.id, address: sender, bound: true });

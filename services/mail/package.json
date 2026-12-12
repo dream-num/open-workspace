@@ -1,0 +1,16 @@
+{
+  "name": "@open-workspace/mail-service",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "description": "Native Apache-2.0 Rust mail engine (open-workspace-mail)",
+  "openWorkspace": {
+    "engine": {
+      "kind": "binary",
+      "workspace": "services/mail",
+      "crate": "open-workspace-mail",
+      "binary": "open-workspace-mail",
+      "npmPrefix": "@universpace/engine-mail"
+    }
+  }
+}

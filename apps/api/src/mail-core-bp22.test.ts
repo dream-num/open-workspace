@@ -14,16 +14,16 @@ const MAIL_OUTBOUND_ATTACHMENT_LIMIT = 25 * 1024 * 1024;
 const MAIL_INBOUND_ATTACHMENT_LIMIT = 50 * 1024 * 1024;
 
 /*
- * BP22 Mail core on Stalwart end-to-end API contract across BOTH SQLite and PostgreSQL, over HTTP and MCP,
- * against local JMAP and SMTP stand-ins (zero external accounts required).
+ * BP22 Mail core on native mail end-to-end API contract across BOTH SQLite and PostgreSQL, over HTTP and MCP,
+ * against local native mail and SMTP stand-ins (zero external accounts required).
  */
 
 const SECRET = "bp22-mail-api-secret";
-const standIn = fileURLToPath(new URL("../../../tests/support/jmap-server.mjs", import.meta.url));
+const standIn = fileURLToPath(new URL("../../../tests/support/native-mail-server.mjs", import.meta.url));
 
-async function launchJmap(context: TestContext) {
+async function launchNativeMail(context: TestContext) {
   const child = spawn(process.execPath, [standIn], {
-    env: { ...process.env, PORT: "0", JMAP_SEED: "1", STALWART_RECOVERY_ADMIN: `admin:${SECRET}` },
+    env: { ...process.env, PORT: "0", NATIVE_MAIL_SEED: "1", NATIVE_MAIL_SECRET: SECRET },
     stdio: ["ignore", "pipe", "inherit"],
   });
   context.after(async () => { const closed = once(child, "exit"); child.kill(); await closed; });
@@ -102,7 +102,7 @@ after(async () => { await pgServer?.stop(); });
 
 for (const engine of ["sqlite", "postgres"] as const) {
   test(`${engine}: BP22 mail core — aliases, POP/IMAP controls, spam/virus, org rules, gateway, legal footer, sender block, mail merge, attachment limits, calendar invite`, async (t) => {
-    const jmapUrl = await launchJmap(t);
+    const nativeUrl = await launchNativeMail(t);
     const smtp = await launchSmtpGateway(t);
     const { capability, mcp, person } = await accountsServer(t, {
       WORKSPACE_MODULES: "organization,admin,mail",
@@ -126,10 +126,10 @@ for (const engine of ["sqlite", "postgres"] as const) {
       return JSON.parse(answer.content[0].text) as T;
     };
 
-    // Connect Stalwart test stand-in.
-    await ok("admin.setting.change", { key: "mail.stalwart.mode", value: "test", expectedVersion: 0 });
-    await ok("admin.setting.change", { key: "mail.stalwart.url", value: jmapUrl, expectedVersion: 0 });
-    await ok("admin.setting.change", { key: "mail.stalwart.secret", value: SECRET, expectedVersion: 0 });
+    // Connect native mail test stand-in.
+    await ok("admin.setting.change", { key: "mail.native.mode", value: "test", expectedVersion: 0 });
+    await ok("admin.setting.change", { key: "mail.native.url", value: nativeUrl, expectedVersion: 0 });
+    await ok("admin.setting.change", { key: "mail.native.secret", value: SECRET, expectedVersion: 0 });
 
     // 1. Ad-free status, default attachment limits (25 MB out / 50 MB in), verified domain overview & mailbox provisioning.
     const status = await ok<{ ready: boolean; adFree: boolean; limits: { outboundAttachmentBytes: number; inboundAttachmentBytes: number } }>("mail.status.get");
@@ -371,7 +371,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
     // 9. Personalized bulk email (mail merge) over MCP: individual messages, no cross-recipient leakage, legal signature included.
     const attachment = { name: "brief.txt", type: "text/plain", content: Buffer.from("Mail merge brief").toString("base64") };
     const { draft: template } = await ok<{ draft: { id: string; attachments: { blobId: string }[] } }>("mail.draft.save", {
-      mailbox: "alice@openworkspace.test", subject: "Template", attachments: [attachment, { ...attachment, name: "omitted.txt" }],
+      mailbox: "alice@openworkspace.test",
+      subject: "Template",
+      attachments: [attachment, { ...attachment, name: "omitted.txt", content: Buffer.from("Omitted brief").toString("base64") }],
     });
     const bulk = await tool<{ batchId: string; total: number; sent: number; failed: number; results: { address: string; subject: string; status: string }[] }>(
       "mail_bulk_send",

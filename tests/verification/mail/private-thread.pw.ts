@@ -7,9 +7,9 @@ import { firstDayInbox } from "../../support/first-day-inbox.ts";
 import { freshServer, makeAdministrator, WITH_AI } from "../../support/first-run.ts";
 import { turnOnWithDefaults } from "../../support/features.ts";
 
-test("a read-only recipient explicitly summarizes the two current messages with private Qwen and Stalwart", async ({ page }, info) => {
+test("a read-only recipient explicitly summarizes the two current messages with private Qwen and native mail", async ({ page }, info) => {
   test.setTimeout(200_000);
-  expect(process.env.WORKSPACE_TEST_STALWART).toBe("1");
+  expect(process.env.WORKSPACE_TEST_NATIVE_MAIL).toBe("1");
   expect(process.env.WORKSPACE_LLM_DIRECTORY).toBeTruthy();
   const secret = randomBytes(32).toString("base64url");
   const site = await freshServer(WITH_AI, "embedded");
@@ -39,7 +39,7 @@ test("a read-only recipient explicitly summarizes the two current messages with 
     };
     const principal = (await (await page.request.get(site.origin + "/workspace-api/session")).json()).principal;
     mail = await firstDayInbox();
-    for (const [key, value] of [["mail.stalwart.mode", "test"], ["mail.stalwart.url", mail.url], ["mail.stalwart.secret", mail.secret]]) {
+    for (const [key, value] of [["mail.native.mode", "test"], ["mail.native.url", mail.url], ["mail.native.secret", mail.secret]]) {
       await call("admin.setting.change", { key, value, expectedVersion: 0 });
     }
     const model = await call("models.connection.create", { preset: "self-hosted", name: "Private Mail model",

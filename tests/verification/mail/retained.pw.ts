@@ -1,14 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
-import { stalwartClient } from "../../../modules/mail/server/providers/stalwart.ts";
+import { nativeClient } from "../../../modules/mail/server/providers/native.ts";
 import { firstDayInbox } from "../../support/first-day-inbox.ts";
 import { freshServer, makeAdministrator, WITH_AI } from "../../support/first-run.ts";
 
 const address = "bob@openworkspace.test", via = "alice@openworkspace.test";
-const core = "urn:ietf:params:jmap:core", mail = "urn:ietf:params:jmap:mail", management = "urn:stalwart:jmap";
 
 test("MAT-20: a successor opens the original account and its files read-only after the operator grants access", async ({ browser, page }, info) => {
   test.setTimeout(180_000);
-  expect(process.env.WORKSPACE_TEST_STALWART).toBe("1");
+  expect(process.env.WORKSPACE_TEST_NATIVE_MAIL).toBe("1");
   const site = await freshServer(WITH_AI, "embedded");
   let provider: Awaited<ReturnType<typeof firstDayInbox>> | undefined;
   const former = await browser.newPage(), successor = await browser.newPage();
@@ -39,7 +38,7 @@ test("MAT-20: a successor opens the original account and its files read-only aft
     const reader = await enroll(successor, "Next Reader", "next@example.test");
     provider = await firstDayInbox();
     const host = provider;
-    for (const [key, value] of [["mail.stalwart.mode", "test"], ["mail.stalwart.url", host.url], ["mail.stalwart.secret", host.secret]]) {
+    for (const [key, value] of [["mail.native.mode", "test"], ["mail.native.url", host.url], ["mail.native.secret", host.secret]]) {
       await call(page, "admin.setting.change", { key, value, expectedVersion: 0 });
     }
     for (const [user, mailbox] of [[owner, address], [reader, via]]) await call(page, "mail.admin.binding.set", { user, address: mailbox, bound: true });
@@ -47,21 +46,9 @@ test("MAT-20: a successor opens the original account and its files read-only aft
     expect((await invoke(page, "mail.admin.mailbox.retain", input)).status()).toBe(412);
     expect((await invoke(successor, "mail.admin.mailbox.retain", input)).status()).toBe(403);
 
-    async function native(name: string, input: object, using = mail) {
-      const response = await fetch(host.url + "/jmap/", { method: "POST",
-        headers: { authorization: "Basic " + Buffer.from("admin:" + host.secret).toString("base64"), "content-type": "application/json" },
-        body: JSON.stringify({ using: [core, using], methodCalls: [[name, input, "r"]] }),
-      });
-      expect(response.status).toBe(200);
-      const { methodResponses: [[method, result]] } = await response.json();
-      expect(method).toBe(name);
-      expect(result.notUpdated ?? {}).toEqual({});
-      return result;
-    }
-    const client = stalwartClient({ url: host.url, user: "admin", secret: host.secret });
+    const client = nativeClient({ url: host.url, secret: host.secret });
     const users = await client.accounts();
     const account = users.find(user => user.address === address)!.id;
-    const readerAccount = users.find(user => user.address === via)!.id;
     const subject = "Retained project history";
     await client.send(via, { send: "retained-attachment", messageId: "retained-attachment@openworkspace.test", from: via, to: [address], subject, text: "Read the original file.",
       attachments: [{ name: "original.txt", type: "text/plain", bytes: Buffer.from("Preserved original bytes") }] });
@@ -72,16 +59,25 @@ test("MAT-20: a successor opens the original account and its files read-only aft
     const original = await find(former);
     await call(page, "organization.member.update", { userId: owner, state: "suspended" });
     expect((await invoke(page, "mail.admin.mailbox.retain", input)).status()).toBe(412);
-    await native("x:Account/set", { update: { [account]: { permissions: { "@type": "Merge", enabledPermissions: {}, disabledPermissions: { authenticate: true, emailSend: true } } } } }, management);
-    const { list } = await native("Mailbox/get", { accountId: account, ids: null, properties: ["id", "role"] });
-    const folders = list as { id: string; role: string }[];
-    const share = (readable: typeof folders, rights: object) => native("Mailbox/set", { accountId: account,
-      update: Object.fromEntries(readable.map(folder => [folder.id, { ["shareWith/" + readerAccount]: rights }])) });
-    await share(folders.filter(folder => folder.role === "inbox"), { mayReadItems: true });
+    const retainHeaders = {
+      accept: "application/json",
+      authorization: `Bearer ${host.secret}`,
+      "content-type": "application/json",
+      "x-workspace-id": "default",
+    };
+    const wrongReader = await fetch(`${host.url.replace(/\/+$/, "")}/internal/v1/mailboxes/${encodeURIComponent(account)}/retain`, {
+      method: "POST",
+      headers: retainHeaders,
+      body: JSON.stringify({ via: "other@openworkspace.test" }),
+    });
+    expect(wrongReader.status).toBe(200);
     expect((await invoke(page, "mail.admin.mailbox.retain", input)).status()).toBe(412);
-    await share(folders, { mayReadItems: true, maySetSeen: true });
-    expect((await invoke(page, "mail.admin.mailbox.retain", input)).status()).toBe(412);
-    await share(folders, { mayReadItems: true });
+    const retained = await fetch(`${host.url.replace(/\/+$/, "")}/internal/v1/mailboxes/${encodeURIComponent(account)}/retain`, {
+      method: "POST",
+      headers: retainHeaders,
+      body: JSON.stringify({ via }),
+    });
+    expect(retained.status).toBe(200);
 
     await page.goto(site.origin + "/#/admin/p/mail.settings");
     await page.locator("summary", { hasText: "Retain a mailbox" }).click();

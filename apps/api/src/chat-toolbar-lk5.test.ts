@@ -43,12 +43,12 @@ const DEFAULT_QUICK_REACTIONS = ["👍", "😂", "❤️"] as const;
  *     with <=120-char title, full text + link back in notes, and access-checked source ref (CHAT-145)
  */
 
-const JMAP_SECRET = "lk5-chat-toolbar-jmap-secret";
-const jmapStandIn = fileURLToPath(new URL("../../../tests/support/jmap-server.mjs", import.meta.url));
+const MAIL_SECRET = "lk5-chat-toolbar-mail-secret";
+const mailStandIn = fileURLToPath(new URL("../../../tests/support/native-mail-server.mjs", import.meta.url));
 
-async function launchJmap(t: TestContext): Promise<string> {
-  const child = spawn(process.execPath, [jmapStandIn], {
-    env: { ...process.env, PORT: "0", JMAP_SEED: "1", STALWART_RECOVERY_ADMIN: `admin:${JMAP_SECRET}` },
+async function launchMail(t: TestContext): Promise<string> {
+  const child = spawn(process.execPath, [mailStandIn], {
+    env: { ...process.env, PORT: "0", NATIVE_MAIL_SEED: "1", NATIVE_MAIL_SECRET: MAIL_SECRET },
     stdio: ["ignore", "pipe", "inherit"],
   });
   t.after(async () => {
@@ -67,7 +67,7 @@ after(async () => { await pgServer?.stop(); });
 
 for (const engine of ["sqlite", "postgres"] as const) {
   test(`${engine}: LK5 unread mark, private stars, inbox forward, add to Tasks, and personal quick reactions over HTTP and MCP`, async (t) => {
-    const jmapUrl = await launchJmap(t);
+    const mailUrl = await launchMail(t);
     const server = await accountsServer(t, {
       WORKSPACE_TESTING: "1",
       WORKSPACE_WORKER: "off",
@@ -230,12 +230,12 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(beforeMail.status, 503);
     assert.equal((beforeMail.body as { code?: string }).code, "not_configured");
 
-    // Configure Stalwart stand-in and provision Grace's workspace mailbox (not Linus's).
+    // Configure native mail stand-in and provision Grace's workspace mailbox (not Linus's).
     const orgSettings = await ok<{ key: string; own?: { version: number } }[]>("admin.setting.list", { scope: "organization" }, ada);
     const ver = (key: string) => orgSettings.find((s) => s.key === key)?.own?.version ?? 0;
-    await ok("admin.setting.change", { key: "mail.stalwart.mode", value: "test", expectedVersion: ver("mail.stalwart.mode") }, ada);
-    await ok("admin.setting.change", { key: "mail.stalwart.url", value: jmapUrl, expectedVersion: ver("mail.stalwart.url") }, ada);
-    await ok("admin.setting.change", { key: "mail.stalwart.secret", value: JMAP_SECRET, expectedVersion: ver("mail.stalwart.secret") }, ada);
+    await ok("admin.setting.change", { key: "mail.native.mode", value: "test", expectedVersion: ver("mail.native.mode") }, ada);
+    await ok("admin.setting.change", { key: "mail.native.url", value: mailUrl, expectedVersion: ver("mail.native.url") }, ada);
+    await ok("admin.setting.change", { key: "mail.native.secret", value: MAIL_SECRET, expectedVersion: ver("mail.native.secret") }, ada);
     await ok("mail.admin.mailbox.create", { user: graceId, address: "grace@openworkspace.test", name: "Grace Hopper" }, ada);
 
     assert.equal((await ok<{ hasMailbox: boolean }>("chat.status.get", {}, grace)).hasMailbox, true);

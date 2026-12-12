@@ -5,14 +5,13 @@ import {
   type MailConnectKind, type MailMode, type MailSpamAction,
 } from "@open-workspace/mail-contracts";
 import { undoPreferenceSetting } from "./undo-preferences.ts";
-import type { StalwartConnection } from "./providers/stalwart.ts";
 
 /*
  * Mail's settings and secrets (MAIL-003, CFG-05): whether this deployment offers self-hosted mail, and for each
- * organization its mode, where its Stalwart instance is reached and the administrator the workspace signs in as. The
- * deployment sets them with WORKSPACE_MAIL_…; `ows start` sets the test mode's from the local test it finds
- * in the data directory (apps/server/bin/mail.mjs). An organization's administrators connect an instance of their own
- * in Admin › Apps › Mail. The secret is written and never read back through any way in.
+ * organization its mode, where its native `open-workspace-mail` service is reached, and its internal bearer secret.
+ * The deployment sets them with WORKSPACE_MAIL_…; `ows start` sets the test mode's from the local test it finds
+ * in the data directory (apps/server/bin/mail.mjs). An organization's administrators configure it in
+ * Admin › Apps › Mail. The secret is written and never read back through any way in.
  */
 
 const setting = (definition: Omit<ConfigDefinition, "version" | "scopes" | "effect"> & Partial<Pick<ConfigDefinition, "scopes" | "effect">>): ConfigDefinition =>
@@ -21,18 +20,18 @@ const setting = (definition: Omit<ConfigDefinition, "version" | "scopes" | "effe
 export const mailSettings: ConfigDefinition[] = [
   undoPreferenceSetting,
   setting({ key: "mail.selfHosted", type: "boolean", default: true, scopes: [], label: "Self-hosted mail",
-    description: "Whether this deployment offers mail on a Stalwart instance of each organization's own (decision 0027). Turned off, Mail connects no instance and says so; the mailboxes people already have elsewhere come with E3." }),
-  setting({ key: "mail.stalwart.mode", type: "enum", options: ["off", "test", "connected"], default: "off", label: "Mail server",
-    description: "Off; the local test on the workspace's own machine, for the demonstration domain openworkspace.test only (`ows add mail --test`); or an instance of the organization's own, connected over the network." }),
-  setting({ key: "mail.stalwart.url", type: "url", label: "Mail server address",
-    description: "Where the workspace's server reaches the organization's Stalwart instance, such as https://mail.example.com. In test mode an address on this machine; otherwise HTTPS, since the connection carries the administrator's credentials (MAIL-063)." }),
-  setting({ key: "mail.stalwart.user", type: "string", default: "admin", label: "Mail server administrator",
-    description: "The Stalwart administrator the workspace signs in as. It manages the organization's accounts and domains, and acts for each person in their own mailbox with Stalwart's master login; people never sign in to Stalwart through the workspace." }),
-  setting({ key: "mail.stalwart.secret", type: "secret", label: "Mail server administrator's secret",
-    description: "The administrator's password. Kept sealed on the server; it never reaches the page or a log." }),
+    description: "Whether this deployment offers mail on the organization's native mail server (decision 0105). Turned off, Mail connects no instance and says so; external mailboxes people already have elsewhere come with E3." }),
+  setting({ key: "mail.native.mode", type: "enum", options: ["off", "test", "connected"], default: "off", label: "Mail server",
+    description: "Off; the local test on the workspace's own machine, for the demonstration domain openworkspace.test only (`ows add mail --test`); or an open-workspace-mail service connected over Unix socket, HTTP, or HTTPS (decision 0105)." }),
+  setting({
+    key: "mail.native.url", type: "string", label: "Mail server address",
+    description: "Where the workspace's server reaches open-workspace-mail, such as unix:///var/run/open-workspace-mail.sock, http://127.0.0.1:8026 in test mode, or https://mail-internal.example.com in a cluster.",
+  }),
+  setting({ key: "mail.native.secret", type: "secret", label: "Mail server internal secret",
+    description: "Shared bearer secret for internal API calls to open-workspace-mail. Kept sealed on the server; it never reaches the page or a log." }),
 
   setting({ key: "mail.import.personal", type: "boolean", default: false, label: "Members can import their own mail",
-    description: "Allow a member to copy mail using their own source sign-in into a personal Stalwart mailbox assigned to them. The allowed IMAP servers and data residency policy still apply." }),
+    description: "Allow a member to copy mail using their own source sign-in into a personal organization mailbox assigned to them. The allowed IMAP servers and data residency policy still apply." }),
   setting({ key: "mail.import.url", type: "url", scopes: [], label: "Private mail import worker",
     description: "The deployment's trusted mail migration worker. The workspace hands it mailbox credentials for a run. HTTPS is required outside loopback." }),
   setting({ key: "mail.import.secret", type: "secret", scopes: [], label: "Mail import worker credential",
@@ -80,9 +79,9 @@ export const mailSettings: ConfigDefinition[] = [
     description: "How many days the workspace keeps what became of each recipient of a message sent from the organization's mail server: 90 by default, from 7 days to 2 years (MAIL-031). The records hold no subject, text or file; older ones are forgotten with their send." }),
   // BP22: POP/IMAP access policy, spam/malware protection, attachment limits, legal signature, and outgoing mail gateway.
   setting({ key: "mail.imapEnabled", type: "boolean", default: true, label: "Allow external IMAP clients",
-    description: "Whether members may connect external mail clients (such as Thunderbird or Apple Mail) to their organization Stalwart mailboxes over IMAP. Turned off, IMAP client access and credential issuance are refused." }),
+    description: "Whether members may connect external mail clients (such as Thunderbird or Apple Mail) to their organization mailboxes over IMAP. Turned off, IMAP client access and credential issuance are refused." }),
   setting({ key: "mail.popEnabled", type: "boolean", default: false, label: "Allow external POP clients",
-    description: "Whether members may connect external mail clients to their organization Stalwart mailboxes over POP3. Turned off by default; when disabled, POP client access and credential issuance are refused." }),
+    description: "Whether members may connect external mail clients to their organization mailboxes over POP3. Turned off by default; when disabled, POP client access and credential issuance are refused." }),
   setting({ key: "mail.security.spamFilterEnabled", type: "boolean", default: true, label: "Filter spam mail",
     description: "Evaluate incoming mail against the organization's spam filter threshold and route flagged messages to Spam or Quarantine." }),
   setting({ key: "mail.security.spamThreshold", type: "integer", default: 5, minimum: 1, maximum: 20, label: "Spam score threshold",
@@ -179,6 +178,36 @@ export function assertProviderEndpoint(kind: ProviderEndpointKind, rawUrl: strin
   );
 }
 
+/** Validates syntax for `mail.native.url` (`unix:///...`, `http://...`, or `https://...` without embedded credentials). */
+export function nativeUrlSyntaxProblem(raw: string): string | undefined {
+  if (!raw) return "The native mail server address cannot be empty.";
+  if (/\s/.test(raw)) return "The native mail server address must not contain whitespace.";
+  if (raw.startsWith("unix://")) {
+    const socketPath = raw.slice("unix://".length);
+    if (!socketPath.startsWith("/") || socketPath.includes("\u0000") || socketPath.includes("?") || socketPath.includes("#") || socketPath.split("/").includes("..")) {
+      return "A unix:// native mail server address must name an absolute socket path such as unix:///var/run/open-workspace-mail.sock.";
+    }
+    return undefined;
+  }
+  let parsed: URL;
+  try { parsed = new URL(raw); } catch { return `${raw} is not an address.`; }
+  if (!["http:", "https:"].includes(parsed.protocol)) return "The native mail server is reached over unix://, HTTP, or HTTPS.";
+  if (parsed.username || parsed.password) return "The native mail server address must not embed credentials.";
+  return undefined;
+}
+
+/** Why a native mail endpoint address may not be used in a mode, or nothing when it may. */
+export function nativeAddressProblem(mode: MailMode, url: string): string | undefined {
+  const syntax = nativeUrlSyntaxProblem(url);
+  if (syntax) return syntax;
+  if (url.startsWith("unix://")) return undefined;
+  const parsed = new URL(url);
+  const local = LOOPBACK.has(parsed.hostname);
+  if (mode === "test" && !local) return "The local test listens only on this machine: its address is 127.0.0.1, localhost, or a unix:// socket.";
+  if (mode === "connected" && !local && parsed.protocol !== "https:") return "An instance on another machine is reached over HTTPS or a unix:// socket.";
+  return undefined;
+}
+
 /** Why an address may not be used in a mode, or nothing when it may (MAIL-011, MAIL-063). */
 export function addressProblem(mode: MailMode, url: string): string | undefined {
   let parsed: URL;
@@ -232,18 +261,40 @@ export function namedAddress(entry: string): { address: string; name?: string } 
   return { address, ...(name ? { name } : {}) };
 }
 
-export function mailSettingsOf(reader: SettingsReader, options: { testing?: boolean } = {}) {
+export interface NativeMailConnection {
+  url: string;
+  secret?: string;
+}
+
+export interface MailSettingsOptions {
+  testing?: boolean;
+  native?: {
+    engine?: "native";
+    engineExplicit?: boolean;
+    endpoint?: string;
+    internalSecret?: string;
+    gatewayUrl?: string;
+  };
+}
+
+export function mailSettingsOf(reader: SettingsReader, options: MailSettingsOptions = {}) {
   const allowTestEndpoints = Boolean(options.testing);
   const value = async <T extends ConfigValue>(workspace: string, key: string) =>
     (await reader.value<T>(key, { organization: workspace })) ?? defaults.get(key) as T;
   const selfHosted = (workspace: string) => value<boolean>(workspace, "mail.selfHosted");
+  async function engineOf(_workspace: string): Promise<"native"> {
+    return "native";
+  }
   async function mode(workspace: string): Promise<MailMode> {
     if (!await selfHosted(workspace)) return "off";
-    return value<MailMode>(workspace, "mail.stalwart.mode");
+    const nativeMode = await value<MailMode>(workspace, "mail.native.mode");
+    if (nativeMode && nativeMode !== "off") return nativeMode;
+    if (options.native?.endpoint?.trim()) return "connected";
+    return "off";
   }
   const endpointOf = async (workspace: string, key: string) => (allowTestEndpoints ? testEndpoints[key] : undefined) ?? (await value<string>(workspace, key));
   return {
-    selfHosted, mode,
+    selfHosted, engineOf, mode,
     /** BP40: organization-wide toggle permitting or forbidding external mail accounts. */
     externalAccountsAllowed: async (workspace: string): Promise<boolean> => (await value<boolean>(workspace, "mail.externalAccounts.allowed")) ?? true,
     personalImports: (workspace: string) => value<boolean>(workspace, "mail.import.personal"),
@@ -342,17 +393,23 @@ export function mailSettingsOf(reader: SettingsReader, options: { testing?: bool
       return { enabled, host, port, security, user, secret };
     },
     /** The address the instance is reached at, which an administrator may see. */
-    address: (workspace: string): Promise<string | undefined> => value<string>(workspace, "mail.stalwart.url"),
-    /** The organization's instance, or why it cannot be reached, or nothing when mail is off. */
-    async connection(workspace: string): Promise<StalwartConnection | { reason: string } | undefined> {
+    async address(workspace: string): Promise<string | undefined> {
+      return (await value<string>(workspace, "mail.native.url"))?.trim() || options.native?.endpoint?.trim() || undefined;
+    },
+    /** The organization's native `open-workspace-mail` service, or why it cannot be reached, or nothing when off. */
+    async nativeConnection(workspace: string): Promise<NativeMailConnection | { reason: string } | undefined> {
       const current = await mode(workspace);
       if (current === "off") return undefined;
-      const url: string | undefined = await value<string>(workspace, "mail.stalwart.url");
-      const secret = await reader.secret("mail.stalwart.secret", { organization: workspace });
-      if (!url || !secret) return { reason: "The mail server's address or its administrator's secret is not set. An administrator sets them in Admin › Apps › Mail." };
-      const problem = addressProblem(current, url);
+      const orgUrl = (await value<string>(workspace, "mail.native.url"))?.trim() || undefined;
+      const envUrl = options.native?.endpoint?.trim() || undefined;
+      const url = orgUrl ?? envUrl;
+      const orgSecret = await reader.secret("mail.native.secret", { organization: workspace });
+      const envSecret = options.native?.internalSecret?.trim() || undefined;
+      const secret = orgSecret ?? envSecret;
+      if (!url) return { reason: "The mail server's address is not set. An administrator sets it in Admin › Apps › Mail." };
+      const problem = nativeAddressProblem(current, url);
       if (problem) return { reason: problem };
-      return { url: url.replace(/\/+$/, ""), user: await value<string>(workspace, "mail.stalwart.user"), secret };
+      return { url: url.startsWith("unix://") ? url : url.replace(/\/+$/, ""), ...(secret ? { secret } : {}) };
     },
   };
 }

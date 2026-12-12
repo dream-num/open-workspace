@@ -47,7 +47,7 @@ A machine runs the roles it joined for in one process, or each in its own: `ows 
 
 ## The local mail test
 
-`ows add mail --test [--data DIRECTORY]` sets up mail on this machine for the demonstration domain `openworkspace.test`, with `alice@openworkspace.test` and `bob@openworkspace.test` ([modules/mail](../../modules/mail/README.md), E1). It fetches Stalwart's official release from upstream, pinned by version and checked by its checksum, keeps it under the data directory with SQLite, makes it listen on the loopback address only and refuse mail to any other domain, and has Alice write to Bob to show it works. The next `ows start` runs it beside the server, and Admin › Apps › Mail shows it. Run again, it keeps the accounts, the mail and the secrets already there. macOS on Apple silicon is the platform it accepts first. Stalwart is never part of this package (decision 0027).
+`ows add mail --test [--data DIRECTORY]` sets up mail on this machine for the demonstration domain `openworkspace.test`, with `alice@openworkspace.test` and `bob@openworkspace.test` ([modules/mail](../../modules/mail/README.md), E1). It initializes Open Workspace's native Apache-2.0 Rust mail engine (`open-workspace-mail`, [decision 0105](../../docs/decisions/0105-native-rust-mail-engine.md)) under the data directory with SQLite, makes it listen on the loopback address only and refuse mail to any other domain, and has Alice write to Bob to show it works. The next `ows start` runs it beside the server, and Admin › Apps › Mail shows it. Run again, it keeps the accounts, the mail and the secrets already there.
 
 ## Local Debian package
 

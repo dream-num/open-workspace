@@ -124,7 +124,7 @@ async function seedCheckpoint250Data(driver: SqlDriver) {
   await driver.run(
     "INSERT INTO mail_bindings (workspace_id, user_id, address, provider, state, created_at, kind) VALUES (?, ?, ?, ?, ?, ?, ?)",
     "INSERT INTO mail_bindings (workspace_id, user_id, address, provider, state, created_at, kind) VALUES ($1, $2, $3, $4, $5, $6, $7)",
-    ["org-stable", "u-ada", "ada@acme.example", "stalwart", "active", SEED_NOW, "personal"],
+    ["org-stable", "u-ada", "ada@acme.example", "native", "active", SEED_NOW, "personal"],
   );
   await driver.run(
     "INSERT INTO mail_sends (workspace_id, id, user_id, mailbox, from_address, message_id, kind, fingerprint, state, outcome, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -219,7 +219,7 @@ async function verifyUpgradedDatabase(driver: SqlDriver) {
     "SELECT address, provider, state FROM mail_bindings WHERE workspace_id = $1 AND user_id = $2",
     ["org-stable", "u-ada"],
   );
-  assert.deepEqual(mailBinding, { address: "ada@acme.example", provider: "stalwart", state: "active" });
+  assert.deepEqual(mailBinding, { address: "ada@acme.example", provider: "native", state: "active" });
 
   const mailSend = await driver.get<{ id: string; message_id: string; state: string }>(
     "SELECT id, message_id, state FROM mail_sends WHERE workspace_id = ? AND id = ?",

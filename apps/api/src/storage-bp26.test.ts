@@ -32,11 +32,11 @@ type Engine = "sqlite" | "postgres";
 const page: Headers = { origin: PAGE };
 const madePassword = () => `${randomBytes(24).toString("base64url")}A1!`;
 const SECRET = "bp26-mail-storage-secret";
-const standIn = fileURLToPath(new URL("../../../tests/support/jmap-server.mjs", import.meta.url));
+const standIn = fileURLToPath(new URL("../../../tests/support/native-mail-server.mjs", import.meta.url));
 
-async function launchJmap(context: TestContext) {
+async function launchMail(context: TestContext) {
   const child = spawn(process.execPath, [standIn], {
-    env: { ...process.env, PORT: "0", JMAP_SEED: "1", STALWART_RECOVERY_ADMIN: `admin:${SECRET}` },
+    env: { ...process.env, PORT: "0", NATIVE_MAIL_SEED: "1", NATIVE_MAIL_SECRET: SECRET },
     stdio: ["ignore", "pipe", "inherit"],
   });
   context.after(async () => { const closed = once(child, "exit"); child.kill(); await closed; });
@@ -47,7 +47,7 @@ async function launchJmap(context: TestContext) {
 async function on(context: TestContext, engine: Engine) {
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
   if (pg) context.after(() => pg.stop());
-  const jmapUrl = await launchJmap(context);
+  const mailUrl = await launchMail(context);
 
   let storageQuotaPort!: StorageQuotaPort;
   const modules = installed.map((module) => module.manifest.id !== "admin" ? module : {
@@ -97,10 +97,10 @@ async function on(context: TestContext, engine: Engine) {
   const mcpVersion = listed.find((entry) => entry.key === "workspace.mcpAdministration")?.own?.version ?? 0;
   assert.equal((await capability("admin.setting.change", { key: "workspace.mcpAdministration", value: true, expectedVersion: mcpVersion }, ada)).status, 200);
 
-  // Configure Stalwart stand-in for Org A so real mail.inbound.receive writes Mail usage into STORAGE_QUOTA_PORT.
-  await setSetting("mail.stalwart.mode", "test");
-  await setSetting("mail.stalwart.url", jmapUrl);
-  await setSetting("mail.stalwart.secret", SECRET);
+  // Configure native mail stand-in for Org A so real mail.inbound.receive writes Mail usage into STORAGE_QUOTA_PORT.
+  await setSetting("mail.native.mode", "test");
+  await setSetting("mail.native.url", mailUrl);
+  await setSetting("mail.native.secret", SECRET);
 
   // Join a non-admin member (Grace) and a guest (Gus — should NOT add a licensed seat).
   const invitedGrace = await capability("organization.invitation.create", { email: "grace@example.com", role: "member", link: true }, ada);

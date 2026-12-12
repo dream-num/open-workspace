@@ -1,0 +1,88 @@
+[workspace]
+resolver = "2"
+members = [
+  "crates/open-workspace-mail-model",
+  "crates/open-workspace-mail-mime",
+  "crates/open-workspace-mail-store",
+  "crates/open-workspace-mail-search",
+  "crates/open-workspace-mail-smtp-out",
+  "crates/open-workspace-mail-smtp-in",
+  "crates/open-workspace-mail-imap",
+  "crates/open-workspace-mail-cluster",
+  "bin/open-workspace-mail",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+repository = "https://github.com/dream-num/open-workspace"
+rust-version = "1.82"
+
+[workspace.dependencies]
+open-workspace-mail-model = { path = "crates/open-workspace-mail-model" }
+open-workspace-mail-mime = { path = "crates/open-workspace-mail-mime" }
+open-workspace-mail-store = { path = "crates/open-workspace-mail-store" }
+open-workspace-mail-search = { path = "crates/open-workspace-mail-search" }
+open-workspace-mail-smtp-out = { path = "crates/open-workspace-mail-smtp-out" }
+open-workspace-mail-smtp-in = { path = "crates/open-workspace-mail-smtp-in" }
+open-workspace-mail-imap = { path = "crates/open-workspace-mail-imap" }
+open-workspace-mail-cluster = { path = "crates/open-workspace-mail-cluster" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+
+# Async & HTTP
+tokio = { version = "1", features = ["full"] }
+async-trait = "0.1"
+bytes = "1"
+futures-util = "0.3"
+axum = "0.8"
+hyper = { version = "1", features = ["full"] }
+hyper-util = { version = "0.1", features = ["tokio", "server-auto", "http1", "http2"] }
+tower = { version = "0.5", features = ["util"] }
+http = "1"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }
+
+# Database
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls-aws-lc-rs", "sqlite", "postgres", "chrono", "uuid", "json"] }
+
+# Mail, MIME, Auth, DNS, IMAP, SMTP, TLS
+mail-parser = { version = "1.0", features = ["full_encoding"] }
+mail-builder = "2.0"
+encodify = "1.0"
+mail-auth = "0.17"
+mail-send = "0.7"
+smtp-proto = "0.2"
+hickory-resolver = "0.26"
+imap-codec = "2.0.0-alpha.10"
+rustls = "0.23"
+tokio-rustls = "0.26"
+rustls-pemfile = "2"
+rcgen = "0.13"
+ppp = "2.3"
+
+# Search
+tantivy = "0.27"
+
+# Crypto, Hashing, Compression
+sha2 = "0.10"
+hmac = "0.12"
+aes-gcm = "0.10"
+subtle = "2"
+base64 = "0.22"
+hex = "0.4"
+rand = "0.8"
+zstd = "0.13"
+rsa = { version = "0.9", features = ["sha2"] }
+ed25519-dalek = { version = "2", features = ["rand_core", "pkcs8", "pem"] }
+pkcs8 = { version = "0.10", features = ["pem", "alloc"] }
+argon2 = "0.5"
+
+# CLI, Logging, Utils
+clap = { version = "4", features = ["derive", "env"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1", features = ["v4", "v7", "serde"] }
+tempfile = "3"

@@ -18,12 +18,12 @@ import { CORE, freshServer, makeAdministrator } from "./support/first-run";
  * Plus CSV export, desktop (1440×900) and mobile (390×844) zero horizontal overflow, zh-CN locale check, and clean teardown.
  */
 
-const JMAP_SECRET = "bp37-e2e-jmap-secret";
-const jmapStandIn = fileURLToPath(new URL("./support/jmap-server.mjs", import.meta.url));
+const NATIVE_MAIL_SECRET = "bp37-e2e-mail-secret";
+const nativeMailStandIn = fileURLToPath(new URL("./support/native-mail-server.mjs", import.meta.url));
 
-async function startJmapStandIn() {
-  const child = spawn(process.execPath, [jmapStandIn], {
-    env: { ...process.env, PORT: "0", JMAP_SEED: "1", STALWART_RECOVERY_ADMIN: `admin:${JMAP_SECRET}` },
+async function startNativeMailStandIn() {
+  const child = spawn(process.execPath, [nativeMailStandIn], {
+    env: { ...process.env, PORT: "0", NATIVE_MAIL_SEED: "1", NATIVE_MAIL_SECRET },
     stdio: ["ignore", "pipe", "inherit"],
   });
   const [line] = await once(createInterface({ input: child.stdout! }), "line") as [string];
@@ -40,11 +40,11 @@ async function startJmapStandIn() {
 
 test("AUD-BP-AT-01 to AUD-BP-AT-06: an administrator investigates all six BP37 audit families, filters, exports CSV, checks mobile overflow and zh-CN", async ({ browser }) => {
   test.setTimeout(180_000);
-  let jmap: Awaited<ReturnType<typeof startJmapStandIn>> | undefined;
+  let mailServer: Awaited<ReturnType<typeof startNativeMailStandIn>> | undefined;
   let server: Awaited<ReturnType<typeof freshServer>> | undefined;
   let ctx: Awaited<ReturnType<typeof browser.newContext>> | undefined;
   try {
-    jmap = await startJmapStandIn();
+    mailServer = await startNativeMailStandIn();
     server = await freshServer(
       `${CORE},localization,files,drive,mail,knowledge,automation,notifications`,
       "embedded",
@@ -74,9 +74,9 @@ test("AUD-BP-AT-01 to AUD-BP-AT-06: an administrator investigates all six BP37 a
     const ver = (key: string) => settings.find((entry) => entry.key === key)?.own?.version ?? 0;
 
     // 2a. Email activity + Mail org filtering rule execution
-    await post("admin.setting.change", { key: "mail.stalwart.mode", value: "test", expectedVersion: ver("mail.stalwart.mode") });
-    await post("admin.setting.change", { key: "mail.stalwart.url", value: jmap.url, expectedVersion: ver("mail.stalwart.url") });
-    await post("admin.setting.change", { key: "mail.stalwart.secret", value: JMAP_SECRET, expectedVersion: ver("mail.stalwart.secret") });
+    await post("admin.setting.change", { key: "mail.native.mode", value: "test", expectedVersion: ver("mail.native.mode") });
+    await post("admin.setting.change", { key: "mail.native.url", value: mailServer.url, expectedVersion: ver("mail.native.url") });
+    await post("admin.setting.change", { key: "mail.native.secret", value: NATIVE_MAIL_SECRET, expectedVersion: ver("mail.native.secret") });
     await post("mail.admin.mailbox.create", { user: adaId, address: "ada@openworkspace.test", name: "Ada Lovelace" });
     const { rule: mailRule } = await post<{ rule: { id: string } }>("mail.org.rule.create", {
       name: "BP37 Tag Outbound",
@@ -249,6 +249,6 @@ test("AUD-BP-AT-01 to AUD-BP-AT-06: an administrator investigates all six BP37 a
   } finally {
     await ctx?.close();
     await server?.stop();
-    await jmap?.stop();
+    await mailServer?.stop();
   }
 });

@@ -12,12 +12,12 @@ import {
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { accountsServer, type Headers } from "./testing.ts";
 
-const JMAP_SECRET = "bp25-groups-mail-secret";
-const JMAP_STAND_IN = fileURLToPath(new URL("../../../tests/support/jmap-server.mjs", import.meta.url));
+const MAIL_SECRET = "bp25-groups-mail-secret";
+const MAIL_STAND_IN = fileURLToPath(new URL("../../../tests/support/native-mail-server.mjs", import.meta.url));
 
-async function launchJmap(context: TestContext) {
-  const child = spawn(process.execPath, [JMAP_STAND_IN], {
-    env: { ...process.env, PORT: "0", JMAP_SEED: "1", STALWART_RECOVERY_ADMIN: `admin:${JMAP_SECRET}` },
+async function launchMail(context: TestContext) {
+  const child = spawn(process.execPath, [MAIL_STAND_IN], {
+    env: { ...process.env, PORT: "0", NATIVE_MAIL_SEED: "1", NATIVE_MAIL_SECRET: MAIL_SECRET },
     stdio: ["ignore", "pipe", "inherit"],
   });
   context.after(async () => { const closed = once(child, "exit"); child.kill(); await closed; });
@@ -393,7 +393,7 @@ for (const engine of engines) {
   test(`${engine}: BP25 mail distribution expansion enforces guest refusal, postPolicy, moderation, idempotency & org rules`, { timeout: 180_000 }, async (t) => {
     const pg = engine === "postgres" ? await startTestPostgres() : undefined;
     if (pg) t.after(() => pg.stop());
-    const jmapUrl = await launchJmap(t);
+    const mailUrl = await launchMail(t);
 
     const server = await accountsServer(t, {
       WORKSPACE_MODULES: "organization,admin,mail",
@@ -425,10 +425,10 @@ for (const engine of engines) {
       await database.accounts.putUser({ id, name, email }, Date.now(), true);
     }
 
-    // Configure Stalwart JMAP stand-in & provision mailboxes.
-    await ok("admin.setting.change", { key: "mail.stalwart.mode", value: "test", expectedVersion: 0 }, ada);
-    await ok("admin.setting.change", { key: "mail.stalwart.url", value: jmapUrl, expectedVersion: 0 }, ada);
-    await ok("admin.setting.change", { key: "mail.stalwart.secret", value: JMAP_SECRET, expectedVersion: 0 }, ada);
+    // Configure native mail stand-in & provision mailboxes.
+    await ok("admin.setting.change", { key: "mail.native.mode", value: "test", expectedVersion: 0 }, ada);
+    await ok("admin.setting.change", { key: "mail.native.url", value: mailUrl, expectedVersion: 0 }, ada);
+    await ok("admin.setting.change", { key: "mail.native.secret", value: MAIL_SECRET, expectedVersion: 0 }, ada);
     for (const [user, address, name] of [
       ["ada", "ada@openworkspace.test", "Ada Lovelace"],
       ["bob", "bob@openworkspace.test", "Bob Grant"],

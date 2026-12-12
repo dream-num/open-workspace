@@ -1,0 +1,52 @@
+# License and advisory gate for `services/mail` (decisions 0005, 0019, 0085, 0105).
+# Run in CI via: `cargo deny check licenses advisories bans sources`
+
+[advisories]
+version = 2
+yanked = "deny"
+ignore = [
+  # rsa 0.9.10 (Marvin Attack timing sidechannel on RSA decryption): no stable 0.10
+  # release exists yet; open-workspace-mail uses `rsa` strictly for offline DKIM
+  # keypair generation and PEM export, never for decrypting attacker ciphertexts.
+  "RUSTSEC-2023-0071",
+  # rustls-pemfile 2.2.0 (unmaintained): thin PEM parser over rustls-pki-types.
+  "RUSTSEC-2025-0134",
+  # libsqlite3-sys 0.30.1 (CVE-2026-119375, crafted local SQLite+WAL page-size mismatch):
+  # pinned by sqlx-sqlite 0.8.6; mail databases are server-owned 0600 files, never
+  # untrusted user-supplied SQLite/WAL pairs.
+  "RUSTSEC-2026-0459",
+  # chrono 0.4.46 (unmaintained): pulled in transitively by sqlx 0.8.6 and imap-codec.
+  "RUSTSEC-2026-0543",
+  # curve25519-dalek 4.1.3 (AVX-512 backend bug): advisory affects 4.0.0-4.1.3 only
+  # on nightly rustc with AVX-512 enabled; we compile strictly on stable rustc.
+  "RUSTSEC-2026-0620",
+]
+
+[licenses]
+version = 2
+confidence-threshold = 0.8
+allow = [
+  "Apache-2.0",
+  "MIT",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Zlib",
+  "0BSD",
+  "CC0-1.0",
+  "Unicode-3.0",
+  "CDLA-Permissive-2.0",
+  "OpenSSL",
+]
+# Copyleft (GPL/AGPL/LGPL) and source-available (BSL/SSPL/RSAL) are refused by omission.
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

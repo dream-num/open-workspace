@@ -11,7 +11,7 @@ export async function qualifyWritingAuthority(t: TestContext, engine: "sqlite" |
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
   const site = await accountsServer(t, {
     WORKSPACE_MODULES: "organization,authorization,admin,models,mail", WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50",
-    WORKSPACE_MAIL_STALWART_MODE: "test", WORKSPACE_MAIL_STALWART_URL: url, WORKSPACE_MAIL_STALWART_SECRET: secret,
+    WORKSPACE_MAIL_NATIVE_MODE: "test", WORKSPACE_MAIL_NATIVE_URL: url, WORKSPACE_MAIL_NATIVE_SECRET: secret,
     ...(pg && { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() }),
   }).finally(() => { if (pg) t.after(() => pg.stop()); });
   const admin = await site.person("admin", "owner"), ada = await site.person("ada", "member"), grace = await site.person("grace", "member");

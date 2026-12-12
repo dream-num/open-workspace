@@ -13,14 +13,14 @@ import { accountsServer, type Headers } from "./testing.ts";
  * mail server the organization's administrators see Mail not configured and the members reach none of its
  * administration, over HTTP and MCP; an administrator connects the local test instance by Mail's settings in Admin,
  * sees its domain and Alice and Bob, and tests it: Alice writes to Bob, mail outside the demonstration domain is
- * refused. The instance is the JMAP stand-in of tests/support, not Stalwart; what a person sees is in tests/mail.spec.ts.
+ * refused. The instance is the native mail stand-in of tests/support; what a person sees is in tests/mail.spec.ts.
  */
 
 const SECRET = "mail-api-test-secret";
-const standIn = fileURLToPath(new URL("../../../tests/support/jmap-server.mjs", import.meta.url));
+const standIn = fileURLToPath(new URL("../../../tests/support/native-mail-server.mjs", import.meta.url));
 
 async function launch(context: TestContext) {
-  const child = spawn(process.execPath, [standIn], { env: { ...process.env, PORT: "0", JMAP_SEED: "1", STALWART_RECOVERY_ADMIN: `admin:${SECRET}` }, stdio: ["ignore", "pipe", "inherit"] });
+  const child = spawn(process.execPath, [standIn], { env: { ...process.env, PORT: "0", NATIVE_MAIL_SEED: "1", NATIVE_MAIL_SECRET: SECRET }, stdio: ["ignore", "pipe", "inherit"] });
   context.after(async () => { const closed = once(child, "exit"); child.kill(); await closed; });
   const [line] = await once(createInterface({ input: child.stdout! }), "line") as [string];
   return /(http:\/\/\S+)/.exec(line)![1];
@@ -79,15 +79,15 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.deepEqual((await ok<{ mailboxes: unknown[] }>("mail.mailbox.list")).mailboxes, []);
 
     // Connecting an instance is changing Mail's settings in Admin; a member may not.
-    assert.equal((await capability("admin.setting.change", { key: "mail.stalwart.mode", value: "test", expectedVersion: 0 }, grace)).status, 403);
+    assert.equal((await capability("admin.setting.change", { key: "mail.native.mode", value: "test", expectedVersion: 0 }, grace)).status, 403);
     // A test instance elsewhere than this machine is refused with why.
-    await ok("admin.setting.change", { key: "mail.stalwart.mode", value: "test", expectedVersion: 0 });
-    await ok("admin.setting.change", { key: "mail.stalwart.url", value: "http://mail.example.com", expectedVersion: 0 });
-    await ok("admin.setting.change", { key: "mail.stalwart.secret", value: SECRET, expectedVersion: 0 });
+    await ok("admin.setting.change", { key: "mail.native.mode", value: "test", expectedVersion: 0 });
+    await ok("admin.setting.change", { key: "mail.native.url", value: "http://mail.example.com", expectedVersion: 0 });
+    await ok("admin.setting.change", { key: "mail.native.secret", value: SECRET, expectedVersion: 0 });
     const elsewhere = await ok<{ ready: boolean; reason: string }>("mail.status.get");
     assert.equal(elsewhere.ready, false);
     assert.match(elsewhere.reason, /this machine/);
-    await ok("admin.setting.change", { key: "mail.stalwart.url", value: url, expectedVersion: 1 });
+    await ok("admin.setting.change", { key: "mail.native.url", value: url, expectedVersion: 1 });
 
     const ready = await ok<{ mode: string; ready: boolean; address: string; domains: string[]; accounts: number; testMailboxes: { address: string }[] }>("mail.admin.overview.get");
     assert.equal(ready.mode, "test");

@@ -4,7 +4,7 @@ import type { AnchorResolutionResult } from "@open-workspace/core/anchors";
 import type { PassageAnchorQuote } from "@open-workspace/core/knowledge";
 import type {
   DeliverabilityRecordsAnswer, DeliverabilityReport, DeliverabilityTestSendOutcome,
-  DeliveryRecord, MailAccessPolicy, MailAccount, MailAiAskResult, MailAiCrmContextResult, MailAiDraftAction, MailAiDraftResult, MailAiReplyMode, MailAiReplyResult, MailAiSuggestTimesResult, MailAiSummaryResult, MailAiTone, MailAlias, MailAttachment, MailBlockedAction, MailBlockedSender, MailBulkRecipient, MailBulkSendOutcome, MailCardCheck, MailConnectKind, MailCorrection, MailDelivery, MailDraft, MailExternalPolicy, MailExternalSyncResult, MailFolder, MailFolderList, MailGatewayConfig, MailImportJobView, MailImportPersonalListResult, MailImportProviderPreset, MailLabel, MailMessage, MailMove, MailOrgRule, MailOrgRuleAction, MailOrgRuleConditions, MailPreview, MailRuleDirection, MailSecurity, MailSecurityPolicy, MailServerAddress, MailSharedCandidate,
+  DeliveryRecord, MailAccessPolicy, MailAccount, MailAiAskResult, MailAiCrmContextResult, MailAiDraftAction, MailAiDraftResult, MailAiReplyMode, MailAiReplyResult, MailAiSuggestTimesResult, MailAiSummaryResult, MailAiTone, MailAlias, MailAppPassword, MailAppPasswordCreated, MailAttachment, MailBlockedAction, MailBlockedSender, MailBulkRecipient, MailBulkSendOutcome, MailCardCheck, MailConnectKind, MailCorrection, MailDelivery, MailDraft, MailExternalPolicy, MailExternalSyncResult, MailFolder, MailFolderList, MailGatewayConfig, MailImportJobView, MailImportPersonalListResult, MailImportProviderPreset, MailLabel, MailMessage, MailMove, MailOrgRule, MailOrgRuleAction, MailOrgRuleConditions, MailPreview, MailRuleDirection, MailSecurity, MailSecurityPolicy, MailServerAddress, MailSharedCandidate,
   MailUndoPreference, MailUndoSeconds, MailStatus, MailSummary, Mailbox, SendOutcome, SharedMailbox,
 } from "@open-workspace/mail-contracts";
 import type { SenderSignature, SignatureUpdate } from "@open-workspace/mail-contracts/signature";
@@ -175,6 +175,10 @@ export const mailApi = {
   setExternalPolicy: (input: { allowed?: boolean; providers?: MailConnectKind[] }) =>
     callCapability<MailExternalPolicy>("mail.external.policy.set", input),
   syncExternal: (mailbox: string) => callCapability<MailExternalSyncResult>("mail.external.sync", { mailbox }),
+  // Decision 0105: per-user application passwords for external IMAP/POP/SMTP clients.
+  appPasswords: () => callCapability<MailAppPassword[]>("mail.app.password.list"),
+  createAppPassword: (name: string) => callCapability<MailAppPasswordCreated>("mail.app.password.create", { name }),
+  revokeAppPassword: (id: string) => callCapability<{ id: string; revoked: boolean }>("mail.app.password.revoke", { id }),
 };
 
 /** A file's bytes in base64, as the capabilities take them. */

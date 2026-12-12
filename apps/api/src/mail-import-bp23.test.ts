@@ -10,15 +10,15 @@ import { accountsServer, type Headers } from "./testing.ts";
 
 /*
  * BP23 Mail import end-to-end API contract across BOTH SQLite and PostgreSQL, over HTTP and MCP,
- * against a deterministic local fake IMAP server and the Stalwart JMAP stand-in (zero external accounts required).
+ * against a deterministic local fake IMAP server and the native mail stand-in (zero external accounts required).
  */
 
-const STALWART_SECRET = "bp23-stalwart-secret";
-const standIn = fileURLToPath(new URL("../../../tests/support/jmap-server.mjs", import.meta.url));
+const NATIVE_SECRET = "bp23-native-secret";
+const standIn = fileURLToPath(new URL("../../../tests/support/native-mail-server.mjs", import.meta.url));
 
-async function launchJmap(context: TestContext) {
+async function launchNativeMail(context: TestContext) {
   const child = spawn(process.execPath, [standIn], {
-    env: { ...process.env, PORT: "0", JMAP_SEED: "1", STALWART_RECOVERY_ADMIN: `admin:${STALWART_SECRET}` },
+    env: { ...process.env, PORT: "0", NATIVE_MAIL_SEED: "1", NATIVE_MAIL_SECRET: NATIVE_SECRET },
     stdio: ["ignore", "pipe", "inherit"],
   });
   context.after(async () => { const closed = once(child, "exit"); child.kill(); await closed; });
@@ -197,7 +197,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       },
     };
 
-    const jmapUrl = await launchJmap(t);
+    const nativeUrl = await launchNativeMail(t);
     const imap = await launchFakeImap(t, fakeBoxes);
     const { capability, mcp, person } = await accountsServer(t, {
       WORKSPACE_MODULES: "organization,admin,mail",
@@ -219,10 +219,10 @@ for (const engine of ["sqlite", "postgres"] as const) {
       return JSON.parse(answer.content[0].text) as T;
     };
 
-    // Connect Stalwart test stand-in and provision Grace's mailbox.
-    await ok("admin.setting.change", { key: "mail.stalwart.mode", value: "test", expectedVersion: 0 });
-    await ok("admin.setting.change", { key: "mail.stalwart.url", value: jmapUrl, expectedVersion: 0 });
-    await ok("admin.setting.change", { key: "mail.stalwart.secret", value: STALWART_SECRET, expectedVersion: 0 });
+    // Connect native mail test stand-in and provision Grace's mailbox.
+    await ok("admin.setting.change", { key: "mail.native.mode", value: "test", expectedVersion: 0 });
+    await ok("admin.setting.change", { key: "mail.native.url", value: nativeUrl, expectedVersion: 0 });
+    await ok("admin.setting.change", { key: "mail.native.secret", value: NATIVE_SECRET, expectedVersion: 0 });
     await ok("admin.setting.change", { key: "workspace.mcpAdministration", value: true, expectedVersion: 0 });
     await ok("mail.admin.mailbox.create", { user: graceId, address: "grace@openworkspace.test", name: "Grace Hopper" });
 
@@ -279,7 +279,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(aliceItem.errors[0].uid, 2);
     assert.ok(aliceItem.folders.some((f) => f.sourceFolder === "OldProjects" && f.targetFolder === "Projects" && f.copied === 1));
 
-    // Verify messages landed in Stalwart with custom labels preserved.
+    // Verify messages landed in the native mail server with custom labels preserved.
     const aliceFolders = await ok<{ labels: { id: string; name: string; total: number }[] }>("mail.folder.list", { mailbox: "alice@openworkspace.test" }, ada);
     assert.ok(aliceFolders.labels.some((l) => l.name === "Projects" && l.total === 1));
     const aliceInbox = await ok<{ messages: { subject: string }[] }>("mail.message.search", { mailbox: "alice@openworkspace.test", folder: "inbox" }, ada);

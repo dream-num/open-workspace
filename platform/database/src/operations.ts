@@ -38,10 +38,7 @@ const SQLITE_FILES = ["workspace.sqlite", "collaboration.sqlite"] as const;
 /** What a data directory holds that a set keeps otherwise, or never: the databases, the key, the work of the stores. */
 const LEFT_OUT = /^(workspace|collaboration)\.sqlite(-wal|-shm|-journal)?$|^secret\.key$|^journal\.syslog\.json$|(^|\/)(\.pending|\.upgrade)(\/|$)/;
 
-// The managed private mail server keeps its own SQLite store, also when the workspace uses PostgreSQL.
-const MAIL_DATABASE = "mail/data/stalwart.sqlite3";
-const MAIL_DATABASE_FILES = /^mail\/data\/stalwart\.sqlite3(?:-wal|-shm|-journal)?$/;
-const MAIL_EXECUTABLE = /^data\/mail\/stalwart-[0-9A-Za-z.-]+\/stalwart$/;
+// Managed native mail stores its metadata in the workspace database and blobs/connection.json under data/mail/.
 const SQLITE_SIDECAR = /\.sqlite3?-(wal|shm|journal)$/;
 const SQLITE_ARCHIVE_FILE = /\.sqlite3?$/;
 const mailKeyRequired = "The managed mail server is included in this backup. Give a customer-held backup key with --key-file.";
@@ -168,7 +165,7 @@ export interface BackupOptions {
   objects?: { area: string; store: BlobStorage }[];
   /** The journal's target and its last entry, read before the copy begins. */
   journal?: { target: string; last(): Promise<{ seq: number; at: number } | undefined> };
-  /** Optional external Stalwart mail archive or backup directory to include in the set (BP44; BKP-001). */
+  /** Optional external mail archive or backup directory to include in the set (BP44; BKP-001). */
   mailArchiveDir?: string;
   now?: () => number;
   /** Told of each part as it goes in, for a terminal to show progress. */
@@ -213,21 +210,11 @@ export async function backUp(options: BackupOptions): Promise<BackupManifest> {
       options.progress?.(`${copy.name}`);
     }
     if (managed) {
-      const bootstrap = join(config.data, "mail", "config.json");
-      if (!existsSync(bootstrap) || !existsSync(join(config.data, "mail", "connection.json"))) {
+      if (!existsSync(join(config.data, "mail", "connection.json"))) {
         throw new Error("The managed mail installation is incomplete. Finish installing it before taking a backup.");
       }
-      const settings = JSON.parse(await readFile(bootstrap, "utf8"));
-      const from = join(config.data, MAIL_DATABASE);
-      if (settings["@type"] !== "Sqlite" || typeof settings.path !== "string" || resolve(config.data, "mail", settings.path) !== resolve(from)) {
-        throw new Error("The mail bootstrap does not point to its managed SQLite store. Back up a custom mail deployment separately.");
-      }
-      if (!existsSync(from)) throw new Error("The managed mail database is missing. Check the mail service before taking a backup.");
-      const snapshot = join(work, "stalwart.sqlite3");
-      snapshotSqlite(from, snapshot);
-      await set.add(`data/${MAIL_DATABASE}`, "originals", createReadStream(snapshot));
       mailCopied = true;
-      options.progress?.("managed mail database");
+      options.progress?.("managed mail configuration");
     }
     if (mailArchiveRoot) {
       let dbIndex = 0;
@@ -256,7 +243,7 @@ export async function backUp(options: BackupOptions): Promise<BackupManifest> {
       if (!set.encrypted) throw new Error(mailKeyRequired);
       if (!mailCopied) throw new Error("The managed mail installation is incomplete or changed during backup. Finish installing it and retry.");
     }
-    if (path.startsWith("search-index/") || LEFT_OUT.test(path) || MAIL_DATABASE_FILES.test(path) || path === "mail/stalwart.log") continue;
+    if (path.startsWith("search-index/") || LEFT_OUT.test(path) || path === "mail/native-mail.log") continue;
     const full = resolve(config.data, path);
     if (full === inside || full.startsWith(inside + sep)) continue;
     await set.add(`data/${path}`, "originals", createReadStream(full));
@@ -362,8 +349,6 @@ export async function restore(options: RestoreOptions): Promise<RestoreReport> {
     if (part.path.startsWith("data/")) {
       const file = safeSubpath(directory, part.path.slice("data/".length));
       await extractPart(options.from, part, key, file);
-      // Only this installed upstream binary needs executable permission after its authenticated part has opened.
-      if (key && MAIL_EXECUTABLE.test(part.path)) await chmod(file, 0o700);
     }
     else if (part.path.startsWith("objects/")) {
       const [, area, ...rest] = part.path.split("/");

@@ -419,7 +419,7 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
         .filter((addr): addr is string => Boolean(addr && !allGroupEmails.has(addr))),
     )].sort().slice(0, MAX_GROUP_RECIPIENTS);
     if (!recipients.length) return [];
-    // Attempt real outbound delivery when Stalwart/outbound mail is configured and ready; never fail posting if mail server is unconfigured.
+    // Attempt real outbound delivery when native/outbound mail is configured and ready; never fail posting if mail server is unconfigured.
     if (mail && (await mail.ready?.(context.workspace).catch(() => false))) {
       for (const to of recipients) {
         await mail.send({

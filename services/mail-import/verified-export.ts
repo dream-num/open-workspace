@@ -144,7 +144,7 @@ export async function deliverArchive(options: {
       let existing = receipt && String(receipt), copied = false;
       try {
         if (!existing) {
-          // The previous process may have stopped after Stalwart committed and before we saved its receipt.
+          // The previous process may have stopped after the mail server committed and before we saved its receipt.
           const bytes = raw.get(row.blob_id)!.data as Uint8Array;
           const flags = JSON.parse(String(row.keywords)) as string[];
           const at = Date.parse(String(row.received_at)), digest = hash(bytes);

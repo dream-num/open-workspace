@@ -13,7 +13,7 @@ import type { EventDefinition } from "./event.ts";
  */
 
 /** What a machine can run. The first three share the database, the object store and the bus. */
-export const clusterRoles = ["api", "collab", "worker", "media", "recorder", "speech", "chat", "llm", "gateway"] as const;
+export const clusterRoles = ["api", "collab", "worker", "media", "recorder", "speech", "chat", "llm", "mail", "gateway"] as const;
 export type ClusterRole = (typeof clusterRoles)[number];
 /** The roles that are given the shared stores and the secret key (design, section 8, "Least privilege per role"). */
 export const storeRoles: readonly ClusterRole[] = ["api", "collab", "worker"];

@@ -23,25 +23,25 @@ import { menu, saved } from "./support/workspace";
  *      `minutes` PinnedAnchors & quotes with ZERO models configured and ZERO inferred items.
  */
 
-const JMAP_SECRET = "bp91-use-as-evidence-mail-secret";
+const NATIVE_MAIL_SECRET = "bp91-use-as-evidence-mail-secret";
 const ALICE = "alice@openworkspace.test";
 
-let jmapStandIn: { address: string; child: ChildProcess } | undefined;
+let nativeMailStandIn: { address: string; child: ChildProcess } | undefined;
 test.afterAll(() => {
-  jmapStandIn?.child.kill();
+  nativeMailStandIn?.child.kill();
 });
 
-async function startJmapStandIn(): Promise<string> {
-  if (jmapStandIn) return jmapStandIn.address;
-  const child = spawn(process.execPath, ["tests/support/jmap-server.mjs"], {
-    env: { ...process.env, PORT: "0", JMAP_SEED: "1", STALWART_RECOVERY_ADMIN: `admin:${JMAP_SECRET}` },
+async function startNativeMailStandIn(): Promise<string> {
+  if (nativeMailStandIn) return nativeMailStandIn.address;
+  const child = spawn(process.execPath, ["tests/support/native-mail-server.mjs"], {
+    env: { ...process.env, PORT: "0", NATIVE_MAIL_SEED: "1", NATIVE_MAIL_SECRET },
     stdio: ["ignore", "pipe", "inherit"],
   });
   const line = await new Promise<string>((resolve) =>
     createInterface({ input: child.stdout! }).once("line", resolve),
   );
-  jmapStandIn = { address: /(http:\/\/\S+)/.exec(line)![1], child };
-  return jmapStandIn.address;
+  nativeMailStandIn = { address: /(http:\/\/\S+)/.exec(line)![1], child };
+  return nativeMailStandIn.address;
 }
 
 async function setOrgSetting(page: Page, key: string, value: unknown) {
@@ -178,10 +178,10 @@ test("DEC-AT-109 (BP91): Chat, Mail, and Office (cell, comment, paragraph, base 
     // -------------------------------------------------------------------------
     // 2. Mail paragraph -> "Use as evidence…" (`mailPart` PinnedAnchor)
     // -------------------------------------------------------------------------
-    const jmapUrl = await startJmapStandIn();
-    await setOrgSetting(hedy, "mail.stalwart.mode", "test");
-    await setOrgSetting(hedy, "mail.stalwart.url", jmapUrl);
-    await setOrgSetting(hedy, "mail.stalwart.secret", JMAP_SECRET);
+    const mailUrl = await startNativeMailStandIn();
+    await setOrgSetting(hedy, "mail.native.mode", "test");
+    await setOrgSetting(hedy, "mail.native.url", mailUrl);
+    await setOrgSetting(hedy, "mail.native.secret", NATIVE_MAIL_SECRET);
     await call(hedy, "mail.admin.binding.set", { user: adaId, address: ALICE, bound: true });
 
     const mailPara1 = "Hello team, following up on our renewal worksheet.";
@@ -379,7 +379,7 @@ test("DEC-AT-109 (BP91): Chat, Mail, and Office (cell, comment, paragraph, base 
     ).bindings ?? []) {
       await call(hedy, "mail.admin.binding.set", { ...binding, bound: false }).catch(() => undefined);
     }
-    await setOrgSetting(hedy, "mail.stalwart.mode", "off").catch(() => undefined);
+    await setOrgSetting(hedy, "mail.native.mode", "off").catch(() => undefined);
     await closeAccounts(accounts);
   }
 });

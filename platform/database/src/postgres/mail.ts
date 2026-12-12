@@ -1,4 +1,4 @@
-import type { MailRepository } from "@open-workspace/mail-server/repository";
+import { appPasswordRow, appPasswordValues, verifyAppPasswordHash, type MailAppPasswordRow, type MailRepository } from "@open-workspace/mail-server/repository";
 import {
   aliasRow, aliasValues, bindingRow, bindingValues, blockedSenderRow, blockedSenderValues, deliveryRow, deliverySearchSql, deliveryValues, externalSyncRow, externalSyncValues, importItemRow, importItemValues, importJobRow, importJobValues, memberRow, memberValues, orgRuleRow, orgRuleValues, sendRow, sendValues, sharedRow, sharedValues, signInRow, signInValues,
   type MailAliasRow, type MailBindingRow, type MailBlockedSenderRow, type MailDeliveryRow, type MailExternalSyncRow, type MailImportItemRow, type MailImportJobRow, type MailOrgRuleRow, type MailSendRow, type MailSignInRow, type SharedMailboxRow, type SharedMemberRow,
@@ -187,5 +187,49 @@ export function postgresMail(database: PostgresDatabase): MailRepository {
           inbox_total = excluded.inbox_total, inbox_unread = excluded.inbox_unread, folder_count = excluded.folder_count, cursor = excluded.cursor, last_error = excluded.last_error, updated_at = excluded.updated_at`, externalSyncValues(record));
     },
     removeExternalSync: async (on, workspace, user, address) => ((await on.query("DELETE FROM mail_external_sync WHERE workspace_id = $1 AND user_id = $2 AND address = $3", [workspace, user, address])).rowCount ?? 0) > 0,
+    listAppPasswords: async (on, workspace, user) => (await on.query<MailAppPasswordRow>(
+      "SELECT * FROM mail_app_passwords WHERE workspace_id = $1 AND user_id = $2 AND revoked_at IS NULL ORDER BY created_at DESC, id DESC",
+      [workspace, user],
+    )).rows.map(appPasswordRow),
+    appPasswordsByPrefix: async (on, prefix) => (await on.query<MailAppPasswordRow>(
+      "SELECT * FROM mail_app_passwords WHERE prefix = $1 AND revoked_at IS NULL",
+      [prefix],
+    )).rows.map(appPasswordRow),
+    async createAppPassword(on, record) {
+      await on.query(
+        "INSERT INTO mail_app_passwords (id, workspace_id, user_id, name, prefix, secret_hash, created_at, last_used_at, revoked_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+        appPasswordValues(record),
+      );
+    },
+    async verifyAppPassword(on, prefix, secret) {
+      const rows = (await on.query<MailAppPasswordRow>("SELECT * FROM mail_app_passwords WHERE prefix = $1 AND revoked_at IS NULL", [prefix])).rows.map(appPasswordRow);
+      for (const candidate of rows) {
+        if (await verifyAppPasswordHash(secret, candidate.secretHash).catch(() => false)) return candidate;
+      }
+      return undefined;
+    },
+    revokeAppPassword: async (on, workspace, user, id, revokedAt) => ((await on.query(
+      "UPDATE mail_app_passwords SET revoked_at = $1 WHERE workspace_id = $2 AND user_id = $3 AND id = $4 AND revoked_at IS NULL",
+      [revokedAt, workspace, user, id],
+    )).rowCount ?? 0) > 0,
+    revokeAllAppPasswords: async (on, workspace, user, revokedAt) => (await on.query(
+      "UPDATE mail_app_passwords SET revoked_at = $1 WHERE workspace_id = $2 AND user_id = $3 AND revoked_at IS NULL",
+      [revokedAt, workspace, user],
+    )).rowCount ?? 0,
+    async touchAppPassword(on, workspace, id, usedAt) {
+      await on.query("UPDATE mail_app_passwords SET last_used_at = $1 WHERE workspace_id = $2 AND id = $3", [usedAt, workspace, id]);
+    },
+    bindingsByAddress: async (on, address) => (await on.query<MailBindingRow>(
+      "SELECT * FROM mail_bindings WHERE LOWER(address) = LOWER($1) ORDER BY created_at, workspace_id",
+      [address],
+    )).rows.map(bindingRow),
+    sharedMailboxByAddress: async (on, address) => (await on.query<SharedMailboxRow>(
+      "SELECT * FROM mail_shared WHERE LOWER(address) = LOWER($1) ORDER BY workspace_id",
+      [address],
+    )).rows.map(sharedRow),
+    aliasByAddress: async (on, aliasAddress) => (await on.query<MailAliasRow>(
+      "SELECT * FROM mail_aliases WHERE LOWER(alias_address) = LOWER($1) ORDER BY workspace_id",
+      [aliasAddress],
+    )).rows.map(aliasRow),
   }, { lock: "mail" });
 }

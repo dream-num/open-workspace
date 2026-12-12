@@ -25,7 +25,7 @@ test("the employee opens their weekly report and edits a mail reply before revie
     await call("copilot.agent.get");
     const zone = new Date().getUTCHours() < 12 ? "Asia/Tokyo" : "America/New_York";
     await call("calendar.workinghours.save", { expectedVersion: 0, rules: { timeZone: zone, workingDays: [1, 2, 3, 4, 5, 6, 7], hours: [{ start: "00:00", end: "23:59" }], holidays: [], exceptions: [] } });
-    for (const [key, value] of [["mode", "test"], ["url", mail.url], ["secret", mail.secret]]) await call("admin.setting.change", { key: "mail.stalwart." + key, value, expectedVersion: 0 });
+    for (const [key, value] of [["mode", "test"], ["url", mail.url], ["secret", mail.secret]]) await call("admin.setting.change", { key: "mail.native." + key, value, expectedVersion: 0 });
     const sender = "bob@openworkspace.test", mine = "alice@openworkspace.test";
     const text = "Can you confirm the review date?";
     await call("mail.message.send", { mailbox: sender, to: [mine], subject: "Schedule decision", text });

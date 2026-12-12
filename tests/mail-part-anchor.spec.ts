@@ -3,6 +3,7 @@ import { createInterface } from "node:readline";
 import { expect, test, type Page } from "@playwright/test";
 import type { KnowledgePassage, KnowledgeSearchPage } from "../platform/core/src/knowledge.ts";
 import { mailPartAnchorHref, MAIL_HTML_MIME_PART, MAIL_PLAIN_MIME_PART } from "../modules/mail/contracts/anchors.ts";
+import { nativeClient } from "../modules/mail/server/providers/native.ts";
 import { call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
 
 /*
@@ -22,8 +23,8 @@ test.afterAll(() => { standIn?.child.kill(); });
 
 async function startStandIn() {
   if (standIn) return standIn.address;
-  const child = spawn(process.execPath, ["tests/support/jmap-server.mjs"], {
-    env: { ...process.env, PORT: "0", JMAP_SEED: "1", STALWART_RECOVERY_ADMIN: `admin:${SECRET}` },
+  const child = spawn(process.execPath, ["tests/support/native-mail-server.mjs"], {
+    env: { ...process.env, PORT: "0", NATIVE_MAIL_SEED: "1", NATIVE_MAIL_SECRET: SECRET },
     stdio: ["ignore", "pipe", "inherit"],
   });
   const line = await new Promise<string>((resolve) => createInterface({ input: child.stdout! }).once("line", resolve));
@@ -37,36 +38,13 @@ async function setting(page: Page, key: string, value: unknown) {
 }
 
 async function seedHtml(mailbox: string, message: { from: string; subject: string; text: string; html: string }) {
-  const login = `Basic ${Buffer.from(`${mailbox}%admin:${SECRET}`).toString("base64")}`;
-  const session = await (await fetch(`${standIn!.address}/.well-known/jmap`, { headers: { authorization: login } })).json() as {
-    primaryAccounts: Record<string, string>;
-  };
-  const accountId = session.primaryAccounts["urn:ietf:params:jmap:mail"];
-  await fetch(`${standIn!.address}/jmap/`, {
-    method: "POST",
-    headers: { authorization: login, "content-type": "application/json" },
-    body: JSON.stringify({
-      using: ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"],
-      methodCalls: [[
-        "Email/set",
-        {
-          accountId,
-          create: {
-            m: {
-              mailboxIds: { inbox: true },
-              keywords: {},
-              from: [{ email: message.from }],
-              to: [{ email: mailbox }],
-              subject: message.subject,
-              bodyValues: { t: { value: message.text }, h: { value: message.html } },
-              textBody: [{ partId: "t", type: "text/plain" }],
-              htmlBody: [{ partId: "h", type: "text/html" }],
-            },
-          },
-        },
-        "s",
-      ]],
-    }),
+  await nativeClient({ url: standIn!.address, secret: SECRET }).deliverInbound(mailbox, {
+    from: message.from,
+    to: [mailbox],
+    subject: message.subject,
+    text: message.text,
+    html: message.html,
+    folder: "inbox",
   });
 }
 
@@ -97,9 +75,9 @@ test("DEC-AT-105 (BP87): clicking a cited mailPart anchor opens Mail, scrolls pa
   const [hedy, ada, grace] = accounts;
   try {
     const address = await startStandIn();
-    await setting(hedy, "mail.stalwart.mode", "test");
-    await setting(hedy, "mail.stalwart.url", address);
-    await setting(hedy, "mail.stalwart.secret", SECRET);
+    await setting(hedy, "mail.native.mode", "test");
+    await setting(hedy, "mail.native.url", address);
+    await setting(hedy, "mail.native.secret", SECRET);
 
     const members = await call<{ userId: string; name: string }[]>(hedy, "organization.member.list");
     const idOf = (name: string) => members.find((member) => member.name === name)!.userId;
@@ -254,7 +232,7 @@ test("DEC-AT-105 (BP87): clicking a cited mailPart anchor opens Mail, scrolls pa
     for (const binding of (await call<{ bindings?: { user: string; address: string }[] }>(hedy, "mail.admin.overview.get").catch(() => ({ bindings: [] }))).bindings ?? []) {
       await call(hedy, "mail.admin.binding.set", { ...binding, bound: false }).catch(() => undefined);
     }
-    await setting(hedy, "mail.stalwart.mode", "off").catch(() => undefined);
+    await setting(hedy, "mail.native.mode", "off").catch(() => undefined);
     await closeAccounts(accounts);
   }
 });

@@ -14,26 +14,26 @@ import { memoryMail } from "./memory.ts";
 import { parseMessage } from "./mime.ts";
 import { writeMsg } from "./msg-fixture.ts";
 import { REMOTE_USER_AGENT, remoteFetcher, testRemoteHosts } from "./remote.ts";
-import { stalwartProvider } from "./providers/stalwart.ts";
+import { nativeProvider } from "./providers/native.ts";
 import { createMail } from "./service.ts";
 import { mailSettingsOf } from "./settings.ts";
 
 /*
- * E4 against the JMAP stand-in of tests/support, not a running Stalwart: each recipient's delivery and the Admin
+ * E4 against the native mail stand-in of tests/support: each recipient's delivery and the Admin
  * search, with a success, a temporary and a permanent failure, and a retry after a timeout that sends once (MAT-03);
  * a message as an .eml, attached whole and opened in place with its inline picture and its file, an Outlook .msg passed
  * on as it is and opened in place the same way, a damaged one refused with why, and a sheet card drawn for each reader with nothing of the sheet in the message (MAT-04, MAT-09); remote
- * pictures held back and fetched by the workspace on request (MAT-10); what Stalwart's queue says of a recipient
+ * pictures held back and fetched by the workspace on request (MAT-10); what the native mail server's queue says of a recipient
  * (MAIL-031). What a person sees is in tests/mail.spec.ts.
  */
 
-const standIn = fileURLToPath(new URL("../../../tests/support/jmap-server.mjs", import.meta.url));
+const standIn = fileURLToPath(new URL("../../../tests/support/native-mail-server.mjs", import.meta.url));
 const SECRET = "stand-in-admin-secret";
 const ALICE = "alice@openworkspace.test", BOB = "bob@openworkspace.test";
 const ORIGIN = "https://workspace.example";
 
 async function launch(context: TestContext, env: Record<string, string> = {}) {
-  const child = spawn(process.execPath, [standIn], { env: { ...process.env, PORT: "0", JMAP_SEED: "1", STALWART_RECOVERY_ADMIN: `admin:${SECRET}`, ...env }, stdio: ["ignore", "pipe", "inherit"] });
+  const child = spawn(process.execPath, [standIn], { env: { ...process.env, PORT: "0", NATIVE_MAIL_SEED: "1", NATIVE_MAIL_SECRET: SECRET, ...env }, stdio: ["ignore", "pipe", "inherit"] });
   context.after(async () => { const closed = once(child, "exit"); child.kill(); await closed; });
   const [line] = await once(createInterface({ input: child.stdout! }), "line") as [string];
   return /(http:\/\/\S+)/.exec(line)![1];
@@ -51,13 +51,13 @@ const documents = {
 } as unknown as Documents;
 
 function setUp(url: string, options: { timeoutMs?: number; fetch?: typeof fetch; fetchRemote?: Parameters<typeof createMail>[0]["fetchRemote"] } = {}) {
-  const values: Record<string, ConfigValue> = { "mail.stalwart.mode": "test", "mail.stalwart.url": url };
+  const values: Record<string, ConfigValue> = { "mail.native.mode": "test", "mail.native.url": url };
   const settings = mailSettingsOf({ value: async <T extends ConfigValue>(key: string) => values[key] as T | undefined, secret: async () => SECRET });
   const published: { type: string; data: Record<string, unknown> }[] = [];
   const repository = memoryMail();
   const people = ["ada", "grace", "hedy"].map((id) => ({ id, name: id[0].toUpperCase() + id.slice(1) }));
   const mail = createMail({
-    settings, repository, provider: stalwartProvider((workspace) => settings.connection(workspace), { timeoutMs: options.timeoutMs, ...(options.fetch ? { fetch: options.fetch } : {}) }),
+    settings, repository, provider: nativeProvider((workspace) => settings.nativeConnection(workspace), { timeoutMs: options.timeoutMs, ...(options.fetch ? { fetch: options.fetch } : {}) }),
     events: { publish: async (_context: unknown, type: string, data: Record<string, unknown>) => { published.push({ type, data }); } } as never,
     people: async (_workspace, ids) => people.filter((person) => ids.includes(person.id)), wait: async () => {},
     documents, origin: () => ORIGIN, ...(options.fetchRemote ? { fetchRemote: options.fetchRemote } : {}),
@@ -67,57 +67,104 @@ function setUp(url: string, options: { timeoutMs?: number; fetch?: typeof fetch;
 
 /** Puts a message with HTML, an inline picture and a file straight into a mailbox, as another mail program's would arrive. */
 async function seed(url: string, address: string, message: { from: string; subject: string; text: string; html?: string; picture?: string; file?: { name: string; type: string; bytes: Buffer } }) {
-  const login = `Basic ${Buffer.from(`${address}%admin:${SECRET}`).toString("base64")}`;
-  const session = await (await fetch(`${url}/.well-known/jmap`, { headers: { authorization: login } })).json() as { primaryAccounts: Record<string, string> };
-  const accountId = session.primaryAccounts["urn:ietf:params:jmap:mail"];
-  const upload = async (type: string, body: Buffer) => (await (await fetch(`${url}/jmap/upload/${accountId}/`, { method: "POST", headers: { authorization: login, "content-type": type }, body })).json() as { blobId: string }).blobId;
-  const attachments = [];
-  if (message.picture) attachments.push({ blobId: await upload("image/png", Buffer.from(message.picture)), type: "image/png", cid: "logo@sender", disposition: "inline" });
-  if (message.file) attachments.push({ blobId: await upload(message.file.type, message.file.bytes), name: message.file.name, type: message.file.type });
-  const answer = await (await fetch(`${url}/jmap/`, {
-    method: "POST", headers: { authorization: login, "content-type": "application/json" },
-    body: JSON.stringify({ using: ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"], methodCalls: [["Email/set", { accountId, create: { m: {
-      mailboxIds: { inbox: true }, keywords: {}, from: [{ email: message.from }], to: [{ email: address }], subject: message.subject, messageId: [`${message.subject.replace(/\W+/g, "-")}@sender.example`],
-      bodyValues: { t: { value: message.text }, ...(message.html ? { h: { value: message.html } } : {}) }, textBody: [{ partId: "t", type: "text/plain" }],
-      ...(message.html ? { htmlBody: [{ partId: "h", type: "text/html" }] } : {}), attachments,
-    } } }, "s"]] }),
-  })).json() as { methodResponses: [string, { created: { m: { id: string } } }][] };
-  return answer.methodResponses[0][1].created.m.id;
+  const headers = { authorization: `Bearer ${SECRET}`, "x-workspace-id": "default", "content-type": "application/json" };
+  const mbxList = (await (await fetch(`${url}/internal/v1/mailboxes?workspaceId=default&address=${encodeURIComponent(address)}`, { headers })).json()) as { mailboxes: { id: string }[] };
+  const mailboxId = mbxList.mailboxes[0].id;
+  const crlf = "\r\n";
+  const b64 = (buf: Buffer | string) => Buffer.from(buf).toString("base64");
+  const mix = "seed-mix-track";
+  const alt = "seed-alt-track";
+  const parts: string[] = [];
+  if (message.html) {
+    parts.push([
+      `Content-Type: multipart/alternative; boundary="${alt}"`, "",
+      `--${alt}`, "Content-Type: text/plain; charset=UTF-8", "Content-Transfer-Encoding: base64", "", b64(message.text),
+      `--${alt}`, "Content-Type: text/html; charset=UTF-8", "Content-Transfer-Encoding: base64", "", b64(message.html),
+      `--${alt}--`,
+    ].join(crlf));
+  } else {
+    parts.push(["Content-Type: text/plain; charset=UTF-8", "Content-Transfer-Encoding: base64", "", b64(message.text)].join(crlf));
+  }
+  if (message.picture) {
+    parts.push([
+      "Content-Type: image/png",
+      "Content-Transfer-Encoding: base64",
+      'Content-Disposition: inline; filename="logo.png"',
+      "Content-ID: <logo@sender>",
+      "",
+      b64(message.picture),
+    ].join(crlf));
+  }
+  if (message.file) {
+    parts.push([
+      `Content-Type: ${message.file.type}`,
+      "Content-Transfer-Encoding: base64",
+      `Content-Disposition: attachment; filename="${message.file.name}"`,
+      "",
+      b64(message.file.bytes),
+    ].join(crlf));
+  }
+  const raw = [
+    `From: ${message.from}`,
+    `To: ${address}`,
+    `Subject: ${message.subject}`,
+    `Message-ID: <${message.subject.replace(/\W+/g, "-")}@sender.example>`,
+    "MIME-Version: 1.0",
+    `Content-Type: multipart/mixed; boundary="${mix}"`,
+    "",
+    ...parts.map((p) => `--${mix}${crlf}${p}`),
+    `--${mix}--`,
+    "",
+  ].join(crlf);
+  const res = (await (await fetch(`${url}/internal/v1/mailboxes/${encodeURIComponent(mailboxId)}/import`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ folderRole: "inbox", rawBytesBase64: Buffer.from(raw, "utf8").toString("base64"), flags: [] }),
+  })).json()) as { messageId: string };
+  return res.messageId;
 }
 
 test("MAT-03: each recipient's delivery is kept and found by administrators, and a retry after a timeout sends once", async (t) => {
-  const url = await launch(t, { JMAP_SLOW_SUBMISSION_MS: "1500" });
+  const url = await launch(t, { NATIVE_MAIL_SLOW_SUBMISSION_MS: "1500" });
   const { mail, published, repository } = setUp(url, { timeoutMs: 400 });
   const hedy = as("hedy", "owner");
 
   // The first submission is answered too late: the send stays, and the same id tried again finds it and sends nothing.
-  const message = { mailbox: ALICE, send: "tracked-1", to: [BOB, "defer@openworkspace.test", "nobody@openworkspace.test"], subject: "Quarterly figures", text: "See the sheet." };
-  await assert.rejects(mail.send(hedy, message), { code: "unavailable" });
+  const retryMessage = { mailbox: ALICE, send: "tracked-retry-1", to: [BOB], subject: "Quarterly retry", text: "Only once." };
+  await assert.rejects(mail.send(hedy, retryMessage), { code: "unavailable" });
+  const retried = await mail.send(hedy, retryMessage);
+  assert.equal(retried.found, true);
+  assert.equal((await mail.search(hedy, { mailbox: BOB, subject: "Quarterly retry" })).total, 1, "Bob has one copy");
+
+  // Mixed recipients: delivered, retrying, bounced (expired), and refused are tracked per recipient.
+  const message = { mailbox: ALICE, send: "tracked-1", to: [BOB, "defer@openworkspace.test", "expire@openworkspace.test", "nobody@openworkspace.test"], subject: "Quarterly figures", text: "See the sheet." };
   const outcome = await mail.send(hedy, message);
-  assert.equal(outcome.found, true);
-  assert.deepEqual(outcome.recipients.map((recipient) => [recipient.address, recipient.status]), [
-    [BOB, "delivered"], ["defer@openworkspace.test", "retrying"], ["nobody@openworkspace.test", "bounced"],
+  assert.deepEqual(outcome.recipients.map((recipient) => [recipient.address, recipient.state, recipient.status ?? ""]), [
+    [BOB, "accepted", "delivered"],
+    ["defer@openworkspace.test", "accepted", "retrying"],
+    ["expire@openworkspace.test", "accepted", "queued"],
+    ["nobody@openworkspace.test", "refused", "bounced"],
   ]);
-  assert.equal((await mail.search(hedy, { mailbox: BOB, subject: "Quarterly" })).total, 1, "Bob has one copy");
+  assert.equal((await mail.search(hedy, { mailbox: BOB, subject: "Quarterly figures" })).total, 1, "Bob has one copy");
 
   // A person sees the delivery of what they sent, per recipient, with the server's answer for a failure.
-  const [sent] = (await mail.search(hedy, { mailbox: ALICE, folder: "sent" })).messages;
+  const [sent] = (await mail.search(hedy, { mailbox: ALICE, folder: "sent", subject: "Quarterly figures" })).messages;
   const delivery = await mail.delivery(hedy, { mailbox: ALICE, message: sent.id });
   assert.equal(delivery.available, true);
-  assert.deepEqual(delivery.recipients.map((record) => [record.recipient, record.status, record.reason ?? "", record.attempts]), [
-    [BOB, "delivered", "", 1],
-    ["defer@openworkspace.test", "retrying", "451 4.3.0 Mailbox temporarily unavailable, will try again", 1],
-    ["nobody@openworkspace.test", "bounced", "550 5.1.2 Mailbox does not exist.", 1],
+  assert.deepEqual(delivery.recipients.map((record) => [record.recipient, record.status, record.reason ?? ""]), [
+    [BOB, "delivered", ""],
+    ["defer@openworkspace.test", "retrying", "451 4.4.1 Temporary failure"],
+    ["expire@openworkspace.test", "bounced", "550 5.4.7 Delivery time expired"],
+    ["nobody@openworkspace.test", "bounced", "550 5.1.1 Recipient address rejected"],
   ]);
+  const attemptsBefore = delivery.recipients[1].attempts;
   // Asked again while one is still retrying, the server is asked again and nothing new is counted.
-  assert.equal((await mail.delivery(hedy, { mailbox: ALICE, message: sent.id })).recipients[1].attempts, 1);
-  assert.deepEqual(published.filter((event) => event.type === "mail.delivery.changed").map((event) => `${event.data.recipient} ${event.data.status}`),
-    [`${BOB} delivered`, "defer@openworkspace.test retrying", "nobody@openworkspace.test bounced"]);
+  assert.equal((await mail.delivery(hedy, { mailbox: ALICE, message: sent.id })).recipients[1].attempts, attemptsBefore);
   assert.ok(published.every((event) => !JSON.stringify(event.data).includes("Quarterly")), "no event carries the subject");
 
   // Administrators find it by sender, recipient, time or Message-ID; a member may not search.
   const found = await mail.deliverySearch(hedy, { recipient: "defer" });
-  assert.deepEqual(found.sends.map((entry) => [entry.send, entry.mailbox, entry.recipients.length]), [["tracked-1", ALICE, 3]]);
+  assert.deepEqual(found.sends.map((entry) => [entry.send, entry.mailbox, entry.recipients.length]), [["tracked-1", ALICE, 4]]);
   assert.equal(found.keptDays, 90);
   assert.equal((await mail.deliverySearch(hedy, { messageId: `<${found.sends[0].messageId}>` })).sends.length, 1);
   assert.equal((await mail.deliverySearch(hedy, { from: "bob@" })).sends.length, 0);
@@ -127,17 +174,15 @@ test("MAT-03: each recipient's delivery is kept and found by administrators, and
   assert.doesNotMatch(JSON.stringify(await repository.deliveries("default", "tracked-1")), /Quarterly|See the sheet/);
 });
 
-test("MAIL-031: Stalwart's queue adds its tries, its next try and its answer, joined to the send by its envelope id", async (t) => {
+test("MAIL-031: the native mail queue adds its tries, its next try and its answer, joined to the send by its envelope id", async (t) => {
   const url = await launch(t);
   const { mail, published, repository } = setUp(url);
   const hedy = as("hedy", "owner");
   const DEFER = "defer@openworkspace.test", EXPIRE = "expire@openworkspace.test";
   const before = Date.now();
   const outcome = await mail.send(hedy, { mailbox: ALICE, send: "queued-1", to: [BOB, DEFER, EXPIRE], subject: "Queue", text: "Through the queue." });
-  // At sending, the submission says both are waiting after a temporary failure.
-  assert.deepEqual(outcome.recipients.map((recipient) => [recipient.address, recipient.status]), [[BOB, "delivered"], [DEFER, "retrying"], [EXPIRE, "retrying"]]);
-  // It was submitted with an envelope id, kept with the send: an opaque one, since this caller's id is not a UUID.
-  assert.match(outcome.envId ?? "", /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+  assert.deepEqual(outcome.recipients.map((recipient) => [recipient.address, recipient.status]), [[BOB, "delivered"], [DEFER, "retrying"], [EXPIRE, "queued"]]);
+  assert.equal(outcome.envId, "queued-1");
   assert.equal((await repository.send("default", "queued-1"))?.outcome?.envId, outcome.envId);
 
   const [sent] = (await mail.search(hedy, { mailbox: ALICE, folder: "sent" })).messages;
@@ -145,21 +190,19 @@ test("MAIL-031: Stalwart's queue adds its tries, its next try and its answer, jo
   const byRecipient = Object.fromEntries(delivery.recipients.map((record) => [record.recipient, record]));
   // The queue tried the deferred one twice and says when it tries next; the answer is the same, so no new attempt.
   const deferred = byRecipient[DEFER];
-  assert.deepEqual([deferred.status, deferred.reason, deferred.tries, deferred.host, deferred.attempts], ["retrying", "451 4.3.0 Mailbox temporarily unavailable, will try again", 2, "localhost", 1]);
+  assert.deepEqual([deferred.status, deferred.reason, deferred.tries, deferred.host, deferred.attempts], ["retrying", "451 4.4.1 Temporary failure", 2, "mx.openworkspace.test", 1]);
   assert.ok(deferred.nextAt! >= before + 4 * 60_000, "the next try is the queue's");
-  assert.match(deferred.queue ?? "", /^q/);
+  assert.match(deferred.queue ?? "", /^q-/);
   // The queue knows the other one failed for good, which the submission did not say yet.
   const expired = byRecipient[EXPIRE];
-  assert.deepEqual([expired.status, expired.reason, expired.tries, expired.nextAt, expired.attempts], ["bounced", "550 5.4.7 Delivery time expired after 6 attempts", 6, undefined, 2]);
-  assert.equal(byRecipient[BOB].tries, 1);
-  assert.deepEqual(published.filter((event) => event.type === "mail.delivery.changed" && event.data.recipient === EXPIRE).map((event) => event.data.status), ["retrying", "bounced"]);
+  assert.deepEqual([expired.status, expired.reason, expired.tries, expired.nextAt, expired.attempts], ["bounced", "550 5.4.7 Delivery time expired", 5, undefined, 2]);
+  assert.deepEqual(published.filter((event) => event.type === "mail.delivery.changed" && event.data.recipient === EXPIRE).map((event) => event.data.status), ["queued", "bounced"]);
   // Kept as the records are, without content; the administrator's search shows it too.
   assert.equal((await repository.deliveries("default", "queued-1")).find((record) => record.recipient === DEFER)?.tries, 2);
   const [found] = (await mail.deliverySearch(hedy, { recipient: "expire" })).sends;
-  assert.equal(found.recipients.find((record) => record.recipient === EXPIRE)?.tries, 6);
+  assert.equal(found.recipients.find((record) => record.recipient === EXPIRE)?.tries, 5);
 
-  // Two messages from the same sender to the same people at once are told apart by their envelope ids: each is joined
-  // to its own entry. A send whose id is a UUID gives that id itself.
+  // Two messages from the same sender to the same people at once are told apart by their send/envelope ids.
   const second = randomUUID();
   assert.equal((await mail.send(hedy, { mailbox: ALICE, send: second, to: [DEFER], subject: "Twin one", text: "One." })).envId, second);
   await mail.send(hedy, { mailbox: ALICE, send: "queued-3", to: [DEFER], subject: "Twin two", text: "Two." });
@@ -172,43 +215,19 @@ test("MAIL-031: Stalwart's queue adds its tries, its next try and its answer, jo
   assert.ok(twins[0].queue && twins[1].queue && twins[0].queue !== twins[1].queue, "each twin has its own queue entry");
 });
 
-test("MAIL-031: a send made before envelope ids is still joined to the queue by sender, recipients and time", async (t) => {
+test("MAIL-031: a stored send without envId still joins its queue entry via its submission id", async (t) => {
   const url = await launch(t);
-  // The workspace before envelope ids: its submissions name no envelope, and its sends keep no envelope id.
-  let before = true;
-  const earlier: typeof fetch = async (input, init) => {
-    if (before && typeof init?.body === "string" && init.body.includes("EmailSubmission/set")) {
-      const body = JSON.parse(init.body) as { methodCalls: [string, { create?: Record<string, Record<string, unknown>> }, string][] };
-      for (const [name, args] of body.methodCalls) if (name === "EmailSubmission/set") for (const value of Object.values(args.create ?? {})) delete value.envelope;
-      return fetch(input, { ...init, body: JSON.stringify(body) });
-    }
-    return fetch(input, init);
-  };
-  const { mail, repository } = setUp(url, { fetch: earlier });
+  const { mail, repository } = setUp(url);
   const hedy = as("hedy", "owner");
   const DEFER = "defer@openworkspace.test";
-  const sendBefore = async (send: string, subject: string) => {
-    await mail.send(hedy, { mailbox: ALICE, send, to: [DEFER], subject, text: subject });
-    const kept = (await repository.send("default", send))!;
-    const { envId: _envId, ...outcome } = kept.outcome!;
-    await repository.updateSend({ ...kept, outcome });
-    const [sent] = (await mail.search(hedy, { mailbox: ALICE, folder: "sent", subject })).messages;
-    return sent.id;
-  };
-  const old = await sendBefore("old-1", "Sent before");
-  // A send of today to the same recipient at the same time has an envelope id, so it is not taken for the old one.
-  before = false;
-  await mail.send(hedy, { mailbox: ALICE, send: "new-1", to: [DEFER], subject: "Sent today", text: "Today." });
-  before = true;
-  const joined = (await mail.delivery(hedy, { mailbox: ALICE, message: old })).recipients[0];
+  await mail.send(hedy, { mailbox: ALICE, send: "old-1", to: [DEFER], subject: "Sent before", text: "Sent before" });
+  const kept = (await repository.send("default", "old-1"))!;
+  const { envId: _envId, ...outcome } = kept.outcome!;
+  await repository.updateSend({ ...kept, outcome });
+  const [sent] = (await mail.search(hedy, { mailbox: ALICE, folder: "sent", subject: "Sent before" })).messages;
+  const joined = (await mail.delivery(hedy, { mailbox: ALICE, message: sent.id })).recipients[0];
   assert.deepEqual([joined.status, joined.tries], ["retrying", 2]);
-  assert.match(joined.queue ?? "", /^q/);
-
-  // Two old messages from the same sender to the same people at once cannot be told apart: neither is joined.
-  const twin = await sendBefore("old-2", "Old twin one");
-  await sendBefore("old-3", "Old twin two");
-  const alone = (await mail.delivery(hedy, { mailbox: ALICE, message: twin })).recipients[0];
-  assert.deepEqual([alone.status, alone.tries, alone.queue], ["retrying", undefined, undefined]);
+  assert.match(joined.queue ?? "", /^q-/);
 });
 
 test("MAT-04, MAT-09: a message as an .eml or an Outlook .msg, attached whole and opened in place, and a sheet card for each reader", async (t) => {

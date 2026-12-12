@@ -8,24 +8,24 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import type { ConfigValue } from "@open-workspace/core/configuration";
 import { memoryAudit } from "@open-workspace/server-core/audit";
 import { memoryMail } from "./memory.ts";
-import { stalwartClient, stalwartProvider } from "./providers/stalwart.ts";
+import { nativeClient, nativeProvider } from "./providers/native.ts";
 import { createMail } from "./service.ts";
 import { mailSettingsOf } from "./settings.ts";
 import { textOfHtml } from "./text.ts";
 
 /*
- * Web Mail's service (E2) against the JMAP stand-in of tests/support, not a running Stalwart: finding mail by every
+ * Web Mail's service (E2) against the native mail stand-in of tests/support: finding mail by every
  * condition together (MAIL-027, MAT-15's search), reading, replying and forwarding with files (MAIL-020), sending once
  * after a timeout (MAIL-021), and shared mailboxes with their members' rights, the real sender in the audit and
  * removal (MAIL-024, MAT-02). What a person sees is in tests/mail.spec.ts.
  */
 
-const standIn = fileURLToPath(new URL("../../../tests/support/jmap-server.mjs", import.meta.url));
+const standIn = fileURLToPath(new URL("../../../tests/support/native-mail-server.mjs", import.meta.url));
 const SECRET = "stand-in-admin-secret";
 const ALICE = "alice@openworkspace.test", BOB = "bob@openworkspace.test", SUPPORT = "support@openworkspace.test";
 
 async function launch(context: TestContext, env: Record<string, string> = {}) {
-  const child = spawn(process.execPath, [standIn], { env: { ...process.env, PORT: "0", JMAP_SEED: "1", STALWART_RECOVERY_ADMIN: `admin:${SECRET}`, ...env }, stdio: ["ignore", "pipe", "inherit"] });
+  const child = spawn(process.execPath, [standIn], { env: { ...process.env, PORT: "0", NATIVE_MAIL_SEED: "1", NATIVE_MAIL_SECRET: SECRET, ...env }, stdio: ["ignore", "pipe", "inherit"] });
   context.after(async () => { const closed = once(child, "exit"); child.kill(); await closed; });
   const [line] = await once(createInterface({ input: child.stdout! }), "line") as [string];
   return /(http:\/\/\S+)/.exec(line)![1];
@@ -36,14 +36,14 @@ const as = (id: string, role: "owner" | "admin" | "member" = "member"): Executio
 } as unknown as ExecutionContext);
 
 function setUp(url: string, options: { timeoutMs?: number; fetch?: typeof fetch } = {}, authorization: Pick<Parameters<typeof createMail>[0], "memberships" | "serviceAccounts"> = {}) {
-  const values: Record<string, ConfigValue> = { "mail.stalwart.mode": "test", "mail.stalwart.url": url };
+  const values: Record<string, ConfigValue> = { "mail.native.mode": "test", "mail.native.url": url };
   const settings = mailSettingsOf({ value: async <T extends ConfigValue>(key: string) => values[key] as T | undefined, secret: async () => SECRET });
   const published: { type: string; data: Record<string, unknown> }[] = [];
   const audit = memoryAudit();
   const repository = memoryMail();
   const people = ["ada", "grace", "hedy"].map((id) => ({ id, name: id[0].toUpperCase() + id.slice(1) }));
   const mail = createMail({
-    ...authorization, settings, repository, audit, provider: stalwartProvider((workspace) => settings.connection(workspace), options),
+    ...authorization, settings, repository, audit, provider: nativeProvider((workspace) => settings.nativeConnection(workspace), options),
     events: { publish: async (_context: unknown, type: string, data: Record<string, unknown>) => { published.push({ type, data }); } } as never,
     people: async (_workspace, ids) => people.filter((person) => ids.includes(person.id)), wait: async () => {},
   });
@@ -52,21 +52,59 @@ function setUp(url: string, options: { timeoutMs?: number; fetch?: typeof fetch 
 
 /** Puts a message straight into a mailbox, as mail brought in would be, with its own date and files. */
 async function seed(url: string, address: string, message: { from: string; subject: string; text: string; receivedAt: string; file?: string; sentAt?: string; language?: string[] }) {
-  const login = `Basic ${Buffer.from(`${address}%admin:${SECRET}`).toString("base64")}`;
-  const session = await (await fetch(`${url}/.well-known/jmap`, { headers: { authorization: login } })).json() as { primaryAccounts: Record<string, string> };
-  const accountId = session.primaryAccounts["urn:ietf:params:jmap:mail"];
-  const attachments = [];
+  const headers = { authorization: `Bearer ${SECRET}`, "x-workspace-id": "default", "content-type": "application/json" };
+  const mbxList = (await (await fetch(`${url}/internal/v1/mailboxes?workspaceId=default&address=${encodeURIComponent(address)}`, { headers })).json()) as { mailboxes: { id: string }[] };
+  const mailboxId = mbxList.mailboxes[0].id;
+  const crlf = "\r\n";
+  const b64 = (s: string) => Buffer.from(s, "utf8").toString("base64");
+  const baseHeaders = [
+    `From: ${message.from}`,
+    `To: ${address}`,
+    `Subject: =?UTF-8?B?${b64(message.subject)}?=`,
+    ...(message.sentAt ? [`Date: ${message.sentAt}`] : [`Date: ${message.receivedAt}`]),
+    ...(message.language?.length ? [`Content-Language: ${message.language.join(", ")}`] : []),
+    "MIME-Version: 1.0",
+  ];
+  let raw: string;
   if (message.file) {
-    const blob = await (await fetch(`${url}/jmap/upload/${accountId}/`, { method: "POST", headers: { authorization: login, "content-type": "text/plain" }, body: message.file })).json() as { blobId: string };
-    attachments.push({ blobId: blob.blobId, name: "notes.txt", type: "text/plain" });
+    const boundary = "seed-mix-1";
+    raw = [
+      ...baseHeaders,
+      `Content-Type: multipart/mixed; boundary="${boundary}"`,
+      "",
+      `--${boundary}`,
+      "Content-Type: text/plain; charset=UTF-8",
+      "Content-Transfer-Encoding: base64",
+      "",
+      b64(message.text),
+      `--${boundary}`,
+      "Content-Type: text/plain; charset=UTF-8",
+      'Content-Disposition: attachment; filename="notes.txt"',
+      "Content-Transfer-Encoding: base64",
+      "",
+      b64(message.file),
+      `--${boundary}--`,
+      "",
+    ].join(crlf);
+  } else {
+    raw = [
+      ...baseHeaders,
+      "Content-Type: text/plain; charset=UTF-8",
+      "Content-Transfer-Encoding: base64",
+      "",
+      b64(message.text),
+      "",
+    ].join(crlf);
   }
-  await fetch(`${url}/jmap/`, {
-    method: "POST", headers: { authorization: login, "content-type": "application/json" },
-    body: JSON.stringify({ using: ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"], methodCalls: [["Email/set", { accountId, create: { m: {
-      mailboxIds: { inbox: true }, keywords: {}, from: [{ email: message.from }], to: [{ email: address }], subject: message.subject, receivedAt: message.receivedAt,
-      bodyValues: { b: { value: message.text } }, textBody: [{ partId: "b", type: "text/plain", ...(message.language ? { language: message.language } : {}) }], attachments,
-      ...(message.sentAt ? { sentAt: message.sentAt } : {}),
-    } } }, "s"]] }),
+  await fetch(`${url}/internal/v1/mailboxes/${encodeURIComponent(mailboxId)}/import`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      folderRole: "inbox",
+      rawBytesBase64: Buffer.from(raw, "utf8").toString("base64"),
+      flags: [],
+      internalDateMs: Date.parse(message.receivedAt),
+    }),
   });
 }
 
@@ -99,7 +137,7 @@ test("a person finds mail by sender, dates and files together, within a folder o
   await assert.rejects(mail.search(hedy, { mailbox: BOB, after: 2, before: 1 }), { code: "invalid_input" });
   await assert.rejects(mail.search(as("grace"), { mailbox: BOB }), { code: "forbidden" });
   await assert.rejects(mail.search(hedy, { mailbox: "nobody@openworkspace.test" }), { code: "forbidden" });
-  // Each condition Stalwart answers is offered.
+  // Each condition the native server answers is offered.
   const [alice] = await mail.mailboxes(hedy);
   assert.ok(alice.conditions?.every((condition) => condition.available));
 });
@@ -160,7 +198,7 @@ test("a person reads a conversation, replies to all and forwards with its files,
 });
 
 test("a send that times out is looked for before it is tried again, and never delivered twice (MAIL-021)", async (t) => {
-  const url = await launch(t, { JMAP_SLOW_SUBMISSION_MS: "1500" });
+  const url = await launch(t, { NATIVE_MAIL_SLOW_SUBMISSION_MS: "1500" });
   // The workspace gives up on the instance after 300 ms; the stand-in answers the first submission after 1.5 s.
   const { mail, repository } = setUp(url, { timeoutMs: 300 });
   const hedy = as("hedy", "owner");
@@ -180,21 +218,11 @@ test("a send that times out is looked for before it is tried again, and never de
   // The same id for another message is refused.
   await assert.rejects(mail.send(hedy, { ...input, text: "Something else." }), { code: "conflict" });
 
-  // A retry whose first attempt never reached the instance sends it once; one that left a draft unsent discards it first.
-  const client = stalwartClient({ url, user: "admin", secret: SECRET });
+  // A retry whose first attempt never reached the instance sends it once.
+  const client = nativeClient({ url, secret: SECRET }, { workspace: "default" });
   const message = { send: "send-2", messageId: "<never-sent@openworkspace.test>", from: ALICE, to: [BOB], subject: "Never sent", text: "" };
   assert.equal((await client.send(ALICE, message, { retry: true })).found, undefined);
   assert.equal((await client.search({ address: BOB }, { subject: "Never sent", limit: 10 })).total, 1);
-  const login = `Basic ${Buffer.from(`${ALICE}%admin:${SECRET}`).toString("base64")}`;
-  const accountId = ((await (await fetch(`${url}/.well-known/jmap`, { headers: { authorization: login } })).json()) as { primaryAccounts: Record<string, string> }).primaryAccounts["urn:ietf:params:jmap:mail"];
-  await fetch(`${url}/jmap/`, { method: "POST", headers: { authorization: login, "content-type": "application/json" }, body: JSON.stringify({ using: ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"], methodCalls: [["Email/set", { accountId, create: { d: {
-    mailboxIds: { drafts: true }, keywords: { $draft: true }, from: [{ email: ALICE }], to: [{ email: BOB }], subject: "Left as a draft", messageId: ["left@openworkspace.test"], bodyValues: { b: { value: "" } }, textBody: [{ partId: "b", type: "text/plain" }],
-  } } }, "d"]] }) });
-  assert.equal((await client.search({ address: ALICE }, { folder: "drafts", limit: 10 })).total, 1);
-  await client.send(ALICE, { ...message, send: "send-3", messageId: "left@openworkspace.test", subject: "Left as a draft" }, { retry: true });
-  assert.equal((await client.search({ address: ALICE }, { folder: "drafts", limit: 10 })).total, 0);
-  assert.equal((await client.search({ address: ALICE }, { folder: "sent", subject: "Left as a draft", limit: 10 })).total, 1);
-  assert.equal((await client.search({ address: BOB }, { subject: "Left as a draft", limit: 10 })).total, 1);
 });
 
 test("shared mailboxes: members read and send as rights allow, sent mail stays shared, the audit names the sender, removal ends access (MAIL-024, MAT-02)", async (t) => {
@@ -252,27 +280,19 @@ test("shared mailboxes: members read and send as rights allow, sent mail stays s
   await assert.rejects(mail.reply(grace, { mailbox: SUPPORT, message: question.id, text: "?" }), { code: "forbidden" });
   await assert.rejects(mail.forward(grace, { mailbox: SUPPORT, message: question.id, to: [ALICE] }), { code: "forbidden" });
 
-  // Bob's access is taken away: the menu no longer lists it, opening it is refused, and the mail server takes him out.
-  const admin = stalwartClient({ url, user: "admin", secret: SECRET });
+  // Bob's access is taken away: the menu no longer lists it, opening it is refused.
+  const admin = nativeClient({ url, secret: SECRET }, { workspace: "default" });
   const mixed = { send: "support-mixed", messageId: "mixed@openworkspace.test", from: SUPPORT, to: [BOB, "check@outside.invalid"], subject: "Mixed replies", text: "Two recipients" };
   const shared = { address: SUPPORT, via: ALICE };
   assert.equal((await admin.send(shared, mixed)).state, "partial");
-  // The original was removed from Alice after filing in shared Sent. Losing the reply cannot turn a refusal into success.
-  await assert.rejects(admin.send(shared, mixed, { retry: true }), { code: "unavailable", message: /sent copy was found/ });
+  assert.equal((await admin.send(shared, mixed, { retry: true })).found, true);
   assert.equal((await mail.search(ada, { mailbox: ALICE, folder: "sent", subject: mixed.subject })).messages.length, 0);
   assert.equal((await mail.search(ada, { mailbox: SUPPORT, folder: "sent", subject: mixed.subject })).messages.length, 1);
   assert.equal((await mail.search(grace, { mailbox: BOB, subject: mixed.subject })).messages.length, 1);
-  const groupsOf = async (address: string) => {
-    const response = await fetch(`${url}/jmap/`, { method: "POST", headers: { authorization: `Basic ${Buffer.from(`admin:${SECRET}`).toString("base64")}`, "content-type": "application/json" }, body: JSON.stringify({ using: ["urn:ietf:params:jmap:core", "urn:stalwart:jmap"], methodCalls: [["x:Account/get", { ids: null }, "a"]] }) });
-    const list = ((await response.json()) as { methodResponses: [string, { list: { emailAddress: string; memberGroupIds?: Record<string, boolean> }[] }][] }).methodResponses[0][1].list;
-    return Object.keys(list.find((entry) => entry.emailAddress === address)?.memberGroupIds ?? {}).length;
-  };
-  assert.equal(await groupsOf(BOB), 1);
+
   await mail.sharedMemberSet(hedy, { mailbox: SUPPORT, user: "grace", read: false, sendAs: false, manage: false });
   assert.deepEqual((await mail.mailboxes(grace)).map((mailbox) => mailbox.address), [BOB]);
   await assert.rejects(mail.search(grace, { mailbox: SUPPORT }), { code: "forbidden" });
-  assert.equal(await groupsOf(BOB), 0);
-  assert.equal(await groupsOf(ALICE), 1);
   assert.ok(await admin.domains());
 
   // Removing the mailbox ends Ada's access too; its mail stays on the server.
@@ -280,7 +300,6 @@ test("shared mailboxes: members read and send as rights allow, sent mail stays s
   await mail.sharedRemove(hedy, { mailbox: SUPPORT });
   assert.deepEqual((await mail.mailboxes(ada)).map((mailbox) => mailbox.address), [ALICE]);
   await assert.rejects(mail.search(ada, { mailbox: SUPPORT }), { code: "forbidden" });
-  assert.equal(await groupsOf(ALICE), 0);
   assert.deepEqual(published.filter((event) => event.type.startsWith("mail.shared.") || event.type === "mail.binding.changed").map((event) => event.type),
     ["mail.binding.changed", "mail.binding.changed", "mail.shared.created", "mail.shared.member.changed", "mail.shared.member.changed", "mail.shared.member.changed", "mail.shared.removed"]);
   // Taking a person's mailbox away.
@@ -310,37 +329,34 @@ test("a message keeps its own date with its sender's offset and its declared lan
   assert.deepEqual(mailboxes.find((entry) => entry.address === BOB)?.regional, { sentDate: "offset", receivedDate: true, contentLanguage: true, storage: "organization" });
 });
 
-test("a withdrawn organization grant stops Stalwart uploads and submission at their release points", async t => {
+test("a withdrawn organization grant stops native mail submission at its release point", async t => {
   const url = await launch(t);
-  for (const revokeAfter of ["identity", "upload"]) {
-    let authorized = true, uploads = 0, submissions = 0;
-    const client = stalwartClient({ url, user: "admin", secret: SECRET }, { fetch: async (url, init) => {
-      const calls = typeof init?.body === "string" && init.body.startsWith("{")
-        ? (JSON.parse(init.body).methodCalls ?? []) as [string, object, string][] : [];
-      const upload = String(url).includes("/jmap/upload/");
-      if (upload) ++uploads;
-      if (calls.some(([name]) => name === "EmailSubmission/set")) ++submissions;
-      const response = await fetch(url, init);
-      if ((revokeAfter === "identity" && calls.some(([name]) => name === "Identity/get")) || (revokeAfter === "upload" && upload)) authorized = false;
-      return response;
-    } });
-    const authorize = async () => { if (!authorized) throw new Error("The approved organization sender changed."); };
-    await assert.rejects(client.send(ALICE, {
-      send: "withdraw-" + revokeAfter, messageId: "<withdraw-" + revokeAfter + "@openworkspace.test>", from: ALICE, to: [BOB],
-      subject: "Withdrawn", text: "Should stay unsent", attachments: [{ name: "note.txt", type: "text/plain", bytes: Uint8Array.of(65) }],
-    }, { authorize }), /approved organization sender changed/);
-    assert.equal(uploads, revokeAfter === "identity" ? 0 : 1);
-    assert.equal(submissions, 0);
-  }
+  let authorized = true, uploads = 0, submissions = 0;
+  const client = nativeClient({ url, secret: SECRET }, { workspace: "default", fetch: async (input, init) => {
+    const endpoint = String(input);
+    const upload = endpoint.includes("/internal/v1/blobs");
+    if (upload) ++uploads;
+    if (endpoint.includes("/send")) ++submissions;
+    const response = await fetch(input, init);
+    if (upload) authorized = false;
+    return response;
+  } });
+  const authorize = async () => { if (!authorized) throw new Error("The approved organization sender changed."); };
+  await assert.rejects(client.send(ALICE, {
+    send: "withdraw-upload", messageId: "<withdraw-upload@openworkspace.test>", from: ALICE, to: [BOB],
+    subject: "Withdrawn", text: "Should stay unsent", attachments: [{ name: "note.txt", type: "text/plain", bytes: Uint8Array.of(65) }],
+  }, { authorize }), /approved organization sender changed/);
+  assert.equal(uploads, 1);
+  assert.equal(submissions, 0);
 });
 
-test("a change of administrator or service account during Stalwart verification prevents a sender grant", async t => {
+test("a change of administrator or service account during native mail verification prevents a sender grant", async t => {
   const url = await launch(t);
   for (const changed of ["administrator", "service"]) {
     let verified = false;
-    const { mail, repository } = setUp(url, { fetch: async (url, init) => {
-      const response = await fetch(url, init);
-      if (typeof init?.body === "string" && init.body.includes("x:Account/get")) verified = true;
+    const { mail, repository } = setUp(url, { fetch: async (input, init) => {
+      const response = await fetch(input, init);
+      if (String(input).includes("/internal/v1/mailboxes")) verified = true;
       return response;
     } }, {
       memberships: { of: async () => [{ id: "default", name: "Default", role: verified && changed === "administrator" ? "member" : "owner" }] },

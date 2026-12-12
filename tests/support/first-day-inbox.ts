@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -14,21 +14,21 @@ async function stopped(child: ChildProcess) {
   await ended;
 }
 
-/** The CI JMAP fixture, or the same checked Stalwart that a local test installation provisions. */
+/** The CI native mail stand-in, or the checked `open-workspace-mail` binary that a local test installation provisions. */
 export async function firstDayInbox() {
-  if (process.env.WORKSPACE_TEST_STALWART !== "1") {
+  if (process.env.WORKSPACE_TEST_NATIVE_MAIL !== "1") {
     const secret = randomUUID();
-    const child = spawn(process.execPath, ["tests/support/jmap-server.mjs"], {
-      env: { ...process.env, PORT: "0", JMAP_SEED: "1", STALWART_RECOVERY_ADMIN: `admin:${secret}` }, stdio: ["ignore", "pipe", "inherit"],
+    const child = spawn(process.execPath, ["tests/support/native-mail-server.mjs"], {
+      env: { ...process.env, PORT: "0", NATIVE_MAIL_SEED: "1", NATIVE_MAIL_SECRET: secret }, stdio: ["ignore", "pipe", "inherit"],
     });
     const output = createInterface({ input: child.stdout! });
     try {
       const [line] = await Promise.race([
         once(output, "line"),
-        once(child, "exit").then(() => { throw new Error("The JMAP fixture stopped before announcing its address."); }),
+        once(child, "exit").then(() => { throw new Error("The native mail stand-in stopped before announcing its address."); }),
       ]);
       const url = /(http:\/\/\S+)/.exec(line)?.[1];
-      if (!url) throw new Error("The JMAP fixture did not announce its address.");
+      if (!url) throw new Error("The native mail stand-in did not announce its address.");
       return { url, secret, stop: () => stopped(child) };
     } catch (error) {
       await stopped(child);
@@ -37,21 +37,17 @@ export async function firstDayInbox() {
       output.close();
     }
   }
-  const { addMailTest, releaseUrl, startMailTest, STALWART } = await import("../../apps/server/bin/mail.mjs");
+  const { addMailTest, startMailTest } = await import("../../apps/server/bin/mail.mjs");
+  const { nativeClient } = await import("../../modules/mail/server/providers/native.ts");
   const data = await mkdtemp(join(tmpdir(), "workspace-browser-inbox-"));
   let service: ChildProcess | undefined;
   try {
-    const archive = process.env.WORKSPACE_TEST_STALWART_ARCHIVE;
-    const asset = STALWART.assets[`${process.platform}-${process.arch}`];
-    const checkedFetch = archive && asset ? async (input: Parameters<typeof fetch>[0], init?: RequestInit) =>
-      String(input) === releaseUrl(STALWART.version, asset.file) ? new Response(await readFile(archive)) : fetch(input, init) : undefined;
-    const loadClient = () => import("../../modules/mail/server/providers/stalwart.ts");
-    const local = await addMailTest({ data, fetch: checkedFetch, loadClient, log() {} });
-    const child = await startMailTest(data, {});
+    const local = await addMailTest({ data, log() {} });
+    const child = (await startMailTest(data, {})) as ChildProcess | undefined;
     if (!child) throw new Error("The local test mailbox did not start.");
     service = child;
-    const url = `http://127.0.0.1:${local.port}`;
-    const client = (await loadClient()).stalwartClient({ url, user: "admin", secret: local.secret });
+    const url = local.endpoint;
+    const client = nativeClient({ url, secret: local.secret });
     await expect.poll(() => client.domains().then(() => true, () => false), { timeout: 30_000 }).toBe(true);
     return { url, secret: local.secret, async stop() {
       try { await stopped(child); } finally { await rm(data, { recursive: true, force: true }); }

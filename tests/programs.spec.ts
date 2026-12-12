@@ -237,7 +237,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     // BP23 member self-service personal mail import jobs (IMAP, MBOX, EML).
     "mail_import_personal_job_list", "mail_import_personal_job_get", "mail_import_personal_job_start", "mail_import_personal_job_cancel",
     // Mail core policies, aliases, sender blocking, personalized bulk email (BP22), Mail CRM context lookup (BP24), and mailPart anchor resolution (BP87).
-    "mail_alias_list", "mail_anchor_resolve", "mail_access_policy_get", "mail_security_policy_get", "mail_sender_list", "mail_sender_block", "mail_sender_unblock", "mail_bulk_send",
+    "mail_alias_list", "mail_anchor_resolve", "mail_app_password_list", "mail_app_password_revoke", "mail_access_policy_get", "mail_security_policy_get", "mail_sender_list", "mail_sender_block", "mail_sender_unblock", "mail_bulk_send",
     "mail_ai_crm_context", "mail_external_policy_get", "mail_external_sync",
     // The graph beside the index (KG2) and bitemporal facts & conflict review (BP68 Requirement U). Answers are offered only where the organization chose a model for them.
     "knowledge_search", "knowledge_source_list", "knowledge_passage_get", "knowledge_ontology_describe", "knowledge_ontology_apply", "knowledge_entity_get", "knowledge_entity_search", "knowledge_entity_related",

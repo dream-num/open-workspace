@@ -10,6 +10,8 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 
 const map = {
+  AutoAwesome: ["auto_awesome-fill", "diamond_shine-fill"],
+  Moon: "bedtime",
   ArrowOutward: "arrow_outward", BlurOn: "blur_on", Pause: "pause", PictureInPicture: "picture_in_picture_alt", Rectangle: "rectangle", ScreenRecord: "screen_record",
   Archive: "archive", MoveToInbox: "move_to_inbox", Accessibility: "accessibility_new", Assistant: "smart_toy", Build: "build", ProgressActivity: "progress_activity", Send: "send", StopCircle: "stop_circle", TriangleAlert: "warning", AlignCenter: "format_align_center", AlignHorizontalJustifyCenter: "align_horizontal_center",
   AlignHorizontalSpaceAround: "horizontal_distribute", AlignJustify: "format_align_justify", AlignLeft: "format_align_left",
@@ -74,7 +76,7 @@ const solid = new Set([
   "File", "FileArchive", "FileAudio", "FileCode", "FileImage", "FileSpreadsheet", "FileText", "FileType", "FileVideo",
   "Flag", "Folder", "FolderClosed", "FolderKanban", "FolderOpen", "Hand", "HardDrive", "Heart", "House", "Info", "KeyRound",
   "Layers", "LayoutGrid", "ListChecks", "Lock", "Mail", "MessageCircleReply", "MessageSquare", "MessageSquareText",
-  "MessagesSquare", "Mic", "MicOff", "MoveToInbox", "Pin", "PinOff", "Play", "Presentation", "Send", "Settings",
+  "MessagesSquare", "Mic", "MicOff", "Moon", "MoveToInbox", "Pin", "PinOff", "Play", "Presentation", "Send", "Settings",
   "Shapes", "Sheet", "ShieldCheck", "Slideshow", "Sparkles", "SquareCheck", "Star", "StickyNote", "Stop", "StopCircle",
   "TableProperties", "Tag", "ThumbDown", "ThumbUp", "Trash2", "TriangleAlert", "Users", "Video", "VideoCall", "VideoOff",
   "Workflow",

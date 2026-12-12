@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Avatar } from "./PersonAvatar";
 import type { User } from "@open-workspace/core/api";
 import { useSession } from "./account";
@@ -51,7 +51,11 @@ interface TooltipPosition {
  * structured dark tooltip with organization, name & role, department/title, and email; the directory metadata
  * is silently prefetched after sign-in so hover and panel opening show it with zero latency.
  */
-export function AccountMenu({ organization = true }: { organization?: boolean } = {}) {
+export function AccountMenu({ organization = true, status, children }: {
+  organization?: boolean;
+  status?: { icon: ReactNode; label: string };
+  children?: ReactNode;
+} = {}) {
   const t = useT();
   const who = useSession();
   const tooltipId = useId();
@@ -151,8 +155,8 @@ export function AccountMenu({ organization = true }: { organization?: boolean } 
 
   return <>{organization && <OrganizationMark/>}<Popover
     className={pillName ? "account account-named" : "account"}
-    label={`${t("workspace.account")}: ${name}${user.email ? ` (${user.email})` : ""}`}
-    icon={triggerIcon}
+    label={`${t("workspace.account")}: ${name}${user.email ? ` (${user.email})` : ""}${status ? `, ${status.label}` : ""}`}
+    icon={<>{triggerIcon}{status?.icon}</>}
     customTooltip
     tooltip={tooltip}
     describedBy={tooltip ? tooltipId : undefined}
@@ -169,6 +173,6 @@ export function AccountMenu({ organization = true }: { organization?: boolean } 
     offset={10}
     inset={0}
   >
-    <Suspense fallback={<div className="account-panel" role="status"/>}><AccountPanel/></Suspense>
+    <Suspense fallback={<div className="account-panel" role="status"/>}><AccountPanel>{children}</AccountPanel></Suspense>
   </Popover></>;
 }

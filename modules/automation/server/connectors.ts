@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { FlowDocument } from "@open-workspace/automation-contracts";
 import {
-  CONNECTIONS_PAGE, connectorCalls, connectorEvents, connectorOperations, findSearchPreset, mcpProviders, SIGNED_IN_ROUTE, VERIFIED_SEARCH_PRESETS,
+  CONNECTIONS_PAGE, connectorCalls, connectorEvents, connectorOperations, findSearchPreset, mcpProviderFor, SIGNED_IN_ROUTE, VERIFIED_SEARCH_PRESETS,
   type ConnectorConnectionView, type ConnectorKind, type ConnectorOperation, type ConnectorSignIn, type ConnectorView,
   type DescriptionDiffLine, type OfferedConnector, type OrganizationUsers, type PreviousApprovedOperation,
   type SchemaFieldChange, type ToolInjectionScan, type UsableOperation,
@@ -1392,7 +1392,7 @@ export function startConnectors(options: ConnectorsOptions) {
           : { kind: "none" };
     const requested = input.signIn ?? defaultSignIn;
     const register = kind === "mcp" && !preset && requested.kind === "oauth" && requested.clientId === undefined
-      && mcpProviders.some(provider => provider.address === address && provider.registrationOrigin);
+      && Boolean(mcpProviderFor({ kind, address })?.registrationOrigin);
     if (register && (safeClientSecret || safeApiKey || safePersonalKey)) {
       throw new WorkspaceError("invalid_input", "Automatic OAuth registration takes no credentials.");
     }
@@ -1928,7 +1928,9 @@ export function startConnectors(options: ConnectorsOptions) {
       const own = links.find((link) => link.connector === connector.id && link.person?.id === context.actor.id);
       const organization: { id: string; name: string }[] = [];
       for (const link of links) if (link.connector === connector.id && link.kind === "organization" && link.state === "connected" && await namedOn(link, context.actor.id)) organization.push({ id: link.id, name: link.name ?? link.id });
+      const provider = mcpProviderFor(connector);
       connectors.push({
+        ...(provider ? { providerId: provider.id } : {}),
         kind: connector.kind, places: connector.audience.places, ...(connector.card ? { card: connector.card } : {}),
         id: connector.id, name: connector.name, ...(connector.description ? { description: connector.description } : {}), signIn: connector.signIn.kind, own: Boolean(connector.addedBy), enabled: connector.enabled,
         operations: connector.operations.filter((operation) => operation.state === "allowed").map((operation) => ({ name: operation.name, ...(operation.title ? { title: operation.title } : {}), ...(operation.description ? { description: operation.description } : {}), reads: operation.reads })),

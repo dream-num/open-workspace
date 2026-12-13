@@ -139,6 +139,7 @@ test.describe("Connections for people and agents", () => {
         await expect(adding.getByRole("button", { name: "Add and sign in" })).toBeEnabled();
       }
       await expect(adding.getByLabel("MCP server address")).toHaveValue("https://mcp.notion.com/mcp");
+      await expect(adding.locator(".cn-provider-mark use")).toHaveAttribute("href", /#mcp-notion$/);
       await info.attach("automatic-registration", { body: await adding.screenshot(), contentType: "image/png" });
       await automatic.uncheck();
       await expect(adding.getByLabel("Client ID")).toBeVisible();
@@ -147,6 +148,7 @@ test.describe("Connections for people and agents", () => {
       await expect(automatic).toBeChecked();
       await adding.getByLabel("MCP server address").fill(service.mcp);
       await expect(automatic).toHaveCount(0);
+      await expect(adding.locator(".cn-provider-mark")).toHaveCount(0);
       await expect(adding.getByRole("button", { name: "Add and sign in" })).toBeDisabled();
       await provider.selectOption("Asana");
       await expect(adding.getByLabel("MCP server address")).toHaveValue("https://mcp.asana.com/v2");
@@ -191,12 +193,16 @@ test.describe("Connections for people and agents", () => {
       await page.goto("/#/connections");
       const services = page.getByRole("region", { name: "Add a personal connection" });
       await expect(services.getByRole("button", { name: /GitHub/ })).toBeVisible();
+      const marks = services.locator("svg.cn-provider-mark");
+      await expect(marks).toHaveCount(11);
+      await expect.poll(() => marks.evaluateAll(items => items.every(mark => (mark as SVGSVGElement).getBBox().width > 0))).toBe(true);
       await info.attach("personal-services", { body: await services.screenshot(), contentType: "image/png" });
       await page.setViewportSize({ width: 390, height: 844 });
       expect(await services.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
       await services.getByRole("button", { name: /GitHub/ }).click();
       const github = page.getByRole("dialog", { name: "Connect GitHub" });
       const token = github.getByLabel("Personal access token");
+      await expect(github.locator("svg use")).toHaveAttribute("href", /#mcp-github$/);
       await expect(token).toHaveAttribute("type", "password");
       await expect(github.getByRole("link", { name: /fine-grained/ })).toHaveAttribute("href", "https://github.com/settings/personal-access-tokens/new");
       await expect(github.getByLabel("Client ID")).toHaveCount(0);
@@ -222,6 +228,8 @@ test.describe("Connections for people and agents", () => {
       await submit.click();
       const card = page.getByRole("region", { name: "GitHub", exact: true });
       await expect(card).toContainText("Connected");
+      // Its name still says GitHub, but the local fixture address must not receive the provider mark.
+      await expect(card.locator(".cn-provider-mark")).toHaveCount(0);
       await card.getByRole("button", { name: "Test connection" }).click();
       await expect(card.getByRole("status")).toContainText("Read-only tools available: 2");
       await expect(page.locator("body")).not.toContainText("key-ada");

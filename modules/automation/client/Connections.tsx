@@ -4,7 +4,7 @@ import type {
   DataConnectionView, PersonalConnectionPolicy, PersonalOutboundWritePolicy,
 } from "@open-workspace/automation-contracts/data-sync";
 import { api } from "./api";
-import { RedirectUri, useMcpRegistration } from "./McpProvider";
+import { ProviderMark, RedirectUri, useMcpRegistration } from "./McpProvider";
 import type { AppPageProps, ConnectionManagerProps } from "@open-workspace/client-core/apps";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { ProductBar } from "@open-workspace/client-core/home/bar";
@@ -30,25 +30,25 @@ type Provider = (typeof mcpProviders)[number];
 
 // Only offer tokens that the hosted endpoint accepts as Authorization: Bearer.
 const tokenGuides: Record<string, string> = {
-  GitHub: "https://github.com/settings/personal-access-tokens/new",
-  Linear: "https://linear.app/docs/mcp",
-  "monday.com": "https://developer.monday.com/api-reference/docs/integrate-with-monday-mcp",
-  Notion: "https://developers.notion.com/docs/get-started-with-mcp",
-  Stripe: "https://docs.stripe.com/mcp",
-  Intercom: "https://developers.intercom.com/docs/guides/mcp",
+  github: "https://github.com/settings/personal-access-tokens/new",
+  linear: "https://linear.app/docs/mcp",
+  monday: "https://developer.monday.com/api-reference/docs/integrate-with-monday-mcp",
+  notion: "https://developers.notion.com/docs/get-started-with-mcp",
+  stripe: "https://docs.stripe.com/mcp",
+  intercom: "https://developers.intercom.com/docs/guides/mcp",
 };
 
 const tokenLabels: Record<string, string> = {
-  GitHub: "flows.connectors.personalToken",
-  Notion: "flows.connectors.notionToken",
-  Stripe: "flows.connectors.agentKey",
+  github: "flows.connectors.personalToken",
+  notion: "flows.connectors.notionToken",
+  stripe: "flows.connectors.agentKey",
 };
 
 const clientGuides: Record<string, string> = {
-  GitHub: "https://github.com/github/github-mcp-server/blob/main/docs/host-integration.md",
-  Asana: "https://developers.asana.com/docs/integrating-with-asanas-mcp-server",
-  HubSpot: "https://developers.hubspot.com/ai-tools/mcp",
-  Salesforce: "https://developer.salesforce.com/docs/platform/hosted-mcp-servers/guide/setup-overview.html",
+  github: "https://github.com/github/github-mcp-server/blob/main/docs/host-integration.md",
+  asana: "https://developers.asana.com/docs/integrating-with-asanas-mcp-server",
+  hubspot: "https://developers.hubspot.com/ai-tools/mcp",
+  salesforce: "https://developer.salesforce.com/docs/platform/hosted-mcp-servers/guide/setup-overview.html",
 };
 
 type Listed = { mayAdd: boolean; connectors: OfferedConnector[] };
@@ -115,7 +115,7 @@ function ConnectionList({ manager }: { manager?: ConnectionManagerProps }) {
         : !shown.length && !listed?.mayAdd ? <p className="cn-note">{t("flows.connectors.noneOffered")}</p>
         : shown.map((connector) => <section key={connector.id} className="cn-card" aria-labelledby={`cn-${connector.id}`}>
           <header>
-            <Link size={24}/>
+            {connector.providerId ? <ProviderMark id={connector.providerId}/> : <Link size={24}/>}
             <div>
               <h2 id={`cn-${connector.id}`}>{connector.name}</h2>
               {connector.description && <p>{connector.description}</p>}
@@ -162,9 +162,10 @@ function ConnectionList({ manager }: { manager?: ConnectionManagerProps }) {
       {listed?.mayAdd && <section className="cn-card" aria-labelledby="cn-own">
         <header><Plus size={24}/><div><h2 id="cn-own">{t("flows.connectors.ownTitle")}</h2><p>{t("flows.connectors.ownLead")}</p></div></header>
         <div className="cn-providers">
-          {mcpProviders.map(provider => <button type="button" key={provider.name} onClick={() => setAdding(provider)}>
+          {mcpProviders.map(provider => <button type="button" key={provider.id} onClick={() => setAdding(provider)}>
+            <ProviderMark id={provider.id} size={32}/>
             {provider.name}
-            <span>{t(provider.registrationOrigin ? "flows.connectors.login" : provider.name === "GitHub" ? "flows.connectors.personalToken" : "flows.connectors.appRequired")}</span>
+            <span>{t(provider.registrationOrigin ? "flows.connectors.login" : provider.id === "github" ? "flows.connectors.personalToken" : "flows.connectors.appRequired")}</span>
           </button>)}
         </div>
         <div className="cn-actions"><button type="button" className="text-button" onClick={() => setAdding("custom")}>{t("flows.connectors.addServer")}</button></div>
@@ -185,7 +186,7 @@ function ConnectionList({ manager }: { manager?: ConnectionManagerProps }) {
   </>;
 }
 
-function Dialog({ title, action, onClose, onSubmit, disabled, children }: { title: string; action: string; onClose: () => void; onSubmit: () => Promise<unknown>; disabled?: boolean; children: ReactNode }) {
+function Dialog({ title, action, onClose, onSubmit, disabled, children }: { title: ReactNode; action: string; onClose: () => void; onSubmit: () => Promise<unknown>; disabled?: boolean; children: ReactNode }) {
   const t = useT();
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
@@ -221,16 +222,17 @@ function KeyDialog({ connector, onClose, onDone }: { connector: OfferedConnector
 function AddServer({ provider, onClose, onDone }: { provider?: Provider; onClose: () => void; onDone: (made: ConnectorView) => Promise<void> }) {
   const t = useT();
   const preset = provider?.name ?? "";
+  const providerId = provider?.id ?? "";
   const [name, setName] = useState(preset);
   const [address, setAddress] = useState(provider?.address ?? "");
   const [key, setKey] = useState("");
-  const [kind, setKind] = useState<ConnectorSignInKind>(preset === "GitHub" ? "key" : "oauth");
+  const [kind, setKind] = useState<ConnectorSignInKind>(providerId === "github" ? "key" : "oauth");
   const [clientId, setClientId] = useState("");
   const [clientSecret, setClientSecret] = useState("");
   const [scope, setScope] = useState("");
   const registration = useMcpRegistration(preset, address);
   const automatic = kind === "oauth" && registration.automatic;
-  const title = provider ? t("flows.connectors.connectTo", { name: preset }) : t("flows.connectors.addServer");
+  const title = provider ? <><ProviderMark id={provider.id}/>{t("flows.connectors.connectTo", { name: preset })}</> : t("flows.connectors.addServer");
   const action = !provider ? t("flows.connectors.add")
     : kind === "key" ? t("flows.connectors.verifyKey") : t("flows.connectors.continue", { name: preset });
   const nameField = <label className="fl-conn-field">{t("flows.mine.name")}<input value={name} maxLength={80} onChange={event => setName(event.target.value)}/></label>;
@@ -256,7 +258,7 @@ function AddServer({ provider, onClose, onDone }: { provider?: Provider; onClose
     </>}
     {automatic && <p>{t("flows.connectors.loginHint", { name: preset })}</p>}
     {kind === "oauth" && !automatic && <>
-      {clientGuides[preset] && <p><a href={clientGuides[preset]} target="_blank" rel="noopener noreferrer">{t("flows.connectors.setupGuide", { name: preset })}</a></p>}
+      {clientGuides[providerId] && <p><a href={clientGuides[providerId]} target="_blank" rel="noopener noreferrer">{t("flows.connectors.setupGuide", { name: preset })}</a></p>}
       <RedirectUri/>
       <label className="fl-conn-field">{t("flows.connections.clientId")}<input value={clientId} autoComplete="off" onChange={event => setClientId(event.target.value)}/></label>
       <label className="fl-conn-field">{t("flows.connectors.optionalSecret")}<input type="password" autoComplete="off" value={clientSecret} onChange={event => setClientSecret(event.target.value)}/></label>
@@ -264,17 +266,17 @@ function AddServer({ provider, onClose, onDone }: { provider?: Provider; onClose
     </>}
     {kind === "key" && <>
       {provider && <p>
-        {preset === "GitHub" && <>{t("flows.connectors.githubHint")} </>}
-        <a href={tokenGuides[preset]} target="_blank" rel="noopener noreferrer">{t(preset === "GitHub" ? "flows.connectors.createToken" : "flows.connectors.tokenGuide")}</a>
+        {providerId === "github" && <>{t("flows.connectors.githubHint")} </>}
+        <a href={tokenGuides[providerId]} target="_blank" rel="noopener noreferrer">{t(providerId === "github" ? "flows.connectors.createToken" : "flows.connectors.tokenGuide")}</a>
       </p>}
-      <label className="fl-conn-field">{t(provider ? tokenLabels[preset] ?? "flows.connectors.accessToken" : "flows.connectors.key")}<input type="password" autoComplete="off" value={key} onChange={event => setKey(event.target.value)}/></label>
+      <label className="fl-conn-field">{t(provider ? tokenLabels[providerId] ?? "flows.connectors.accessToken" : "flows.connectors.key")}<input type="password" autoComplete="off" value={key} onChange={event => setKey(event.target.value)}/></label>
       {provider && <p className="fl-conn-hint">{t("flows.connectors.tokenHint", { name: preset })}</p>}
     </>}
     {provider && <details className="fl-conn-group">
       <summary>{t("flows.connectors.moreOptions")}</summary>
       {nameField}
       {kind === "oauth" && registration.choice}
-      {tokenGuides[preset] && <button type="button" className="text-button" onClick={() => changeKind(kind === "key" ? "oauth" : "key")}>
+      {tokenGuides[providerId] && <button type="button" className="text-button" onClick={() => changeKind(kind === "key" ? "oauth" : "key")}>
         {t(kind === "key" ? "flows.connectors.useOAuth" : "flows.connectors.useToken")}
       </button>}
     </details>}

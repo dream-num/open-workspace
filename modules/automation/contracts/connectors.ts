@@ -19,19 +19,23 @@ import {
  */
 
 /** Only these exact MCP addresses may request a public client from the listed registration origin. */
-export const mcpProviders: readonly { name: string; address: string; registrationOrigin?: string }[] = [
-  { name: "Asana", address: "https://mcp.asana.com/v2" },
-  { name: "Atlassian (Jira, Confluence)", address: "https://mcp.atlassian.com/v2/mcp", registrationOrigin: "https://auth.atlassian.com" },
-  { name: "GitHub", address: "https://api.githubcopilot.com/mcp/" },
-  { name: "HubSpot", address: "https://mcp.hubspot.com" },
-  { name: "Intercom", address: "https://mcp.intercom.com/mcp", registrationOrigin: "https://mcp.intercom.com" },
-  { name: "Linear", address: "https://mcp.linear.app/mcp", registrationOrigin: "https://mcp.linear.app" },
-  { name: "monday.com", address: "https://mcp.monday.com/mcp", registrationOrigin: "https://auth.monday.com" },
-  { name: "Notion", address: "https://mcp.notion.com/mcp", registrationOrigin: "https://mcp.notion.com" },
-  { name: "Salesforce", address: "https://api.salesforce.com/platform/mcp/v1/platform/sobject-reads" },
-  { name: "Sentry", address: "https://mcp.sentry.dev/mcp", registrationOrigin: "https://mcp.sentry.dev" },
-  { name: "Stripe", address: "https://mcp.stripe.com/", registrationOrigin: "https://access.stripe.com" },
+export const mcpProviders: readonly { id: string; name: string; address: string; registrationOrigin?: string }[] = [
+  { id: "asana", name: "Asana", address: "https://mcp.asana.com/v2" },
+  { id: "atlassian", name: "Atlassian (Jira, Confluence)", address: "https://mcp.atlassian.com/v2/mcp", registrationOrigin: "https://auth.atlassian.com" },
+  { id: "github", name: "GitHub", address: "https://api.githubcopilot.com/mcp/" },
+  { id: "hubspot", name: "HubSpot", address: "https://mcp.hubspot.com" },
+  { id: "intercom", name: "Intercom", address: "https://mcp.intercom.com/mcp", registrationOrigin: "https://mcp.intercom.com" },
+  { id: "linear", name: "Linear", address: "https://mcp.linear.app/mcp", registrationOrigin: "https://mcp.linear.app" },
+  { id: "monday", name: "monday.com", address: "https://mcp.monday.com/mcp", registrationOrigin: "https://auth.monday.com" },
+  { id: "notion", name: "Notion", address: "https://mcp.notion.com/mcp", registrationOrigin: "https://mcp.notion.com" },
+  { id: "salesforce", name: "Salesforce", address: "https://api.salesforce.com/platform/mcp/v1/platform/sobject-reads" },
+  { id: "sentry", name: "Sentry", address: "https://mcp.sentry.dev/mcp", registrationOrigin: "https://mcp.sentry.dev" },
+  { id: "stripe", name: "Stripe", address: "https://mcp.stripe.com/", registrationOrigin: "https://access.stripe.com" },
 ];
+
+export function mcpProviderFor(connector: { kind: ConnectorKind; address: string }) {
+  return connector.kind === "mcp" ? mcpProviders.find(provider => provider.address === connector.address) : undefined;
+}
 
 /** How a person, or an administrator for the organization, signs in to the service behind a connector. */
 export const connectorSignIns = ["oauth", "key", "none"] as const;
@@ -373,6 +377,8 @@ export interface OfferedConnector {
   kind: ConnectorKind;
   places: ConnectorAudience["places"];
   card?: AgentCard;
+  /** Present only for an exact match to a built-in MCP address. */
+  providerId?: string;
   name: string;
   description?: string;
   signIn: ConnectorSignInKind;
@@ -525,7 +531,7 @@ const connectionView = shape({
 const offeredOperation = shape({ name: text, title: text, description: text, reads: { type: "boolean" } }, ["name", "reads"]);
 const uses = shape({ flows: list(person), assistant: time }, ["flows"]);
 const offered = { ...shape({
-  id, kind: connectorKind, places: audience.properties.places, card, name: text, description: text, signIn: { enum: [...connectorSignIns] }, own: { type: "boolean" }, enabled: { type: "boolean" }, operations: list(offeredOperation),
+  id, kind: connectorKind, places: audience.properties.places, card, providerId: text, name: text, description: text, signIn: { enum: [...connectorSignIns] }, own: { type: "boolean" }, enabled: { type: "boolean" }, operations: list(offeredOperation),
   connection: shape({ id, state: connectionState, reason: text, serviceApproval: { type: "boolean" }, account: text, connectedAt: time, uses }, ["id", "state", "uses"]),
   organization: list(person),
 }, ["id", "kind", "places", "name", "signIn", "own", "enabled", "operations", "organization"]),

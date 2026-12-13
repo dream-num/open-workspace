@@ -497,7 +497,7 @@ function ConnectorForm({ connector, preset, onClose, onDone, onAuthorize }: { co
         <option value="http">{t("flows.connectors.http")}</option>
         <option value="agent">{t("flows.connectors.agent")}</option>
       </select></label>
-      {canAuthorize && <McpProvider value={provider} onSelect={selectProvider}/>}
+      {canAuthorize && <McpProvider value={provider} address={address} onSelect={selectProvider}/>}
       {!authorize && <p>{t(protocol === "agent" ? "flows.connectors.agentAddLead" : protocol === "http" ? "flows.connectors.httpLead" : "flows.connectors.addConnectorLead")}</p>}
     </>}
     {protocol === "agent" ? <label className="fl-conn-field">{t("flows.connectors.agentAddress")}<input type="url" value={address} onChange={(event) => setAddress(event.target.value)}/></label> : <>

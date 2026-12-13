@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { ExternalRecordReference } from "@open-workspace/core/resource";
 import type { JsonSchema } from "@open-workspace/core/capability";
-import { mcpProviders } from "@open-workspace/automation-contracts/connectors";
+import { mcpProviderFor } from "@open-workspace/automation-contracts/connectors";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { AddressRules } from "@open-workspace/server-core/subscriptions/webhooks";
 import { RetryLater } from "@open-workspace/server-core/tasks";
@@ -149,7 +149,7 @@ export function createMcpClient(options: McpClientOptions) {
   return {
     /** Register only a public PKCE client. Ignore credentials for managing the registration itself. */
     async registerPublicClient(address: string, redirectUri: string): Promise<string> {
-      const origin = mcpProviders.find(provider => provider.address === address)?.registrationOrigin;
+      const origin = mcpProviderFor({ kind: "mcp", address })?.registrationOrigin;
       if (!origin) throw new WorkspaceError("invalid_input", "This service requires an OAuth client ID.");
       const { discoverOAuthServerInfo, registerClient } = await oauthSdk();
       const fetchFn = guardedFetch({ ...options, timeoutMs });

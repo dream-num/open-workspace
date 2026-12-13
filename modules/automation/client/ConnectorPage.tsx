@@ -1,15 +1,18 @@
 // Review the agent-reported card and edit who can use it at the connector version the administrator has seen.
 import { useState, type ReactNode } from "react";
-import type { ConnectorAudience, ConnectorView } from "@open-workspace/automation-contracts/connectors";
+import { mcpProviderFor, type ConnectorAudience, type ConnectorView } from "@open-workspace/automation-contracts/connectors";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { ArrowLeft } from "@open-workspace/client-core/ui/icons";
 import { audienceKind, AudienceLabel, catalogHref, connectorHref, ConnectorState } from "./ConnectorCatalog";
 import { useLoaded } from "./api";
+import { ProviderMark } from "./McpProvider";
 
-function Initial({ name }: { name: string }) {
-  return <span aria-hidden="true" className="cn-initial">{Array.from(name.trim())[0]}</span>;
+function ConnectorMark({ connector }: { connector: ConnectorView }) {
+  const provider = mcpProviderFor(connector);
+  if (provider) return <ProviderMark id={provider.id} size={40}/>;
+  return <span aria-hidden="true" className="cn-initial">{Array.from(connector.name.trim())[0]}</span>;
 }
 
 function CardField({ label, children }: { label: string; children: ReactNode }) {
@@ -52,7 +55,7 @@ export function ConnectorPage({ id, audience, fromList }: { id: string; audience
   });
   return <section className="cn-details">
     <a className="cn-back" href={catalogHref}><ArrowLeft size={18}/>{t("flows.connectors.adminTitle")}</a>
-    <header className="cn-detail-heading"><Initial name={c.name}/><div className="cn-identity"><h1>{c.name}</h1><p>{c.id}</p><ConnectorState connector={c}/></div>
+    <header className="cn-detail-heading"><ConnectorMark connector={c}/><div className="cn-identity"><h1>{c.name}</h1><p>{c.id}</p><ConnectorState connector={c}/></div>
       <div className="cn-page-actions"><a className="ad-button" href={href + "/audience"}>{t("flows.connectors.changeAudience")}</a>
         {c.kind === "agent" && c.review !== "allowed" ? <button className="ad-button primary" disabled={busy} onClick={() => void act(() => update({ review: "allowed" }))}>{t("flows.connectors.allow")}</button>
           : <button className="ad-button primary" disabled={busy} onClick={() => void act(() => update({ enabled: !c.enabled }))}>{t(c.enabled ? "flows.connectors.turnOff" : "flows.connectors.turnOn")}</button>}
@@ -93,7 +96,7 @@ function AudiencePage({ connector: c, back, save, notice, busy }: {
   const labels = { everyone: "flows.connections.everyoneChoice", chosen: "flows.connectors.chosen", nobody: "flows.connectors.nobody" };
   return <section className="cn-audience">
     <form onSubmit={(event) => { event.preventDefault(); void save({ everyone: mode === "everyone", people: mode === "chosen" ? people : [], groups: mode === "chosen" ? groups : [], places: chat ? ["chat"] : [] }); }}>
-      <h1>{t("flows.connectors.setAccess")}</h1><div className="cn-audience-identity"><Initial name={c.name}/><div><strong>{c.name}</strong><p>{c.id}</p></div></div>
+      <h1>{t("flows.connectors.setAccess")}</h1><div className="cn-audience-identity"><ConnectorMark connector={c}/><div><strong>{c.name}</strong><p>{c.id}</p></div></div>
       {notice}
       {c.kind !== "agent" && <p>{t("flows.connectors.audienceNote")}</p>}
       <div className="cn-audience-options"><fieldset><legend>{t("flows.connectors.audience")}</legend>

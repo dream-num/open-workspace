@@ -1,9 +1,10 @@
 // Both connector kinds share one catalog so administrators can filter and manage them by the same state and audience.
 import { useState, type ReactNode } from "react";
 import { Menu } from "@base-ui/react/menu";
-import type { ConnectorAudience, ConnectorView } from "@open-workspace/automation-contracts/connectors";
+import { mcpProviderFor, type ConnectorAudience, type ConnectorView } from "@open-workspace/automation-contracts/connectors";
 import { useT } from "@open-workspace/client-core/i18n";
 import { ChevronDown, Search } from "@open-workspace/client-core/ui/icons";
+import { ProviderMark } from "./McpProvider";
 
 export const catalogHref = "#/admin/p/automation.connectors";
 export const connectorHref = (id: string) => catalogHref + "/" + encodeURIComponent(id);
@@ -78,7 +79,7 @@ export function ConnectorCatalog({ connectors, mcpActions, turn }: {
       : <div className="cn-table-scroll"><table className="cn-catalog-table" aria-label={t("flows.connectors.connectors")}>
         <thead><tr>{["flows.mine.name", "flows.connectors.kind", "flows.connectors.addressColumn", "flows.connectors.audience", "flows.connectors.places", "flows.connectors.state", "flows.admin.actions"].map((key) => <th key={key} scope="col">{t(key)}</th>)}</tr></thead>
         <tbody>{rows.map((c) => <tr key={c.id}>
-          <td><a href={connectorHref(c.id)}>{c.name}</a>
+          <td><a href={connectorHref(c.id)}><ProviderMark id={mcpProviderFor(c)?.id} size={24}/>{c.name}</a>
             {c.kind === "mcp" && <code className="cn-tool-summary fl-conn-sub">{c.operations.filter((op) => op.state === "allowed").map((op) => op.name).join(", ")}</code>}
           </td>
           <td>{t(labels[c.kind])}{c.kind === "mcp" && <small className="fl-conn-sub">{c.signIn.kind === "none" ? t("flows.connectors.signInKind.none") : t(`flows.connections.proofKind.${c.signIn.kind}`)}</small>}</td><td><span className="cn-address" title={c.address}>{c.address}</span></td>

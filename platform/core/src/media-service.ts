@@ -87,7 +87,15 @@ export interface MediaRoomRef { callId: string; epoch: number }
 /** Names the endpoint whose object a request uses. */
 export interface MediaEndpointRef extends MediaRoomRef { endpointId: string }
 
+/** Private SFU control only. The workspace relays per-room SRTP offers over authenticated node RPC. */
+export interface MediaCascade { role: "origin" | "edge"; group: string }
+export interface MediaPipePeer { ip: string; port: number; srtp: MediaSrtpParameters }
+export interface MediaPipeTrack {
+  endpointId: string; producerHandle: string; transportHandle: string; source: TrackSource;
+  kind: "audio" | "video"; rtpParameters: MediaRtpParameters;
+}
 export interface MediaNode {
+  cascade?: MediaCascade;
   protocol: number;
   /** The node, stable across its restarts. */
   nodeId: string;
@@ -170,6 +178,11 @@ export type MediaEvent = { sequence: number; at: number } & (
 );
 
 export interface MediaRpc {
+  "pipe.offer": { request: MediaRoomRef; response: MediaPipePeer };
+  "pipe.connect": { request: MediaRoomRef & { peer: MediaPipePeer }; response: { connected: true } };
+  "pipe.export": { request: MediaRoomRef & { producerHandle: string }; response: MediaPipeTrack };
+  "pipe.import": { request: MediaRoomRef & { track: MediaPipeTrack }; response: { ready: true } };
+  "pipe.detach": { request: MediaEndpointRef & { transportHandle: string }; response: { closed: number } };
   "node.describe": { request: Record<string, never>; response: MediaNode };
   /** `leaseSeconds`: the room's endpoints have their media only while `lease.renew` keeps renewing it (R4). */
   "room.create": { request: MediaRoomRef & { operationId: string; workspace: string; leaseSeconds?: number }; response: MediaRoom };
@@ -233,6 +246,7 @@ export interface MediaLease extends MediaRoomRef {
 export const MEDIA_LEASE_LIMIT = 300;
 export type MediaRpcMethod = keyof MediaRpc;
 export const mediaRpcMethods = [
+  "pipe.offer", "pipe.connect", "pipe.export", "pipe.import", "pipe.detach",
   "node.describe", "room.create", "room.close", "operation.get", "transport.create", "transport.connect", "transport.restartIce", "transport.close",
   "producer.create", "producer.pause", "producer.resume", "producer.close", "consumer.create", "consumer.resume", "consumer.close",
   "endpoint.close", "events.read", "lease.renew", "exit.create", "exit.resume", "exit.close", ...mediaEntryMethods,

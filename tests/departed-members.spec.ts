@@ -178,7 +178,7 @@ for (const viewport of [
       // Grace had a prior DM with Ada, so "View chat history" appears and opens the read-only 1v1 DM.
       const viewHistoryBtn = popup.locator('[data-action-id="chat.history"]');
       await expect(viewHistoryBtn).toBeVisible({ timeout: 10_000 });
-      await expect(viewHistoryBtn).toHaveText("View chat history");
+      await expect(viewHistoryBtn).toHaveAccessibleName("View chat history");
       await viewHistoryBtn.click();
 
       await expect(gracePage).toHaveURL(new RegExp(`#/chat/c/${dm.id}`));

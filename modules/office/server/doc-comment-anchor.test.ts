@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { getDocsEmptySnapshot, LocaleType } from "@univerjs/core";
 import { UniverType, type IChangeset } from "@univerjs/protocol";
-import * as sdk from "@univerjs-pro/collaboration-service";
 import { attachDocCommentAnchors } from "./doc-comment-anchor.ts";
 
 function submission(startOffset: number, endOffset: number, segmentId?: string): IChangeset {
@@ -23,21 +22,15 @@ const source = {
   ownsRootComment: async (unit: string, thread: string, root: string, user: string) =>
     unit === "doc" && thread === "thread" && root === thread && user === "grace",
 };
-const supported = "materializeDocCommentAnchors" in sdk;
-const paired = { skip: !supported && "Requires the paired collaboration SDK" };
 
-test("unsupported range requests fail before a detached comment can be committed", { skip: supported }, async () => {
-  await assert.rejects(attachDocCommentAnchors(submission(0, 3), source), /does not support/);
-});
-
-test("a pre-upgrade tab uses the same SDK authorization", paired, async () => {
+test("a pre-upgrade tab uses the same SDK authorization", async () => {
   const change = submission(0, 3);
   change.mutations[0].data = change.mutations[0].data.replace("deriveDocumentCommentAnchor", "workspaceDocAnchor");
   await assert.rejects(attachDocCommentAnchors(change, { ...source, userID: "someone-else" }));
   assert.equal(change.mutations.length, 1);
 });
 
-test("a reviewer's text range produces only a retained span with its comment decoration", paired, async () => {
+test("a reviewer's text range produces only a retained span with its comment decoration", async () => {
   const changeset = submission(7, 12);
   assert.equal(await attachDocCommentAnchors(changeset, source), true);
   assert.equal(await attachDocCommentAnchors(changeset, source), false);
@@ -48,7 +41,7 @@ test("a reviewer's text range produces only a retained span with its comment dec
   ] }]);
 });
 
-test("out-of-document comment ranges are refused before appending an anchor", paired, async () => {
+test("out-of-document comment ranges are refused before appending an anchor", async () => {
   for (const [start, end] of [[1, 1], [-1, 2], [1, 40]]) {
     const changeset = submission(start, end);
     await assert.rejects(attachDocCommentAnchors(changeset, source), /Invalid document comment anchor/);
@@ -56,13 +49,13 @@ test("out-of-document comment ranges are refused before appending an anchor", pa
   }
 });
 
-test("a decoration requires a stored thread owned by the caller", paired, async () => {
+test("a decoration requires a stored thread owned by the caller", async () => {
   const changeset = submission(0, 3);
   await assert.rejects(attachDocCommentAnchors(changeset, { ...source, ownsRootComment: async () => false }), /owned root comment/);
   assert.equal(changeset.mutations.length, 1);
 });
 
-test("an anchor in a header uses that story's offsets and leaves the main body alone", paired, async () => {
+test("an anchor in a header uses that story's offsets and leaves the main body alone", async () => {
   const changeset = submission(0, 4, "heading");
   const document = { ...await read(), headers: { heading: { headerId: "heading", body: { dataStream: "Name\r\n" } } } };
   await attachDocCommentAnchors(changeset, { ...source, readDocument: async () => document });

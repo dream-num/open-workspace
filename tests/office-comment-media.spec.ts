@@ -1,8 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { CommentUpdateEventType, type ICollaMsg } from "@univerjs/protocol";
-import * as commentUi from "@univerjs/thread-comment-ui";
-import { UniverCommentService } from "@univerjs-pro/collaboration-comment-service";
 import { PAGE, api, call, closeAccounts, make, prepareAccounts, remove, sessionUserId, visit } from "./support/accounts";
 import { menu, saved } from "./support/workspace";
 
@@ -33,7 +31,6 @@ async function expectMediaThumbnails(container: Locator, picture: string, movie:
 }
 
 test("Office comments keep uploaded media and Drive permissions, emoji at the caret, and each reader's reactions to a particular reply", async ({ browser }) => {
-  test.skip(!("supportsCommentAttachments" in UniverCommentService.prototype), "Requires the comment SDK with attachments.");
   test.setTimeout(240_000);
   const accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
   const [hedy, ada, grace] = accounts;
@@ -150,12 +147,10 @@ test("Office comments keep uploaded media and Drive permissions, emoji at the ca
 
     await rootRow.hover();
     await rootRow.getByRole("button", { name: "Reply", exact: true }).click();
-    if ("THREAD_COMMENT_REPLY_ATTACHMENT_COMPONENT" in commentUi) {
-      const quote = thread.locator("[data-reply-to-comment-id]");
-      await expect(quote.getByText("Attachment unavailable")).toBeVisible();
-      await expect(quote).not.toContainText(privateName);
-      await expect(quote.locator("img, video")).toHaveCount(0);
-    }
+    const quote = thread.locator("[data-reply-to-comment-id]");
+    await expect(quote.getByText("Attachment unavailable")).toBeVisible();
+    await expect(quote).not.toContainText(privateName);
+    await expect(quote.locator("img, video")).toHaveCount(0);
     await thread.locator("canvas").last().click();
     await grace.keyboard.press("ControlOrMeta+a");
     await grace.keyboard.type("Looks good");
@@ -251,7 +246,6 @@ test("Office comments keep uploaded media and Drive permissions, emoji at the ca
 });
 
 test("Office comments share the image emoji catalog and keep removable reactions after withdrawal", async ({ browser }) => {
-  test.skip(!("supportsCommentReactions" in UniverCommentService.prototype), "Requires the comment SDK with reactions.");
   test.setTimeout(150_000);
   const accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
   const [admin, ada, grace] = accounts;

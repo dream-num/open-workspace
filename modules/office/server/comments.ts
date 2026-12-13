@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { IBaseSnapshot, IDocumentBody, IDocumentData, IWorkbookData } from "@univerjs/core";
-import type { CollabMemberContext } from "@univerjs-pro/collaboration-service";
-import type { UniverCommentService } from "@univerjs-pro/collaboration-comment-service";
+import type { CommentReaction, UniverCommentService } from "@univerjs-pro/collaboration-comment-service";
 import { CollabError } from "@univerjs-pro/collaboration-service";
 import type { IBoardData } from "@univerjs-pro/boards";
 import type { ISlideData } from "@univerjs-pro/slides";
@@ -35,17 +34,10 @@ export interface CommentPlace {
   recordId?: string;
 }
 
-export interface CommentReaction { emoji: string; count: number; mine: boolean }
+export type { CommentReaction };
 interface CommentMediaFields {
   attachments?: readonly string[];
   reactions?: readonly CommentReaction[];
-}
-
-/** Optional until the collaboration packages with file attachments and reactions are installed. */
-interface CommentMediaService {
-  supportsCommentAttachments?: boolean;
-  supportsCommentReactions?: boolean;
-  setCommentReaction?(input: { unitID: string; threadID: string; replyID: string; emoji: string; active: boolean }, context: CollabMemberContext): Promise<readonly CommentReaction[]>;
 }
 
 export interface KeptComment extends CommentMediaFields { commentId: string; replyToCommentId?: string; author: { id: string; name: string }; body: IDocumentBody; content: string; createdAt: number }
@@ -136,7 +128,7 @@ function anchorOf(kind: string, snapshot: unknown, place: CommentPlace): { subUn
   }
 }
 
-export function officeComments({ comments, collaboration }: { comments: UniverCommentService & CommentMediaService; collaboration: Collaboration }): OfficeComments {
+export function officeComments({ comments, collaboration }: { comments: UniverCommentService; collaboration: Collaboration }): OfficeComments {
   const as = (context: ExecutionContext) => ({ userID: context.actor.id, memberID: `program:${randomUUID()}`, customData: { context, admitted: true } });
   async function asked<Result>(work: () => Promise<Result>): Promise<Result> {
     try { return await work(); } catch (error) {
@@ -158,8 +150,8 @@ export function officeComments({ comments, collaboration }: { comments: UniverCo
     get supportsCommentAttachments() { return comments.supportsCommentAttachments === true; },
     get supportsCommentReactions() { return comments.supportsCommentReactions === true; },
     async react(context, file, thread, comment, emoji, active) {
-      if (!comments.supportsCommentReactions || !comments.setCommentReaction) throw new WorkspaceError("precondition_failed", "The installed comment service does not support reactions.");
-      return asked(() => comments.setCommentReaction!({ unitID: file, threadID: thread, replyID: comment, emoji, active }, as(context)));
+      if (!comments.supportsCommentReactions) throw new WorkspaceError("precondition_failed", "The installed comment service does not support reactions.");
+      return asked(() => comments.setCommentReaction({ unitID: file, threadID: thread, replyID: comment, emoji, active }, as(context)));
     },
     async threads(context, file, thread, range) {
       // Reading the document asks whether the caller may read it, and for a protected one whether from here.
@@ -179,9 +171,9 @@ export function officeComments({ comments, collaboration }: { comments: UniverCo
           if (!replies.length) continue;
           found.push({
             threadId: placed.threadId, resolved: kept[placed.threadId].solved === CommentSolvedStatus.Solved, place: placeOf(kind, snapshot, subUnitId, placed),
-            comments: replies.map((reply: typeof replies[number] & CommentMediaFields) => ({
+            comments: replies.map((reply) => ({
               commentId: reply.replyId, attachments: reply.attachments, reactions: reply.reactions,
-              ...("replyToCommentId" in reply && typeof reply.replyToCommentId === "string" ? { replyToCommentId: reply.replyToCommentId } : {}),
+              ...(reply.replyToCommentId !== undefined ? { replyToCommentId: reply.replyToCommentId } : {}),
               author: { id: reply.userId, name: users[reply.userId]?.name || reply.userId }, body: commentBody(reply.content), content: reply.content, createdAt: Number(reply.createTimestamp),
             })),
           });
@@ -209,7 +201,7 @@ export function officeComments({ comments, collaboration }: { comments: UniverCo
       return { threadId, commentId: root.replyId };
     },
     async reply(context, file, thread, body, replyToCommentId, attachments) {
-      if (replyToCommentId !== undefined && !("supportsReplyToCommentId" in comments && comments.supportsReplyToCommentId === true)) {
+      if (replyToCommentId !== undefined && !comments.supportsReplyToCommentId) {
         throw new WorkspaceError("precondition_failed", "The installed comment service does not support replies to a specific comment.");
       }
       const request = { unitID: file, threadID: thread, content: JSON.stringify(body), mentions: [], ...attachmentInput(attachments), ...(replyToCommentId !== undefined ? { replyToCommentId } : {}) };

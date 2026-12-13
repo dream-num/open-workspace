@@ -864,25 +864,18 @@ export function setUpCollaboration(options: CollaborationOptions) {
       }).catch(() => undefined);
     }
   };
-  // Older service packages have no reaction action. Register its policy as soon as that action is available.
-  if ("setCommentReaction" in comments && typeof comments.setCommentReaction === "function") {
-    type Reaction = { customData: CustomData; request: { unitID: string; emoji: string; active: boolean } };
-    const service = comments as unknown as {
-      use(action: "setCommentReaction", policy: (ctx: Reaction, next: () => Promise<void>) => Promise<void>): void;
-    };
-    const unicode = new RegExp("^\\p{RGI_Emoji}$", "v");
-    service.use("setCommentReaction", (ctx, next) => commenting(ctx, async () => {
-      const { emoji, active } = ctx.request;
-      // Removals remain possible after an organization withdraws an image or disables its catalog.
-      if (active && !unicode.test(emoji) && !unicode.test(emoji + "\uFE0F")) {
-        const context = contextIn(ctx.customData);
-        if (!context || !await options.emojiCatalog?.()?.available(context.workspace, emoji)) {
-          throw denied("This reaction is not available in this workspace.");
-        }
+  const unicode = new RegExp("^\\p{RGI_Emoji}$", "v");
+  comments.use("setCommentReaction", (ctx, next) => commenting(ctx, async () => {
+    const { emoji, active } = ctx.request;
+    // Removals remain possible after an organization withdraws an image or disables its catalog.
+    if (active && !unicode.test(emoji) && !unicode.test(emoji + "\uFE0F")) {
+      const context = contextIn(ctx.customData);
+      if (!context || !await options.emojiCatalog?.()?.available(context.workspace, emoji)) {
+        throw denied("This reaction is not available in this workspace.");
       }
-      await next();
-    }));
-  }
+    }
+    await next();
+  }));
   comments.use("addComment", commenting);
   comments.use("replyComment", commenting);
   comments.use("editComment", commenting);

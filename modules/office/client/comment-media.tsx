@@ -1,8 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { ReactNode } from "react";
 import type { FUniver } from "@univerjs/core/facade";
-import * as commentUi from "@univerjs/thread-comment-ui";
+import type { IThreadCommentReaction } from "@univerjs/thread-comment";
+import {
+  THREAD_COMMENT_EDITOR_TOOLS_COMPONENT, THREAD_COMMENT_ITEM_FOOTER_COMPONENT,
+  THREAD_COMMENT_ITEM_MENU_COMPONENT, THREAD_COMMENT_REPLY_ATTACHMENT_COMPONENT,
+  type IThreadCommentEditorToolsProps, type IThreadCommentItemFooterProps,
+  type IThreadCommentItemMenuProps, type IThreadCommentReplyAttachmentProps,
+} from "@univerjs/thread-comment-ui";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { FilePicker } from "@open-workspace/client-core/files/FilePicker";
 import { useT } from "@open-workspace/client-core/i18n";
@@ -20,26 +25,14 @@ import { CommentTranslationMenu, CommentTranslationResult, useCommentTranslation
 import { commentPermalink } from "./comment-permalink";
 import { CommentFileIcon } from "./comment-file-icon";
 
-/** The optional public slots on the comment SDK. Older installations keep using the default editor. */
-interface ToolsProps {
-  unitId: string; threadId?: string; attachments: readonly string[]; submitting: boolean;
-  onAttachmentsChange(ids: string[]): void;
-  insertText(text: string): Promise<boolean>;
-  setPending(pending: boolean): void;
-}
-interface ItemProps {
-  unitId: string; subUnitId: string; threadId: string; commentId: string; attachments: readonly string[]; canReply: boolean; resolved: boolean;
-  text?: string; actionsContainer?: HTMLElement;
-}
 function commentCard(button: HTMLButtonElement) {
   return button.closest("[data-comment-thread-id]");
 }
 
-interface Reaction { emoji: string; count: number; mine: boolean }
-type SetReaction = (options: Pick<ItemProps, "unitId" | "subUnitId" | "threadId" | "commentId"> & { emoji: string; active: boolean }) => Promise<{ supported: boolean }>;
+type SetReaction = FUniver["setCommentReactionAsync"];
 type Attachment = { state: "restricted" } | { state: "available"; id: string; name: string; kind: string; mimeType?: string; preview?: string };
 interface CommentDetails {
-  commentId: string; reactions?: Reaction[]; attachments?: Attachment[];
+  commentId: string; reactions?: IThreadCommentReaction[]; attachments?: Attachment[];
 }
 interface ThreadDetails {
   supportsCommentAttachments?: boolean; supportsCommentReactions?: boolean;
@@ -145,10 +138,8 @@ function AttachmentCard({ file }: { file: Attachment }) {
   return <a className="office-comment-file" href={"#" + documentRoute(file.id)} target="_blank" rel="noopener"><CommentFileIcon file={{ ...media, kind: file.kind }}/>{file.name}</a>;
 }
 
-type QuotedFiles = Pick<ItemProps, "unitId" | "threadId" | "commentId" | "attachments">;
-
 /** Resolve the quote through the same reader-specific list as the original, never from a copied URL. */
-function ReplyAttachment({ quote, read }: { quote: QuotedFiles; read: ReadThread }) {
+function ReplyAttachment({ quote, read }: { quote: IThreadCommentReplyAttachmentProps; read: ReadThread }) {
   const t = useT();
   const { details } = useThread(read, quote.unitId, quote.threadId, quote.attachments);
   const [failed, setFailed] = useState<string>();
@@ -172,7 +163,7 @@ function ReplyAttachment({ quote, read }: { quote: QuotedFiles; read: ReadThread
   return <span className="office-quote-file">{fallback}<bdi>{file.name}</bdi>{more}</span>;
 }
 
-function ComposerTools({ tools, read }: { tools: ToolsProps; read: ReadThread }) {
+function ComposerTools({ tools, read }: { tools: IThreadCommentEditorToolsProps; read: ReadThread }) {
   const t = useT();
   const { details } = useThread(read, tools.unitId, tools.threadId);
   const [choosing, setChoosing] = useState(false);
@@ -243,11 +234,8 @@ function ComposerTools({ tools, read }: { tools: ToolsProps; read: ReadThread })
   </div>;
 }
 
-type MenuProps = Pick<ItemProps, "unitId" | "subUnitId" | "threadId" | "commentId"> & {
-  text: string; renderMenu(item?: ReactNode): ReactNode;
-};
 
-function CommentMenu({ renderMenu, ...comment }: MenuProps) {
+function CommentMenu({ renderMenu, ...comment }: IThreadCommentItemMenuProps) {
   const t = useT();
   const available = useCommentTranslationAvailable();
   const hasText = Boolean(comment.text.trim());
@@ -276,7 +264,7 @@ function CommentMenu({ renderMenu, ...comment }: MenuProps) {
   </>;
 }
 
-function ReactionButtons({ reactions, disabled, react }: { reactions: Reaction[]; disabled: boolean; react(value: string): Promise<void> }) {
+function ReactionButtons({ reactions, disabled, react }: { reactions: IThreadCommentReaction[]; disabled: boolean; react(value: string): Promise<void> }) {
   const t = useT();
   const Glyph = useEmojiGlyph();
   return <>{reactions.map((each) => <button type="button" key={each.emoji} aria-pressed={each.mine} disabled={disabled}
@@ -285,7 +273,7 @@ function ReactionButtons({ reactions, disabled, react }: { reactions: Reaction[]
   </button>)}</>;
 }
 
-function CommentFooter({ row, read, setReaction }: { row: ItemProps; read: ReadThread; setReaction?: SetReaction }) {
+function CommentFooter({ row, read, setReaction }: { row: IThreadCommentItemFooterProps; read: ReadThread; setReaction: SetReaction }) {
   const t = useT();
   const { details, refresh } = useThread(read, row.unitId, row.threadId, row.attachments);
   const [choosing, setChoosing] = useState(false);
@@ -295,7 +283,7 @@ function CommentFooter({ row, read, setReaction }: { row: ItemProps; read: ReadT
   const comment = details?.threads[0]?.comments.find((each) => each.commentId === row.commentId);
   const reactions = comment?.reactions ?? [];
   const attachments = comment?.attachments ?? [];
-  const enabled = setReaction && details?.supportsCommentReactions && row.canReply && !row.resolved;
+  const enabled = details?.supportsCommentReactions && row.canReply && !row.resolved;
   async function react(emoji: string) {
     if (!enabled || saving) return;
     setChoosing(false);
@@ -327,9 +315,7 @@ function CommentFooter({ row, read, setReaction }: { row: ItemProps; read: ReadT
 }
 
 /** All mounted views of the same SDK thread share its in-flight request for this reader. */
-export function registerCommentMedia(api: Pick<FUniver, "registerComponent"> & { setCommentReactionAsync?: SetReaction }, file: string) {
-  const sdk: Partial<{ THREAD_COMMENT_EDITOR_TOOLS_COMPONENT: string; THREAD_COMMENT_ITEM_FOOTER_COMPONENT: string; THREAD_COMMENT_ITEM_MENU_COMPONENT: string; THREAD_COMMENT_REPLY_ATTACHMENT_COMPONENT: string }> = commentUi as object;
-  if (!sdk.THREAD_COMMENT_EDITOR_TOOLS_COMPONENT || !sdk.THREAD_COMMENT_ITEM_FOOTER_COMPONENT) return;
+export function registerCommentMedia(api: FUniver, file: string) {
   const pending = new Map<string | undefined, Promise<ThreadDetails>>();
   const read: ReadThread = (threadId, afterPending = false) => {
     const previous = pending.get(threadId);
@@ -341,11 +327,9 @@ export function registerCommentMedia(api: Pick<FUniver, "registerComponent"> & {
     pending.set(threadId, request);
     return request;
   };
-  const setReaction = api.setCommentReactionAsync?.bind(api);
-  api.registerComponent(sdk.THREAD_COMMENT_EDITOR_TOOLS_COMPONENT, (tools: ToolsProps) => <ComposerTools tools={tools} read={read}/>);
-  if (sdk.THREAD_COMMENT_REPLY_ATTACHMENT_COMPONENT) {
-    api.registerComponent(sdk.THREAD_COMMENT_REPLY_ATTACHMENT_COMPONENT, (quote: QuotedFiles) => <ReplyAttachment quote={quote} read={read}/>);
-  }
-  if (sdk.THREAD_COMMENT_ITEM_MENU_COMPONENT) api.registerComponent(sdk.THREAD_COMMENT_ITEM_MENU_COMPONENT, CommentMenu);
-  api.registerComponent(sdk.THREAD_COMMENT_ITEM_FOOTER_COMPONENT, (row: ItemProps) => <CommentFooter row={row} read={read} setReaction={setReaction}/>);
+  const setReaction = api.setCommentReactionAsync.bind(api);
+  api.registerComponent(THREAD_COMMENT_EDITOR_TOOLS_COMPONENT, (tools: IThreadCommentEditorToolsProps) => <ComposerTools tools={tools} read={read}/>);
+  api.registerComponent(THREAD_COMMENT_REPLY_ATTACHMENT_COMPONENT, (quote: IThreadCommentReplyAttachmentProps) => <ReplyAttachment quote={quote} read={read}/>);
+  api.registerComponent(THREAD_COMMENT_ITEM_MENU_COMPONENT, CommentMenu);
+  api.registerComponent(THREAD_COMMENT_ITEM_FOOTER_COMPONENT, (row: IThreadCommentItemFooterProps) => <CommentFooter row={row} read={read} setReaction={setReaction}/>);
 }

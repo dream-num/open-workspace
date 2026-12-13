@@ -431,10 +431,8 @@ export const exchange: ServerModule = {
         await services.find(PENDING_CHANGES_PORT)?.markWorktreeEditedByPerson(workspace, worktreeId).catch(() => undefined);
       },
     });
-    if (events && "supportsCommentReactions" in commentService && commentService.supportsCommentReactions === true) {
-      type Changed = { unitID: string; threadID: string; replyID: string; customData: Readonly<Record<string, unknown>> };
-      const reactions = commentService as unknown as { on(event: "commentReactionChanged", listener: (change: Changed) => Promise<void>): void };
-      reactions.on("commentReactionChanged", async ({ unitID, threadID, replyID, customData }) => {
+    if (events && commentService.supportsCommentReactions) {
+      commentService.on("commentReactionChanged", async ({ unitID, threadID, replyID, customData }) => {
         const context = customData.context as ExecutionContext | undefined;
         if (context) await events.publish(context, officeEvents.reactionChanged.type, { id: unitID, threadId: threadID, commentId: replyID }, { subject: unitID });
       });

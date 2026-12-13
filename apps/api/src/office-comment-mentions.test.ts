@@ -191,11 +191,6 @@ test(database + ": a reply identifies the selected comment by id across accounts
   assert.equal(second.comment.replyToCommentId, undefined);
   const targeted = { id, threadId, replyToCommentId: second.commentId, text: "This estimate is approved" };
   const listed = async () => (await ok<Threads>("office.comment.list", { id, threadId }, dan)).threads[0].comments;
-  if (!("supportsReplyToCommentId" in UniverCommentService.prototype)) {
-    assert.equal((await refused("office.comment.reply", targeted, carol)).code, "precondition_failed");
-    assert.equal((await listed()).length, 3);
-    return;
-  }
   const program = await app("Carol's assistant", carol);
   const answer = await tool<Made>("office.comment.reply", targeted, program.headers);
   assert.equal(answer.comment.replyToCommentId, second.commentId);
@@ -222,12 +217,6 @@ test(database + ": comment attachments use each reader's Drive access and reacti
   }
   const list = (who: Headers) => ok<Threads>("office.comment.list", { id }, who);
   const support = await list(ada);
-  if (!("supportsCommentAttachments" in UniverCommentService.prototype)) {
-    assert.equal(support.supportsCommentAttachments, false);
-    assert.equal((await refused("office.comment.add", { id, cell: "A1", attachments: [design.id] }, ada)).code, "precondition_failed");
-    assert.equal((await list(ada)).threads.length, 0);
-    return;
-  }
   assert.ok(support.supportsCommentAttachments && support.supportsCommentReactions);
   const { comment, threadId, commentId } = await ok<Made>("office.comment.add", { id, cell: "A1", attachments: [design.id, notes.id] }, ada);
   assert.equal(comment.text, "");

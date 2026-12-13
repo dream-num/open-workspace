@@ -1,6 +1,4 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import * as commentUi from "@univerjs/thread-comment-ui";
-import { UniverCommentService } from "@univerjs-pro/collaboration-comment-service";
 import { api, call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
 import { menu, saved } from "./support/workspace";
 
@@ -140,19 +138,15 @@ test("Docs: someone who may only comment mentions a person in a new thread; the 
     await saved(page, 60_000);
     await openComments(page);
     const thread = card(page, "Ask");
-    if ("THREAD_COMMENT_EDITOR_COMPONENT" in commentUi) {
-      const mention = thread.getByRole("button", { name: "@Ada Lovelace", exact: true });
-      const profile = page.getByRole("dialog", { name: "Ada Lovelace", exact: true });
-      if (page === adaPage) await mention.hover();
-      else await mention.focus();
-      await expect(profile.locator(".pc-name")).toHaveText("Ada Lovelace");
-      await expect(mention).toHaveAttribute("aria-expanded", "true");
-      await mention.press("Escape");
-      await expect(profile).toHaveCount(0);
-      await expect(mention).toHaveAttribute("aria-expanded", "false");
-    } else {
-      await expect(thread.locator("span.univer-text-primary-600")).toHaveText(/^@Ada Lovelace\s*$/, { timeout: 20_000 });
-    }
+    const mention = thread.getByRole("button", { name: "@Ada Lovelace", exact: true });
+    const profile = page.getByRole("dialog", { name: "Ada Lovelace", exact: true });
+    if (page === adaPage) await mention.hover();
+    else await mention.focus();
+    await expect(profile.locator(".pc-name")).toHaveText("Ada Lovelace");
+    await expect(mention).toHaveAttribute("aria-expanded", "true");
+    await mention.press("Escape");
+    await expect(profile).toHaveCount(0);
+    await expect(mention).toHaveAttribute("aria-expanded", "false");
   }
   const author = card(adaPage, "Ask").getByRole("button", { name: "Grace Hopper", exact: true }).first();
   await author.hover();
@@ -276,7 +270,6 @@ test("Sheets: the owner can resolve and reopen a thread after another person's r
 });
 
 test("Sheets: another account and a fresh page show the exact reply being answered, even after removing the prefilled mention", async () => {
-  test.skip(!("supportsReplyToCommentId" in UniverCommentService.prototype), "Requires the comment SDK with addressed replies.");
   test.setTimeout(150_000);
   const [hedy, adaPage, gracePage] = accounts;
   const { id } = await call<{ id: string }>(hedy, "office.document.create", { kind: "sheet", name: "Cost review", rows: [["Estimate"]] });
@@ -307,12 +300,10 @@ test("Sheets: another account and a fresh page show the exact reply being answer
   await expect(quote(adaPage)).toContainText("Second estimate");
   await open(gracePage);
   await expect(quote(gracePage)).toContainText("Second estimate");
-  if ("THREAD_COMMENT_REPLY_ATTACHMENT_COMPONENT" in commentUi) {
-    await quote(gracePage).click();
-    await expect(selected).toHaveAttribute("data-reply-highlight", "true");
-    await expect(thread(gracePage).locator("[data-reply-highlight]")).toHaveCount(1);
-    await expect(thread(gracePage).locator("[data-comment-id]")).toHaveCount(4);
-  }
+  await quote(gracePage).click();
+  await expect(selected).toHaveAttribute("data-reply-highlight", "true");
+  await expect(thread(gracePage).locator("[data-reply-highlight]")).toHaveCount(1);
+  await expect(thread(gracePage).locator("[data-comment-id]")).toHaveCount(4);
   await call(adaPage, "office.comment.delete", { id, threadId, commentId: second.commentId });
   await open(gracePage);
   await expect(quote(gracePage)).toContainText("Deleted comment");

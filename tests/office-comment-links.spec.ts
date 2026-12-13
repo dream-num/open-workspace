@@ -1,6 +1,5 @@
 import { readFile } from "node:fs/promises";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import * as commentUi from "@univerjs/thread-comment-ui";
 import { PAGE, api, call, closeAccounts, make, prepareAccounts, remove, sessionUserId, visit } from "./support/accounts";
 import { menu, saved } from "./support/workspace";
 
@@ -37,7 +36,6 @@ async function expectLink(row: Locator, label: string, url: string) {
 }
 
 test("Sheets: pasted comment links delete as a unit, typed URLs resolve on send and Drive names follow the reader", async ({ browser }) => {
-  test.skip(!("THREAD_COMMENT_LINK_COMPONENT" in commentUi), "Requires the comment SDK with inline links.");
   test.setTimeout(150_000);
   const accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
   const [, ada, grace] = accounts;

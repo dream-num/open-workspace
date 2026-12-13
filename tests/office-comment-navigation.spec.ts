@@ -1,5 +1,4 @@
 import { expect, test, type Page } from "@playwright/test";
-import * as commentUi from "@univerjs/thread-comment-ui";
 import { PAGE, api, call, closeAccounts, prepareAccounts, remove, sessionUserId, visit } from "./support/accounts";
 import { saved } from "./support/workspace";
 
@@ -45,7 +44,6 @@ async function openComments(page: Page) {
 
 for (const kind of Object.keys(documents) as Kind[]) {
   test(`${kind}: navigate discussions and open the copied link as another commenter`, async ({ browser }) => {
-    test.skip(!("THREAD_COMMENT_HEADER_COMPONENT" in commentUi), "Requires the comment SDK with thread headers.");
     test.setTimeout(180_000);
     const accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
     const [, ada, grace] = accounts;
@@ -119,7 +117,6 @@ for (const kind of Object.keys(documents) as Kind[]) {
 }
 
 test("a configured translator offers 19 targets and keeps a translation only in the open view", async ({ browser }) => {
-  test.skip(!("THREAD_COMMENT_ITEM_MENU_COMPONENT" in commentUi), "Requires the comment SDK with item menus.");
   const accounts = await prepareAccounts(browser, "Ada Lovelace");
   const [, reader] = accounts;
   const files: string[] = [];

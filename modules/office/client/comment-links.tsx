@@ -3,7 +3,7 @@ import { CustomRangeType, generateRandomId, type IDocumentBody, type Injector, t
 import { DOC_INTERCEPTOR_POINT, DocInterceptorService, DocSkeletonManagerService } from "@univerjs/docs";
 import { DocCanvasPopManagerService, IDocClipboardService } from "@univerjs/docs-ui";
 import { IRenderManagerService, type IRender } from "@univerjs/engine-render";
-import * as commentUi from "@univerjs/thread-comment-ui";
+import { findCommentLinks, type IThreadCommentLinkProps } from "@univerjs/thread-comment-ui";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { DRIVE_FOLDER_TYPE, isDriveFileCardType, parseResourceLink } from "@open-workspace/client-core/resource-links";
@@ -11,19 +11,11 @@ import { fileAsNow } from "@open-workspace/client-core/storage";
 import { ExternalLink, Link, Lock } from "@open-workspace/client-core/ui/icons";
 import { CommentFileIcon } from "./comment-file-icon";
 
-// Both exports are optional until the host link slots ship with the pinned SDK.
-const sdk: {
-  THREAD_COMMENT_LINK_COMPONENT?: string;
-  findCommentLinks?(text: string): { start: number; end: number; url: string }[];
-} = commentUi as object;
-export const commentLinkComponent = sdk.THREAD_COMMENT_LINK_COMPONENT;
-
 /** The visible title belongs to the reader. Copy, undo and storage all use the original address. */
 export function markCommentLinks(body: IDocumentBody): IDocumentBody {
-  if (!sdk.findCommentLinks) return body;
   const ranges = body.customRanges ?? [];
   const links: ICustomRange[] = [];
-  for (const { start, end, url } of sdk.findCommentLinks(body.dataStream)) {
+  for (const { start, end, url } of findCommentLinks(body.dataStream)) {
     if (ranges.some((range) => range.startIndex < end && start <= range.endIndex)) continue;
     links.push({ rangeType: CustomRangeType.HYPERLINK, rangeId: generateRandomId(12), startIndex: start,
       endIndex: end - 1, wholeEntity: true, properties: { url } });
@@ -80,7 +72,7 @@ function LinkLabel({ url, measure }: { url: string; measure?: Measure }) {
     onClick={(event) => event.stopPropagation()}>{content}</a>;
 }
 
-export function CommentLink({ url, label }: { url: string; label: string }) {
+export function CommentLink({ url, label }: IThreadCommentLinkProps) {
   if (!/^https?:\/\//i.test(url) || !URL.canParse(url)) {
     return <a href={url} target="_blank" rel="noopener noreferrer" className="office-comment-link" onClick={(event) => event.stopPropagation()}>{label}</a>;
   }

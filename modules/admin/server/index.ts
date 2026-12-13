@@ -26,7 +26,7 @@ import { TASKS } from "@open-workspace/server-core/tasks";
 import { INDEXING_CONTROLS } from "@open-workspace/server-core/knowledge";
 import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
 import { BRAND_AREA, brandChanged, brandService } from "./brand.ts";
-import { ADMIN_INTERFACE_RESOURCE, appearanceChanged, interfaceChanged, interfaceService } from "./interface.ts";
+import { ADMIN_INTERFACE_RESOURCE, appearanceChanged, interfaceChanged, interfaceService, interfaceSetupStep } from "./interface.ts";
 import { indexingCapabilities } from "./indexing.ts";
 import { workCapabilities } from "./work.ts";
 import { accessCapabilities } from "./access.ts";
@@ -34,7 +34,7 @@ import { ACCESS_REASONS } from "@open-workspace/server-core/access-reasons";
 import { AUTHORIZATION, type Placement } from "@open-workspace/server-core/authorization";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { SETUP, SETUP_PROBES, SETUP_REPOSITORY } from "@open-workspace/server-core/setup";
-import { setupStepChanged } from "@open-workspace/core/setup";
+import { platformSteps, setupStepChanged } from "@open-workspace/core/setup";
 import { dataExportEvents } from "@open-workspace/core/data-export";
 import { exportImportEvents } from "@open-workspace/core/export-import";
 import { retentionEvents } from "@open-workspace/core/retention";
@@ -777,10 +777,24 @@ export const admin: ServerModule = {
     // The organization's brand (U4) and interface pack (U8): settings like any other, validated and broadcast live.
     const brand = brandService({ configuration: services.get(CONFIGURATION), events: services.find(EVENTS), blobs: services.find(BLOB_STORAGE)?.area(BRAND_AREA) });
     brand.serve(context);
+    const installedInterfaces = services.find(INSTALLED_INTERFACES) ?? [];
+    // The first set-up's steps, as the loaded modules declare them, and each organization's state of each (FR1).
+    const setup = setupService({
+      repository: services.get(SETUP_REPOSITORY),
+      modules: context.modules ?? [],
+      extraSteps: installedInterfaces.length >= 2 ? [{ declaration: interfaceSetupStep, module: "admin" }] : [],
+      probes: services.find(SETUP_PROBES),
+      events: services.find(EVENTS),
+      memberships: services.find(MEMBERSHIPS),
+      identity: () => services.find(IDENTITY),
+    });
+    services.provide(SETUP, setup.setup);
+    setup.serve(context.app);
     const iface = interfaceService({
       configuration: services.get(CONFIGURATION),
-      installed: services.find(INSTALLED_INTERFACES) ?? [],
+      installed: installedInterfaces,
       events: services.find(EVENTS),
+      onChanged: (ctx) => setup.setup.done(ctx, platformSteps.interface),
     });
     // Organization data export (Takeout; BP18, ADP-050): queued on the worker, written to organization storage.
     const configuration = services.get(CONFIGURATION);
@@ -813,11 +827,6 @@ export const admin: ServerModule = {
       contactsPort: () => services.find(CONTACTS_IMPORT_PORT),
       now: context.now,
     });
-    // The first set-up's steps, as the loaded modules declare them, and each organization's state of each (FR1).
-    const setup = setupService({ repository: services.get(SETUP_REPOSITORY), modules: context.modules ?? [], probes: services.find(SETUP_PROBES), events: services.find(EVENTS),
-      memberships: services.find(MEMBERSHIPS), identity: () => services.find(IDENTITY) });
-    services.provide(SETUP, setup.setup);
-    setup.serve(context.app);
     // Organization reports (trends, app adoption, member/admin activity) and security Alert Center (BP16 + Part S.1).
     const reports = reportCapabilities({ audit: services.find(AUDIT_LOG), memberships: services.find(MEMBERSHIPS), adminPrivileges, minimumGroupSize: () => services.find(MINIMUM_GROUP_SIZE), now: context.now });
     const adminRoles = adminRoleServiceCapabilities({

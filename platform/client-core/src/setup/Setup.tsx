@@ -3,8 +3,10 @@ import type { Session } from "@open-workspace/core/api";
 import { platformSteps, setupCapabilities, setupRoutes, type SetupState, type SetupStepView, type SetupView } from "@open-workspace/core/setup";
 import { adminPages, setupStepPages } from "../admin";
 import { AuroraStage, BlurTitle, LazyHairlineStage, SpotlightSurface, type HairlineVariant } from "../atmosphere";
+import { readCachedPack } from "../boot";
 import { callCapability } from "../capabilities";
 import { translateText, useT } from "../i18n";
+import { currentPack, installedPackDescriptors } from "../interface";
 import { WorkspaceMark } from "../shell";
 import { Administrator } from "./Administrator";
 import { stillness } from "./Typed";
@@ -48,6 +50,7 @@ const describe = (step: Pick<SetupStepView, "id" | "description">) => translateT
 function stageVariant(stepId?: string): HairlineVariant {
   if (!stepId) return "starter";
   if (stepId === platformSteps.administrator || stepId.startsWith("identity.")) return "profile";
+  if (stepId === platformSteps.interface) return "features";
   if (stepId === platformSteps.connection) return "models";
   if (stepId === platformSteps.speech || stepId.includes("speech") || stepId.includes("voice")) return "speech";
   if (stepId === platformSteps.agent || stepId.includes("agent")) return "agent";
@@ -145,7 +148,20 @@ export default function Setup({ route, who }: { route: string; who: Session | nu
   if (state === null) return <main className="setup" role="alert"><AuroraStage intensity="subtle"/>{t("workspace.setup.unavailable")}</main>;
   // Before the administrator exists, only whoever opened the link has a session: that is who goes on (SET-002).
   const holder = Boolean(principal && !state.administrator);
-  const openWorkspace = () => { window.location.assign(`${window.location.pathname}#/`); };
+  const cachedPack = readCachedPack(installedPackDescriptors(), principal?.workspace?.id);
+  const packChanged = Boolean(
+    cachedPack && currentPack()?.id && cachedPack !== currentPack()?.id && !new URLSearchParams(window.location.search).get("pack"),
+  );
+  const openTarget = (hash: string) => {
+    if (packChanged) {
+      // Leave the hash empty for the workspace home so the newly selected pack's default landing route takes effect.
+      window.history.replaceState(null, "", hash === "#/" ? window.location.pathname : `${window.location.pathname}${hash}`);
+      window.location.reload();
+      return;
+    }
+    window.location.assign(`${window.location.pathname}${hash}`);
+  };
+  const openWorkspace = () => openTarget("#/");
   // BP70: keep AI help and agent setup controls strictly hidden when no model is configured.
   const connectionDone = steps.some((step) => step.id === platformSteps.connection && step.state === "done");
   const modelReady = alive || (connectionDone && who?.modelsConfigured !== false);
@@ -178,7 +194,7 @@ export default function Setup({ route, who }: { route: string; who: Session | nu
       {adminPages().map(({ id, setupCompletion: Complete }) => Complete &&
         <Suspense key={JSON.stringify([id, principal.user.id, principal.workspace?.id])} fallback={null}><Complete servicesOff={who?.servicesOff}/></Suspense>)}
       <div className="setup-actions">
-        <a href="#/onboarding">{t(modelReady ? "workspace.setup.personalize" : "workspace.setup.personalizeProfile")}</a>
+        <a href="#/onboarding" onClick={packChanged ? (event) => { event.preventDefault(); openTarget("#/onboarding"); } : undefined}>{t(modelReady ? "workspace.setup.personalize" : "workspace.setup.personalizeProfile")}</a>
         <button type="button" className="primary" autoFocus onClick={openWorkspace}>{t("workspace.setup.open")}</button>
       </div>
     </section>;

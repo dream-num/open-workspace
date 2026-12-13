@@ -73,8 +73,12 @@ export async function makeAdministrator(page: Page) {
   await page.getByRole("button", { name: "Create account" }).click();
 }
 
-/** Completes the optional Workspace starter pack step with Clean Slate when no model step precedes it. */
+/** Completes the optional Workspace starter pack (and multi-pack layout) steps with defaults when no model step precedes them. */
 export async function skipStarterPack(page: Page) {
   await expect(page.getByRole("heading", { name: "Workspace starter pack" })).toBeVisible({ timeout: 30_000 });
   await page.getByRole("button", { name: "Continue with Clean Slate" }).click();
+  const layoutBtn = page.getByTestId("setup-interface-continue");
+  if (await layoutBtn.isVisible({ timeout: 2_000 }).catch(() => false)) {
+    await layoutBtn.click();
+  }
 }

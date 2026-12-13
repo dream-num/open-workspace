@@ -55,3 +55,27 @@ test("Slack More overflow launcher omits rail-pinned hubs, top-bar Admin, and Of
     .map((group) => group.map((entry) => entry.id));
   assert.deepEqual(groups, [["app:groups"], ["app:approvals", "app:decisions"], ["link:0"]]);
 });
+
+test("Slack Files sidebar places Office product homes right below primary file views", () => {
+  const entries: NavigationEntry[] = [
+    { id: "view:home", type: "view" },
+    { id: "view:projects", type: "view" },
+    { id: "view:files", type: "view" },
+    { id: "view:shared", type: "view" },
+    { id: "view:recent", type: "view" },
+    { id: "view:starred", type: "view" },
+    { id: "view:trash", type: "view" },
+    { id: "view:storage", type: "view" },
+    { id: "app:doc", type: "app", makesFiles: true, group: "files" },
+    { id: "app:sheet", type: "app", makesFiles: true, group: "files" },
+    { id: "app:slide", type: "app", makesFiles: true, group: "files" },
+  ];
+  const groups = navigationGroups(placeNavigation(navigation("files", entries), entries).entries)
+    .map((group) => group.map((entry) => entry.id));
+  assert.deepEqual(groups, [
+    ["view:home", "view:projects", "view:files"],
+    ["app:doc", "app:sheet", "app:slide"],
+    ["view:shared", "view:recent", "view:starred"],
+    ["view:trash", "view:storage"],
+  ]);
+});

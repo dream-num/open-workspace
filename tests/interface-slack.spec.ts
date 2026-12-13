@@ -80,6 +80,15 @@ test.describe("U9: Slack interface pack", () => {
       expect(item.height, `rail label "${item.text}" must stay single-line`).toBeLessThanOrEqual(18);
       expect(item.text.startsWith("Ask "), `rail label "${item.text}" should omit "Ask " prefix`).toBe(false);
     }
+    // Slack Drive uses a compact `+` button in the 49px sidebar header (zero Google FAB) and exposes Office product homes right in the sidebar.
+    await expect(page.getByTestId("drive-sidebar-new")).toBeVisible();
+    await expect(page.locator(".dr-side .dr-new")).toHaveCount(0);
+    const driveNav = page.getByRole("navigation", { name: "Drive" });
+    await expect(driveNav.getByRole("link", { name: "Docs", exact: true })).toBeVisible();
+    await expect(driveNav.getByRole("link", { name: "Sheets", exact: true })).toBeVisible();
+    await expect(driveNav.getByRole("link", { name: "Slides", exact: true })).toBeVisible();
+    await driveNav.getByRole("link", { name: "Sheets", exact: true }).click();
+    await expect(page).toHaveURL(/#\/sheet$/);
     await snap(page, "01-drive-blue-light");
 
     // Slack authentic IA:

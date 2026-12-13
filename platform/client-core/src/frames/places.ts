@@ -123,6 +123,8 @@ export interface PageSurfaceProps {
   accountOrganization?: boolean;
   /** Optional header drawn at the top of the page's sidebar (e.g. workspace/app title + compose button). */
   sidebarHeader?: ReactNode;
+  /** Compact primary creation action rendered beside the sidebar title in header-action frames (e.g. Slack's `+` / compose). */
+  sidebarAction?: ReactNode;
   /** The page's left navigation or list sidebar (`undefined` for no-sidebar full-width pages like Notifications). */
   sidebar?: ReactNode;
   /** Preferred sidebar track width (`"wide"` for master-detail list views such as DMs/Mail). */

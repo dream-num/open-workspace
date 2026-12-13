@@ -8,6 +8,7 @@ import { BookingManagement } from "./BookingManagement";
 import { useSession } from "@open-workspace/client-core/account";
 import { Popover } from "@open-workspace/client-core/shell";
 import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
+import { currentPack } from "@open-workspace/client-core/interface";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { composing } from "@open-workspace/client-core/text";
 import { useLiveEvents } from "@open-workspace/client-core/live";
@@ -644,6 +645,23 @@ function CalendarGrid({ app, route }: AppPageProps) {
 
   const activeGhost = dialog?.kind === "quickNew" ? dialog.ghost : undefined;
 
+  const headerAction = currentPack()?.capabilities?.sidebarActionStyle === "header";
+  const createMenuItems = (
+    <>
+      <button type="button" role="menuitem" onClick={() => { setCreating(false); setDialog({ kind: "new", draft: { date: place.date } }); }}>{t("calendar.createEvent")}</button>
+      <button type="button" role="menuitem" disabled={Boolean(todosOff)} title={todosOff} onClick={() => { setCreating(false); setDialog({ kind: "todo", draft: { date: place.date } }); }}>{t("calendar.createTask")}</button>
+      <button type="button" role="menuitem" onClick={() => { setCreating(false); setDialog({ kind: "new", draft: { date: place.date, eventKind: "outOfOffice" } }); }}>{t("calendar.eventKind.outOfOffice")}</button>
+      <button type="button" role="menuitem" onClick={() => { setCreating(false); setDialog({ kind: "new", draft: { date: place.date, eventKind: "focusTime" } }); }}>{t("calendar.eventKind.focusTime")}</button>
+      <button type="button" role="menuitem" onClick={() => { setCreating(false); setDialog({ kind: "workLocation", date: place.date }); }}>{t("calendar.workloc.title")}</button>
+      {canSchedule && <button type="button" role="menuitem" onClick={() => { setCreating(false); setDialog({ kind: "appointments", create: true }); }}>{t("calendar.schedule.new")}</button>}
+    </>
+  );
+  const createMenu = creating ? (
+    <div className="cal-create-menu" role="menu" aria-label={t("calendar.create")}>
+      {createMenuItems}
+    </div>
+  ) : null;
+
   return <div style={{ display: "contents" }} onKeyDownCapture={key => {
     // Escape in the select popup dismisses its options before the surrounding dialog.
     if (key.key === "Escape" && key.target instanceof HTMLOptionElement) key.stopPropagation();
@@ -655,22 +673,20 @@ function CalendarGrid({ app, route }: AppPageProps) {
       barLeading={finding ? <><button type="button" className="cal-round" aria-label={t("calendar.backToCalendar")} onClick={closeSearch}><ArrowLeft size={22}/></button><h1>{t("workspace.search")}</h1></> : drawerButton}
       barNavigation={navigation}
       chrome={{ bodyClassName: "cal-body" }}
+      sidebarAction={drawer && headerAction ? (
+        <Popover label={t("calendar.create")} align="start" icon={<Plus size={18}/>}>
+          {createMenuItems}
+        </Popover>
+      ) : undefined}
       sidebar={drawer ? <aside className="cal-side" aria-label={t("calendar.sidePanel")}>
-        <div className="cal-create-place" ref={createMenuRef}>
+        {!headerAction && <div className="cal-create-place" ref={createMenuRef}>
           <button type="button" className="cal-create" aria-haspopup="menu" aria-expanded={creating} onClick={() => setCreating(!creating)}>
             <Plus size={24}/>
             <span>{t("calendar.create")}</span>
             <ChevronDown size={16} className="cal-create-caret" aria-hidden/>
           </button>
-          {creating && <div className="cal-create-menu" role="menu" aria-label={t("calendar.create")}>
-            <button type="button" role="menuitem" onClick={() => { setCreating(false); setDialog({ kind: "new", draft: { date: place.date } }); }}>{t("calendar.createEvent")}</button>
-            <button type="button" role="menuitem" disabled={Boolean(todosOff)} title={todosOff} onClick={() => { setCreating(false); setDialog({ kind: "todo", draft: { date: place.date } }); }}>{t("calendar.createTask")}</button>
-            <button type="button" role="menuitem" onClick={() => { setCreating(false); setDialog({ kind: "new", draft: { date: place.date, eventKind: "outOfOffice" } }); }}>{t("calendar.eventKind.outOfOffice")}</button>
-            <button type="button" role="menuitem" onClick={() => { setCreating(false); setDialog({ kind: "new", draft: { date: place.date, eventKind: "focusTime" } }); }}>{t("calendar.eventKind.focusTime")}</button>
-            <button type="button" role="menuitem" onClick={() => { setCreating(false); setDialog({ kind: "workLocation", date: place.date }); }}>{t("calendar.workloc.title")}</button>
-            {canSchedule && <button type="button" role="menuitem" onClick={() => { setCreating(false); setDialog({ kind: "appointments", create: true }); }}>{t("calendar.schedule.new")}</button>}
-          </div>}
-        </div>
+          {createMenu}
+        </div>}
         <section className="cal-mini" aria-label={t("calendar.smallMonth")}>
           <div className="cal-mini-head">
             <span>{dateText(mini, locale, { month: "long", year: "numeric" })}</span>

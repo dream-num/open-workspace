@@ -430,6 +430,73 @@
   background: var(--ow-color-chrome-container);
   color: var(--ow-color-on-chrome-container);
   border-inline-end: 1px solid color-mix(in srgb, var(--ow-color-on-chrome-container) 10%, transparent);
+}
+.ow-slack-sidebar[data-width="wide"] { width: 340px; }
+.ow-slack-sidebar-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  height: 49px;
+  padding-inline: 16px 10px;
+  border-block-end: 1px solid color-mix(in srgb, var(--ow-color-on-chrome-container) 14%, transparent);
+}
+.ow-slack-sidebar-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ow-color-on-chrome-container);
+  text-decoration: none;
+  font: var(--ow-font-weight-bold) var(--ow-font-size-16)/var(--ow-font-line-22) var(--ow-font-family-display);
+}
+.ow-slack-side-action {
+  flex: none;
+  margin-inline-start: auto;
+  display: inline-flex;
+  align-items: center;
+  position: relative;
+}
+.ow-slack-side-action > button,
+.ow-slack-side-action .popover > .popover-trigger,
+.ow-slack-side-action > div > button {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: var(--ow-control-height-28);
+  padding: 0;
+  border: 0;
+  border-radius: var(--ow-radius-sm);
+  background: transparent;
+  color: var(--ow-color-on-chrome-container);
+  cursor: pointer;
+  transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing);
+}
+.ow-slack-side-action > button:hover:not(:disabled),
+.ow-slack-side-action .popover > .popover-trigger:hover:not(:disabled),
+.ow-slack-side-action > div > button:hover:not(:disabled) {
+  background: var(--ow-color-chrome-hover);
+  color: var(--ow-color-on-chrome-container);
+}
+.ow-slack-side-action > button:disabled,
+.ow-slack-side-action > div > button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.ow-slack-side-action > button:focus-visible,
+.ow-slack-side-action .popover > .popover-trigger:focus-visible,
+.ow-slack-side-action > div > button:focus-visible {
+  outline: 2px solid var(--ow-color-on-chrome-container);
+  outline-offset: 1px;
+}
+.ow-slack-sidebar-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: block;
+  overflow-y: auto;
+  overflow-x: hidden;
   --ow-color-page: var(--ow-color-chrome-container);
   --ow-color-surface: color-mix(in srgb, var(--ow-color-on-chrome-container) 12%, var(--ow-color-chrome-container));
   --ow-color-surface-hover: color-mix(in srgb, var(--ow-color-on-chrome-container) 18%, var(--ow-color-chrome-container));
@@ -451,34 +518,6 @@
   --ow-color-divider: color-mix(in srgb, var(--ow-color-on-chrome-container) 16%, transparent);
   --ow-color-divider-soft: color-mix(in srgb, var(--ow-color-on-chrome-container) 14%, transparent);
   --ow-color-outline-variant: color-mix(in srgb, var(--ow-color-on-chrome-container) 18%, transparent);
-}
-.ow-slack-sidebar[data-width="wide"] { width: 340px; }
-.ow-slack-sidebar-head {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  box-sizing: border-box;
-  height: 49px;
-  padding-inline: 16px;
-  border-block-end: 1px solid color-mix(in srgb, var(--ow-color-on-chrome-container) 14%, transparent);
-}
-.ow-slack-sidebar-title {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--ow-color-on-chrome-container);
-  text-decoration: none;
-  font: var(--ow-font-weight-bold) var(--ow-font-size-16)/var(--ow-font-line-22) var(--ow-font-family-display);
-}
-.ow-slack-sidebar-body {
-  flex: 1 1 auto;
-  min-height: 0;
-  display: block;
-  overflow-y: auto;
-  overflow-x: hidden;
 }
 .ow-slack-sidebar-body > * {
   width: 100%;

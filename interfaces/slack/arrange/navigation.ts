@@ -106,11 +106,11 @@ export function navigation(place: NavigationPlace, entries: readonly NavigationE
 
   if (place === "files") {
     return separated([
-      pick(entries, ["view:home", "view:projects"]),
-      pick(entries, ["view:files"]),
+      pick(entries, ["view:home", "view:projects", "view:files"]),
+      ids((entry) => entry.type === "app"),
       pick(entries, ["view:shared", "view:recent", "view:starred"]),
       pick(entries, ["view:trash", "view:storage"]),
-      ids((entry) => entry.type !== "link" && !DRIVE_VIEWS.has(entry.id)),
+      ids((entry) => entry.type !== "link" && entry.type !== "app" && !DRIVE_VIEWS.has(entry.id)),
       ...byGroup(entries.filter((entry) => entry.type === "link")),
     ]);
   }

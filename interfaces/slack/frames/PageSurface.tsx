@@ -23,6 +23,7 @@ export function PageSurface({
   barActions,
   barAfterLauncher,
   sidebarHeader,
+  sidebarAction,
   sidebar,
   sidebarWidth,
   aside,
@@ -79,6 +80,7 @@ export function PageSurface({
               {sidebarHeader ?? (resolvedTitle ? (
                 <a className="ow-slack-sidebar-title" href={titleHref}>{resolvedTitle}</a>
               ) : null)}
+              {sidebarAction && <div className="ow-slack-side-action">{sidebarAction}</div>}
             </div>
             <div className="ow-slack-sidebar-body">{sidebar}</div>
           </aside>

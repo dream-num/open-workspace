@@ -71,7 +71,7 @@ export const skinClasses: readonly string[] = [
   "ow-slack-drawer-scrim", "ow-slack-home", "ow-slack-inner-bar", "ow-slack-main", "ow-slack-rail", "ow-slack-rail-foot",
   "ow-slack-rail-item", "ow-slack-rail-items", "ow-slack-rail-label", "ow-slack-rail-tile", "ow-slack-root",
   "ow-slack-sheet", "ow-slack-sheet-body", "ow-slack-sheet-end", "ow-slack-sheet-head", "ow-slack-sheet-nav", "ow-slack-sheet-start",
-  "ow-slack-sheet-title", "ow-slack-sidebar", "ow-slack-sidebar-body", "ow-slack-sidebar-head", "ow-slack-sidebar-title",
+  "ow-slack-sheet-title", "ow-slack-side-action", "ow-slack-sidebar", "ow-slack-sidebar-body", "ow-slack-sidebar-head", "ow-slack-sidebar-title",
   "ow-slack-stage", "ow-slack-surface", "ow-slack-workspace-badge",
   "ow-split",
   "ow-split-arrow", "ow-step", "ow-step-value", "ow-stepper", "ow-stepper-group", "ow-swatch", "ow-swatches", "ow-theme-popover",

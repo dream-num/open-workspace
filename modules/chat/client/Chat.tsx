@@ -2,7 +2,7 @@ import { chatPlace, chatRoute, DEFAULT_QUICK_REACTIONS, normalizeQuickReactions,
 import { snippet } from "@open-workspace/chat-contracts/text";
 import { CHAT_MESSAGE_PRESENTATION } from "@open-workspace/core/interface";
 import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
-import { registerPresentationOption, usePresentation } from "@open-workspace/client-core/interface";
+import { currentPack, registerPresentationOption, usePresentation } from "@open-workspace/client-core/interface";
 import { AgentAvatar } from "@open-workspace/client-core/AgentAvatar";
 import { appById, appName, turnedOff, type AppIdentity, type AppPageProps } from "@open-workspace/client-core/apps";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
@@ -475,21 +475,35 @@ export default function Chat({ app, route, files }: AppPageProps) {
     </div>;
   };
 
+  const headerAction = currentPack()?.capabilities?.sidebarActionStyle === "header";
+  const newChatMenuItems = (
+    <>
+      <button type="button" onClick={() => setDialog("conversation")}>{t("chat.startConversation")}</button>
+      {ephemeralPolicy?.enabled && <button type="button" onClick={() => { setEphemeralTarget(undefined); setDialog("ephemeral"); }}>{t("chat.ephemeral.start")}</button>}
+      <button type="button" onClick={() => setDialog("find")}>{t("chat.find.open")}</button>
+      <button type="button" onClick={() => void chatApi.self().then((view) => { load(); location.hash = `#${chatRoute({ conversation: view.id })}`; })}>{t("chat.self.open")}</button>
+      <button type="button" onClick={() => setDialog("space")}>{t("chat.createSpace")}</button>
+      <a href="#/chat/browse">{t("chat.browseSpaces")}</a>
+      <button type="button" onClick={() => setSectionDialog({})}>{t("chat.sections.create")}</button>
+    </>
+  );
+
   return <PageSurface
     {...surfaceBase}
     className={`ch ${drawer ? "drawer-open" : ""}`}
     chrome={{ ...chatChrome, bodyClassName: "ch-layout" }}
+    sidebarAction={headerAction ? (
+      <Popover label={t("chat.newChat")} align="start" icon={<MessageSquarePlus size={18}/>}>
+        {newChatMenuItems}
+      </Popover>
+    ) : undefined}
     sidebar={(
       <nav className="ch-drawer" aria-label={t("chat.navigation")}>
-        <Popover className="ch-new" label={t("chat.newChat")} align="start" icon={<><MessageSquarePlus size={20}/><span>{t("chat.newChat")}</span></>}>
-          <button type="button" onClick={() => setDialog("conversation")}>{t("chat.startConversation")}</button>
-          {ephemeralPolicy?.enabled && <button type="button" onClick={() => { setEphemeralTarget(undefined); setDialog("ephemeral"); }}>{t("chat.ephemeral.start")}</button>}
-          <button type="button" onClick={() => setDialog("find")}>{t("chat.find.open")}</button>
-          <button type="button" onClick={() => void chatApi.self().then((view) => { load(); location.hash = `#${chatRoute({ conversation: view.id })}`; })}>{t("chat.self.open")}</button>
-          <button type="button" onClick={() => setDialog("space")}>{t("chat.createSpace")}</button>
-          <a href="#/chat/browse">{t("chat.browseSpaces")}</a>
-          <button type="button" onClick={() => setSectionDialog({})}>{t("chat.sections.create")}</button>
-        </Popover>
+        {!headerAction && (
+          <Popover className="ch-new" label={t("chat.newChat")} align="start" icon={<><MessageSquarePlus size={20}/><span>{t("chat.newChat")}</span></>}>
+            {newChatMenuItems}
+          </Popover>
+        )}
         {navLink("#/chat", t("chat.home"), <House size={20} filled={place.view === "home"}/>, place.view === "home")}
         {navLink("#/chat/mentions", t("chat.mentions"), <AtSign size={20}/>, place.view === "mentions")}
         {navLink("#/chat/starred", t("chat.starred"), <Star size={20} filled={place.view === "starred"}/>, place.view === "starred")}

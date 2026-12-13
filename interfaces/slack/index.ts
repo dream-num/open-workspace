@@ -42,6 +42,7 @@ export const slack: InterfacePack = {
     persistentChrome: true,
     launcherStyle: "list",
     defaultStartPage: "chat",
+    sidebarActionStyle: "header",
   },
   presentation: {
     [CHAT_MESSAGE_PRESENTATION]: "flat",

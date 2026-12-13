@@ -264,9 +264,16 @@ export function AppShell({
               {brandMark ? <img src={brandMark} alt=""/> : <WorkspaceMark size={22}/>}
             </a>
             <div className="ow-slack-rail-items">
-              {railEntries.map((entry) => (
-                <RailItem key={entry.id} entry={entry} active={entry.app?.id === currentAppId}/>
-              ))}
+              {railEntries.map((entry) => {
+                const isDriveFamily = Boolean(
+                  entry.app?.home
+                  && currentAppId
+                  && offered.some((candidate) => candidate.app?.id === currentAppId && candidate.app?.service === "office"),
+                );
+                return (
+                  <RailItem key={entry.id} entry={entry} active={entry.app?.id === currentAppId || isDriveFamily}/>
+                );
+              })}
             </div>
             <div className="ow-slack-rail-foot">
               <PopoverPlacement side="right" align="end" offset={21}>
@@ -302,14 +309,21 @@ export function AppShell({
               </button>
             </div>
             <div className="ow-slack-drawer-list">
-              {railEntries.map((entry) => (
-                <RailItem
-                  key={entry.id}
-                  entry={entry}
-                  active={entry.app?.id === currentAppId}
-                  onSelect={() => setDrawerOpen(false)}
-                />
-              ))}
+              {railEntries.map((entry) => {
+                const isDriveFamily = Boolean(
+                  entry.app?.home
+                  && currentAppId
+                  && offered.some((candidate) => candidate.app?.id === currentAppId && candidate.app?.service === "office"),
+                );
+                return (
+                  <RailItem
+                    key={entry.id}
+                    entry={entry}
+                    active={entry.app?.id === currentAppId || isDriveFamily}
+                    onSelect={() => setDrawerOpen(false)}
+                  />
+                );
+              })}
             </div>
             <div className="ow-slack-drawer-foot">
               {theme}

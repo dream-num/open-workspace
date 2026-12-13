@@ -33,6 +33,8 @@ export interface InterfacePackCapabilities {
   launcherStyle?: "grid" | "list";
   /** Optional default start page app id (for example `"chat"`) when arriving at bare root `""` with no explicit org/group/personal start-page policy. */
   defaultStartPage?: string;
+  /** Where a page's primary sidebar creation action sits ("fab" at top of sidebar in Google; "header" as a compact icon button beside the sidebar title in Slack). */
+  sidebarActionStyle?: "fab" | "header";
 }
 
 /** One built-in color palette offered by an interface pack (`:root[data-palette="<id>"]`). */

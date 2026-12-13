@@ -28,6 +28,7 @@ test("SUT-01, SUT-03, SUT-04, SUT-05, SUT-06: the link opens the steps of what w
     await expect(steps).toContainText("Speech-to-text model");
     await expect(steps).toContainText("Features, the few that matter");
     await expect(steps).toContainText("Workspace starter pack");
+    await expect(steps).toContainText("Choose your workspace layout");
     await expect(steps).toContainText("Meet your Workspace Agent");
     await expect(page.getByText("Formats")).toBeVisible();
     await makeAdministrator(page);
@@ -58,6 +59,12 @@ test("SUT-01, SUT-03, SUT-04, SUT-05, SUT-06: the link opens the steps of what w
     await page.getByRole("button", { name: /^Turn on \d+ features$/ }).click();
     await expect(page.getByRole("heading", { name: "Workspace starter pack" })).toBeVisible();
     await page.getByRole("button", { name: "Continue with Clean Slate" }).click();
+
+    // Multi-pack deployment offers interactive layout selection before the personal agent step.
+    await expect(page.getByRole("heading", { name: "Choose your workspace layout" })).toBeVisible();
+    await expect(page.getByTestId("setup-interface-pack-google")).toBeVisible();
+    await expect(page.getByTestId("setup-interface-pack-slack")).toBeVisible();
+    await page.getByTestId("setup-interface-continue").click();
 
     await expect(page.getByRole("heading", { name: "Meet your Workspace Agent" })).toBeVisible();
     const face = page.getByRole("img", { name: /Ada.*agent/ });
@@ -157,6 +164,10 @@ test("SUT-02: with only Drive and Office the workspace opens after the administr
     await makeAdministrator(page);
     await expect(page.getByRole("heading", { name: "Workspace starter pack" })).toBeVisible({ timeout: 30_000 });
     await page.getByRole("button", { name: "Continue with Clean Slate" }).click();
+    await expect(page.getByRole("heading", { name: "Choose your workspace layout" })).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId("setup-interface-pack-google")).toBeVisible();
+    await expect(page.getByTestId("setup-interface-pack-slack")).toBeVisible();
+    await page.getByTestId("setup-interface-continue").click();
     await expect(page.getByRole("heading", { name: "Your workspace is ready" })).toBeVisible({ timeout: 30_000 });
     await page.getByRole("button", { name: "Open the workspace" }).click();
     await expect(page).toHaveURL(`${server.origin}/#/`);
@@ -173,6 +184,10 @@ test("SUT-10: the first administrator creates the two samples without a model an
     await makeAdministrator(page);
     await expect(page.getByRole("heading", { name: "Workspace starter pack" })).toBeVisible({ timeout: 30_000 });
     await page.getByRole("button", { name: "Continue with Clean Slate" }).click();
+    await expect(page.getByRole("heading", { name: "Choose your workspace layout" })).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId("setup-interface-pack-google")).toBeVisible();
+    await expect(page.getByTestId("setup-interface-pack-slack")).toBeVisible();
+    await page.getByTestId("setup-interface-continue").click();
     const samples = page.getByRole("region", { name: "Samples in My Drive" });
     const create = samples.getByRole("button", { name: "Create sample files" });
     await expect(create).toBeVisible();
@@ -258,8 +273,10 @@ test("SET-023: a Drive-only server finishes setup without querying Office sample
     await page.goto(server.link, { waitUntil: "domcontentloaded" });
     await makeAdministrator(page);
     await expect(page.getByRole("heading", { name: "Workspace starter pack" })).toBeVisible({ timeout: 30_000 });
-    const listed = page.waitForResponse(response => response.url().endsWith("/workspace.module.list") && response.ok());
     await page.getByRole("button", { name: "Continue with Clean Slate" }).click();
+    await expect(page.getByRole("heading", { name: "Choose your workspace layout" })).toBeVisible({ timeout: 30_000 });
+    const listed = page.waitForResponse(response => response.url().endsWith("/workspace.module.list") && response.ok());
+    await page.getByTestId("setup-interface-continue").click();
     await listed;
     await expect(page.getByRole("region", { name: "Samples in My Drive" })).toHaveCount(0);
     await page.getByRole("button", { name: "Open the workspace" }).click();

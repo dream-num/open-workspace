@@ -25,13 +25,24 @@ export const ADMINISTRATOR_STEP = platformSteps.administrator;
 
 interface Declared { declaration: SetupStepDeclaration; module: string }
 
-export function setupService(options: { repository: SetupRepository; modules: readonly ModuleManifest[]; probes?: SetupProbes; events?: Events; memberships?: Memberships; identity?(): Identity | undefined; now?: () => number }) {
+export function setupService(options: {
+  repository: SetupRepository;
+  modules: readonly ModuleManifest[];
+  extraSteps?: readonly Declared[];
+  probes?: SetupProbes;
+  events?: Events;
+  memberships?: Memberships;
+  identity?(): Identity | undefined;
+  now?: () => number;
+}) {
   const { repository, events } = options;
   const now = options.now ?? Date.now;
   // The kinds of model use the loaded modules declare: a step shown only for some kinds needs one of them.
   const kinds = new Set(options.modules.flatMap((manifest) => (manifest.models ?? []).map((use) => use.kind as string)));
-  const declared: Declared[] = options.modules
-    .flatMap((manifest) => (manifest.setup ?? []).map((declaration) => ({ declaration, module: manifest.id })))
+  const declared: Declared[] = [
+    ...options.modules.flatMap((manifest) => (manifest.setup ?? []).map((declaration) => ({ declaration, module: manifest.id }))),
+    ...(options.extraSteps ?? []),
+  ]
     .filter(({ declaration }) => !declaration.useKinds?.length || declaration.useKinds.some((kind) => kinds.has(kind)))
     .sort((left, right) => left.declaration.order - right.declaration.order || left.declaration.id.localeCompare(right.declaration.id));
   const ids = new Set(declared.map(({ declaration }) => declaration.id));

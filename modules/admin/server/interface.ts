@@ -5,6 +5,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import type { EventDefinition } from "@open-workspace/core/event";
 import { interfaceThemeModes, type EffectiveInterface, type InstalledInterfaceMeta, type InterfaceThemeMode } from "@open-workspace/core/interface";
 import { administers } from "@open-workspace/core/organization";
+import { platformSteps, type SetupStepDeclaration } from "@open-workspace/core/setup";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import {
   interfaceKeys,
@@ -30,6 +31,16 @@ import type { Events } from "@open-workspace/server-core/events";
  */
 
 export const ADMIN_INTERFACE_RESOURCE = "admin.interface";
+
+/** First-run setup step offered automatically when two or more interface packs are installed. */
+export const interfaceSetupStep: SetupStepDeclaration = {
+  id: platformSteps.interface,
+  order: 37,
+  scope: "organization",
+  title: "Choose your workspace layout",
+  description: "Pick how your workspace looks and navigates — Google Workspace or Slack — and choose a default color palette. You can switch anytime in Admin.",
+  capabilities: ["admin.interface.get", "admin.interface.update"],
+};
 
 export interface InterfacePartState {
   value: string;
@@ -279,6 +290,7 @@ export interface InterfaceServiceOptions {
   configuration: ConfigurationService;
   installed: readonly InstalledInterfaceMeta[];
   events?: Events;
+  onChanged?: (context: ExecutionContext) => Promise<void>;
 }
 
 export function interfaceService(options: InterfaceServiceOptions) {
@@ -455,6 +467,7 @@ export function interfaceService(options: InterfaceServiceOptions) {
       if (requests.length) {
         await configuration.changeMany("organization", orgAt, requests, context);
       }
+      await options.onChanged?.(context);
       return readAdminView(context.workspace, context.actor.id);
     }),
 

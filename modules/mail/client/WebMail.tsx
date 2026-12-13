@@ -1,6 +1,7 @@
 import { UndoSend, pendingSends, type PendingSend } from "./UndoSend";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
+import { currentPack } from "@open-workspace/client-core/interface";
 import { useSession } from "@open-workspace/client-core/account";
 import { appName, type AppPageProps } from "@open-workspace/client-core/apps";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
@@ -18,6 +19,7 @@ import { GENERAL_CONTEXT } from "@open-workspace/core/surface";
 import { extractMailMessageParagraphs, isSelfHostedProvider, MAILBOX_RESOURCE } from "@open-workspace/mail-contracts";
 import { download, errorText, Popover } from "@open-workspace/client-core/shell";
 import { Select } from "@open-workspace/client-core/ui/Select";
+import { IconButton } from "@open-workspace/client-core/ui/IconButton";
 import {
   ArrowLeft, ArrowRight, AtSign, Bookmark, Check, ChevronDown, ChevronLeft, ChevronRight, Download, Eye, Archive, FileCode, FileText, Globe, Mail, MoveToInbox, Settings, Menu, Paperclip, Pencil, Plus, Reply, RotateCw,
   Search, Send, ShieldCheck, SlidersHorizontal, Sparkles, Star, Tag, Trash2, TriangleAlert, Undo2, UserMinus, X,
@@ -1171,14 +1173,27 @@ export default function WebMail({ app, route }: AppPageProps) {
   const total = list?.total ?? 0;
   const back = routeOf({ ...place, mailbox: address, message: undefined });
   const range = total ? t("mail.web.range", { first: position + 1, last: Math.min(position + PAGE_SIZE, total), total }) : "";
+  const headerAction = currentPack()?.capabilities?.sidebarActionStyle === "header";
   return <PageSurface
     {...mailSurface}
     className={`ml-page ${drawer ? "" : "folded"}`}
     chrome={{ ...mailChrome, bodyClassName: "ml-main-row" }}
     aside={aiPanel && address ? <MailAiPanel mailbox={address} messageId={selectedMessage} subject={visibleThread?.subject} assistant={status?.assistant} onClose={() => setAiPanel(false)}/> : undefined}
+    sidebarAction={headerAction ? (
+      <IconButton
+        icon={Pencil}
+        size="sm"
+        label={t("mail.web.compose")}
+        title={current?.rights.sendAs ? t("mail.web.compose") : t("mail.web.readOnly")}
+        disabled={!current?.rights.sendAs}
+        onClick={() => compose()}
+      />
+    ) : undefined}
     sidebar={(
       <nav className="ml-nav" aria-label={t("mail.web.folders")}>
-        <button type="button" className="ml-compose" disabled={!current?.rights.sendAs} title={current?.rights.sendAs ? undefined : t("mail.web.readOnly")} onClick={() => compose()}><Pencil size={24}/><span>{t("mail.web.compose")}</span></button>
+        {!headerAction && (
+          <button type="button" className="ml-compose" disabled={!current?.rights.sendAs} title={current?.rights.sendAs ? undefined : t("mail.web.readOnly")} onClick={() => compose()}><Pencil size={24}/><span>{t("mail.web.compose")}</span></button>
+        )}
         {NAVIGATION.map((folder) => {
           const chosen = place.view === folder;
           const Icon = folder === "inbox" ? Mail : folder === "sent" ? Send : folder === "drafts" ? FileText : folder === "spam" ? TriangleAlert : folder === "trash" ? Trash2 : Mail;

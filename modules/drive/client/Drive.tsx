@@ -2,7 +2,7 @@ import type { FileSentRecord } from "@open-workspace/core/file-sending";
 import {
   Archive, ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, CircleCheck, Clock3, Cloud, CloudUpload, Copy, Download,
   EllipsisVertical, ExternalLink, Eye, FileArchive, FileAudio, FileImage, FileUp, FileVideo, Folder, FolderInput, FolderKanban,
-  FolderPlus, FolderUp, HardDrive, History, House, Info, LayoutGrid, List, Menu as MenuIcon, Pencil, RotateCcw, Search,
+  FolderPlus, FolderUp, HardDrive, History, House, Info, LayoutGrid, List, Menu as MenuIcon, Pencil, Plus, RotateCcw, Search,
   Settings, ShieldCheck, Sparkles, Star, Trash2, X,
   StarFilled,
   ArrowRight, Link, Lock, UserPlus, Users,
@@ -14,7 +14,9 @@ import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
 import { Cover, hasCover } from "@open-workspace/client-core/covers";
 import { readPreference, useFileLayout } from "@open-workspace/client-core/home/preferences";
 import { Dialog, HelpDialog, PhoneDrawer, SettingsDialog } from "@open-workspace/client-core/home/dialogs";
-import { appById, appName, appOfKind, describe, fileKinds, kindById, type AppPageProps } from "@open-workspace/client-core/apps";
+import { appById, appName, appOfKind, apps, describe, fileKinds, kindById, turnedOff, type AppPageProps } from "@open-workspace/client-core/apps";
+import { currentPack } from "@open-workspace/client-core/interface";
+import { IconButton } from "@open-workspace/client-core/ui/IconButton";
 import { DetailsDialog, formatSize, typeLabel } from "@open-workspace/client-core/FileDetails";
 import { WorkspaceSearch } from "@open-workspace/client-core/knowledge";
 import { Miniature } from "@open-workspace/client-core/Miniature";
@@ -39,7 +41,7 @@ import { serverStatus } from "@open-workspace/client-core/server";
 import { byName, nameFilter } from "@open-workspace/client-core/names";
 import { arrangeNavigation, NAVIGATION_SEPARATOR, navigationGroups, type NavigationEntry } from "@open-workspace/client-core/navigation";
 import { composing, limited, limitedInput, NAME_LENGTH, UserText } from "@open-workspace/client-core/text";
-import { download, errorText, FileDialog, filePath, ProductIcon, ShareDialog, type Action, NewMark } from "@open-workspace/client-core/shell";
+import { appPath, download, errorText, FileDialog, filePath, ProductIcon, ShareDialog, type Action, NewMark } from "@open-workspace/client-core/shell";
 import { createFile, deleteFile, duplicateFile, filesChanged, filesPlace, readContent, sharingHere, updateFile } from "@open-workspace/client-core/storage";
 import { convertsOnUpload, editorsFor, uploadIcon, uploadTone, viewerFor } from "@open-workspace/client-core/uploads";
 import { editUpload } from "./edit-upload";
@@ -1108,12 +1110,14 @@ export function Drive({ app, route, files }: AppPageProps) {
     setNavOpen(false);
     navButton.current?.focus();
   }
+  const headerAction = currentPack()?.capabilities?.sidebarActionStyle === "header";
   function showNew(event: ReactMouseEvent) {
     const box = event.currentTarget.getBoundingClientRect();
-    setMenu({ x: box.left, y: box.top - 1, entries: newEntries(), label: t("drive.new"), wide: true });
+    setMenu({ x: box.left, y: headerAction && !phone ? box.bottom + 4 : box.top - 1, entries: newEntries(), label: t("drive.new"), wide: true });
   }
 
   // What Drive's side navigation offers; the installed interface pack decides order and grouping (navigation.ts).
+  const officeApps = apps().filter((entry) => !entry.home && entry.service === "office" && entry.state !== "planned" && !turnedOff(entry, session?.servicesOff));
   const sideEntries: (NavigationEntry & { node: ReactNode })[] = [
     ...views.map(({ id, page: target, icon: Icon }) => {
       const current = !searching && (page === target && !inside || target === "files" && inside && !project);
@@ -1136,6 +1140,13 @@ export function Drive({ app, route, files }: AppPageProps) {
         </>,
       };
     }),
+    ...officeApps.map((entry) => {
+      const Icon = entry.icon;
+      return {
+        id: `app:${entry.id}`, type: "app" as const, group: "files", makesFiles: true,
+        node: <a href={appPath(entry)}><i/><Icon size={20}/><span>{appName(entry)}</span></a>,
+      };
+    }),
     ...extensions.flatMap((extension) => (extension.navigation ?? []).map((link, index) => ({
       id: `link:${extension.id}:${index}`, type: "link" as const, group: extension.id,
       node: <a href={link.href}><i/><Link size={20}/><span>{extensionText(link.label, locales)}</span></a>,
@@ -1143,7 +1154,7 @@ export function Drive({ app, route, files }: AppPageProps) {
   ];
 
   const sidebar = <aside className="dr-side">
-      {!phone && <button type="button" className="dr-new" aria-haspopup="menu" disabled={!mayAdd} title={mayAdd ? undefined : notAllowed} onClick={showNew}>
+      {!phone && !headerAction && <button type="button" className="dr-new" aria-haspopup="menu" disabled={!mayAdd} title={mayAdd ? undefined : notAllowed} onClick={showNew}>
         <NewMark size={24}/><span>{t("drive.new")}</span></button>}
       <nav aria-label={t("drive.drive")} onClick={(event) => { if (navOpen && (event.target as HTMLElement).closest("a")) closeDrawer(); }}>
         {navigationGroups(arrangeNavigation("files", sideEntries)).map((group, index) => group.length ? <div key={index} className="dr-nav-group">
@@ -1155,6 +1166,19 @@ export function Drive({ app, route, files }: AppPageProps) {
         <span>{usage}</span>
       </a>}
     </aside>;
+
+  const sidebarAction = !phone && headerAction ? (
+    <IconButton
+      icon={Plus}
+      size="sm"
+      label={t("drive.new")}
+      title={mayAdd ? t("drive.new") : notAllowed}
+      aria-haspopup="menu"
+      disabled={!mayAdd}
+      onClick={showNew}
+      data-testid="drive-sidebar-new"
+    />
+  ) : undefined;
 
   return <PageSurface
     mode="workspace"
@@ -1168,6 +1192,7 @@ export function Drive({ app, route, files }: AppPageProps) {
       onAdvanced={(base) => setAdvanced(base)}/>}
     barActions={<button type="button" className="dr-icon" aria-label={t("drive.settings")} title={t("drive.settings")} onClick={() => setDialog("settings")}><Settings size={24}/></button>}
     helpExtras={{ label: t("drive.help"), action: t("drive.quickGuide"), open: () => setDialog("help") }}
+    sidebarAction={sidebarAction}
     sidebar={!phone ? sidebar : undefined}
     chrome={{
       barClassName: "dr-bar",

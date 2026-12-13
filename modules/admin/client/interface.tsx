@@ -11,7 +11,9 @@ import { errorText } from "@open-workspace/client-core/shell";
 import { Badge } from "@open-workspace/client-core/ui/Badge";
 import { Button } from "@open-workspace/client-core/ui/Button";
 import { Dialog } from "@open-workspace/client-core/ui/Dialog";
+import { Check, Moon, Palette } from "@open-workspace/client-core/ui/icons";
 import { Switch } from "@open-workspace/client-core/ui/Switch";
+import { InterfacePackHighlights, InterfacePackPreview } from "./InterfacePreview";
 import "./interface.css";
 
 interface PartState {
@@ -49,6 +51,9 @@ export default function InterfacePage(_props: AdminPageProps) {
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [previewDark, setPreviewDark] = useState(() =>
+    typeof document !== "undefined" && document.documentElement.dataset.theme === "dark",
+  );
 
   const descriptors = installedPackDescriptors();
   const previewOf = (id: string) => descriptors.find((entry) => entry.id === id)?.preview;
@@ -147,9 +152,29 @@ export default function InterfacePage(_props: AdminPageProps) {
             <h2 id="ad-interface-pack-heading">{t("admin.interface.packHeading")}</h2>
             <p className="ad-hint">{t("admin.interface.packHint")}</p>
           </div>
-          {sources[view.parts.pack.source] && (
-            <span className="ad-source">{t(sources[view.parts.pack.source]!)}</span>
-          )}
+          <div className="ad-interface-head-controls">
+            <div className="ad-interface-mode-toggle" role="group" aria-label={t("admin.interface.previewMode")}>
+              <button
+                type="button"
+                className={!previewDark ? "active" : undefined}
+                aria-pressed={!previewDark}
+                onClick={() => setPreviewDark(false)}
+              >
+                <Palette size={14}/><span>{t("admin.interface.previewLight")}</span>
+              </button>
+              <button
+                type="button"
+                className={previewDark ? "active" : undefined}
+                aria-pressed={previewDark}
+                onClick={() => setPreviewDark(true)}
+              >
+                <Moon size={14}/><span>{t("admin.interface.previewDark")}</span>
+              </button>
+            </div>
+            {sources[view.parts.pack.source] && (
+              <span className="ad-source">{t(sources[view.parts.pack.source]!)}</span>
+            )}
+          </div>
         </div>
 
         <div className="ad-interface-grid" role="radiogroup" aria-labelledby="ad-interface-pack-heading">
@@ -157,6 +182,7 @@ export default function InterfacePage(_props: AdminPageProps) {
             const isSelected = pack.id === selectedPack;
             const isActive = pack.id === view.parts.pack.value;
             const preview = previewOf(pack.id);
+            const cardPalette = isSelected ? selectedPalette : pack.defaultPalette;
             return (
               <button
                 key={pack.id}
@@ -169,7 +195,18 @@ export default function InterfacePage(_props: AdminPageProps) {
                 onClick={() => choosePack(pack)}
               >
                 <div className="ad-interface-preview">
-                  {preview ? <img src={preview} alt=""/> : <span className="ad-interface-preview-fallback">{pack.name}</span>}
+                  <InterfacePackPreview
+                    packId={pack.id}
+                    packName={pack.name}
+                    paletteId={cardPalette}
+                    dark={previewDark}
+                    fallbackUrl={preview}
+                  />
+                  {isSelected && (
+                    <span className="ad-interface-check" aria-hidden>
+                      <Check size={14}/>
+                    </span>
+                  )}
                 </div>
                 <div className="ad-interface-card-body">
                   <div className="ad-interface-card-head">
@@ -177,6 +214,7 @@ export default function InterfacePage(_props: AdminPageProps) {
                     {isActive && <Badge tone="primary">{t("admin.interface.active")}</Badge>}
                   </div>
                   <p className="ad-hint">{localizedText(pack, "description")}</p>
+                  <InterfacePackHighlights packId={pack.id}/>
                 </div>
               </button>
             );

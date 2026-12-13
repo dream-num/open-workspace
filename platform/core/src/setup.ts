@@ -49,6 +49,7 @@ export interface SetupStepDeclaration {
 /** The ids of the steps the platform's own modules declare, for the pages that draw them and the servers that declare them. */
 export const platformSteps = {
   administrator: "identity.administrator",
+  interface: "admin.interface",
   connection: "models.connection",
   speech: "models.speech",
   agent: "copilot.agent",

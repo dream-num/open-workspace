@@ -10,13 +10,13 @@ Asked whether this project may use that registry, the owner of the project decid
 
 ## Decision
 
-1. **Every dependency comes from a public registry, at a released version.** No private or insider registry, no pre-release or development build, no copy of an unpublished package kept in the repository.
-2. **Univer stays as it is**: one exact public version for all `@univerjs/*`, `@univerjs-pro/*` and `@univer-cli/*` packages. The initial version was 1.5.2. The current pin is in the [package manifest](../../package.json).
+1. Use released versions from the public registry by default. Do not commit copies of unpublished packages.
+2. The owner approved one exception on 2026-12-13 for frequent integration with published Univer Insiders. Pin the Web, CLI and Collaboration SDKs to the same exact version across the root and covers installs. Only the three existing SDK scopes may use the Univer Insider registry. The PDF binding follows the version required by exchange-node. This exception does not cover the Labs packages.
 3. **What exists only unpublished is built here on the public interface, or waits.** The binding between a site and a sheet is built here, on Univer's public API. The pages of the owner's `workspace-dev` repository are the reference for how it should work. A reference is read for its design; it is not a dependency.
 4. **The contract is ours either way.** `DataBinding` and `BindingProvider` are this project's ([design/sites.md](../design/sites.md)). If Univer publishes its binding SDK as a release, using it behind that contract is a new record.
 
 ## Consequences
 
-- Anyone can install and build the project with public access, and CI needs no credentials for packages.
+- Insider builds also need access to the Univer Insider registry. No credentials are stored in the repository.
 - The work for bound sites is larger: it includes the part that connects a page's elements to a sheet, in both directions. [design/sites.md](../design/sites.md) splits it: first on the server, with the headless Univer that is already installed, then in the browser once the collaboration write path (W8) is there.
-- The rule is worth a check: that the lockfile resolves only from the public registry and that no Univer package is a pre-release. It is not written yet.
+- Run `pnpm update:univer <exact-version>` after all SDKs publish. This updates the two lockfiles, the headless override, the PDF binding and the SDK metadata used in exports. Run `pnpm install --frozen-lockfile` and `pnpm verify` before merging. Check that headless-univer still needs the cover renderer only in its declarations.

@@ -68,6 +68,7 @@ pub struct ParsedAttachment {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedMessage {
     pub message_id: String,
+    pub generated_message_id: bool,
     pub in_reply_to: Vec<String>,
     pub references: Vec<String>,
     pub from: Vec<EmailAddress>,
@@ -275,14 +276,17 @@ pub fn normalize_message_id(raw: &str) -> String {
         .to_string()
 }
 
+fn valid_message_id(raw: Option<&str>) -> Option<String> {
+    let cleaned = sanitize_header_value(&normalize_message_id(raw?));
+    (!cleaned.is_empty() && !cleaned.contains(char::is_whitespace)).then_some(cleaned)
+}
+
 /// Ensures a valid bare Message-ID (without outer `< >`), generating one with `domain` if absent.
 pub fn ensure_message_id(raw: Option<&str>, domain: &str) -> String {
-    if let Some(val) = raw {
-        let cleaned = sanitize_header_value(&normalize_message_id(val));
-        if !cleaned.is_empty() && !cleaned.contains(char::is_whitespace) {
-            return cleaned;
-        }
-    }
+    valid_message_id(raw).unwrap_or_else(|| generate_message_id(domain))
+}
+
+fn generate_message_id(domain: &str) -> String {
     let clean_domain = sanitize_header_value(domain.trim());
     let host = if clean_domain.is_empty() {
         "openworkspace.local"
@@ -629,7 +633,9 @@ pub fn parse_rfc5322(raw_bytes: &[u8], limits: &MimeLimits) -> Result<ParsedMess
         .first()
         .and_then(|a| a.email.split('@').nth(1))
         .unwrap_or("openworkspace.local");
-    let message_id = ensure_message_id(parsed.message_id(), default_domain);
+    let message_id = valid_message_id(parsed.message_id());
+    let generated_message_id = message_id.is_none();
+    let message_id = message_id.unwrap_or_else(|| generate_message_id(default_domain));
 
     let in_reply_to: Vec<String> = parsed
         .in_reply_to()
@@ -752,6 +758,7 @@ pub fn parse_rfc5322(raw_bytes: &[u8], limits: &MimeLimits) -> Result<ParsedMess
 
     Ok(ParsedMessage {
         message_id,
+        generated_message_id,
         in_reply_to,
         references,
         from,

@@ -1223,7 +1223,7 @@ async fn import_append(
         .unwrap_or_else(|| Utc::now().timestamp_millis());
     let ingest = state
         .store
-        .ingest_message(IngestMessageInput {
+        .ingest_import(IngestMessageInput {
             workspace_id: ws,
             mailbox_id: id,
             folder_role,

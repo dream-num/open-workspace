@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { connect } from "node:net";
 import { test } from "node:test";
@@ -481,6 +481,26 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(imp2.id, imp1.id);
     const bobImported = await ok<{ messages: Summary[] }>("mail.message.search", { mailbox: BOB, subject: "Legacy Migration Message" }, grace);
     assert.equal(bobImported.messages.length, 1);
+
+    // A lost acknowledgment can replay an import without a Message-ID.
+    // Deduplicate within the destination folder and leave the bytes untouched.
+    const raw = Buffer.from("From: archive@legacy.example\r\nSubject: No source ID\r\nX-Archive: keep\r\n\r\nOriginal.\r\n");
+    const legacyId = createHash("sha256").update(raw).digest("hex").slice(0, 24) + "@imported.local";
+    const fields = {
+      folder: "INBOX", from: [{ email: "archive@legacy.example" }], to: [{ email: BOB }],
+      messageId: legacyId, subject: "No source ID", text: "Original.",
+    };
+    const first = await nativeAdmin.importMessage(BOB, { ...fields, raw });
+    const replay = await nativeAdmin.importMessage(BOB, { ...fields, raw });
+    assert.equal(replay.id, first.id);
+    const saved = await ok<{ content: string }>("mail.message.original.get", { mailbox: BOB, message: first.id }, grace);
+    assert.deepEqual(Buffer.from(saved.content, "base64"), raw);
+    const previous = await nativeAdmin.importMessage(BOB, { ...fields, folder: "Archive" });
+    assert.notEqual(previous.id, first.id);
+    const migrated = await nativeAdmin.importMessage(BOB, { ...fields, folder: "Archive", raw });
+    assert.equal(migrated.id, previous.id);
+    const distinct = await nativeAdmin.importMessage(BOB, { ...fields, raw: Buffer.concat([raw, Buffer.from("Extra.")]) });
+    assert.notEqual(distinct.id, first.id);
 
     // -----------------------------------------------------------------------
     // MAT-22: Aliases, Security Policy (Legal Footer, EICAR, EXE, GTUBE) & Access Policy

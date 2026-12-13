@@ -8,7 +8,7 @@ use crate::db::DbPool;
 use bytes::Bytes;
 use open_workspace_mail_mime::{
     extract_preview, is_reply_or_forward_subject, normalize_message_id, normalize_subject,
-    parse_rfc5322, MimeLimits, THREAD_SUBJECT_FALLBACK_WINDOW_MS,
+    parse_rfc5322, MimeLimits, ParsedMessage, THREAD_SUBJECT_FALLBACK_WINDOW_MS,
 };
 use open_workspace_mail_model::api::{
     DraftSaveResponse, LabelRequest, MarkRequest, MessageDetail, MoveRequest, StarRequest,
@@ -19,6 +19,7 @@ use open_workspace_mail_model::{
     EmailAddress, ErrorCode, FolderRole, MailAttachmentRef, MailError, MailPage, MailSentDate,
     MailSummary, OutgoingDraft,
 };
+use sha2::{Digest, Sha256};
 use sqlx::Row;
 use std::collections::{BTreeSet, HashSet};
 use uuid::Uuid;
@@ -58,6 +59,28 @@ impl MailStore {
         input: IngestMessageInput,
     ) -> Result<IngestMessageResult, MailError> {
         let parsed = parse_rfc5322(&input.raw_bytes, &input.limits)?;
+        self.ingest_parsed(input, parsed).await
+    }
+
+    /// Imports can be replayed after a lost response. Match the existing
+    /// archive adapter's fallback ID without adding a header to the original.
+    pub async fn ingest_import(
+        &self,
+        input: IngestMessageInput,
+    ) -> Result<IngestMessageResult, MailError> {
+        let mut parsed = parse_rfc5322(&input.raw_bytes, &input.limits)?;
+        if parsed.generated_message_id {
+            let digest = Sha256::digest(&input.raw_bytes);
+            parsed.message_id = format!("{}@imported.local", hex::encode(&digest[..12]));
+        }
+        self.ingest_parsed(input, parsed).await
+    }
+
+    async fn ingest_parsed(
+        &self,
+        input: IngestMessageInput,
+        parsed: ParsedMessage,
+    ) -> Result<IngestMessageResult, MailError> {
         let rfc_id = parsed.message_id.clone();
 
         let target_folder = if let Some(ref fid) = input.folder_id {

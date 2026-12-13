@@ -195,7 +195,7 @@ The member's language determines the subject and body. The agent describes the t
 
 ### Original messages on import (MAIL-101)
 
-The IMAP and archive import jobs pass each parsed message's original RFC 5322 bytes to the native import endpoint. IMAP flags, folder and arrival date travel separately. The native adapter builds a message only for callers that supply structured fields alone. A download through `mail.message.original.get` retains folded headers, MIME boundaries and transfer encodings. The job records progress and deduplication keys without storing the original in the workspace database.
+The IMAP and archive import jobs pass each parsed message's original RFC 5322 bytes to the native import endpoint. IMAP flags, folder and arrival date travel separately. The native adapter builds a message only for callers that supply structured fields alone. A download through `mail.message.original.get` retains folded headers, MIME boundaries and transfer encodings. MBOX records are separated and unescaped before parsing. When the source lacks a usable Message-ID, the native import uses the first 24 hex digits of the original's SHA-256 digest followed by `@imported.local` for folder-scoped deduplication, matching the earlier adapter. The job records progress and deduplication keys without storing the original in the workspace database.
 
 ### Personal mailbox imports (MAIL-107)
 

@@ -50,6 +50,16 @@ Proves: The "change brand and navigation" example of EXT-10, as an acceptance te
 
 Done. Step 1: the settings `workspace.brand.*` with their limits and defaults (`platform/server-core/src/config/brand.ts`), the pack's `shape` and `font` contexts and what follows a brand's color (`tools/tokens.mjs`, `google/tokens/`). Step 2: Admin › Account › Brand (`modules/admin/client/brand.tsx`), which wears the draft as its preview and cannot save a color the server measures as unreadable. The example runs as `apps/api/src/brand.test.ts` (HTTP and MCP, SQLite and PostgreSQL) and `tests/brand.spec.ts` (the page).
 
+## U5–U9: Regions, components, organization choice, multi-palette themes, and the Slack pack
+
+See [docs/design/interface-packs.md](../docs/design/interface-packs.md) and [decision 0107](../docs/decisions/0107-interface-packs-slack-and-organization-choice.md) for the complete technical design and per-package briefs:
+
+- **U5**: Google pack visual & geometric baseline (`tests/interface-baseline.spec.ts`).
+- **U6**: Persistent `AppShell` + declarative `<PageSurface>`, `@layer` cascade, scoped drag vars, and full U1 color-literal sweep.
+- **U7a & U7b**: Performance-first component layer (Base UI + native `<select>` with `base-select`), core app migration, and removal of `@material/web` & unused `lucide-react`.
+- **U8**: Standalone `pnpm features` pack install, O(1) lazy pack boot, `workspace.interface.{pack,theme,palette}`, Admin › Account › Interface, `account.appearance.*`, `chat.message`, and `tests/perf/ui-shell.mts`.
+- **U9**: Standalone `@open-workspace/interface-slack` (default Blue + `slate`/`emerald`/`plum` Light/Dark), multi-pack token tooling, `docs/ui/slack/`, and dual-pack E2E regression.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../AGENTS.md#several-agents-at-once) asks for.

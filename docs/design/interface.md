@@ -132,9 +132,9 @@ Three steps, matching the three kinds of extension the architecture keeps apart 
 | Pack | A package installed with the deployment | Everything in sections 3 to 6 | In the deployment; an organization chooses among the installed packs |
 | Client of its own | The public client API and the embedded entries | Everything on the screen | Outside the workspace's client |
 
-**Who chooses** (the owner, 2026-11-20). The deployment installs packs. An organization decides which of them its people are offered and which one they start with. A person may change to another of the offered packs for themselves, and that choice is theirs alone.
+**Who chooses** ([decision 0107](../decisions/0107-interface-packs-slack-and-organization-choice.md), superseding 2026-11-20). The deployment installs packs independently (`pnpm features`). An organization's administrator chooses which installed layout pack the organization wears so collaborating teams share one spatial layout; a person changes only comfort settings (`workspace.interface.theme` for light/dark and, unless locked by the organization, `workspace.interface.palette` for the color preset).
 
-**Which comes second** (the owner, 2026-11-20). The second pack follows Microsoft 365. It waits until the default suite, the one that follows Google Workspace, is complete.
+**Which comes second** ([decision 0107](../decisions/0107-interface-packs-slack-and-organization-choice.md), superseding 2026-11-20). The second pack follows Slack's layout (with a default Blue palette plus curated Light/Dark presets) in Phase 1, proving the full two-tier page region contract. Microsoft 365 (U3, with command ribbons and a top-left waffle Suite Bar) stays in Phase 2 and builds on U6, U7b, and U8. See [interface-packs.md](interface-packs.md).
 
 A brand is applied while the page runs, as custom properties over the pack's tokens, so it needs no build. A value a brand may not set is not offered: a company can make the product its own, and cannot make it unreadable.
 
@@ -165,8 +165,13 @@ There is one interface, Google's. Since U2 it is installed as a pack (`interface
 | --- | --- | --- |
 | U1 Tokens | The semantic token set; every color, font, radius and control height in the four stylesheets and in the Univer theme comes from it; a dark set to prove it; the contrast check | Nothing. It changes stylesheets only and can run beside W1 |
 | U2 The Google pack | Commands apart from their arrangement; the three frames with their places; today's interface as the first `InterfacePack` | W1 |
-| U3 A second pack | A pack that follows Microsoft 365, with a ribbon where Google has a menu bar and one toolbar, which proves the contract holds; the organization's choice of packs and the person's | U2, and the default suite complete |
+| U3 A second pack | A pack that follows Microsoft 365, with a ribbon where Google has a menu bar and one toolbar, and a top-left waffle Suite Bar | U6, U7b, U8 |
 | U4 Brand | A company's brand as organization configuration, with its page in Admin | W6 |
+| U5 Google baseline | Visual screenshots, computed styles, and bounding-box geometry snapshots guarding the Google pack | Nothing |
+| U6 Page regions & `@layer` | Persistent outer `AppShell` + declarative `<PageSurface>`, CSS `@layer`, scoped drag vars, and full U1 color-literal cleanup | U5 |
+| U7a & U7b Component layer | Performance-first headless components (Base UI + native `<select>` with `base-select`), core app migration, and full `@material/web` removal | U5, U6 |
+| U8 Pack choice & O(1) boot | Independent `pnpm features` pack install, lazy O(1) loader, `workspace.interface.{pack,theme,palette}`, Admin Interface UI, `account.appearance.*`, `chat.message`, and `tests/perf/ui-shell.mts` | U5, U6 |
+| U9 Slack pack | Standalone `@open-workspace/interface-slack` (default Blue + `slate`/`emerald`/`plum` Light/Dark), multi-pack tokens, `docs/ui/slack/`, and full dual-pack E2E | U6, U7b, U8 |
 
 ## Open
 

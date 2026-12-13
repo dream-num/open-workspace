@@ -6,7 +6,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | | |
 | --- | --- |
-| Work packages | U1 to U4, in the [roadmap](../docs/roadmap.md) |
+| Work packages | U1 to U9, in the [roadmap](../docs/roadmap.md) ([decision 0107](../docs/decisions/0107-interface-packs-slack-and-organization-choice.md)) |
 | Requirements | MOD-01, MOD-02, EXT-01, EXT-02, EXT-10 |
 | Read first | [A replaceable interface](../docs/design/interface.md), [the default client's reference](../docs/ui/README.md) |
 | Depends on | `platform/client-core` |
@@ -55,8 +55,14 @@ Every interface pack lives in `interfaces/<pack>/` as a workspace package (`@ope
 | --- | --- | --- |
 | U1 | The semantic token set; the stylesheets and the Univer theme take every color, font, radius and control height from it; a dark set; the contrast check | in progress |
 | U2 | Commands apart from their arrangement; the three frames; today's interface as the pack `google` | done: the contract (`skin.parts` for lazy component skins included), the command catalog with its check, the three frames with their places, the skin's list with its check, Google's frames, shell, home and chunk-loaded component stylesheets, and Google's arrangement of the launcher, product home drawer and Drive's sidebar and New menu are built and verified in Chrome with unchanged E2E tests and a 4.3 KB gzip entry script |
-| U3 | A second pack, which follows Microsoft 365; the organization's choice among installed packs, and the person's | planned |
+| U3 | Microsoft 365 pack (Fluent UI 2 ribbon + top-left waffle Suite Bar), building on U6, U7b, and U8 | planned (Phase 2) |
 | U4 | A company's brand as organization configuration, with its page in Admin | done: name, logo, mark, color, font, corner shape and navigation links. The sign-in page, a density, light or dark by default, and reordering or hiding the workspace's own entries are not part of it (the last is U2's arrangement) |
+| U5 | Google pack visual screenshots and computed-style/geometry baseline | in progress |
+| U6 | Two-tier page regions (`AppShell` + `<PageSurface>`), CSS `@layer` cascade, scoped drag vars, and full U1 color-literal sweep | in progress |
+| U7a | Performance-first component layer (`ui/*` subpaths, Base UI + native `<select>` with `base-select`) | in progress |
+| U7b | Core app migration to component layer + full `@material/web` and unused `lucide-react` removal | in progress |
+| U8 | Independent `pnpm features` pack install, O(1) lazy boot, `workspace.interface.{pack,theme,palette}`, Admin Interface UI, `account.appearance.*`, `chat.message`, `tests/perf/ui-shell.mts` | in progress |
+| U9 | Standalone Slack pack (`interfaces/slack`, Blue default + multi-palette Light/Dark, multi-pack token tooling, `docs/ui/slack/`) | in progress |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
 

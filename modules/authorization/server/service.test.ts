@@ -158,9 +158,12 @@ test("ordinary reads resolve the current memberships referenced by the file and 
   const resource = file("budget");
   const parentGrant = { resource: "plans", type: resource.type, grantedBy: "ada", grantedAt: 1, role: "manager" as const };
   assert.equal((await authorization.check(as("ada"), resource, "read")).owner, true);
+  assert.deepEqual(await authorization.sharedWith(as("bob"), resource.type), []);
   assert.deepEqual(consulted, []);
   await repository.putGrant("acme", { ...parentGrant, subject: { kind: "group", id: "finance" } });
   assert.equal((await authorization.check(as("bob"), resource, "read")).role, "manager");
+  assert.deepEqual(consulted.splice(0), ["group"]);
+  assert.deepEqual(await authorization.sharedWith(as("bob"), resource.type), ["plans"]);
   assert.deepEqual(consulted.splice(0), ["group"]);
   await repository.removeGrant("acme", resource.type, "plans", { kind: "group", id: "finance" });
   await repository.putGrant("acme", { ...parentGrant, subject: { kind: "chat.conversation", id: "room" } });

@@ -12,6 +12,10 @@ export function memoryAccess(): AccessRepository {
       return state.grants.filter((grant) => grant.workspace === workspace && grant.type === type && resources.includes(grant.resource))
         .sort((left, right) => left.grantedAt - right.grantedAt || subjectKey(left.subject).localeCompare(subjectKey(right.subject))).map((grant) => copy(strip(grant)));
     },
+    async grantedKinds(workspace, type, kinds) {
+      return kinds.filter(kind => state.grants.some(grant =>
+        grant.workspace === workspace && grant.type === type && grant.subject.kind === kind));
+    },
     async granted(workspace, type, subjects) {
       return [...new Set(state.grants.filter((grant) => grant.workspace === workspace && grant.type === type && subjects.some((subject) => sameSubject(subject, grant.subject)))
         .map((grant) => grant.resource))].sort();

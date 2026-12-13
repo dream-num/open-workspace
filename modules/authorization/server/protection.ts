@@ -73,8 +73,16 @@ export function protectionOf(options: ProtectionOptions) {
   }
 
   async function protectedAmong(workspace: string, type: string, placements: Map<string, Placement>): Promise<Set<string>> {
-    const all = new Set((await repository.protections(workspace, type)).map((entry) => entry.id));
     const among = new Set<string>();
+    if (!placements.size) return among;
+    // A single entry needs only its ancestors. Keep full catalog reads independent of tree depth.
+    if (placements.size === 1) {
+      for (const [id, placement] of placements) {
+        if ((await repository.protections(workspace, type, chainOf(id, placement))).length) among.add(id);
+      }
+      return among;
+    }
+    const all = new Set((await repository.protections(workspace, type)).map((entry) => entry.id));
     if (!all.size) return among;
     for (const [id, placement] of placements) if (chainOf(id, placement).some((entry) => all.has(entry))) among.add(id);
     return among;

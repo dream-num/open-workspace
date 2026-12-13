@@ -31,6 +31,8 @@ export interface SettingRow {
 export interface AccessRepository {
   /** The grants on these resources of a type. */
   grants(workspace: string, type: string, resources: string[]): Promise<GrantRow[]>;
+  /** Which candidate kinds have any grants on this type in this workspace. */
+  grantedKinds(workspace: string, type: string, kinds: Subject["kind"][]): Promise<Subject["kind"][]>;
   /** The resources of a type granted to any of these subjects. */
   granted(workspace: string, type: string, subjects: Subject[]): Promise<string[]>;
   /** Every grant that names this subject, across the types of resource, for listing what it was given (K6). */

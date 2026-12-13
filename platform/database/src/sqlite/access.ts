@@ -1,3 +1,4 @@
+import type { Subject } from "@open-workspace/core/access";
 import type { AccessRepository } from "@open-workspace/authorization-server/repository";
 import {
   administeredColumns, grantRow, partColumns, partRow, protectedPlaceRow, settingRow, subjectColumns, type GrantDbRow, type PartDbRow, type ProtectedPlaceDbRow, type SettingDbRow,
@@ -34,6 +35,9 @@ export function sqliteAccess(database: SqliteDatabase): AccessRepository {
       return (sql(`SELECT * FROM grants WHERE workspace_id = ? AND resource_type = ? AND resource_id IN (${marks(resources.length)})
       ORDER BY granted_at, subject_kind, subject_id`).all(workspace, type, ...resources) as GrantDbRow[]).map(grantRow);
     },
+    grantedKinds: (workspace, type, kinds) => (sql(`SELECT value AS kind FROM json_each(?)
+      WHERE EXISTS (SELECT 1 FROM grants WHERE workspace_id = ? AND resource_type = ? AND subject_kind = value)`)
+      .all(JSON.stringify(kinds), workspace, type) as { kind: Subject["kind"] }[]).map(row => row.kind),
     granted: (workspace, type, subjects) => {
       if (!subjects.length) return [];
       const clauses = subjects.map(() => "(subject_kind = ? AND subject_id = ?)").join(" OR ");

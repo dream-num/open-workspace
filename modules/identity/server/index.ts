@@ -2,6 +2,7 @@ import { personInPerson, startingLists } from "@open-workspace/core/agent-delega
 import { translateSettings } from "@open-workspace/core/configuration";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import settingsZhCN from "./settings.zh-CN.ts";
+import type { WorkspaceSummary } from "@open-workspace/core/organization";
 import { CAPABILITIES, contextFor, type Capability, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { SETUP_PROBES } from "@open-workspace/server-core/setup";
 import { principalSetup } from "@open-workspace/server-core/setup-session";
@@ -726,9 +727,8 @@ export function accounts(config: Config, repository: AccountsRepository, members
    * Whether a session has outlived the maximum of the organization it works in (ENT-011, ADP-001), or that cannot be
    * told now. An installation console's session is the machine's own and is not an organization's to bound.
    */
-  async function outlived(holder: SessionHolder, now: number) {
+  async function outlived(holder: SessionHolder, now: number, workspace: string | undefined) {
     if (installation || holder.signedInAt === undefined) return false;
-    const workspace = chosen(await memberships.of(holder.user.id), holder.workspace)?.id;
     // An administrator's sign-out of this person from the organization ends every session of theirs that began at or
     // before it, once it works there (ADP-003). Where that cannot be read, nobody is let in on the session.
     let signedOutAt: number | undefined;
@@ -746,11 +746,11 @@ export function accounts(config: Config, repository: AccountsRepository, members
    * organization it works in requires of this person, where the session did not present one. Only an account of the
    * workspace's own is asked; the set-up link's session makes the administrator first.
    */
-  async function owedBy(holder: SessionHolder, now: number, organization?: string): Promise<OwedAnswer> {
+  async function owedBy(holder: SessionHolder, now: number, organization?: string, active?: WorkspaceSummary[]): Promise<OwedAnswer> {
     if (installation || !own || holder.method === "provider" || holder.method === "setup") return undefined;
     const accountSince = await repository.ownAccountSince(holder.user.id);
     if (accountSince === undefined) return undefined;
-    const organizations = await memberships.of(holder.user.id);
+    const organizations = active ?? await memberships.of(holder.user.id);
     // The organization the session works in, or the one an app is approved for from it (B1 of #1055's review).
     const workspaceId = organization ?? chosen(organizations, holder.workspace)?.id;
     if (!workspaceId) return undefined;
@@ -764,19 +764,22 @@ export function accounts(config: Config, repository: AccountsRepository, members
     return found && !found.owed ? found.holder : undefined;
   }
   /** A request's session, with what it still owes: for the steps that enroll what is owed, and for telling the page. */
-  async function sessionOf(request: IncomingMessage | undefined): Promise<{ holder: SessionHolder & { token: string }; owed?: OwedAnswer } | undefined> {
-    const holder = await liveSession(request);
-    if (!holder) return undefined;
-    const owed = await owedBy(holder, Date.now());
-    return owed ? { holder, owed } : { holder };
+  async function sessionOf(request: IncomingMessage | undefined) {
+    const session = await liveSession(request);
+    if (!session) return undefined;
+    const owed = await owedBy(session.holder, Date.now(), undefined, session.active);
+    return { ...session, owed };
   }
   /** The session a request's cookie names, unless it ended or outlived its organization's longest. */
-  async function liveSession(request: IncomingMessage | undefined): Promise<(SessionHolder & { token: string }) | undefined> {
+  async function liveSession(request: IncomingMessage | undefined) {
     if (!request || foreign(request)) return undefined;
     const token = readCookie(request.headers.cookie, sessionCookie);
     const now = Date.now();
     let holder = token ? await repository.session(sessionId(token), now) : undefined;
-    const over = holder ? await outlived(holder, now) : false;
+    // Select the same organization for expiry, sign-in requirements and this request's principal.
+    // Installation admission below can change membership, so it always reads again after admission.
+    const active = holder && !installation ? await memberships.of(holder.user.id) : undefined;
+    const over = holder ? await outlived(holder, now, active && chosen(active, holder.workspace)?.id) : false;
     if (holder && token && over) {
       // Signing in again is asked for: the session ends, and the page finds nobody signed in. Where the organization's
       // longest could not be read the session is kept and nobody is let in on it for this call (ADP-001).
@@ -788,11 +791,11 @@ export function accounts(config: Config, repository: AccountsRepository, members
     if (installation && holder && !(await memberships.of(holder.user.id)).length) {
       await memberships.admit({ user: holder.user, emailVerified: false, administrator: await repository.isAdministrator(holder.user.id) }, Date.now());
     }
-    return holder && token ? { ...holder, token } : undefined;
+    return holder && token ? { holder: { ...holder, token }, active } : undefined;
   }
-  async function principalOf(holder: SessionHolder) {
+  async function principalOf(holder: SessionHolder, active?: WorkspaceSummary[]) {
     const { user } = holder;
-    const workspaces = await memberships.of(user.id);
+    const workspaces = active ?? await memberships.of(user.id);
     // The deployment's administrators administer it as well (ENV-05).
     const principal: Principal = {
       user, kind: "person", scopes: await repository.isAdministrator(user.id) ? ["read", "write", "admin"] : ["read", "write"],
@@ -916,9 +919,10 @@ export function accounts(config: Config, repository: AccountsRepository, members
         if (principal.workspace) await requireEncrypted(principal.workspace.id, request);
         return Object.assign(principal, { [principalTransport]: observed });
       }
-      const holder = await holderOf(request);
-      if (!holder) return undefined;
-      const { principal } = await principalOf(holder);
+      const found = await sessionOf(request);
+      if (!found || found.owed) return undefined;
+      const { holder } = found;
+      const { principal } = await principalOf(holder, found.active);
       // A set-up session makes the administrator and nothing else: the pipeline and every route hold it to that (FR1).
       if (await selfKept?.setupSession(holder)) return Object.assign(principal, { [principalSetup]: { workspace: principal.workspace?.id ?? DEFAULT_WORKSPACE, sessionId: sessionId(holder.token) }, [principalTransport]: observed });
       if (principal.workspace) await requireEncrypted(principal.workspace.id, request);
@@ -932,14 +936,14 @@ export function accounts(config: Config, repository: AccountsRepository, members
       const found = await sessionOf(request);
       // Signed in, and the organization requires more: enforce encrypted transport before leaking owed-step state.
       if (found?.owed) {
-        const { principal } = await principalOf(found.holder);
+        const { principal } = await principalOf(found.holder, found.active);
         if (principal.workspace) await requireEncrypted(principal.workspace.id, request);
         const owed = found.owed === "unknown" ? undefined : await selfKept?.owedView(found.holder, found.owed);
         return { principal: null, methods: methods(), ...(owed ? { owed } : {}) };
       }
       const holder = found?.holder;
       if (!holder) return { principal: null, methods: methods() };
-      const { principal, workspaces } = await principalOf(holder);
+      const { principal, workspaces } = await principalOf(holder, found.active);
       if (principal.workspace) await requireEncrypted(principal.workspace.id, request);
       return { principal, methods: methods(), workspaces, invitations: await memberships.invitations(holder, Date.now()) };
     },

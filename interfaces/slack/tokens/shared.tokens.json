@@ -1069,6 +1069,39 @@
         "hex": "#1c1f23"
       }
     },
+    "call-stage": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.0666667,
+          0.0745098,
+          0.0901961
+        ],
+        "hex": "#111317"
+      }
+    },
+    "call-control": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.1686275,
+          0.1803922,
+          0.2
+        ],
+        "hex": "#2b2e33"
+      }
+    },
+    "call-danger": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.8784314,
+          0.1176471,
+          0.3529412
+        ],
+        "hex": "#e01e5a"
+      }
+    },
     "preview-control-hover": {
       "$value": {
         "colorSpace": "srgb",

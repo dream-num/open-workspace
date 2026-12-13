@@ -180,9 +180,9 @@
 .me-home { border: 0; background: var(--ow-color-primary); color: var(--ow-color-on-primary); }
 .me-home:hover { box-shadow: var(--ow-elevation-control); }
 
-/* The call, as measured in docs/ui/meet.md ("The stage and the bar"): var(--ow-color-preview-stage), tiles with a 24px radius, a shared
-   screen with 8px, and the bar's buttons 48px high on var(--ow-color-preview-control). */
-.mc { position: fixed; inset: 0; display: flex; flex-direction: column; background: var(--ow-color-preview-stage); color: var(--ow-color-on-preview-stage); }
+/* The call, as measured in docs/ui/meet.md ("The stage and the bar"): var(--ow-color-call-stage), tiles with a 24px radius, a shared
+   screen with 8px, and the bar's buttons 48px high on var(--ow-color-call-control). */
+.mc { position: fixed; inset: 0; display: flex; flex-direction: column; background: var(--ow-color-call-stage); color: var(--ow-color-on-preview-stage); }
 .mc-banner { padding: 8px 16px; background: var(--ow-color-preview-control-hover); color: var(--ow-color-on-preview-stage); text-align: center; }
 .mc-banner-warn { background: var(--ow-color-on-error-container); }
 .mc-sound { margin-inline-start: 12px; border: 0; background: transparent; color: var(--ow-palette-primary-200); font-weight: 500 !important; }
@@ -259,8 +259,8 @@
 .mc-divider { width: 1px; height: 16px; background: var(--ow-color-on-surface-muted); }
 .mc-controls { display: flex; align-items: center; gap: 8px; }
 .mc-button, .mc-round, .mc-leave { display: grid; place-items: center; height: 48px; border: 0; color: var(--ow-palette-neutral-200); }
-.mc-button { width: 56px; border-radius: 24px; background: var(--ow-color-preview-control); }
-.mc-round { width: 48px; border-radius: 50%; background: var(--ow-color-preview-control); }
+.mc-button { width: 56px; border-radius: 24px; background: var(--ow-color-call-control); }
+.mc-round { width: 48px; border-radius: 50%; background: var(--ow-color-call-control); }
 .mc-button:hover:not(:disabled), .mc-round:hover:not(:disabled) { background: var(--ow-color-preview-outline); }
 .mc-button.off { background: var(--ow-color-error); color: var(--ow-palette-neutral-0); }
 /* The audio and video groups: an 88×48 "^" settings half on var(--ow-color-preview-group), the 48×48 control joined at its right end (docs/ui/meet.md, Control bar). */
@@ -279,8 +279,8 @@
 .mc-button.on { border-radius: 12px; background: var(--ow-palette-primary-200); color: var(--ow-palette-primary-800); }
 .mc-button.on:hover:not(:disabled) { background: var(--ow-palette-primary-200); }
 .mc-round.on { background: var(--ow-palette-primary-200); color: var(--ow-color-preview-stage); }
-.mc-leave { width: 72px; border-radius: 24px; background: var(--ow-color-error); color: var(--ow-palette-neutral-0); }
-.mc-leave:hover { background: var(--ow-color-error); }
+.mc-leave { width: 72px; border-radius: 24px; background: var(--ow-color-call-danger); color: var(--ow-palette-neutral-0); }
+.mc-leave:hover { background: var(--ow-color-call-danger); }
 .mc-end { display: inline-flex; align-items: center; justify-content: center; height: 36px; padding: 0 12px; border: 1px solid color-mix(in srgb, var(--ow-color-error-container) 55%, transparent); border-radius: 18px; background: color-mix(in srgb, var(--ow-color-error) 18%, transparent); color: var(--ow-color-error-container); font: 500 12px/18px var(--ow-font-family-display); white-space: nowrap; }
 .mc-end:hover:not(:disabled) { border-color: var(--ow-color-error); background: var(--ow-color-error); color: var(--ow-palette-neutral-0); }
 .mc-more { position: relative; }

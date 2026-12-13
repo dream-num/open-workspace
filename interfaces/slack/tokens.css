@@ -143,6 +143,9 @@
   --ow-color-preview-outline: var(--ow-palette-neutral-500);
   --ow-color-preview-control: #222529;
   --ow-color-preview-group: #1c1f23;
+  --ow-color-call-stage: #111317;
+  --ow-color-call-control: #2b2e33;
+  --ow-color-call-danger: #e01e5a;
   --ow-color-preview-control-hover: #2f3339;
   --ow-color-preview-hover: rgb(229 231 235 / 0.12);
   --ow-color-preview-video: var(--ow-palette-neutral-1000);

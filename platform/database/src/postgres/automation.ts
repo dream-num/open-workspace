@@ -27,6 +27,20 @@ import { repositoryOf, withTransactionReads, type PostgresDatabase } from "./dat
 const places = (columns: string) => columns.split(", ").map((_column, index) => `$${index + 1}`).join(", ");
 const updates = (columns: string, keys: string[]) => columns.split(", ").filter((column) => !keys.includes(column)).map((column) => `${column} = excluded.${column}`).join(", ");
 
+// Only operations scoped by workspace can join a partitioned run transition.
+function runWorkspace(method: string, [first]: readonly unknown[]): string | undefined {
+  switch (method) {
+    case "documentFlow":
+    case "documentRun":
+    case "cancelRequestWaits":
+      return first as string;
+    case "putDocumentFlow":
+    case "addDocumentRun":
+    case "putDocumentRun":
+      return (first as { workspace: string }).workspace;
+  }
+}
+
 export function postgresAutomation(database: PostgresDatabase): AutomationRepository {
   const store = repositoryOf<AutomationRepository>(database, {
     async addMentionTask(on, task) {
@@ -227,6 +241,9 @@ export function postgresAutomation(database: PostgresDatabase): AutomationReposi
     },
     settleWait: async (on, id, state, at, body, by) => ((await on.query("UPDATE automation_waits SET state = $1, settled_at = $2, body = $3, settled_by = $4 WHERE id = $5 AND state = 'pending'",
       [state, at, body === undefined ? null : JSON.stringify(body), by ? JSON.stringify(by) : null, id])).rowCount ?? 0) > 0,
+    async cancelRequestWaits(on, workspace, run, at) {
+      await on.query("UPDATE automation_waits SET state = 'cancelled', settled_at = $1 WHERE workspace_id = $2 AND run_id = $3 AND kind = 'request' AND state = 'pending'", [at, workspace, run]);
+    },
 
 
     documentFlows: async (on, workspace) => (await on.query<DocumentFlowRow>("SELECT * FROM automation_documents WHERE workspace_id = $1 ORDER BY created_at, id", [workspace])).rows.map(documentFlowRow),
@@ -478,7 +495,7 @@ export function postgresAutomation(database: PostgresDatabase): AutomationReposi
     async pruneIncomingWebhookReplays(on, cutoffAt) {
       return (await on.query("DELETE FROM automation_incoming_webhook_replays WHERE expires_at <= $1", [cutoffAt])).rowCount ?? 0;
     },
-  }, { lock: "automation", readJoins: ["documentFlow", "documentRun"] });
+  }, { lock: "automation", partOf: runWorkspace, readJoins: ["documentFlow", "documentRun"] });
   return {
     ...store,
     claimConnectionUsage: (workspace, connectionId, departmentId, month, limit, at) =>

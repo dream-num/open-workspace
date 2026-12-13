@@ -88,6 +88,7 @@ export function sqliteAutomation(database: SqliteDatabase): AutomationRepository
   const waitOf = sql("SELECT * FROM automation_waits WHERE run_id = ? AND step_key = ?");
   const waitById = sql("SELECT * FROM automation_waits WHERE workspace_id = ? AND id = ?");
   const settleWait = sql("UPDATE automation_waits SET state = ?, settled_at = ?, body = ?, settled_by = ? WHERE id = ? AND state = 'pending'");
+  const cancelRequestWaits = sql("UPDATE automation_waits SET state = 'cancelled', settled_at = ? WHERE workspace_id = ? AND run_id = ? AND kind = 'request' AND state = 'pending'");
   const tableWatch = sql("SELECT * FROM automation_table_watches WHERE workspace_id = ? AND flow_id = ?");
   const tableWatches = sql("SELECT * FROM automation_table_watches WHERE workspace_id = ? AND file_id = ? ORDER BY armed_at, flow_id");
   const putTableWatch = sql(`INSERT INTO automation_table_watches (${watchColumns}) VALUES (${places(watchColumns)})
@@ -222,6 +223,7 @@ export function sqliteAutomation(database: SqliteDatabase): AutomationRepository
       return (database.prepare(`SELECT * FROM automation_waits WHERE ${where.join(" AND ")} ORDER BY created_at DESC, id DESC LIMIT ?`).all(...values as never[], limit) as WaitRow[]).map(waitRow);
     },
     settleWait: (id, state, at, body, by) => settleWait.run(state, at, body === undefined ? null : JSON.stringify(body), by ? JSON.stringify(by) : null, id).changes > 0,
+    cancelRequestWaits(workspace, run, at) { cancelRequestWaits.run(at, workspace, run); },
 
 
     documentFlows: (workspace) => (documentFlows.all(workspace) as DocumentFlowRow[]).map(documentFlowRow),

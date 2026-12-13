@@ -239,20 +239,29 @@ export function startRunner(options: RunnerOptions) {
 
   const eventOf = (run: DocumentRun) => ({ id: run.id, flow: run.flow, revision: run.revision });
 
-  /** Queues a run that is kept: its task runs it as its actor and preserves validated inbound traceparent across async worker hops. */
-  async function queueIn(store: AutomationRepository, run: DocumentRun, key: string, requester = runContext(run), like?: string) {
+  /** Keep the run and its outbox event before competing for the last queue slot. Admission failure rolls back all three. */
+  async function queueIn(store: AutomationRepository, run: DocumentRun, key: string, requester = runContext(run), options: { start?: boolean; like?: string } = {}) {
     const validatedTraceparent = parseTraceparent(requester.traceparent)?.raw;
+    const queued: DocumentRun = { ...run, task: randomUUID(), state: "queued" };
+    if (options.start) {
+      if (!await store.addDocumentRun(queued)) throw new WorkspaceError("conflict", "That run was started already.");
+    } else {
+      await store.putDocumentRun(queued);
+    }
+    await events.publish(runContext(run, undefined, validatedTraceparent), flowEvents.queued.type, eventOf(queued), { subject: run.id });
     // An organization's run is the service account's work, whoever of its administrators started or resumed it.
     const as = run.actor.kind === "service" ? taskContext(run, undefined, validatedTraceparent) : requester;
     const task = await tasks.enqueue(
       EXECUTE,
       { run: run.id, ...(validatedTraceparent ? { traceparent: validatedTraceparent } : {}) },
       as,
-      { idempotencyKey: key, priority: run.mode === "test" ? "interactive" : "batch", ...(like ? { like } : {}) },
+      { id: queued.task, idempotencyKey: key, priority: run.mode === "test" ? "interactive" : "batch", like: options.like },
     );
-    const queued = { ...run, task: task.id, state: "queued" as const };
-    await store.putDocumentRun(queued);
-    await events.publish(runContext(run, undefined, validatedTraceparent), flowEvents.queued.type, eventOf(queued), { subject: run.id });
+    // A retry under the same key can resolve to a task already kept.
+    if (task.id !== queued.task) {
+      queued.task = task.id;
+      await store.putDocumentRun(queued);
+    }
     return { run: queued, task };
   }
 
@@ -279,20 +288,19 @@ export function startRunner(options: RunnerOptions) {
       const { error: _error, endedAt: _endedAt, reason: _reason, ...rest } = latest;
       // It goes on as its task ran, whoever ended the wait: a run an app started stays the app's, and its next step
       // is asked about as the app's (section 13, item 3 of the agent permissions).
-      return queueIn(store, rest, `${latest.id}:wake:${latest.task}`, runContext(rest), latest.task);
+      return queueIn(store, rest, `${latest.id}:wake:${latest.task}`, runContext(rest), { like: latest.task });
     });
   }
 
   async function start(run: DocumentRun, requester: ExecutionContext) {
-    return repository.atomically(async (store) => {
+    return repository.atomically(run.workspace, async (store) => {
       if (run.mode === "live" && run.actor.kind === "service") {
         const active = await store.documentFlow(run.workspace, run.flow, "share");
         if (run.reviewActivation && (!active?.enabled || active.activeRevision !== run.revision || active.enabledBy?.id !== run.actor.id || active.service?.reviewActivation !== run.reviewActivation))
           throw new WorkspaceError("conflict", "The report delivery changed before the proposal was queued.");
         run = { ...run, reviewActivation: active?.service?.reviewActivation };
       }
-      if (!await store.addDocumentRun(run)) throw new WorkspaceError("conflict", "That run was started already.");
-      return queueIn(store, run, `${run.id}:start`, requester);
+      return queueIn(store, run, `${run.id}:start`, requester, { start: true });
     });
   }
 
@@ -332,7 +340,7 @@ export function startRunner(options: RunnerOptions) {
     // An employee's proposal affects only that delivery. Only failures need the latest pause settings.
     const trackFailures = run.mode === "live" && !run.reportProposer;
     const limits = trackFailures && state === "failed" ? await options.limits(run.workspace) : undefined;
-    await repository.atomically(async (store) => {
+    await repository.atomically(run.workspace, async (store) => {
       await store.putDocumentRun(ended);
       const type = state === "done" ? flowEvents.completed.type : state === "failed" ? flowEvents.failed.type : state === "cancelled" ? flowEvents.cancelled.type : undefined;
       if (type) await events.publish(runContext(run, run.id), type, eventOf(ended), { subject: run.id });
@@ -340,7 +348,7 @@ export function startRunner(options: RunnerOptions) {
       // A run that ended waits for no request any more: what its steps waited for is settled with it, since nothing
       // else ends a request's wait but the request's decision, which a run that ended no longer needs.
       if (state === "done" || state === "failed" || state === "cancelled") {
-        for (const wait of await store.waits(run.workspace, { kind: "request", state: "pending", run: run.id, limit: 500 })) await store.settleWait(wait.id, "cancelled", now());
+        await store.cancelRequestWaits(run.workspace, run.id, now());
       }
       if (state === "waiting" && awaiting) {
         await events.publish(runContext(run, run.id), durableEvents.awaiting.type, {
@@ -451,7 +459,7 @@ export function startRunner(options: RunnerOptions) {
         return { state: (await end(kept, "failed", { code: "unauthenticated", message: refused, hint: `An administrator can turn ${kept.actor.name} on again in Admin › Security, or turn the flow on as another account; then resume the run.` })).state };
       }
       let run: DocumentRun = { ...kept, state: "running", task: task.id };
-      await repository.atomically(async (store) => {
+      await repository.atomically(run.workspace, async (store) => {
         await store.putDocumentRun(run);
         if (kept.state === "queued") await events.publish(runContext(run, run.id), flowEvents.started.type, eventOf(run), { subject: run.id });
       });

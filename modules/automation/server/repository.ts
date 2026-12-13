@@ -591,6 +591,7 @@ export interface AutomationRepository {
   waits(workspace: string, filter: { kind?: RunWait["kind"]; state?: RunWait["state"]; eventType?: string; run?: string; flow?: string; before?: { at: number; id: string }; limit: number }): Promise<RunWait[]>;
   /** Ends a wait that is still pending: answers whether this call ended it. Two answers at once end it once. */
   settleWait(id: string, state: "received" | "expired" | "cancelled", at: number, body?: unknown, by?: { id: string; name: string; agent?: { id: string; name: string } }): Promise<boolean>;
+  cancelRequestWaits(workspace: string, run: string, at: number): Promise<void>;
 
   /** What a flow that starts on a table has seen of it (F4). */
   tableWatch(workspace: string, flow: string): Promise<TableWatch | undefined>;
@@ -683,6 +684,8 @@ export interface AutomationRepository {
   /** Prunes expired replay deduplication rows whose `expiresAt <= cutoffAt`. */
   pruneIncomingWebhookReplays(cutoffAt: number): Promise<number>;
 
+  /** A run transition confined to one organization. Other changes still take the whole store. */
+  atomically<T>(workspace: string, change: (store: AutomationRepository) => Promise<T>): Promise<T>;
   atomically<T>(change: (store: AutomationRepository) => Promise<T>): Promise<T>;
 }
 

@@ -66,6 +66,12 @@ The five [SQLite adapters](src/sqlite/collaboration.ts) share `collaboration.sql
 
 The same-engine migration helpers upgrade the SDK's own schema versions. The Exchange service exports document content. Neither supplies the missing whole-store inventory and restore. A future transfer must verify original revisions, deletion markers, comment generations, worktree state and file hashes after restore. Until the SDK supplies that path, the two conversion commands examine tables for the presence of data in a read-only SQLite snapshot. Only SQLite internals and the SDK schema-version bookkeeping are excluded. The existing same-engine backup restores the complete file with its object data.
 
+## Flow transitions and queue limits (FLW-032, FLW-053, W14)
+
+PostgreSQL orders run creation, execution start and completion by organization using the partition locks of decision 0068. The repository names the workspace of each statement allowed in those transactions. Other changes still take the whole Automation store. The same ordering covers a run's pending request waits and the failure streak of its Flow. SQLite keeps its single writer.
+
+Tasks join the publishing transaction. Publishers from different stores or organizations can therefore race for the same last slot. Each insertion on PostgreSQL takes the queue's admission lock before reserving its key. The next statement counts both the queue and the organization's waiting tasks on one snapshot. A refusal rolls back the run, outbox event and task together. Workers can continue taking committed tasks while admission is in progress.
+
 ## Writer admission (RT1)
 
 Before acquiring a connection, each process admits up to four writers for a single declared partition. A smaller pool reserves room for a reader and, when possible, an unrelated writer. Each successor rejoins the global queue at its tail on commit or rollback. Multi-part and whole-store transactions still enter the ordinary queue. PostgreSQL takes the same ordered locks in every case. [Decision 0101](../../docs/decisions/0101-chat-live-delivery.md) describes the cursor constraint.

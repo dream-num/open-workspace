@@ -5,12 +5,18 @@ import pg from "pg";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import type { WorkspaceFile } from "@open-workspace/core/files";
 import { isWorkspaceError } from "@open-workspace/core/errors";
+import { flowEvents } from "@open-workspace/automation-server/flows";
+import { startRunner } from "@open-workspace/automation-server/runner";
+import { createRegistry } from "@open-workspace/server-core/capabilities";
+import { createEvents } from "@open-workspace/server-core/events";
+import { createTasks } from "@open-workspace/server-core/tasks";
 import type { TaskRecord } from "@open-workspace/server-core/tasks/repository";
 import { workspaceMigrations } from "../schema/index.ts";
 import type { Migration } from "../schema/migration.ts";
 import { startTestPostgres, type TestPostgres } from "../testing/postgres.ts";
 import { postgresAccess } from "./access.ts";
 import { postgresAccounts } from "./accounts.ts";
+import { postgresAutomation } from "./automation.ts";
 import { defaultSpaceSettings } from "@open-workspace/chat-contracts";
 import type { StoredConversation } from "@open-workspace/chat-server/repository";
 import { postgresChat } from "./chat.ts";
@@ -157,6 +163,77 @@ const space = (workspace: string, id: string, version = 1): StoredConversation =
 const withOther = async (database: PostgresDatabase) => {
   await database.pool.query("INSERT INTO workspaces (id, name, created_at, created_by) VALUES ('other', 'Other', 1, 'test')");
 };
+
+test("postgres: Flow transitions run across organizations and remain ordered with whole-store changes (FLW-032, FLW-053)", { timeout: LIMIT }, async () => {
+  const { database } = await fresh();
+  await withOther(database);
+  const flows = postgresAutomation(database);
+  const held = gate(), entered = gate();
+  const first = flows.atomically("default", async store => {
+    await store.putDocumentFlow({ id: "f", workspace: "default", owner: { id: "ada", name: "Ada" }, name: "First", createdAt: 1, enabled: false });
+    entered.open();
+    await held.opened;
+  });
+  await entered.opened;
+  const same = flows.atomically("default", store => store.documentFlow("default", "f"));
+  try {
+    const other = flows.atomically("other", store => store.documentFlow("other", "f"));
+    assert.equal(await pending(other, 2000), false);
+    assert.equal(await other, undefined);
+    assert.ok(await pending(same));
+    await assert.rejects(flows.atomically("other", tx => tx.documentRun("default", "r")), /part "default"/);
+    await assert.rejects(flows.atomically("other", tx => tx.scheduledDocuments()), /whole of the store/);
+    const whole = flows.atomically(store => store.documentFlow("default", "f"));
+    assert.ok(await pending(whole));
+    held.open();
+    assert.equal((await whole)?.name, "First");
+  } finally {
+    held.open();
+    await first;
+  }
+  assert.equal((await same)?.name, "First");
+});
+
+test("postgres: concurrent Flow starts share the last queue slot and roll back the refused run and event (FLW-053)", { timeout: LIMIT }, async () => {
+  const { database } = await fresh();
+  await withOther(database);
+  const repository = postgresAutomation(database);
+  const queue = postgresTasks(database);
+  const outbox = postgresOutbox(database);
+  const tasks = createTasks({ repository: queue });
+  tasks.defineQueue({ name: "automation", concurrency: 2, organizationShare: 1, maxWaiting: 1, maxWaitingPerOrganization: 1, timeoutMs: 1000 });
+  const events = createEvents({ outbox, tasks });
+  events.declare("automation", Object.values(flowEvents));
+  const runner = startRunner({ repository, tasks, events, registry: createRegistry(), blocked: async () => [],
+    limits: async () => ({ runsPerDay: 30, steps: 50, loop: 20, aiSteps: 0, pauseAfterFailedRuns: 0, pauseAfterFailingDays: 0 }) });
+  const held = gate(), entered = gate();
+  const first = repository.atomically("default", async () => {
+    await tasks.enqueue("automation.run.execute", { run: "first" }, {
+      workspace: "default", actor: { id: "ada", name: "Ada", kind: "person" }, scopes: ["read", "write"], requestId: "first", channel: "http",
+    });
+    entered.open();
+    await held.opened;
+  });
+  await entered.opened;
+  const run = { id: "second", workspace: "other", actor: { id: "bea", name: "Bea" }, mode: "live" as const,
+    state: "queued" as const, flow: "f", revision: 1, at: 10, correlationId: "second" };
+  const refused = runner.start(run, runner.runContext(run));
+  try {
+    assert.ok(await pending(refused));
+  } finally {
+    held.open();
+    await first;
+  }
+  await assert.rejects(refused, error => isWorkspaceError(error) && error.code === "rate_limited");
+  assert.equal(await repository.documentRun("other", run.id), undefined);
+  assert.deepEqual(await outbox.undispatched(10), []);
+  const [accepted] = await queue.list({ queue: "automation", limit: 2 });
+  assert.equal(await queue.waiting("automation"), 1);
+  await tasks.cancel(accepted.id);
+  const retry = await runner.start(run, runner.runContext(run));
+  assert.equal((await repository.documentRun("other", run.id))?.task, retry.task.id);
+  assert.deepEqual((await outbox.undispatched(10)).map(entry => entry.type), [flowEvents.queued.type]);
+});
 
 test("postgres: Chat's transactions of two organizations do not wait for each other; those of one organization take turns (CAT-27)", { timeout: LIMIT }, async () => {
   const { database } = await fresh();

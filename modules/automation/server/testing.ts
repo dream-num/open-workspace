@@ -266,6 +266,18 @@ export function automationRepositoryContract(name: string, make: () => Automatio
     assert.deepEqual(await store.waitOf("r1", "/do/0/w1"), hold("w1", { state: "expired", settledAt: 500 }));
     assert.deepEqual((await store.waits("default", { state: "pending", limit: 10 })).map((entry) => entry.id), ["w2"]);
 
+    // Ending one run leaves settled requests, other runs and other organizations alone.
+    for (const wait of [hold("pending"), hold("received"), hold("later", { run: "r2" }), hold("elsewhere", { workspace: "other" })]) {
+      await store.addWait({ ...wait, kind: "request" });
+    }
+    await store.settleWait("received", "received", 510);
+    await store.atomically("default", tx => tx.cancelRequestWaits("default", "r1", 520));
+    assert.deepEqual(await store.wait("default", "pending"), hold("pending", { kind: "request", state: "cancelled", settledAt: 520 }));
+    assert.equal((await store.wait("default", "received"))?.state, "received");
+    assert.equal((await store.wait("default", "later"))?.state, "pending");
+    assert.equal((await store.wait("other", "elsewhere"))?.state, "pending");
+    assert.deepEqual(await store.wait("default", "w2"), listen);
+
     // A step keeps what it waits for and the failure its catch took; an organization's flow keeps whom it runs as and who chose that.
     const step: StepRecord = { run: "r1", key: "/do/1/approve", position: 2, pointer: "/do/1/approve", name: "approve", iteration: [], state: "waiting", attempt: 1,
       awaiting: { for: "decision", reason: "Waiting for Bob to approve.", until: 900, decision: "w3", approvers: [{ id: "bob", name: "Bob" }] } };

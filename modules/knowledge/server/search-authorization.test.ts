@@ -15,6 +15,7 @@ import type { IndexQuery, KnowledgeRepository, StoredBitemporalFact } from "./re
 import { hybrid } from "./ranker.ts";
 import { knowledgeService } from "./service.ts";
 import { passageSources } from "./sources.ts";
+import { workspaceSearch } from "./workspace-search.ts";
 
 const reader: ExecutionContext = {
   workspace: "acme", actor: { id: "ada", name: "Ada", kind: "person" }, role: "member", scopes: ["read"], channel: "http", requestId: "search",
@@ -96,6 +97,67 @@ function fixture(resources: ResourceRef[], withLabels = true) {
   const graph = knowledgeGraph({ store: repository, sources: types, visiblePassages: index.visible, ontology: ontologyOf([]), off, extractionTypes: off });
   return { index, bitemporal, calls, queries, authorization };
 }
+
+test("live search shares settings within each response and rechecks distinct connections after reopening", async () => {
+  const { port, queries } = passageSources();
+  const type = "mail.message";
+  const hits = Array.from({ length: 8 }, (_, i) => {
+    const connection = i % 2 ? "work" : "personal";
+    return { ...passage(file(String(i), type)), key: "body",
+      places: [{ ...file("inbox", "mail.mailbox"), source: { connection, id: "inbox" } }] };
+  });
+  let blocked = "", reads = 0, moduleChecks = 0;
+  const scopes: string[] = [];
+  port.registerQuery(type, {
+    module: "mail",
+    async search() { return { hits }; },
+    async get(_context, resource) { return hits[Number(resource.id)]; },
+    async getMany(_context, refs) {
+      reads++;
+      blocked = "personal";
+      return new Map(refs.map(ref => [ref.id, hits[Number(ref.resource.id)]]));
+    },
+  });
+  const service = workspaceSearch(fixture([]).index, queries, () => Buffer.from("secret"),
+    async () => { moduleChecks++; return new Set<string>(); },
+    async (_workspace, _module, places) => {
+      if (!places.length) return true;
+      const connection = places[0].source!.connection;
+      scopes.push(connection);
+      return blocked !== connection;
+    }, async () => []);
+  const page = await service.search({ type, query: "Revenue" }, reader);
+  assert.deepEqual(page.passages.map(hit => hit.resource.id), ["1", "3", "5", "7"]);
+  assert.equal(reads, 1);
+  assert.equal(moduleChecks, 3, "initial discovery and two groups of four");
+  assert.deepEqual(scopes, ["personal", "work", "personal", "work", "personal", "work"]);
+  blocked = "work";
+  await assert.rejects(service.get(page.passages[0].id, reader), missing);
+});
+
+test("individual live reads recheck their place after each original arrives", async () => {
+  const { port, queries } = passageSources();
+  const type = "mail.message";
+  const hits = ["1", "2"].map(id => ({ ...passage(file(id, type)), key: "body", places: [file("inbox", "mail.mailbox")] }));
+  let opening = false, postChecks = 0;
+  port.registerQuery(type, {
+    module: "mail",
+    async search() { return { hits }; },
+    async getMany() { return undefined; },
+    async get(_context, resource) {
+      opening = true;
+      return hits.find(hit => hit.resource.id === resource.id);
+    },
+  });
+  const service = workspaceSearch(fixture([]).index, queries, () => Buffer.from("secret"),
+    async () => new Set<string>(), async (_workspace, _module, places) => {
+      if (opening && places.length) return ++postChecks === 1;
+      return true;
+    }, async () => []);
+  const page = await service.search({ type, query: "Revenue" }, reader);
+  assert.deepEqual(page.passages.map(hit => hit.resource.id), ["1"]);
+  assert.equal(postChecks, 2);
+});
 
 test("delegated searches check live labels on current, archived and missing versions and their facts", async () => {
   const { index, bitemporal, calls } = fixture([file("public"), file("secret")]);

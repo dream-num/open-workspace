@@ -6,6 +6,8 @@ W7 delivers source events to a subscriber which schedules W14 tasks with the wor
 
 Local calendars, task lists, personal address books, published sites and ready transcripts use the same index (SRC-002a). Contact identities include the address book owner. The original readers still open earlier citations and answer occurrence-specific calendar queries. Mail and Google coexistence calendars stay live. Ordinary queries use the index for local passages so the live reader cannot add a second copy of the same result.
 
+A live search can share identical organization settings within one provider response. Each group of final checks reads the settings again. Separate connections and places stay separate. Product readers still check each original for the caller, and opening a citation starts a fresh read.
+
 The query segments words with the supplied language, fetches ranked candidates from one organization and checks their current readable revisions in batches. It returns a continuation only after finding another visible result. The signed continuation belongs to the caller, organization and query.
 
 Indexing and semantic queries call the organization's `knowledge.embedding` use through Models. The private-connections setting defaults to enabled and applies to every fallback and retry. The queue checks the connection and current source revision again before releasing text. The index stores each vector with the actual connection and model that answered. Search compares only vectors from the same connection, model and dimension, and keeps lexical results available when no permitted model answers. A change to the model, its connection or the organization's privacy setting schedules a paged backfill.

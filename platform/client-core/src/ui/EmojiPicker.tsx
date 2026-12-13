@@ -1,5 +1,6 @@
 import { useT } from "../i18n";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { composing } from "../text";
 import { useSession } from "../account";
 import { emojiProvider, type EmojiPickerProps } from "../emoji";
 import "./emoji-picker.css";
@@ -33,6 +34,20 @@ function useComponent<T>(load: (() => Promise<T>) | undefined) {
 export function EmojiPicker(props: EmojiPickerProps) {
   const session = useSession();
   const Picker = useComponent(emojiProvider(session)?.loadPicker);
+  const { onClose, trigger } = props;
+  // Escape can arrive before the lazy picker mounts. The loaded provider handles its own keys.
+  useLayoutEffect(() => {
+    if (Picker) return;
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || composing(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+      trigger.current?.focus();
+    };
+    document.addEventListener("keydown", escape, true);
+    return () => document.removeEventListener("keydown", escape, true);
+  }, [Picker, onClose, trigger]);
   if (session === undefined || Picker === undefined) return null;
   return Picker ? <Picker {...props}/> : <BasicPicker {...props}/>;
 }
@@ -58,16 +73,8 @@ function BasicPicker({ trigger, onPick, onClose }: EmojiPickerProps) {
       const target = event.target as Node;
       if (!panel.current?.contains(target) && !trigger.current?.contains(target)) onClose();
     };
-    const escape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
-      onClose();
-      trigger.current?.focus();
-    };
     document.addEventListener("mousedown", away);
-    document.addEventListener("keydown", escape, true);
-    return () => { document.removeEventListener("mousedown", away); document.removeEventListener("keydown", escape, true); };
+    return () => document.removeEventListener("mousedown", away);
   }, [onClose, trigger]);
   return <div ref={panel} className="ow-emoji-picker" role="dialog" aria-label={t("workspace.emoji")}>
     {emoji.map((each) => <button key={each} type="button" aria-label={each} onClick={() => onPick(each)}>{each}</button>)}

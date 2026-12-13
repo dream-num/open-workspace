@@ -685,3 +685,44 @@ test("postgres: concurrent organization and config transactions that cross-read 
   const [, orgResult] = await Promise.all([configTx, orgTx]);
   assert.deepEqual(orgResult, { limit: "50", count: 0 });
 });
+
+test("postgres: configuration snapshots overlap but hold settings and membership writers until the last read", { timeout: LIMIT }, async () => {
+  const { database, url } = await fresh();
+  const first = postgresConfig(database);
+  const other = await openPostgres(url, workspaceMigrations);
+  opened.push(other);
+  const second = postgresConfig(other);
+  const entered = gate();
+  const release = gate();
+  const snapshot = first.readSnapshot!(async store => {
+    await store.listAt({ organization: "default" });
+    entered.open();
+    await release.opened;
+    return store.listAt({ organization: "default" });
+  });
+  await entered.opened;
+  try {
+    const simultaneous = second.readSnapshot!(store => store.listExceptionOrders("default"));
+    assert.equal(await pending(simultaneous, 2000), false);
+    assert.deepEqual(await simultaneous, []);
+    const writer = second.atomically(store => store.put({
+      scope: "organization", scopeId: "default", key: "name", value: '"Team"', lock: null, version: 1, changedBy: "ada", changedAt: 1,
+    }));
+    const membership = postgresOrganization(other).atomically(store => store.members("default"));
+    assert.ok(await pending(writer));
+    assert.ok(await pending(membership));
+    release.open();
+    assert.deepEqual(await snapshot, []);
+    await Promise.all([writer, membership]);
+    const read = () => first.readSnapshot!(store => store.listAt({ organization: "default" }));
+    assert.equal((await read())[0].value, '"Team"');
+    await assert.rejects(first.readSnapshot!(() => first.remove("organization", "default", "name")));
+    assert.equal((await read())[0].value, '"Team"');
+    await first.atomically(async store => {
+      await store.remove("organization", "default", "name");
+      assert.deepEqual(await read(), [], "a snapshot inside a change sees its transaction's writes");
+    });
+  } finally {
+    release.open();
+  }
+});

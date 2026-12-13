@@ -59,8 +59,8 @@ export interface ConfigurationService extends ConfigReader {
   /** The value in effect, for the module that owns the setting. A secret's is read with `secret`. */
   value<T extends ConfigValue>(key: string, at?: ConfigContext): Promise<T | undefined>;
   secret(key: string, at?: ConfigContext): Promise<string | undefined>;
-  /** Read several settings from one snapshot across all supplied places. */
-  snapshot(at: ConfigContext): Promise<ConfigReader>;
+  /** Read one snapshot across the supplied places. A restricted reader accepts only the named keys. */
+  snapshot(at: ConfigContext, keys?: readonly string[]): Promise<ConfigReader>;
   /** Checks a change as `change` would and says what it would bring about, without keeping it. */
   preview(key: string, scope: ConfigScope, at: ConfigContext, request: ChangeRequest): Promise<EffectiveSetting>;
   change(key: string, scope: ConfigScope, at: ConfigContext, request: ChangeRequest, context?: ExecutionContext): Promise<StoredSettingState>;
@@ -573,10 +573,18 @@ export function createConfiguration(options: {
     ...readerOf(repository),
     definitions: () => [...byKey.values()].map(publicDefinition),
     definition: (key) => { const definition = byKey.get(key); return definition && publicDefinition(definition); },
-    async snapshot(at) {
-      return repository.atomically(async (store) => {
-        const hasGroup = [...byKey.values()].some((d) => d.scopes.includes("group"));
-        const hasDept = [...byKey.values()].some((d) => d.scopes.includes("department"));
+    async snapshot(at, keys) {
+      // A single listAt statement already gives a consistent snapshot for settings independent of membership.
+      const allowed = keys && new Set(keys);
+      const definitions = keys ? keys.flatMap(key => {
+        const definition = known(key);
+        return definition.repeatInterval ? [definition, known(definition.repeatInterval.fallbackMinutes)] : [definition];
+      }) : [...byKey.values()];
+      const hasGroup = definitions.some(d => d.scopes.includes("group"));
+      const hasDept = definitions.some(d => d.scopes.includes("department"));
+      const full = hasGroup || hasDept;
+
+      const read = async (store: Pick<ConfigRepository, "listAt" | "listExceptionOrders">) => {
         const groups = hasGroup ? await groupsAt(at, true) : [];
         const depts = hasDept ? await departmentsAt(at, true) : [];
         const places: ConfigPlaces = { organization: at.organization, installation: at.installation, user: at.user };
@@ -596,7 +604,18 @@ export function createConfiguration(options: {
           async (target) => target.organization === at.organization && target.user === at.user && target.department === at.department ? depts : [],
           async (org, key) => org === at.organization ? orderMap.get(key) : undefined,
         );
-      });
+      };
+      const reader = full
+        ? await (repository.readSnapshot ? repository.readSnapshot(read) : repository.atomically(read))
+        : await read(repository);
+      if (!allowed) return reader;
+      const check = (key: string) => {
+        if (!allowed.has(key)) throw new Error(`Setting ${key} was not requested in this snapshot.`);
+      };
+      return {
+        async resolve(key, at, below) { check(key); return reader.resolve(key, at, below); },
+        async stored(key, scope, at) { check(key); return reader.stored(key, scope, at); },
+      };
     },
     async value(key, at = {}) {
       const definition = known(key);

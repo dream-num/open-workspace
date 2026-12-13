@@ -10,7 +10,10 @@ import { useLiveEvents } from "./live";
 import { refreshLocalization, useLocalizationPreferences } from "./localization";
 import { ancestry, isContainer, isTrashed, type WorkspaceFile } from "./model";
 import { errorText, filePath, AppsLauncherButton, HeaderStatusWidgets, HelpTrigger } from "./shell";
+import { INTERFACE_CHANGED_EVENT } from "@open-workspace/core/interface";
 import { AccountMenu } from "./AccountMenu";
+import { persistOrgPack, reconcileSessionInterface } from "./boot";
+import { applyPalette, currentPack, packDescriptor } from "./interface";
 import { AttentionHost } from "./AttentionHost";
 import { EmergencyStopBanner } from "./EmergencyStopBanner";
 import { FeedbackHost } from "./feedback/FeedbackHost";
@@ -28,6 +31,7 @@ import { catalogPublished } from "@open-workspace/core/language-packs";
 
 // The editor shell loads with the first file that needs it (with the pack's editor skin), and the sign-in page only where people sign in.
 const EditorShell = lazy(() => Promise.all([import("./editor/Editor"), loadSkinPart("editor")]).then(([module]) => module));
+const LazyThemeButton = lazy(() => import("./AppearanceControl").then((module) => ({ default: module.ThemePopoverButton })));
 const SignIn = lazy(() => import("./SignIn"));
 const SignInOwed = lazy(() => import("./SignInOwed"));
 const NoOrganization = lazy(() => import("./NoOrganization"));
@@ -104,10 +108,12 @@ function WorkspaceAccountPlace() {
 function WorkspaceAppShell({
   fallbackMode,
   currentAppId,
+  extraBanner,
   children,
 }: {
   fallbackMode: "workspace" | "file";
   currentAppId?: string;
+  extraBanner?: ReactNode;
   children: ReactNode;
 }) {
   const meta = useShellMeta();
@@ -118,12 +124,13 @@ function WorkspaceAppShell({
     <Shell
       mode={mode}
       currentAppId={activeAppId}
-      banner={<EmergencyStopBanner/>}
+      banner={<><EmergencyStopBanner/>{extraBanner}</>}
       panels={<PanelButtons/>}
       status={<HeaderStatusWidgets/>}
       help={<WorkspaceHelpPlace/>}
       apps={activeAppId ? <AppsLauncherButton current={activeAppId}/> : undefined}
       account={<WorkspaceAccountPlace/>}
+      theme={<Suspense fallback={null}><LazyThemeButton/></Suspense>}
       aside={<PanelHost/>}
       overlays={<><AttentionHost/><FeedbackHost/><TooltipHost/></>}
     >
@@ -182,6 +189,36 @@ function WorkspacePage({ route }: { route: string }) {
     return () => { rebrand.current = undefined; stop(); };
   }, [scope, brand]);
   useLiveEvents(brand?.events ?? [], () => rebrand.current?.(), () => rebrand.current?.());
+
+  // Reconcile the booted pack & appearance with the signed-in session (reloads cleanly across differing-pack orgs — AC2/AC17).
+  const sessionOrgId = who?.principal?.workspace?.id;
+  const sessionInterface = who?.interface;
+  useEffect(() => {
+    if (!sessionInterface) return;
+    reconcileSessionInterface(sessionOrgId, sessionInterface);
+  }, [sessionOrgId, sessionInterface]);
+
+  // Live organization interface pack changes broadcast a non-blocking, deferrable reload banner (AC9).
+  const [pendingPackName, setPendingPackName] = useState<string>();
+  useLiveEvents(known ? [INTERFACE_CHANGED_EVENT] : [], (event) => {
+    const data = event.data as { pack?: string; palette?: string; paletteLocked?: boolean } | undefined;
+    if (!data) return;
+    if (data.pack) persistOrgPack(data.pack, sessionOrgId);
+    if (data.pack && data.pack !== currentPack()?.id) {
+      setPendingPackName(packDescriptor(data.pack)?.name ?? data.pack);
+    } else if (data.palette) {
+      applyPalette(data.palette, { locked: Boolean(data.paletteLocked) });
+    }
+  });
+  const interfaceReloadBanner = pendingPackName ? (
+    <div className="ow-ui-banner ow-interface-reload" data-tone="info" role="status" aria-live="polite" data-testid="interface-reload-banner">
+      <div className="ow-ui-banner-body">{t("workspace.interface.packChanged", { pack: pendingPackName })}</div>
+      <div className="ow-ui-banner-actions">
+        <button type="button" className="ow-ui-btn" data-variant="filled" data-size="sm" onClick={() => location.reload()}>{t("workspace.interface.reloadNow")}</button>
+        <button type="button" className="ow-ui-btn" data-variant="text" data-size="sm" onClick={() => setPendingPackName(undefined)}>{t("workspace.interface.later")}</button>
+      </div>
+    </div>
+  ) : undefined;
 
   const reloading = useRef<() => void>(undefined);
   useEffect(() => {
@@ -310,7 +347,7 @@ function WorkspacePage({ route }: { route: string }) {
     // An editor is made for one form factor, so turning the phone into a desktop opens the file again.
     const View = viewFor(kind, form) ?? EditorShell;
     return (
-      <WorkspaceAppShell fallbackMode="file" currentAppId={fileApp?.id}>
+      <WorkspaceAppShell fallbackMode="file" currentAppId={fileApp?.id} extraBanner={interfaceReloadBanner}>
         <Suspense fallback={<main className="message" role="status">{kind.editor && t("workspace.loadingEditor")}</main>}>
           <View key={`${file.id}:${form}`} file={file} files={all} back={back} {...(returnTo ? { returnTo } : {})}/>
         </Suspense>
@@ -325,7 +362,7 @@ function WorkspacePage({ route }: { route: string }) {
   const inAccountShell = Boolean(shown.account?.(who?.principal?.workspace));
   const pageNode = <Page key={shown.id} app={shown} route={route} files={all}/>;
   return (
-    <WorkspaceAppShell fallbackMode="workspace" currentAppId={shown.id}>
+    <WorkspaceAppShell fallbackMode="workspace" currentAppId={shown.id} extraBanner={interfaceReloadBanner}>
       {PageIdentity && <PageIdentity>{identity =>
         <TabTitle title={identity ? `${appIdentityName(shown, identity)} - Open ${appName(shown)}` : tabTitle}/>
       }</PageIdentity>}

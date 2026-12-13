@@ -8,7 +8,8 @@
   "exports": {
     ".": "./manifest.tsx",
     "./pages": "./pages.ts",
-    "./brand-page": "./brand-page.ts"
+    "./brand-page": "./brand-page.ts",
+    "./interface-page": "./interface-page.ts"
   },
   "dependencies": {
     "@open-workspace/client-core": "workspace:*",
@@ -33,6 +34,11 @@
         "export": "brandPage",
         "from": "./brand-page",
         "order": 6
+      },
+      {
+        "export": "interfacePage",
+        "from": "./interface-page",
+        "order": 7
       }
     ]
   }

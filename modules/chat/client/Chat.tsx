@@ -1,6 +1,8 @@
 import { chatPlace, chatRoute, DEFAULT_QUICK_REACTIONS, normalizeQuickReactions, type ChatInvitationView, type ChatPerson, type ChatSectionView, type ConversationView, type EphemeralPolicy } from "@open-workspace/chat-contracts";
 import { snippet } from "@open-workspace/chat-contracts/text";
+import { CHAT_MESSAGE_PRESENTATION } from "@open-workspace/core/interface";
 import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
+import { registerPresentationOption, usePresentation } from "@open-workspace/client-core/interface";
 import { AgentAvatar } from "@open-workspace/client-core/AgentAvatar";
 import { appById, appName, turnedOff, type AppIdentity, type AppPageProps } from "@open-workspace/client-core/apps";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
@@ -35,11 +37,15 @@ import { BrowseSpaces, EmptyPanel, HomeList, MentionsList, SearchView, StarredVi
 interface BuiltinCollapsed { agents: boolean; direct: boolean; spaces: boolean }
 const OPEN_SECTIONS: BuiltinCollapsed = { agents: false, direct: false, spaces: false };
 
+// Presentation option declared by Chat (U8-5, AC7): default "bubble" or "flat" (flat message rows).
+registerPresentationOption(CHAT_MESSAGE_PRESENTATION, ["bubble", "flat"], "bubble");
+
 type Status = { configured: boolean; ready: boolean; reason?: string; notificationPauseMinutes?: number[]; ephemeral?: EphemeralPolicy; hasMailbox?: boolean; hasTasks?: boolean; quickReactions?: string[] } | { missing: string };
 
 export default function Chat({ app, route, files }: AppPageProps) {
   const t = useT();
   const locale = useLocale();
+  const messagePresentation = usePresentation(CHAT_MESSAGE_PRESENTATION, "bubble");
   const who = useSession();
   const me = who?.principal?.user.id ?? "";
   const workspace = who?.principal?.workspace?.id;
@@ -602,7 +608,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
       {sectionDialog && <SectionDialog section={sectionDialog.section} assignConversation={sectionDialog.assignConversation} onClose={() => setSectionDialog(undefined)} onSaved={() => { setSectionDialog(undefined); load(); }}/>}
     </>}
   >
-      <div className="ch-content">
+      <div className="ch-content" data-presentation-message={messagePresentation}>
         {place.view === "agent" ? privateConversation || <EmptyPanel text={t("chat.agentUnavailable")}/>
           : place.view === "task" ? <TaskView key={JSON.stringify([storage.scope, place.conversation, place.id, membershipVersion])} conversation={place.conversation} id={place.id} me={me}/>
           : place.view === "conversation" ? <Conversation key={JSON.stringify([storage.scope, place.conversation, membershipVersion])} storage={storage} id={place.conversation} thread={place.thread} message={place.message} ask={place.ask} me={me} catalog={files} translation={offered ? { automatic: offered.automatic.value } : undefined}

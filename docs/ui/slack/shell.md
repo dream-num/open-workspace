@@ -1,0 +1,34 @@
+# Slack pack shell & layout templates (measured 2026-12-13)
+
+Measured on `app.slack.com` at `1440×900` and `1024×768`, plus responsive phone breakpoint `390×844`.
+
+## Outer `AppShell` geometry
+
+| Region | Measured value | Notes |
+| --- | --- | --- |
+| Full-width top bar (`.ow-slack-bar`) | **`40px`** height (`--ow-frame-top: 40px`) | Full viewport width across all `workspace` and `file` routes; tinted by `--ow-color-chrome` / `--ow-color-on-chrome`. |
+| Centered search box | **`28px`** height, max **`643px`** at `1440px` (`427px` at `1024px`) | Hosts the active page's `barSearch` region; translucent pill on chrome (`border-radius: 6px`). |
+| Top-bar actions (`panels`, `status`, `help`) | **`28×28px`** triggers, `8px` spacing | Placed inline-end of centered search (`8px` from right edge); `help` (`?`) anchored furthest end. |
+| Left navigation rail (`.ow-slack-rail`) | **`70px`** width (`--ow-frame-start: 70px`) | Persistent across `workspace` routes; collapsible in `file` mode (with device-local persistence) via top-bar toggle. |
+| Rail workspace badge | **`36×36px`**, `8px` radius | Displays organization brand mark or workspace mark at top of rail. |
+| Rail navigation items | **`52×56px`** (`52×68px` two-line) with **`36×36px`** icon tile (`8px` radius) | Uses `railIconStyle: "monochrome"` so icons maintain >= 4.5:1 contrast across every chrome palette; labels clamp to 2 lines with tooltip on overflow. |
+| Rail footer (`.ow-slack-rail-foot`) | Three **`36×36px`** controls (`theme`, `apps`, `account`) with `12–16px` gap | Anchored to bottom of the `70px` rail. |
+| Outer chrome gutter | **`4px`** inline-end and block-end (`padding: 0 4px 4px 0`) | Creates the characteristic dark/tinted chrome frame surrounding the rounded workspace sheet. |
+| Sidebar-to-content seam | **`0px`** flush seam | Translucent `--ow-color-chrome-container` sidebar sits flush against the crisp `6px`-rounded `--ow-color-surface` content sheet. |
+| Global `aside` (`PanelHost`, e.g. Copilot) | Separate **`6px`-rounded** card with **`4px` chrome gap** | Width controlled via `--ow-aside-width` scoped to `.ow-app` (zero `:root` recalc during resize). Inner page panes (Chat Thread, Contact Profile) split inside the white sheet with a `1px` hairline divider instead. |
+
+## Four canonical page templates (`S1`–`S4`)
+
+| Template | Structure | Corner radii | Primary consumers |
+| --- | --- | --- | --- |
+| **S1** Standard Sidebar + Sheet | `70px` rail + `240–260px` sidebar (`49px` header) flush (`0px`) against content sheet (`49px` header ± `38px` tabs) | Outer shell `6px`; inner seam `0px` | Chat, Drive, Office/Media/Sites homes, Meet lobby, Contacts, Calendar, Admin, Decisions, Flows, Account pages |
+| **S2** Wide Master-Detail | `70px` rail + `340–360px` preview sidebar + detail sheet | Same as S1 | Chat DMs, Mail wide inbox |
+| **S3** No-Sidebar Full-Width (`--no-sidebar`) | `70px` rail + full-width sheet (`sidebar` omitted) | All 4 corners `6px` (`4px` chrome gutter on end/bottom) | Notifications (Activity), Groups, Approvals (tab-driven), Company Home, Forms Home, Requests |
+| **S4** File / Task Sheet (`mode="file"`) | `40px` bar + collapsible `70px` rail + full-width `6px`-rounded sheet; outer shell owns `panels` and `account` (`fileFrameOwnsWorkspacePlaces: false`) | All 4 corners `6px` | Office editors (Docs/Sheets/Slides/Bases/Boards/PDF), Drive viewer, Image editor, Sites editor, Forms builder, Flow/Skill files, Meet green room, Admin full-page tasks |
+
+## Responsive rules
+
+- **Narrow desktop (`1024px–1280px`):** Rail remains `70px`; standard sidebar narrows cleanly from `260px` to `228px`; if an inner secondary pane (Thread) opens alongside a wide sidebar, primary collapses gracefully with a back trigger.
+- **Phone (`<= 767px`, verified at `390×844`):** Persistent `70px` rail collapses into a top-bar menu drawer (`.ow-slack-drawer`), `--ow-frame-start: 0px`, chrome gutter drops to `0px`, and the content sheet fills the full viewport width cleanly.
+- **`immersive` & `outside` modes:** Full-screen Meet calls (`mode="immersive"`), published Sites, Sign-in, Forms Respond, and Help Centre (`mode="outside"`) render zero Slack bar or rail chrome.
+- **`@media print`:** Top bar, rail, sidebar, and `aside` hide completely so printed documents render clean white paper.

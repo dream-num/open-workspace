@@ -266,6 +266,44 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-removed { font-style: italic; color: var(--ow-color-on-surface-variant); }
 .ch-recalled { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 8px; overflow-wrap: anywhere; }
 .ch-message.own .ch-recalled { justify-content: flex-end; }
+
+/* Flat message presentation (U8-5, AC7): left-aligned rows for both own & other messages with 36px rounded-square avatars and top-right hover actions. */
+[data-presentation-message="flat"] .ch-message,
+[data-presentation-message="flat"] .ch-message.own {
+  grid-template-columns: 36px minmax(0, 1fr);
+  gap: 10px;
+  padding: 6px 20px;
+}
+[data-presentation-message="flat"] .ch-message.own > .ch-gutter { display: flex; }
+[data-presentation-message="flat"] .ch-message .ch-gutter img,
+[data-presentation-message="flat"] .ch-message .ch-gutter .avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--ow-radius-sm);
+}
+[data-presentation-message="flat"] .ch-message.own > .ch-body { justify-self: stretch; max-width: 100%; }
+[data-presentation-message="flat"] .ch-message.own .ch-head,
+[data-presentation-message="flat"] .ch-message.own .ch-reactions,
+[data-presentation-message="flat"] .ch-message.own .ch-recalled,
+[data-presentation-message="flat"] .ch-message.own .ch-cards { justify-content: flex-start; }
+[data-presentation-message="flat"] .ch-bubble,
+[data-presentation-message="flat"] .ch-message.own .ch-bubble {
+  width: auto;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  margin-inline-start: 0;
+}
+[data-presentation-message="flat"] .ch-message.own .ch-emoji-only { margin-inline-start: 0; }
+[data-presentation-message="flat"] .ch-message .ch-actions,
+[data-presentation-message="flat"] .ch-message:not(.own) .ch-actions {
+  top: -16px;
+  inset-inline: auto 16px;
+}
+[data-presentation-message="flat"] .ch-actions-pill {
+  border-radius: var(--ow-radius-sm);
+  padding: 2px;
+}
 .ch-reedit { padding: 0 4px; border: 0; border-radius: var(--ow-radius-4); background: transparent; color: var(--ow-color-primary); font-style: normal; font-weight: var(--ow-font-weight-medium); }
 .ch-reedit:hover { background: var(--ow-color-primary-hover); text-decoration: underline; }
 .ch-edited { font-size: var(--ow-font-size-12); color: var(--ow-color-on-surface-variant); }

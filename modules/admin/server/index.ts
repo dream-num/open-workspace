@@ -11,6 +11,7 @@ import { MINIMUM_GROUP_SIZE_SETTING_KEY, validateMinimumGroupSize } from "@open-
 import { ADMIN_PRIVILEGES, ADMIN_ROLE_REPOSITORY, grantedAdminPrivilege, isUnrestrictedOrgAdmin, type AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
 import { CONFIGURATION, placesOf, type ChangeRequest, type ConfigContext, type ConfigurationService } from "@open-workspace/server-core/config/service";
+import { INSTALLED_INTERFACES } from "@open-workspace/server-core/config/interface";
 import { AUDIT_LOG, noteAudit } from "@open-workspace/server-core/audit";
 import { EVENTS, type Events } from "@open-workspace/server-core/events";
 import { IDENTITY } from "@open-workspace/server-core/identity";
@@ -25,6 +26,7 @@ import { TASKS } from "@open-workspace/server-core/tasks";
 import { INDEXING_CONTROLS } from "@open-workspace/server-core/knowledge";
 import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
 import { BRAND_AREA, brandChanged, brandService } from "./brand.ts";
+import { ADMIN_INTERFACE_RESOURCE, appearanceChanged, interfaceChanged, interfaceService } from "./interface.ts";
 import { indexingCapabilities } from "./indexing.ts";
 import { workCapabilities } from "./work.ts";
 import { accessCapabilities } from "./access.ts";
@@ -536,7 +538,7 @@ export const admin: ServerModule = {
     id: "admin", version: "0.1.0", platform: PLATFORM_API, essential: true,
     requires: [CONFIGURATION, SETUP_REPOSITORY],
     provides: [SETUP, AIOPS_SIGNAL_INGESTION_PORT],
-    optional: [{ ...IDENTITY, lookup: "on-use" }, { ...CAPABILITIES, lookup: "on-use" }, FEATURE_SUITES, PRODUCT_FEEDBACK_REPOSITORY, TASKS, AUDIT_LOG, EVENTS, LOCALIZATION, MEMBERSHIPS, ADMIN_PRIVILEGES, ADMIN_ROLE_REPOSITORY, MINIMUM_GROUP_SIZE, INDEXING_CONTROLS, BLOB_STORAGE, AUTHORIZATION, ACCESS_REASONS, SERVER_SKILLS, SETUP_PROBES, DATA_EXPORT_REPOSITORY, DATA_EXPORTERS, EXPORT_IMPORT_REPOSITORY, { ...DRIVE_IMPORT_PORT, lookup: "on-use" }, { ...CALENDAR_IMPORT_PORT, lookup: "on-use" }, { ...CONTACTS_IMPORT_PORT, lookup: "on-use" }, SECURITY_ALERT_REPOSITORY, AIOPS_REPOSITORY, AIOPS_BACKUP_STATUS_PORT, { ...AIOPS_AUTOMATION_HEALTH_PORT, lookup: "on-use" }, { ...AIOPS_MODELS_HEALTH_PORT, lookup: "on-use" }, { ...MODELS, lookup: "on-use" }, NOTIFICATIONS, POSTURE_SIGNALS, RETENTION_PORT, STORAGE_QUOTA_PORT, SERVICE_LABELS, MONITORING_HEALTH, REGION_POLICY],
+    optional: [{ ...IDENTITY, lookup: "on-use" }, { ...CAPABILITIES, lookup: "on-use" }, FEATURE_SUITES, PRODUCT_FEEDBACK_REPOSITORY, TASKS, AUDIT_LOG, EVENTS, LOCALIZATION, MEMBERSHIPS, ADMIN_PRIVILEGES, ADMIN_ROLE_REPOSITORY, MINIMUM_GROUP_SIZE, INDEXING_CONTROLS, BLOB_STORAGE, AUTHORIZATION, ACCESS_REASONS, SERVER_SKILLS, SETUP_PROBES, DATA_EXPORT_REPOSITORY, DATA_EXPORTERS, EXPORT_IMPORT_REPOSITORY, { ...DRIVE_IMPORT_PORT, lookup: "on-use" }, { ...CALENDAR_IMPORT_PORT, lookup: "on-use" }, { ...CONTACTS_IMPORT_PORT, lookup: "on-use" }, SECURITY_ALERT_REPOSITORY, AIOPS_REPOSITORY, AIOPS_BACKUP_STATUS_PORT, { ...AIOPS_AUTOMATION_HEALTH_PORT, lookup: "on-use" }, { ...AIOPS_MODELS_HEALTH_PORT, lookup: "on-use" }, { ...MODELS, lookup: "on-use" }, NOTIFICATIONS, POSTURE_SIGNALS, RETENTION_PORT, STORAGE_QUOTA_PORT, SERVICE_LABELS, MONITORING_HEALTH, REGION_POLICY, INSTALLED_INTERFACES],
     configuration: translateSettings(dataExportSettings, { "zh-CN": settingsZhCN }),
     attentionKinds: [
       {
@@ -676,6 +678,14 @@ export const admin: ServerModule = {
         departmentScopable: false,
       },
       {
+        id: "admin.interface.manage",
+        name: "Workspace interface pack",
+        description: "Reads and updates the organization's layout interface pack and default color palette.",
+        acts: ["read", "edit"],
+        resourceKinds: [ADMIN_INTERFACE_RESOURCE],
+        departmentScopable: false,
+      },
+      {
         id: "admin.indexing.manage",
         name: "Search & knowledge indexing",
         description: "Controls which workspace modules and places are indexed for search and knowledge.",
@@ -730,6 +740,7 @@ export const admin: ServerModule = {
       { resourceKind: "admin.setting", label: "Organization or department setting", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
       { resourceKind: "admin.setup", label: "First-run setup checklist", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
       { resourceKind: "admin.brand", label: "Organization branding", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: ADMIN_INTERFACE_RESOURCE, label: "Organization interface pack", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
       { resourceKind: "admin.audit", label: "Audit log", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
       { resourceKind: "admin.report", label: "Organization report", roles: [{ role: "viewer", coreRole: "viewer" }] },
       { resourceKind: "admin.alert", label: "Security alert", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }, { role: "manager", coreRole: "manager" }] },
@@ -746,7 +757,7 @@ export const admin: ServerModule = {
       { resourceKind: "admin.emergencystop", label: "Organization emergency stop", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
       { resourceKind: "admin.feedback", label: "Product feedback issue", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }] },
     ],
-    events: [departmentSettingChanged, groupSettingChanged, groupExceptionOrderChanged, startPagePolicyChanged, featureSuitesUpdatedEvent, productFeedbackSubmittedEvent, brandChanged, setupStepChanged, ...Object.values(adminRoleEvents), ...Object.values(dataExportEvents), ...Object.values(exportImportEvents), ...Object.values(securityAlertEvents), ...Object.values(retentionEvents), ...Object.values(storageEvents), ...Object.values(aiopsEvents)],
+    events: [departmentSettingChanged, groupSettingChanged, groupExceptionOrderChanged, startPagePolicyChanged, featureSuitesUpdatedEvent, productFeedbackSubmittedEvent, brandChanged, interfaceChanged, appearanceChanged, setupStepChanged, ...Object.values(adminRoleEvents), ...Object.values(dataExportEvents), ...Object.values(exportImportEvents), ...Object.values(securityAlertEvents), ...Object.values(retentionEvents), ...Object.values(storageEvents), ...Object.values(aiopsEvents)],
   },
   start(context, services) {
     // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
@@ -763,9 +774,14 @@ export const admin: ServerModule = {
     }]);
     const adminPrivileges = services.find(ADMIN_PRIVILEGES);
     const work = workCapabilities({ tasks: services.find(TASKS), audit: services.find(AUDIT_LOG), events: services.find(EVENTS), memberships: services.find(MEMBERSHIPS), adminPrivileges });
-    // The organization's brand (U4): settings like any other, with its images kept through the workspace's storage.
+    // The organization's brand (U4) and interface pack (U8): settings like any other, validated and broadcast live.
     const brand = brandService({ configuration: services.get(CONFIGURATION), events: services.find(EVENTS), blobs: services.find(BLOB_STORAGE)?.area(BRAND_AREA) });
     brand.serve(context);
+    const iface = interfaceService({
+      configuration: services.get(CONFIGURATION),
+      installed: services.find(INSTALLED_INTERFACES) ?? [],
+      events: services.find(EVENTS),
+    });
     // Organization data export (Takeout; BP18, ADP-050): queued on the worker, written to organization storage.
     const configuration = services.get(CONFIGURATION);
     const dataExport = dataExportService({
@@ -838,28 +854,32 @@ export const admin: ServerModule = {
     });
     aiops.serve(context.app, context.allow);
     services.provide(AIOPS_SIGNAL_INGESTION_PORT, aiops.signalIngestionPort);
-    // Active non-guest members may subscribe to live emergency-stop state changes for their own organization.
+    // Active non-guest members may subscribe to live emergency-stop and interface-pack changes for their organization.
     const adminMemberships = services.find(MEMBERSHIPS);
-    services.find(AUTHORIZATION)?.register({
-      type: ADMIN_EMERGENCY_STOP_RESOURCE,
-      async resolve(workspace, ids, as) {
-        const placements = new Map<string, Placement>();
-        if (as.workspace !== workspace || as.role === "guest") return placements;
-        if (adminMemberships?.membership) {
-          const member = await adminMemberships.membership(workspace, as.actor.id).catch(() => undefined);
-          if (!member || member.state !== "active" || member.role === "guest") return placements;
-        }
-        for (const id of ids) {
-          if (id !== workspace) continue;
-          placements.set(id, {
-            owner: "system",
-            parents: [],
-            boundary: { id: `estop:${workspace}`, role: "viewer" },
-          });
-        }
-        return placements;
-      },
-    });
+    const registerOrgMemberLiveResource = (type: string, boundaryPrefix: string) => {
+      services.find(AUTHORIZATION)?.register({
+        type,
+        async resolve(workspace, ids, as) {
+          const placements = new Map<string, Placement>();
+          if (as.workspace !== workspace || as.role === "guest") return placements;
+          if (adminMemberships?.membership) {
+            const member = await adminMemberships.membership(workspace, as.actor.id).catch(() => undefined);
+            if (!member || member.state !== "active" || member.role === "guest") return placements;
+          }
+          for (const id of ids) {
+            if (id !== workspace) continue;
+            placements.set(id, {
+              owner: "system",
+              parents: [],
+              boundary: { id: `${boundaryPrefix}:${workspace}`, role: "viewer" },
+            });
+          }
+          return placements;
+        },
+      });
+    };
+    registerOrgMemberLiveResource(ADMIN_EMERGENCY_STOP_RESOURCE, "estop");
+    registerOrgMemberLiveResource(ADMIN_INTERFACE_RESOURCE, "interface");
     let dailyPatrolTimer: ReturnType<typeof setInterval> | undefined;
     if (context.config.worker !== "off" && services.find(AIOPS_REPOSITORY)) {
       dailyPatrolTimer = setInterval(() => {
@@ -897,7 +917,7 @@ export const admin: ServerModule = {
       now: context.now,
     });
     return {
-      capabilities: [...setup.capabilities, ...adminCapabilities(services.get(CONFIGURATION), services.find(LOCALIZATION), services.find(MEMBERSHIPS), services.find(EVENTS), labels, adminPrivileges), ...adminRoles, ...work, ...reports, ...alerts.capabilities, ...aiops.capabilities, ...posture, ...dataExport.capabilities, ...exportImport.capabilities, ...retentionServiceCapabilities(services.find(RETENTION_PORT)), ...storageAdminCapabilities(services.find(STORAGE_QUOTA_PORT)), ...indexingCapabilities(services.find(INDEXING_CONTROLS), labels), ...brand.capabilities, ...startPage, ...featureSuites, ...productFeedback, ...monitoring,
+      capabilities: [...setup.capabilities, ...adminCapabilities(services.get(CONFIGURATION), services.find(LOCALIZATION), services.find(MEMBERSHIPS), services.find(EVENTS), labels, adminPrivileges), ...adminRoles, ...work, ...reports, ...alerts.capabilities, ...aiops.capabilities, ...posture, ...dataExport.capabilities, ...exportImport.capabilities, ...retentionServiceCapabilities(services.find(RETENTION_PORT)), ...storageAdminCapabilities(services.find(STORAGE_QUOTA_PORT)), ...indexingCapabilities(services.find(INDEXING_CONTROLS), labels), ...brand.capabilities, ...iface.capabilities, ...startPage, ...featureSuites, ...productFeedback, ...monitoring,
         ...accessCapabilities({ authorization: () => services.find(AUTHORIZATION), memberships: services.find(MEMBERSHIPS), audit: services.find(AUDIT_LOG), events: services.find(EVENTS), reasons: services.find(ACCESS_REASONS) })],
       close() {
         if (dailyPatrolTimer) {

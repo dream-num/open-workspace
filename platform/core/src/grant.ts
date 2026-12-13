@@ -219,6 +219,7 @@ const resourceKindFlags = {
   "admin.setting": true, // A named deployment, organization or group setting and its history.
   "admin.setup": true, // The steps of the first set-up and what is left of them for an organization.
   "admin.brand": true, // The organization's brand, images and launcher settings.
+  "admin.interface": true, // The organization's interface pack and default color palette.
   "admin.audit": true, // The organization's audit records, including exportable history.
   "admin.report": true, // Organization trend, app adoption and member activity reports.
   "admin.alert": true, // Organization security alerts and administrator triage decisions.

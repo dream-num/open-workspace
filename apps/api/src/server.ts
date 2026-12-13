@@ -1,6 +1,8 @@
 import { KNOWLEDGE_REPOSITORY } from "@open-workspace/knowledge-server/repository";
 import { MEET_REPOSITORY } from "@open-workspace/meet-server/repository";
 import { serveEmbedding } from "./embedding.ts";
+import { installedInterfaces } from "./interfaces.ts";
+import { INSTALLED_INTERFACES, resolveEffectiveInterface } from "@open-workspace/server-core/config/interface";
 import { DOCUMENTS } from "@open-workspace/server-core/documents";
 import { COLLABORATION } from "@open-workspace/office-server/collaboration";
 import { extensionModule } from "@open-workspace/server-core/extension-module";
@@ -134,7 +136,7 @@ import { DeploymentError, loadDeployment } from "@open-workspace/server-core/con
 import { organizationSettings, platformSettings, workspaceDisplay } from "@open-workspace/server-core/config/platform";
 import { CONFIG_REPOSITORY } from "@open-workspace/server-core/config/repository";
 import { SECRETS, sealedSecrets, sealer, secretKey } from "@open-workspace/server-core/config/secrets";
-import { CONFIGURATION, createConfiguration } from "@open-workspace/server-core/config/service";
+import { CONFIGURATION, createConfiguration, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import { Bindings, startModules } from "@open-workspace/server-core/host";
 import { manifestProblems } from "@open-workspace/server-core/manifest";
 import { IDENTITY, LOCAL_USER, localIdentity, type Identity } from "@open-workspace/server-core/identity";
@@ -322,7 +324,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     : createMemoryBus());
   if (!machine.bus) ownBus = machines;
   const notices = createNotices(machines, { node, log: (error) => log.error("A notice between machines failed.", errorFields(error)) });
-  let configuration;
+  let configuration: ConfigurationService;
   try {
     configuration = createConfiguration({
       definitions, deployment: loadDeployment(definitions, config.variables, config.deploymentFile), repository: database.config, secrets, notices,
@@ -564,6 +566,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   const replicas = config.node && (config.roles.includes("search") || config.searchEngine === "replicas")
     ? searchReplicas(cluster, config.node) : undefined;
   const bindings = new Bindings()
+    .bind(INSTALLED_INTERFACES, installedInterfaces)
     .bind(SERVICE_LABELS, { workspace: workspaceDisplay, ...serviceLabels })
     .bind(MONITORING_HEALTH, { snapshot: () => monitoring!.snapshot() })
     .bind(TASKS, tasks)
@@ -1052,6 +1055,12 @@ export async function compose(config: Config, available: ServerModule[] = instal
     for (const { module, running } of host.started) {
       if (running.status) (report.modules as Record<string, unknown>)[module.manifest.id] = await running.status();
     }
+    const iface = await resolveEffectiveInterface(configuration, installedInterfaces, {});
+    report.interface = {
+      pack: iface.pack,
+      defaultPalette: iface.palette,
+      installed: installedInterfaces.map((entry) => entry.id),
+    };
     return report;
   }
 
@@ -1234,6 +1243,10 @@ export async function compose(config: Config, available: ServerModule[] = instal
     const avatarStyle = workspace && configuration.definition(accountProfileSettings.defaultAvatarStyle)
       ? await configuration.value<AvatarStyle>(accountProfileSettings.defaultAvatarStyle, { organization: workspace })
       : undefined;
+    const effectiveInterface = await resolveEffectiveInterface(configuration, installedInterfaces, {
+      ...(workspace ? { organization: workspace } : {}),
+      ...(session.principal?.user.id ? { user: session.principal.user.id } : {}),
+    });
     return reply.header("Cache-Control", "no-store").send({
       ...session,
       ...(off.length ? { servicesOff: off } : {}),
@@ -1241,6 +1254,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
       ...(avatarStyle ? { defaultAvatarStyle: avatarStyle } : {}),
       ...(visible.length ? { extensions: visible } : {}),
       ...(modelsConfigured !== undefined ? { modelsConfigured } : {}),
+      interface: effectiveInterface,
     });
   });
   app.get(`${API}/openapi.json`, { schema: { hide: true } }, () => app.swagger());

@@ -10,6 +10,7 @@ import { personalOnboardingCapabilities, type PersonalOnboardingView } from "@op
 import { answerInvitation, refreshSession, signOut, switchWorkspace, useSession } from "./account";
 import { groupAccountApps, useAccountApps } from "./account-apps";
 import { Avatar } from "./AccountMenu";
+import { AppearanceSection } from "./AppearanceControl";
 import type { AppManifest } from "./apps";
 import { fetchSelfProfile, type ProfileState } from "./avatar";
 import { ProfileAvatarControls } from "./ProfileAvatarControls";
@@ -447,6 +448,8 @@ export default function AccountPanel({ children }: { children?: ReactNode }) {
           </div>
         </div>
       ))}
+
+      <AppearanceSection/>
 
       <div className="account-section">
         <h3 className="account-section-label">{t("workspace.account.section.help")}</h3>

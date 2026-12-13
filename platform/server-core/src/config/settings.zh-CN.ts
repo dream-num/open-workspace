@@ -58,6 +58,19 @@ export default {
     description: "边角的绘制方式：default 保留界面自身的样式，soft 让每个边角略带圆角且都不是全圆角，square 不使用圆角。人物头像保持圆形。",
     options: { "default": "界面默认", "soft": "略带圆角", "square": "直角" },
   },
+  "workspace.interface.pack": {
+    label: "界面包",
+    description: "组织全体成员使用的工作区布局与外观（例如 google 或 slack）。不允许在组织层级以下覆盖，确保协作者看到一致的界面结构。",
+  },
+  "workspace.interface.theme": {
+    label: "外观深浅色",
+    description: "成员个人的深浅色偏好：system 跟随系统，light 浅色外观，dark 深色外观。",
+    options: { "system": "跟随系统", "light": "浅色", "dark": "深色" },
+  },
+  "workspace.interface.palette": {
+    label: "配色方案",
+    description: "当前界面包内置的配色方案（例如 blue、slate、emerald、plum）。组织管理员可设置组织默认配色并按需锁定。",
+  },
   "workspace.bus": {
     label: "总线",
     description: "单机默认使用内存总线。集群共用 Redis 或兼容的 Valkey 服务，地址以 redis:// 或 rediss:// 开头。多个节点以逗号分隔。地址可能包含密码。",

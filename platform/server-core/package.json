@@ -51,6 +51,7 @@
     "./kept-connections/testing": "./src/kept-connections.testing.ts",
     "./config": "./src/config.ts",
     "./config/brand": "./src/config/brand.ts",
+    "./config/interface": "./src/config/interface.ts",
     "./config/loader": "./src/config/loader.ts",
     "./config/memory": "./src/config/memory.ts",
     "./config/platform": "./src/config/platform.ts",

@@ -12,7 +12,9 @@
 /** The class names of the components, as a skin styles them. */
 export const skinClasses: readonly string[] = [
   "ac-body", "ac-content", "ac-drawer", "ac-drawer-toggle", "ac-nav", "ac-nav-foot", "ac-nav-head", "ac-nav-label",
-  "ac-nav-link", "ac-nav-section", "ac-rail", "ac-shell", "account", "account-app-mark", "account-brand",
+  "ac-nav-link", "ac-nav-section", "ac-rail", "ac-shell", "account", "account-app-mark",
+  "account-appearance-locked", "account-appearance-palettes", "account-appearance-row", "account-appearance-swatch", "account-appearance-swatches", "account-appearance-theme",
+  "account-brand",
   "account-brand-logo", "account-brand-mark", "account-brand-name", "account-card", "account-chevron", "account-close",
   "account-footer", "account-footer-action", "account-group", "account-invitation", "account-named", "account-note",
   "account-organization", "account-panel", "account-person", "account-person-details", "account-person-head", "account-person-meta",
@@ -49,7 +51,7 @@ export const skinClasses: readonly string[] = [
   "ow-fb-more", "ow-fb-more-btn", "ow-fb-more-menu", "ow-fb-more-menu-above", "ow-fb-note", "ow-fb-note-row", "ow-fb-panel", "ow-fb-panel-title", "ow-fb-privacy", "ow-fb-privacy-list",
   "ow-fb-report-item", "ow-fb-req-actions", "ow-fb-req-bar", "ow-fb-req-btn", "ow-fb-req-close", "ow-fb-req-line",
   "ow-fb-req-text", "ow-fb-row", "ow-fb-screenshot-card", "ow-fb-screenshot-head", "ow-fb-select", "ow-fb-submit", "ow-fb-textarea", "ow-fb-title-icon", "ow-fb-title-wrap", "ow-fb-tool", "ow-fb-tools",
-  "ow-help-action-btn", "ow-help-audience-badge", "ow-help-back", "ow-help-brand", "ow-help-bullets", "ow-help-card", "ow-help-card-head", "ow-help-card-icon", "ow-help-card-link", "ow-help-cards", "ow-help-checklist", "ow-help-chip", "ow-help-controls", "ow-help-empty", "ow-help-filters", "ow-help-guide-card", "ow-help-guide-head", "ow-help-guides-grid", "ow-help-hero", "ow-help-main", "ow-help-page", "ow-help-progress", "ow-help-search", "ow-help-section", "ow-help-section-head", "ow-help-step", "ow-help-step-action", "ow-help-step-check", "ow-help-step-text", "ow-help-topbar", "ow-help-topbar-actions", "ow-help-topbar-left", "ow-help-trigger",
+  "ow-help-action-btn", "ow-help-audience-badge", "ow-help-back", "ow-help-brand", "ow-help-bullets", "ow-help-card", "ow-help-card-head", "ow-help-card-icon", "ow-help-card-link", "ow-help-cards", "ow-help-checklist", "ow-help-chip", "ow-help-controls", "ow-help-empty", "ow-help-filters", "ow-help-guide-card", "ow-help-guide-head", "ow-help-guides-grid", "ow-help-hero", "ow-help-main", "ow-help-page", "ow-help-progress", "ow-help-search", "ow-help-section", "ow-help-section-head", "ow-help-step", "ow-help-step-action", "ow-help-step-check", "ow-help-step-text", "ow-help-topbar", "ow-help-topbar-actions", "ow-help-topbar-left", "ow-help-trigger", "ow-interface-reload",
   "ow-iw", "ow-iw-actions", "ow-iw-alert", "ow-iw-badges",
   "ow-iw-btn", "ow-iw-card", "ow-iw-check", "ow-iw-code", "ow-iw-dialog", "ow-iw-err", "ow-iw-field", "ow-iw-grid",
   "ow-iw-hint", "ow-iw-info", "ow-iw-job-head", "ow-iw-job-title", "ow-iw-lead", "ow-iw-ok", "ow-iw-pill",
@@ -63,7 +65,7 @@ export const skinClasses: readonly string[] = [
   "ow-rc-skel", "ow-rc-skel-icon", "ow-rc-skel-title", "ow-rc-state", "ow-rc-state-action", "ow-rc-state-text",
   "ow-rc-summarize", "ow-rc-title", "ow-rc-well", "ow-rc-well-empty",
   "ow-search", "ow-search-path", "ow-search-results", "ow-split",
-  "ow-split-arrow", "ow-step", "ow-step-value", "ow-stepper", "ow-stepper-group", "ow-swatch", "ow-swatches",
+  "ow-split-arrow", "ow-step", "ow-step-value", "ow-stepper", "ow-stepper-group", "ow-swatch", "ow-swatches", "ow-theme-popover",
   "ow-tool", "ow-tool-arrow", "ow-tool-caret", "ow-tool-select", "ow-tool-value", "ow-toolbar", "ow-toolbar-bar",
   "ow-toolbar-separator", "ow-toolbar-side", "ow-tooltip",
   "ow-ui-badge", "ow-ui-banner", "ow-ui-banner-actions", "ow-ui-banner-body", "ow-ui-btn",

@@ -3,6 +3,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { isEmbedOrigin } from "@open-workspace/core/embedding";
 import { translateSettings, type ConfigDefinition, type ServiceDisplay } from "@open-workspace/core/configuration";
 import { brandSettings } from "./brand.ts";
+import { interfaceSettings } from "./interface.ts";
 import settingsZhCN, { workspaceDisplayZhCN } from "./settings.zh-CN.ts";
 import type { ServerConfigDefinition } from "./values.ts";
 
@@ -124,7 +125,7 @@ export const organizationSettings: ServerConfigDefinition[] = translateSettings(
   key: REQUEST_LIFE_SETTING, version: 1, type: "integer", label: "Life of a request",
   description: "How many days a request for a grant, a confirmation, access or an exception waits for its deciders before it passes to the next ones or lapses. It is the request's own, independent of how long what it asks for would last (AGP-032).",
   default: REQUEST_LIFE_DAYS, minimum: 1, maximum: 90, scopes: ["organization"], effect: "live",
-}, ...brandSettings], { "zh-CN": settingsZhCN });
+}, ...brandSettings, ...interfaceSettings], { "zh-CN": settingsZhCN });
 
 /** Variables the workspace's tools read, which are not settings of the server. */
 export const toolVariables = [
@@ -136,4 +137,5 @@ export const toolVariables = [
   "WORKSPACE_POSTGRES_PORT",
   "WORKSPACE_SERVER",
   "WORKSPACE_FEATURES",
+  "WORKSPACE_E2E_PACK",
 ];

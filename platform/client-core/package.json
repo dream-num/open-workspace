@@ -9,6 +9,7 @@
     "./avatar": "./src/avatar.ts",
     "./PersonAvatar": "./src/PersonAvatar.tsx",
     "./AccountMenu": "./src/AccountMenu.tsx",
+    "./AppearanceControl": "./src/AppearanceControl.tsx",
     "./AgentAvatar": "./src/AgentAvatar.tsx",
     "./AgentEntryMark": "./src/AgentEntryMark.tsx",
     "./AiFeedbackControls": "./src/AiFeedbackControls.tsx",

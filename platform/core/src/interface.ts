@@ -7,6 +7,8 @@
 export type InterfaceThemeMode = "system" | "light" | "dark";
 
 export const interfaceThemeModes: readonly InterfaceThemeMode[] = ["system", "light", "dark"];
+export const INTERFACE_CHANGED_EVENT = "admin.interface.changed";
+export const CHAT_MESSAGE_PRESENTATION = "chat.message";
 
 /** One curated color palette offered by an interface pack (e.g. Slack's blue, slate, emerald, plum). */
 export interface InterfacePaletteMeta {

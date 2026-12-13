@@ -1,0 +1,47 @@
+/* Admin › Account › Interface (U8-4): token-only layout for installed pack selection cards and palette swatches. */
+.ad-interface { max-width: 1040px; display: flex; flex-direction: column; gap: 24px; }
+.ad-interface-section { display: flex; flex-direction: column; gap: 16px; padding: 20px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface); }
+.ad-interface-section-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.ad-interface-section-head h2 { margin: 0 0 4px; font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.ad-interface-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; }
+.ad-interface-card {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  border: 1px solid var(--ow-color-outline-variant);
+  border-radius: var(--ow-radius-12);
+  background: var(--ow-color-surface);
+  color: var(--ow-color-on-surface);
+  text-align: start;
+  overflow: hidden;
+  cursor: pointer;
+  transition: border-color var(--ow-motion-duration-short) var(--ow-motion-easing), box-shadow var(--ow-motion-duration-short) var(--ow-motion-easing);
+}
+.ad-interface-card:hover:not(:disabled) { border-color: var(--ow-color-outline); box-shadow: var(--ow-elevation-control); }
+.ad-interface-card.selected { border-color: var(--ow-color-primary); box-shadow: inset 0 0 0 1px var(--ow-color-primary); }
+.ad-interface-preview { aspect-ratio: 16 / 10; width: 100%; background: var(--ow-color-surface-container-low); display: grid; place-items: center; overflow: hidden; border-block-end: 1px solid var(--ow-color-outline-variant); }
+.ad-interface-preview img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ad-interface-preview-fallback { font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); color: var(--ow-color-on-surface-variant); }
+.ad-interface-card-body { padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; }
+.ad-interface-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ad-interface-card-head strong { font: var(--ow-font-weight-medium) var(--ow-font-size-15)/var(--ow-font-line-22) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.ad-interface-palettes { display: flex; flex-wrap: wrap; gap: 10px; }
+.ad-interface-palette {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--ow-control-height-36);
+  padding-inline: 12px 14px;
+  border: 1px solid var(--ow-color-outline-variant);
+  border-radius: var(--ow-radius-full);
+  background: var(--ow-color-surface);
+  color: var(--ow-color-on-surface);
+  font: var(--ow-font-weight-medium) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-body);
+  cursor: pointer;
+}
+.ad-interface-palette:hover:not(:disabled) { border-color: var(--ow-color-outline); background: var(--ow-color-state-hover); }
+.ad-interface-palette.selected { border-color: var(--ow-color-primary); background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
+.ad-interface-swatch { width: 16px; height: 16px; border-radius: var(--ow-radius-circle); border: 1px solid var(--ow-color-outline-variant); flex: none; }
+.ad-interface-lock { display: flex; flex-direction: column; gap: 6px; padding-block-start: 8px; border-block-start: 1px solid var(--ow-color-outline-variant); }
+.ad-interface-saved { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border-radius: var(--ow-radius-8); background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
+.ad-interface-actions { justify-content: flex-end; }

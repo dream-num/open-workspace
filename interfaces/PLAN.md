@@ -52,13 +52,13 @@ Done. Step 1: the settings `workspace.brand.*` with their limits and defaults (`
 
 ## U5–U9: Regions, components, organization choice, multi-palette themes, and the Slack pack
 
-See [docs/design/interface-packs.md](../docs/design/interface-packs.md) and [decision 0107](../docs/decisions/0107-interface-packs-slack-and-organization-choice.md) for the complete technical design and per-package briefs:
+Done (`wp/u5-u9-interface-packs`). See [docs/design/interface-packs.md](../docs/design/interface-packs.md) and [decision 0107](../docs/decisions/0107-interface-packs-slack-and-organization-choice.md) for the complete technical design and acceptance criteria (AC1–AC17):
 
-- **U5**: Google pack visual & geometric baseline (`tests/interface-baseline.spec.ts`).
-- **U6**: Persistent `AppShell` + declarative `<PageSurface>`, `@layer` cascade, scoped drag vars, and full U1 color-literal sweep.
-- **U7a & U7b**: Performance-first component layer (Base UI + native `<select>` with `base-select`), core app migration, and removal of `@material/web` & unused `lucide-react`.
-- **U8**: Standalone `pnpm features` pack install, O(1) lazy pack boot, `workspace.interface.{pack,theme,palette}`, Admin › Account › Interface, `account.appearance.*`, `chat.message`, and `tests/perf/ui-shell.mts`.
-- **U9**: Standalone `@open-workspace/interface-slack` (default Blue + `slate`/`emerald`/`plum` Light/Dark), multi-pack token tooling, `docs/ui/slack/`, and dual-pack E2E regression.
+- **U5 (Done):** Google pack visual & geometric baseline (`tests/interface-baseline.spec.ts`, `tests/interface-baseline.styles.json`, `pnpm test:baseline`), passing across 10 core screens with only the intentional U8-6 `account-menu-open` height update.
+- **U6 (Done):** Persistent outer `AppShell` + declarative `<PageSurface>` across all 20+ workspace and file pages, canonical `@layer` cascade in `base.css`, `.ow-app`-scoped resize variables, `:not(.ph-bar button)` removed, and all 329 module CSS color literals cleared.
+- **U7a & U7b (Done):** 19 per-component subpath UI primitives (`platform/client-core/src/ui/*`) pairing Base UI with native `<select>` + `appearance: base-select`, all 18 `MaterialButton` usages migrated, `@material/web` and unused `lucide-react` removed (`scripts/ui-controls.test.mjs`).
+- **U8 (Done):** Standalone `pnpm features` pack registration (`scripts/features.mjs`, `scripts/modules.mjs`), O(1) lazy `bundle.ts` boot + Vite-injected `<head>` CSS manifest (`7.6 KB` gzip entry script), AC11 runtime pack-id isolation check (`scripts/interface-isolation.mjs`), `workspace.interface.{pack,theme,palette}` settings, `admin.interface.*` & `admin.appearance.*` capabilities + `admin.interface.changed` event (verified over HTTP & MCP on SQLite and PostgreSQL in `apps/api/src/interface.test.ts`), Admin › Account › Interface UI, `AppearanceControl`, `chat.message: "flat" | "bubble"`, and `tests/perf/ui-shell.mts` (`60.9 FPS` Google / `61.2 FPS` Slack under 1,200 rows; theme toggle `4.4 ms` / `5.3 ms`; `0` remounts across 50 rapid route switches).
+- **U9 (Done):** Standalone `@open-workspace/interface-slack` (`interfaces/slack/`, zero dependency on `interfaces/google`, standalone Slack-only build verified), pure DTCG JSON tokens for default Blue (`blue`) + `slate`/`emerald`/`plum` Light/Dark presets (`0 KB` web fonts), multi-pack `interfaces/tools/tokens.mjs` checking 48 contrast pairs across both packs, all palettes, and the full 360° brand wheel with dark-step chrome bindings, written specs in `docs/ui/slack/`, and dual-pack Playwright E2E regression (`tests/interface-slack.spec.ts`, `tests/drive.spec.ts`, `tests/home.spec.ts`, `tests/interface-baseline.spec.ts`, `tests/design-tokens.spec.ts`, plus secondary-pack CI job).
 
 ## Every step
 

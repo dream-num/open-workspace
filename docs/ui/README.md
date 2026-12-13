@@ -20,6 +20,7 @@ What the default suite does for a person and how its interface is built: Drive, 
 | [voice-input.md](voice-input.md) | The shared voice input against Voice typing in Google Docs and the recording menu of Google Chat |
 | [mail.md](mail.md), [calendar.md](calendar.md), [chat.md](chat.md), [meet.md](meet.md), [contacts.md](contacts.md), [sites.md](sites.md), [copilot.md](copilot.md) | Google's layout and measured references followed by the built Mail, Calendar, Chat, Meet, Contacts, Sites and Copilot apps |
 | [groups.md](groups.md) | Google Groups reference followed by Groups for Business (BP25): the `#/groups` app, distribution lists, discussions, collaborative inboxes, and Admin › Directory › Groups & Target audiences |
+| [slack/](slack/README.md) | Written design measures and multi-palette reference for the standalone Slack interface pack (`interfaces/slack`, U9, [decision 0107](../decisions/0107-interface-packs-slack-and-organization-choice.md)) |
 | [media.md](media.md) | Layout reference for planned image and video editors (not built yet) |
 
 ## What it follows

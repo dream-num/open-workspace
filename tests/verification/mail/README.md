@@ -19,11 +19,12 @@ Each run saves the rendered panel and the two synthetic summary receipts in the 
 
 [MAIL-090](../../../docs/requirements-mail.md) gives opening an inbox and switching to another inbox one second each. The [desktop test](large-inbox.pw.ts) fills two disposable `open-workspace-mail` inboxes, verifies that each holds 10,000 messages, and opens the production Mail app in a signed-in desktop Chrome session. Each new browser context opens the first inbox, chooses the second in the mailbox menu and returns to the first. The timer starts at navigation or at the actual selection click. It ends after all 50 first-page rows show the selected mailbox's synthetic subjects, the first row is in view and two animation frames have elapsed.
 
-Run from the repository root after `pnpm build`. The PostgreSQL run uses `WORKSPACE_TEST_DATABASE_URL` for a local service that can create a disposable database. Each run uses a single browser worker, prints its three samples, and attaches the timings as JSON. This configuration is separate from routine CI.
+Run from the repository root after `pnpm build`. The PostgreSQL run uses `WORKSPACE_TEST_DATABASE_URL` for a local service that can create a disposable database. The native test mailboxes use SQLite in both runs. Before timing, the fixture checks that each import returned a new UID without reporting a duplicate and that each inbox contains exactly 10,000 messages. Each run uses a single browser worker, prints its three samples, and attaches the timings as JSON. This configuration is separate from routine CI.
 
 ```sh
-WORKSPACE_DATABASE=sqlite pnpm exec playwright test --config=tests/verification/mail/large-inbox.config.ts
-WORKSPACE_DATABASE=postgres pnpm exec playwright test --config=tests/verification/mail/large-inbox.config.ts
+cargo build --manifest-path services/mail/Cargo.toml --release --locked --bin open-workspace-mail
+WORKSPACE_TEST_NATIVE_MAIL=1 WORKSPACE_DATABASE=sqlite pnpm exec playwright test --config=tests/verification/mail/large-inbox.config.ts
+WORKSPACE_TEST_NATIVE_MAIL=1 WORKSPACE_DATABASE=postgres pnpm exec playwright test --config=tests/verification/mail/large-inbox.config.ts
 ```
 
 Baseline measurements on an Apple M3 Pro with 36 GB of memory running macOS 26.5.1, Chrome 158.0.8127.89 and local loopback mail. The workspace used SQLite or PostgreSQL 16.13. Each row shows the three independent samples in milliseconds, rounded to one decimal for display. The test applies its threshold to the full browser measurement. Mailboxes contained synthetic plain-text messages.

@@ -52,7 +52,10 @@ async function fillInbox(provider: { url: string; secret: string }, address: str
           flags: [],
         }),
       });
-      expect(imported.status).toBe(201);
+      expect(imported.status).toBe(200);
+      const receipt = await imported.json() as { duplicate: boolean; imapUid: number };
+      expect(receipt.duplicate).toBe(false);
+      expect(receipt.imapUid).toBeGreaterThan(0);
     }));
   }
   const query = await fetch(`${base}/internal/v1/mailboxes/${encodeURIComponent(mbx.id)}/search?folder=inbox&limit=1`, { headers });

@@ -854,6 +854,20 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
       }
       return true;
     },
+    async activeOrgRoleIds(workspace, userId) {
+      const member = state.members.get(key(workspace, userId));
+      if (!member || member.state !== "active" || member.role === "guest") return [];
+      const ids = new Set<string>();
+      for (const holder of state.orgRoleHolders.values()) {
+        if (holder.workspaceId !== workspace || holder.userId !== userId) continue;
+        if (holder.departmentId !== null) {
+          const dept = state.departments.get(holder.departmentId);
+          if (dept?.workspaceId !== workspace || dept.state !== "active") continue;
+        }
+        ids.add(holder.roleId);
+      }
+      return [...ids].sort();
+    },
     orgRoleHolders: async (workspace, filter) => [...state.orgRoleHolders.values()]
       .filter((h) => h.workspaceId === workspace
         && (filter?.roleId === undefined || h.roleId === filter.roleId)

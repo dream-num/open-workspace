@@ -237,6 +237,8 @@ export interface OrganizationRepository extends AdminRoleRepository {
   updateOrgRole(role: OrganizationRole, expectedVersion?: number): Promise<OrganizationRole>;
   /** Deletes a functional organization role (cascades holders and SoD conflicts). */
   deleteOrgRole(workspace: string, id: string): Promise<boolean>;
+  /** Distinct functional roles held by an active non-guest at the root or in active departments. */
+  activeOrgRoleIds(workspace: string, userId: string): Promise<string[]>;
   /** Lists functional organization role holders, optionally filtered by roleId, departmentId, or userId. */
   orgRoleHolders(workspace: string, filter?: { roleId?: string; departmentId?: string | null; userId?: string }): Promise<OrganizationRoleHolder[]>;
   /** Returns one organization role holder assignment by id. */

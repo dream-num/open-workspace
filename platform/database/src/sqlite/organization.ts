@@ -6,7 +6,7 @@ import type { TrustedDomain } from "@open-workspace/core/trusted-domains";
 import { publicDestination } from "@open-workspace/organization-server/repository";
 import type { ActiveMemberRole, InvitationFor, MemberDepartureSnapshot, MemberSnapshotRecord, MembershipOf, OrganizationRepository } from "@open-workspace/organization-server/repository";
 import {
-  adminRoleAssignmentRow, type AdminRoleAssignmentRow, adminRoleRow, type AdminRoleRow,
+  activeOrgRoleIdsSql, adminRoleAssignmentRow, type AdminRoleAssignmentRow, adminRoleRow, type AdminRoleRow,
   adminScopeRow, type AdminScopeRow, departmentHeadRow, type DepartmentHeadRow, departmentMemberRow, type DepartmentMemberRow, departmentRow, type DepartmentRow, destinationOf, directoryAttributeRow, type DirectoryAttributeRow, domainRow,
   dynamicGroupRuleRow, type DynamicGroupRuleRow, encodeInvitationMeta,
   groupJoinRequestRow, type GroupJoinRequestRow, groupMemberRoleOf, groupPostRow, type GroupPostRow, groupRow, groupSettingsRow, type GroupSettingsRow, groupTopicRow, type GroupTopicRow,
@@ -475,6 +475,7 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
     JOIN workspace_org_roles AS r ON r.workspace_id = h.workspace_id AND r.id = h.role_id
     LEFT JOIN workspace_departments AS d ON d.workspace_id = h.workspace_id AND d.id = h.department_id
     LEFT JOIN users AS u ON u.id = h.user_id`;
+  const activeOrgRoleIds = sql(activeOrgRoleIdsSql("sqlite"));
   const listOrgRoleHolders = sql(`SELECT ${orgRoleHolderColumns} WHERE h.workspace_id = ? ORDER BY lower(r.name), h.created_at, h.id`);
   const getOrgRoleHolder = sql(`SELECT ${orgRoleHolderColumns} WHERE h.workspace_id = ? AND h.id = ?`);
   const findOrgRoleHolderDept = sql("SELECT id FROM workspace_org_role_holders WHERE workspace_id = ? AND role_id = ? AND department_id = ? AND user_id = ?");
@@ -904,6 +905,8 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
       return orgRoleRow(getOrgRole.get(role.workspaceId, role.id) as OrgRoleRow);
     },
     deleteOrgRole: (workspace, id) => deleteOrgRoleSql.run(workspace, id).changes > 0,
+    activeOrgRoleIds: (workspace, userId) =>
+      (activeOrgRoleIds.all(workspace, userId) as { role_id: string }[]).map(row => row.role_id).sort(),
     orgRoleHolders: (workspace, filter) => {
       const rows = (listOrgRoleHolders.all(workspace) as OrgRoleHolderRow[]).map(orgRoleHolderRow);
       if (!filter) return rows;
@@ -994,6 +997,6 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
       JSON.stringify(entry.components), JSON.stringify(entry.resources),
       entry.appliedBy, entry.appliedAt, entry.removedAt ?? null,
     ),
-  }, { readJoins: ["member", "members", "activeRoles", "membershipsOf", "domains", "trustedDomains", "groupsOf", "group", "groupByEmail", "groupMemberRole", "groupSettings", "allGroupSettings", "targetAudiences", "targetAudience", "adminScopes", "adminRoles", "adminRole", "adminRoleAssignments", "adminRoleAssignment", "orgRoles", "orgRole", "orgRoleByName", "orgRoleHolders", "orgRoleHolder", "orgRoleConflicts", "orgRoleConflict", "departments", "department", "departmentHeads", "memberDepartments", "allMemberDepartments", "directoryAttributes", "directoryAttribute", "allGroupMemberEdges", "dynamicGroupRules", "dynamicGroupRule", "memberCustomAttributes", "starterPacks", "starterPack"] });
+  }, { readJoins: ["member", "members", "activeRoles", "membershipsOf", "domains", "trustedDomains", "groupsOf", "group", "groupByEmail", "groupMemberRole", "groupSettings", "allGroupSettings", "targetAudiences", "targetAudience", "adminScopes", "adminRoles", "adminRole", "adminRoleAssignments", "adminRoleAssignment", "orgRoles", "orgRole", "orgRoleByName", "activeOrgRoleIds", "orgRoleHolders", "orgRoleHolder", "orgRoleConflicts", "orgRoleConflict", "departments", "department", "departmentHeads", "memberDepartments", "allMemberDepartments", "directoryAttributes", "directoryAttribute", "allGroupMemberEdges", "dynamicGroupRules", "dynamicGroupRule", "memberCustomAttributes", "starterPacks", "starterPack"] });
   return { ...store, withTransactionReads: (work) => withTransactionReads(database, work) };
 }

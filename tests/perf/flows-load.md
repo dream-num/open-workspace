@@ -15,6 +15,10 @@ done
 
 # Repeat with FLOW_ORGS=1 to isolate the organization share.
 
+# Use a single assignment in every Flow to measure the shortest manual path.
+FLOW_ORGS=10 FLOW_PEOPLE=100 FLOW_ROUNDS=4 FLOW_CONCURRENCY=100 FLOW_TRIALS=3 \
+  FLOW_STEPS=1 FLOW_WORKERS=2 node tests/perf/flows-load.mts
+
 # One organization submits 900 of 1,000 runs. Ten others share the remaining 100.
 for workers in 1 2; do
   FLOW_ORGS=11 FLOW_HOT_PEOPLE=180 FLOW_PEOPLE=200 FLOW_ROUNDS=5 FLOW_CONCURRENCY=200 \
@@ -105,3 +109,61 @@ The table reports a fresh three-burst comparison on the revised build. Each conf
 | Completion p99 | 18,499 ms | 9,657 ms |
 
 For this mix, use two workers when several organizations are backlogged. The second worker raised median throughput by 59% and reduced completion p95 by 48%. The largest drop came from queue time. The observed peak rose from four to eight concurrent tasks while each organization stayed within its share of two. These figures describe the combined change in concurrency and Flow length relative to the shorter workload. They do not isolate the effect of step count alone.
+
+## Follow-up at `a5895e9bd`
+
+The same probe and host measured organization-scoped run transactions, queue admission, input validator reuse and grouped assignment history. All queue limits and worker counts stayed the same. A 50-step chain of pure assignments now takes four PostgreSQL step writes. Each step still has its own record. A Flow with calls or waits saves any preceding assignments before it makes the call or starts waiting. This workload measures local orchestration. External calls, model latency and network hops need separate measurements.
+
+### Long and short Flows together
+
+Each row covers three bursts of 1,024 runs with 256 members across 16 organizations. The first two rows come from the earlier long-run comparison. Latencies are medians of per-burst percentiles in milliseconds. Throughput includes draining the queue.
+
+| Build | Workers | Runs/s (range) | Admission p95 | Queue p95 | Execution p95 | Completion p95 | Completion p99 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Earlier | 1 | 33.95 (33.68–36.49) | 3,980 | 14,360 | 242 | 18,200 | 18,499 |
+| Earlier | 2 | 54.12 (53.30–57.48) | 3,526 | 6,166 | 242 | 9,498 | 9,657 |
+| Follow-up | 1 | 69.96 (64.47–76.11) | 2,501 | 6,206 | 80 | 8,047 | 8,137 |
+| Follow-up | 2 | 89.79 (76.06–90.18) | 2,540 | 2,909 | 96 | 4,475 | 4,618 |
+
+With two workers the follow-up completed 66% more runs per second and cut completion p95 by 53% against the previous two-worker build. On the follow-up alone, adding a second worker improved throughput by 28% and reduced completion p95 by 44%. All three dual-worker bursts exceeded 75 runs/s and finished at p95 below six seconds. Queue p95 reached 3,023 ms in the slowest queue sample.
+
+### Short Flows and repeatability
+
+The table uses 100 people across ten organizations, four runs each. Each row covers three bursts in a fresh fixture. The first comparison measured two workers before one, with the longer workload between them. The repeat measured one worker followed by two. The earlier build was measured again before this work began.
+
+| Build and order | Workers | Runs/s (range) | Admission p95 | Queue p95 | Execution p95 | Completion p95 | Completion p99 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Earlier, fresh baseline | 2 | 69.37 (68.25–70.50) | 1,102 | 1,756 | 175 | 2,887 | 2,991 |
+| Follow-up, first | 2 | 102.59 (77.03–106.78) | 830 | 1,149 | 86 | 1,693 | 1,712 |
+| Follow-up, first | 1 | 55.09 (49.17–55.49) | 1,272 | 2,952 | 127 | 3,825 | 3,902 |
+| Follow-up, repeat | 1 | 46.69 (42.96–53.12) | 1,699 | 3,896 | 119 | 4,739 | 4,811 |
+| Follow-up, repeat | 2 | 64.82 (46.77–73.73) | 1,365 | 1,523 | 159 | 2,360 | 2,442 |
+
+Two workers reduced median completion p95 in both comparisons. Only two of six dual-worker bursts cleared 100 runs/s. One worker fell below the earlier 70.40 runs/s median in both groups. The host was shared and the trials were sequential. Repeat the comparison on reserved resources before sizing a deployment. The one-step-only control on two workers produced 49.74, 59.67 and 69.70 runs/s with a median completion p95 of 2,339 ms. This control still authenticates each actor and keeps run, step and task history.
+
+In the skewed burst, the two workers completed 1,000 runs at 37.38 runs/s. Queue p95 was 14,469 ms in the organization submitting 90% of the work and 70 ms for the other ten organizations combined. This is one sample of isolation under contention.
+
+### Adjacent comparisons by organization count
+
+To reduce time between comparisons, each group ran the same 100-person, 400-run short workload in the order below. Each row uses a fresh database and gives medians across three bursts, with latencies in milliseconds. The earlier build is `1591f55bc` and the follow-up is `a5895e9bd`. The shared host still allows variation between rows.
+
+| Organizations | Build | Workers | Runs/s (range) | Admission p95 | Queue p95 | Execution p95 | Completion p95 | Completion p99 |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | Earlier | 1 | 58.62 (48.34–63.55) | 745 | 3,367 | 105 | 4,490 | 4,540 |
+| 1 | Follow-up | 1 | 68.50 (54.72–69.50) | 799 | 2,971 | 58 | 3,532 | 3,586 |
+| 1 | Follow-up | 2 | 62.43 (52.69–67.87) | 843 | 3,238 | 63 | 3,911 | 3,943 |
+| 1 | Earlier | 2 | 57.60 (44.95–57.60) | 824 | 3,751 | 108 | 4,458 | 4,535 |
+| 10 | Earlier | 1 | 71.57 (54.93–74.61) | 926 | 2,158 | 128 | 3,035 | 3,053 |
+| 10 | Follow-up | 1 | 109.92 (77.34–118.52) | 615 | 1,446 | 59 | 1,853 | 1,870 |
+| 10 | Follow-up | 2 | 124.80 (119.19–127.80) | 640 | 884 | 75 | 1,419 | 1,443 |
+| 10 | Earlier | 2 | 72.11 (56.80–72.35) | 1,072 | 1,675 | 171 | 2,805 | 2,950 |
+
+For one organization, start with one worker for throughput. Its median rose 17% between builds. The share of two concurrent tasks is shared across workers. Adding a worker on the follow-up lowered median throughput by 9% here. Two earlier isolated follow-up bursts were slower at 27.18 and 30.13 runs/s with one and two workers respectively.
+
+With ten organizations and two workers, median throughput rose 73% between builds and completion p95 fell 49%. Adding a worker on the follow-up alone raised median throughput by 14% and reduced completion p95 by 23%.
+
+### Local targets and limits
+
+These are proposed engineering targets for this probe. Across all nine follow-up bursts with ten organizations and two workers, five met both 100 runs/s and a completion p95 of at most two seconds. None met the 500 ms admission p95 target. With 16 organizations and the long mix, all three dual-worker bursts met 75 runs/s and a completion p95 of at most six seconds. Two met the three-second queue p95 target. Measure admission under sustained load on dedicated hosts before setting production limits.
+
+Across the 36 measured follow-up bursts above, the probe verified 18,744 runs and 186,372 step outputs. These counts exclude warm-up runs and earlier-build controls.

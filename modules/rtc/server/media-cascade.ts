@@ -27,11 +27,19 @@ export function cascadeClient(origin: MediaServiceClient, edge: MediaServiceClie
   async function connect(request: Request<"room.create">) {
     const [room, other] = await Promise.all([origin.settled("room.create", request), edge.settled("room.create", request)]);
     const ref = { callId: request.callId, epoch: request.epoch };
-    const [source, receiver] = await Promise.all([origin.call("pipe.offer", ref), edge.call("pipe.offer", ref)]);
-    await Promise.all([
-      origin.call("pipe.connect", { ...ref, peer: receiver }),
-      edge.call("pipe.connect", { ...ref, peer: source }),
-    ]);
+    try {
+      const [source, receiver] = await Promise.all([origin.call("pipe.offer", ref), edge.call("pipe.offer", ref)]);
+      await Promise.all([
+        origin.call("pipe.connect", { ...ref, peer: receiver }),
+        edge.call("pipe.connect", { ...ref, peer: source }),
+      ]);
+    } catch (error) {
+      // A restarted peer has a new tuple. The survivor cannot rebind its pipe within this epoch.
+      if (error instanceof MediaServiceError && (error.code === "conflict" || (error.code === "not_found" && error.subject === "room"))) {
+        throw new MediaServiceError("stale_epoch", "The relay pairing changed during placement.");
+      }
+      throw error;
+    }
     return { ...room, bootId: pairId(room.bootId, other.bootId) };
   }
 

@@ -65,7 +65,7 @@ const SLOW_MS = 1600;
  * `network`: what the stand-in says of its media ports and of leases, as services/media does; without it, it says neither.
  * `exitAddresses`: where it sends tracks to a recorder (R5), as services/media's `WORKSPACE_RTC_EXIT_ADDRESSES`.
  */
-export async function mediaStandIn(context: TestContext, secret: string, network?: MediaNodeNetwork, exitAddresses: readonly string[] = DEFAULT_EXIT_ADDRESSES) {
+export async function mediaStandIn(context: TestContext, secret: string, network?: MediaNodeNetwork, exitAddresses: readonly string[] = DEFAULT_EXIT_ADDRESSES, relay?: "origin" | "edge") {
   let bootId = randomUUID();
   const rooms = new Map<string, Room>();
   const operations = new Map<string, { method: string; answer?: unknown; error?: MediaRpcErrorBody["error"] }>();
@@ -115,6 +115,7 @@ export async function mediaStandIn(context: TestContext, secret: string, network
       operations.set(id, { method, answer });
       return answer;
     } catch (error) {
+      if (relay === "edge" && method === "consumer.create" && error instanceof Refusal && error.subject === "producer") throw error;
       if (error instanceof Refusal && error.code !== "capacity" && error.code !== "unavailable") operations.set(id, { method, error: { code: error.code, message: error.message, ...(error.subject ? { subject: error.subject } : {}) } });
       throw error;
     }
@@ -125,13 +126,40 @@ export async function mediaStandIn(context: TestContext, secret: string, network
   };
 
   let entryPort = 45_000;
+  const peers = new WeakMap<Room, string>();
+  function relayRoom(request: Record<string, unknown>) {
+    if (!relay) throw new Refusal("forbidden", "No cascade configured.");
+    return roomOf(request);
+  }
   const methods: Record<MediaRpcMethod, (request: Record<string, unknown>) => unknown> = {
-    "pipe.offer": () => { throw new Refusal("forbidden", "No cascade configured."); },
-    "pipe.connect": () => { throw new Refusal("forbidden", "No cascade configured."); },
-    "pipe.export": () => { throw new Refusal("forbidden", "No cascade configured."); },
-    "pipe.import": () => { throw new Refusal("forbidden", "No cascade configured."); },
-    "pipe.detach": () => { throw new Refusal("forbidden", "No cascade configured."); },
-    "node.describe": () => ({ protocol: MEDIA_RPC.version, nodeId: "stand-in", bootId, engine: { name: "stand-in", version: "0" }, rooms: rooms.size, consumers: 0, capacity: { workers: 1, consumersPerWorker: 500 },
+    "pipe.offer": request => ({ ip: "127.0.0.1", port: 44000, srtp: { cryptoSuite: "AEAD_AES_256_GCM", keyBase64: relayRoom(request).handle } }),
+    "pipe.connect": request => {
+      const room = relayRoom(request), peer = JSON.stringify(request.peer);
+      if (peers.has(room) && peers.get(room) !== peer) throw new Refusal("conflict", "This epoch already has another peer.");
+      peers.set(room, peer);
+      return { connected: true };
+    },
+    "pipe.export": request => {
+      const producer = relayRoom(request).objects.get(String(request.producerHandle));
+      if (producer?.kind !== "producer") throw missing("producer");
+      return { producerHandle: producer.handle, endpointId: producer.endpointId, transportHandle: producer.transport,
+        kind: "audio", source: producer.source, rtpParameters: producer.sent };
+    },
+    "pipe.import": request => {
+      const room = relayRoom(request), source = request.track as { producerHandle: string; endpointId: string; transportHandle: string; source: TrackSource; rtpParameters: MediaRtpParameters };
+      room.objects.set(source.producerHandle, { kind: "producer", handle: source.producerHandle, endpointId: source.endpointId,
+        transport: source.transportHandle, source: source.source, sent: source.rtpParameters });
+      return { ready: true };
+    },
+    "pipe.detach": request => {
+      const room = relayRoom(request);
+      let closed = 0;
+      for (const item of room.objects.values()) {
+        if (item.kind === "producer" && item.transport === request.transportHandle && item.endpointId === request.endpointId) closed += drop(room, item);
+      }
+      return { closed };
+    },
+    "node.describe": () => ({ protocol: MEDIA_RPC.version, nodeId: "stand-in", bootId, ...(relay && { cascade: { role: relay, group: "test" } }), engine: { name: "stand-in", version: "0" }, rooms: rooms.size, consumers: 0, capacity: { workers: 1, consumersPerWorker: 500 },
       ...(network !== undefined ? { leases: true, network } : {}), ...(exitAddresses.length ? { exits: { addresses: [...exitAddresses] }, entries: { addresses: [...exitAddresses] } } : {}) }),
     "room.create": (request) => once(request, "room.create", () => {
       const callId = String(request.callId), epoch = Number(request.epoch), current = rooms.get(callId);

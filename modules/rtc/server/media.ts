@@ -340,7 +340,7 @@ export function createCallMedia({ repository, configuration, cluster, permission
           if (!call || callOver(call.state)) return undefined;
           const current = await store.binding(workspace, callId);
           const stands = current && current.mediaEpoch === call.mediaEpoch && (current.state === "ready" || current.state === "placing") && lost?.lostEpoch !== current.mediaEpoch;
-          if (stands) return current;
+          if (stands || (current?.state === "ready" && lost?.reason === "epoch_behind")) return current;
           // Another API may have renewed the owner while this one probed a replacement.
           if (lost?.reason === "node_lost" && current?.state === "ready" && current.leaseExpiresAt > now()) return current;
           const mediaEpoch = call.mediaEpoch + 1;
@@ -508,17 +508,27 @@ export function createCallMedia({ repository, configuration, cluster, permission
     if (!outcome) return;
     poke(workspace, callId);
     if (outcome.state === "closing") {
-      const client = await service(outcome.node);
-      if (!client) return;
-      try {
-        await client.settled("room.close", { callId, epoch: outcome.mediaEpoch, operationId: outcome.operationId });
-      } catch (error) {
-        // A room at a newer epoch is not this binding's to close; one out of reach is closed on a later sweep.
-        if (!(error instanceof MediaServiceError) || error.code !== "stale_epoch") { if (!(error instanceof MediaServiceError)) throw error; return; }
-      }
+      // Removal from the roster must not prevent the surviving peer from releasing its router.
+      // Removed relay nodes reclaim their own rooms when renewals stop.
+      const pair = cluster && pairOf(outcome.node);
+      const clients = pair
+        ? (await targets()).filter(node => node.id === pair.origin || node.id === pair.edge).map(node => node.client)
+        : [await service(outcome.node)];
+      const answers = await Promise.all(clients.map(async client => {
+        if (!client) return false;
+        try {
+          await client.settled("room.close", { callId, epoch: outcome.mediaEpoch, operationId: outcome.operationId });
+          return true;
+        } catch (error) {
+          if (!(error instanceof MediaServiceError)) throw error;
+          return error.code === "stale_epoch" || error.code === "not_found";
+        }
+      }));
+      // Rotate unreachable bindings behind other calls in the bounded sweep.
+      const state = answers.every(Boolean) ? "closed" : "closing";
       await repository.atomically(async (store) => {
         const current = await store.binding(workspace, callId);
-        if (current?.operationId === outcome.operationId && current.state === "closing") await store.putBinding({ ...current, state: "closed", updatedAt: now() });
+        if (current?.operationId === outcome.operationId && current.state === "closing") await store.putBinding({ ...current, state, updatedAt: now() });
       });
       return;
     }
@@ -666,9 +676,15 @@ export function createCallMedia({ repository, configuration, cluster, permission
     const changed = await repository.atomically(async (store) => {
       const object = await store.mediaObjectByHandle(event.workspace, event.callId, event.handle);
       if (!object || object.state === "closed" || object.mediaEpoch !== event.epoch || object.endpoint !== event.endpointId) return false;
-      return (await end(store, event.workspace, event.callId, [object], event.reason, true)).length > 0;
+      // A failed sender closes only the origin's objects. Keep its intent until the edge acknowledges detach.
+      const sender = object.kind === "transport" && object.direction === "send";
+      const detach = sender && !!pairOf((await store.binding(event.workspace, event.callId))?.node);
+      await end(store, event.workspace, event.callId, [object], event.reason, !detach);
+      return { detach };
     });
-    if (changed) poke(event.workspace, event.callId);
+    if (!changed) return;
+    poke(event.workspace, event.callId);
+    if (changed.detach) await flush(event.workspace, event.callId);
   }
 
   // The loop that reads what the media service reports, for as long as the module runs.

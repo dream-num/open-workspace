@@ -5,7 +5,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import type { JoinAnswer } from "@open-workspace/core/call";
 import { clusterMediaNodes } from "@open-workspace/rtc-server/media-cluster";
 import { mediaClusterServer } from "./rtc-cluster.testing.ts";
-import { mediaStandIn, signalingClient } from "./rtc-media.testing.ts";
+import { device, mediaStandIn, opus, signalingClient, track } from "./rtc-media.testing.ts";
 
 test("RTC-051: OWS places rooms on separate media agents, retains a draining owner and replaces a lost room", async t => {
   const secret = randomBytes(32).toString("hex");
@@ -109,4 +109,53 @@ test("two OWS APIs share admission, enforce the last seat and issue media grants
     return response.status;
   }));
   assert.deepEqual(outcomes.sort(), [200, 409]);
+});
+
+test("RTC-051: a paired room survives a restart during placement and releases mirrors and the surviving router", async t => {
+  const secret = randomBytes(32).toString("hex");
+  const network = { addresses: ["127.0.0.1"], ports: { first: 44000, last: 44000 }, protocols: ["udp" as const], webRtcServer: true };
+  const origin = await mediaStandIn(t, secret, network, undefined, "origin");
+  const edge = await mediaStandIn(t, secret, network, undefined, "edge");
+  const { app, admin, addresses, attach } = await mediaClusterServer(t, {
+    WORKSPACE_TESTING: "1", WORKSPACE_MODULES: "organization,authorization,admin,rtc,meet",
+    WORKSPACE_RTC_GRANT_KEY: randomBytes(32).toString("hex"), WORKSPACE_RTC_MEDIA_SECRET: secret,
+  }, true);
+  const first = await attach("origin", origin.url);
+  await attach("edge", edge.url);
+  const host = await app.person("host", "member");
+  const people = await Promise.all(["one", "two"].map(id => app.person(id, "member")));
+  const code = (await app.capability("meet.meeting.create", { access: "trusted" }, host)).body.meeting.code;
+  // Each peer has accepted its tuple but the API never received confirmation.
+  edge.fail("pipe.connect", "lose-answer");
+  const initial = (await app.capability("meet.session.join", { code }, host)).body.join as JoinAnswer;
+  const call = initial.call.id;
+  assert.equal(initial.media.state, "unavailable");
+  edge.restart();
+  const clients = await Promise.all(addresses.map(async (address, index) => {
+    const response = await fetch(address + "/workspace-api/capabilities/meet.session.join", {
+      method: "POST", headers: { ...people[index], "content-type": "application/json" }, body: JSON.stringify({ code }),
+    });
+    assert.equal(response.status, 200);
+    const { join: joined } = await response.json() as { join: JoinAnswer };
+    assert.equal(joined.media.state, "ready");
+    assert.equal(joined.call.mediaEpoch, 2);
+    const client = await signalingClient(t, Number(new URL(address).port), people[index], {
+      callId: call, endpointId: joined.endpoint!, mediaEpoch: joined.call.mediaEpoch,
+    });
+    await client.ok("session.open", { grant: joined.grant! });
+    return { client, ...await client.transports(device(opus)) };
+  }));
+  const [sender, listener] = clients;
+  const mic = (await sender.client.ok("producer.create", { transport: sender.send, source: "microphone", rtpParameters: track(opus) })).producer;
+  await listener.client.ok("consumer.create", { transport: listener.recv, producer: mic });
+  assert.equal(edge.objects(call, "consumer").length, 1);
+  origin.hangUp(call, origin.objects(call, "producer")[0].transport!);
+  for (let i = 0; i < 80 && edge.objects(call, "producer").length; i++) await wait(100);
+  assert.equal(edge.objects(call, "producer").length, 0);
+  assert.equal(edge.objects(call, "consumer").length, 0);
+  assert.equal((await app.capability("workspace.cluster.node.remove", { id: first }, admin)).status, 200);
+  assert.equal((await app.capability("rtc.call.end", { call }, host)).status, 200);
+  for (let i = 0; i < 80 && (await app.database.rtc.binding("default", call))?.state !== "closed"; i++) await wait(100);
+  assert.equal(edge.room(call), undefined);
+  assert.equal((await app.database.rtc.binding("default", call))?.state, "closed");
 });

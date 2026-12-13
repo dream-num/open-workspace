@@ -40,9 +40,11 @@ The [probe](flows-load.mts) creates real membership and session records with the
 
 The API uses Fastify injection through the authenticated capability route. Standalone workers run the application entry point in separate processes, with the same files and database. The module set is limited to organization, authorization, admin, localization, files, drive and automation. The poll interval is 100 ms (`FLOW_INTERVAL_MS`) and each server uses its default database pool. Up to 16 warm-up runs precede the measured trials. Trials reuse the same workers and retain earlier history.
 
+`FLOW_WORKERS` defaults to zero (embedded) and accepts up to eight standalone workers. Start with one, then two. Use four and eight only on a host with enough memory, CPU and PostgreSQL connection capacity for all the processes. Run each configuration separately and keep the database and API resources fixed when measuring worker scaling.
+
 ## Reading the result
 
-Each measured burst prints one JSON record. Inspect the test exit status as well. The test requires successful admission, distinct run and task IDs, one attempt, a completed task and run, matching organization, actor, Flow and task, and the expected marker at every step. It checks the automation queue's two concurrent slots per organization across workers and reconciles the total against the workers' Prometheus counters. A backlog remaining five minutes after the start fails the drain check.
+Each measured burst prints one JSON record after validation. Require a passing test summary and exactly `FLOW_TRIALS` records before comparing configurations. The test requires successful admission, distinct run and task IDs, one attempt, a completed task and run, matching organization, actor, Flow and task, and the expected marker at every step. It checks the automation queue's two concurrent slots per organization across workers and reconciles the total against the workers' Prometheus counters. A backlog remaining five minutes after the start fails the drain check.
 
 | Field | Measurement |
 | --- | --- |
@@ -51,6 +53,7 @@ Each measured burst prints one JSON record. Inspect the test exit status as well
 | `queueMs` | Task creation to first lease, including any time before the enqueue transaction commits |
 | `serviceMs` | First lease to task end |
 | `completionMs` | Submission to task end. Admission and queue time can overlap |
+| `apiLoopMs` | API process event loop delay p95 and max at 5 ms resolution, from first submission through the drain check, excluding history verification |
 | `running` | Peak simultaneous task intervals overall and within any one organization |
 | `perWorker` | Change in completed `automation.run.execute` counters per process |
 | `hotQueueMs`, `otherQueueMs` | Queue times for the large organization and the other organizations combined |

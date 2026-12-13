@@ -5,6 +5,7 @@
 import assert from "node:assert/strict";
 import { fork, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
+import { monitorEventLoopDelay } from "node:perf_hooks";
 import { test, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -26,7 +27,7 @@ const rounds = size("FLOW_ROUNDS", 4, 100);
 const trials = size("FLOW_TRIALS", 1, 5);
 const concurrency = size("FLOW_CONCURRENCY", Math.min(people, 32), 256);
 const steps = size("FLOW_STEPS", 4, 50);
-const workers = size("FLOW_WORKERS", 0, 2, 0);
+const workers = size("FLOW_WORKERS", 0, 8, 0);
 const interval = size("FLOW_INTERVAL_MS", 100, 10_000, 20);
 const options = { people, organizations, hotPeople, rounds, concurrency, steps, workers, interval };
 const modules = "organization,authorization,admin,localization,files,drive,automation";
@@ -133,7 +134,7 @@ async function benchmark(context: TestContext, url: string) {
       await call(headers, "automation.flow.turnon", { id: flow.id, revision: flow.draftRevision });
       return { headers, actor, workspace, flow: flow.id, length };
     });
-    async function burst(count: number) {
+    async function submitAndDrain(count: number) {
       const started = Date.now();
       const submissions = await batch(count, concurrency, async marker => {
         const user = users[marker % people];
@@ -158,13 +159,21 @@ async function benchmark(context: TestContext, url: string) {
         assert.ok(Date.now() - started < 300_000, `Flow backlog did not drain: ${JSON.stringify(states)}`);
         await sleep(100);
       }
+      return { started, submitted };
+    }
+    async function burst(count: number) {
+      const delay = monitorEventLoopDelay({ resolution: 5 });
+      delay.enable();
+      const { started, submitted } = await submitAndDrain(count).finally(() => delay.disable());
+      const apiLoopMs = { p95: Number((delay.percentile(95) / 1e6).toFixed(2)), max: Number((delay.max / 1e6).toFixed(2)) };
       const results = await batch(count, 8, async i => {
         const { user, run, task, marker, sent, received } = submitted[i];
         const record = await database.work.tasks.get(task);
         const history = await database.automation.documentRun(user.workspace, run);
         assert.ok(record?.state === "done" && record.startedAt && record.endedAt, `task ${i}: ${record?.state} ${record?.error?.code}`);
         assert.ok(history?.state === "done", `run ${i}: ${history?.state} ${history?.error?.code}`);
-        assert.deepEqual([record.workspace, record.actor.id, record.attempts], [user.workspace, user.actor, 1]);
+        assert.deepEqual([record.workspace, record.actor.id], [user.workspace, user.actor]);
+        assert.equal(record.attempts, 1, `task ${i} took ${record.attempts} attempts over ${record.endedAt - record.startedAt} ms`);
         assert.deepEqual([history.flow, history.actor.id, history.task], [user.flow, user.actor, task]);
         const saved = await database.automation.steps(run);
         assert.equal(saved.length, user.length);
@@ -175,7 +184,7 @@ async function benchmark(context: TestContext, url: string) {
       const elapsedMs = results.reduce((end, row) => Math.max(end, row.end), started) - started;
       const hot = results.filter(row => row.workspace === "default");
       const others = results.filter(row => row.workspace !== "default");
-      return { count, elapsedMs, runsPerSecond: Number((count * 1000 / elapsedMs).toFixed(2)), running: peakRunning(results),
+      return { count, elapsedMs, runsPerSecond: Number((count * 1000 / elapsedMs).toFixed(2)), running: peakRunning(results), apiLoopMs,
         ...(hotPeople && { hotQueueMs: percentiles(hot.map(row => row.queue)), otherQueueMs: percentiles(others.map(row => row.queue)) }),
         admissionMs: percentiles(results.map(row => row.admission)), queueMs: percentiles(results.map(row => row.queue)),
         serviceMs: percentiles(results.map(row => row.service)), completionMs: percentiles(results.map(row => row.total)) };
@@ -185,9 +194,9 @@ async function benchmark(context: TestContext, url: string) {
       const before = await Promise.all(ports.map(completed));
       const result = await burst(people * rounds);
       const perWorker = await Promise.all(ports.map(async (port, i) => await completed(port) - before[i]));
-      console.log(JSON.stringify({ ...options, trial, ...result, perWorker }));
       assert.ok(result.running.perOrganization <= 2, "the automation queue share applies across workers (FLW-053)");
       assert.equal(perWorker.reduce((a, b) => a + b), result.count);
+      console.log(JSON.stringify({ ...options, trial, ...result, perWorker }));
     }
   } finally {
     await Promise.all(children.map(async child => {

@@ -1,4 +1,4 @@
-import type { ArchivedContact, Contact, ContactLabel, ContactsRepository, OtherContactSource, SharedExternalContact, StoredOtherContact } from "@open-workspace/contacts-server/repository";
+import { contactBook, type ArchivedContact, type Contact, type ContactLabel, type ContactsRepository, type OtherContactSource, type SharedExternalContact, type StoredOtherContact } from "@open-workspace/contacts-server/repository";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
 function mapOther(row: {
@@ -47,16 +47,13 @@ export function postgresContacts(database: PostgresDatabase): ContactsRepository
       return rows.map(row => attachLabels(JSON.parse(row.contact) as Contact, byContact.get(row.id) ?? []));
     },
     async get(on, workspace, owner, id) {
-      const row = (await on.query<{ contact: string }>(
-        "SELECT contact FROM personal_contacts WHERE workspace_id=$1 AND owner_id=$2 AND id=$3",
+      const row = (await on.query<{ contact: string; labels: string[] }>(
+        `SELECT contact, ARRAY(SELECT label_id FROM contact_label_members
+          WHERE workspace_id=$1 AND owner_id=$2 AND contact_id=$3 ORDER BY label_id) AS labels
+        FROM personal_contacts WHERE workspace_id=$1 AND owner_id=$2 AND id=$3`,
         [workspace, owner, id],
       )).rows[0];
-      if (!row) return undefined;
-      const links = (await on.query<{ label_id: string }>(
-        "SELECT label_id FROM contact_label_members WHERE workspace_id=$1 AND owner_id=$2 AND contact_id=$3 ORDER BY label_id",
-        [workspace, owner, id],
-      )).rows;
-      return attachLabels(JSON.parse(row.contact) as Contact, links.map(l => l.label_id));
+      return row && attachLabels(JSON.parse(row.contact) as Contact, row.labels);
     },
     async modified(on, workspace, owner, id) {
       const row = (await on.query<{ modified_at: string | null }>(
@@ -291,5 +288,12 @@ export function postgresContacts(database: PostgresDatabase): ContactsRepository
         ON CONFLICT(workspace_id, owner_id) DO UPDATE SET ctag=excluded.ctag, updated_at=excluded.updated_at
       `, [workspace, owner, ctag, now]);
     },
-  }, { lock: "contacts" });
+  }, {
+    lock: "contacts",
+    partOf(method, [workspace, owner]) {
+      // External contacts, index scans and trash collection span multiple address books.
+      if (method.endsWith("External") || method === "listForIndex" || method === "sweepTrash") return undefined;
+      return contactBook(workspace as string, owner as string);
+    },
+  });
 }

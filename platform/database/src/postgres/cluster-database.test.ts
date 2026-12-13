@@ -14,6 +14,8 @@ import { postgresAccounts } from "./accounts.ts";
 import { defaultSpaceSettings } from "@open-workspace/chat-contracts";
 import type { StoredConversation } from "@open-workspace/chat-server/repository";
 import { postgresChat } from "./chat.ts";
+import { contactBook } from "@open-workspace/contacts-server/repository";
+import { postgresContacts } from "./contacts.ts";
 import { postgresConfig } from "./config.ts";
 import { compareReleases, openPostgres, repositoryOf, withTransactionReads, type PostgresDatabase, type PostgresOptions, type Queryable } from "./database.ts";
 import { postgresFiles } from "./files.ts";
@@ -87,6 +89,40 @@ async function pending(promise: Promise<unknown>, after = 300) {
   const marker = Symbol("pending");
   return await Promise.race([promise.then(() => "settled", () => "settled"), wait(after, marker)]) === marker;
 }
+
+test("postgres: contacts serialize one book across nodes while other owners keep writing", { timeout: LIMIT }, async () => {
+  const { database, url } = await fresh();
+  const other = await openPostgres(url, workspaceMigrations);
+  opened.push(other);
+  const first = postgresContacts(database);
+  const second = postgresContacts(other);
+  const book = contactBook("default", "ada");
+  const entered = gate();
+  const held = gate();
+  const writing = first.atomically(book, async store => {
+    await store.bumpSyncCtag("default", "ada", "revision", 1);
+    entered.open();
+    await held.opened;
+  });
+  await entered.opened;
+  const same = second.atomically(book, store => store.getSyncCtag("default", "ada"));
+  try {
+    await second.atomically(contactBook("default", "bob"), store => store.bumpSyncCtag("default", "bob", "other", 2));
+    assert.ok(await pending(same));
+    const whole = second.atomically(store => store.listExternal("default"));
+    assert.ok(await pending(whole));
+    held.open();
+    await whole;
+  } finally {
+    held.open();
+    await writing;
+  }
+  assert.equal(await same, "revision");
+  await assert.rejects(first.atomically(book, store => store.list("default", "bob")), /did not name/);
+  await assert.rejects(first.atomically(book, store => store.listExternal("default")), /whole of the store/);
+  await assert.rejects(first.atomically(book, store => store.listForIndex("default", "ada", "", 1)), /whole of the store/);
+  await assert.rejects(first.atomically(book, store => store.sweepTrash(1)), /whole of the store/);
+});
 
 test("postgres: transactions of different stores do not wait for each other; those of one store take turns", { timeout: LIMIT }, async () => {
   const { database } = await fresh();

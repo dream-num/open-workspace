@@ -81,6 +81,15 @@ copilotScenario("BP50: unified address-book port, BP51/BP25 visibility, Other co
   }, carol);
   assert.deepEqual(partnerContact.labelIds, [vipLabel.id]);
   assert.equal(partnerContact.company, "Partner Co");
+  const edited = await ok<Contact>("contacts.contact.update", {
+    id: partnerContact.id, expectedVersion: partnerContact.version,
+    contact: {
+      name: partnerContact.name, emails: partnerContact.emails, phones: partnerContact.phones,
+      company: partnerContact.company, title: partnerContact.title, notes: "Annual review",
+    },
+  }, carol);
+  assert.deepEqual(edited.labelIds, [vipLabel.id]);
+  assert.deepEqual(edited, await ok<Contact>("contacts.contact.get", { id: edited.id }, carol));
 
   const internalContact = await ok<Contact>("contacts.contact.create", {
     contact: {

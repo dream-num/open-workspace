@@ -9,9 +9,13 @@ export interface StoredOtherContact extends OtherContact {
   dismissed: boolean;
 }
 
+/** Personal contacts, labels and CardDAV sync state share one owner and one write lock. */
+export const contactBook = (workspace: string, owner: string) => JSON.stringify([workspace, owner]);
+
 /** Every operation is scoped by workspace (and owner for personal records), including opaque id lookups. */
 export interface ContactsRepository {
   listForIndex(workspace: string, owner: string, after: string, limit: number): Promise<{ owner: string; id: string }[]>;
+  atomically<T>(book: string, work: (store: ContactsRepository) => Promise<T>): Promise<T>;
   atomically<T>(work: (store: ContactsRepository) => Promise<T>): Promise<T>;
   list(workspace: string, owner: string): Promise<Contact[]>;
   get(workspace: string, owner: string, id: string): Promise<Contact | undefined>;

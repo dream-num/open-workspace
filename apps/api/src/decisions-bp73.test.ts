@@ -954,7 +954,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const dashboardDecisions = [];
     for (const question of ["Review support staffing?", "Renew the supplier contract?"]) {
       dashboardDecisions.push(await okHttp<DecisionRecord>("decisions.decision.create", {
-        question, projectId: dashboardProject,
+        question, projectId: dashboardProject, options: [{ title: question, summary: "For review" }],
       }, ada));
     }
     await okHttp("decisions.decision.create", { question: "Private staffing review?", projectId: dashboardProject }, dave);
@@ -971,6 +971,13 @@ for (const engine of ["sqlite", "postgres"] as const) {
     );
     assert.equal(pageTwo.nextCursor, undefined);
     assert.deepEqual([pageOne.decisions[0].id, pageTwo.decisions[0].id].sort(), dashboardDecisions.map((row) => row.id).sort());
+
+    await okHttp("decisions.decision.create", { question: "Consult Ada?", projectId: dashboardProject, consultedIds: [adaId] }, dave);
+    const owned = await okHttp<{ decisions: DecisionRecord[] }>(
+      "decisions.decision.list", { projectId: dashboardProject, role: "owner" }, ada,
+    );
+    assert.deepEqual(owned.decisions.map(row => row.id).sort(), dashboardDecisions.map(row => row.id).sort());
+    for (const decision of owned.decisions) assert.deepEqual(decision.options.map(option => option.title), [decision.question]);
 
     // Finding 1: Privilege escalation (consulted -> decider/owner, withdraw/reopen) & lifecycle state machine
     const govDec = await okHttp<DecisionRecord>("decisions.decision.create", {

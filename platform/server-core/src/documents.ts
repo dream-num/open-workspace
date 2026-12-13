@@ -29,6 +29,8 @@ export type AttachmentMetadata =
   | { id: string; state: "deleted" | "restricted" | "trashed" }
   | (Pick<WorkspaceFile, "id" | "name" | "kind" | "mediaType" | "size" | "preview"> & { state: "ok"; canShare: boolean });
 
+export type DocumentEntry = WorkspaceFile & { accessOwner?: string; owner?: string; sharedDriveId?: string; inTrash?: boolean };
+
 export interface Documents {
   /** Resolve one page of attachments with the reader's current permissions. */
   attachmentMetadata?(caller: Caller, ids: readonly string[]): Promise<Map<string, AttachmentMetadata>>;
@@ -69,7 +71,10 @@ export interface Documents {
   /** Whether a list may show content from this file. Resource access is checked by the calling module. */
   permitsCover?(workspace: string, id: string): Promise<boolean>;
   /** The file, whoever may see it: for what works on a file on behalf of the people who may (W8). */
-  entry(workspace: string, id: string): Promise<(WorkspaceFile & { accessOwner?: string; owner?: string; sharedDriveId?: string; inTrash?: boolean }) | undefined>;
+  entry(workspace: string, id: string): Promise<DocumentEntry | undefined>;
+  /** For a resource inheriting a file's grants. The entry is internal even when the caller has no file access.
+   * Only canEdit includes browser protection and approval locks. Never use inherited rights to open content. */
+  inspectAccess?(caller: Caller, id: string): Promise<{ entry: DocumentEntry; inherited?: FileCapabilities; canEdit: boolean } | undefined>;
   /** Direct non-trashed children of `parentId` (or personal root when `null`) in `workspace`, for background maintenance. */
   children?(workspace: string, parentId: string | null): Promise<(WorkspaceFile & { owner?: string; sharedDriveId?: string })[]>;
   /** Moves a file to Trash through the Drive catalog as `caller`, checking trash/edit permission. */

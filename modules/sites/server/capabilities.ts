@@ -247,10 +247,10 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
 
   /** A Site as the caller sees it, or a refusal that says nothing of a Site they cannot see. */
   async function view(context: ExecutionContext, id: string): Promise<SiteProject & { preview?: string; publishedUrl: string | null }> {
-    const entry = await access.entryOf(context.workspace, id);
-    const rights = entry && await access.of(context, id);
-    if (!entry || !rights) throw new WorkspaceError("not_found", "There is no such Site, or it has not been shared with you.");
-    let project = await drafts.project(context, id);
+    const found = await access.describe(context, id);
+    if (!found?.rights) throw new WorkspaceError("not_found", "There is no such Site, or it has not been shared with you.");
+    const { entry, rights } = found;
+    let project = found.project ?? await drafts.project(context, id);
     // A Site made from Drive's New menu or the Sites home is an entry alone: its first editor starts it from its template.
     if (project.version === 0 && rights.canEdit) {
       const template = (templateIds as readonly string[]).includes(entry.templateId ?? "") ? entry.templateId as TemplateId : "blank";
@@ -436,9 +436,9 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
     }, async (_input, context) => {
       const listed = [];
       for (const project of await repository.projects(context.workspace)) {
-        const entry = await access.entryOf(context.workspace, project.id);
-        const rights = entry && await access.of(context, project.id);
-        if (!entry || !rights) continue;
+        const found = await access.describe(context, project.id);
+        if (!found?.rights) continue;
+        const { entry, rights } = found;
         const release = project.release ? await repository.release(context.workspace, project.release) : undefined;
         const canPreview = rights.canEdit || rights.canPublish;
         if (!canPreview && !release) continue;

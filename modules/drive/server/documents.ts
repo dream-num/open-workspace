@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import type { Action } from "@open-workspace/core/access";
+import type { Action, FileCapabilities } from "@open-workspace/core/access";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import type { ContentUse } from "@open-workspace/core/protection";
 import { CatalogError, contentRevision, isTrashed, planCreate, planSave, planUpdate, type WorkspaceFile } from "@open-workspace/core/files";
@@ -11,7 +11,7 @@ import type { FileApprovalService } from "./approvals.ts";
 import { blobOf } from "./blobs.ts";
 import { assertSharedDrivePlacementLimits, type SharedDriveLimits } from "./limits.ts";
 import type { PutNewFile } from "./projects.ts";
-import type { FilesRepository } from "./repository.ts";
+import type { FilesRepository, OwnedFile } from "./repository.ts";
 import { grantableOn, sendingOf, type CreateInTransaction } from "./sending.ts";
 import { stageParts } from "./parts.ts";
 
@@ -44,6 +44,25 @@ export interface UploadBytes {
  * access as the module's routes. A tool that works on a document for someone may do what they may do there.
  */
 export function documentsOf(repository: FilesRepository, announce: Announce, access: FilesAccess, putNewFile: PutNewFile, uploads: UploadBytes): Documents {
+  function entryOf(catalog: OwnedFile[], id: string) {
+    const file = catalog.find((entry) => entry.id === id);
+    if (!file) return undefined;
+    const { owner, ownerName: _name, ...entry } = file;
+    const sharedDriveId = driveIdOf(catalog, id);
+    return {
+      ...entry,
+      accessOwner: sharedDriveId ?? owner,
+      ...(owner ? { owner } : {}),
+      ...(sharedDriveId ? { sharedDriveId } : {}),
+      inTrash: isTrashed(catalog, file),
+    };
+  }
+  async function effective(caller: Caller, id: string, capabilities: FileCapabilities, protectedFile: boolean) {
+    if (protectedFile && !await access.reaches(caller, id, "collaborate")) return undefined;
+    if (!capabilities.canEdit && !capabilities.canProtect) return capabilities;
+    const locked = await uploads.approvals?.lockSummary(caller.workspace, id);
+    return locked?.locked ? { ...capabilities, canEdit: false, canProtect: false } : capabilities;
+  }
   async function find(caller: Caller, id: string) {
     if (!await access.may(caller, id, "read")) return undefined;
     const all = await repository.catalog(caller.workspace, [id]);
@@ -277,9 +296,7 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
     capabilities: async (caller, id) => {
       const view = await access.view(caller, id);
       if (!view) return undefined;
-      if (view.protected && !await access.reaches(caller, id, "collaborate")) return undefined;
-      const locked = await uploads.approvals?.lockSummary(caller.workspace, id);
-      return locked?.locked ? { ...view.capabilities, canEdit: false, canProtect: false } : view.capabilities;
+      return effective(caller, id, view.capabilities, Boolean(view.protected));
     },
     lockState: async (workspace, id) => uploads.approvals?.lockSummary(workspace, id),
     onExternalEdit: async (caller, id, collabRevision, contentHash) => {
@@ -312,18 +329,17 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
       return { id: file.id, kind: file.kind, name: file.name, revision, protected: false, inTrash: false, ...(file.mediaType ? { mediaType: file.mediaType } : {}) };
     },
     async entry(workspace, id) {
-      const catalog = await repository.catalog(workspace, [id]);
-      const file = catalog.find((entry) => entry.id === id);
-      if (!file) return undefined;
-      const { owner, ownerName: _name, ...entry } = file;
-      const sharedDriveId = driveIdOf(catalog, id);
-      return {
-        ...entry,
-        accessOwner: sharedDriveId ?? owner,
-        ...(owner ? { owner } : {}),
-        ...(sharedDriveId ? { sharedDriveId } : {}),
-        inTrash: isTrashed(catalog, file),
-      };
+      return entryOf(await repository.catalog(workspace, [id]), id);
+    },
+    async inspectAccess(caller, id) {
+      const catalog = await repository.catalog(caller.workspace, [id]);
+      const entry = entryOf(catalog, id);
+      if (!entry || entry.inTrash) return undefined;
+      const inherited = (await access.reach(caller, catalog)).get(id)?.capabilities;
+      if (!inherited?.canEdit) return { entry, inherited, canEdit: false };
+      const protectedFile = (await access.protectedIds(caller.workspace, catalog)).has(id);
+      const draft = await effective(caller, id, inherited, protectedFile);
+      return { entry, inherited, canEdit: Boolean(draft?.canEdit) };
     },
     async children(workspace, parentId) {
       const catalog = await repository.catalog(workspace);

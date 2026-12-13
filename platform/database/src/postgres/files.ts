@@ -187,6 +187,15 @@ function catalog(database: PostgresDatabase, reads: string[], bounded = false): 
       return (await on.query<{ id: string }>("SELECT id FROM files WHERE workspace_id=$1 AND id>$2 ORDER BY id LIMIT $3", [workspace, after, limit])).rows.map(row => row.id);
     },
     async catalog(on, workspace, ids) {
+      // A single top-level entry needs no recursive plan. For a nested entry re-read the whole
+      // chain in one statement, so a concurrent move cannot splice two catalog snapshots.
+      if (ids?.length === 1) {
+        const [file] = (await on.query<FileRow & { owner_name: string | null }>(
+          "SELECT files.*, users.name AS owner_name FROM files LEFT JOIN users ON users.id = files.owner WHERE files.workspace_id = $1 AND files.id = $2",
+          [workspace, ids[0]])).rows;
+        if (!file) return [];
+        if (file.parent_id === null) return [ownedEntry(file)];
+      }
       const query = catalogQuery("$1", ids ? "SELECT unnest($2::text[])" : undefined);
       return (await on.query<FileRow & { owner_name: string | null }>(query, ids ? [workspace, ids] : [workspace])).rows.map(ownedEntry);
     },

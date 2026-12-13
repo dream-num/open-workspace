@@ -66,6 +66,10 @@ export function filesRepositoryContract(name: string, make: () => FilesRepositor
     assert.deepEqual((await store.list(one, "ada")).map((file) => file.id), ["a1"]);
     assert.deepEqual((await store.list(one, "nobody")), []);
     assert.deepEqual((await store.list(two, "ada")), [], "the same person in another organization has none of them");
+    assert.deepEqual((await store.catalog(one, ["a1"])).map(file => file.id), ["a1"]);
+    assert.deepEqual(await store.catalog(two, ["a1"]), []);
+    await store.put(one, "ada", entry("a1", { parentId: "g1" }));
+    assert.deepEqual((await store.catalog(one, ["a1"])).map(file => file.id).sort(), ["a1", "g1"]);
   });
 
   test(`${name}: where a mounted file is kept is written once and no later change of the entry touches it`, async () => {

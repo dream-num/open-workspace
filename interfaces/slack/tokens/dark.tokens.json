@@ -57,6 +57,18 @@
         "hex": "#1a1d21"
       }
     },
+    "content": {
+      "$value": "{color.page}"
+    },
+    "card": {
+      "$value": "{color.surface-container}"
+    },
+    "card-hover": {
+      "$value": "{color.tonal-surface-hover}"
+    },
+    "card-outline": {
+      "$value": "{color.outline-variant}"
+    },
     "on-surface": {
       "$value": {
         "colorSpace": "srgb",

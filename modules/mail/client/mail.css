@@ -78,7 +78,7 @@
 .ml-nav a:hover { background: var(--ow-color-state-hover); }
 .ml-nav a.chosen { background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); font-weight: 700; }
 .ml-nav-note { margin-block: 16px 0; margin-inline: 26px 12px; color: var(--ow-color-on-surface-variant); font-size: 12px; line-height: 16px; }
-.ml-panel { display: flex; flex-direction: column; flex: 1; min-width: 0; margin-block: 0 16px; margin-inline: 0 16px; overflow: auto; border-radius: 16px; background: var(--ow-color-surface); }
+.ml-panel { display: flex; flex-direction: column; flex: 1; min-width: 0; margin-block: 0 16px; margin-inline: 0 16px; overflow: auto; border-radius: 16px; background: var(--ow-color-content); }
 .ml-toolbar { display: flex; align-items: center; gap: 0; flex: none; height: 48px; padding: 0 16px; }
 .ml-toolbar-gap { flex: 1; }
 .ml-range { margin: 0 8px; color: var(--ow-color-on-surface-muted); font-size: 12px; }

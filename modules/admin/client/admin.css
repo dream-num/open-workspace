@@ -29,7 +29,7 @@
 .ad-nav a[aria-current="page"]::before {
   content: ""; position: absolute; inset-block: 0; inset-inline-start: 0; width: 4px; background: currentColor;
 }
-.ad-main { container: admin-content / inline-size; flex: 1; min-width: 0; overflow-y: auto; padding: 24px 32px 48px; background: var(--ow-color-surface); color: var(--ow-color-on-surface); }
+.ad-main { container: admin-content / inline-size; flex: 1; min-width: 0; overflow-y: auto; padding: 24px 32px 48px; background: var(--ow-color-content); color: var(--ow-color-on-surface); }
 :root:not([data-form-factor="mobile"]) .ad-shell:not(.ad-full-page) {
   background: var(--ow-color-surface-tonal);
   .ph-bar { flex: none; border-bottom: none; }

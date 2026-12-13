@@ -45,7 +45,12 @@ test.describe("U9: Slack interface pack", () => {
       const sideHead = document.querySelector<HTMLElement>(".ow-slack-sidebar-head");
       const sheetHead = document.querySelector<HTMLElement>(".ow-slack-sheet-head");
       const surface = document.querySelector<HTMLElement>(".ow-slack-surface");
+      const drivePanel = document.querySelector<HTMLElement>(".dr-panel");
       const rootStyle = getComputedStyle(document.documentElement);
+      const railLabels = [...document.querySelectorAll<HTMLElement>(".ow-slack-rail-label")].map((el) => ({
+        text: el.textContent?.trim() ?? "",
+        height: Math.round(el.getBoundingClientRect().height),
+      }));
       return {
         topbarH: Math.round(topbar?.getBoundingClientRect().height ?? 0),
         railW: Math.round(rail?.getBoundingClientRect().width ?? 0),
@@ -53,9 +58,11 @@ test.describe("U9: Slack interface pack", () => {
         sideHeadH: Math.round(sideHead?.getBoundingClientRect().height ?? 0),
         sheetHeadH: Math.round(sheetHead?.getBoundingClientRect().height ?? 0),
         template: surface?.dataset.template,
+        drivePanelBg: drivePanel ? getComputedStyle(drivePanel).backgroundColor : "",
         chrome: rootStyle.getPropertyValue("--ow-color-chrome").trim().toLowerCase(),
         themeColor: document.querySelector('meta[name="theme-color"]')?.getAttribute("content")?.toLowerCase(),
         inTopBarSearch: Boolean(document.querySelector(".ow-slack-bar-search input[type='search']")),
+        railLabels,
       };
     });
     expect(metrics.topbarH).toBe(40);
@@ -64,15 +71,24 @@ test.describe("U9: Slack interface pack", () => {
     expect(metrics.sideHeadH).toBe(49);
     expect(metrics.sheetHeadH).toBe(49);
     expect(metrics.template).toBe("s1");
+    expect(metrics.drivePanelBg).toBe("rgb(248, 248, 248)");
     expect(metrics.chrome).toBe("#1d3c5c");
     expect(metrics.themeColor).toBe("#1d3c5c");
     expect(metrics.inTopBarSearch).toBe(true);
+    expect(metrics.railLabels.length).toBeGreaterThanOrEqual(8);
+    for (const item of metrics.railLabels) {
+      expect(item.height, `rail label "${item.text}" must stay single-line`).toBeLessThanOrEqual(18);
+      expect(item.text.startsWith("Ask "), `rail label "${item.text}" should omit "Ask " prefix`).toBe(false);
+    }
     await snap(page, "01-drive-blue-light");
 
     // Slack authentic IA:
-    // 1. Bare root `/` lands on Chat Home (`#/chat`) by default when no explicit org Start Page overrides it.
+    // 1. Bare root `/` lands on Chat Home (`#/chat`) by default when no explicit org Start Page overrides it,
+    //    and Chat's conversation sheet stays crisp pure white (#ffffff).
     await page.goto("/?pack=slack");
     await expect(page).toHaveURL(/#\/chat$/);
+    const chatSheetBg = await page.locator(".ow-slack-sheet").evaluate((el) => getComputedStyle(el).backgroundColor);
+    expect(chatSheetBg).toBe("rgb(255, 255, 255)");
     // 2. Scrollable 70px rail leads with Workspace Agent (Copilot), Chat, Drive, Mail, Calendar, Meet, Flows, Forms, Sites, Contacts;
     //    Admin sits in the top-right utility bar when permitted; `+` Create and `··· More` open cleanly right of the rail.
     const rail = page.getByTestId("slack-rail");
@@ -126,6 +142,8 @@ test.describe("U9: Slack interface pack", () => {
     await sampleDoc.dblclick();
     await expect(page.locator(".ow-slack-app[data-shell-mode='file']")).toBeVisible({ timeout: 20_000 });
     await expect(page.locator(".ow-slack-surface[data-template='s4']")).toBeVisible();
+    const editorSheetBg = await page.locator(".ow-slack-surface[data-template='s4'] .ow-slack-sheet").evaluate((el) => getComputedStyle(el).backgroundColor);
+    expect(editorSheetBg).toBe("rgb(255, 255, 255)");
     // Editor header omits global account menu because outer AppShell owns workspace places (`fileFrameOwnsWorkspacePlaces: false`)
     await expect(page.locator(".editor-header .popover.account")).toHaveCount(0);
     await expect(page.getByTestId("slack-rail")).toBeVisible();

@@ -41,6 +41,18 @@
     "surface": {
       "$value": "{palette.neutral.0}"
     },
+    "content": {
+      "$value": "{palette.neutral.50}"
+    },
+    "card": {
+      "$value": "{palette.neutral.0}"
+    },
+    "card-hover": {
+      "$value": "{color.surface-hover}"
+    },
+    "card-outline": {
+      "$value": "{color.outline-variant}"
+    },
     "on-surface": {
       "$value": "{palette.neutral.800}"
     },

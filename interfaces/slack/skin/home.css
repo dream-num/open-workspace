@@ -7,7 +7,7 @@
   --ph-columns: 5;
   --ph-pitch: 224px;
   min-height: 100%;
-  background: var(--ow-color-surface);
+  background: var(--ow-color-content);
   color: var(--ow-color-on-surface);
   font: var(--ow-font-size-14) var(--ow-font-family-body);
 }
@@ -33,7 +33,7 @@
   box-sizing: border-box;
   height: 49px;
   padding-inline: 16px;
-  background: var(--ow-color-surface);
+  background: var(--ow-color-content);
   border-block-end: 1px solid var(--ow-color-outline-variant);
   display: grid;
   grid-template-columns: minmax(max-content, 1fr) minmax(0, 640px) minmax(max-content, 1fr);

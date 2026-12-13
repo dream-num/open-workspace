@@ -784,6 +784,9 @@
     },
     "full": {
       "$value": "{radius.pill}"
+    },
+    "avatar-frame": {
+      "$value": "{radius.md}"
     }
   },
   "control-height": {

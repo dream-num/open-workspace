@@ -4,7 +4,7 @@
  * and the call follow Google Meet's dark call screen as docs/ui/meet.md records it, to be measured against a live
  * call with the owner.
  */
-.meet { min-height: var(--ow-frame-height, 100dvh); font: var(--ow-font-size-14) var(--ow-font-family-body); color: var(--ow-color-on-surface); background: var(--ow-color-surface); }
+.meet { min-height: var(--ow-frame-height, 100dvh); font: var(--ow-font-size-14) var(--ow-font-family-body); color: var(--ow-color-on-surface); background: var(--ow-color-content); }
 .meet *, .meet *::before, .meet *::after { box-sizing: border-box; }
 :where(.meet) button { font: inherit; cursor: pointer; }
 .meet button:disabled { cursor: default; opacity: .38; }
@@ -13,7 +13,7 @@
 .meet-loading { min-height: var(--ow-frame-height, 100dvh); }
 
 /* Home: 64px top bar with centered code capsule + New meeting pill, 104px rail, centered 1052px agenda column (docs/ui/meet.md). */
-.mh { display: flex; flex-direction: column; min-height: var(--ow-frame-height, 100dvh); background: var(--ow-color-surface); }
+.mh { display: flex; flex-direction: column; min-height: var(--ow-frame-height, 100dvh); background: var(--ow-color-content); }
 .mh-bar { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 16px; height: var(--ow-control-height-64); padding-block: 8px; padding-inline: 20px 12px; background: var(--ow-color-surface); }
 .mh-bar-calls { display: flex; justify-content: space-between; }
 .mh-logo { justify-self: start; display: inline-flex; align-items: center; gap: 8px; color: var(--ow-color-on-surface-variant); text-decoration: none; font: var(--ow-font-weight-regular) var(--ow-font-size-22)/var(--ow-font-line-28) var(--ow-font-family-display); }
@@ -136,7 +136,7 @@
 .mh-dialog-actions .mh-primary:hover:not(:disabled) { box-shadow: var(--ow-elevation-control); }
 
 /* Green room (lobby) and post-call ended screen: 64px top bar + centered 740×416 preview and 340px join column. */
-.mg-page { display: flex; flex-direction: column; min-height: var(--ow-frame-height, 100dvh); background: var(--ow-color-surface); }
+.mg-page { display: flex; flex-direction: column; min-height: var(--ow-frame-height, 100dvh); background: var(--ow-color-content); }
 .mg-bar { display: flex; align-items: center; justify-content: space-between; height: var(--ow-control-height-64); padding-block: 8px; padding-inline: 20px 12px; }
 .mg { flex: 1; display: flex; align-items: center; justify-content: center; gap: 48px; width: min(1180px, 100%); margin-inline: auto; padding: 24px; flex-wrap: wrap; }
 .mg-preview { width: min(740px, 100%); }

@@ -130,7 +130,8 @@
     "md": {"$value": "{radius.12}"},
     "lg": {"$value": "{radius.16}"},
     "xl": {"$value": "{radius.28}"},
-    "full": {"$value": "{radius.pill}"}
+    "full": {"$value": "{radius.pill}"},
+    "avatar-frame": {"$value": "{radius.circle}"}
   },
   "control-height": {
     "16": {"$value": {"value": 16, "unit": "px"}},

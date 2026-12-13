@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState, type CSSProperties } from "react";
-import { appName } from "@open-workspace/client-core/apps";
+import { appName, type AppManifest } from "@open-workspace/client-core/apps";
 import { useBrand } from "@open-workspace/client-core/brand";
 import { useFormFactor } from "@open-workspace/client-core/form-factor";
 import type { AppShellProps } from "@open-workspace/client-core/frames/places";
 import { setAppShellElement, ShellSlot, syncOuterFrameInsets } from "@open-workspace/client-core/frames/shell-store";
 import { useT } from "@open-workspace/client-core/i18n";
 import { arrangeNavigation, NAVIGATION_SEPARATOR } from "@open-workspace/client-core/navigation";
-import { AppDisplayName, appPath, Popover, PopoverPlacement, useOfferedWorkspaceEntries, WorkspaceMark, type LauncherEntry } from "@open-workspace/client-core/shell";
+import { appPath, Popover, PopoverPlacement, useOfferedWorkspaceEntries, WorkspaceMark, type LauncherEntry } from "@open-workspace/client-core/shell";
 import { ClipboardList, File, FileText, FolderClosed, Menu, MessageSquarePlus, Plus, Presentation, SquareSplitHorizontal, Table, X } from "@open-workspace/client-core/ui/icons";
 
 const FILE_RAIL_COLLAPSED_KEY = "ow.slack.fileRailCollapsed";
@@ -27,6 +27,12 @@ function writeCollapsedPreference(collapsed: boolean) {
   }
 }
 
+function RailLabel({ app }: { app: AppManifest }) {
+  const Identity = app.Identity;
+  if (Identity) return <Identity>{(identity) => identity?.name || appName(app)}</Identity>;
+  return <>{appName(app)}</>;
+}
+
 function RailItem({ entry, active, onSelect }: { entry: LauncherEntry; active: boolean; onSelect?: () => void }) {
   const app = entry.app;
   if (!app) return null;
@@ -43,7 +49,7 @@ function RailItem({ entry, active, onSelect }: { entry: LauncherEntry; active: b
       <span className="ow-slack-rail-tile" aria-hidden>
         <Icon size={20} filled={active}/>
       </span>
-      <span className="ow-slack-rail-label"><AppDisplayName app={app}/></span>
+      <span className="ow-slack-rail-label"><RailLabel app={app}/></span>
     </a>
   );
 }

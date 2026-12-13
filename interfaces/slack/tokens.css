@@ -99,6 +99,7 @@
   --ow-radius-lg: var(--ow-radius-12);
   --ow-radius-xl: var(--ow-radius-16);
   --ow-radius-full: var(--ow-radius-pill);
+  --ow-radius-avatar-frame: var(--ow-radius-md);
   --ow-control-height-14: 14px;
   --ow-control-height-16: 16px;
   --ow-control-height-18: 18px;
@@ -170,6 +171,10 @@
   --ow-color-agent-rim-lilac: #818cf8;
   --ow-color-page: var(--ow-palette-neutral-50);
   --ow-color-surface: var(--ow-palette-neutral-0);
+  --ow-color-content: var(--ow-palette-neutral-50);
+  --ow-color-card: var(--ow-palette-neutral-0);
+  --ow-color-card-hover: var(--ow-color-surface-hover);
+  --ow-color-card-outline: var(--ow-color-outline-variant);
   --ow-color-on-surface: var(--ow-palette-neutral-800);
   --ow-color-on-surface-variant: var(--ow-palette-neutral-500);
   --ow-color-settings-detail: #4b5563;
@@ -248,6 +253,9 @@
   --ow-color-agent-rim-lilac: #a5b4fc;
   --ow-color-page: #1a1d21;
   --ow-color-surface: #1a1d21;
+  --ow-color-content: var(--ow-color-page);
+  --ow-color-card: var(--ow-color-surface-container);
+  --ow-color-card-hover: var(--ow-color-tonal-surface-hover);
   --ow-color-on-surface: #d1d2d3;
   --ow-color-on-surface-variant: #ababad;
   --ow-color-settings-detail: var(--ow-color-on-surface-muted);

@@ -88,7 +88,7 @@
   display: grid;
   place-items: center;
   padding: 3px;
-  border-radius: var(--ow-radius-circle);
+  border-radius: var(--ow-radius-avatar-frame);
   border: 1px solid color-mix(in srgb, var(--ow-color-primary) 30%, transparent);
   background: var(--ow-color-surface);
 }

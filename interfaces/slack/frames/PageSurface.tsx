@@ -72,7 +72,7 @@ export function PageSurface({
       style={style}
       data-template={template}
     >
-      <div className="ow-slack-surface" data-template={template}>
+      <div className="ow-slack-surface" data-template={template} data-app={app?.id}>
         {hasSidebar && (
           <aside className="ow-slack-sidebar" data-width={sidebarWidth ?? "default"}>
             <div className="ow-slack-sidebar-head">

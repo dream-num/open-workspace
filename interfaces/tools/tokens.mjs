@@ -204,15 +204,15 @@ export function contrast(foreground, background) {
 }
 
 const pairs = [
-  ["on-surface", "page"], ["on-surface", "surface"], ["on-surface", "surface-tonal"],
+  ["on-surface", "page"], ["on-surface", "surface"], ["on-surface", "content"], ["on-surface", "card"], ["on-surface", "surface-tonal"],
   ["on-surface", "surface-container"], ["on-surface", "surface-container-lowest"],
   ["on-surface", "surface-container-low"], ["on-surface", "surface-container-high"],
-  ["on-surface", "surface-container-highest"], ["on-surface-variant", "surface"],
+  ["on-surface", "surface-container-highest"], ["on-surface-variant", "surface"], ["on-surface-variant", "content"], ["on-surface-variant", "card"],
   ["on-surface-variant", "surface-tonal"], ["on-surface-variant", "surface-container-low"],
   ["on-surface-variant", "surface-container"], ["on-surface-variant", "surface-container-high"],
   ["on-surface-variant", "surface-container-highest"],
   ["on-surface-muted", "surface"],
-  ["primary", "surface"], ["primary", "page"], ["primary", "surface-tonal"],
+  ["primary", "surface"], ["primary", "page"], ["primary", "content"], ["primary", "card"], ["primary", "surface-tonal"],
   ["on-primary", "primary"], ["on-primary-container", "primary-container"],
   ["secondary", "surface"], ["on-secondary", "secondary"],
   ["on-secondary-container", "secondary-container"],

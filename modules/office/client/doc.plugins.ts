@@ -26,8 +26,7 @@ import { UniverDocsAdvancedPreset } from "@univerjs/preset-docs-advanced";
 import { UniverDocsCorePreset } from "@univerjs/preset-docs-core";
 import { UniverDocsDrawingPreset } from "@univerjs/preset-docs-drawing";
 import { UniverDocsHyperLinkPreset } from "@univerjs/preset-docs-hyper-link";
-import type { IPreset } from "@univerjs/presets";
-import { UniverDocsThreadCommentPreset, UniverDocsThreadCommentUIPlugin } from "@univerjs/preset-docs-thread-comment";
+import { UniverDocsThreadCommentPreset } from "@univerjs/preset-docs-thread-comment";
 import { UniverWatermarkPlugin } from "@univerjs/watermark";
 import "@univerjs/preset-docs-core/lib/index.css";
 import "@univerjs/preset-docs-drawing/lib/index.css";
@@ -67,24 +66,13 @@ import { license } from "./license";
 // of the Univer `all-unit` example; the Pro block plugins that have no preset follow, each runtime before its UI.
 // The Pro preset also registers the Office exchange client; `universerEndpoint` points it at the workspace server.
 
-// The preset currently has no configuration of its own. Pass the option to its native Docs plugin.
-function docComments(collaborates: boolean): IPreset {
-  const preset = UniverDocsThreadCommentPreset();
-  if (!collaborates) return preset;
-  return {
-    ...preset,
-    plugins: preset.plugins.map((plugin) => plugin === UniverDocsThreadCommentUIPlugin
-      ? [plugin, { serverAddsCommentAnchor: true }] : plugin),
-  };
-}
-
 // A collaborated document keeps its pictures on the server: the collaboration client takes their storage over.
 export const docPresets = (container: HTMLElement, collaborates = false, editorLicense = license) => [
   UniverDocsCorePreset({ container, header: false, toolbar: false, footer: false }),
   UniverDocsDrawingPreset({ collaboration: collaborates }),
   UniverDocsHyperLinkPreset(),
   UniverDocsAdvancedPreset({ license: editorLicense, universerEndpoint: window.location.origin }),
-  docComments(collaborates),
+  UniverDocsThreadCommentPreset(),
 ];
 
 /** Plugins that have no preset. */

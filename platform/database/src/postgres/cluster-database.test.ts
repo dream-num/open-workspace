@@ -421,6 +421,21 @@ test("postgres: a cursor over the outbox never steps past an event whose transac
   }
 });
 
+test("postgres: a queue poll includes due retries, waits and expired leases at their exact boundaries", { timeout: LIMIT }, async () => {
+  const { database } = await fresh();
+  const tasks = postgresTasks(database);
+  const names = ["test", "later", "retry", "wait", "leased", "done", "empty"];
+  await tasks.add(task("ready"));
+  await tasks.add(task("later", { queue: "later", runAfter: 501 }));
+  await tasks.add(task("retry", { queue: "retry", state: "retrying", runAfter: 500 }));
+  await tasks.add(task("wait", { queue: "wait", state: "waiting", runAfter: 500 }));
+  await tasks.add(task("leased", { queue: "leased", state: "running", leaseOwner: "worker", leaseUntil: 500 }));
+  await tasks.add(task("done", { queue: "done", state: "done", endedAt: 400 }));
+  await tasks.add(task("unknown", { queue: "other" }));
+  assert.deepEqual([...await tasks.dueQueues!(names, 500)].sort(), ["retry", "test", "wait"]);
+  assert.deepEqual([...await tasks.dueQueues!(names, 501)].sort(), ["later", "leased", "retry", "test", "wait"]);
+});
+
 test("postgres: the queues, the outbox and the audit log joined in a transaction hold up none of their own", { timeout: LIMIT }, async () => {
   const { database } = await fresh();
   const files = postgresFiles(database);

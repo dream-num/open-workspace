@@ -415,8 +415,11 @@ export function createTasks(options: TaskOptions): Tasks {
 
   async function pass(requested: ReadonlySet<string>) {
     if (draining) return;
+    const candidates = requested.size > 1 && repository.dueQueues
+      ? await repository.dueQueues([...requested], now()) : requested;
     for (const queue of queues.values()) {
-      if (!requested.has(queue.name)) continue;
+      if (draining) return;
+      if (!candidates.has(queue.name)) continue;
       const state = breaker(queue.name);
       if (state.restingUntil && state.restingUntil > now()) continue;
       if (state.restingUntil) { state.restingUntil = undefined; state.failures = 0; }
@@ -571,10 +574,11 @@ export function createTasks(options: TaskOptions): Tasks {
         // Asked for before under the same key: that task is the answer.
         if (added.id !== record.id) return added;
         // It has to fit; when it does not, the transaction takes it back.
-        if (await store.waiting(queue.name) > queue.maxWaiting) {
+        const counts = await store.waitingCounts?.(queue.name, context.workspace);
+        if ((counts?.total ?? await store.waiting(queue.name)) > queue.maxWaiting) {
           throw new WorkspaceError("rate_limited", `The ${queue.name} queue is full. Try again in a little while.`);
         }
-        if (await store.waiting(queue.name, context.workspace) > queue.maxWaitingPerOrganization) {
+        if ((counts?.own ?? await store.waiting(queue.name, context.workspace)) > queue.maxWaitingPerOrganization) {
           throw new WorkspaceError("rate_limited", `This organization has as many ${queue.name} tasks waiting as it may. Try again when some have run.`);
         }
         return added;

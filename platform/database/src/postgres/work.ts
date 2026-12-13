@@ -23,9 +23,13 @@ export function postgresTasks(database: PostgresDatabase): TaskRepository {
   const byKey = async (on: Queryable, workspace: string, kind: string, key: string) =>
     (await rows(on, "SELECT * FROM tasks WHERE workspace_id = $1 AND kind = $2 AND idempotency_key = $3", [workspace, kind, key]))[0];
   const count = async (on: Queryable, text: string, values: unknown[]) => (await on.query<{ n: number }>(text, values)).rows[0].n;
-  return repositoryOf<TaskRepository>(database, {
+  return repositoryOf<Required<TaskRepository>>(database, {
     async add(on, task) {
-      await on.query(`INSERT INTO tasks (${taskColumns}) VALUES (${placeholders(26)}) ON CONFLICT DO NOTHING`, taskValues(task));
+      // Joined publishers can hold different stores' locks. Order them by queue before
+      // reserving any idempotency key, including a second key in the same transaction.
+      await lockResource(on, "task-admission", task.queue);
+      const [added] = await rows(on, `INSERT INTO tasks (${taskColumns}) VALUES (${placeholders(26)}) ON CONFLICT DO NOTHING RETURNING *`, taskValues(task));
+      if (added) return added;
       return task.idempotencyKey === undefined ? (await one(on, task.id))!
         : byKey(on, task.workspace, task.kind, task.idempotencyKey);
     },
@@ -46,9 +50,22 @@ export function postgresTasks(database: PostgresDatabase): TaskRepository {
     waiting: (on, queue, workspace) => workspace === undefined
       ? count(on, `SELECT COUNT(*)::integer AS n FROM tasks WHERE queue = $1 AND state IN (${WAITING})`, [queue])
       : count(on, `SELECT COALESCE(SUM(CASE WHEN workspace_id = $2 THEN 1 ELSE 0 END), 0)::integer AS n FROM tasks WHERE queue = $1 AND state IN (${WAITING})`, [queue, workspace]),
+    async waitingCounts(on, queue, workspace) {
+      // This snapshot includes every earlier committed admission and the caller's task.
+      return (await on.query<{ total: number; own: number }>(`SELECT COUNT(*)::integer AS total,
+        (COUNT(*) FILTER (WHERE workspace_id = $2))::integer AS own FROM tasks
+        WHERE queue = $1 AND state IN (${WAITING})`, [queue, workspace])).rows[0];
+    },
     async ahead(on, task, at, share) {
       const result = await on.query<TaskPositionCounts>(taskPositionCountsSql("$1", "$2"), [at, task.id]);
       return positionFromCounts(task.workspace, share, result.rows);
+    },
+    async dueQueues(on, queues, now) {
+      // One indexed probe per queue, including work left behind by a stopped worker.
+      const result = await on.query<{ name: string }>(`SELECT name FROM unnest($1::text[]) AS q(name)
+        WHERE EXISTS (SELECT 1 FROM tasks WHERE queue = q.name AND state IN (${WAITING}) AND run_after <= $2)
+          OR EXISTS (SELECT 1 FROM tasks WHERE queue = q.name AND state = 'running' AND lease_until < $2)`, [queues, now]);
+      return new Set(result.rows.map(row => row.name));
     },
     // Use per-state UNION ALL branches so PostgreSQL seeks tasks_due (queue, state, priority, created_at)
     // and never scans historical done/failed/cancelled rows under sustained 1-minute wake load (BP64 Step S.2).

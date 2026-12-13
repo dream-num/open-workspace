@@ -87,8 +87,12 @@ export interface TaskRepository {
   list(filter: TaskFilter): Promise<TaskRecord[]>;
   /** How many of a queue's tasks wait their turn (queued, waiting or retrying), in all or of one organization. */
   waiting(queue: string, workspace?: string): Promise<number>;
+  /** Check both quota limits on one snapshot, including enqueues joined to other stores' transactions. */
+  waitingCounts?(queue: string, workspace: string): Promise<{ total: number; own: number }>;
   /** Snapshot of due work ahead, using each organization's share and its leases at the requested time. */
   ahead(task: TaskRecord, at: number, organizationShare: number): Promise<number>;
+  /** A poll can skip empty queues. The worker still rechecks leases and shares when claiming work. */
+  dueQueues?(queues: readonly string[], now: number): Promise<ReadonlySet<string>>;
   /**
    * Tasks of a queue that may be taken at `now`, in the order they are due: interactive before batch, then oldest
    * first. That is a task waiting its turn whose time has come, and a running one whose lease ran out.

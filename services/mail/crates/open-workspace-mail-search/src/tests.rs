@@ -604,6 +604,17 @@ async fn benchmark_100k_messages_search_under_2s() {
     }
     tx.commit().await.unwrap();
 
+    // Include the production mailbox indexes. Without them SQLite always starts at
+    // FTS5 and this benchmark misses one MATCH probe per message in the count query.
+    sqlx::raw_sql(
+        "CREATE INDEX mail_messages_mailbox_recv ON mail_messages (workspace_id, mailbox_id, received_at DESC);
+         CREATE INDEX mail_messages_thread ON mail_messages (workspace_id, mailbox_id, thread_id, received_at ASC);
+         CREATE INDEX mail_messages_rfc_id ON mail_messages (workspace_id, mailbox_id, rfc_message_id);",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
     let backend = DbSearchBackend::new(store);
     let started = Instant::now();
     let res = backend
@@ -621,14 +632,17 @@ async fn benchmark_100k_messages_search_under_2s() {
                 before: None,
                 has_attachment: None,
                 label: None,
-                limit: 20,
-                position: 0,
+                limit: 3,
+                position: 2,
             },
         )
         .await
         .unwrap();
     let elapsed = started.elapsed();
     assert_eq!(res.total, 10);
+    let ids: Vec<_> = res.messages.iter().map(|msg| msg.id.as_str()).collect();
+    assert_eq!(ids, ["msg-070042", "msg-060042", "msg-050042"]);
+    println!("Indexed SQLite 100k search took {elapsed:?}");
     assert!(
         elapsed.as_millis() < 2_000,
         "100k FTS5 search took {:?} (must be < 2s)",

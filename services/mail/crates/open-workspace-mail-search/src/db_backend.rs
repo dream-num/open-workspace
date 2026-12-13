@@ -271,10 +271,13 @@ impl DbSearchBackend {
         match self.store.db() {
             DbPool::Sqlite(pool) => {
                 let fts_match = build_fts5_match_expr(query);
-                let build_where = |qb: &mut QueryBuilder<'_, Sqlite>| {
-                    if let Some(ref fts) = fts_match {
-                        qb.push(" JOIN mail_messages_fts fts ON fts.rowid = m.rowid ");
-                        let _ = fts;
+                let build_from_where = |qb: &mut QueryBuilder<'_, Sqlite>| {
+                    if fts_match.is_some() {
+                        // Keep FTS5 as the outer loop for both count and page. Otherwise
+                        // SQLite can probe MATCH once per row in a mailbox index.
+                        qb.push(" FROM mail_messages_fts fts CROSS JOIN mail_messages m ON m.rowid = fts.rowid");
+                    } else {
+                        qb.push(" FROM mail_messages m");
                     }
                     qb.push(" WHERE m.workspace_id = ")
                         .push_bind(workspace_id.to_string())
@@ -315,9 +318,8 @@ impl DbSearchBackend {
                     }
                 };
 
-                let mut count_qb =
-                    QueryBuilder::<Sqlite>::new("SELECT COUNT(*) FROM mail_messages m");
-                build_where(&mut count_qb);
+                let mut count_qb = QueryBuilder::<Sqlite>::new("SELECT COUNT(*)");
+                build_from_where(&mut count_qb);
                 let total: i64 = count_qb
                     .build_query_scalar()
                     .fetch_one(pool)
@@ -325,9 +327,9 @@ impl DbSearchBackend {
                     .map_err(db_err)?;
 
                 let mut select_qb = QueryBuilder::<Sqlite>::new(
-                    "SELECT m.id, m.rfc_message_id, m.from_json, m.to_json, m.subject, m.received_at, m.sent_at, m.sent_offset, m.preview, m.is_seen, m.is_flagged, m.thread_id, m.has_attachment FROM mail_messages m",
+                    "SELECT m.id, m.rfc_message_id, m.from_json, m.to_json, m.subject, m.received_at, m.sent_at, m.sent_offset, m.preview, m.is_seen, m.is_flagged, m.thread_id, m.has_attachment",
                 );
-                build_where(&mut select_qb);
+                build_from_where(&mut select_qb);
                 select_qb
                     .push(" ORDER BY m.received_at DESC, m.id DESC LIMIT ")
                     .push_bind(limit)

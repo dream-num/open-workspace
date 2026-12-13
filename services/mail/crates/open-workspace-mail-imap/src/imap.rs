@@ -5,6 +5,7 @@ use crate::imap_mime::{
     build_body_structure, build_envelope, bytes_to_nstring, extract_body_section, str_to_istring,
 };
 use crate::{MailboxSignal, SHARED_NAMESPACE_PREFIX};
+use bytes::Bytes;
 use chrono::{DateTime as ChronoDateTime, Datelike, FixedOffset, TimeZone, Utc};
 use encodify::utf7;
 use imap_codec::encode::Encoder;
@@ -1337,13 +1338,15 @@ impl ImapServer {
                     }
                     let has_modseq_key = criteria_contains_modseq(criteria.as_ref());
                     let del_set = self.get_deleted_set(&sel.mailbox_id, &sel.folder_id);
-                    let mut raw_cache: HashMap<String, Vec<u8>> = HashMap::new();
                     let mut results: Vec<NonZeroU32> = Vec::new();
                     let mut highest_matched_modseq: u64 = 0;
 
                     for (idx, meta) in sel.messages.iter().enumerate() {
                         let seq = (idx + 1) as u32;
                         let is_del = del_set.contains(&meta.imap_uid);
+                        // Nested criteria share this message. Release it before
+                        // advancing, even for a TEXT scan of the whole mailbox.
+                        let mut raw_cache = None;
                         let matched = eval_search_keys(
                             self.store.as_ref(),
                             &sel.messages,
@@ -2783,7 +2786,7 @@ fn eval_search_keys<'a>(
     seq: u32,
     meta: &'a ImapMessageMeta,
     is_deleted: bool,
-    raw_cache: &'a mut HashMap<String, Vec<u8>>,
+    raw_cache: &'a mut Option<Bytes>,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send + 'a>> {
     Box::pin(async move {
         for key in keys {
@@ -2800,20 +2803,12 @@ fn eval_search_keys<'a>(
 async fn get_cached_raw<'a>(
     store: &MailStore,
     meta: &ImapMessageMeta,
-    raw_cache: &'a mut HashMap<String, Vec<u8>>,
+    raw_cache: &'a mut Option<Bytes>,
 ) -> &'a [u8] {
-    if !raw_cache.contains_key(&meta.raw_blob_key) {
-        let bytes = store
-            .get_blob_raw(&meta.raw_blob_key)
-            .await
-            .map(|(b, _)| b.to_vec())
-            .unwrap_or_default();
-        raw_cache.insert(meta.raw_blob_key.clone(), bytes);
+    if raw_cache.is_none() {
+        *raw_cache = Some(store.imap_message_bytes(meta).await.unwrap_or_default());
     }
-    raw_cache
-        .get(&meta.raw_blob_key)
-        .map(Vec::as_slice)
-        .unwrap_or(&[])
+    raw_cache.as_deref().unwrap_or_default()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2824,7 +2819,7 @@ fn eval_single_search_key<'a>(
     seq: u32,
     meta: &'a ImapMessageMeta,
     is_deleted: bool,
-    raw_cache: &'a mut HashMap<String, Vec<u8>>,
+    raw_cache: &'a mut Option<Bytes>,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send + 'a>> {
     Box::pin(async move {
         match key {

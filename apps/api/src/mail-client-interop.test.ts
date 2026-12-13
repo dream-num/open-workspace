@@ -220,6 +220,13 @@ test("Node clients against open-workspace-mail", { timeout: 120_000 }, async (t)
     assert.deepEqual(await client.search(query, uid), [second]);
     assert.deepEqual(await client.search({ ...query, from: BOB }, uid), []);
     assert.deepEqual(await client.search({ ...query, larger: 4096 }, uid), []);
+
+    // TEXT scans both short raw and compressed messages. Nested predicates
+    // must reuse only the current message, including when it did not match.
+    const mixed = { text: "东京", or: [{ body: "xxxx" }, { body: "会议" }] };
+    assert.deepEqual(await client.search(mixed, uid), [second, third]);
+    assert.deepEqual(await client.search({ text: "xxxx", not: { body: "会议" } }, uid), [second]);
+    assert.deepEqual(await client.search({ text: "会议", body: "预算" }, uid), []);
   });
 
   await t.test("NC-10: read shared mail, deny writes and reject the revoked password on reconnect", async (t) => {

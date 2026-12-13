@@ -268,6 +268,35 @@ impl MailStore {
             }
         };
 
+        self.read_blob(blob_key, meta).await
+    }
+
+    /// SELECT already loaded the uncompressed size. For keys produced by
+    /// store_blob the suffix also records the compression, so a mailbox scan
+    /// needs no additional SQL query per message. Keep the metadata lookup
+    /// for unfamiliar keys and use the same decoder and limits in both paths.
+    pub async fn imap_message_bytes(
+        &self,
+        message: &outbox::ImapMessageMeta,
+    ) -> Result<Bytes, MailError> {
+        let key = &message.raw_blob_key;
+        let compression = if key.ends_with(".zst") {
+            "zstd"
+        } else if key.ends_with(".raw") {
+            "none"
+        } else {
+            return self.get_blob_raw(key).await.map(|(bytes, _)| bytes);
+        };
+        self.read_blob(key, Some((compression.to_string(), message.raw_size)))
+            .await
+            .map(|(bytes, _)| bytes)
+    }
+
+    async fn read_blob(
+        &self,
+        blob_key: &str,
+        meta: Option<(String, i64)>,
+    ) -> Result<(Bytes, String), MailError> {
         let stored = self.blobs.get(blob_key).await?;
         let compression = meta.as_ref().map(|(c, _)| c.clone());
         let expected_raw_size = meta.as_ref().map(|(_, r)| (*r).max(0) as usize);

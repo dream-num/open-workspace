@@ -651,6 +651,7 @@ export function createMailImportJobs(deps: MailImportJobsDeps) {
                 continue;
               }
               await client.importMessage(current.targetAddress, {
+                raw: parsed.raw,
                 folder: targetFolder,
                 from: parsed.from,
                 to: parsed.to,
@@ -853,6 +854,7 @@ export function createMailImportJobs(deps: MailImportJobsDeps) {
           continue;
         }
         await client.importMessage(item.targetAddress, {
+          raw: parsed.raw,
           folder: parsed.folder,
           from: parsed.from,
           to: parsed.to,

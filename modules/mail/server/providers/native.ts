@@ -666,7 +666,7 @@ export function nativeClient(connection: NativeMailConnection, options: NativeCl
       const toList = input.to.map((a) => a.name ? `${a.name} <${a.email}>` : a.email);
       const ccList = (input.cc ?? []).map((a) => a.name ? `${a.name} <${a.email}>` : a.email);
       const cleanMsgId = bareId(input.messageId) || `${randomUUID()}@${domainOf(wanted)}`;
-      const raw = buildArchiveOrInboundRfc5322({
+      const raw = input.raw ?? buildArchiveOrInboundRfc5322({
         from: fromList[0] ?? wanted,
         to: toList.length ? toList : [wanted],
         cc: ccList,

@@ -193,6 +193,10 @@ A real member's first active personal `open-workspace-mail` binding makes them e
 
 The member's language determines the subject and body. The agent describes the three first-day actions and links to the getting-started guide, the member directory for inviting a colleague, and the workspace's responsive home for a phone. Links name the workspace's configured address and carry no credentials. Web Mail recognizes HTTP and HTTPS addresses on their own lines in a plain-text message and opens the recipient’s chosen address in a new tab, without a referrer. It makes no request to the link while displaying the message. An administrator sees only the normal sender, task and delivery records.
 
+### Original messages on import (MAIL-101)
+
+The IMAP and archive import jobs pass each parsed message's original RFC 5322 bytes to the native import endpoint. IMAP flags, folder and arrival date travel separately. The native adapter builds a message only for callers that supply structured fields alone. A download through `mail.message.original.get` retains folded headers, MIME boundaries and transfer encodings. The job records progress and deduplication keys without storing the original in the workspace database.
+
 ### Personal mailbox imports (MAIL-107)
 
 An organization can enable personal imports in its Mail settings. A member selects an active `open-workspace-mail` mailbox which the organization bound to them personally, enters the old address and an allowed IMAP endpoint, and supplies the source password or OAuth token in a direct signed-in form. The form sends the credential to the same private worker used by administrative imports. A program may prepare and control an import on a mailbox its grant covers. The credential form requires a human session.

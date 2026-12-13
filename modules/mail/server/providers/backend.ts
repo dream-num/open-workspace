@@ -32,6 +32,8 @@ export interface SelfHostedInboundInput {
 }
 
 export interface SelfHostedImportInput {
+  /** Original RFC 5322 bytes when the source supplies a complete message. */
+  raw?: Buffer;
   folder: string;
   from: { name?: string; email: string }[];
   to: { name?: string; email: string }[];

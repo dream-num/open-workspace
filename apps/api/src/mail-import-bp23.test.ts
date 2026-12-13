@@ -282,8 +282,11 @@ for (const engine of ["sqlite", "postgres"] as const) {
     // Verify messages landed in the native mail server with custom labels preserved.
     const aliceFolders = await ok<{ labels: { id: string; name: string; total: number }[] }>("mail.folder.list", { mailbox: "alice@openworkspace.test" }, ada);
     assert.ok(aliceFolders.labels.some((l) => l.name === "Projects" && l.total === 1));
-    const aliceInbox = await ok<{ messages: { subject: string }[] }>("mail.message.search", { mailbox: "alice@openworkspace.test", folder: "inbox" }, ada);
-    assert.ok(aliceInbox.messages.some((m) => m.subject === "Legacy Contract"));
+    const aliceInbox = await ok<{ messages: { id: string; subject: string }[] }>("mail.message.search", { mailbox: "alice@openworkspace.test", folder: "inbox" }, ada);
+    const contract = aliceInbox.messages.find((m) => m.subject === "Legacy Contract");
+    assert.ok(contract);
+    const original = await ok<{ content: string }>("mail.message.original.get", { mailbox: "alice@openworkspace.test", message: contract.id }, ada);
+    assert.deepEqual(Buffer.from(original.content, "base64"), Buffer.from(fakeBoxes["alice@legacy.example"].folders.INBOX.messages[0].raw));
     const aliceSent = await ok<{ messages: { subject: string }[] }>("mail.message.search", { mailbox: "alice@openworkspace.test", folder: "sent" }, ada);
     assert.ok(aliceSent.messages.some((m) => m.subject === "Sent Proposal"));
 
@@ -377,12 +380,25 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(mboxRepeat.messagesSkipped, 1, "re-importing same MBOX deduplicates cleanly");
 
     // Member imports EML via MCP and IMAP via HTTP.
+    const eml = [
+      "From: team@archive.test", "To: grace@openworkspace.test", "Subject: Single EML Import",
+      "Date: Fri, 05 Dec 2025 12:00:00 +0000", "Message-ID: <eml-1@archive.test>",
+      "X-Archive: preserve", " this fold", "Content-Type: multipart/mixed; boundary=part",
+      "", "--part", "Content-Type: text/plain", "", "Single EML text.",
+      "--part", "Content-Type: application/octet-stream", "Content-Disposition: attachment; filename=sample.bin",
+      "Content-Transfer-Encoding: base64", "", "AAEC", "/v8=", "--part--", "",
+    ].join("\r\n");
     const emlJob = await tool<{ id: string; state: string; messagesCopied: number }>("mail_import_personal_job_start", {
       sourceKind: "eml", targetAddress: "grace@openworkspace.test", targetFolder: "INBOX",
-      content: "From: team@archive.test\r\nTo: grace@openworkspace.test\r\nSubject: Single EML Import\r\nDate: Fri, 05 Dec 2025 12:00:00 +0000\r\nMessage-ID: <eml-1@archive.test>\r\n\r\nSingle EML text.",
+      content: eml,
     }, grace);
     assert.equal(emlJob.state, "completed");
     assert.equal(emlJob.messagesCopied, 1);
+    const mailbox = "grace@openworkspace.test";
+    const imported = await ok<{ messages: { id: string }[] }>("mail.message.search", { mailbox, subject: "Single EML Import" }, grace);
+    assert.equal(imported.messages.length, 1);
+    const archive = await tool<{ content: string }>("mail_message_original_get", { mailbox, message: imported.messages[0].id }, grace);
+    assert.deepEqual(Buffer.from(archive.content, "base64"), Buffer.from(eml));
 
     const personalImap = await ok<{ id: string; state: string; messagesCopied: number }>("mail.import.personal.job.start", {
       sourceKind: "imap", targetAddress: "grace@openworkspace.test",

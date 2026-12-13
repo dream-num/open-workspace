@@ -30,8 +30,11 @@ export function postgresTasks(database: PostgresDatabase): TaskRepository {
     async add(on, task) {
       // Joined publishers can hold different stores' locks. Order them by queue before
       // reserving any idempotency key, including a second key in the same transaction.
-      await lockResource(on, "task-admission", task.queue);
-      const [added] = await rows(on, `INSERT INTO tasks (${taskColumns}) VALUES (${placeholders(26)}) ON CONFLICT DO NOTHING RETURNING *`, taskValues(task));
+      // Take the lock as the input to INSERT. The quota check still needs a fresh
+      // statement to see the preceding admission after a wait on this lock.
+      const [added] = await rows(on, `WITH admission AS MATERIALIZED (SELECT pg_advisory_xact_lock($1, $2))
+        INSERT INTO tasks (${taskColumns}) SELECT ${placeholders(26, 3)} FROM admission ON CONFLICT DO NOTHING RETURNING *`,
+      [resourceSpace("task-admission"), keyOf(task.queue), ...taskValues(task)]);
       if (added) return added;
       return task.idempotencyKey === undefined ? (await one(on, task.id))!
         : byKey(on, task.workspace, task.kind, task.idempotencyKey);

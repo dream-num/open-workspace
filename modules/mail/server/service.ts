@@ -1583,6 +1583,22 @@ export function createMail(deps: {
       return { mailbox: mailbox.address, ...page, messages };
     },
 
+    /** A live projection of the fields Knowledge uses. Keep the HTML identical to a thread read. */
+    async searchDetails(context: ExecutionContext, address: string, ids: string[]) {
+      const { mailbox, access } = await use(context, address);
+      if (!isSelfHostedProvider(mailbox.provider)) return;
+      const client = await provider.client(context.workspace);
+      const messages = await client.searchDetails?.(access, ids);
+      if (!messages) return;
+      // Drop the response if the binding or shared mailbox access changed during the read.
+      const current = await use(context, address);
+      if (current.mailbox.provider !== mailbox.provider || current.mailbox.kind !== mailbox.kind ||
+        JSON.stringify(current.access) !== JSON.stringify(access)) return [];
+      return messages.map(({ html, ...message }) => ({
+        ...message, html: html && html.length <= HTML_LIMIT ? cleanHtml(html).html : undefined,
+      }));
+    },
+
     /** A conversation of a mailbox, oldest first. */
     async thread(context: ExecutionContext, input: { mailbox: string; message: string }) {
       const { mailbox, access } = await use(context, input.mailbox);

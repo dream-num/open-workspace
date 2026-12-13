@@ -470,6 +470,30 @@ async fn uds_daemon_serves_full_internal_v1_and_shuts_down_gracefully() {
     assert_eq!(search_val["total"], 1);
     assert_eq!(search_val["messages"][0]["subject"], "Hello Bob");
 
+    let details = serde_json::to_vec(&serde_json::json!({
+        "messageIds": [search_val["messages"][0]["id"], "missing"]
+    }))
+    .unwrap();
+    for (mailbox, expected) in [(&bob_id, 1), (&alice_id, 0)] {
+        let (status, _, body) = request_http_or_uds(
+            Some(&sock_path),
+            None,
+            "POST",
+            &format!("/internal/v1/mailboxes/{mailbox}/search/details"),
+            &base_hdrs,
+            &details,
+        )
+        .await;
+        assert_eq!(status, 200);
+        let hits: Vec<serde_json::Value> = serde_json::from_slice(&body).unwrap();
+        assert_eq!(hits.len(), expected);
+        if let Some(hit) = hits.first() {
+            assert_eq!(hit["subject"], "Hello Bob");
+            assert_eq!(hit["bcc"], serde_json::json!([]));
+            assert!(hit["text"].as_str().unwrap().contains("Hi from UDS!"));
+        }
+    }
+
     let (st, _, del_json) = request_http_or_uds(
         Some(&sock_path),
         None,

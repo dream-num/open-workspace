@@ -158,10 +158,8 @@ export function spaceSurveys(deps: SurveysDeps) {
     return buildSurveyView(survey, responseCount, hasAnswered);
   }
 
-  async function surveyCards(context: ExecutionContext, messages: readonly string[]): Promise<Map<string, ChatSurveyView>> {
+  async function surveyCards(context: ExecutionContext, stored: readonly StoredSurvey[]): Promise<Map<string, ChatSurveyView>> {
     const cards = new Map<string, ChatSurveyView>();
-    if (!messages.length) return cards;
-    const stored = await repository.surveysByMessages(context.workspace, [...messages]);
     if (!stored.length) return cards;
     const ids = stored.map((s) => s.id);
     const [counts, answered] = await Promise.all([

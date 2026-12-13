@@ -27,6 +27,8 @@ Message rows show attachment names and accessible Drive files under the subject.
 
 Workspace and agent searches (`knowledge.search`) query the caller's current mail provider. A Mail-only query skips the workspace keyword index. Mixed searches combine the live results with indexed content from other products. The search replicas keep no copy of a mailbox. A citation reopens its message with the caller's current access and excludes trash, spam and junk.
 
+For an interactive search, native Mail can read up to one page of 20 message originals at a time through its private `POST /internal/v1/mailboxes/{id}/search/details` endpoint. The read checks each message's access, checks the mailbox again after the provider responds and omits blind recipients from received copies. Knowledge requests fresh originals before returning the page. Programs, external accounts and older native servers continue through individual `mail.thread.get` calls.
+
 An organization administrator can exclude a mailbox from Knowledge through `admin.indexing.change` with module `mail` and place type `mail.mailbox`. The place ID is the mailbox address in lowercase. A disabled mailbox receives no Knowledge search queries. This setting leaves direct Web Mail access unchanged.
 
 - `mail.*` capabilities and events for flows. Each capability declares its grantable acts and resources. Downloading a complete message as an `.eml` file requires `export` on the message. Sending as a mailbox and forwarding a message both reach recipients and their mail systems (AGP-024, AGP-025).

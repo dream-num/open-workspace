@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { channel } from "node:diagnostics_channel";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
 import type { TestContext } from "node:test";
@@ -52,7 +53,14 @@ export async function fixture(t: TestContext) {
   const endpoint = /http:\/\/\S+/.exec(line)![0];
   const pg = process.env.WORKSPACE_TEST_DATABASE_URL ? await startTestPostgres() : undefined;
   let store!: KnowledgeRepository, authorization!: Authorization;
-  let threadReads = 0;
+  let threadReads = 0, detailReads = 0;
+  const requests = channel("undici:request:create");
+  function countDetails(event: unknown) {
+    const { request } = event as { request: { origin: string; path: string } };
+    if (request.origin === endpoint && request.path.endsWith("/search/details")) detailReads++;
+  }
+  requests.subscribe(countDetails);
+  t.after(() => { requests.unsubscribe(countDetails); });
   const observer: ServerModule = {
     manifest: { id: "searchobserver", platform: PLATFORM_API, version: "1.0.0", requires: [KNOWLEDGE_REPOSITORY, AUTHORIZATION, CAPABILITIES] },
     start(_host, services) {
@@ -140,5 +148,5 @@ export async function fixture(t: TestContext) {
   await t.waitFor(async () => assert.equal((await ok("minutes.summary.get", { summary })).state, "ready"), { timeout: 30_000 });
   const tokens = await authorization.callerTokensFor!({ workspace, actor: { kind: "person", id: "ada", name: "ada" },
     role: "owner", scopes: ["read", "write"], channel: "http", requestId: "capacity" });
-  return { api, ada, bob, mailReader, threadReads: () => threadReads, ok, grant, tokens, store };
+  return { api, ada, bob, mailReader, reads: () => ({ threadReads, detailReads }), ok, grant, tokens, store };
 }

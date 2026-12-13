@@ -171,10 +171,8 @@ export function spacePolls(deps: PollsDeps) {
   }
 
   /** Batch-hydrates poll cards for `service.ts` `messageViews()`. */
-  async function pollCards(context: ExecutionContext, messages: readonly string[]): Promise<Map<string, ChatPollView>> {
+  async function pollCards(context: ExecutionContext, stored: readonly StoredPoll[]): Promise<Map<string, ChatPollView>> {
     const cards = new Map<string, ChatPollView>();
-    if (!messages.length) return cards;
-    const stored = await repository.pollsByMessages(context.workspace, [...messages]);
     if (!stored.length) return cards;
     const namedIds = stored.filter((p) => !p.anonymous).map((p) => p.id);
     const anonIds = stored.filter((p) => p.anonymous).map((p) => p.id);

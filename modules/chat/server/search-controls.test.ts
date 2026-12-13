@@ -95,8 +95,13 @@ describe("chat classified search & resumable backfill (CL3; CHAT-070, CHAT-153)"
     const b = await chat.send(ada, { conversation: second.id, text: "weekly second", files: ["plan"] });
     const reads = [
       t.mock.method(repository, "providerEventsByIds"), t.mock.method(repository, "threadDetails"),
-      t.mock.method(repository, "reactions"), t.mock.method(repository, "starredMessageIds"),
+      t.mock.method(repository, "messageDetails"),
       t.mock.method(resourceLinks, "resolve"), t.mock.method(drive.documents, "capabilities"),
+    ];
+    const separate = [
+      t.mock.method(repository, "reactions"), t.mock.method(repository, "starredMessageIds"),
+      t.mock.method(repository, "spaceMeetingsByMessages"), t.mock.method(repository, "forwardOrigins"),
+      t.mock.method(repository, "pollsByMessages"), t.mock.method(repository, "surveysByMessages"),
     ];
     const page = await search(ada, { query: "weekly" });
     assert.deepEqual(page.results.map(message => {
@@ -104,6 +109,7 @@ describe("chat classified search & resumable backfill (CL3; CHAT-070, CHAT-153)"
       return [message.id, message.replies?.replies, card?.state === "ok" && card.cannotOpen];
     }), [[b.id, 0, 1], [a.id, 1, 0]]);
     for (const read of reads) assert.equal(read.mock.callCount(), 1);
+    for (const read of separate) assert.equal(read.mock.callCount(), 0);
     drive.files.get("plan")!.readers.delete("grace");
     const refreshed = await search(ada, { query: "weekly" });
     const card = refreshed.results[1].files[0].card;

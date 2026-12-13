@@ -108,6 +108,33 @@ async function seed(url: string, address: string, message: { from: string; subje
   });
 }
 
+test("a live search detail batch cannot cross mailboxes or survive access withdrawal", async t => {
+  const url = await launch(t);
+  const owner = as("hedy", "owner"), ada = as("ada");
+  const binding = { user: "ada", address: ALICE };
+  let revoke: (() => Promise<unknown>) | undefined;
+  let batches = 0;
+  const { mail } = setUp(url, { fetch: async (input, init) => {
+    const response = await fetch(input, init);
+    if (String(input).endsWith("/search/details")) {
+      batches++;
+      await revoke?.();
+    }
+    return response;
+  } });
+  await mail.bind(owner, { ...binding, bound: true });
+  const message = { from: "sender@example.test", subject: "Dispatch", text: "Current schedule", receivedAt: "2024-03-10T09:00:00Z" };
+  for (const address of [ALICE, BOB]) await seed(url, address, message);
+  const id = async (mailbox: string) => (await mail.search(owner, { mailbox, subject: message.subject })).messages[0].id;
+  const own = await id(ALICE), other = await id(BOB);
+  assert.deepEqual((await mail.searchDetails(ada, ALICE, [own, other]))?.map(row => row.id), [own]);
+  await assert.rejects(mail.searchDetails(ada, BOB, [other]), { code: "forbidden" });
+  assert.equal(batches, 1);
+  revoke = () => mail.bind(owner, { ...binding, bound: false });
+  await assert.rejects(mail.searchDetails(ada, ALICE, [own]), { code: "forbidden" });
+  assert.equal(batches, 2);
+});
+
 test("a person finds mail by sender, dates and files together, within a folder or the whole mailbox (MAIL-027, MAT-15)", async (t) => {
   const url = await launch(t);
   const { mail } = setUp(url);

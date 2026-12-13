@@ -641,6 +641,18 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
     await store.putReaction({ ...reaction, eventId: "$e2", at: 6 });
     await store.putReaction({ ...reaction, user: "ada", eventId: "$e3", at: 7 });
     assert.deepEqual((await store.reactions("default", ["m1"])).map((entry) => entry.eventId), ["$e2", "$e3"]);
+    await store.starMessage({ workspace: "default", personId: "ada", messageId: "m1", conversationId: "c1", starredAt: 7 });
+    const origin = { conversation: "original", message: "source", conversationName: "Source", authorName: "Ada", sentAt: 1 };
+    await store.bindForward("default", "ada", "op", "digest");
+    await store.recordForward("default", "ada", "op", { address: "c1", message: "m1", origin });
+    const page = await store.messageDetails("default", "ada", ["m1", "missing", "m1"]);
+    assert.deepEqual(page.reactions, await store.reactions("default", ["m1"]));
+    assert.deepEqual(page.starredIds, ["m1"]);
+    assert.deepEqual(page.forwards, [{ message: "m1", origin }]);
+    assert.deepEqual((await store.messageDetails("default", "grace", ["m1"])).starredIds, []);
+    const empty = { reactions: [], starredIds: [], proposals: [], polls: [], surveys: [], forwards: [] };
+    assert.deepEqual(await store.messageDetails("other", "ada", ["m1"]), empty);
+    assert.deepEqual(await store.messageDetails("default", "ada", []), empty);
     assert.deepEqual(await store.reactionByEvent("default", "$e3"), { ...reaction, user: "ada", eventId: "$e3", at: 7 });
     await store.removeReaction("default", "$e3");
     assert.equal(await store.reactionByEvent("default", "$e3"), undefined);
@@ -688,6 +700,7 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
     await store.putSpaceMeeting(first);
     assert.deepEqual(await store.spaceMeeting("default", "mtg-1"), first);
     assert.deepEqual(await store.spaceMeetingsByMessages("default", ["poll-1", "other"]), [first]);
+    assert.deepEqual((await store.messageDetails("default", "ada", ["poll-1"])).proposals, [first]);
     const scheduled = { ...first, state: "scheduled" as const, chosenSlot: 0, meetId: "meet-9", calendarEventId: "evt-9", updatedAt: 200, version: 2 };
     assert.equal(await store.swapSpaceMeeting(scheduled, 99), false);
     assert.equal(await store.swapSpaceMeeting(scheduled, 1), true);
@@ -737,6 +750,9 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
     };
     await store.putSurvey(survey);
     assert.deepEqual(await store.surveysByMessages("default", ["m-srv-1"]), [survey]);
+    const cards = await store.messageDetails("default", "ada", ["m-srv-1", "m-poll-2"]);
+    assert.deepEqual(cards.surveys, [survey]);
+    assert.deepEqual(cards.polls, [anonPoll]);
     assert.equal(await store.putSurveyReceipt("default", "srv-1", "ada"), true);
     assert.equal(await store.putSurveyReceipt("default", "srv-1", "ada"), false);
     assert.equal(await store.surveyReceiptCount("default", "srv-1"), 1);

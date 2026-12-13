@@ -198,6 +198,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/internal/v1/mailboxes/{id}/messages", get(list_messages))
         .route("/internal/v1/mailboxes/{id}/search", get(search_messages))
         .route(
+            "/internal/v1/mailboxes/{id}/search/details",
+            post(search_details),
+        )
+        .route(
             "/internal/v1/mailboxes/{id}/threads/{threadId}",
             get(get_thread),
         )
@@ -794,6 +798,26 @@ async fn get_thread(
         .await?
         .ok_or_else(|| ApiError(MailError::new(ErrorCode::NotFound, "Thread not found.")))?;
     Ok(Json(thread))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SearchDetails {
+    message_ids: Vec<String>,
+}
+
+async fn search_details(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(request): Json<SearchDetails>,
+) -> Result<Json<Vec<open_workspace_mail_store::repo::messages::SearchMessage>>, ApiError> {
+    let ws = require_workspace(None, &headers)?;
+    let rows = state
+        .store
+        .search_messages_by_id(&ws, &id, &request.message_ids)
+        .await?;
+    Ok(Json(rows))
 }
 
 async fn get_message(

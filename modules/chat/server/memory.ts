@@ -643,6 +643,17 @@ export function memoryChat(): ChatRepository {
       async unstarMessage(workspace, personId, messageId) {
         return t().starredMessages.delete(key(workspace, personId, messageId));
       },
+      async messageDetails(workspace, user, ids) {
+        const messages = [...new Set(ids)];
+        return {
+          reactions: await repository.reactions(workspace, messages),
+          starredIds: await repository.starredMessageIds(workspace, user, messages),
+          proposals: await repository.spaceMeetingsByMessages(workspace, messages),
+          polls: await repository.pollsByMessages(workspace, messages),
+          surveys: await repository.surveysByMessages(workspace, messages),
+          forwards: await repository.forwardOrigins(workspace, messages),
+        };
+      },
       async starredMessageIds(workspace, personId, messageIds) {
         return messageIds.filter((id) => t().starredMessages.has(key(workspace, personId, id)));
       },

@@ -146,6 +146,8 @@ On each Search node the [consumer](server/search-replica.ts) polls the committed
 
 The node compares its committed sequence with the database before every search. `chatIndexed` sums committed sequence positions, including events that have no searchable text. `chatPending` counts remaining positions, `chatReady` counts caught-up workspaces and `chatSyncFailures` counts failed sync attempts. After restoring an older database, start replicas with clean local data directories to rebuild derived indexes from that database.
 
+For each page Chat reads reactions, the reader's stars, meeting proposals, polls, surveys and forward origins in one database statement. Separate result rows avoid multiplying reactions by cards. PostgreSQL reuses the message ID array in all six lookups. SQLite binds the IDs once in a common table expression. Participant-specific poll and survey receipts and older forwarding chains still use their own readers. The final visibility checks run after page assembly.
+
 ### Emoji in discussions
 
 The composer, the message toolbar and the phone sheet share `client/Emoji.tsx`. Opening it loads `client/emoji-catalog.ts` and its generated data. To extend the keyboard, update the pinned Unicode and CLDR inputs in `scripts/chat-emoji.ts`, run `node scripts/chat-emoji.ts` and check the catalog tests against the updated counts and reaction length limit. The index contains the base character, English and Chinese names, search terms and an optional light-skin variant used to select a tone.

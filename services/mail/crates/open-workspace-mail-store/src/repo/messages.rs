@@ -19,10 +19,27 @@ use open_workspace_mail_model::{
     EmailAddress, ErrorCode, FolderRole, MailAttachmentRef, MailError, MailPage, MailSentDate,
     MailSummary, OutgoingDraft,
 };
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 use sqlx::Row;
 use std::collections::{BTreeSet, HashSet};
 use uuid::Uuid;
+
+/// The subset used to search and cite a current message. No sibling messages or attachments.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchMessage {
+    id: String,
+    subject: String,
+    text: String,
+    html: Option<String>,
+    from: String,
+    to: Vec<String>,
+    cc: Vec<String>,
+    bcc: Vec<String>,
+    folders: Vec<String>,
+    received_at: i64,
+}
 
 #[derive(Debug, Clone)]
 pub struct IngestMessageInput {
@@ -978,6 +995,88 @@ impl MailStore {
                 })
             }
         }
+    }
+
+    pub async fn search_messages_by_id(
+        &self,
+        workspace: &str,
+        mailbox: &str,
+        ids: &[String],
+    ) -> Result<Vec<SearchMessage>, MailError> {
+        if ids.is_empty() || ids.len() > 20 {
+            return Err(MailError::new(
+                ErrorCode::InvalidInput,
+                "Specify between one and twenty message IDs.",
+            ));
+        }
+        // Resolve folder roles in the same snapshot as the body. Never return a blind
+        // address for a received copy, even on the internal interface.
+        const SELECT: &str = "SELECT m.id, m.subject, m.body_text, m.raw_blob_key, m.from_json,
+               m.to_json, m.cc_json, m.bcc_json, m.received_at,
+               EXISTS (SELECT 1 FROM mail_message_folders mf JOIN mail_folders f ON f.id = mf.folder_id
+                       WHERE mf.workspace_id = $1 AND mf.mailbox_id = $2 AND mf.message_id = m.id AND f.role = 'sent')
+               FROM mail_messages m WHERE m.workspace_id = $1 AND m.mailbox_id = $2
+               AND NOT EXISTS (SELECT 1 FROM mail_message_folders mf JOIN mail_folders f ON f.id = mf.folder_id
+                       WHERE mf.workspace_id = $1 AND mf.mailbox_id = $2 AND mf.message_id = m.id
+                       AND f.role IN ('trash', 'spam', 'junk'))";
+        type Row = (
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+            i64,
+            bool,
+        );
+        let rows: Vec<Row> = match &self.db {
+            DbPool::Sqlite(pool) => sqlx::query_as(&format!(
+                "{SELECT} AND m.id IN (SELECT value FROM json_each($3))"
+            ))
+            .bind(workspace)
+            .bind(mailbox)
+            .bind(serde_json::json!(ids).to_string())
+            .fetch_all(pool)
+            .await
+            .map_err(db_err)?,
+            DbPool::Postgres(pool) => sqlx::query_as(&format!("{SELECT} AND m.id = ANY($3)"))
+                .bind(workspace)
+                .bind(mailbox)
+                .bind(ids)
+                .fetch_all(pool)
+                .await
+                .map_err(db_err)?,
+        };
+        let emails = |json: &str| {
+            serde_json::from_str::<Vec<EmailAddress>>(json)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|entry| entry.email)
+                .collect::<Vec<_>>()
+        };
+        let mut results = Vec::with_capacity(rows.len());
+        for (id, subject, text, key, from, to, cc, bcc, received_at, sent) in rows {
+            let html = self.message_html(&key).await;
+            results.push(SearchMessage {
+                id,
+                subject,
+                text,
+                html,
+                received_at,
+                from: emails(&from).into_iter().next().unwrap_or_default(),
+                to: emails(&to),
+                cc: emails(&cc),
+                bcc: if sent { emails(&bcc) } else { vec![] },
+                folders: if sent {
+                    vec!["sent".to_string()]
+                } else {
+                    vec![]
+                },
+            });
+        }
+        Ok(results)
     }
 
     pub async fn get_message(
@@ -2769,6 +2868,11 @@ impl MailStore {
         Ok(fids.into_iter().filter(|f| label_ids.contains(f)).collect())
     }
 
+    async fn message_html(&self, key: &str) -> Option<String> {
+        let (raw, _) = self.get_blob_raw(key).await.ok()?;
+        parse_rfc5322(&raw, &MimeLimits::default()).ok()?.body_html
+    }
+
     async fn hydrate_message_detail(
         &self,
         row: ExtractedMessageRow,
@@ -2844,12 +2948,7 @@ impl MailStore {
         };
 
         // Hydrate `body_html` on-demand from `raw_blob_key` (`mail_messages` has no `body_html` column).
-        let body_html = match self.get_blob_raw(&row.raw_blob_key).await {
-            Ok((raw, _)) => parse_rfc5322(&raw, &MimeLimits::default())
-                .ok()
-                .and_then(|p| p.body_html),
-            Err(_) => None,
-        };
+        let body_html = self.message_html(&row.raw_blob_key).await;
 
         Ok(MessageDetail {
             id: row.id,

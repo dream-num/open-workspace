@@ -1,6 +1,6 @@
 import type {
   MailAttachment, MailFolderList, MailLabel, MailMove, MailPage, MailProvider, MailSearch, MailStarChange,
-  MailSummary, MailThread, MailboxAccess, OutgoingDraft, OutgoingMessage, ReportedDelivery, RetainedMailAccess,
+  MailMessage, MailSummary, MailThread, MailboxAccess, OutgoingDraft, OutgoingMessage, ReportedDelivery, RetainedMailAccess,
   SelfHostedProviderKind, SendOutcome,
 } from "@open-workspace/mail-contracts";
 import type { SenderSignature } from "@open-workspace/mail-contracts/signature";
@@ -58,6 +58,8 @@ export interface SelfHostedAppPassword {
   lastUsedAt?: number;
 }
 
+export type SearchMessage = Pick<MailMessage, "id" | "subject" | "from" | "to" | "cc" | "bcc" | "folders" | "text" | "html" | "receivedAt">;
+
 export interface SelfHostedMailboxClient {
   domains(): Promise<{ id: string; name: string }[]>;
   accounts(): Promise<{ id: string; address: string; name: string }[]>;
@@ -87,6 +89,8 @@ export interface SelfHostedMailboxClient {
   watchInbox(access: MailboxAccess, signal: AbortSignal, listening: () => void, changed: () => void): Promise<void | "unsupported">;
   search(access: MailboxAccess, query: MailSearch): Promise<MailPage>;
   thread(access: MailboxAccess, id: string): Promise<MailThread | undefined>;
+  /** Undefined lets older mail servers keep using their live conversation reads. */
+  searchDetails?(access: MailboxAccess, messageIds: string[]): Promise<SearchMessage[] | undefined>;
   mark(access: MailboxAccess, ids: string[], seen: boolean): Promise<void>;
   star(access: MailboxAccess, id: string, change: MailStarChange): Promise<void>;
   folders(access: MailboxAccess): Promise<MailFolderList>;

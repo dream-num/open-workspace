@@ -1,8 +1,9 @@
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { ChatRepository, ForwardOrigin } from "./repository.ts";
 
-export async function originalForwardReceipts(repository: ChatRepository, workspace: string, messages: string[]) {
-  const receipts = await repository.forwardOrigins(workspace, messages);
+export async function originalForwardReceipts(repository: ChatRepository, workspace: string, messages: string[],
+  page?: { message: string; origin: ForwardOrigin }[]) {
+  const receipts = page ?? await repository.forwardOrigins(workspace, messages);
   // A timeline can contain several copies of one source. Read each older receipt once per page.
   const checked = new Set(messages);
   const earlier = new Map<string, ForwardOrigin>();

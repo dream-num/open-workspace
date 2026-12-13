@@ -7,7 +7,7 @@ import type {
   StoredPoll, StoredPollVote, StoredPollAnonVote, StoredSurvey, StoredSurveyAnswer, StoredSurveyResponse,
   StoredStandupConfig, StoredStandupRound, StoredStandupPrompt, StoredChatInvitation,
   ProviderEventType, StoredProviderEvent, StoredProviderMedia, StoredLinkPreviewCache, StoredStarredMessage,
-  StoredChatSection, StoredChatSectionItem,
+  StoredChatSection, StoredChatSectionItem, MessageDetails,
 } from "@open-workspace/chat-server/repository";
 import type { Migration } from "./migration.ts";
 
@@ -1006,6 +1006,44 @@ const threadStats = (root: string, total: Row, senders: Row[], last: Row[]) => {
   return { root, replies: Number(total.replies), lastAt: Number(last.find((row) => row.thread_id === root)?.sent_at ?? 0), lastPosition: Number(total.last_position), repliers };
 };
 
+export function* messageDetails(workspace: string, user: string, ids: string[], engine: "sqlite" | "postgres" = "sqlite"): Steps<MessageDetails> {
+  const details: MessageDetails = { reactions: [], starredIds: [], proposals: [], polls: [], surveys: [], forwards: [] };
+  if (!ids.length) return details;
+  // Each table is indexed by workspace and message (and reader for stars). A sparse
+  // union uses one round trip without multiplying votes, forwards or reactions.
+  // PostgreSQL can match a single array against each index directly. SQLite shares
+  // a values list across branches to keep the number of bound parameters small.
+  const pg = engine === "postgres";
+  const page = pg ? "" : `page(id) AS (VALUES ${ids.map(() => "(CAST(? AS TEXT))").join(", ")}),`;
+  const scope = pg ? "$1" : "?";
+  const person = pg ? "$2" : "?";
+  const match = pg ? "= ANY($3::text[])" : "IN (SELECT id FROM page)";
+  const params = pg ? [workspace, user, ids] : [...ids, workspace, workspace, workspace, workspace, workspace, user, workspace];
+  const rows = yield q(`WITH ${page}
+    cards(kind, message_id, payload) AS (
+      SELECT 'meeting', poll_message_id, record FROM chat_agent_meetings WHERE workspace_id = ${scope} AND poll_message_id ${match}
+      UNION ALL SELECT 'poll', message_id, record FROM chat_polls WHERE workspace_id = ${scope} AND message_id ${match}
+      UNION ALL SELECT 'survey', message_id, record FROM chat_surveys WHERE workspace_id = ${scope} AND message_id ${match}
+      UNION ALL SELECT 'forward', message_id, origin_json FROM chat_forward_deliveries WHERE workspace_id = ${scope} AND message_id ${match}
+      UNION ALL SELECT 'star', message_id, NULL FROM chat_starred_messages WHERE workspace_id = ${scope} AND person_id = ${person} AND message_id ${match}
+    )
+    SELECT 'reaction' AS kind, message_id, NULL AS payload, workspace_id, conversation_id, user_id, emoji, event_id, at
+      FROM chat_reactions WHERE workspace_id = ${scope} AND message_id ${match}
+    UNION ALL SELECT kind, message_id, payload, NULL, NULL, NULL, NULL, NULL, NULL FROM cards
+    ORDER BY at, event_id`, ...params);
+  for (const row of rows) {
+    switch (row.kind) {
+      case "reaction": details.reactions.push(reactionRow(row)); break;
+      case "star": details.starredIds.push(String(row.message_id)); break;
+      case "meeting": details.proposals.push(JSON.parse(String(row.payload))); break;
+      case "poll": details.polls.push(JSON.parse(String(row.payload))); break;
+      case "survey": details.surveys.push(JSON.parse(String(row.payload))); break;
+      case "forward": details.forwards.push({ message: String(row.message_id), origin: JSON.parse(String(row.payload)) }); break;
+    }
+  }
+  return details;
+}
+
 export const chatStatements: ChatStatements = {
   *pins(workspace, conversation) {
     return (yield q("SELECT * FROM chat_pins WHERE workspace_id = ? AND conversation_id = ? ORDER BY pinned_at DESC, message_id ASC", workspace, conversation)).map(pinRow);
@@ -1880,6 +1918,7 @@ export const chatStatements: ChatStatements = {
     workspace, personId, messageId);
     return rows.length > 0;
   },
+  messageDetails,
   *starredMessageIds(workspace, personId, messageIds) {
     if (!messageIds.length) return [];
     const rows = yield q(`SELECT message_id FROM chat_starred_messages WHERE workspace_id = ? AND person_id = ? AND message_id IN (${list([...messageIds])})`,

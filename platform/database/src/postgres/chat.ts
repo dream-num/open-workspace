@@ -1,5 +1,5 @@
 import type { ChatRepository } from "@open-workspace/chat-server/repository";
-import { chatStatements, providerEventRow, type Steps } from "../schema/chat.ts";
+import { chatStatements, messageDetails, providerEventRow, type Steps } from "../schema/chat.ts";
 import { repositoryOf, type PostgresDatabase, type Queryable } from "./database.ts";
 
 /** PostgreSQL numbers its placeholders; the statements are written with `?`, never inside a literal. */
@@ -51,7 +51,8 @@ export function postgresChat(database: PostgresDatabase): ChatRepository {
       JSON.stringify(entry.payload), entry.searchText, entry.redactedAt]);
     return providerEventRow(rows[0]);
   };
-  return repositoryOf<ChatRepository>(database, { ...statements, appendProviderMessage } as never, {
+  const pageDetails = (on: Queryable, workspace: string, user: string, ids: string[]) => run(on, messageDetails(workspace, user, ids, "postgres"));
+  return repositoryOf<ChatRepository>(database, { ...statements, appendProviderMessage, messageDetails: pageDetails } as never, {
     lock: "chat", partOf: organizationOf, readJoins: ["memberships", "conversation", "activeConversations", "message", "conversationMembership", "activeConversationMemberships"], joinMethods: ["incomingRule"],
   });
 }

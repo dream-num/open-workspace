@@ -895,6 +895,27 @@ const server = createServer(async (req, res) => {
         }
       }
 
+      if (method === "POST" && rest === "/search/details") {
+        const { messageIds } = JSON.parse((await readBody(req)).toString("utf8"));
+        if (!Array.isArray(messageIds) || !messageIds.length || messageIds.length > 20) {
+          sendError(res, 400, "invalid_input", "Specify between one and twenty message IDs.");
+          return;
+        }
+        const roles = new Map(state.folders.filter(f => f.mailboxId === mailboxId).map(f => [f.id, f.role]));
+        const messages = [];
+        for (const row of state.messages) {
+          if (mbx.workspaceId !== workspaceId || row.mailboxId !== mailboxId || !messageIds.includes(row.id)) continue;
+          const folders = row.folderIds.map(id => roles.get(id));
+          if (folders.some(role => ["trash", "spam", "junk"].includes(role))) continue;
+          const sent = folders.includes("sent");
+          messages.push({ id: row.id, subject: row.subject, text: row.bodyText, html: row.bodyHtml,
+            from: row.from[0]?.email ?? "", to: row.to.map(a => a.email), cc: row.cc.map(a => a.email),
+            bcc: sent ? row.bcc.map(a => a.email) : [], folders: sent ? ["sent"] : [], receivedAt: row.receivedAt });
+        }
+        sendJson(res, 200, messages);
+        return;
+      }
+
       if (method === "GET" && rest === "/search") {
         const folder = url.searchParams.get("folder");
         const label = url.searchParams.get("label");

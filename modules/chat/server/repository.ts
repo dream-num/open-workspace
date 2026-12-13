@@ -214,6 +214,15 @@ export interface ForwardOrigin { platform?: string; conversation: string; messag
 export interface ForwardDelivery {
   address: string; message?: string; task?: string; origin: ForwardOrigin;
 }
+/** One page of optional message data. Stars are private to the requesting person. */
+export interface MessageDetails {
+  reactions: StoredReaction[];
+  starredIds: string[];
+  proposals: StoredSpaceMeeting[];
+  polls: StoredPoll[];
+  surveys: StoredSurvey[];
+  forwards: { message: string; origin: ForwardOrigin }[];
+}
 /** Private progress of a one-way rule. Message contents stay at the provider. Removed rules retain only their operation binding. */
 export interface StoredForwardRule extends ForwardRuleView {
   workspace: string;
@@ -798,6 +807,7 @@ export interface ChatRepository {
   messagesById(workspace: string, ids: string[]): Promise<StoredMessage[]>;
   /** The messages these events wrote or last edited. */
   messagesByEvents(workspace: string, eventIds: string[], source?: "builtin"): Promise<StoredMessage[]>;
+  messageDetails(workspace: string, user: string, ids: string[]): Promise<MessageDetails>;
   editState(workspace: string, id: string): Promise<EditState | undefined>;
   putEditState(workspace: string, id: string, state: EditState): Promise<void>;
   /** Adds or replaces a message, with its mentions and files. */

@@ -36,7 +36,6 @@ import { privateChannelInbox } from "./private-channel-inbox.ts";
 import { chatForwardRules } from "./forward-rules.ts";
 import { chatForwarding } from "./forward.ts";
 import { CHAT_CATCH_UP_USE, CHAT_SPACE_ASYNC_USE, CHAT_SPACE_SUMMARIES_USE, CHAT_SPACE_TODOS_USE, CHAT_VOICE_MESSAGE_USE, CHAT_VOICE_USE, chatEvents, CONVERSATION, MESSAGE } from "@open-workspace/chat-contracts";
-import type { ChatPollView, ChatSurveyView } from "@open-workspace/core/space-async";
 import { POLL_CLOSE_TASK, pollEvents, spacePolls, type PollCloseTask } from "./polls.ts";
 import { SURVEY_CLOSE_TASK, surveyEvents, spaceSurveys, type SurveyCloseTask } from "./surveys.ts";
 import {
@@ -115,7 +114,7 @@ import { registerEmojiRoute } from "./emoji.ts";
 import { CHAT_AVATARS_AREA, createConversationAvatarStore, registerConversationAvatarRoute } from "./avatar.ts";
 import { createLinkPreviewService, LINK_PREVIEW_FETCHER, registerLinkPreviewRoute, type LinkPreviewService } from "./link-preview.ts";
 import { spacePlaceMemoryPolicy } from "./place-memory.ts";
-import { createChat } from "./service.ts";
+import { createChat, type ChatDeps } from "./service.ts";
 import { chatSettings, chatSettingsOf } from "./settings.ts";
 
 /*
@@ -293,8 +292,8 @@ export const chat: ServerModule = {
     // The agents of spaces are built on the service, which shows them: the holder is filled right after it.
     let agents: SpaceAgents | undefined;
     let todosCardReader: ((context: ExecutionContext, messages: readonly string[]) => Promise<Map<string, import("@open-workspace/chat-contracts").TodoReminderCard>>) | undefined;
-    let pollCardReader: ((context: ExecutionContext, messages: readonly string[]) => Promise<Map<string, ChatPollView>>) | undefined;
-    let surveyCardReader: ((context: ExecutionContext, messages: readonly string[]) => Promise<Map<string, ChatSurveyView>>) | undefined;
+    let pollCardReader: ChatDeps["pollCards"];
+    let surveyCardReader: ChatDeps["surveyCards"];
     let onRecallBridged: ((workspace: string, conversation: string, message: string) => Promise<import("@open-workspace/chat-contracts").BridgeRecallWarning[]>) | undefined;
     let linkPreviewService: LinkPreviewService | undefined;
     const conversationAvatars = createConversationAvatarStore(services.find(BLOB_STORAGE)?.area(CHAT_AVATARS_AREA));
@@ -309,8 +308,8 @@ export const chat: ServerModule = {
         mentionNames: async (workspace, conversation, ids) => await agents?.mentionNames(workspace, conversation, ids) ?? new Map(),
       },
       todoReminders: async (context, messages) => await todosCardReader?.(context, messages) ?? new Map(),
-      pollCards: async (context, messages) => await pollCardReader?.(context, messages) ?? new Map(),
-      surveyCards: async (context, messages) => await surveyCardReader?.(context, messages) ?? new Map(),
+      pollCards: async (context, polls) => await pollCardReader?.(context, polls) ?? new Map(),
+      surveyCards: async (context, surveys) => await surveyCardReader?.(context, surveys) ?? new Map(),
       approvalCards: async (context, conversationId, messages) => {
         const cardActions = services.find(APPROVAL_CARD_ACTIONS);
         const cards = new Map<string, import("@open-workspace/chat-contracts").ChatApprovalCard>();

@@ -15,7 +15,7 @@ import { hashAppPassword, type MailRepository } from "../repository.ts";
 import type { NativeMailConnection } from "../settings.ts";
 import type {
   OwnMessage, SelfHostedAppPassword, SelfHostedImportInput, SelfHostedInboundInput,
-  SelfHostedMailBackend, SelfHostedMailboxClient,
+  SearchMessage, SelfHostedMailBackend, SelfHostedMailboxClient,
 } from "./backend.ts";
 
 /*
@@ -967,6 +967,15 @@ export function nativeClient(connection: NativeMailConnection, options: NativeCl
         position: page.position,
         ...(fileLinkHeaders ? { fileLinkHeaders } : {}),
       };
+    },
+    async searchDetails(access, messageIds) {
+      const { mailboxId } = await resolveMailbox(access);
+      const response = await requestRaw(`/internal/v1/mailboxes/${encodeURIComponent(mailboxId)}/search/details`, {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ messageIds }),
+      });
+      if (response.status === 404 || response.status === 405) return;
+      if (response.status !== 200) throw toWorkspaceError(response.status, response.bytes);
+      return JSON.parse(Buffer.from(response.bytes).toString("utf8")) as SearchMessage[];
     },
     async thread(access: MailboxAccess, id: string): Promise<MailThread | undefined> {
       const { mailboxId } = await resolveMailbox(access);

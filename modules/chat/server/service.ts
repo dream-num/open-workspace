@@ -47,7 +47,7 @@ import { classifyMessageContent, resolveFileMeta } from "./classification.ts";
 import { project, rolesBefore, systemContext, type ProjectionDeps, type Removal } from "./projection.ts";
 import { originalForwardReceipts } from "./forward-origins.ts";
 import { canReadMessage, isDueForRemoval, isMessageExpired, readableFloor } from "./lifecycle.ts";
-import type { AnswerFeedback, ChatRepository, StoredChatInvitation, StoredConversation, StoredMember, StoredMessage } from "./repository.ts";
+import type { AnswerFeedback, ChatRepository, StoredChatInvitation, StoredConversation, StoredMember, StoredMessage, StoredPoll, StoredSurvey } from "./repository.ts";
 import { admitsGuests, directKey, groupManagerOf, permissionsOf, policyFor, selfKey, type GuestRules, type PolicyRules } from "./rules.ts";
 import type { ChatSettings } from "./settings.ts";
 import { readRecording, recordingName, type Recording, type RecordingInput } from "./voice.ts";
@@ -106,9 +106,9 @@ export interface ChatDeps {
   /** Live reminder cards attached to space agent to-do reminder messages (CA4, AGH-234). */
   todoReminders?(context: ExecutionContext, messages: readonly string[]): Promise<Map<string, TodoReminderCard>>;
   /** Live poll cards attached to poll messages (CA7, AGH-260). */
-  pollCards?(context: ExecutionContext, messages: readonly string[]): Promise<Map<string, ChatPollView>>;
+  pollCards?(context: ExecutionContext, polls: readonly StoredPoll[]): Promise<Map<string, ChatPollView>>;
   /** Live survey cards attached to short survey messages (CA7, AGH-261). */
-  surveyCards?(context: ExecutionContext, messages: readonly string[]): Promise<Map<string, ChatSurveyView>>;
+  surveyCards?(context: ExecutionContext, surveys: readonly StoredSurvey[]): Promise<Map<string, ChatSurveyView>>;
   /** Live interactive approval cards attached to approval messages (BP55, B.2). */
   approvalCards?(context: ExecutionContext, conversationId: string, messages: readonly string[]): Promise<Map<string, ChatApprovalCard>>;
   /** Attempts immediate outbound recall on active paired bridge rules and returns any platform refusal warnings (CHAT-115). */
@@ -903,19 +903,14 @@ export function createChat(deps: ChatDeps) {
     const agentMessages = spaceMessages.filter(message => !message.removedAt && (message.app?.personalFace || message.app?.organizationAgent));
     const answers = agentMessages.filter(message => message.id.startsWith("agent-answer-")).map(message => message.id);
     const reminderIds = agentMessages.filter(message => message.id.startsWith(TODO_REMINDER_MESSAGE_PREFIX)).map(message => message.id);
-    const messageIds = stored.map(message => message.id);
-    const [feedback, details, reminderCards, proposals, pollCards, surveyCards, reactions, starredIds, byRoom, origins] = await Promise.all([
+    const [feedback, details, reminderCards, pageDetails, byRoom] = await Promise.all([
       answers.length ? repository.feedback(workspace, answers) : [],
       repository.threadDetails(workspace, context.actor.id, roots, at),
       reminderIds.length && deps.todoReminders ? deps.todoReminders(context, reminderIds).catch(() => new Map<string, TodoReminderCard>()) : new Map<string, TodoReminderCard>(),
-      spaceMessages.length ? repository.spaceMeetingsByMessages(workspace, spaceMessages.map(message => message.id)) : [],
-      deps.pollCards ? deps.pollCards(context, messageIds).catch(() => new Map<string, ChatPollView>()) : new Map<string, ChatPollView>(),
-      deps.surveyCards ? deps.surveyCards(context, messageIds).catch(() => new Map<string, ChatSurveyView>()) : new Map<string, ChatSurveyView>(),
-      repository.reactions(workspace, messageIds),
-      repository.starredMessageIds(workspace, context.actor.id, messageIds),
+      repository.messageDetails(workspace, context.actor.id, stored.map(message => message.id)),
       readProviderRooms(provider, workspace, rooms),
-      originalForwardReceipts(repository, workspace, readable.map(message => message.id)),
     ]);
+    const { reactions, starredIds, proposals, polls, surveys, forwards } = pageDetails;
     const { threads, unread, follows, resolutions } = details;
     const threadByRoot = new Map(threads.map(entry => [entry.root, entry]));
     const unreadByRoot = new Map(unread.map(entry => [entry.root, entry]));
@@ -929,9 +924,11 @@ export function createChat(deps: ChatDeps) {
       grouped.set(emoji, users);
       reactionsByMessage.set(message, grouped);
     }
-    const proposalByMessage = new Map(proposals.filter(entry => entry.pollMessageId).map(entry => [entry.pollMessageId!, meetingViewOf(entry)]));
+    const spaceIds = new Set(spaceMessages.map(message => message.id));
+    const proposalByMessage = new Map(proposals.filter(entry => entry.pollMessageId && spaceIds.has(entry.pollMessageId)).map(entry => [entry.pollMessageId!, meetingViewOf(entry)]));
     const starredSet = new Set(starredIds);
-    const [people, ownerDisplays, cards, resources, organizations] = await Promise.all([
+    const readableIds = new Set(readable.map(message => message.id));
+    const [people, ownerDisplays, cards, resources, organizations, pollCards, surveyCards, origins] = await Promise.all([
       peopleOf(workspace, [
         ...stored.filter((message) => !message.app).map((message) => message.sender), ...readable.flatMap((message) => message.mentions), ...threads.flatMap((thread) => thread.repliers),
         ...stored.flatMap((message) => message.app?.personalFace ? [message.app.requester] : []),
@@ -943,6 +940,9 @@ export function createChat(deps: ChatDeps) {
         pages.filter(page => page.conversation.kind !== "ephemeral").map(page => ({ conversation: page.conversation.id, messages: page.readable })),
         { repository, authorization, documents, rolesOf }),
       organizationAuthors(workspace, stored),
+      polls.length && deps.pollCards ? deps.pollCards(context, polls).catch(() => new Map<string, ChatPollView>()) : new Map<string, ChatPollView>(),
+      surveys.length && deps.surveyCards ? deps.surveyCards(context, surveys).catch(() => new Map<string, ChatSurveyView>()) : new Map<string, ChatSurveyView>(),
+      originalForwardReceipts(repository, workspace, [...readableIds], forwards.filter(receipt => readableIds.has(receipt.message))),
     ]);
     const { files: resolvedFiles, links: resolvedLinkCards } = resources;
     const roomViews = new Map<string, {

@@ -74,6 +74,9 @@ export interface NativeKnowledgeSource {
   /** Check a specific place before sending queries or opening originals at a provider. */
   search(context: ExecutionContext, input: KnowledgeSearchInput, allowed?: LinkedSourceAllowed): Promise<{ hits: NativeKnowledgeHit[]; nextCursor?: string }>;
   get(context: ExecutionContext, resource: ResourceRef, key: string, allowed?: LinkedSourceAllowed): Promise<NativeKnowledgeHit | undefined>;
+  /** Reopen a result page with current permissions. Missing entries are denied. Undefined selects individual reads. */
+  getMany?(context: ExecutionContext, refs: readonly { id: string; resource: ResourceRef; key: string }[], allowed: LinkedSourceAllowed):
+    Promise<ReadonlyMap<string, NativeKnowledgeHit> | undefined>;
 }
 
 /** A product whose committed content may advance before its Drive snapshot arrives. Drafts never enter this reader. */

@@ -3,9 +3,9 @@ import { kindOfSource, trackSources, type TrackSource } from "@open-workspace/co
 import { CALL_AGENT_BOUNDS } from "@open-workspace/core/call-agent";
 import {
   DEFAULT_EXIT_ADDRESSES, MEDIA_LEASE_LIMIT, MEDIA_RPC, exitAddressAllowed, loopbackAddress, mediaRpcMethods, mediaSrtpSuites,
-  type MediaEvent, type MediaRpc, type MediaRpcErrorBody, type MediaRpcErrorCode, type MediaRpcMethod, type MediaRtpCapabilities,
+  type MediaCascade, type MediaPipePeer, type MediaPipeTrack, type MediaEvent, type MediaRpc, type MediaRpcErrorBody, type MediaRpcErrorCode, type MediaRpcMethod, type MediaRtpCapabilities,
 } from "@open-workspace/core/media-service";
-import { EngineRefusal, type EngineConsumer, type EngineEntry, type EngineExit, type EngineProducer, type EngineRoom, type EngineTransport, type MediaEngine } from "./engine.ts";
+import { EngineRefusal, type EnginePipe, type EngineConsumer, type EngineEntry, type EngineExit, type EngineProducer, type EngineRoom, type EngineTransport, type MediaEngine } from "./engine.ts";
 
 /*
  * The service's registry (RTC-015, RTC-019, RTC-020, RTC-024): every room, and every transport, producer and consumer
@@ -47,12 +47,16 @@ const lasting: readonly MediaRpcErrorCode[] = ["invalid_request", "not_found", "
 
 type Entry = (
   | { kind: "transport"; handle: string; endpointId: string; direction: "send" | "recv"; connected: boolean; engine: EngineTransport }
-  | { kind: "producer"; handle: string; endpointId: string; transport: string; source: TrackSource; engine: EngineProducer }
+  | { kind: "producer"; handle: string; endpointId: string; transport: string; source: TrackSource; engine: EngineProducer; forwarding?: Promise<MediaPipeTrack> }
   | { kind: "consumer"; handle: string; endpointId: string; transport: string; producer: string; engine: EngineConsumer }
   | { kind: "exit"; handle: string; endpointId: string; producer: string; engine: EngineExit }
   | { kind: "entry"; handle: string; endpointId: string; producer: string; engine: EngineEntry }) & { worker?: number; release?(): void };
 interface Room {
+  pipe?: Promise<EnginePipe>;
+  link?: { peer: MediaPipePeer; ready: Promise<void> };
+  imports?: Map<string, { endpointId: string; transport: string; ready: Promise<void> }>;
   callId: string; workspace: string; epoch: number; handle: string; worker: number; engine: EngineRoom; objects: Map<string, Entry>;
+  byEndpoint: Map<string, Set<Entry>>;
   receivers: number;
   /** How long an endpoint's media goes on without a renewal, where the room was made with a lease. */
   leaseMs?: number;
@@ -67,6 +71,7 @@ export interface MediaServiceOptions {
   engine: MediaEngine;
   /** The node's name, stable across its restarts. */
   nodeId: string;
+  cascade?: MediaCascade & { peers: readonly string[] };
   /**
    * The most consumers one worker carries before the service takes no new room on it and no new consumer in its
    * rooms: mediasoup's documentation puts a worker, one CPU core, at roughly 500 (RTC-032, section 9.1).
@@ -91,7 +96,7 @@ export interface MediaServiceOptions {
 
 const KEPT_OPERATIONS = 4096, KEPT_EVENTS = 2048, OPERATION_MS = 10 * 60_000;
 
-export function createMediaService({ engine, nodeId, consumersPerWorker = 500, singleRouterReceivers = 16, now = Date.now, leaseCheckMs = 1000, exitAddresses = DEFAULT_EXIT_ADDRESSES, entryAddresses = exitAddresses }: MediaServiceOptions) {
+export function createMediaService({ engine, nodeId, cascade, consumersPerWorker = 500, singleRouterReceivers = 16, now = Date.now, leaseCheckMs = 1000, exitAddresses = DEFAULT_EXIT_ADDRESSES, entryAddresses = exitAddresses }: MediaServiceOptions) {
   const bootId = randomUUID();
   const rooms = new Map<string, Room>();
   const usage = Array.from({ length: engine.workers }, () => ({ consumers: 0, receivers: 0 }));
@@ -105,7 +110,7 @@ export function createMediaService({ engine, nodeId, consumersPerWorker = 500, s
   function leastLoaded(receiving: boolean) {
     let best: number | undefined, bestLoad = Infinity;
     for (const [worker, load] of usage.entries()) {
-      if (engine.available?.(worker) === false || load.consumers >= consumersPerWorker) continue;
+      if (engine.available?.(worker, receiving) === false || load.consumers >= consumersPerWorker) continue;
       const score = load.consumers + (receiving ? load.receivers : 0);
       if (score < bestLoad) { best = worker; bestLoad = score; }
     }
@@ -147,12 +152,27 @@ export function createMediaService({ engine, nodeId, consumersPerWorker = 500, s
     if (ms && !room.leases.has(endpointId)) room.leases.set(endpointId, now() + ms);
   }
 
+  // Duplicate checks and lease expiry only need one device, even when the room has thousands of receivers.
+  function register(room: Room, entry: Entry) {
+    room.objects.set(entry.handle, entry);
+    let entries = room.byEndpoint.get(entry.endpointId);
+    if (!entries) room.byEndpoint.set(entry.endpointId, entries = new Set());
+    entries.add(entry);
+  }
+  const owned = (room: Room, endpointId: string) => [...(room.byEndpoint.get(endpointId) ?? [])];
+
   /** Takes an object and what hangs on it out of the registry, then closes it in the engine. Answers how many. */
   function drop(room: Room, entry: Entry): number {
     if (!room.objects.delete(entry.handle)) return 0;
+    const entries = room.byEndpoint.get(entry.endpointId)!;
+    entries.delete(entry);
+    if (!entries.size) room.byEndpoint.delete(entry.endpointId);
     entry.release?.();
     let count = 1;
-    for (const other of [...room.objects.values()]) {
+    // Only producers have dependents on other devices. Consumers and exits are leaves.
+    const candidates = entry.kind === "producer" ? room.objects.values()
+      : entry.kind === "transport" || entry.kind === "entry" ? entries : [];
+    for (const other of candidates) {
       const hangs = entry.kind === "transport" ? (other.kind === "producer" || other.kind === "consumer") && other.transport === entry.handle
         : entry.kind === "entry" ? other.kind === "producer" && other.transport === entry.handle
         : entry.kind === "producer" && (other.kind === "consumer" || other.kind === "exit") && other.producer === entry.handle;
@@ -173,6 +193,18 @@ export function createMediaService({ engine, nodeId, consumersPerWorker = 500, s
     if (!room || epoch > room.epoch) throw missing("room");
     if (epoch < room.epoch) throw new MediaRpcError("stale_epoch", "This room was placed again under a newer epoch.");
     return room;
+  }
+  function cascadeRoom(request: Record<string, unknown>, role?: MediaCascade["role"]) {
+    if (!cascade || (role && role !== cascade.role)) throw new MediaRpcError("forbidden", "Relay role is not configured.");
+    const room = roomOf(request);
+    if (!room.leaseMs || (role && !room.link)) throw invalid("A relay needs a leased room and a connected peer.");
+    return room;
+  }
+  function cancelImports(room: Room, endpoint: string, transport?: string, producer?: string) {
+    if (!room.imports) return;
+    for (const [handle, job] of room.imports) {
+      if (job.endpointId === endpoint && (!transport || transport === job.transport) && (!producer || producer === handle)) room.imports.delete(handle);
+    }
   }
   function own<Kind extends Entry["kind"]>(room: Room, request: Record<string, unknown>, field: string, kind: Kind) {
     const endpointId = text(request.endpointId, "endpointId"), handle = text(request[field], field);
@@ -216,9 +248,91 @@ export function createMediaService({ engine, nodeId, consumersPerWorker = 500, s
   }
 
   const handlers: { [Method in MediaRpcMethod]: (request: Record<string, unknown>) => Promise<MediaRpc[Method]["response"]> } = {
+    async "pipe.offer"(request) {
+      const room = cascadeRoom(request);
+      const create = room.engine.createPipe;
+      if (!create) throw new MediaRpcError("unavailable", "No encrypted media relay is installed.");
+      room.pipe ??= ofEngine(() => create.call(room.engine)).catch(error => { room.pipe = undefined; throw error; });
+      return (await room.pipe).offer;
+    },
+    async "pipe.connect"(request) {
+      const room = cascadeRoom(request);
+      const peer = record(request.peer, "peer") as unknown as MediaPipePeer;
+      if (typeof peer.ip !== "string" || !exitAddressAllowed(peer.ip, cascade!.peers) ||
+        !Number.isInteger(peer.port) || peer.port < 1024 || peer.port > 65535 || peer.srtp?.cryptoSuite !== "AEAD_AES_256_GCM") {
+        throw new MediaRpcError("forbidden", "The relay peer is outside this deployment.");
+      }
+      if (!room.pipe) throw invalid("Request an offer before connecting the relay.");
+      if (room.link && (room.link.peer.ip !== peer.ip || room.link.peer.port !== peer.port ||
+        room.link.peer.srtp.keyBase64 !== peer.srtp.keyBase64)) throw new MediaRpcError("conflict", "This epoch already has another peer.");
+      const pipe = room.pipe;
+      room.link ??= { peer, ready: ofEngine(async () => (await pipe).connect(peer)).catch(error => { room.link = undefined; throw error; }) };
+      await room.link.ready;
+      return { connected: true };
+    },
+    async "pipe.export"(request) {
+      const room = cascadeRoom(request, "origin");
+      const handle = text(request.producerHandle, "producerHandle");
+      const producer = room.objects.get(handle);
+      if (producer?.kind !== "producer") throw missing("producer");
+      // Concurrent subscribers share the same upstream encoder and capacity reservation.
+      if (!producer.forwarding) {
+        const release = reserve(room.worker);
+        producer.forwarding = ofEngine(async () => {
+          await room.link!.ready;
+          const consumer = await (await room.pipe!).export(handle);
+          if (room.objects.get(handle) !== producer || rooms.get(room.callId) !== room) {
+            consumer.close();
+            throw missing("producer");
+          }
+          producer.release = () => { release(); consumer.close(); };
+          return { endpointId: producer.endpointId, producerHandle: handle, transportHandle: producer.transport,
+            source: producer.source, kind: producer.engine.kind, rtpParameters: consumer.rtpParameters };
+        }).catch(error => { release(); producer.forwarding = undefined; throw error; });
+      }
+      return producer.forwarding;
+    },
+    async "pipe.import"(request) {
+      const room = cascadeRoom(request, "edge");
+      const track = record(request.track, "track") as unknown as MediaPipeTrack;
+      const handle = text(track.producerHandle, "producerHandle"), endpointId = text(track.endpointId, "endpointId");
+      const transport = text(track.transportHandle, "transportHandle");
+      if (!trackSources.includes(track.source) || kindOfSource(track.source) !== track.kind) throw invalid("Invalid relay source.");
+      const existing = room.objects.get(handle);
+      if (existing && (existing.kind !== "producer" || existing.endpointId !== endpointId || existing.transport !== transport || existing.source !== track.source)) {
+        throw new MediaRpcError("conflict", "Another source owns this handle.");
+      }
+      if (!existing) {
+        const pending = room.imports ??= new Map();
+        let job = pending.get(handle);
+        if (!job) {
+          const ready = ofEngine(async () => {
+            await room.link!.ready;
+            const engine = await (await room.pipe!).import(track);
+            if (rooms.get(room.callId) !== room || pending.get(handle) !== job) { engine.close(); throw missing("producer"); }
+            register(room, { kind: "producer", handle, endpointId, transport, source: track.source, engine });
+            startLease(room, endpointId);
+          }).finally(() => { if (pending.get(handle) === job) pending.delete(handle); });
+          job = { ready, endpointId, transport };
+          pending.set(handle, job);
+        }
+        await job.ready;
+      }
+      return { ready: true };
+    },
+    async "pipe.detach"(request) {
+      const room = cascadeRoom(request, "edge");
+      const endpoint = text(request.endpointId, "endpointId"), transport = text(request.transportHandle, "transportHandle");
+      cancelImports(room, endpoint, transport);
+      let closed = 0;
+      for (const entry of owned(room, endpoint)) {
+        if (entry.kind === "producer" && entry.transport === transport) closed += drop(room, entry);
+      }
+      return { closed };
+    },
     async "node.describe"() {
       const consumers = usage.reduce((sum, load) => sum + load.consumers, 0);
-      return { protocol: MEDIA_RPC.version, nodeId, bootId, engine: { name: engine.name, version: engine.version }, rooms: rooms.size, consumers,
+      return { protocol: MEDIA_RPC.version, nodeId, bootId, ...(cascade && { cascade: { role: cascade.role, group: cascade.group } }), engine: { name: engine.name, version: engine.version }, rooms: rooms.size, consumers,
         capacity: { workers: engine.workers, consumersPerWorker }, leases: true, ...(engine.network ? { network: engine.network } : {}),
         ...(exitAddresses.length ? { exits: { addresses: [...exitAddresses] } } : {}),
         ...(entryAddresses.length ? { entries: { addresses: [...entryAddresses] } } : {}) };
@@ -237,7 +351,7 @@ export function createMediaService({ engine, nodeId, consumersPerWorker = 500, s
         }
         // The least loaded worker takes the room, unless every worker is as full as one may get.
         const worker = leastLoaded(false);
-        const room: Room = { callId, workspace, epoch, handle: randomUUID(), worker, receivers: 0, objects: new Map(), engine: undefined as unknown as EngineRoom,
+        const room: Room = { callId, workspace, epoch, handle: randomUUID(), worker, receivers: 0, objects: new Map(), byEndpoint: new Map(), engine: undefined as unknown as EngineRoom,
           leases: new Map(), agents: new Set(), ...(leaseSeconds ? { leaseMs: leaseSeconds * 1000 } : {}) };
         room.engine = await ofEngine(() => engine.createRoom(worker, (reason) => {
           if (rooms.get(callId) !== room) return;
@@ -277,11 +391,12 @@ export function createMediaService({ engine, nodeId, consumersPerWorker = 500, s
     },
     "transport.create"(request) {
       const direction = request.direction;
+      if (cascade?.role === "edge" && direction === "send") throw new MediaRpcError("forbidden", "This SFU accepts receivers only.");
       if (direction !== "send" && direction !== "recv") throw invalid("direction is send or recv.");
       const endpointId = text(request.endpointId, "endpointId");
       return once(text(request.operationId, "operationId"), "transport.create", JSON.stringify([request.callId, request.epoch, endpointId, direction]), async () => {
         const room = roomOf(request);
-        const taken = () => [...room.objects.values()].some((entry) => entry.kind === "transport" && entry.endpointId === endpointId && entry.direction === direction);
+        const taken = () => owned(room, endpointId).some((entry) => entry.kind === "transport" && entry.direction === direction);
         if (taken()) throw new MediaRpcError("conflict", `This endpoint already has a ${direction === "send" ? "sending" : "receiving"} transport.`);
         const worker = direction === "recv" ? receivingWorker(room) : room.worker;
         const entry: Extract<Entry, { kind: "transport" }> = { kind: "transport", handle: "", endpointId, direction, worker, connected: false, engine: undefined as unknown as EngineTransport };
@@ -302,7 +417,7 @@ export function createMediaService({ engine, nodeId, consumersPerWorker = 500, s
           try { entry.engine.close(); } catch { /* Never entered the registry. */ }
           throw rooms.get(room.callId) !== room ? missing("room") : new MediaRpcError("conflict", "This endpoint already has that transport.");
         }
-        room.objects.set(entry.handle, entry);
+        register(room, entry);
         // An endpoint's lease starts with its first object: the workspace has just vouched for it by asking. An agent's
         // takes the agent's bound, never the room's lease, which may be minutes.
         startLease(room, endpointId);
@@ -336,14 +451,14 @@ export function createMediaService({ engine, nodeId, consumersPerWorker = 500, s
         const room = roomOf(request), transport = own(room, request, "transportHandle", "transport");
         if (transport.direction !== "send") throw invalid("A producer is made on a sending transport.");
         if (!transport.connected) throw new MediaRpcError("out_of_order", "Connect the transport before producing on it.");
-        const publishing = () => [...room.objects.values()].some((entry) => entry.kind === "producer" && entry.endpointId === endpointId && entry.source === source);
+        const publishing = () => owned(room, endpointId).some((entry) => entry.kind === "producer" && entry.source === source);
         if (publishing()) throw new MediaRpcError("conflict", `This endpoint already publishes its ${source}.`);
         const made = await ofEngine(() => transport.engine.produce({ kind, rtpParameters, paused: request.paused === true }));
         if (room.objects.get(transport.handle) !== transport || publishing()) {
           try { made.close(); } catch { /* Never entered the registry. */ }
           throw room.objects.get(transport.handle) !== transport ? missing("transport") : new MediaRpcError("conflict", `This endpoint already publishes its ${source}.`);
         }
-        room.objects.set(made.id, { kind: "producer", handle: made.id, endpointId, transport: transport.handle, source, engine: made });
+        register(room, { kind: "producer", handle: made.id, endpointId, transport: transport.handle, source, engine: made });
         return { producerHandle: made.id };
       });
     },
@@ -362,6 +477,9 @@ export function createMediaService({ engine, nodeId, consumersPerWorker = 500, s
       const endpointId = text(request.endpointId, "endpointId"), transportHandle = text(request.transportHandle, "transportHandle");
       const producerHandle = text(request.producerHandle, "producerHandle");
       const rtpCapabilities = record(request.rtpCapabilities, "rtpCapabilities") as MediaRtpCapabilities;
+      // An edge can request the missing mirror. Do not persist that transient miss as a failed operation.
+      if (cascade?.role === "edge" && !operations.has(text(request.operationId, "operationId")) &&
+        !roomOf(request).objects.has(producerHandle)) throw missing("producer");
       return once(text(request.operationId, "operationId"), "consumer.create", JSON.stringify([request.callId, request.epoch, endpointId, transportHandle, producerHandle]), async () => {
         const room = roomOf(request), transport = own(room, request, "transportHandle", "transport");
         if (transport.direction !== "recv") throw invalid("A consumer is made on a receiving transport.");
@@ -369,7 +487,7 @@ export function createMediaService({ engine, nodeId, consumersPerWorker = 500, s
         const producer = room.objects.get(producerHandle);
         if (!producer || producer.kind !== "producer") throw missing("producer");
         if (producer.endpointId === endpointId) throw invalid("An endpoint does not consume its own producer.");
-        const consuming = () => [...room.objects.values()].some((entry) => entry.kind === "consumer" && entry.transport === transport.handle && entry.producer === producer.handle);
+        const consuming = () => owned(room, endpointId).some((entry) => entry.kind === "consumer" && entry.transport === transport.handle && entry.producer === producer.handle);
         if (consuming()) throw new MediaRpcError("conflict", "This endpoint already consumes that producer.");
         if (!await ofEngine(async () => room.engine.canConsume(producer.engine, rtpCapabilities))) {
           throw new MediaRpcError("unsupported_codec", "The receiver has none of the codecs this producer sends, and nothing transcodes.");
@@ -381,7 +499,7 @@ export function createMediaService({ engine, nodeId, consumersPerWorker = 500, s
           try { made.close(); } catch { /* Never entered the registry. */ }
           throw missing(room.objects.get(producer.handle) !== producer ? "producer" : "transport");
         }
-        room.objects.set(made.id, { kind: "consumer", handle: made.id, endpointId, worker, release, transport: transport.handle, producer: producer.handle, engine: made });
+        register(room, { kind: "consumer", handle: made.id, endpointId, worker, release, transport: transport.handle, producer: producer.handle, engine: made });
         return { consumerHandle: made.id, kind: made.kind, rtpParameters: made.rtpParameters, paused: true };
       });
     },
@@ -413,7 +531,7 @@ export function createMediaService({ engine, nodeId, consumersPerWorker = 500, s
         if (!room.engine.createExit) throw new MediaRpcError("unavailable", "This media engine makes no exits.");
         const producer = room.objects.get(producerHandle);
         if (!producer || producer.kind !== "producer") throw missing("producer");
-        const exporting = () => [...room.objects.values()].some((entry) => entry.kind === "exit" && entry.endpointId === endpointId && entry.producer === producer.handle);
+        const exporting = () => owned(room, endpointId).some((entry) => entry.kind === "exit" && entry.producer === producer.handle);
         if (exporting()) throw new MediaRpcError("conflict", "This recorder session already receives that producer.");
         // An exit is a consumer to the worker that forwards it: recording is planned for with the call (RTC-032).
         const release = reserve(room.worker);
@@ -424,7 +542,7 @@ export function createMediaService({ engine, nodeId, consumersPerWorker = 500, s
           try { made.close(); } catch { /* Never entered the registry. */ }
           throw missing(room.objects.get(producer.handle) !== producer ? "producer" : "room");
         }
-        room.objects.set(made.id, { kind: "exit", handle: made.id, endpointId, release, producer: producer.handle, engine: made });
+        register(room, { kind: "exit", handle: made.id, endpointId, release, producer: producer.handle, engine: made });
         // A recorder session is leased from its first exit, as a device from its first transport.
         startLease(room, endpointId);
         return { exitHandle: made.id, kind: made.kind, rtpParameters: made.rtpParameters, paused: true, ...(srtp && made.sendSrtp && { sendSrtp: made.sendSrtp }) };
@@ -453,7 +571,7 @@ export function createMediaService({ engine, nodeId, consumersPerWorker = 500, s
       return once(text(request.operationId, "operationId"), "entry.create", JSON.stringify([request.callId, request.epoch, endpointId, ip, port, rtcpPort ?? null]), async () => {
         const room = roomOf(request);
         if (!room.engine.createEntry) throw new MediaRpcError("unavailable", "This media engine makes no entries.");
-        const publishing = () => [...room.objects.values()].some((entry) => entry.kind === "producer" && entry.endpointId === endpointId && entry.source === "microphone");
+        const publishing = () => owned(room, endpointId).some((entry) => entry.kind === "producer" && entry.source === "microphone");
         if (publishing()) throw new MediaRpcError("conflict", "This endpoint already publishes its microphone.");
         const made = await ofEngine(() => room.engine.createEntry!({
           source: { ip, port, ...(rtcpPort ? { rtcpPort } : {}) }, kind: "audio", rtpParameters,
@@ -463,8 +581,8 @@ export function createMediaService({ engine, nodeId, consumersPerWorker = 500, s
           try { made.close(); } catch { /* Never entered the registry. */ }
           throw rooms.get(room.callId) !== room ? missing("room") : new MediaRpcError("conflict", "This endpoint already publishes its microphone.");
         }
-        room.objects.set(made.id, { kind: "entry", handle: made.id, endpointId, producer: made.producer.id, engine: made });
-        room.objects.set(made.producer.id, { kind: "producer", handle: made.producer.id, endpointId, transport: made.id, source: "microphone", engine: made.producer });
+        register(room, { kind: "entry", handle: made.id, endpointId, producer: made.producer.id, engine: made });
+        register(room, { kind: "producer", handle: made.producer.id, endpointId, transport: made.id, source: "microphone", engine: made.producer });
         startLease(room, endpointId);
         return { entryHandle: made.id, producerHandle: made.producer.id, kind: "audio" as const, target: made.target, ...(srtp && made.sendSrtp && { sendSrtp: made.sendSrtp }) };
       });
@@ -472,8 +590,9 @@ export function createMediaService({ engine, nodeId, consumersPerWorker = 500, s
     async "entry.close"(request) { return { closed: closeOwn(request, "entryHandle", "entry") }; },
     async "endpoint.close"(request) {
       const room = roomOf(request), endpointId = text(request.endpointId, "endpointId");
+      cancelImports(room, endpointId);
       let count = 0;
-      for (const entry of [...room.objects.values()]) if (entry.endpointId === endpointId) count += drop(room, entry);
+      for (const entry of owned(room, endpointId)) count += drop(room, entry);
       room.leases.delete(endpointId);
       room.agents.delete(endpointId);
       return { closed: count };
@@ -531,12 +650,12 @@ export function createMediaService({ engine, nodeId, consumersPerWorker = 500, s
         if (until > at) continue;
         room.leases.delete(endpointId);
         ended++;
-        const transports = [...room.objects.values()].filter((entry) => entry.endpointId === endpointId && entry.kind === "transport");
-        const exits = [...room.objects.values()].filter((entry) => entry.endpointId === endpointId && entry.kind === "exit");
-        const entries = [...room.objects.values()].filter((entry) => entry.endpointId === endpointId && entry.kind === "entry");
-        for (const entry of [...room.objects.values()]) if (entry.endpointId === endpointId) drop(room, entry);
-        for (const entry of [...transports, ...exits, ...entries]) {
-          report({ type: "object.closed", workspace: room.workspace, callId: room.callId, epoch: room.epoch, endpointId, kind: entry.kind as "transport" | "exit" | "entry", handle: entry.handle, reason: "lease_expired" });
+        cancelImports(room, endpointId);
+        const expired = owned(room, endpointId);
+        for (const entry of expired) drop(room, entry);
+        for (const entry of expired) {
+          if (entry.kind !== "transport" && entry.kind !== "exit" && entry.kind !== "entry") continue;
+          report({ type: "object.closed", workspace: room.workspace, callId: room.callId, epoch: room.epoch, endpointId, kind: entry.kind, handle: entry.handle, reason: "lease_expired" });
         }
       }
     }
@@ -548,7 +667,9 @@ export function createMediaService({ engine, nodeId, consumersPerWorker = 500, s
   /** Closes an endpoint's own object. One that is gone, or another's, is answered the same: nothing closed. */
   function closeOwn(request: Record<string, unknown>, field: string, kind: Entry["kind"]) {
     const room = roomOf(request), endpointId = text(request.endpointId, "endpointId");
-    const entry = room.objects.get(text(request[field], field));
+    const handle = text(request[field], field);
+    if (kind === "producer") cancelImports(room, endpointId, undefined, handle);
+    const entry = room.objects.get(handle);
     return !!entry && entry.kind === kind && entry.endpointId === endpointId && drop(room, entry) > 0;
   }
 
@@ -562,8 +683,15 @@ export function createMediaService({ engine, nodeId, consumersPerWorker = 500, s
     },
     expire,
     /** What the registry holds, for the service's own tests and its status: nothing leaves the process through it. */
+    inspectLoad: () => usage.map(load => ({ ...load })),
     inspect: () => [...rooms.values()].map((room) => ({ callId: room.callId, epoch: room.epoch, worker: room.worker, leases: Object.fromEntries(room.leases), agents: [...room.agents],
-      objects: [...room.objects.values()].map(({ kind, handle, endpointId }) => ({ kind, handle, endpointId })) })),
+      objects: [...room.objects.values()].map(entry => {
+        const { kind, handle, endpointId } = entry;
+        const layers = entry.kind === "consumer" && entry.engine.layers;
+        return { kind, handle, endpointId, ...(layers && entry.kind === "consumer" && {
+          layers, sourceEndpoint: room.objects.get(entry.producer)?.endpointId,
+        }) };
+      }) })),
     async close() {
       closed = true;
       if (leaseTimer) clearInterval(leaseTimer);

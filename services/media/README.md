@@ -42,11 +42,35 @@ WORKSPACE_RTC_MEDIA_URL=http://127.0.0.1:3030 WORKSPACE_RTC_MEDIA_SECRET=… WOR
 | `WORKSPACE_RTC_PORTS` | One port, `44000`: each worker listens on it plus its index, UDP and TCP, through a WebRtcServer. Or a range, `40000-40199`: a port per transport | `44000` |
 | `WORKSPACE_RTC_WORKERS` | How many mediasoup workers | One per CPU core |
 | `WORKSPACE_RTC_CONSUMERS_PER_WORKER` | The most consumers a worker carries before it takes no more: mediasoup's documentation puts a worker at roughly 500 | `500` |
+| `WORKSPACE_RTC_SHARED_UDP_RECEIVE_BYTES` | Requested UDP receive queue in bytes per shared worker port. Zero keeps the OS default. Per-transport port ranges and TCP are unchanged. Check OS socket limits and measure queue delay as well as drops before increasing this value. | `0` |
 | `WORKSPACE_RTC_SINGLE_ROUTER_RECEIVERS` | Receiving transports a small call keeps on its publishing router before new listeners can use another local worker. The initial 16-person profile is defined in [RTC-032](../../docs/requirements-rtc-meet.md). | `16` |
 | `WORKSPACE_RTC_NODE` | The node's name in the workspace's records | The host name |
 | `WORKSPACE_RTC_EXIT_ADDRESSES` | Where tracks may be sent to a recorder (R5): IP addresses and IPv4 networks, by commas, such as `127.0.0.1,10.0.4.0/24`, or `none` | `127.0.0.1,::1`, a recorder on this host |
 
 All tracks in a call are published to its first router. Additional receivers are assigned to the least loaded eligible worker. Multiple listeners on the same worker share one loopback forwarding path for each track they request. That path counts against the publishing worker’s consumer budget, including while it is being created, and closes when its last listener leaves. Losing any worker used by a call invalidates its media epoch. Configure enough CPU and measure the actual set of published tracks and subscriptions before raising room capacity.
+
+### Camera continuity
+
+The primary subscription on each WebRTC transport prefers HD. The remaining simulcast cameras prefer thumbnails. For a local two-RID publication with a primary viewer, the controller samples native receive counters every 200 ms after the previous read completes. The poll is shared by all primary viewers of that camera. With no such viewers, polling stops. The worker still owns bandwidth allocation and keyframe requests.
+
+If the high RID stops while thumbnail packets continue over two consecutive intervals, the controller requests the live thumbnail before the native RTP inactivity timeout. Two consecutive intervals with at least four high-layer packets each restore the HD preference early. At 25 fps, a 200 ms interval spans five frames. The fast path allows a boundary frame to slip. Sparse traffic still requires three consecutive intervals of progress. Packet counts cannot establish decoded frame rate. Three missing or incomparable samples return control to the native default. These experimental R9 values are exercised by the [local recovery drill](../../tests/perf/meet-cluster.md#sustained-25-seat-gallery). A preferred layer does not prove that a receiver decoded it. Imported cascade tracks, single-encoding streams and audio keep their existing behavior.
+
+### Scheduled media relay
+
+Use [OWS media placement](../../modules/rtc/README.md#running-meet-on-ows-media-machines) for both nodes. The relay defaults to off. Set these environment variables only on the dedicated SFU processes.
+
+| Variable | Value |
+| --- | --- |
+| `WORKSPACE_RTC_CASCADE_ROLE` | `origin` on the publisher SFU and `edge` on the receiver SFU |
+| `WORKSPACE_RTC_CASCADE_GROUP` | Same nonempty group on both nodes |
+| `WORKSPACE_RTC_CASCADE_PEERS` | Comma-separated list of allowed peer IPs or IPv4 networks. Prefer exact private addresses. |
+| `WORKSPACE_RTC_LISTEN_IP` | Concrete local IP reachable by the peer, independent of the browser-facing announced address |
+
+The worker opens a separate UDP socket per paired room. Restrict that traffic to the peers on a private network. The first subscription to a track reserves one origin consumer until the source closes. The relay uses SRTP and RTX. Both signed control endpoints must be reachable through their OWS agents. Keep offers and their key material out of logs. Drain both nodes before changing the group or addresses. When no matching edge is available for a new room, the origin can serve the whole room, so size that fallback separately. Existing single-node deployments need no changes.
+
+Local workers also negotiate NACK and RTX on the shared video pipe. This lets a receiving router request a missing packet from the origin before forwarding to viewers. The pipe remains on loopback. Retransmission adds packet history and traffic when loss occurs. A successful negotiation does not establish that every lost packet can be recovered in time.
+
+The [loopback cascade test](../../tests/perf/meet-cluster.md#interactive-and-cascade-comparisons) injects a second SFU engine with a dedicated receiver router and port. A shared controller connects the two native processes with SRTP and RTX. It keeps room ownership, lease checks and authorization on the original registry. The test counts an upstream consumer per shared track until the last listener leaves. This factory accepts only loopback addresses and is absent from the service startup path. The normal multi-worker deployment continues to use internal pipes.
 
 The signed `node.describe` answer reports the actual socket bind IP separately from the announced ICE addresses. A local firewall monitor can verify the serving interface and UDP range before admitting traffic.
 
@@ -88,7 +112,7 @@ A request is signed with HMAC-SHA-256 over the method, its timestamp, its nonce 
 ## Tests
 
 ```sh
-node --experimental-strip-types --test service.test.ts mediasoup.test.ts
+node --experimental-strip-types --test service.test.ts mediasoup.test.ts camera-layers.test.ts
 ```
 
 `service.test.ts` runs the registry and the signed endpoint with an engine that forwards nothing, and needs no install beyond `@open-workspace/core`. `mediasoup.test.ts` runs the same registry on a real mediasoup worker and is skipped where the worker binary was not fetched. Neither connects a browser: no DTLS handshake happens and no packet is forwarded in them. The workspace's own test of a whole call against this service is [`apps/api/src/__tests__/server.spec.ts`](../../apps/api/src/__tests__/server.spec.ts).
@@ -97,4 +121,4 @@ The [single-host Compose profiles](../../docs/guides/installation.md#meet-media-
 
 ## Not here yet
 
-- Simulcast and bandwidth adaptation, active-speaker selection and qualification on the operator's target network and hardware (RTC-032, R9).
+- Active-speaker selection and qualification on the operator's target network and hardware (RTC-032, R9).

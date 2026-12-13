@@ -1,4 +1,4 @@
-import type { MediaDtlsParameters, MediaExitTarget, MediaIceCandidate, MediaIceParameters, MediaNodeNetwork, MediaRtpCapabilities, MediaRtpParameters, MediaSrtpParameters } from "@open-workspace/core/media-service";
+import type { MediaPipePeer, MediaPipeTrack, MediaDtlsParameters, MediaExitTarget, MediaIceCandidate, MediaIceParameters, MediaNodeNetwork, MediaRtpCapabilities, MediaRtpParameters, MediaSrtpParameters } from "@open-workspace/core/media-service";
 
 /*
  * What the service needs of a media engine (RTC-005): rooms that forward media between transports. mediasoup.ts
@@ -15,6 +15,8 @@ export interface EngineProducer {
   close(): void;
 }
 export interface EngineConsumer {
+  /** Local status only. Reading the last layer notification must not poll a worker on every sample. */
+  readonly layers?: { selected?: number; preferred?: number; scores: readonly number[] };
   readonly id: string;
   readonly kind: "audio" | "video";
   readonly rtpParameters: MediaRtpParameters;
@@ -52,7 +54,14 @@ export interface EngineEntry {
   readonly sendSrtp?: MediaSrtpParameters;
   close(): void;
 }
+export interface EnginePipe {
+  offer: MediaPipePeer;
+  connect(peer: MediaPipePeer): Promise<void>;
+  export(id: string): Promise<EngineConsumer>;
+  import(track: MediaPipeTrack): Promise<EngineProducer>;
+}
 export interface EngineRoom {
+  createPipe?(): Promise<EnginePipe>;
   readonly rtpCapabilities: MediaRtpCapabilities;
   /** `closed` is called when the transport ends without the service asking: the peer's DTLS closed. */
   createTransport(closed: (reason: string) => void, receiveWorker?: number): Promise<EngineTransport>;
@@ -77,7 +86,7 @@ export interface MediaEngine {
   readonly version: string;
   readonly workers: number;
   /** A failed subprocess cannot own another router until the service restarts. */
-  available?(worker: number): boolean;
+  available?(worker: number, receiving: boolean): boolean;
   /** Where browsers reach its media ports, for the deployment's checks (RTC-033, RTC-050). */
   readonly network?: MediaNodeNetwork;
   /** Makes a room on the worker of that index. `lost` is called when it ends without the service asking: its worker died. */

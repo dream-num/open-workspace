@@ -53,6 +53,8 @@ type Entry = (
   | { kind: "entry"; handle: string; endpointId: string; producer: string; engine: EngineEntry }) & { worker?: number; release?(): void };
 interface Room {
   pipe?: Promise<EnginePipe>;
+  relayUntil?: number;
+  retired?: Set<string>;
   link?: { peer: MediaPipePeer; ready: Promise<void> };
   imports?: Map<string, { endpointId: string; transport: string; ready: Promise<void> }>;
   callId: string; workspace: string; epoch: number; handle: string; worker: number; engine: EngineRoom; objects: Map<string, Entry>;
@@ -201,6 +203,10 @@ export function createMediaService({ engine, nodeId, cascade, consumersPerWorker
     return room;
   }
   function cancelImports(room: Room, endpoint: string, transport?: string, producer?: string) {
+    // A close can overtake the export response, before any import job exists. Handles live for one epoch.
+    if (cascade?.role === "edge" && (transport || producer)) {
+      (room.retired ??= new Set()).add(JSON.stringify([endpoint, transport ?? producer]));
+    }
     if (!room.imports) return;
     for (const [handle, job] of room.imports) {
       if (job.endpointId === endpoint && (!transport || transport === job.transport) && (!producer || producer === handle)) room.imports.delete(handle);
@@ -297,6 +303,9 @@ export function createMediaService({ engine, nodeId, cascade, consumersPerWorker
       const track = record(request.track, "track") as unknown as MediaPipeTrack;
       const handle = text(track.producerHandle, "producerHandle"), endpointId = text(track.endpointId, "endpointId");
       const transport = text(track.transportHandle, "transportHandle");
+      if (room.retired?.has(JSON.stringify([endpointId, transport])) || room.retired?.has(JSON.stringify([endpointId, handle]))) {
+        throw missing("producer");
+      }
       if (!trackSources.includes(track.source) || kindOfSource(track.source) !== track.kind) throw invalid("Invalid relay source.");
       const existing = room.objects.get(handle);
       if (existing && (existing.kind !== "producer" || existing.endpointId !== endpointId || existing.transport !== transport || existing.source !== track.source)) {
@@ -366,6 +375,8 @@ export function createMediaService({ engine, nodeId, cascade, consumersPerWorker
           return answer(raced);
         }
         if (raced) dropRoom(raced);
+        // Also cover a half-created pair whose owner disappeared before the first pipe offer.
+        if (cascade && room.leaseMs) room.relayUntil = now() + MEDIA_LEASE_LIMIT * 1000;
         rooms.set(callId, room);
         return answer(room);
       });
@@ -611,6 +622,7 @@ export function createMediaService({ engine, nodeId, cascade, consumersPerWorker
         if (lease.agents !== undefined && !Array.isArray(lease.agents)) throw invalid("agents is a list.");
         const room = rooms.get(callId);
         if (!room || room.epoch !== epoch) { missingRooms.push({ callId, epoch }); continue; }
+        if (room.relayUntil !== undefined) room.relayUntil = now() + MEDIA_LEASE_LIMIT * 1000;
         // An agent's endpoint is leased in every room and never for longer than its bound, whichever list names it.
         for (const endpoint of (lease.agents ?? []) as unknown[]) { const id = text(endpoint, "agent"); room.agents.add(id); room.leases.set(id, agentUntil); renewed++; }
         for (const endpoint of lease.endpoints) {
@@ -657,6 +669,10 @@ export function createMediaService({ engine, nodeId, cascade, consumersPerWorker
           if (entry.kind !== "transport" && entry.kind !== "exit" && entry.kind !== "entry") continue;
           report({ type: "object.closed", workspace: room.workspace, callId: room.callId, epoch: room.epoch, endpointId, kind: entry.kind, handle: entry.handle, reason: "lease_expired" });
         }
+      }
+      if (room.relayUntil !== undefined && room.relayUntil <= at && !room.leases.size && !room.objects.size) {
+        dropRoom(room);
+        report({ type: "room.lost", workspace: room.workspace, callId: room.callId, epoch: room.epoch, reason: "lease_expired" });
       }
     }
     return ended;

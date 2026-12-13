@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { test } from "node:test";
 import { supportedCodecs } from "@open-workspace/core/call-signaling";
-import type { MediaRtpCapabilities, MediaRtpCodec } from "@open-workspace/core/media-service";
+import { MEDIA_LEASE_LIMIT, type MediaRtpCapabilities, type MediaRtpCodec } from "@open-workspace/core/media-service";
 import { observer, type types, workerBin } from "mediasoup";
 import { createLoopbackCascade, createMediasoupEngine } from "./mediasoup.ts";
 import { createMediaService, MediaRpcError } from "./registry.ts";
@@ -208,6 +208,13 @@ test("leased SFUs pin an encrypted peer, share a pipe and release both sides on 
     assert.equal(service.inspectLoad()[0].consumers, 1);
     assert.equal(service.inspect()[0].objects.filter(row => row.kind === "producer").length, 1);
   }
+  const delayed = await origin.handle("pipe.export", { ...room, ...mic });
+  await edge.handle("pipe.detach", { ...ada, transportHandle: send.transportHandle });
+  assert.equal(edge.inspectLoad()[0].consumers, 0);
+  await assert.rejects(relay(), refused("not_found"));
+  const unseen = { ...delayed, transportHandle: randomUUID(), producerHandle: randomUUID() };
+  await edge.handle("producer.close", { ...ada, producerHandle: unseen.producerHandle });
+  await assert.rejects(edge.handle("pipe.import", { ...room, track: unseen }), refused("not_found"));
   now = 3001;
   for (const service of [origin, edge]) {
     service.expire();
@@ -216,4 +223,10 @@ test("leased SFUs pin an encrypted peer, share a pipe and release both sides on 
     await service.handle("room.create", { ...create, epoch: 2, operationId: randomUUID() });
     await assert.rejects(service.handle("pipe.offer", room), refused("stale_epoch"));
   }
+  now += MEDIA_LEASE_LIMIT * 1000;
+  await origin.handle("lease.renew", { seconds: 3, rooms: [{ ...room, epoch: 2, endpoints: [] }] });
+  origin.expire();
+  edge.expire();
+  assert.equal(origin.inspect().length, 1);
+  assert.equal(edge.inspect().length, 0);
 });

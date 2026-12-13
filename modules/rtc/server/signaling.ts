@@ -52,7 +52,7 @@ interface Session extends MediaSession {
   listening?: string;
 }
 interface Watch {
-  workspace: string; call: string; sessions: Set<Session>; timer: NodeJS.Timeout; looking?: Promise<void>; again: boolean;
+  workspace: string; call: string; sessions: Map<string, Session>; timer: NodeJS.Timeout; looking?: Promise<void>; again: boolean;
   /** The participants who read captions, as the last look read them (MA2): only their sessions are sent captions. */
   readers?: Set<string>;
   /** Admitted participants' live translation and spoken interpretation preferences (MA11). */
@@ -98,6 +98,8 @@ export function serveSignaling(server: ServerContext, options: SignalingOptions)
 
   /** Looks at a call once and tells each of its sessions what it has not been told. */
   async function look(watch: Watch) {
+    // A session joining during the read can be newer than the returned endpoint list.
+    const sessions = [...watch.sessions.values()];
     let state: CallMediaState;
     try { state = await media.state(watch.workspace, watch.call); } catch (error) { app.log.error(error, "Reading a call's media state failed"); return; }
     if (options.captions) {
@@ -106,7 +108,7 @@ export function serveSignaling(server: ServerContext, options: SignalingOptions)
         watch.preferences = await options.captions.preferences(watch.workspace, watch.call);
       } catch (error) { app.log.error(error, "Reading who reads a call's captions failed"); }
     }
-    const sessions = [...watch.sessions];
+    const listeningKey = JSON.stringify(state.listening);
     const oldest = sessions.reduce((version, session) =>
       session.mediaEpoch === state.mediaEpoch ? Math.min(version, session.mediaVersion) : version, state.mediaVersion);
     let changed: Awaited<ReturnType<typeof media.changesAfter>> | undefined;
@@ -115,7 +117,7 @@ export function serveSignaling(server: ServerContext, options: SignalingOptions)
       catch (error) { app.log.error(error, "Reading a call's media changes failed"); }
     }
     for (const session of sessions) {
-      if (!watch.sessions.has(session)) continue;
+      if (watch.sessions.get(session.endpoint) !== session) continue;
       if (!session.websocket.open) { leave(session); continue; }
       if (state.over) { leave(session); end(session.websocket, { code: "not_found", reason: "stale_session", message: "This call is over." }, closeCodes.normal); continue; }
       if (state.endpoints.get(session.endpoint) !== session.connectionEpoch) {
@@ -147,7 +149,6 @@ export function serveSignaling(server: ServerContext, options: SignalingOptions)
         live.push({ type: "agent.state", participant: agent.participant, state: agent.state, ...(agent.utterance !== undefined && { utterance: agent.utterance }), ...(agent.blocked !== undefined && { blocked: agent.blocked }) });
       }
       for (const delegation of [...session.agents.keys()]) if (!state.agents.some((agent) => agent.delegation === delegation)) session.agents.delete(delegation);
-      const listeningKey = JSON.stringify(state.listening);
       if (session.listening !== listeningKey) {
         session.listening = listeningKey;
         live.push({ type: "listening", listening: state.listening });
@@ -168,21 +169,22 @@ export function serveSignaling(server: ServerContext, options: SignalingOptions)
     const key = keyOf(session.workspace, session.call);
     let watch = watches.get(key);
     if (!watch) {
-      const made: Watch = { workspace: session.workspace, call: session.call, sessions: new Set(), again: false, timer: setInterval(() => wake(made), watchMs) };
+      const made: Watch = { workspace: session.workspace, call: session.call, sessions: new Map(), again: false, timer: setInterval(() => wake(made), watchMs) };
       made.timer.unref();
       watches.set(key, watch = made);
     }
     // An endpoint has one session in a process: the newer connection ends the older (RTC-034).
-    for (const other of [...watch.sessions]) {
-      if (other.endpoint !== session.endpoint) continue;
-      leave(other);
+    const other = watch.sessions.get(session.endpoint);
+    watch.sessions.set(session.endpoint, session);
+    if (other) {
       end(other.websocket, { code: "forbidden", reason: "stale_session", message: "A newer session of this device took over." });
     }
-    watch.sessions.add(session);
   }
   function leave(session: Session) {
     const key = keyOf(session.workspace, session.call), watch = watches.get(key);
-    if (!watch?.sessions.delete(session) || watch.sessions.size) return;
+    if (watch?.sessions.get(session.endpoint) !== session) return;
+    watch.sessions.delete(session.endpoint);
+    if (watch.sessions.size) return;
     clearInterval(watch.timer);
     watches.delete(key);
   }
@@ -214,7 +216,7 @@ export function serveSignaling(server: ServerContext, options: SignalingOptions)
     const interpretByLang = new Map<string, Session[]>();
     const originalOnly: Session[] = [];
 
-    for (const session of watch.sessions) {
+    for (const session of watch.sessions.values()) {
       if (!session.websocket.open) continue;
       const isReader = Boolean(watch.readers?.has(session.participant));
       const pref = watch.preferences?.get(session.participant);
@@ -284,14 +286,14 @@ export function serveSignaling(server: ServerContext, options: SignalingOptions)
     if (!watch) return;
     if (message.type === "readers") return wake(watch);
     if (message.type === "sources") {
-      for (const session of watch.sessions) {
+      for (const session of watch.sessions.values()) {
         if (!session.websocket.open) continue;
         sendLive(session, [{ type: "sources.updated", answer: message.answer, at: message.at }]);
       }
       return;
     }
     if (!message.caption.final) {
-      for (const session of watch.sessions) {
+      for (const session of watch.sessions.values()) {
         if (!watch.readers?.has(session.participant) || !session.websocket.open) continue;
         sendLive(session, [{ type: "caption", caption: message.caption }]);
       }
@@ -474,9 +476,16 @@ export function serveSignaling(server: ServerContext, options: SignalingOptions)
   function broadcast(workspace: string, call: string, message: CallLiveMessage) {
     const watch = watches.get(keyOf(workspace, call));
     if (!watch) return;
-    for (const session of watch.sessions) {
+    const encoded = new Map<number, string>();
+    for (const session of watch.sessions.values()) {
       if (!session.websocket.open) continue;
-      session.websocket.send(JSON.stringify({ version: versionOf(session.websocket), event: "live", callId: session.call, messages: [message] } satisfies SignalingLive));
+      const version = versionOf(session.websocket);
+      let text = encoded.get(version);
+      if (!text) {
+        text = JSON.stringify({ version, event: "live", callId: session.call, messages: [message] } satisfies SignalingLive);
+        encoded.set(version, text);
+      }
+      session.websocket.send(text);
     }
   }
 

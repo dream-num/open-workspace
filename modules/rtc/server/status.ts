@@ -8,6 +8,7 @@ import { MEDIA_RPC, type MediaNode } from "@open-workspace/core/media-service";
 import { administers } from "@open-workspace/core/organization";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
+import { chooseMediaNode, type MediaNodes } from "./media-cluster.ts";
 import { MediaServiceError, mediaServiceClient } from "./media-client.ts";
 import { providerSchema, rtcProviders, type RtcProviderDescription } from "./providers.ts";
 import { probeIceServer, type IceProbe } from "./probe.ts";
@@ -35,6 +36,7 @@ type DescribedNode = Omit<MediaNode, "nodeId" | "bootId">;
 
 export interface StatusOptions {
   configuration: ConfigurationService;
+  cluster?: MediaNodes;
   residency: MediaResidency;
   /** Replaces the request to the media service, for tests of this file alone. */
   describe?: (url: string, secret: string, timeoutMs: number) => Promise<DescribedNode>;
@@ -44,7 +46,7 @@ export interface StatusOptions {
   allowLoopback?: boolean;
 }
 
-export function rtcStatus({ configuration, residency, describe, probe = probeIceServer, allowLoopback = false }: StatusOptions) {
+export function rtcStatus({ configuration, residency, cluster, describe, probe = probeIceServer, allowLoopback = false }: StatusOptions) {
   async function provider(): Promise<RtcProviderDescription> {
     const id = await configuration.value<string>("rtc.provider") ?? "mediasoup";
     return rtcProviders.find((entry) => entry.id === id) ?? rtcProviders[0];
@@ -66,8 +68,11 @@ export function rtcStatus({ configuration, residency, describe, probe = probeIce
   async function media(context: ExecutionContext) {
     const settings = await deployment();
     const region = await residency.region();
-    if (!settings.url) return { state: "not_configured" as const, reason: "This workspace has no media service: calls ring and people join them, without audio or video." };
+    if (!cluster && !settings.url) return { state: "not_configured" as const, reason: "This workspace has no media service: calls ring and people join them, without audio or video." };
     if (!settings.secretOk || !settings.grantKeyOk) return { state: "not_configured" as const, reason: "The media service is not completely set up: an administrator can see what is missing in Admin › Apps › Calls." };
+    if (cluster && !(await cluster(settings.secret!, settings.timeoutMs)).some(node => !node.draining)) {
+      return { state: "unavailable" as const, reason: "No active media machine is available for a new call." };
+    }
     const refused = await residency.refusal(context, undefined, false);
     if (refused) return { ...refused, ...(region ? { region } : {}) };
     return { state: "ready" as const, ...(region ? { region } : {}) };
@@ -93,13 +98,14 @@ export function rtcStatus({ configuration, residency, describe, probe = probeIce
     add("provider", "ok", "business", `Calls are bound to ${chosen.name}, on the workspace's signaling protocol ${chosen.protocols.signaling} and media protocol ${chosen.protocols.media}. ${chosen.interoperation.length ? `Outside clients that can join: ${chosen.interoperation.join(", ")}.` : "No outside client can join its calls: not Matrix clients, SIP or the telephone network."}`);
 
     let node: DescribedNode | undefined;
-    if (!settings.url) {
+    if (!cluster && !settings.url) {
       add("media", "degraded", "display", "No media service is set (WORKSPACE_RTC_MEDIA_URL and WORKSPACE_RTC_MEDIA_SECRET): calls ring and people join them, without audio or video.");
     } else if (!settings.secretOk) {
       add("media", "failed", "business", `The media service's secret is missing or shorter than ${SECRET_BYTES} bytes (WORKSPACE_RTC_MEDIA_SECRET): no call can have audio or video.`);
     } else {
       try {
-        node = await (describe ?? defaultDescribe)(settings.url, settings.secret!, settings.timeoutMs);
+        node = cluster ? (await chooseMediaNode(await cluster(settings.secret!, settings.timeoutMs))).description
+          : await (describe ?? defaultDescribe)(settings.url!, settings.secret!, settings.timeoutMs);
         if (node.protocol !== MEDIA_RPC.version) add("media", "failed", "business", `The media service speaks protocol ${node.protocol}, and this workspace speaks ${MEDIA_RPC.version}.`);
         else add("media", "ok", "business", `The media service answers, signed with the secret: ${node.engine.name} ${node.engine.version}, ${node.rooms} rooms now, ${node.capacity.workers} workers of ${node.capacity.consumersPerWorker} consumers each.`);
       } catch (error) {
@@ -107,12 +113,12 @@ export function rtcStatus({ configuration, residency, describe, probe = probeIce
         add("media", "failed", "business", refused ? "The media service refused the workspace's secret: both must be set to the same one." : "The media service did not answer in time, or not with the workspace's secret. People stay in their calls without audio or video until it does.");
       }
     }
-    if (settings.url) add("grantKey", settings.grantKeyOk ? "ok" : "failed", "business", settings.grantKeyOk
+    if (cluster || settings.url) add("grantKey", settings.grantKeyOk ? "ok" : "failed", "business", settings.grantKeyOk
       ? "Join grants are signed with the deployment's key, the same on every server of the workspace."
       : "No join grant key of at least 32 bytes is set (WORKSPACE_RTC_GRANT_KEY): no device is given access to a call's media.");
 
     // Without the region module there is no residency policy to hold the media to, and nothing to say about it.
-    if (settings.url && residency.enforced) {
+    if ((cluster || settings.url) && residency.enforced) {
       const where = await residency.region();
       const refused = await residency.refusal(context, undefined, false);
       if (refused) add("region", "failed", "business", refused.reason);

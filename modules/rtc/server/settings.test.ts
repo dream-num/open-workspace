@@ -1,6 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { fromText } from "@open-workspace/server-core/config/values";
 import { rtcSettings } from "./settings.ts";
+
+test("meeting size stays at 16 unless a deployment opts into a larger room", () => {
+  const limit = rtcSettings.find(setting => setting.key === "rtc.meetingParticipants");
+  assert.ok(limit);
+  assert.equal(limit.default, 16);
+  assert.equal(fromText(limit, "500"), 500);
+  assert.equal(fromText(limit, "2000"), 2000);
+  for (const value of ["1", "2001", "1999.5"]) assert.throws(() => fromText(limit, value), { code: "invalid_input" });
+});
 
 /* The call voice service's settings (MA2): its address carries what people say, and only allowed addresses hear. */
 

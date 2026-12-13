@@ -22,6 +22,14 @@ The last device leaving an active room starts a 30-second grace period. A return
 
 A grant for a versioned endpoint carries its connection epoch. Reconnecting or handing the publishing seat to a second device changes that epoch. The permission service reads the current endpoint mode and connection epoch before accepting a grant. A listening device can subscribe. The origin supplies the current role for moderation.
 
+## Large rooms (RTC-016, RTC-025, RTC-032)
+
+Within the admission transaction, count distinct participants with non-left endpoints. Look up just the joining person's devices for handover. Group devices once when projecting the full roster. Each media request reads the caller's objects and a session snapshot includes other participants' producers. Policy changes, removal and lease renewal still check the whole call. An admission alone can wait for the next signaling pass, which already reads the call revision. The media service indexes objects by endpoint so creating a subscription and expiring a device do not scan the entire audience.
+
+An admitted meeting participant can request `stage: true` on `rtc.call.get`. The database selects the first default room size plus one admitted participant for polling detection, the caller, admitted agents, raised hands, active or paused publishers, and waiting participants. The service applies the same waiting-room visibility rules as the full snapshot. This is a projection, so callers needing a count or a complete roster omit the flag. Ordinary calls and completed meetings retain their previous behavior. New consumers keep the producer source for subscription limits. Older rows still resolve the source from their producer.
+
+The [large-room drills](../../tests/perf/meet-media-room.md#large-room-drills) distinguish a signed-in session, an allocated consumer and a receiver decoding packets. Each room has a single placement per epoch.
+
 ## R3: media and signaling
 
 Contracts: [`call-signaling.ts`](../../platform/core/src/call-signaling.ts), what a device and the workspace say to each other, and [`media-service.ts`](../../platform/core/src/media-service.ts), what the workspace and a media service say to each other. Both are in the core because two packages speak each without importing one another.
@@ -49,6 +57,18 @@ An object ends by being marked `closing` first, at which moment nobody is shown 
 ### The media epoch
 
 `rtc_calls.media_epoch` rises each time the call's room is placed. A room that is lost, because the service said `room.lost`, answered that it has no such room, or started again, moves the call to the next epoch in one transaction with the event `rtc.call.media`: every object of the old epoch is closed, and the new room is made, which closes the old one at the service if it still has it. A request of an older epoch is refused by the gateway (`stale_epoch`) and by the service; a grant names its epoch and opens nothing under another (RTC-019).
+
+### Cluster placement (RTC-019, RTC-020, RTC-025, RTC-051)
+
+With `rtc.mediaCluster`, the API injects the OWS roster and pinned RPC transport through `RTC_MEDIA_NODES`. The agent forwards the signed media protocol to one local SFU. The control listener verifies the caller's cluster certificate. The workspace checks both the agent's node identity and the SFU's signed answer. Neither the browser nor the media node receives database credentials.
+
+Overlapping negotiations share one in-flight roster lookup. The next lookup reads membership again so a drain or removal takes effect. Device renewals for each machine are split by serialized UTF-8 request size, including the envelope. Even a single large room may span requests because each renewal extends only the named devices. The API advances the binding deadline only when all its batches succeeded and the SFU still has that epoch. Agent renewals retain their own shorter deadline. The [cluster drills](../../tests/perf/meet-cluster.md) exercise the signed path and recovery.
+
+For a new binding the scheduler probes active machines outside the transaction. A matching protocol, lease enforcement and spare consumer capacity are required. It ranks the candidates by consumer utilization, rooms and reported CPU. The first transaction stores the OWS node ID in the placement intent. Other processes follow that ID for every operation, including retries, exits and entries. Each node has an independent event cursor, boot ID and lease batch. Events must match the bound node and epoch. A lost room starts a new epoch. When a binding expires and the owner no longer answers, a sweep can place the call elsewhere. Healthy nodes continue renewing while another times out.
+
+A configured origin can use the least loaded eligible edge in its group. A lone edge cannot own a call. Without a matching edge the origin keeps both directions. The existing private binding records both node IDs and boot IDs. Each API can reconstruct the same pair. A receive transport has a private routing prefix that the API removes for RPC and restores on events and operation recovery. Both SFUs must renew the same epoch. A restart on either side invalidates it.
+
+The two services exchange SRTP offers via the authenticated control plane. The first request for a track creates one native pipe consumer and an edge producer with the original ID. The edge handles later subscriptions directly. A relay stays reserved until its source closes or expires. No client can nominate a peer. Exits, entries and publishing transports stay on the origin. This design moves subscription work to a single edge. It does not spread a room's receivers among multiple edges.
 
 ### The signaling gateway
 
@@ -90,7 +110,7 @@ The media service answers only requests signed with `rtc.mediaSecret`: HMAC-SHA-
 
 - R4: built, [below](#r4-network-and-recovery).
 - R5: built. The controlled exit of a track to a recorder is `exits` in `server/media.ts`, provided as `CALL_EXITS` (platform/server-core/src/call-exits.ts) to the recording module: the call's tracks at its current epoch, and `exit.create`, `exit.resume`, `exit.close` and `lease.renew` at the media service by the workspace's own track ids. Exits are not rows here: they live within their producer and their room, and the recording module keeps their intent and operations ([its design](../recording/DESIGN.md#r5-recording-and-playback)).
-- R9: capacity measured on the target hardware, simulcast, active speakers.
+- R9: capacity measured on the target hardware, simulcast under sustained load and active speakers.
 - R10: [versioned native conformance fixtures](../../docs/protocols/rtc/README.md), current and previous signaling on the same running call, and native incoming-call reconciliation.
 
 ## R8: calls as a part of the platform
@@ -218,7 +238,7 @@ A call that is heard is one session at the call voice service and one exit per p
 - **A session's actions leave out what a host stopped.** `session.open` answers `you.actions` without the publishing action of a source a host stopped, though the participant may turn it on again by their own `producer.create` where the rules allow. The page therefore takes the rules from `rtc.call.get`, which answers them by role and policy alone. Whether the session's answer should say the same is to be decided with the protocol's next addition.
 - **A call's tracks are listed only over signaling.** `CallSnapshot` names `producers`, and `rtc.call.get` answers none: who publishes what is known to a device in the call and to no program. Whether a capability should answer it is a question of [the requirements on programs](../../docs/requirements-agent-friendly.md).
 - **Where the shared call client lives.** The requirements name `modules/rtc/client`; Chat and Meet both need it, and a module may not import another. Today it is `modules/meet/client/call/`, used by Meet's page, which Chat's calls open. A contribution point of the client core, or a place in it, is to be decided when Chat shows media in its own page.
-- **A second media node.** The binding records the node and the lease, and one service is configured by URL. Placing calls across several nodes, and draining one, needs a list of nodes and their measured capacity (RTC-051).
+- **Further capacity signals.** Placement still needs egress, TURN load and projected subscription demand. A room spanning physical media machines needs its own forwarding protocol and qualification.
 - **The three numbers above** are ours and not a published default of the industry; they are settings, to be confirmed by measurement.
 - **Chat's call button where calls are off is disabled with the reason, not hidden.** Chat's contract says that the page disables what a conversation refuses and says why (`ConversationPermissions`), as Meet's home disables what would hold a meeting; so `may.call` is refused `callsOff` with the calls port's reason, `chat.call.start` is `not_enabled` for programs, and the button stays, disabled, with the reason. Calls that are not installed are still not offered at all. Google's admin help (support.google.com/a/answer/9381403) says that with Meet turned off people cannot start meetings or use Meet in Gmail, yet still receive Meet calls and join meetings others made; here calls off stops joining as well, since the calls module is off. The owner settled it: calls turned off
 
@@ -226,7 +246,7 @@ A call that is heard is one session at the call voice service and one exit per p
 
 `server/voice.ts` carries both hearing and speaking on the held call's single call-voice session and fenced WebSocket stream. When an appointed hosting agent speaks (`CALL_AGENTS.say`), RTC opens `voice.open` on `services/call-voice`, creates an audio entry on `services/media` (`media.ts` `openEntry`, inserting a visible microphone producer row in `rtc_media_objects` so participants subscribe and recorders capture it while `hearing.ts` skips agent producers), and calls `voice.start`. Ogg Opus pages are unwrapped incrementally into raw 20 ms Opus frames; audio stays strictly in memory on the holder, and cross-process handoff uses `rtc_voice_utterances` (migration 334) with `audio_base64` cleared immediately on claim and deleted when the call ends. Human voice activity on heard tracks arms a `copilot.callBargeInMs` timer so brief noises do not cut speech while sustained human speech clears the stream immediately and records `barge` latency (AGH-122, AGH-301). Hold and stop call `voice.clear` directly from the calling process (AGH-004, AGH-175, AGH-302). Stage timings emit through `CALL_VOICE_SESSIONS.onStage` into Prometheus histogram `workspace_call_agent_stage_seconds{stage}`. for everyone stop starting, answering and joining alike, and Chat's button stays disabled with the reason.
 - **A policy that changes during a call.** The region is asked at every join, so nobody new gets media in a region the policy no longer allows; media already flowing in a running call goes on until the call is placed again. Whether a change of the residency policy should end the media of running calls is not settled.
-- **Several providers at once.** One provider is chosen per deployment. Choosing one per organization, or a second for calls in another region, needs a list of media services with their regions, which comes with a second media node (RTC-051).
+- **Several providers at once.** One provider is chosen per deployment. Choosing one per organization, or a second for calls in another region, needs a list of media services with their regions, which the current single-region pool does not provide.
 - **Turning RTC off for an organization does not turn Meet off.** Meet stays in the launcher and its meetings work, with what holds one disabled with the reason. Whether turning a service off should turn off the services that require it (`module.json`'s `requires`) is a question for the platform.
 
 ## MA5: Participant queue snapshot and serialized speech handoff

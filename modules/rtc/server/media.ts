@@ -18,6 +18,8 @@ import type { ConfigurationService } from "@open-workspace/server-core/config/se
 import type { Events } from "@open-workspace/server-core/events";
 import { putTimedEndpoint } from "./attendance.ts";
 import { callView, listeningViews } from "./call-service.ts";
+import { eventForOwner, pairOf } from "./media-cascade.ts";
+import { boundClient, chooseMediaNode, unavailable, type MediaNodes } from "./media-cluster.ts";
 import { MediaServiceError, mediaServiceClient, type MediaServiceClient } from "./media-client.ts";
 import type { EndpointRecord, MediaObjectRecord, RoomBindingRecord, RtcRepository } from "./repository.ts";
 import { iceServersFor } from "./turn.ts";
@@ -103,10 +105,24 @@ const PENDING_MS = 30_000;
 /** Read the room's changes once per signaling pass; only the receiving endpoint sees its own closed handles. */
 export async function roomMediaChanges(repository: Pick<RtcRepository, "mediaObjectsSince">, workspace: string, call: string, oldest: number, state: Pick<CallMediaState, "mediaEpoch" | "mediaVersion">) {
   const rows = await repository.mediaObjectsSince(workspace, call, oldest);
-  const objects = rows.filter(row => row.mediaEpoch === state.mediaEpoch && row.version <= state.mediaVersion);
+  // Keep the read order even when a producer and its dependent objects closed in the same revision.
+  const shared: number[] = [];
+  const privateChanges = new Map<string, number[]>();
+  for (const [index, row] of rows.entries()) {
+    if (row.mediaEpoch !== state.mediaEpoch || row.version > state.mediaVersion) continue;
+    if (row.kind === "producer") shared.push(index);
+    else if (row.handle && !visible(row)) {
+      const group = privateChanges.get(row.endpoint);
+      if (group) group.push(index);
+      else privateChanges.set(row.endpoint, [index]);
+    }
+  }
   return (endpoint: string, since: number, known: Set<string>): SignalingChange[] => {
     const changes: SignalingChange[] = [];
-    for (const object of objects) {
+    const own = privateChanges.get(endpoint);
+    const indices = own ? shared.concat(own).sort((a, b) => a - b) : shared;
+    for (const index of indices) {
+      const object = rows[index];
       if (object.version <= since) continue;
       if (object.kind === "producer" && visible(object)) {
         changes.push({ type: known.has(object.id) ? "producer.changed" : "producer.added", producer: producerView(object) });
@@ -124,7 +140,38 @@ export async function roomMediaChanges(repository: Pick<RtcRepository, "mediaObj
   };
 }
 
+/** Keep device lease renewals below the signed RPC body limit even when many rooms share a machine.
+ * Agents have a separate, shorter lease. An oversized room can span requests because the SFU extends
+ * only the named endpoints and leaves other devices' leases unchanged.
+ */
+export function deviceLeaseBatches(rooms: Omit<MediaLease, "agents">[], seconds: number) {
+  const batches: MediaLease[][] = [];
+  const envelope = Buffer.byteLength(JSON.stringify({ seconds, rooms: [] }));
+  let batch: MediaLease[] = [], bytes = envelope;
+  function add(room: Omit<MediaLease, "agents">) {
+    const size = Buffer.byteLength(JSON.stringify(room));
+    if (size + envelope > MEDIA_RPC.bodyBytes) {
+      const middle = Math.floor(room.endpoints.length / 2);
+      if (!middle) throw new Error("A single device lease exceeds the media RPC limit.");
+      add({ ...room, endpoints: room.endpoints.slice(0, middle) });
+      add({ ...room, endpoints: room.endpoints.slice(middle) });
+      return;
+    }
+    if (batch.length && bytes + 1 + size > MEDIA_RPC.bodyBytes) {
+      batches.push(batch);
+      batch = [];
+      bytes = envelope;
+    }
+    bytes += size + (batch.length ? 1 : 0);
+    batch.push(room);
+  }
+  for (const room of rooms) add(room);
+  if (batch.length) batches.push(batch);
+  return batches;
+}
+
 export interface CallMediaOptions {
+  cluster?: MediaNodes;
   repository: RtcRepository;
   configuration: ConfigurationService;
   permissions: RtcPermissions;
@@ -142,26 +189,42 @@ export interface CallMediaOptions {
   authorized?(workspace: string, call: string): Promise<string[]>;
 }
 
-export function createCallMedia({ repository, configuration, permissions, events, unstop, log, now = Date.now, client: fixed, authorized }: CallMediaOptions) {
+export function createCallMedia({ repository, configuration, cluster, permissions, events, unstop, log, now = Date.now, client: fixed, authorized }: CallMediaOptions) {
   const listeners = new Set<(workspace: string, call: string) => void>();
   const poke = (workspace: string, call: string) => { for (const listener of [...listeners]) listener(workspace, call); };
   const placing = new Map<string, Promise<RoomBindingRecord | undefined>>();
   let cached: { key: string; client: MediaServiceClient } | undefined;
-  /** The start of the media service the last answer came from: a binding made under another one is lost. */
-  let boot: string | undefined;
+  // A boot id and an event sequence belong to one machine. A restart there must leave other rooms alone.
+  const boots = new Map<string, string>();
+  const nodeKey = (node?: string) => cluster ? node ?? "" : "";
 
-  /** The media service this deployment has, or nothing when calls have no media configured. */
-  async function service(): Promise<MediaServiceClient | undefined> {
-    if (fixed) return fixed;
-    const url = await configuration.value<string>("rtc.mediaUrl");
+  async function settings() {
     const secret = await configuration.secret("rtc.mediaSecret");
-    if (!url || !secret || Buffer.byteLength(secret) < MEDIA_RPC.secretBytes) return undefined;
+    if (!secret || Buffer.byteLength(secret) < MEDIA_RPC.secretBytes) return undefined;
     const timeoutMs = ((await configuration.value<number>("rtc.mediaTimeoutSeconds")) ?? 5) * 1000;
-    const key = JSON.stringify([url, secret, timeoutMs]);
-    if (cached?.key !== key) cached = { key, client: mediaServiceClient({ url, secret, timeoutMs }) };
+    return { secret, timeoutMs };
+  }
+  async function targets() {
+    const config = await settings();
+    return cluster && config ? cluster(config.secret, config.timeoutMs) : [];
+  }
+  async function service(node?: string): Promise<MediaServiceClient | undefined> {
+    if (fixed) return fixed;
+    if (cluster) return boundClient(await targets(), node);
+    const url = await configuration.value<string>("rtc.mediaUrl");
+    if (!url) return undefined;
+    const config = await settings();
+    if (!config) return undefined;
+    const key = JSON.stringify([url, config]);
+    if (cached?.key !== key) cached = { key, client: mediaServiceClient({ url, ...config }) };
     return cached.client;
   }
-  const required = async () => await service() ?? (() => { throw noMedia(); })();
+  const configured = async () => cluster ? !!await settings() : !!await service();
+  async function required(node?: string) {
+    const client = await service(node);
+    if (!client) throw cluster ? unavailable() : noMedia();
+    return client;
+  }
   const leaseSeconds = async () => (await configuration.value<number>("rtc.mediaLeaseSeconds")) ?? CALL_DEFAULTS.leaseSeconds;
   /** The STUN and TURN servers for one endpoint, with a TURN credential made now (RTC-033). */
   async function iceServers(endpoint: string) {
@@ -183,13 +246,24 @@ export function createCallMedia({ repository, configuration, permissions, events
   async function end(store: RtcRepository, workspace: string, call: string, objects: MediaObjectRecord[], reason: string, final: boolean) {
     if (!objects.length) return [];
     const open = await store.openMediaObjects(workspace, call);
+    const byId = new Map(open.map(object => [object.id, object]));
+    const dependents = new Map<string, MediaObjectRecord[]>();
+    for (const object of open) {
+      for (const parent of [object.transport, object.producer]) {
+        if (!parent) continue;
+        const group = dependents.get(parent);
+        if (group) group.push(object);
+        else dependents.set(parent, [object]);
+      }
+    }
+    // A single stopped microphone can close thousands of subscriptions.
     const doomed = new Map<string, MediaObjectRecord>();
     const add = (object: MediaObjectRecord) => {
       if (doomed.has(object.id)) return;
       doomed.set(object.id, object);
-      for (const other of open) if (other.transport === object.id || other.producer === object.id) add(other);
+      for (const other of dependents.get(object.id) ?? []) add(other);
     };
-    for (const object of objects) { const current = open.find((entry) => entry.id === object.id); if (current) add(current); }
+    for (const object of objects) { const current = byId.get(object.id); if (current) add(current); }
     const seen = [...doomed.values()].some(visible);
     const version = seen ? await touch(store, workspace, call) : undefined;
     const at = now();
@@ -250,17 +324,28 @@ export function createCallMedia({ repository, configuration, permissions, events
     const running = placing.get(key);
     if (running) return running;
     const work = (async () => {
-      const client = await required();
+      const single = cluster ? undefined : await required();
       for (let attempt = 0; ; attempt++) {
+        // The first writer pins the target before room.create. Concurrent API processes retry that same intent.
+        const prior = cluster && await repository.binding(workspace, callId);
+        if (prior?.state === "ready" && prior.mediaEpoch !== lost?.lostEpoch) return prior;
+        let target: Awaited<ReturnType<MediaNodes>>[number] | undefined;
+        if (cluster && (prior?.state !== "placing" || prior.mediaEpoch === lost?.lostEpoch)) {
+          const nodes = await targets();
+          const candidates = lost?.reason === "node_lost" ? nodes.filter(node => node.id !== prior?.node) : nodes;
+          target = (await chooseMediaNode(candidates)).node;
+        }
         const binding = await repository.atomically(async (store) => {
           const call = await store.call(workspace, callId);
           if (!call || callOver(call.state)) return undefined;
           const current = await store.binding(workspace, callId);
           const stands = current && current.mediaEpoch === call.mediaEpoch && (current.state === "ready" || current.state === "placing") && lost?.lostEpoch !== current.mediaEpoch;
           if (stands) return current;
+          // Another API may have renewed the owner while this one probed a replacement.
+          if (lost?.reason === "node_lost" && current?.state === "ready" && current.leaseExpiresAt > now()) return current;
           const mediaEpoch = call.mediaEpoch + 1;
           await store.putCall({ ...call, mediaEpoch, revision: call.revision + 1 });
-          const next: RoomBindingRecord = { workspace, call: callId, provider: "mediasoup", mediaEpoch, state: "placing", operationId: randomUUID(),
+          const next: RoomBindingRecord = { workspace, call: callId, provider: "mediasoup", mediaEpoch, state: "placing", operationId: randomUUID(), ...(target && { node: target.id }),
             version: (current?.version ?? 0) + 1, leaseExpiresAt: 0, updatedAt: now() };
           await store.putBinding(next);
           // Everything of the older epoch ends with its room: the service closes it when the new room is made.
@@ -273,14 +358,25 @@ export function createCallMedia({ repository, configuration, permissions, events
         });
         if (!binding || binding.state === "ready") return binding;
         poke(workspace, callId);
+        // Replacing one member of a pair must also retire the old room on a surviving member.
+        // A newer placement is protected by the SFU's epoch check. Unreachable peers enforce their leases.
+        if (cluster && prior && prior.mediaEpoch < binding.mediaEpoch && prior.node !== binding.node) {
+          const pair = pairOf(prior.node);
+          const previous = pair ? [pair.origin, pair.edge] : [prior.node];
+          const retired = (await targets()).filter(node => previous.includes(node.id));
+          await Promise.allSettled(retired.map(node => node.client.settled("room.close", {
+            callId, epoch: prior.mediaEpoch, operationId: randomUUID(),
+          })));
+        }
         try {
+          const client = single ?? (target && binding.node === target.id ? target.client : await required(binding.node));
           const room = await client.settled("room.create", { callId, epoch: binding.mediaEpoch, workspace, operationId: binding.operationId, leaseSeconds: await leaseSeconds() });
-          boot = room.bootId;
+          if (!pairOf(binding.node)) boots.set(nodeKey(binding.node), room.bootId);
           const ready = await repository.atomically(async (store) => {
             const current = await store.binding(workspace, callId);
             // Another process confirmed it, or the call moved on while the service worked: what is there now stands.
             if (!current || current.operationId !== binding.operationId || current.state !== "placing") return current;
-            const confirmed: RoomBindingRecord = { ...current, state: "ready", node: room.nodeId, boot: room.bootId, roomHandle: room.roomHandle,
+            const confirmed: RoomBindingRecord = { ...current, state: "ready", node: cluster ? binding.node : room.nodeId, boot: room.bootId, roomHandle: room.roomHandle,
               capabilities: room.routerRtpCapabilities, leaseExpiresAt: now() + await leaseSeconds() * 1000, updatedAt: now() };
             await store.putBinding(confirmed);
             return confirmed;
@@ -307,9 +403,10 @@ export function createCallMedia({ repository, configuration, permissions, events
     // A room that is not there any more took them with it.
     if (binding.state !== "ready") settled.push(...closing);
     else {
-      const client = await service();
+      const client = await service(binding.node);
       if (!client) return;
-      const under = (object: MediaObjectRecord) => closing.some((other) => other.id === object.transport || other.id === object.producer);
+      const closingIds = new Set(closing.map(object => object.id));
+      const under = (object: MediaObjectRecord) => (object.transport && closingIds.has(object.transport)) || (object.producer && closingIds.has(object.producer));
       for (const object of closing) {
         if (object.mediaEpoch !== binding.mediaEpoch || under(object)) { settled.push(object); continue; }
         const at = { callId, epoch: object.mediaEpoch, endpointId: object.endpoint };
@@ -384,10 +481,12 @@ export function createCallMedia({ repository, configuration, permissions, events
         return closing;
       }
       if (binding.state !== "ready") return binding;
+      const open = await store.openMediaObjects(workspace, callId);
+      if (!open.length) return binding;
       const endpoints = new Map((await store.endpoints(workspace, callId)).map((endpoint) => [endpoint.id, endpoint]));
       const participants = new Map((await store.participants(workspace, callId)).map((participant) => [participant.id, participant]));
       const doomed = new Map<string, MediaObjectRecord[]>();
-      for (const object of await store.openMediaObjects(workspace, callId)) {
+      for (const object of open) {
         if (object.state === "closing") continue;
         const endpoint = endpoints.get(object.endpoint), participant = participants.get(object.participant);
         const why = participant?.admission === "removed" ? "removed"
@@ -398,7 +497,10 @@ export function createCallMedia({ repository, configuration, permissions, events
           : endpoint.mode !== "publish" ? "handover"
           : participant.stopped[stoppedKind(object.source!)] ? "stopped"
           : !callAllows(participant.role, actionOfSource(object.source!), call.policy) ? "policy" : undefined;
-        if (why) doomed.set(why, [...doomed.get(why) ?? [], object]);
+        if (!why) continue;
+        const group = doomed.get(why);
+        if (group) group.push(object);
+        else doomed.set(why, [object]);
       }
       for (const [why, objects] of doomed) await end(store, workspace, callId, objects, why, false);
       return binding;
@@ -406,7 +508,7 @@ export function createCallMedia({ repository, configuration, permissions, events
     if (!outcome) return;
     poke(workspace, callId);
     if (outcome.state === "closing") {
-      const client = await service();
+      const client = await service(outcome.node);
       if (!client) return;
       try {
         await client.settled("room.close", { callId, epoch: outcome.mediaEpoch, operationId: outcome.operationId });
@@ -427,14 +529,15 @@ export function createCallMedia({ repository, configuration, permissions, events
   async function make<Answer>(session: MediaSession, epoch: number, operationId: string, kind: MediaObjectRecord["kind"], shown: boolean,
     intent: (store: RtcRepository, standing: Standing) => Promise<Partial<MediaObjectRecord>>,
     ask: (client: MediaServiceClient, object: MediaObjectRecord, standing: Standing) => Promise<{ handle: string; state: "active" | "paused"; answer: Answer }>) {
-    const client = await required();
     const { object, standing } = await repository.atomically(async (store) => {
       const standing = await stand(store, session, epoch);
       const known = await store.mediaObjectByOperation(session.workspace, session.call, session.endpoint, operationId);
       const fields = known?.state === "closed" || known?.state === "closing" ? undefined : await intent(store, standing);
       if (known) {
         // The same act again answers the object the first one made; another act under its key is refused.
-        const same = fields && known.kind === kind && known.direction === fields.direction && known.source === fields.source && known.transport === fields.transport && known.producer === fields.producer;
+        // Older consumers name only their producer. Its immutable source can be recovered on demand.
+        const sameSource = fields && (known.source === fields.source || (known.kind === "consumer" && known.source === undefined));
+        const same = fields && known.kind === kind && known.direction === fields.direction && sameSource && known.transport === fields.transport && known.producer === fields.producer;
         if (!same) throw new SignalingFailure("conflict", "This operation id was used for something else, or what it made is closed. Use a new one.");
         return { object: known, standing };
       }
@@ -446,7 +549,7 @@ export function createCallMedia({ repository, configuration, permissions, events
     });
     let made: Awaited<ReturnType<typeof ask>>;
     try {
-      made = await ask(client, object, standing);
+      made = await ask(await required(standing.binding.node), object, standing);
     } catch (error) {
       // A refusal means the service made nothing: the intent ends here. No answer at all leaves it for the same act again.
       if (object.state === "pending" && error instanceof MediaServiceError && error.code !== "unreachable" && error.code !== "unavailable" && error.code !== "capacity") {
@@ -484,14 +587,14 @@ export function createCallMedia({ repository, configuration, permissions, events
   async function act<T>(session: MediaSession, epoch: number, id: string, kind: MediaObjectRecord["kind"],
     ask: (client: MediaServiceClient, object: MediaObjectRecord, at: { callId: string; epoch: number; endpointId: string }) => Promise<T>,
     record?: (object: MediaObjectRecord) => Partial<MediaObjectRecord> | undefined, check?: (store: RtcRepository, object: MediaObjectRecord) => Promise<void>) {
-    const client = await required();
-    const object = await repository.atomically(async (store) => {
-      const object = await owned(store, session, await stand(store, session, epoch), id, kind);
+    const { object, node } = await repository.atomically(async (store) => {
+      const standing = await stand(store, session, epoch);
+      const object = await owned(store, session, standing, id, kind);
       await check?.(store, object);
-      return object;
+      return { object, node: standing.binding.node };
     });
     let answer: T;
-    try { answer = await ask(client, object, { callId: session.call, epoch: object.mediaEpoch, endpointId: session.endpoint }); } catch (error) {
+    try { answer = await ask(await required(node), object, { callId: session.call, epoch: object.mediaEpoch, endpointId: session.endpoint }); } catch (error) {
       if (error instanceof MediaServiceError && error.code === "not_found" && error.subject !== "room") {
         // The service has it no longer: neither does the call.
         await repository.atomically((store) => end(store, session.workspace, session.call, [object], "lost", true));
@@ -516,7 +619,7 @@ export function createCallMedia({ repository, configuration, permissions, events
   /** Ends objects of the session's own and closes them at the service. Ending what has ended already is done. */
   async function close(session: MediaSession, pick: (open: MediaObjectRecord[], store: RtcRepository) => Promise<MediaObjectRecord[]> | MediaObjectRecord[], reason: string) {
     await repository.atomically(async (store) => {
-      const open = (await store.openMediaObjects(session.workspace, session.call)).filter((object) => object.endpoint === session.endpoint);
+      const open = (await store.openMediaObjects(session.workspace, session.call, { endpoint: session.endpoint })).filter((object) => object.endpoint === session.endpoint);
       await end(store, session.workspace, session.call, await pick(open, store), reason, false);
     });
     poke(session.workspace, session.call);
@@ -535,7 +638,7 @@ export function createCallMedia({ repository, configuration, permissions, events
         await store.putCall(call);
         await events.publish(session.context, "rtc.endpoint.changed", { call: call.id, participant: participant.id, endpoint: endpoint.id, state: "connected", reason: "returned" }, { subject: call.id });
       }
-      const objects = (await store.openMediaObjects(session.workspace, session.call)).filter((object) => visible(object) && object.mediaEpoch === call.mediaEpoch);
+      const objects = (await store.openMediaObjects(session.workspace, session.call, { endpoint: session.endpoint, includeProducers: true })).filter((object) => visible(object) && object.mediaEpoch === call.mediaEpoch);
       const mine = objects.filter((object) => object.endpoint === session.endpoint);
       const own: OwnMedia = {
         transports: mine.filter((object) => object.kind === "transport").map((object) => ({ id: object.id, direction: object.direction!, connected: object.connected })),
@@ -570,26 +673,38 @@ export function createCallMedia({ repository, configuration, permissions, events
 
   // The loop that reads what the media service reports, for as long as the module runs.
   const stopping = new AbortController();
-  let cursor = 0;
+  // A node outage may arm many room deadlines. Share one shutdown listener across them.
+  const timers = new Set<() => void>();
+  stopping.signal.addEventListener("abort", () => { for (const done of timers) done(); }, { once: true });
   const pause = (ms: number) => new Promise<void>((resolve) => {
     if (stopping.signal.aborted) return resolve();
     const timer = setTimeout(done, ms);
     timer.unref();
-    function done() { clearTimeout(timer); stopping.signal.removeEventListener("abort", done); resolve(); }
-    stopping.signal.addEventListener("abort", done, { once: true });
+    function done() { clearTimeout(timer); timers.delete(done); resolve(); }
+    timers.add(done);
   });
-  async function pump(waitMs: number) {
+  async function pump(waitMs: number, node: string) {
+    let cursor = 0, boot: string | undefined;
     let failures = 0;
     while (!stopping.signal.aborted) {
-      const client = await service().catch(() => undefined);
+      const client = await service(node).catch(() => undefined);
+      if (cluster && !client) return;
       if (!client) { await pause(5000); continue; }
       try {
         const asked = now();
         const read = await client.call("events.read", { ...(boot ? { bootId: boot } : {}), after: boot ? cursor : 0, waitMs }, { timeoutMs: waitMs + 5000, signal: stopping.signal });
         failures = 0;
+        boots.set(node, read.bootId);
         if (read.bootId !== boot) { boot = read.bootId; cursor = 0; }
         for (const event of read.events) {
-          await apply(event).catch((error) => log(error, "Applying a media service event failed"));
+          let routed = event;
+          if (cluster) {
+            const binding = await repository.binding(event.workspace, event.callId);
+            const owned = eventForOwner(binding?.node, node, event);
+            if (!owned || binding?.mediaEpoch !== event.epoch) { cursor = event.sequence; continue; }
+            routed = owned;
+          }
+          await apply(routed).catch((error) => log(error, "Applying a media service event failed"));
           cursor = Math.max(cursor, event.sequence);
         }
         // A service that answers at once instead of waiting must not make this spin.
@@ -599,6 +714,18 @@ export function createCallMedia({ repository, configuration, permissions, events
         await pause(Math.min(30_000, 1000 * 2 ** Math.min(failures, 5)));
       }
     }
+  }
+  async function followNodes(waitMs: number) {
+    if (!cluster) return pump(waitMs, "");
+    const readers = new Map<string, Promise<void>>();
+    while (!stopping.signal.aborted) {
+      for (const { id } of await targets().catch(() => [])) {
+        if (readers.has(id)) continue;
+        readers.set(id, pump(waitMs, id).finally(() => { readers.delete(id); boots.delete(id); }));
+      }
+      await pause(1000);
+    }
+    await Promise.all(readers.values());
   }
   let pumping: Promise<void> | undefined;
 
@@ -617,14 +744,50 @@ export function createCallMedia({ repository, configuration, permissions, events
       default: return new WorkspaceError("unavailable", "The media service cannot be reached right now.");
     }
   };
-  async function exitClient() {
-    const client = await service();
+  async function exitClient(workspace: string, callId: string, epoch: number) {
+    const binding = cluster && await repository.binding(workspace, callId);
+    if (cluster && binding?.mediaEpoch !== epoch) throw new MediaServiceError("stale_epoch", "The call moved to a new room.");
+    const client = await service(binding?.node);
+    if (cluster && !client) throw unavailable();
     if (!client) throw new WorkspaceError("not_configured", "This workspace has no media service, so calls have no media to record.");
     return client;
   }
+  // An agent can still heartbeat while its local SFU is down. Verify the owner after its lease expires.
+  async function ownerLost(binding: RoomBindingRecord) {
+    if (!cluster || (binding.state !== "ready" && binding.state !== "placing")) return false;
+    const deadline = binding.state === "ready" ? binding.leaseExpiresAt : binding.updatedAt + await leaseSeconds() * 1000;
+    if (deadline > now()) return false;
+    const client = await service(binding.node);
+    if (!client) return true;
+    try {
+      await client.call("node.describe", {});
+      return false;
+    } catch (error) {
+      if (error instanceof MediaServiceError && error.code === "unreachable") return true;
+      throw error;
+    }
+  }
+
+  // One failed renewal is not authority to move a room. Probe at the existing deadline,
+  // instead of waiting up to another sweep interval after the lease has expired.
+  const checks = new Map<string, Promise<void>>();
+  function checkOwnerAtExpiry(binding: RoomBindingRecord) {
+    const key = JSON.stringify([binding.workspace, binding.call, binding.mediaEpoch]);
+    if (checks.has(key) || stopping.signal.aborted) return;
+    const check = pause(Math.max(0, binding.leaseExpiresAt - now())).then(async () => {
+      if (stopping.signal.aborted) return;
+      const current = await repository.binding(binding.workspace, binding.call);
+      if (current?.state !== "ready" || current.mediaEpoch !== binding.mediaEpoch || current.node !== binding.node) return;
+      if (await ownerLost(current) && !stopping.signal.aborted) {
+        await place(current.workspace, current.call, { lostEpoch: current.mediaEpoch, reason: "node_lost" });
+      }
+    }).catch(error => log(error, "Checking an expired media owner failed")).finally(() => checks.delete(key));
+    checks.set(key, check);
+  }
+
   const exits: CallExits = {
     async tracks(workspace, callId) {
-      if (!await service()) return undefined;
+      if (!await configured()) return undefined;
       const call = await repository.call(workspace, callId);
       if (!call) return { over: true, mediaEpoch: 0, ready: false, encryption: "transport", tracks: [] };
       const binding = await repository.binding(workspace, callId);
@@ -640,7 +803,7 @@ export function createCallMedia({ repository, configuration, permissions, events
       return { over: callOver(call.state), mediaEpoch: call.mediaEpoch, ready: binding?.state === "ready" && binding.mediaEpoch === call.mediaEpoch, encryption: "transport", tracks };
     },
     async open(workspace, callId, exit) {
-      const client = await exitClient();
+      const client = await exitClient(workspace, callId, exit.mediaEpoch);
       const object = await repository.mediaObject(workspace, exit.track);
       if (!object || object.call !== callId || object.kind !== "producer" || !visible(object) || object.mediaEpoch !== exit.mediaEpoch || !object.handle) {
         throw new WorkspaceError("not_found", "That track is no longer published in this call.");
@@ -652,23 +815,28 @@ export function createCallMedia({ repository, configuration, permissions, events
       } catch (error) { throw exitFailure(error); }
     },
     async resume(workspace, callId, recorder, epoch, exit) {
-      try { await (await exitClient()).call("exit.resume", { callId, epoch, endpointId: recorder, exitHandle: exit }); } catch (error) { throw exitFailure(error); }
+      try { await (await exitClient(workspace, callId, epoch)).call("exit.resume", { callId, epoch, endpointId: recorder, exitHandle: exit }); } catch (error) { throw exitFailure(error); }
     },
     async close(workspace, callId, recorder, epoch, exit) {
-      try { await (await exitClient()).call("exit.close", { callId, epoch, endpointId: recorder, exitHandle: exit }); } catch (error) {
+      try { await (await exitClient(workspace, callId, epoch)).call("exit.close", { callId, epoch, endpointId: recorder, exitHandle: exit }); } catch (error) {
         // Closing what is gone already is done.
         if (error instanceof MediaServiceError && (error.code === "not_found" || error.code === "stale_epoch")) return;
         throw exitFailure(error);
       }
     },
-    async renew(_workspace, callId, recorder, epoch, seconds) {
+    async renew(workspace, callId, recorder, epoch, seconds) {
       try {
-        const answer = await (await exitClient()).call("lease.renew", { seconds, rooms: [{ callId, epoch, endpoints: [recorder] }] });
+        const answer = await (await exitClient(workspace, callId, epoch)).call("lease.renew", { seconds, rooms: [{ callId, epoch, endpoints: [recorder] }] });
         return answer.missing.length === 0;
       } catch (error) { throw exitFailure(error); }
     },
     watch(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     async exitAddresses() {
+      if (cluster) {
+        const nodes = await targets();
+        const lists = await Promise.all(nodes.map(async ({ client }) => (await client.call("node.describe", {})).exits?.addresses ?? []));
+        return lists[0]?.filter(address => lists.every(list => list.includes(address)));
+      }
       const client = await service();
       if (!client) return undefined;
       try { return (await client.call("node.describe", {})).exits?.addresses; } catch (error) { throw exitFailure(error); }
@@ -680,12 +848,12 @@ export function createCallMedia({ repository, configuration, permissions, events
     onChange(listener: (workspace: string, call: string) => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     reconcile, apply,
     /** Starts reading what the media service reports. */
-    start(waitMs = 20_000) { pumping ??= pump(waitMs).catch((error) => log(error, "Reading the media service's events stopped")); },
-    async close() { stopping.abort(); await pumping; },
+    start(waitMs = 20_000) { pumping ??= followNodes(waitMs).catch((error) => log(error, "Reading the media service's events stopped")); },
+    async close() { stopping.abort(); await Promise.all([pumping, ...checks.values()]); },
 
     /** A join's answer with the way to its media, once the call's room is placed and a grant is made (section 6.2). */
     async prepare(context: ExecutionContext, answer: JoinAnswer): Promise<JoinAnswer> {
-      if (!answer.endpoint || !await service()) return answer;
+      if (!answer.endpoint || !await configured()) return answer;
       try {
         if (!await place(context.workspace, answer.call.id)) return answer;
       } catch (error) {
@@ -732,7 +900,7 @@ export function createCallMedia({ repository, configuration, permissions, events
      * closed; one that only lost its connection says `resume` and keeps it (RTC-034).
      */
     async open(session: MediaSession, member: CallMembership, resume: boolean): Promise<SignalingSnapshot> {
-      await required();
+      if (!await configured()) throw noMedia();
       if (!resume) await close(session, (open) => open, "reconnected");
       return snapshot(session, member, true);
     },
@@ -749,7 +917,7 @@ export function createCallMedia({ repository, configuration, permissions, events
       }
       const { object, answer } = await make<MediaTransport>(session, epoch, operationId, "transport", false, async (store, { endpoint }) => {
         if (direction === "send" && endpoint.mode !== "publish") throw new SignalingFailure("forbidden", "This device listens. Hand the call over to it to publish from it.");
-        const open = await store.openMediaObjects(session.workspace, session.call);
+        const open = await store.openMediaObjects(session.workspace, session.call, { endpoint: session.endpoint });
         if (open.some((other) => other.endpoint === session.endpoint && other.kind === "transport" && other.direction === direction && other.operationId !== operationId && other.state !== "closing")) {
           throw new SignalingFailure("conflict", `This device already has a ${direction === "send" ? "sending" : "receiving"} transport.`, "limit");
         }
@@ -790,7 +958,7 @@ export function createCallMedia({ repository, configuration, permissions, events
         const transport = await owned(store, session, standing, input.transport, "transport");
         if (transport.direction !== "send") throw new SignalingFailure("invalid_input", "A track is published on the sending transport.", "invalid_message");
         if (!transport.connected) throw new SignalingFailure("conflict", "Connect the transport before publishing on it.", "out_of_order");
-        const open = await store.openMediaObjects(session.workspace, session.call);
+        const open = await store.openMediaObjects(session.workspace, session.call, { endpoint: session.endpoint });
         if (open.some((other) => other.endpoint === session.endpoint && other.kind === "producer" && other.source === input.source && other.operationId !== operationId && other.state !== "closing")) {
           throw new SignalingFailure("conflict", `This device already publishes its ${input.source}.`, "limit");
         }
@@ -830,17 +998,20 @@ export function createCallMedia({ repository, configuration, permissions, events
         const producer = await store.mediaObject(session.workspace, input.producer);
         if (!producer || producer.call !== session.call || producer.kind !== "producer" || !visible(producer) || producer.mediaEpoch !== standing.call.mediaEpoch) throw gone("track");
         if (producer.endpoint === session.endpoint) throw new SignalingFailure("invalid_input", "A device does not receive its own track.", "invalid_message");
-        const open = (await store.openMediaObjects(session.workspace, session.call)).filter((other) => other.endpoint === session.endpoint && other.kind === "consumer" && other.state !== "closing" && other.operationId !== operationId);
+        const open = (await store.openMediaObjects(session.workspace, session.call, { endpoint: session.endpoint })).filter((other) => other.endpoint === session.endpoint && other.kind === "consumer" && other.state !== "closing" && other.operationId !== operationId);
         if (open.some((other) => other.producer === producer.id)) throw new SignalingFailure("conflict", "This device already receives that track.", "limit");
         // Videos shown at once are limited, cameras and screens counted apart (RTC-032, section 9.1).
         if (producer.source === "camera" || producer.source === "screen") {
-          const sources = new Map<string, TrackSource | undefined>();
-          for (const other of open) sources.set(other.id, (await store.mediaObject(session.workspace, other.producer!))?.source);
-          if ([...sources.values()].filter((source) => source === producer.source).length >= CALL_DEFAULTS.videos) {
+          let count = 0;
+          for (const other of open) {
+            const source = other.source ?? (await store.mediaObject(session.workspace, other.producer!))?.source;
+            if (source === producer.source) count++;
+          }
+          if (count >= CALL_DEFAULTS.videos) {
             throw new SignalingFailure("conflict", `A device receives at most ${CALL_DEFAULTS.videos} ${producer.source === "camera" ? "cameras" : "screens"} at once.`, "limit");
           }
         }
-        return { transport: transport.id, producer: producer.id };
+        return { transport: transport.id, producer: producer.id, source: producer.source };
       }, async (client, row, standing) => {
         const transport = (await repository.mediaObject(session.workspace, row.transport!))!, producer = (await repository.mediaObject(session.workspace, row.producer!))!;
         const made = await client.settled("consumer.create", { callId: session.call, epoch: standing.call.mediaEpoch, endpointId: session.endpoint, operationId: row.id,
@@ -866,31 +1037,53 @@ export function createCallMedia({ repository, configuration, permissions, events
     },
 
     /**
-     * Renews the media authorization of every endpoint that may go on, in one request for all calls with media
+     * Renews the media authorization of every endpoint that may go on, in one request per media machine
      * (R4; RTC-025, section 9.1). An endpoint no longer admitted is left out, and the media service ends its media
      * when its lease runs out, whether or not the revocation itself ever reached it. A room the service does not hold
      * any more is placed again under a new epoch (RTC-019, RTC-020). Answers how many endpoints were renewed.
      */
     async renew(): Promise<number> {
-      const client = await service();
-      if (!client) return 0;
-      const leases: MediaLease[] = [];
+      if (!await configured()) return 0;
+      const groups = new Map<string, MediaLease[]>();
       const bound = new Map<string, RoomBindingRecord>();
       const keyOf = (call: string, epoch: number) => JSON.stringify([call, epoch]);
       for (const binding of await repository.bindings(["ready"], 1000)) {
         try {
           const endpoints = authorized ? await authorized(binding.workspace, binding.call)
             : (await repository.endpoints(binding.workspace, binding.call)).filter((endpoint) => live(endpoint) && endpoint.clientKind !== "agent").map((endpoint) => endpoint.id);
+          const node = nodeKey(binding.node);
+          const leases = groups.get(node) ?? [];
           leases.push({ callId: binding.call, epoch: binding.mediaEpoch, endpoints });
+          groups.set(node, leases);
           bound.set(keyOf(binding.call, binding.mediaEpoch), binding);
         } catch (error) {
           // A call whose admission cannot be read now is not renewed: its media stops within the lease, as a revocation's would.
           log(error, "Reading who may keep a call's media failed");
         }
       }
-      if (!leases.length) return 0;
+      if (!groups.size) return 0;
       const seconds = await leaseSeconds();
-      const answer = await client.call("lease.renew", { seconds, rooms: leases });
+      // An unresponsive node must not hold the next renewal of healthy nodes past their deadline.
+      const batches = [...groups].flatMap(([node, rooms]) => deviceLeaseBatches(rooms, seconds).map(batch => ({ node, rooms: batch })));
+      const answers = await Promise.all(batches.map(async ({ node, rooms }) => {
+        try {
+          const client = await required(node);
+          const result = await client.call("lease.renew", { seconds, rooms }, cluster ? { timeoutMs: Math.floor(seconds * 1000 / 3) } : {});
+          const missing = new Set(result.missing.map(room => keyOf(room.callId, room.epoch)));
+          return { renewed: result.renewed, missing: rooms.filter(room => missing.has(keyOf(room.callId, room.epoch))) };
+        } catch (error) {
+          if (!cluster) throw error;
+          log(error, "A media machine did not renew its rooms");
+          for (const room of rooms) {
+            const key = keyOf(room.callId, room.epoch);
+            const binding = bound.get(key);
+            if (binding) checkOwnerAtExpiry(binding);
+            bound.delete(key);
+          }
+          return { renewed: 0, missing: [] };
+        }
+      }));
+      const answer = { renewed: answers.reduce((count, result) => count + result.renewed, 0), missing: answers.flatMap(result => result.missing) };
       const at = now(), missing = new Set(answer.missing.map((room) => keyOf(room.callId, room.epoch)));
       await repository.atomically(async (store) => {
         for (const [key, binding] of bound) {
@@ -909,7 +1102,7 @@ export function createCallMedia({ repository, configuration, permissions, events
     /** Tells this process's signaling sessions of a call to look at it now: for a change that is no media object's. */
     poke,
     /** Whether this deployment has a media service: an agent joins no call without one (AGH-105). */
-    async configured() { return !!await service(); },
+    configured,
     /** Ensures the call's room is placed at the media service and returns its ready media epoch, or nothing if ended. */
     async ensureRoom(workspace: string, callId: string): Promise<number | undefined> {
       let binding = await repository.binding(workspace, callId);
@@ -922,7 +1115,7 @@ export function createCallMedia({ repository, configuration, permissions, events
      * own short lease ends it there. Answers whether the service was told.
      */
     async closeEndpoint(workspace: string, callId: string, endpoint: string): Promise<boolean> {
-      const client = await service(), binding = await repository.binding(workspace, callId);
+      const binding = await repository.binding(workspace, callId), client = await service(binding?.node);
       if (!client || binding?.state !== "ready") return false;
       try {
         // A time limit of its own, well inside the stop's five seconds, whatever rtc.mediaTimeoutSeconds says.
@@ -939,7 +1132,7 @@ export function createCallMedia({ repository, configuration, permissions, events
      * asked (AGH-302). Whoever holds the call's voice session calls it every second; a call without a room is skipped.
      */
     async renewAgents(workspace: string, callId: string, endpoints: string[]): Promise<boolean> {
-      const client = await service(), binding = await repository.binding(workspace, callId);
+      const binding = await repository.binding(workspace, callId), client = await service(binding?.node);
       if (!client || binding?.state !== "ready" || !endpoints.length) return false;
       try {
         // Renewed every second for three: a renewal that waits longer than a second is of no use.
@@ -964,11 +1157,11 @@ export function createCallMedia({ repository, configuration, permissions, events
       srtp?: MediaSrtpParameters;
       allowAttendeeTurn?: boolean;
     }): Promise<{ mediaEpoch: number; entryHandle: string; producerId: string; target: MediaExitTarget; recvSrtp?: MediaSrtpParameters }> {
-      const client = await service();
-      if (!client) throw new WorkspaceError("not_configured", "This workspace has no media service, so an agent cannot speak into a call.");
+      if (!await configured()) throw new WorkspaceError("not_configured", "This workspace has no media service, so an agent cannot speak into a call.");
       let binding = await repository.binding(workspace, callId);
       if (!binding || binding.state !== "ready") binding = await place(workspace, callId);
       if (!binding || binding.state !== "ready") throw new WorkspaceError("unavailable", "The call's media room is not ready.");
+      const client = await required(binding.node);
       const epoch = binding.mediaEpoch;
       const { object } = await repository.atomically(async (store) => {
         const call = await store.call(workspace, callId);
@@ -1055,7 +1248,9 @@ export function createCallMedia({ repository, configuration, permissions, events
         });
         poke(workspace, callId);
       }
-      const client = await service();
+      const binding = await repository.binding(workspace, callId);
+      if (binding?.mediaEpoch !== epoch) return;
+      const client = await service(binding.node);
       if (!client) return;
       try {
         await client.call("entry.close", { callId, epoch, endpointId: endpoint, entryHandle }, { timeoutMs: AGENT_REQUEST_MS });
@@ -1071,8 +1266,14 @@ export function createCallMedia({ repository, configuration, permissions, events
         try {
           await reconcile(binding.workspace, binding.call);
           const current = await repository.binding(binding.workspace, binding.call);
-          if (current?.state === "placing") await place(binding.workspace, binding.call);
-          else if (current?.state === "ready" && boot && current.boot !== boot) await place(binding.workspace, binding.call, { lostEpoch: current.mediaEpoch, reason: "node_restarted" });
+          const pair = pairOf(current?.node), expected = pairOf(current?.boot);
+          const changed = (id: string, before?: string) => boots.has(id) && boots.get(id) !== before;
+          const restarted = pair && expected ? changed(pair.origin, expected.origin) || changed(pair.edge, expected.edge)
+            : changed(nodeKey(current?.node), current?.boot);
+          if (current && await ownerLost(current)) {
+            await place(binding.workspace, binding.call, { lostEpoch: current.mediaEpoch, reason: "node_lost" });
+          } else if (current?.state === "placing") await place(binding.workspace, binding.call);
+          else if (current?.state === "ready" && restarted) await place(binding.workspace, binding.call, { lostEpoch: current.mediaEpoch, reason: "node_restarted" });
 
         } catch (error) {
           if (!(error instanceof MediaServiceError) && !(error instanceof SignalingFailure)) log(error, "Reconciling a call's media failed");

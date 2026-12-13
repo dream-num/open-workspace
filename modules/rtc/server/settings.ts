@@ -16,6 +16,8 @@ export const screenSharing = ["hosts", "everyone"] as const;
 export const rtcSettings: ServerConfigDefinition[] = [
   { ...deployment, key: "rtc.provider", type: "enum", options: rtcProviders.map((provider) => provider.id), optionLabels: Object.fromEntries(rtcProviders.map((provider) => [provider.id, provider.name])), default: "mediasoup", effect: "restart", label: "Media provider",
     description: "The registered implementation that carries calls' media, reached at the media service's address over the workspace's media protocol." },
+  { ...deployment, key: "rtc.mediaCluster", type: "boolean", default: false, effect: "restart", label: "Use cluster media nodes",
+    description: "Place new rooms on active media machines in this cluster. Drain calls before switching between this mode and a single service address." },
   { ...deployment, key: "rtc.mediaUrl", type: "url", label: "Media service address",
     description: "Private HTTP or HTTPS address of the workspace's optional media service." },
   { ...deployment, key: "rtc.mediaSecret", type: "secret", label: "Media service secret",
@@ -28,7 +30,7 @@ export const rtcSettings: ServerConfigDefinition[] = [
       if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(region)) throw new WorkspaceError("invalid_input", "rtc.mediaRegion is a region's id: lower-case letters, digits and hyphens.");
       return region;
     } },
-  { ...deployment, key: "rtc.meetingParticipants", type: "integer", default: CALL_DEFAULTS.participants, minimum: 2, maximum: 500, label: "People per meeting",
+  { ...deployment, key: "rtc.meetingParticipants", type: "integer", default: CALL_DEFAULTS.participants, minimum: 2, maximum: 2000, label: "People per meeting",
     description: "Maximum distinct people present in a meeting. Additional devices of the same person share their place. Choose a limit the media deployment can serve." },
   { ...deployment, key: "rtc.mediaTimeoutSeconds", type: "integer", default: 5, minimum: 1, maximum: 60, label: "Media service time limit",
     description: "How long the workspace waits for the media service to answer, in seconds, before it asks what became of the request." },

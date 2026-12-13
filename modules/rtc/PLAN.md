@@ -27,3 +27,17 @@ RAT-36 covers installation with and without this feature. See the [requirements 
 ## MA7: Calls port hooks for interaction
 
 - [x] `CALLS.participants`, `CALLS.closeCall` and `CALLS.broadcastLive` (signaling + `BUS` `"rtc.live"` fan-out) backing Meet's breakout rooms and ephemeral emoji reactions. Verified in [`meet-interaction.test.ts`](../../apps/api/src/meet-interaction.test.ts) on SQLite and PostgreSQL.
+
+## R9: Cluster placement and mixed load
+
+- [x] Route room control over the OWS roster, isolate lease renewal and event streams by node, and verify placement, draining and recovery in the [cluster test](../../apps/api/src/rtc-cluster.test.ts).
+- [x] Exercise browser media together with chat and presentation state through the [mixed capacity profile](../../tests/perf/meet-media-room.md).
+- [x] Verify admission, signaling, chat, shared slide state and paused native consumer allocation for 2,000 people in the [large-room drills](../../tests/perf/meet-media-room.md#large-room-drills).
+- [x] Test two APIs, two native SFUs, independent room recovery and a 100-publisher ring on loopback. Exercise [100,000 synthetic leases](../../tests/perf/meet-cluster.md) separately.
+- [x] Exercise stage roster projection, HD simulcast and private program playback with the [local profiles](../../tests/perf/meet-cluster.md#three-local-profiles).
+- [x] Compare [one origin and a loopback SRTP cascade](../../tests/perf/meet-cluster.md#interactive-and-cascade-comparisons) at the same mixed load. Measure authenticated edge reads and independent player decoding separately.
+- [x] Route one room through independent origin and edge services with OWS placement, signed control and native SRTP.
+- [ ] Sustain the 25-person HD gallery for 30 minutes without interrupted main streams. The short focus and gallery runs have mixed results.
+- [ ] Sustain 100 interactive HD publishers with gallery subscriptions, speaker rotation and a screen. Qualify 100,000 independent broadcast players separately.
+- [ ] Qualify 2,000 browser receivers, roster updates during churn and sustained RTP delivery with active microphones, cameras and screens.
+- [ ] Qualify physical media machines, TURN and sustained many-publisher rooms under representative network and recording load.

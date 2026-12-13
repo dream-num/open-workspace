@@ -10,9 +10,8 @@ import { isReportDelivery } from "./draft.ts";
 import { startsOnGoal, type AddressedGoals } from "./addressed-goals.ts";
 import { chatPlatformEvents } from "@open-workspace/core/chat-platform-installations";
 import { needsPersonalActivation } from "@open-workspace/automation-contracts/chat";
-import { workflowSchemaError } from "./schema.ts";
+import { inputValidators, workflowSchemaError } from "./schema.ts";
 import { randomUUID } from "node:crypto";
-import { Ajv } from "ajv";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import {
   checkFlowRun, flowDslVersion, flowEvents, flowFunctionName, flowOperations, type AdminFlow, type FlowDocument, type FlowExportView, type FlowFinding, type FlowFunction,
@@ -132,8 +131,6 @@ export interface DocumentOptions {
 /** Whom a run runs as, as a reader is shown it: a name and an id. */
 const shownActor = (actor: RunActor) => ({ id: actor.id, name: actor.name });
 
-const ajv = new Ajv({ allErrors: true, allowUnionTypes: true, strict: false });
-
 const mayPropose = (context: ExecutionContext) => context.actor.kind === "person" && !!context.role && context.role !== "guest"
   && !agentCall(context) && !context.taskId && !context.flowStep && context.channel !== "automation";
 
@@ -157,6 +154,7 @@ export function normalized(definition: FlowDocument, workspace: string, name: st
 }
 
 export function documentCapabilities(options: DocumentOptions) {
+  const inputs = inputValidators();
   const { repository, registry, events, runner, settings } = options;
   const sheets = sheetSubscriptions(registry);
   const folders = folderSubscriptions(options.documents);
@@ -622,8 +620,8 @@ export function documentCapabilities(options: DocumentOptions) {
       const schema = definition.input?.schema?.document;
       workflowInput = input.input ?? {};
       if (schema) {
-        const valid = ajv.compile(schema);
-        if (!valid(workflowInput)) throw new WorkspaceError("invalid_input", `${file.name} needs other values: ${ajv.errorsText(valid.errors, { dataVar: "input" })}.`);
+        const valid = inputs.validator(schema);
+        if (!valid(workflowInput)) throw new WorkspaceError("invalid_input", `${file.name} needs other values: ${inputs.errorsText(valid.errors, { dataVar: "input" })}.`);
       }
     } else if ("on" in definition.schedule) {
       if (workflowInput !== undefined && !Array.isArray(workflowInput)) {

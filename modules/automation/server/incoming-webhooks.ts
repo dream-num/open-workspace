@@ -1,6 +1,6 @@
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { Readable } from "node:stream";
-import { Ajv, type ValidateFunction } from "ajv";
+import type { ValidateFunction } from "ajv";
 import type { FlowDocument, FlowFinding } from "@open-workspace/automation-contracts";
 import {
   DEFAULT_TIMESTAMP_TOLERANCE_SECONDS, DEFAULT_WEBHOOK_IP_RATE_LIMIT_PER_MINUTE, DEFAULT_WEBHOOK_MAX_BODY_BYTES,
@@ -34,6 +34,7 @@ import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { ServiceAccounts } from "@open-workspace/server-core/service-accounts";
 import { newSecret } from "@open-workspace/server-core/subscriptions/webhooks";
 import type { AutomationRepository, DocumentFlow, DocumentRun, RunActor, StoredIncomingWebhook } from "./repository.ts";
+import { inputValidators } from "./schema.ts";
 
 /*
  * BP52 Step C — Incoming-Webhook Flow Starter (2026-12-06 supplement section C.5, Issue #1201):
@@ -54,7 +55,6 @@ const HEADER_NAME_RE = /^[A-Za-z0-9-]+$/;
 const HEX_SHA256_RE = /^[0-9a-f]{64}$/;
 const UNIX_TIMESTAMP_RE = /^(0|[1-9]\d*)$/;
 const MAX_STANDARD_SIGNATURE_CANDIDATES = 16;
-const MAX_COMPILED_SCHEMAS = 500;
 const DEFAULT_MAX_RATE_LIMIT_BUCKETS = 10_000;
 const NO_TIMESTAMP_REPLAY_TTL_MS = 24 * 60 * 60 * 1000;
 
@@ -385,21 +385,7 @@ function payloadStructureProblem(value: unknown, depth = 0, path = "/"): string 
   return undefined;
 }
 
-const payloadAjv = new Ajv({ allErrors: true, allowUnionTypes: true, strict: false, addUsedSchema: false });
-const compiledSchemaCache = new Map<string, ValidateFunction>();
-
-function compilePayloadSchema(schema: JsonSchema): ValidateFunction {
-  const key = JSON.stringify(schema);
-  const cached = compiledSchemaCache.get(key);
-  if (cached) return cached;
-  const validator = payloadAjv.compile(schema);
-  if (compiledSchemaCache.size >= MAX_COMPILED_SCHEMAS) {
-    const oldest = compiledSchemaCache.keys().next().value;
-    if (oldest !== undefined) compiledSchemaCache.delete(oldest);
-  }
-  compiledSchemaCache.set(key, validator);
-  return validator;
-}
+const payloads = inputValidators();
 
 /** Parses raw JSON bytes and validates them against the webhook's declared JSON Schema. */
 export function validateWebhookPayload(
@@ -437,7 +423,7 @@ export function validateWebhookPayload(
   }
   let validator: ValidateFunction;
   try {
-    validator = compilePayloadSchema(schema);
+    validator = payloads.validator(schema);
   } catch (error) {
     return {
       ok: false,
@@ -455,7 +441,7 @@ export function validateWebhookPayload(
     return {
       ok: false,
       reason: "schema_validation_failed",
-      message: `Webhook payload failed schema validation: ${payloadAjv.errorsText(validator.errors, { dataVar: "payload" })}.`,
+      message: `Webhook payload failed schema validation: ${payloads.errorsText(validator.errors, { dataVar: "payload" })}.`,
       issues,
     };
   }
@@ -506,7 +492,7 @@ function validateAndCompileSchema(raw: unknown): JsonSchema {
   const problem = payloadSchemaProblem(schema);
   if (problem) throw new WorkspaceError("invalid_input", problem);
   try {
-    compilePayloadSchema(schema);
+    payloads.validator(schema);
   } catch (error) {
     throw new WorkspaceError("invalid_input", `Invalid JSON Schema: ${error instanceof Error ? error.message : String(error)}`);
   }

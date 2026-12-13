@@ -24,7 +24,7 @@ interface Sample {
   frameHeight?: number;
 }
 
-function health(before: Sample | undefined, after: Sample | undefined, hadHd: boolean): Health {
+function health(before: Sample | undefined, after: Sample | undefined, hadHd: boolean, hadMotion: boolean): Health {
   if (!before || !after || before.id !== after.id) return "uncertain";
   const ms = after.timestamp - before.timestamp;
   const frames = Number(after.framesDecoded) - Number(before.framesDecoded);
@@ -34,14 +34,14 @@ function health(before: Sample | undefined, after: Sample | undefined, hadHd: bo
   const freezes = Number(after.freezeCount) - Number(before.freezeCount);
   const decode = 1000 * (Number(after.totalDecodeTime) - Number(before.totalDecodeTime)) / frames;
   const fps = 1000 * frames / ms;
-  // A low-rate source is normal in a call. Only infer a downshift after seeing HD.
+  // A low-rate source is normal. A camera can also start at 270p and later lose its cadence.
   // A healthy 360p/15 economy stream should not keep every thumbnail disabled.
   const economy = Number(after.frameHeight) >= 360 && Number(after.frameHeight) < 720;
   // A single remote camera may keep sending only its low RID. Once stable,
   // that source no longer justifies suppressing every other participant.
-  if (hadHd && Number(after.frameHeight) > 0 && Number(after.frameHeight) < 360 &&
-      fps >= 4 && freezes === 0 && lost === 0 && decode <= 25) return "thumbnail";
-  const fell = hadHd && (Number(after.frameHeight) < 360 || fps < (economy ? 12 : 15));
+  const small = Number(after.frameHeight) > 0 && Number(after.frameHeight) < 360;
+  const fell = (hadHd && small) || (hadMotion && fps < (economy ? 12 : 15));
+  if (fell && small && fps >= 4 && freezes === 0 && lost === 0 && decode <= 25) return "thumbnail";
   if (!frames || fell || freezes > 0 || lost > (packets + lost) * 0.03 || decode > 35) return "pressure";
   if (fps >= (economy ? 12 : 20) && !(lost > (packets + lost) * 0.01) && !(decode > 25)) return "clear";
   return "uncertain";
@@ -51,7 +51,7 @@ function health(before: Sample | undefined, after: Sample | undefined, hadHd: bo
 export function galleryPlayback(changed: () => void = () => {}) {
   const cameras = new Set<Camera>();
   const held = new Set<Camera>();
-  let previous: Sample | undefined, hadHd = false;
+  let previous: Sample | undefined, hadHd = false, hadMotion = false;
   let level = 0, pressure = 0, clear = 0, unknown = 0, stableLow = 0;
   function apply(next: number) {
     level = next;
@@ -83,7 +83,7 @@ export function galleryPlayback(changed: () => void = () => {}) {
       held.delete(camera);
       if (primary || cameras.size < 2) {
         previous = undefined;
-        hadHd = false;
+        hadHd = hadMotion = false;
         pressure = clear = unknown = stableLow = 0;
       }
       apply(cameras.size < 2 ? 0 : level);
@@ -95,14 +95,18 @@ export function galleryPlayback(changed: () => void = () => {}) {
     const current = report && [...report.values()].find(row => row.type === "inbound-rtp" &&
       row.kind === "video" && row.trackIdentifier === primary.track.id);
     if (current?.id !== previous?.id) {
-      hadHd = false;
+      hadHd = hadMotion = false;
       pressure = clear = stableLow = 0;
     }
-    let state = health(previous, current, hadHd);
+    let state = health(previous, current, hadHd, hadMotion);
+    // A stable thumbnail can release other tiles but cannot establish a new motion baseline.
+    if (state === "clear") {
+      hadMotion = true;
+      if (current?.frameHeight >= 720) hadHd = true;
+    }
     stableLow = state === "thumbnail" ? stableLow + 1 : 0;
     if (state === "thumbnail") state = stableLow >= 8 ? "clear" : "pressure";
     previous = current;
-    if (current?.frameHeight >= 720 && state === "clear") hadHd = true;
     pressure = state === "pressure" ? pressure + 1 : 0;
     clear = state === "clear" ? clear + 1 : 0;
     unknown = state === "uncertain" ? unknown + 1 : 0;

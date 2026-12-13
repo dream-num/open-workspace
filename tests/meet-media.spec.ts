@@ -414,7 +414,23 @@ test("a slow main camera yields secondary tiles while speech and presentation ke
     await control(host, "Present").click();
     const screen = viewer.getByTestId("screen").locator("video");
     await plays(screen);
-    await expect.poll(() => primary.evaluate((video: HTMLVideoElement) => video.videoHeight)).toBe(720);
+    // Keep the input HD. Chrome may downscale the delivered video under CPU pressure.
+    // Establish actual motion at the receiver before slowing the source.
+    const cameraHeight = await host.evaluate(() => {
+      const tracks = (window as unknown as { recorded: Recorded }).recorded.flatMap(item => item.tracks);
+      return tracks.find(track => track.kind === "video" && track.readyState === "live")?.getSettings().height;
+    });
+    expect(cameraHeight).toBe(720);
+    const smooth = () => expect.poll(() => primary.evaluate(async (video: HTMLVideoElement) => {
+      const presented = () => {
+        const quality = video.getVideoPlaybackQuality();
+        return quality.totalVideoFrames - quality.droppedVideoFrames;
+      };
+      const start = performance.now(), before = presented();
+      await new Promise(resolve => setTimeout(resolve, 2000));
+      return 1000 * (presented() - before) / (performance.now() - start);
+    }), { timeout: 20_000 }).toBeGreaterThanOrEqual(20);
+    await smooth();
     await hears(viewer);
     const cameras = await made(second);
     // Change the real synthetic source cadence. The receiving browser samples its own native counters.
@@ -430,6 +446,7 @@ test("a slow main camera yields secondary tiles while speech and presentation ke
     await plays(screen);
     await hears(viewer);
     await cadence(30);
+    await smooth();
     await plays(secondary);
     await plays(screen);
     expect(await made(second)).toEqual(cameras);

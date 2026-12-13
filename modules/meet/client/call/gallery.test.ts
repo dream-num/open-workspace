@@ -93,6 +93,27 @@ test("a stable thumbnail stops holding unrelated cameras but a fresh freeze inte
   assert.equal(control.paused, 0);
 });
 
+test("a smooth low-resolution primary can lose cadence without ever reaching HD", () => {
+  for (const [height, fps] of [[270, 30], [360, 15], [720, 25]]) {
+    const { control } = grid(), next = reports();
+    const play = (rate: number) => control.update(next(rate, height));
+    for (let i = 0; i < 5; i++) play(5);
+    assert.equal(control.paused, 0);
+    for (let i = 0; i < 5; i++) play(fps);
+    assert.equal(control.paused, 0);
+    play(5);
+    assert.equal(control.paused, 0);
+    play(5);
+    assert.equal(control.paused, 4);
+    play(fps);
+    play(fps);
+    assert.equal(control.paused, 0);
+    control.update();
+    for (let i = 0; i < 5; i++) play(5);
+    assert.equal(control.paused, 0);
+  }
+});
+
 test("screen playout respects an existing target and tolerates unsupported receivers", () => {
   const consumer = (receiver: object) => ({ rtpReceiver: receiver as RTCRtpReceiver });
   const receiver = { jitterBufferTarget: null as number | null };

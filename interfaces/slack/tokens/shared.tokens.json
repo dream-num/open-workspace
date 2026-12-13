@@ -1058,6 +1058,17 @@
         "hex": "#222529"
       }
     },
+    "preview-group": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.1098039,
+          0.1215686,
+          0.1372549
+        ],
+        "hex": "#1c1f23"
+      }
+    },
     "preview-control-hover": {
       "$value": {
         "colorSpace": "srgb",

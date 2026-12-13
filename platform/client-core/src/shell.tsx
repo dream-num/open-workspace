@@ -1,20 +1,23 @@
 import { documentRoute } from "@open-workspace/core/navigation";
+import { sanitizePackLayout, type InterfacePackLayout } from "@open-workspace/core/interface";
 import { isPanelPinned, PanelButtons, togglePanel, togglePanelPinned, useOpenPanel, usePanelApps, usePinnedPanels } from "./panels";
-import { ArrowLeft, ChevronRight, CircleHelp, ExternalLink, File, FolderClosed, FolderKanban, Grip, HardDrive, Pin, PinOff } from "./ui/icons";
-import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { ArrowLeft, ChevronRight, CircleHelp, ExternalLink, File, FolderClosed, FolderKanban, Grip, HardDrive, Pin, PinOff, RotateCcw } from "./ui/icons";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { ModalProps, PopoverProps } from "./overlays";
 export { PopoverPlacement, type PopoverPlacementOptions } from "./overlays/placement";
 import { isSuiteEnabled, sessionScope, useSession } from "./account";
 import { useDelegatedAdminScopes } from "./admin";
 import { administers } from "@open-workspace/core/organization";
 import { appFor, appIdentityName, appName, apps, panelLabel, turnedOff, type AppManifest } from "./apps";
+import { persistLocalLayout } from "./boot";
 import { useBrand, type BrandLink } from "./brand";
+import { callCapability } from "./capabilities";
 import { useLocale, useT } from "./i18n";
 import { composing, embedded, limited, limitedInput, NAME_LENGTH, UserText } from "./text";
 import { ancestry, can, isContainer, isTrashed, type WorkspaceFile } from "./model";
-import { arrangeNavigation, navigationGroups, type NavigationEntry } from "./navigation";
+import { arrangeNavigation, NAVIGATION_SEPARATOR, navigationGroups, type NavigationEntry } from "./navigation";
 import workspaceMark from "/favicon.svg?no-inline";
-import { currentPack, loadSkinPart } from "./interface";
+import { currentPack, loadSkinPart, useAppearance } from "./interface";
 
 /** Pieces shared by the file manager, the app home pages and the editor shell. */
 
@@ -204,6 +207,181 @@ export function useOfferedWorkspaceEntries(): LauncherEntry[] {
   ];
 }
 
+/** Resolves effective navigation rail items by applying per-pack personal pinned/hidden overrides. */
+export function resolveRailLayout(
+  offered: readonly LauncherEntry[],
+  layout: InterfacePackLayout | undefined,
+): {
+  entries: LauncherEntry[];
+  defaultIds: ReadonlySet<string>;
+  activeIds: ReadonlySet<string>;
+  customized: boolean;
+} {
+  const defaultEntries = arrangeNavigation("rail", offered).filter(
+    (entry): entry is LauncherEntry => entry !== NAVIGATION_SEPARATOR && Boolean(entry.app),
+  );
+  const defaultIds = new Set(defaultEntries.map((entry) => entry.app!.id));
+  const hiddenSet = new Set(layout?.hiddenApps ?? []);
+  const pinnedList = layout?.pinnedApps ?? [];
+  const byAppId = new Map<string, LauncherEntry>();
+  for (const entry of offered) {
+    if (entry.app && entry.app.id !== "admin") byAppId.set(entry.app.id, entry);
+  }
+  const entries: LauncherEntry[] = [];
+  const seen = new Set<string>();
+  for (const entry of defaultEntries) {
+    const id = entry.app!.id;
+    if (hiddenSet.has(id) || seen.has(id)) continue;
+    seen.add(id);
+    entries.push(entry);
+  }
+  for (const id of pinnedList) {
+    if (seen.has(id)) continue;
+    const candidate = byAppId.get(id);
+    if (!candidate) continue;
+    seen.add(id);
+    entries.push(candidate);
+  }
+  const customized = Boolean(layout?.pinnedApps?.length || layout?.hiddenApps?.length);
+  return { entries, defaultIds, activeIds: seen, customized };
+}
+
+/** Reactive per-pack rail layout state with optimistic local persistence and server sync. */
+export function useRailPinActions(offered: readonly LauncherEntry[]) {
+  const who = useSession();
+  const signedIn = Boolean(who?.principal?.workspace);
+  const { layout } = useAppearance();
+  const packId = currentPack()?.id ?? "google";
+
+  const resolved = useMemo(() => resolveRailLayout(offered, layout), [offered, layout]);
+
+  const commit = useCallback((next: InterfacePackLayout | undefined) => {
+    const clean = sanitizePackLayout(next);
+    persistLocalLayout(packId, clean);
+    if (signedIn) {
+      void callCapability("admin.appearance.update", {
+        layout: clean
+          ? { pack: packId, pinnedApps: [...(clean.pinnedApps ?? [])], hiddenApps: [...(clean.hiddenApps ?? [])] }
+          : null,
+      }).catch(() => {});
+    }
+  }, [packId, signedIn]);
+
+  const setPinned = useCallback((appId: string, pinned: boolean) => {
+    const currentPinned = new Set(layout?.pinnedApps ?? []);
+    const currentHidden = new Set(layout?.hiddenApps ?? []);
+    const isDefault = resolved.defaultIds.has(appId);
+    if (pinned) {
+      currentHidden.delete(appId);
+      if (!isDefault) currentPinned.add(appId);
+    } else {
+      currentPinned.delete(appId);
+      if (isDefault) currentHidden.add(appId);
+    }
+    commit({ pinnedApps: [...currentPinned], hiddenApps: [...currentHidden] });
+  }, [commit, layout, resolved.defaultIds]);
+
+  const togglePin = useCallback((appId: string) => {
+    setPinned(appId, !resolved.activeIds.has(appId));
+  }, [resolved.activeIds, setPinned]);
+
+  const unpin = useCallback((appId: string) => {
+    setPinned(appId, false);
+  }, [setPinned]);
+
+  const reset = useCallback(() => {
+    commit(undefined);
+  }, [commit]);
+
+  return { ...resolved, togglePin, unpin, reset };
+}
+
+export interface RailRecentItem {
+  id: string;
+  title: string;
+  href: string;
+  kind?: string;
+}
+
+const RECENT_TTL_MS = 15_000;
+const recentCache = new Map<string, { at: number; items: RailRecentItem[] }>();
+
+interface MinimalConversation {
+  id: string;
+  kind?: string;
+  name?: string;
+  people?: Array<{ id?: string; name?: string }>;
+}
+
+/** Lazily loads top recent files (Drive) or recent conversations (Chat) on rail hover with 15s caching. */
+export function useRailRecentItems(appId: string | null): { items: RailRecentItem[]; loading: boolean } {
+  const who = useSession();
+  const selfId = who?.principal?.user?.id;
+  const [state, setState] = useState<{ appId: string | null; items: RailRecentItem[]; loading: boolean }>({
+    appId: null,
+    items: [],
+    loading: false,
+  });
+
+  useEffect(() => {
+    if (appId !== "drive" && appId !== "chat") {
+      setState({ appId, items: [], loading: false });
+      return;
+    }
+    const cacheKey = `${appId}:${who?.principal?.workspace?.id ?? "local"}`;
+    const cached = recentCache.get(cacheKey);
+    if (cached && Date.now() - cached.at < RECENT_TTL_MS) {
+      setState({ appId, items: cached.items, loading: false });
+      return;
+    }
+    let live = true;
+    setState({ appId, items: cached?.items ?? [], loading: true });
+
+    const load = async (): Promise<RailRecentItem[]> => {
+      if (appId === "drive") {
+        const storage = await import("./storage");
+        const all = await storage.listFiles();
+        return all
+          .filter((file) => !isContainer(file.kind) && !isTrashed(all, file))
+          .sort((a, b) => (b.openedAt ?? b.modifiedAt) - (a.openedAt ?? a.modifiedAt))
+          .slice(0, 5)
+          .map((file) => ({ id: file.id, title: file.name, href: filePath(file), kind: file.kind }));
+      }
+      if (!who?.principal?.workspace) return [];
+      const conversations = await callCapability<MinimalConversation[]>("chat.conversation.list", {});
+      return (Array.isArray(conversations) ? conversations : [])
+        .slice(0, 5)
+        .map((conv) => {
+          const named = conv.name?.trim();
+          const others = (conv.people ?? []).filter((p) => p.id !== selfId).map((p) => p.name?.trim()).filter(Boolean);
+          const fallback = (conv.people ?? []).map((p) => p.name?.trim()).filter(Boolean);
+          const title = named
+            ? (conv.kind === "space" ? `# ${named}` : named)
+            : (others.length ? others.join(", ") : (fallback.join(", ") || conv.id));
+          return {
+            id: conv.id,
+            title,
+            href: `#/chat/c/${encodeURIComponent(conv.id)}`,
+            kind: conv.kind ?? "chat",
+          };
+        });
+    };
+
+    void load().then(
+      (items) => {
+        recentCache.set(cacheKey, { at: Date.now(), items });
+        if (live) setState({ appId, items, loading: false });
+      },
+      () => {
+        if (live) setState({ appId, items: [], loading: false });
+      },
+    );
+    return () => { live = false; };
+  }, [appId, selfId, who?.principal?.workspace]);
+
+  return { items: state.appId === appId ? state.items : [], loading: state.appId === appId && state.loading };
+}
+
 function LauncherApps({ current }: { current: string }) {
   const t = useT();
   const locale = useLocale();
@@ -213,7 +391,11 @@ function LauncherApps({ current }: { current: string }) {
   const menuPanels = panelApps.filter((app) => app.sidePanel?.defaultPinned === false || Boolean(app.sidePanel?.route));
   const brand = useBrand();
   const entries = useOfferedWorkspaceEntries();
-  const compactLauncher = currentPack()?.capabilities?.launcherStyle === "list";
+  const packCapabilities = currentPack()?.capabilities;
+  const compactLauncher = packCapabilities?.launcherStyle === "list";
+  const pinnableRail = Boolean(packCapabilities?.pinnableRail);
+  const rail = useRailPinActions(entries);
+
   const tile = (entry: LauncherEntry) => entry.app
     ? <a key={entry.id} href={appPath(entry.app)} aria-current={entry.app.id === current ? "page" : undefined}
       className={entry.app.state === "planned" ? "planned" : undefined} title={entry.app.state === "planned" ? t("workspace.planned.notYet") : undefined}>
@@ -223,6 +405,133 @@ function LauncherApps({ current }: { current: string }) {
     : entry.link && <a key={entry.id} href={entry.link.href} {...(entry.link.href.startsWith("#/") ? {} : { target: "_blank", rel: "noopener noreferrer" })}>
       <span className="apps-link-mark" aria-hidden>{[...entry.link.label.trim()][0]?.toLocaleUpperCase() ?? ""}</span><span><UserText>{entry.link.label}</UserText></span>
     </a>;
+
+  // For packs with a pinnable persistent navigation rail (e.g. Slack), show all currently unpinned overflow apps
+  // with one-click Pin toggles, plus a compact Pinned-to-sidebar section for one-click Unpin / Reset.
+  if (pinnableRail) {
+    const unpinnedApps = entries.filter(
+      (entry) =>
+        Boolean(entry.app)
+        && entry.app!.id !== "admin"
+        && (entry.app!.home || (entry.group !== "files" && !(entry.makesFiles && !entry.group)))
+        && !rail.activeIds.has(entry.app!.id),
+    );
+    const linkEntries = entries.filter((entry) => entry.type === "link");
+    const groupOrder = ["communication", "files", "workspace", "more"];
+    const unpinnedGroups: { key: string; items: LauncherEntry[] }[] = [];
+    for (const key of groupOrder) {
+      const items = unpinnedApps.filter((entry) => (entry.group ?? "more") === key);
+      if (items.length) unpinnedGroups.push({ key, items });
+    }
+    const groupTitleOf = (key: string) => {
+      const messageId = `workspace.apps.group.${key}`;
+      const label = t(messageId);
+      return label === messageId ? "" : label;
+    };
+
+    return <>
+      <div className="apps-card">
+        {unpinnedGroups.map((group) => {
+          const title = groupTitleOf(group.key);
+          return <section key={group.key} className="apps-group" aria-label={title || undefined}>
+            {title && <h3 className="apps-group-title">{title}</h3>}
+            <div className="apps-group-grid">
+              {group.items.map((entry) => {
+                const app = entry.app!;
+                const name = appName(app);
+                const pinTitle = t("workspace.interface.pinToSidebar", { name });
+                return <div key={entry.id} className="apps-pin-row">
+                  {tile(entry)}
+                  <button
+                    type="button"
+                    className="apps-pin-toggle"
+                    data-rail-pin={app.id}
+                    aria-pressed={false}
+                    aria-label={pinTitle}
+                    title={pinTitle}
+                    onClick={(event) => { event.preventDefault(); event.stopPropagation(); rail.togglePin(app.id); }}
+                  >
+                    <Pin size={15}/>
+                  </button>
+                </div>;
+              })}
+            </div>
+          </section>;
+        })}
+
+        {rail.entries.length > 0 && (
+          <section className="apps-group" aria-label={t("workspace.interface.pinnedSection")}>
+            <div className="apps-pinned-head">
+              <h3 className="apps-group-title">{t("workspace.interface.pinnedSection")}</h3>
+              {rail.customized && (
+                <button
+                  type="button"
+                  className="apps-pinned-reset"
+                  data-testid="rail-layout-reset"
+                  onClick={(event) => { event.stopPropagation(); rail.reset(); }}
+                >
+                  <RotateCcw size={12}/><span>{t("workspace.interface.resetSidebar")}</span>
+                </button>
+              )}
+            </div>
+            <div className="apps-group-grid">
+              {rail.entries.map((entry) => {
+                const app = entry.app!;
+                const name = appName(app);
+                const unpinTitle = t("workspace.interface.unpinNamed", { name });
+                return <div key={entry.id} className="apps-pinned-row">
+                  <ProductIcon kind={app.id} size={20}/>
+                  <span className="apps-pinned-label"><AppDisplayName app={app}/></span>
+                  <button
+                    type="button"
+                    className="apps-pin-toggle pinned"
+                    data-rail-pin={app.id}
+                    aria-pressed={true}
+                    aria-label={unpinTitle}
+                    title={unpinTitle}
+                    onClick={(event) => { event.preventDefault(); event.stopPropagation(); rail.togglePin(app.id); }}
+                  >
+                    <PinOff size={15}/>
+                  </button>
+                </div>;
+              })}
+            </div>
+          </section>
+        )}
+      </div>
+
+      {linkEntries.length > 0 && (
+        <div className="apps-links" role="group" aria-label={brand?.name ?? undefined}>{linkEntries.map(tile)}</div>
+      )}
+
+      {menuPanels.length > 0 && <div className="apps-panels" role="group" aria-label={t("workspace.apps.quickTools")}>
+        {menuPanels.map((app) => {
+          const panel = app.sidePanel!;
+          const Icon = panel.icon;
+          const label = panelLabel(app, locale);
+          const pinned = isPanelPinned(app);
+          const pinTitle = t(pinned ? "workspace.apps.unpinPanel" : "workspace.apps.pinPanel", { name: label });
+          return <div key={app.id} className="apps-panel-row" data-panel-menu-item={app.id}>
+            <button type="button" className="apps-panel-open" aria-pressed={openPanelId === app.id}
+              onClick={() => togglePanel(app.id)}>
+              <Icon size={20}/>
+              <span>{label}</span>
+            </button>
+            <div className="apps-panel-actions">
+              {panel.route && <a className="apps-panel-full" href={panel.route} aria-label={t("workspace.apps.openFullPage", { name: label })} title={t("workspace.apps.openFullPage", { name: label })}>
+                <ExternalLink size={16}/>
+              </a>}
+              <button type="button" className={`apps-panel-pin ${pinned ? "pinned" : ""}`} aria-pressed={pinned} aria-label={pinTitle} title={pinTitle}
+                data-panel-pin={app.id} onClick={(event) => { event.stopPropagation(); togglePanelPinned(app); }}>
+                {pinned ? <PinOff size={16}/> : <Pin size={16}/>}
+              </button>
+            </div>
+          </div>;
+        })}
+      </div>}
+    </>;
+  }
+
   const groups = navigationGroups(arrangeNavigation("launcher", entries));
   const appGroups = groups.filter((group) => group.length > 0 && group.some((entry) => entry.app));
   const linkGroups = groups.filter((group) => group.length > 0 && group.every((entry) => entry.link));

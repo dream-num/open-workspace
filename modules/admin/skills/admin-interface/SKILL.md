@@ -22,14 +22,14 @@ Open Workspace {{version}}. Use this when an organization chooses which installe
 ## Check first
 
 - `capability:admin.interface.get`: returns the organization's effective pack, default palette, lock state, `expectedVersion` values, and the deployment's `installed` interface packs.
-- `capability:admin.appearance.get`: returns the caller's personal `setting:workspace.interface.theme` (`system`, `light`, `dark`) and `setting:workspace.interface.palette`.
+- `capability:admin.appearance.get`: returns the caller's personal `setting:workspace.interface.theme` (`system`, `light`, `dark`), `setting:workspace.interface.palette`, and per-pack `setting:workspace.interface.layout` (pinned/hidden sidebar apps).
 
 ## Steps
 
 1. **Change layout pack and/or default palette:** Call `capability:admin.interface.update` with `expectedWorkspace` and:
    - `pack`: `{ value, expectedVersion }` for `setting:workspace.interface.pack` (must match an installed pack id, or `null` to inherit the deployment default).
    - `palette`: `{ value, lock, expectedVersion }` for `setting:workspace.interface.palette` (must be one of the target pack's palettes; pass a non-empty `lock` string to prevent members from overriding it, or `null` to lift the lock).
-2. **Personal appearance:** Members can change their own `setting:workspace.interface.theme` (`system`, `light`, `dark`) and unlocked `setting:workspace.interface.palette` via `capability:admin.appearance.update`.
+2. **Personal appearance & layout:** Members can change their own `setting:workspace.interface.theme` (`system`, `light`, `dark`), unlocked `setting:workspace.interface.palette`, and per-pack `setting:workspace.interface.layout` (apps pinned to or unpinned from a pack's navigation rail) via `capability:admin.appearance.update`.
 
 ## Outside the workspace
 

@@ -31,6 +31,38 @@
         "zh-CN": {
           "name": "Slack",
           "description": "常驻深色左侧导航栏、顶部居中搜索栏、齐平侧边栏、平铺聊天流与多套配色"
+        },
+        "zh-TW": {
+          "name": "Slack",
+          "description": "常駐深色左側導覽列、頂部置中搜尋列、齊平側邊欄、平鋪聊天串與多套配色"
+        },
+        "ja-JP": {
+          "name": "Slack",
+          "description": "常設ダークナビゲーションレール、上部検索バー、フラットなチャットストリーム、複数パレット"
+        },
+        "ko-KR": {
+          "name": "Slack",
+          "description": "상시 다크 탐색 레일, 상단 검색창, 플랫 채팅 스트림 및 다양한 색상 팔레트"
+        },
+        "de-DE": {
+          "name": "Slack",
+          "description": "Dauerhafte dunkle Navigationsleiste, obere Suchleiste, flacher Chat-Verlauf und Farbpaletten"
+        },
+        "fr-FR": {
+          "name": "Slack",
+          "description": "Barre de navigation sombre persistante, barre de recherche supérieure, flux de discussion plat et palettes"
+        },
+        "es-ES": {
+          "name": "Slack",
+          "description": "Barra de navegación oscura persistente, búsqueda superior, chat plano y paletas seleccionadas"
+        },
+        "pt-BR": {
+          "name": "Slack",
+          "description": "Barra lateral escura persistente, busca superior, fluxo de chat plano e paletas selecionadas"
+        },
+        "ar-SA": {
+          "name": "Slack",
+          "description": "شريط تنقل داكن دائم وشريط بحث علوي ومحادثات مسطحة ولوحات ألوان مختارة"
         }
       },
       "order": 20,

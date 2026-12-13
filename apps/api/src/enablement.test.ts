@@ -89,7 +89,8 @@ test("administration is not offered to apps over MCP until the organization open
   // a member's own effective admin standing (SR-I.2), a member's own personal Takeout (BP37), member
   // self-service file-based export imports (BP53), and member product feedback (BP82).
   const forEveryone = [
-    "admin_brand_get", "admin_brand_color_check", "admin_me",
+    "admin_appearance_get", "admin_appearance_update",
+    "admin_brand_get", "admin_brand_color_check", "admin_interface_get", "admin_me",
     "admin_export_personal_sources", "admin_export_personal_create", "admin_export_personal_list", "admin_export_personal_get", "admin_export_personal_cancel",
     "admin_feedback_get", "admin_feedback_list", "admin_feedback_submit",
     "admin_import_cancel", "admin_import_get", "admin_import_list", "admin_import_preview", "admin_import_start",

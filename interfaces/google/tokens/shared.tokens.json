@@ -180,6 +180,7 @@
     "preview-focus": {"$value": "{palette.primary.200}"},
     "preview-outline": {"$value": "{palette.neutral.500}"},
     "preview-control": {"$value": {"colorSpace": "srgb", "components": [0.1764706, 0.1843137, 0.1921569], "hex": "#2d2f31"}},
+    "preview-group": {"$value": {"colorSpace": "srgb", "components": [0.1568627, 0.1647059, 0.172549], "hex": "#282a2c"}},
     "preview-control-hover": {"$value": {"colorSpace": "srgb", "components": [0.2352941, 0.2509804, 0.2627451], "hex": "#3c4043"}},
     "preview-hover": {"$value": {"colorSpace": "srgb", "components": [0.8901961, 0.8901961, 0.8901961], "hex": "#e3e3e3", "alpha": 0.12}},
     "preview-video": {"$value": "{palette.neutral.1000}"},

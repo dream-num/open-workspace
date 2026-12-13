@@ -1245,10 +1245,12 @@ export async function compose(config: Config, available: ServerModule[] = instal
     const avatarStyle = workspace && configuration.definition(accountProfileSettings.defaultAvatarStyle)
       ? await configuration.value<AvatarStyle>(accountProfileSettings.defaultAvatarStyle, { organization: workspace })
       : undefined;
-    const effectiveInterface = await resolveEffectiveInterface(configuration, installedInterfaces, {
-      ...(workspace ? { organization: workspace } : {}),
-      ...(session.principal?.user.id ? { user: session.principal.user.id } : {}),
-    });
+    const effectiveInterface = session.principal
+      ? await resolveEffectiveInterface(configuration, installedInterfaces, {
+          ...(workspace ? { organization: workspace } : {}),
+          ...(session.principal.user.id ? { user: session.principal.user.id } : {}),
+        })
+      : undefined;
     return reply.header("Cache-Control", "no-store").send({
       ...session,
       ...(off.length ? { servicesOff: off } : {}),
@@ -1256,7 +1258,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
       ...(avatarStyle ? { defaultAvatarStyle: avatarStyle } : {}),
       ...(visible.length ? { extensions: visible } : {}),
       ...(modelsConfigured !== undefined ? { modelsConfigured } : {}),
-      interface: effectiveInterface,
+      ...(effectiveInterface ? { interface: effectiveInterface } : {}),
     });
   });
   app.get(`${API}/openapi.json`, { schema: { hide: true } }, () => app.swagger());

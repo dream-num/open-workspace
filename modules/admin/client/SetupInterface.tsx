@@ -6,10 +6,10 @@ import type { SetupStepProps } from "@open-workspace/client-core/admin";
 import { persistOrgPack } from "@open-workspace/client-core/boot";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
-import { applyPalette, currentPack, installedPackDescriptors } from "@open-workspace/client-core/interface";
+import { applyPalette, currentPack, installedPackDescriptors, useAppearance } from "@open-workspace/client-core/interface";
 import { errorText } from "@open-workspace/client-core/shell";
 import { Badge } from "@open-workspace/client-core/ui/Badge";
-import { Check, Moon, Palette } from "@open-workspace/client-core/ui/icons";
+import { Check } from "@open-workspace/client-core/ui/icons";
 import { InterfacePackHighlights, InterfacePackPreview } from "./InterfacePreview";
 import "./interface.css";
 
@@ -24,19 +24,17 @@ interface AdminInterfaceView {
 
 /**
  * First-run Setup wizard step for choosing the organization's workspace layout (platformSteps.interface, shown
- * automatically when two or more interface packs are installed). Offers realistic interactive previews with live
- * Light/Dark and palette switching for an immediate first-run "aha moment".
+ * automatically when two or more interface packs are installed). Offers realistic previews with live palette
+ * switching while following the viewer's own Light/Dark preference automatically.
  */
 export default function SetupInterface({ done, later }: SetupStepProps) {
   const t = useT();
   const locale = useLocale();
   const workspace = useSession()?.principal?.workspace?.id;
+  const previewDark = useAppearance().resolvedTheme === "dark";
   const [view, setView] = useState<AdminInterfaceView>();
   const [selectedPack, setSelectedPack] = useState("");
   const [selectedPalette, setSelectedPalette] = useState("");
-  const [previewDark, setPreviewDark] = useState(() =>
-    typeof document !== "undefined" && document.documentElement.dataset.theme === "dark",
-  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
 
@@ -102,24 +100,6 @@ export default function SetupInterface({ done, later }: SetupStepProps) {
     <div className="setup-step ad-interface-setup">
       <div className="ad-interface-setup-top">
         <span className="setup-scope">{t("admin.setup.interface.scopeBadge")}</span>
-        <div className="ad-interface-mode-toggle" role="group" aria-label={t("admin.interface.previewMode")}>
-          <button
-            type="button"
-            className={!previewDark ? "active" : undefined}
-            aria-pressed={!previewDark}
-            onClick={() => setPreviewDark(false)}
-          >
-            <Palette size={14}/><span>{t("admin.interface.previewLight")}</span>
-          </button>
-          <button
-            type="button"
-            className={previewDark ? "active" : undefined}
-            aria-pressed={previewDark}
-            onClick={() => setPreviewDark(true)}
-          >
-            <Moon size={14}/><span>{t("admin.interface.previewDark")}</span>
-          </button>
-        </div>
       </div>
 
       <h1>{t("admin.setup.interface.title")}</h1>

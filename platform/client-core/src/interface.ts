@@ -1,4 +1,4 @@
-import type { InstalledInterfaceMeta, InterfacePaletteMeta, InterfaceThemeMode } from "@open-workspace/core/interface";
+import type { InstalledInterfaceMeta, InterfacePackLayout, InterfacePaletteMeta, InterfaceThemeMode } from "@open-workspace/core/interface";
 import { useSyncExternalStore, type ComponentType } from "react";
 import type { CommandCatalog, EditorArrangement } from "./ui/arrange";
 import type { AppShellProps, EditorFrameProps, HomeFrameProps, PageSurfaceProps, ShellBarFrameProps } from "./frames/places";
@@ -35,6 +35,8 @@ export interface InterfacePackCapabilities {
   defaultStartPage?: string;
   /** Where a page's primary sidebar creation action sits ("fab" at top of sidebar in Google; "header" as a compact icon button beside the sidebar title in Slack). */
   sidebarActionStyle?: "fab" | "header";
+  /** Whether the pack's persistent navigation rail supports user-customizable pinned/unpinned apps stored per pack. */
+  pinnableRail?: boolean;
 }
 
 /** One built-in color palette offered by an interface pack (`:root[data-palette="<id>"]`). */
@@ -267,12 +269,14 @@ export interface AppearanceSnapshot {
   readonly resolvedTheme: "light" | "dark";
   readonly palette: string;
   readonly paletteLocked: boolean;
+  readonly layout?: InterfacePackLayout;
 }
 
 let activeThemeMode: InterfaceThemeMode = "system";
 let activeResolvedTheme: "light" | "dark" = "light";
 let activePalette = "default";
 let activePaletteLocked = false;
+let activeLayout: InterfacePackLayout | undefined;
 let appearanceSnapshot: AppearanceSnapshot = {
   theme: activeThemeMode,
   resolvedTheme: activeResolvedTheme,
@@ -289,6 +293,7 @@ function emitAppearance() {
     resolvedTheme: activeResolvedTheme,
     palette: activePalette,
     paletteLocked: activePaletteLocked,
+    ...(activeLayout ? { layout: activeLayout } : {}),
   };
   for (const listener of appearanceListeners) listener();
 }
@@ -376,6 +381,12 @@ export function applyPalette(
   emitAppearance();
 }
 
+/** Applies personal per-pack layout preferences (e.g. pinned/hidden rail apps) reactively without remounting. */
+export function applyLayout(layout: InterfacePackLayout | undefined): void {
+  activeLayout = layout;
+  emitAppearance();
+}
+
 /** Follow the device theme unless the embedding page has already chosen a theme. */
 export function followSystemTheme(root = document.documentElement) {
   if (root.hasAttribute("data-theme")) {
@@ -402,6 +413,7 @@ export function resetInterfaceForTests(): void {
   activeResolvedTheme = "light";
   activePalette = "default";
   activePaletteLocked = false;
+  activeLayout = undefined;
   if (systemMediaQuery && systemMediaListener) {
     systemMediaQuery.removeEventListener("change", systemMediaListener);
     systemMediaQuery = undefined;

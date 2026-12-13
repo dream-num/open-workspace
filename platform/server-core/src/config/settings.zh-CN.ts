@@ -71,6 +71,10 @@ export default {
     label: "配色方案",
     description: "当前界面包内置的配色方案（例如 blue、slate、emerald、plum）。组织管理员可设置组织默认配色并按需锁定。",
   },
+  "workspace.interface.layout": {
+    label: "个人界面布局",
+    description: "按界面包 ID 区分存储的个人布局偏好 JSON（例如固定到左侧导航栏或从导航栏取消固定的应用）。",
+  },
   "workspace.bus": {
     label: "总线",
     description: "单机默认使用内存总线。集群共用 Redis 或兼容的 Valkey 服务，地址以 redis:// 或 rediss:// 开头。多个节点以逗号分隔。地址可能包含密码。",

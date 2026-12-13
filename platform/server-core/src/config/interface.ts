@@ -1,5 +1,13 @@
 import { WorkspaceError } from "@open-workspace/core/errors";
-import { interfaceThemeModes, type EffectiveInterface, type InstalledInterfaceMeta, type InterfaceThemeMode } from "@open-workspace/core/interface";
+import {
+  INTERFACE_PACK_ID_PATTERN,
+  interfaceThemeModes,
+  parseInterfaceLayoutPreferences,
+  sanitizeInterfaceLayoutPreferences,
+  type EffectiveInterface,
+  type InstalledInterfaceMeta,
+  type InterfaceThemeMode,
+} from "@open-workspace/core/interface";
 import { token } from "../module.ts";
 import type { ConfigContext, ConfigReader } from "./service.ts";
 import type { ServerConfigDefinition } from "./values.ts";
@@ -17,11 +25,12 @@ export const interfaceKeys = {
   pack: "workspace.interface.pack",
   theme: "workspace.interface.theme",
   palette: "workspace.interface.palette",
+  layout: "workspace.interface.layout",
 } as const;
 
 export const isInterfaceKey = (key: string) => key.startsWith("workspace.interface.");
 
-export const PACK_ID_PATTERN = /^[a-z0-9-]+$/;
+export const PACK_ID_PATTERN = INTERFACE_PACK_ID_PATTERN;
 
 /** Pure-data list of interface packs installed in this deployment, provided by `apps/api/src/server.ts`. */
 export const INSTALLED_INTERFACES = token<readonly InstalledInterfaceMeta[]>(
@@ -78,6 +87,28 @@ export const interfaceSettings: ServerConfigDefinition[] = [
       return id;
     },
   },
+  {
+    key: interfaceKeys.layout,
+    version: 1,
+    type: "string",
+    default: "{}",
+    scopes: ["user"],
+    effect: "live",
+    label: "Personal interface layout",
+    description: "Per-pack personal layout preferences serialized as JSON keyed by interface pack id (for example apps pinned to or unpinned from a pack's navigation rail).",
+    normalize(value) {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(String(value).trim());
+      } catch {
+        throw new WorkspaceError("invalid_input", "workspace.interface.layout must be valid JSON.");
+      }
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new WorkspaceError("invalid_input", "workspace.interface.layout must be a JSON object keyed by interface pack id.");
+      }
+      return JSON.stringify(sanitizeInterfaceLayoutPreferences(parsed));
+    },
+  },
 ];
 
 /** Picks a valid installed pack id, falling back to the first installed pack when the configured id is not installed. */
@@ -103,16 +134,17 @@ export function resolvePackPalette(
   return pack.palettes.some((entry) => entry.id === configured) ? configured : fallback;
 }
 
-/** Resolves the effective interface pack, theme, and palette (plus lock flag) for an organization and optional user. */
+/** Resolves the effective interface pack, theme, palette (plus lock flag), and personal pack layout for an organization and optional user. */
 export async function resolveEffectiveInterface(
   reader: ConfigReader,
   installed: readonly InstalledInterfaceMeta[],
   at: ConfigContext,
 ): Promise<EffectiveInterface> {
-  const [packSetting, themeSetting, paletteSetting] = await Promise.all([
+  const [packSetting, themeSetting, paletteSetting, layoutSetting] = await Promise.all([
     reader.resolve(interfaceKeys.pack, at),
     reader.resolve(interfaceKeys.theme, at),
     reader.resolve(interfaceKeys.palette, at),
+    reader.resolve(interfaceKeys.layout, at),
   ]);
   const packMeta = resolveInstalledPack(typeof packSetting.value === "string" ? packSetting.value : undefined, installed);
   const pack = packMeta?.id ?? (typeof packSetting.value === "string" ? packSetting.value : "google");
@@ -120,5 +152,13 @@ export async function resolveEffectiveInterface(
   const theme: InterfaceThemeMode = rawTheme === "light" || rawTheme === "dark" || rawTheme === "system" ? rawTheme : "system";
   const palette = resolvePackPalette(typeof paletteSetting.value === "string" ? paletteSetting.value : undefined, packMeta);
   const paletteLocked = Boolean(paletteSetting.locked && paletteSetting.locked.by !== "user");
-  return { pack, theme, palette, ...(paletteLocked ? { paletteLocked: true } : {}) };
+  const layouts = parseInterfaceLayoutPreferences(layoutSetting.value);
+  const packLayout = layouts[pack];
+  return {
+    pack,
+    theme,
+    palette,
+    ...(paletteLocked ? { paletteLocked: true } : {}),
+    ...(packLayout ? { layout: packLayout } : {}),
+  };
 }

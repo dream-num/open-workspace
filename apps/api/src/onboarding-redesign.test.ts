@@ -303,6 +303,7 @@ for (const engine of ENGINES) {
       platformSteps.speech,
       platformSteps.features,
       platformSteps.starterPack,
+      platformSteps.interface,
       platformSteps.agent,
     ];
     assert.deepEqual((before.body.steps as { id: string }[]).map((step) => step.id), expectedIds);
@@ -316,7 +317,7 @@ for (const engine of ENGINES) {
     assert.deepEqual(mcpView.body, httpView);
 
     assert.deepEqual(httpView.steps.map((step) => step.id), expectedIds);
-    assert.deepEqual(httpView.steps.map((step) => step.order), [10, 20, 25, 30, 35, 40]);
+    assert.deepEqual(httpView.steps.map((step) => step.order), [10, 20, 25, 30, 35, 37, 40]);
 
     const byId = new Map<string, SetupStepView>(httpView.steps.map((step) => [step.id, step]));
     assert.equal(byId.get(platformSteps.administrator)!.scope, "deployment");
@@ -324,6 +325,7 @@ for (const engine of ENGINES) {
     assert.equal(byId.get(platformSteps.speech)!.scope, "deployment");
     assert.equal(byId.get(platformSteps.features)!.scope, "organization");
     assert.equal(byId.get(platformSteps.starterPack)!.scope, "organization");
+    assert.equal(byId.get(platformSteps.interface)!.scope, "organization");
     assert.equal(byId.get(platformSteps.agent)!.scope, "personal");
 
     // Verify speech step title and capabilities include in-place connectspeech.
@@ -337,7 +339,7 @@ for (const engine of ENGINES) {
     const ownerView = await ws.ok<SetupView>("admin.setup.get", {}, orgOwner);
     assert.deepEqual(
       ownerView.steps.map((step) => step.id),
-      [platformSteps.administrator, platformSteps.features, platformSteps.starterPack, platformSteps.agent],
+      [platformSteps.administrator, platformSteps.features, platformSteps.starterPack, platformSteps.interface, platformSteps.agent],
     );
   });
 

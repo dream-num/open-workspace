@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Avatar } from "@open-workspace/client-core/AccountMenu";
 import { useT } from "@open-workspace/client-core/i18n";
 import { forgetCards } from "@open-workspace/client-core/people/directory";
@@ -124,6 +124,10 @@ export function FormerMembersPanel({ onRestored, onCountChange }: {
   const date = useDate();
   const reader = useReader();
   const refusal = useRefusal();
+  const refusalRef = useRef(refusal);
+  refusalRef.current = refusal;
+  const onCountChangeRef = useRef(onCountChange);
+  onCountChangeRef.current = onCountChange;
 
   const [query, setQuery] = useState("");
   const [list, setList] = useState<FormerMemberEntry[]>();
@@ -161,11 +165,11 @@ export function FormerMembersPanel({ onRestored, onCountChange }: {
       setList(answer.members);
       setTotal(answer.total);
       setShowAvatar(answer.showAvatar);
-      if (!searchText.trim()) onCountChange?.(answer.total);
+      if (!searchText.trim()) onCountChangeRef.current?.(answer.total);
     } catch (error: unknown) {
-      setFailure(refusal(error));
+      setFailure(refusalRef.current(error));
     }
-  }, [onCountChange, refusal]);
+  }, []);
 
   useEffect(() => {
     void loadSetting();

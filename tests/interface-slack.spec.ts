@@ -108,15 +108,24 @@ test.describe("U9: Slack interface pack", () => {
     await expect(rail.getByRole("link", { name: "Sites", exact: true })).toBeVisible();
     await expect(page.getByTestId("slack-topbar-admin")).toBeVisible();
 
-    await page.getByRole("button", { name: "Create", exact: true }).click();
-    const createPopup = page.locator(".popover.ow-slack-create .popover-items");
-    await expect(createPopup).toBeVisible();
-    const createBox = await createPopup.boundingBox();
-    expect(createBox!.x).toBeGreaterThanOrEqual(70);
-    await expect(createPopup.getByRole("link", { name: /Document/ })).toBeVisible();
-    await expect(createPopup.getByRole("link", { name: /Spreadsheet/ })).toBeVisible();
-    await page.keyboard.press("Escape");
+    // Rail footer holds ONLY Apps (`···`) and Avatar (zero global `+` button or appearance toggle in footer).
+    const railFoot = page.getByTestId("slack-rail-foot");
+    await expect(railFoot.locator(".popover > .popover-trigger")).toHaveCount(2);
+    await expect(railFoot.locator(".ow-theme-popover")).toHaveCount(0);
 
+    // Hovering Drive on the rail opens the Slack-style hover flyout with Quick Create, Recent files, and Unpin.
+    await rail.getByRole("link", { name: "Drive", exact: true }).hover();
+    const driveFlyout = page.getByTestId("slack-rail-flyout-drive");
+    await expect(driveFlyout).toBeVisible();
+    const flyoutBox = await driveFlyout.boundingBox();
+    expect(flyoutBox!.x).toBeGreaterThanOrEqual(70);
+    await expect(driveFlyout.getByRole("link", { name: /Document/ })).toBeVisible();
+    await expect(driveFlyout.getByRole("link", { name: /Spreadsheet/ })).toBeVisible();
+    await expect(driveFlyout.getByTestId("rail-flyout-unpin-drive")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(driveFlyout).toHaveCount(0);
+
+    // `··· More` shows unpinned overflow apps with Pin toggles + Pinned-to-sidebar section for Unpin / Reset.
     await page.getByLabel("Apps").click();
     const morePopup = page.locator(".popover.apps .popover-items");
     await expect(morePopup).toBeVisible();
@@ -131,7 +140,17 @@ test.describe("U9: Slack interface pack", () => {
     await expect(morePopup.getByRole("link", { name: "Docs", exact: true })).toHaveCount(0);
     await expect(morePopup.getByRole("link", { name: "Sheets", exact: true })).toHaveCount(0);
     await expect(morePopup.getByRole("link", { name: "Slides", exact: true })).toHaveCount(0);
+
+    // Pin Decisions from `··· More`, verify it appears on the rail and persists across reload, then unpin via hover flyout.
+    await morePopup.locator('[data-rail-pin="decisions"]').click();
+    await expect(rail.getByRole("link", { name: "Decisions", exact: true })).toBeVisible();
     await page.keyboard.press("Escape");
+    await page.reload();
+    await expect(page.getByTestId("slack-rail").getByRole("link", { name: "Decisions", exact: true })).toBeVisible();
+    await page.getByTestId("slack-rail").getByRole("link", { name: "Decisions", exact: true }).hover();
+    await expect(page.getByTestId("rail-flyout-unpin-decisions")).toBeVisible();
+    await page.getByTestId("rail-flyout-unpin-decisions").click();
+    await expect(page.getByTestId("slack-rail").getByRole("link", { name: "Decisions", exact: true })).toHaveCount(0);
 
     // S1 Chat + flat message presentation (`chat.message: "flat"`)
     await page.goto("/?pack=slack#/chat");

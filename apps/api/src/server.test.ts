@@ -111,7 +111,10 @@ test("the host starts without Office and Drive, and offers what it has (AT-25)",
     const response = await server.app.inject({ method, url, payload });
     return { status: response.statusCode, body: response.json() };
   };
-  assert.deepEqual(await call("GET", "/workspace-api/server"), { status: 200, body: { ok: true, modules: {} } });
+  assert.deepEqual(await call("GET", "/workspace-api/server"), {
+    status: 200,
+    body: { ok: true, modules: {}, interface: { pack: "google", defaultPalette: "default", installed: ["google", "slack"] } },
+  });
   assert.equal((await call("GET", "/workspace-api/session")).body.principal.user.id, "local-user");
   const catalog = await call("GET", "/workspace-api/capabilities");
   assert.deepEqual(catalog.body.map((entry: { id: string; availability: { state: string } }) => `${entry.id} ${entry.availability.state}`),

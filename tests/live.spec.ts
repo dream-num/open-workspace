@@ -101,6 +101,7 @@ test("a page that lost its connection resumes after the last event it received, 
   const topics = [
     "admin.brand.*",
     "admin.emergencystop.changed",
+    "admin.interface.changed",
     "copilot.agent.changed",
     "copilot.agent.conversation.changed",
     "drive.approval.completed",

@@ -186,8 +186,8 @@
 .mc-banner { padding: 8px 16px; background: var(--ow-color-preview-control-hover); color: var(--ow-color-on-preview-stage); text-align: center; }
 .mc-banner-warn { background: var(--ow-color-on-error-container); }
 .mc-sound { margin-inline-start: 12px; border: 0; background: transparent; color: var(--ow-palette-primary-200); font-weight: 500 !important; }
-/* While presenting: a pill 36px high on var(--ow-color-preview-control), and "Stop presenting" 32px high on var(--ow-palette-primary-200). */
-.mc-sharing { align-self: center; display: flex; flex: none; align-items: center; gap: 16px; height: 36px; margin-top: 8px; padding: 0 2px 0 16px; border-radius: 18px; background: var(--ow-color-preview-control); color: var(--ow-palette-neutral-200); }
+/* While presenting: a pill 36px high on var(--ow-color-preview-group), and "Stop presenting" 32px high on var(--ow-palette-primary-200). */
+.mc-sharing { align-self: center; display: flex; flex: none; align-items: center; gap: 16px; height: 36px; margin-top: 8px; padding: 0 2px 0 16px; border-radius: 18px; background: var(--ow-color-preview-group); color: var(--ow-palette-neutral-200); }
 .mc-sharing button { height: 32px; padding: 0 16px; border: 0; border-radius: 16px; background: var(--ow-palette-primary-200); color: var(--ow-palette-primary-800); font-weight: 500 !important; }
 .mc-recording { position: absolute; z-index: 5; top: 16px; left: 16px; display: flex; align-items: center; gap: 6px; padding: 4px 12px; border-radius: 16px; background: var(--ow-color-error); color: var(--ow-palette-neutral-0); font-weight: 500; }
 .mc-stage { position: relative; display: flex; flex: 1; min-height: 0; gap: 16px; padding: 16px 16px 0; }
@@ -263,10 +263,10 @@
 .mc-round { width: 48px; border-radius: 50%; background: var(--ow-color-preview-control); }
 .mc-button:hover:not(:disabled), .mc-round:hover:not(:disabled) { background: var(--ow-color-preview-outline); }
 .mc-button.off { background: var(--ow-color-error); color: var(--ow-palette-neutral-0); }
-/* The audio and video groups: an 88×48 "^" settings half on var(--ow-color-preview-control), the 48×48 control joined at its right end (docs/ui/meet.md, Control bar). */
-.mc-group { position: relative; width: 88px; height: 48px; border-radius: 24px; background: var(--ow-color-preview-control); }
+/* The audio and video groups: an 88×48 "^" settings half on var(--ow-color-preview-group), the 48×48 control joined at its right end (docs/ui/meet.md, Control bar). */
+.mc-group { position: relative; width: 88px; height: 48px; border-radius: 24px; background: var(--ow-color-preview-group); }
 .mc-group > .mc-button { position: absolute; top: 0; right: 0; width: 48px; border-radius: 24px; }
-.mc-settings { display: flex; align-items: center; width: 40px; height: 48px; padding: 0 0 0 10px; border: 0; border-radius: 24px 0 0 24px; background: var(--ow-color-preview-control); color: var(--ow-palette-neutral-200); }
+.mc-settings { display: flex; align-items: center; width: 40px; height: 48px; padding: 0 0 0 10px; border: 0; border-radius: 24px 0 0 24px; background: var(--ow-color-preview-group); color: var(--ow-palette-neutral-200); }
 .mc-settings:hover:not(:disabled) { background: var(--ow-color-preview-control-hover); }
 .mc-group .mc-menu { position: absolute; bottom: 56px; inset-inline: 0 auto; transform: none; z-index: 30; min-width: 280px; max-width: 360px; padding: 8px 0; border-radius: var(--ow-radius-12); background: var(--ow-color-surface); color: var(--ow-color-on-surface); box-shadow: var(--ow-elevation-menu); }
 .mc-menu h3 { margin: 0; padding: 8px 16px 4px; font-size: var(--ow-font-size-12); font-weight: var(--ow-font-weight-medium); line-height: var(--ow-font-line-16); color: var(--ow-color-on-surface-variant); }

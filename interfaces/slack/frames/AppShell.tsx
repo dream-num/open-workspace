@@ -1,15 +1,41 @@
-import { useCallback, useEffect, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type MouseEvent } from "react";
 import { appName, type AppManifest } from "@open-workspace/client-core/apps";
 import { useBrand } from "@open-workspace/client-core/brand";
 import { useFormFactor } from "@open-workspace/client-core/form-factor";
 import type { AppShellProps } from "@open-workspace/client-core/frames/places";
 import { setAppShellElement, ShellSlot, syncOuterFrameInsets } from "@open-workspace/client-core/frames/shell-store";
 import { useT } from "@open-workspace/client-core/i18n";
-import { arrangeNavigation, NAVIGATION_SEPARATOR } from "@open-workspace/client-core/navigation";
-import { appPath, Popover, PopoverPlacement, useOfferedWorkspaceEntries, WorkspaceMark, type LauncherEntry } from "@open-workspace/client-core/shell";
-import { ClipboardList, File, FileText, FolderClosed, Menu, MessageSquarePlus, Plus, Presentation, SquareSplitHorizontal, Table, X } from "@open-workspace/client-core/ui/icons";
+import {
+  appPath,
+  PopoverPlacement,
+  ProductIcon,
+  useOfferedWorkspaceEntries,
+  useRailPinActions,
+  useRailRecentItems,
+  WorkspaceMark,
+  type LauncherEntry,
+} from "@open-workspace/client-core/shell";
+import {
+  AtSign,
+  CalendarDays,
+  ClipboardList,
+  File,
+  FileText,
+  FolderClosed,
+  ListChecks,
+  Menu,
+  MessageSquare,
+  PinOff,
+  Presentation,
+  SquareSplitHorizontal,
+  Star,
+  Table,
+  X,
+} from "@open-workspace/client-core/ui/icons";
 
 const FILE_RAIL_COLLAPSED_KEY = "ow.slack.fileRailCollapsed";
+const FLYOUT_OPEN_DELAY_MS = 130;
+const FLYOUT_CLOSE_DELAY_MS = 180;
 
 function readCollapsedPreference(): boolean {
   try {
@@ -33,7 +59,21 @@ function RailLabel({ app }: { app: AppManifest }) {
   return <>{appName(app)}</>;
 }
 
-function RailItem({ entry, active, onSelect }: { entry: LauncherEntry; active: boolean; onSelect?: () => void }) {
+function RailItem({
+  entry,
+  active,
+  onSelect,
+  onHoverStart,
+  onHoverEnd,
+  onContextOpen,
+}: {
+  entry: LauncherEntry;
+  active: boolean;
+  onSelect?: () => void;
+  onHoverStart?: (entry: LauncherEntry, anchor: HTMLElement) => void;
+  onHoverEnd?: () => void;
+  onContextOpen?: (entry: LauncherEntry, anchor: HTMLElement) => void;
+}) {
   const app = entry.app;
   if (!app) return null;
   const Icon = app.icon ?? File;
@@ -44,7 +84,14 @@ function RailItem({ entry, active, onSelect }: { entry: LauncherEntry; active: b
       href={appPath(app)}
       aria-current={active ? "page" : undefined}
       title={label}
+      data-rail-app={app.id}
       onClick={onSelect}
+      onMouseEnter={onHoverStart ? (event) => onHoverStart(entry, event.currentTarget) : undefined}
+      onMouseLeave={onHoverEnd}
+      onContextMenu={onContextOpen ? (event: MouseEvent<HTMLAnchorElement>) => {
+        event.preventDefault();
+        onContextOpen(entry, event.currentTarget);
+      } : undefined}
     >
       <span className="ow-slack-rail-tile" aria-hidden>
         <Icon size={20} filled={active}/>
@@ -54,67 +101,140 @@ function RailItem({ entry, active, onSelect }: { entry: LauncherEntry; active: b
   );
 }
 
-interface CreateItem {
+interface QuickAction {
   id: string;
   href: string;
-  icon: typeof Plus;
-  color: string;
-  title: string;
-  desc: string;
+  label: string;
+  icon: typeof File;
+  productKind?: string;
 }
 
-function RailCreateMenu({ offered }: { offered: readonly LauncherEntry[] }) {
+function RailHoverFlyout({
+  entry,
+  top,
+  offered,
+  onEnter,
+  onLeave,
+  onClose,
+  onUnpin,
+}: {
+  entry: LauncherEntry;
+  top: number;
+  offered: readonly LauncherEntry[];
+  onEnter: () => void;
+  onLeave: () => void;
+  onClose: () => void;
+  onUnpin: (appId: string) => void;
+}) {
   const t = useT();
-  const [open, setOpen] = useState(false);
-  const byId = new Map(offered.filter((entry) => entry.app).map((entry) => [entry.app!.id, entry.app!]));
-  const items: CreateItem[] = [];
-  const push = (
-    id: string,
-    href: string,
-    icon: typeof Plus,
-    title: string,
-    desc: string,
-  ) => {
-    const app = byId.get(id);
-    if (app) items.push({ id, href, icon, color: app.color, title, desc });
-  };
-  push("chat", "#/chat", MessageSquarePlus, t("workspace.interface.createMessage"), t("workspace.interface.createMessageDesc"));
-  push("doc", "#/doc", FileText, t("workspace.interface.createDoc"), t("workspace.interface.createDocDesc"));
-  push("sheet", "#/sheet", Table, t("workspace.interface.createSheet"), t("workspace.interface.createSheetDesc"));
-  push("slide", "#/slide", Presentation, t("workspace.interface.createSlide"), t("workspace.interface.createSlideDesc"));
-  push("forms", "#/forms", ClipboardList, t("workspace.interface.createForm"), t("workspace.interface.createFormDesc"));
-  push("drive", "#/files", FolderClosed, t("workspace.interface.createFiles"), t("workspace.interface.createFilesDesc"));
-  if (items.length === 0) return null;
+  const app = entry.app;
+  const { items: recentItems, loading: recentLoading } = useRailRecentItems(app?.id ?? null);
+  if (!app) return null;
+
+  const byId = new Map(offered.filter((item) => item.app).map((item) => [item.app!.id, item.app!]));
+  const name = appName(app);
+  const actions: QuickAction[] = [];
+
+  if (app.id === "drive" || app.home) {
+    if (byId.has("doc")) actions.push({ id: "doc", href: "#/doc", label: t("workspace.interface.createDoc"), icon: FileText, productKind: "doc" });
+    if (byId.has("sheet")) actions.push({ id: "sheet", href: "#/sheet", label: t("workspace.interface.createSheet"), icon: Table, productKind: "sheet" });
+    if (byId.has("slide")) actions.push({ id: "slide", href: "#/slide", label: t("workspace.interface.createSlide"), icon: Presentation, productKind: "slide" });
+    if (byId.has("forms")) actions.push({ id: "forms", href: "#/forms", label: t("workspace.interface.createForm"), icon: ClipboardList, productKind: "forms" });
+    actions.push({ id: "files", href: "#/files", label: t("workspace.interface.createFiles"), icon: FolderClosed, productKind: "drive" });
+  } else if (app.id === "chat") {
+    actions.push({ id: "chat-home", href: "#/chat", label: t("workspace.interface.chatHome"), icon: MessageSquare });
+    actions.push({ id: "chat-mentions", href: "#/chat/mentions", label: t("workspace.interface.chatMentions"), icon: AtSign });
+    actions.push({ id: "chat-starred", href: "#/chat/starred", label: t("workspace.interface.chatStarred"), icon: Star });
+  } else if (app.id === "calendar") {
+    actions.push({ id: "cal-open", href: "#/calendar", label: t("workspace.interface.openApp", { name }), icon: CalendarDays });
+    if (byId.has("tasks")) {
+      actions.push({ id: "tasks-open", href: "#/tasks", label: t("workspace.interface.openApp", { name: appName(byId.get("tasks")!) }), icon: ListChecks });
+    }
+  } else {
+    actions.push({ id: "open", href: appPath(app), label: t("workspace.interface.openApp", { name }), icon: app.icon ?? File });
+  }
+
+  const showRecent = app.id === "drive" || app.home || app.id === "chat";
+  const recentLabel = app.id === "chat" ? t("workspace.interface.recentChats") : t("workspace.interface.recentFiles");
+  const clampedTop = typeof window !== "undefined"
+    ? Math.max(44, Math.min(top, window.innerHeight - (showRecent ? 320 : 180)))
+    : top;
+
   return (
-    <Popover
-      className="ow-slack-create"
-      label={t("workspace.interface.create")}
-      icon={open ? <X size={18}/> : <Plus size={20}/>}
-      onOpenChange={setOpen}
+    <div
+      className="ow-slack-flyout"
+      style={{ top: clampedTop } as CSSProperties}
+      role="dialog"
+      aria-label={name}
+      data-testid={`slack-rail-flyout-${app.id}`}
+      onMouseEnter={onEnter}
+      onMouseLeave={onLeave}
     >
-      <div className="ow-slack-create-head">{t("workspace.interface.create")}</div>
-      {items.map((item) => {
-        const Icon = item.icon;
-        return (
-          <a key={item.id} className="ow-slack-create-item" href={item.href}>
-            <span className="ow-slack-create-icon" style={{ "--product": item.color } as CSSProperties} aria-hidden>
-              <Icon size={18}/>
-            </span>
-            <span className="ow-slack-create-text">
-              <span className="ow-slack-create-title">{item.title}</span>
-              <span className="ow-slack-create-desc">{item.desc}</span>
-            </span>
-          </a>
-        );
-      })}
-    </Popover>
+      <div className="ow-slack-flyout-head">
+        <ProductIcon kind={app.id} size={20}/>
+        <span><RailLabel app={app}/></span>
+      </div>
+
+      <div className="ow-slack-flyout-section">
+        {(app.id === "drive" || app.home) && (
+          <div className="ow-slack-flyout-label">{t("workspace.interface.quickNew")}</div>
+        )}
+        <div className="ow-slack-flyout-list">
+          {actions.map((action) => {
+            const ActionIcon = action.icon;
+            return (
+              <a key={action.id} className="ow-slack-flyout-link" href={action.href} onClick={onClose}>
+                {action.productKind
+                  ? <ProductIcon kind={action.productKind} size={16}/>
+                  : <ActionIcon size={16}/>}
+                <span>{action.label}</span>
+              </a>
+            );
+          })}
+        </div>
+      </div>
+
+      {showRecent && (
+        <div className="ow-slack-flyout-section">
+          <div className="ow-slack-flyout-label">{recentLabel}</div>
+          <div className="ow-slack-flyout-list">
+            {recentItems.length > 0 ? recentItems.map((item) => (
+              <a key={item.id} className="ow-slack-flyout-link" href={item.href} onClick={onClose}>
+                {app.id === "chat"
+                  ? <MessageSquare size={15}/>
+                  : <ProductIcon kind={item.kind ?? "doc"} size={16}/>}
+                <span>{item.title}</span>
+              </a>
+            )) : (
+              <span className="ow-slack-flyout-empty">
+                {recentLoading ? "…" : t("workspace.interface.noRecent")}
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+
+      <div className="ow-slack-flyout-foot">
+        <button
+          type="button"
+          className="ow-slack-flyout-unpin"
+          data-testid={`rail-flyout-unpin-${app.id}`}
+          onClick={() => { onUnpin(app.id); onClose(); }}
+        >
+          <PinOff size={14}/>
+          <span>{t("workspace.interface.unpinFromSidebar")}</span>
+        </button>
+      </div>
+    </div>
   );
 }
 
 /**
  * Slack-style persistent outer workspace shell (U9, docs/ui/slack/shell.md):
- * - Full-width 40px top bar hosting the active page's `barSearch`, `panels`, `status`, and `help`
- * - Persistent 70px left navigation rail with monochrome icons, workspace mark, and `theme` / `apps` / `account` foot
+ * - Full-width 40px top bar hosting the active page's `barSearch`, `panels`, `status`, Admin, and `help`
+ * - Persistent 70px left navigation rail with scrollable custom-scrollbar monochrome hubs, contextual hover flyouts
+ *   for quick creation & recent items, per-pack DB-persisted Pin/Unpin, and a fixed bottom footer holding ONLY
+ *   `apps` (`··· More`) and `account` (Avatar)
  * - Collapsible rail in `file` mode with device-local persistence
  * - Independent 6px-rounded `aside` card (`PanelHost`) separated by a 4px chrome gutter
  * - Phone drawer at <= 767px and zero chrome in `immersive` mode
@@ -127,7 +247,6 @@ export function AppShell({
   status,
   help,
   apps,
-  theme,
   account,
   aside,
   overlays,
@@ -142,6 +261,49 @@ export function AppShell({
 
   const [fileRailCollapsed, setFileRailCollapsed] = useState(readCollapsedPreference);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [flyout, setFlyout] = useState<{ entry: LauncherEntry; top: number } | null>(null);
+  const openTimerRef = useRef<number | undefined>(undefined);
+  const closeTimerRef = useRef<number | undefined>(undefined);
+
+  const clearFlyoutTimers = useCallback(() => {
+    if (openTimerRef.current !== undefined) { window.clearTimeout(openTimerRef.current); openTimerRef.current = undefined; }
+    if (closeTimerRef.current !== undefined) { window.clearTimeout(closeTimerRef.current); closeTimerRef.current = undefined; }
+  }, []);
+
+  const closeFlyout = useCallback(() => {
+    clearFlyoutTimers();
+    setFlyout(null);
+  }, [clearFlyoutTimers]);
+
+  const scheduleFlyoutOpen = useCallback((entry: LauncherEntry, anchor: HTMLElement) => {
+    clearFlyoutTimers();
+    const top = anchor.getBoundingClientRect().top;
+    // If a flyout is already open, switch immediately between hubs for snappy Slack-like feel.
+    if (flyout) {
+      setFlyout({ entry, top });
+      return;
+    }
+    openTimerRef.current = window.setTimeout(() => {
+      openTimerRef.current = undefined;
+      setFlyout({ entry, top });
+    }, FLYOUT_OPEN_DELAY_MS);
+  }, [clearFlyoutTimers, flyout]);
+
+  const openFlyoutNow = useCallback((entry: LauncherEntry, anchor: HTMLElement) => {
+    clearFlyoutTimers();
+    setFlyout({ entry, top: anchor.getBoundingClientRect().top });
+  }, [clearFlyoutTimers]);
+
+  const scheduleFlyoutClose = useCallback(() => {
+    if (openTimerRef.current !== undefined) { window.clearTimeout(openTimerRef.current); openTimerRef.current = undefined; }
+    if (closeTimerRef.current !== undefined) window.clearTimeout(closeTimerRef.current);
+    closeTimerRef.current = window.setTimeout(() => {
+      closeTimerRef.current = undefined;
+      setFlyout(null);
+    }, FLYOUT_CLOSE_DELAY_MS);
+  }, []);
+
+  useEffect(() => () => clearFlyoutTimers(), [clearFlyoutTimers]);
 
   const railHidden = immersive || phone || (fileMode && fileRailCollapsed);
   const ref = useCallback((el: HTMLDivElement | null) => { setAppShellElement(el); }, []);
@@ -155,22 +317,25 @@ export function AppShell({
   }, [immersive, railHidden]);
 
   useEffect(() => {
-    if (!drawerOpen) return;
+    if (!drawerOpen && !flyout) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setDrawerOpen(false);
+      if (event.key === "Escape") {
+        setDrawerOpen(false);
+        closeFlyout();
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [drawerOpen]);
+  }, [drawerOpen, flyout, closeFlyout]);
 
   const offered = useOfferedWorkspaceEntries();
-  const railEntries = arrangeNavigation("rail", offered).filter(
-    (entry): entry is LauncherEntry => entry !== NAVIGATION_SEPARATOR && Boolean(entry.app),
-  );
+  const rail = useRailPinActions(offered);
+  const railEntries = rail.entries;
   const adminApp = offered.find((entry) => entry.id === "app:admin")?.app;
   const homeHref = offered.some((entry) => entry.id === "app:chat") ? "#/chat" : "#/";
 
   const toggleFileRail = () => {
+    closeFlyout();
     setFileRailCollapsed((prev) => {
       const next = !prev;
       writeCollapsedPreference(next);
@@ -263,7 +428,7 @@ export function AppShell({
             <a className="ow-slack-workspace-badge" href={homeHref} aria-label={brand?.name ?? "Open Workspace"} title={brand?.name ?? "Open Workspace"}>
               {brandMark ? <img src={brandMark} alt=""/> : <WorkspaceMark size={22}/>}
             </a>
-            <div className="ow-slack-rail-items">
+            <div className="ow-slack-rail-items" onScroll={closeFlyout}>
               {railEntries.map((entry) => {
                 const isDriveFamily = Boolean(
                   entry.app?.home
@@ -271,14 +436,20 @@ export function AppShell({
                   && offered.some((candidate) => candidate.app?.id === currentAppId && candidate.app?.service === "office"),
                 );
                 return (
-                  <RailItem key={entry.id} entry={entry} active={entry.app?.id === currentAppId || isDriveFamily}/>
+                  <RailItem
+                    key={entry.id}
+                    entry={entry}
+                    active={entry.app?.id === currentAppId || isDriveFamily}
+                    onSelect={closeFlyout}
+                    onHoverStart={scheduleFlyoutOpen}
+                    onHoverEnd={scheduleFlyoutClose}
+                    onContextOpen={openFlyoutNow}
+                  />
                 );
               })}
             </div>
-            <div className="ow-slack-rail-foot">
+            <div className="ow-slack-rail-foot" onMouseEnter={closeFlyout} data-testid="slack-rail-foot">
               <PopoverPlacement side="right" align="end" offset={21}>
-                <RailCreateMenu offered={offered}/>
-                {theme}
                 {apps}
                 {account}
               </PopoverPlacement>
@@ -290,6 +461,17 @@ export function AppShell({
           {aside}
         </div>
       </div>
+      {!railHidden && flyout && (
+        <RailHoverFlyout
+          entry={flyout.entry}
+          top={flyout.top}
+          offered={offered}
+          onEnter={clearFlyoutTimers}
+          onLeave={scheduleFlyoutClose}
+          onClose={closeFlyout}
+          onUnpin={rail.unpin}
+        />
+      )}
       {phone && drawerOpen && (
         <>
           <div className="ow-slack-drawer-scrim" onClick={() => setDrawerOpen(false)} aria-hidden/>
@@ -326,7 +508,6 @@ export function AppShell({
               })}
             </div>
             <div className="ow-slack-drawer-foot">
-              {theme}
               {apps}
               {account}
             </div>

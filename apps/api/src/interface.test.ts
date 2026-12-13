@@ -23,6 +23,8 @@ interface AppearanceView {
   palette: string;
   paletteLocked: boolean;
   palettes: { id: string }[];
+  layout?: { pinnedApps?: string[]; hiddenApps?: string[] };
+  layouts: Record<string, { pinnedApps?: string[]; hiddenApps?: string[] }>;
 }
 
 for (const engine of ["sqlite", "postgres"] as const) {
@@ -104,6 +106,26 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(readerInterface.effective.palette, "slate");
     const readerAppearance = JSON.parse((await tool("admin_appearance_update", { theme: "dark" }, reader.headers)).content[0].text) as AppearanceView;
     assert.equal(readerAppearance.theme, "dark");
+
+    // Per-pack personal layout persists in the database keyed by pack id (independent across packs, works over HTTP & MCP).
+    const leeLayout = await capability("admin.appearance.update", {
+      layout: { pack: "slack", pinnedApps: ["decisions", "approvals"], hiddenApps: ["contacts"] },
+    }, lee);
+    assert.equal(leeLayout.status, 200, JSON.stringify(leeLayout.body));
+    assert.deepEqual((leeLayout.body as AppearanceView).layout, { pinnedApps: ["decisions", "approvals"], hiddenApps: ["contacts"] });
+    const leeGoogleLayout = await capability("admin.appearance.update", {
+      layout: { pack: "google", pinnedApps: ["sites"] },
+    }, lee);
+    assert.equal(leeGoogleLayout.status, 200, JSON.stringify(leeGoogleLayout.body));
+    // Active pack is still Slack, so effective `layout` returns Slack's while `layouts` keeps both independently.
+    assert.deepEqual((leeGoogleLayout.body as AppearanceView).layout, { pinnedApps: ["decisions", "approvals"], hiddenApps: ["contacts"] });
+    assert.deepEqual((leeGoogleLayout.body as AppearanceView).layouts, {
+      slack: { pinnedApps: ["decisions", "approvals"], hiddenApps: ["contacts"] },
+      google: { pinnedApps: ["sites"] },
+    });
+    const resetOverMcp = JSON.parse((await tool("admin_appearance_update", { layout: null }, reader.headers)).content[0].text) as AppearanceView;
+    assert.equal(resetOverMcp.layout, undefined);
+    assert.deepEqual(resetOverMcp.layouts, { google: { pinnedApps: ["sites"] } });
 
     const administrator = await app("Ada's administration client", ada, "read write administer");
     assert.equal((await tool("admin_interface_update", { palette: { value: "blue", lock: null, expectedVersion: 2 } }, administrator.headers)).isError, true);

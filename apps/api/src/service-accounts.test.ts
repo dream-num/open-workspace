@@ -8,11 +8,12 @@ import { teamDriveOperations } from "@open-workspace/core/team-drives";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { accountsServer, bearer, kindGrant, PAGE, type Headers } from "./testing.ts";
 
-/** Reading the organization's brand is Admin's non-administrative tool for every caller including service accounts (U4). */
-const everyone = new Set(["admin_brand_get", "admin_brand_color_check"]);
-/** Member self-service admin standing (`admin.me`, SR-I.2), personal Takeout (BP37), and file-based export imports (BP53): non-administrative for human members, never offered to service accounts. */
+/** Reading the organization's brand and active interface pack are Admin's non-administrative tools for every caller including service accounts (U4, U8). */
+const everyone = new Set(["admin_brand_get", "admin_brand_color_check", "admin_interface_get"]);
+/** Member self-service admin standing (`admin.me`, SR-I.2), personal appearance (U8), personal Takeout (BP37), and file-based export imports (BP53): non-administrative for human members, never offered to service accounts. */
 const memberNonAdmin = new Set([
   ...everyone,
+  "admin_appearance_get", "admin_appearance_update",
   "admin_me",
   "admin_feedback_get", "admin_feedback_list", "admin_feedback_submit",
   "admin_export_personal_sources", "admin_export_personal_create", "admin_export_personal_list", "admin_export_personal_get", "admin_export_personal_cancel",

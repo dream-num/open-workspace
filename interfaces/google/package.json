@@ -32,6 +32,38 @@
         "zh-CN": {
           "name": "Google Workspace",
           "description": "Google Workspace 布局、Material 3 控件与顶部应用栏"
+        },
+        "zh-TW": {
+          "name": "Google Workspace",
+          "description": "Google Workspace 版面配置、Material 3 控制項與頂部應用程式列"
+        },
+        "ja-JP": {
+          "name": "Google Workspace",
+          "description": "Google Workspace のレイアウト、Material 3 コントロール、上部アプリバー"
+        },
+        "ko-KR": {
+          "name": "Google Workspace",
+          "description": "Google Workspace 레이아웃, Material 3 컨트롤 및 상단 앱 표시줄"
+        },
+        "de-DE": {
+          "name": "Google Workspace",
+          "description": "Google Workspace-Layout, Material 3-Steuerelemente und obere App-Leiste"
+        },
+        "fr-FR": {
+          "name": "Google Workspace",
+          "description": "Disposition Google Workspace, contrôles Material 3 et barre d'applications supérieure"
+        },
+        "es-ES": {
+          "name": "Google Workspace",
+          "description": "Diseño de Google Workspace, controles Material 3 y barra superior de aplicaciones"
+        },
+        "pt-BR": {
+          "name": "Google Workspace",
+          "description": "Layout do Google Workspace, controles Material 3 e barra superior de aplicativos"
+        },
+        "ar-SA": {
+          "name": "Google Workspace",
+          "description": "تخطيط Google Workspace وعناصر تحكم Material 3 وشريط التطبيقات العلوي"
         }
       },
       "order": 10,

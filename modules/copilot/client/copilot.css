@@ -205,7 +205,7 @@ p.cp-context[data-sight="file"]::before { background: var(--ow-color-on-surface-
 .cp-source-options { display: grid; gap: 12px; overflow-y: auto; overscroll-behavior: contain; min-height: 0; }
 .cp-source-options fieldset { display: grid; gap: 2px; min-width: 0; margin: 0; padding: 0; border: 0; }
 .cp-source-options legend { padding: 4px 0; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-13); font-weight: var(--ow-font-weight-medium); }
-.cp-source-option { display: flex; align-items: center; gap: 12px; padding: 6px 8px; min-height: 32px; border-radius: 8px; cursor: pointer; overflow-wrap: anywhere; }
+.cp-source-option { display: flex; align-items: flex-start; gap: 12px; padding: 6px 8px; min-height: 32px; border-radius: 8px; cursor: pointer; overflow-wrap: anywhere; }
 .cp-source-dialog .cp-source-option input { flex-shrink: 0; }
 .cp-source-option small { display: block; color: var(--ow-color-on-surface-variant); }
 .cp-source-citations h3 { margin: 8px 0 4px; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }

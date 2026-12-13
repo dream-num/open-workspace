@@ -6,12 +6,12 @@ import type { AdminPageProps } from "@open-workspace/client-core/admin";
 import { persistOrgPack } from "@open-workspace/client-core/boot";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
-import { applyPalette, installedPackDescriptors } from "@open-workspace/client-core/interface";
+import { applyPalette, installedPackDescriptors, useAppearance } from "@open-workspace/client-core/interface";
 import { errorText } from "@open-workspace/client-core/shell";
 import { Badge } from "@open-workspace/client-core/ui/Badge";
 import { Button } from "@open-workspace/client-core/ui/Button";
 import { Dialog } from "@open-workspace/client-core/ui/Dialog";
-import { Check, Moon, Palette } from "@open-workspace/client-core/ui/icons";
+import { Check } from "@open-workspace/client-core/ui/icons";
 import { Switch } from "@open-workspace/client-core/ui/Switch";
 import { InterfacePackHighlights, InterfacePackPreview } from "./InterfacePreview";
 import "./interface.css";
@@ -51,9 +51,7 @@ export default function InterfacePage(_props: AdminPageProps) {
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
-  const [previewDark, setPreviewDark] = useState(() =>
-    typeof document !== "undefined" && document.documentElement.dataset.theme === "dark",
-  );
+  const previewDark = useAppearance().resolvedTheme === "dark";
 
   const descriptors = installedPackDescriptors();
   const previewOf = (id: string) => descriptors.find((entry) => entry.id === id)?.preview;
@@ -152,29 +150,9 @@ export default function InterfacePage(_props: AdminPageProps) {
             <h2 id="ad-interface-pack-heading">{t("admin.interface.packHeading")}</h2>
             <p className="ad-hint">{t("admin.interface.packHint")}</p>
           </div>
-          <div className="ad-interface-head-controls">
-            <div className="ad-interface-mode-toggle" role="group" aria-label={t("admin.interface.previewMode")}>
-              <button
-                type="button"
-                className={!previewDark ? "active" : undefined}
-                aria-pressed={!previewDark}
-                onClick={() => setPreviewDark(false)}
-              >
-                <Palette size={14}/><span>{t("admin.interface.previewLight")}</span>
-              </button>
-              <button
-                type="button"
-                className={previewDark ? "active" : undefined}
-                aria-pressed={previewDark}
-                onClick={() => setPreviewDark(true)}
-              >
-                <Moon size={14}/><span>{t("admin.interface.previewDark")}</span>
-              </button>
-            </div>
-            {sources[view.parts.pack.source] && (
-              <span className="ad-source">{t(sources[view.parts.pack.source]!)}</span>
-            )}
-          </div>
+          {sources[view.parts.pack.source] && (
+            <span className="ad-source">{t(sources[view.parts.pack.source]!)}</span>
+          )}
         </div>
 
         <div className="ad-interface-grid" role="radiogroup" aria-labelledby="ad-interface-pack-heading">

@@ -108,6 +108,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "office_review_get", "office_review_update", "office_minutes_create",
     // Default branded documents and organization template gallery (BP30).
     "office_branding_defaults_get", "office_template_org_list", "office_template_org_use",
+    // Organization interface pack and personal appearance preferences (U8).
+    "admin_appearance_get", "admin_appearance_update",
     "admin_brand_color_check", "admin_brand_get",
     // Member self-service Takeout exports (BP37; gated by admin.memberTakeoutAllowed).
     "admin_export_personal_cancel", "admin_export_personal_create", "admin_export_personal_get", "admin_export_personal_list", "admin_export_personal_sources",
@@ -115,6 +117,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "admin_feedback_get", "admin_feedback_list", "admin_feedback_submit",
     // File-based export importers (BP53): dry-run preview and queued import execution across Drive, Calendar and Contacts.
     "admin_import_cancel", "admin_import_get", "admin_import_list", "admin_import_preview", "admin_import_start",
+    "admin_interface_get",
     // Caller's own effective administrative standing (SR-I.2 / Part O.1).
     "admin_me",
     "automation_connection_list",

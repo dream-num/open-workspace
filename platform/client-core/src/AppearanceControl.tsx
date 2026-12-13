@@ -40,7 +40,12 @@ export function AppearanceSection({ compact = false }: { compact?: boolean }) {
   };
 
   const body = (
-    <div className="account-card" role="group" aria-label={t("workspace.appearance.title")}>
+    <div
+      className="account-card"
+      role="group"
+      aria-label={t("workspace.appearance.title")}
+      onClick={(event) => event.stopPropagation()}
+    >
       <div className="account-appearance-row">
         <span className="account-row-label">{t("workspace.appearance.theme")}</span>
         <div className="account-appearance-theme" role="group" aria-label={t("workspace.appearance.theme")}>

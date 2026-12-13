@@ -238,9 +238,31 @@
   gap: 4px;
   width: 100%;
   min-height: 0;
-  padding-block: 2px;
+  padding-block: 2px 6px;
   overflow-y: auto;
-  scrollbar-width: none;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+.ow-slack-rail-items:hover {
+  scrollbar-color: color-mix(in srgb, var(--ow-color-on-chrome) 30%, transparent) transparent;
+}
+.ow-slack-rail-items::-webkit-scrollbar {
+  width: 4px;
+}
+.ow-slack-rail-items::-webkit-scrollbar-track {
+  background: transparent;
+}
+.ow-slack-rail-items::-webkit-scrollbar-thumb {
+  border-radius: var(--ow-radius-pill);
+  background: transparent;
+}
+.ow-slack-rail-items:hover::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--ow-color-on-chrome) 28%, transparent);
+}
+.ow-slack-rail-items::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--ow-color-on-chrome) 48%, transparent);
 }
 .ow-slack-rail-item {
   display: flex;
@@ -291,16 +313,16 @@
   font: var(--ow-font-weight-medium) var(--ow-font-size-11)/var(--ow-font-line-16) var(--ow-font-family-body);
 }
 
-/* Rail footer: Create (+), theme, More overflow, and avatar */
+/* Rail footer: fixed at bottom beneath a subtle hairline divider — ONLY More (`···`) and Avatar */
 .ow-slack-rail-foot {
   flex: none;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   width: 100%;
-  padding-block-start: 8px;
-  border-block-start: 1px solid color-mix(in srgb, var(--ow-color-on-chrome) 10%, transparent);
+  padding-block-start: 10px;
+  border-block-start: 1px solid color-mix(in srgb, var(--ow-color-on-chrome) 14%, transparent);
 }
 .ow-slack-rail-foot .account-brand,
 .ow-slack-rail-foot .account-trigger-name { display: none; }
@@ -315,9 +337,6 @@
   background: color-mix(in srgb, var(--ow-color-on-chrome) 12%, transparent);
   color: var(--ow-color-on-chrome);
 }
-.ow-slack-rail-foot .popover.ow-slack-create > .popover-trigger {
-  border-radius: var(--ow-radius-full);
-}
 .ow-slack-rail-foot .popover > .popover-trigger:hover,
 .ow-slack-rail-foot .popover.account.account-named > .popover-trigger:hover {
   background: color-mix(in srgb, var(--ow-color-on-chrome) 22%, transparent);
@@ -329,51 +348,106 @@
   color: var(--ow-color-on-chrome-selected);
 }
 
-/* Slack rail-footer Create (+) quick menu */
-.popover.ow-slack-create .popover-items {
-  width: 296px;
+/* Slack rail hover flyout card (contextual Quick Create + Recent items + Unpin from sidebar) */
+.ow-slack-flyout {
+  position: fixed;
+  inset-inline-start: 74px;
+  z-index: 95;
+  width: 264px;
   max-width: calc(100vw - 88px);
-  padding: 12px 0 8px;
+  max-height: calc(100dvh - 56px);
+  overflow-y: auto;
+  border: 1px solid var(--ow-color-outline-variant);
   border-radius: var(--ow-radius-md);
+  background: var(--ow-color-surface);
+  color: var(--ow-color-on-surface);
   box-shadow: var(--ow-elevation-popup);
 }
-.ow-slack-create-head {
-  padding: 0 16px 8px;
-  font: var(--ow-font-weight-bold) var(--ow-font-size-15)/var(--ow-font-line-20) var(--ow-font-family-display);
-  color: var(--ow-color-on-surface);
+:root[data-theme="dark"] .ow-slack-flyout {
+  background: var(--ow-color-surface-container-high);
 }
-.popover.ow-slack-create .popover-items a.ow-slack-create-item {
+.ow-slack-flyout-head {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 8px 16px;
-  white-space: normal;
-  text-decoration: none;
+  gap: 8px;
+  padding: 10px 14px 8px;
+  border-block-end: 1px solid var(--ow-color-outline-variant);
+  font: var(--ow-font-weight-bold) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display);
+  color: var(--ow-color-on-surface);
 }
-.ow-slack-create-icon {
-  flex: none;
-  display: inline-grid;
-  place-items: center;
-  width: 36px;
-  height: var(--ow-control-height-36);
-  border-radius: var(--ow-radius-full);
-  background: color-mix(in srgb, var(--product, var(--ow-color-primary)) 14%, var(--ow-color-surface));
-  color: color-mix(in srgb, var(--product, var(--ow-color-primary)) 84%, var(--ow-color-icon-shade));
+.ow-slack-flyout-section {
+  padding: 8px 6px;
 }
-.ow-slack-create-text {
-  flex: 1 1 auto;
-  min-width: 0;
+.ow-slack-flyout-section + .ow-slack-flyout-section {
+  border-block-start: 1px solid var(--ow-color-outline-variant);
+}
+.ow-slack-flyout-label {
+  padding: 0 8px 4px;
+  font: var(--ow-font-weight-bold) var(--ow-font-size-11)/var(--ow-font-line-16) var(--ow-font-family-display);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ow-color-on-surface-muted);
+}
+.ow-slack-flyout-list {
   display: flex;
   flex-direction: column;
   gap: 1px;
 }
-.ow-slack-create-title {
-  font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body);
+.ow-slack-flyout-link {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: var(--ow-control-height-32);
+  padding: 4px 8px;
+  border-radius: var(--ow-radius-sm);
   color: var(--ow-color-on-surface);
+  text-decoration: none;
+  font: var(--ow-font-weight-regular) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-body);
+  transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing);
 }
-.ow-slack-create-desc {
-  font: var(--ow-font-weight-regular) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body);
+.ow-slack-flyout-link:hover {
+  background: var(--ow-color-state-hover);
+}
+.ow-slack-flyout-link > svg {
+  flex: none;
   color: var(--ow-color-on-surface-variant);
+}
+.ow-slack-flyout-link > span:last-child {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ow-slack-flyout-empty {
+  display: block;
+  padding: 4px 8px;
+  font: var(--ow-font-weight-regular) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body);
+  color: var(--ow-color-on-surface-muted);
+}
+.ow-slack-flyout-foot {
+  padding: 6px;
+  border-block-start: 1px solid var(--ow-color-outline-variant);
+}
+.ow-slack-flyout-unpin {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: var(--ow-control-height-30);
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--ow-radius-sm);
+  background: transparent;
+  color: var(--ow-color-on-surface-variant);
+  font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body);
+  cursor: pointer;
+  text-align: start;
+  transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), color var(--ow-motion-duration-short) var(--ow-motion-easing);
+}
+.ow-slack-flyout-unpin:hover {
+  background: var(--ow-color-state-hover);
+  color: var(--ow-color-on-surface);
 }
 
 /* Stage: 4px chrome gutter surrounding rounded workspace sheet + 4px gapped independent aside card */
@@ -813,6 +887,53 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 .popover.apps .apps-card .apps-count { position: static; margin-inline-start: auto; flex: none; min-width: 20px; height: var(--ow-control-height-18); padding: 0 6px; border-radius: var(--ow-radius-pill); background: var(--ow-color-error); color: var(--ow-color-on-error); font: var(--ow-font-weight-medium) var(--ow-font-size-11)/var(--ow-font-line-18) var(--ow-font-family-body); text-align: center; }
 .popover.apps .apps-card a.planned { color: var(--ow-color-on-surface-muted); }
 .popover.apps .apps-card a.planned > :first-child { filter: grayscale(1); opacity: 0.55; }
+.popover.apps .apps-pin-row { display: flex; align-items: center; gap: 4px; border-radius: var(--ow-radius-sm); padding-inline-end: 4px; }
+.popover.apps .apps-pin-row:hover { background: var(--ow-color-state-hover); }
+.popover.apps .apps-pin-row > a { flex: 1 1 auto; min-width: 0; }
+.popover.apps .apps-pin-row > a:hover { background: transparent; }
+.popover.apps .apps-pin-toggle {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  min-height: var(--ow-control-height-28);
+  height: var(--ow-control-height-28);
+  padding: 0;
+  border-radius: var(--ow-radius-sm);
+  color: var(--ow-color-on-surface-variant);
+  opacity: 0.72;
+}
+.popover.apps .apps-pin-row:hover .apps-pin-toggle,
+.popover.apps .apps-pinned-row:hover .apps-pin-toggle,
+.popover.apps .apps-pin-toggle:focus-visible,
+.popover.apps .apps-pin-toggle.pinned { opacity: 1; }
+.popover.apps .apps-pin-toggle:hover { background: var(--ow-color-state-hover); color: var(--ow-color-on-surface); }
+.popover.apps .apps-pin-toggle.pinned { color: var(--ow-color-on-primary-container); background: var(--ow-color-primary-container); }
+.popover.apps .apps-pinned-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-inline-end: 10px; }
+.popover.apps .apps-pinned-head .apps-group-title { margin-bottom: 0; }
+.popover.apps .apps-pinned-reset {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  width: auto;
+  min-height: var(--ow-control-height-24);
+  padding: 2px 6px;
+  border-radius: var(--ow-radius-xs);
+  color: var(--ow-color-primary);
+  font: var(--ow-font-weight-medium) var(--ow-font-size-11)/var(--ow-font-line-16) var(--ow-font-family-body);
+}
+.popover.apps .apps-pinned-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: var(--ow-control-height-32);
+  padding-inline: 10px 4px;
+  border-radius: var(--ow-radius-sm);
+  font: var(--ow-font-weight-regular) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-body);
+  color: var(--ow-color-on-surface);
+}
+.popover.apps .apps-pinned-row:hover { background: var(--ow-color-state-hover); }
+.popover.apps .apps-pinned-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .popover.apps .apps-links { display: flex; flex-direction: column; gap: 1px; margin-top: 4px; padding: 8px 8px 4px; border: 0; border-block-start: 1px solid var(--ow-color-outline-variant); border-radius: 0; background: transparent; }
 .popover.apps .apps-links a { display: flex; flex-direction: row; align-items: center; gap: 10px; width: 100%; height: var(--ow-control-height-36); margin: 0; padding: 0 10px; border-radius: var(--ow-radius-sm); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); color: var(--ow-color-on-surface); text-align: start; white-space: nowrap; }
 .popover.apps .apps-links a:hover { background: var(--ow-color-state-hover); }

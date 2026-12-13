@@ -40,16 +40,16 @@
   .ow-estop-reason { font-weight: var(--ow-font-weight-medium); }
   .ow-estop-link { flex: none; padding-block: 4px; padding-inline: 12px; border: 1px solid currentColor; border-radius: var(--ow-radius-pill); color: inherit; font-weight: var(--ow-font-weight-medium); text-decoration: none; white-space: nowrap; }
   .ow-estop-link:hover { background: color-mix(in srgb, currentColor 10%, transparent); }
-
-  /* Print rules: protected files never print (ENT-025), and persistent shell chrome hides automatically. */
-  @media print {
-    .editor-shell[data-print-restricted] { display: none; }
-    .ow-app-bar, .ow-app-rail, .ow-app-aside, .ow-estop-banner, .ow-kept-dock, .side-panel { display: none !important; }
-    .ow-app, .ow-app-body { height: auto !important; overflow: visible !important; margin-inline-end: 0 !important; }
-  }
 }
 
 @layer ow-utilities {
   /* Text for screen readers only, such as a label that a picture stands for on the screen. */
   .sr-only { position: absolute; overflow: hidden; width: 1px; height: 1px; padding: 0; clip-path: inset(50%); white-space: nowrap; }
+
+  /* Print rules live in ow-utilities so pack frame layers (ow-frame) cannot override print restriction (ENT-025). */
+  @media print {
+    .editor-shell[data-print-restricted] { display: none !important; }
+    .ow-app-bar, .ow-app-rail, .ow-app-aside, .ow-estop-banner, .ow-kept-dock, .side-panel { display: none !important; }
+    .ow-app, .ow-app-body { height: auto !important; overflow: visible !important; margin-inline-end: 0 !important; }
+  }
 }

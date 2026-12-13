@@ -1,6 +1,6 @@
-import type { EffectiveInterface, InterfaceThemeMode } from "@open-workspace/core/interface";
+import { sanitizePackLayout, type EffectiveInterface, type InterfacePackLayout, type InterfaceThemeMode } from "@open-workspace/core/interface";
 import {
-  applyPalette, applyThemeMode, currentPack, installPack, packDescriptor, registerInstalledPacks, syncThemeColor,
+  applyLayout, applyPalette, applyThemeMode, currentPack, installPack, packDescriptor, registerInstalledPacks, syncThemeColor,
   type PackDescriptor,
 } from "./interface.ts";
 import { serverStatus } from "./server.ts";
@@ -16,6 +16,7 @@ const CACHE_ORG_PREFIX = "ow.interface.pack.";
 const CACHE_THEME = "ow.interface.theme";
 const CACHE_PALETTE_PREFIX = "ow.interface.palette.";
 const CACHE_LAST_PALETTE = "ow.interface.palette";
+const CACHE_LAYOUT_PREFIX = "ow.interface.layout.";
 const BROADCAST_CHANNEL = "ow.interface.appearance";
 
 /** Timeout before falling back to the first installed pack or platform own frames so broken assets never white-screen. */
@@ -72,6 +73,29 @@ export function readCachedPalette(orgId?: string): string | undefined {
   return (scope ? storageGet(`${CACHE_PALETTE_PREFIX}${scope}`) : undefined) ?? storageGet(CACHE_LAST_PALETTE);
 }
 
+/** Reads the cached per-pack personal layout override (for instant zero-flicker rail hydration). */
+export function readCachedLayout(packId: string): InterfacePackLayout | undefined {
+  const raw = storageGet(`${CACHE_LAYOUT_PREFIX}${packId}`);
+  if (!raw) return undefined;
+  try {
+    return sanitizePackLayout(JSON.parse(raw));
+  } catch {
+    return undefined;
+  }
+}
+
+/** Persists a per-pack personal layout override to localStorage, applies it immediately, and syncs sibling tabs. */
+export function persistLocalLayout(packId: string, layout: InterfacePackLayout | undefined): void {
+  const clean = sanitizePackLayout(layout);
+  storageSet(`${CACHE_LAYOUT_PREFIX}${packId}`, clean ? JSON.stringify(clean) : undefined);
+  if ((currentPack()?.id ?? activePackId) === packId) {
+    applyLayout(clean);
+  }
+  try {
+    appearanceChannel?.postMessage({ layoutPack: packId, layout: clean ?? null });
+  } catch { /* BroadcastChannel unavailable */ }
+}
+
 /** Persists personal theme and/or palette to localStorage and broadcasts to sibling tabs immediately (AC17). */
 export function persistLocalAppearance(
   change: { theme?: InterfaceThemeMode; palette?: string; orgId?: string },
@@ -106,20 +130,26 @@ function wireMultiTabSync(): void {
   syncWired = true;
   if (typeof BroadcastChannel === "function") {
     appearanceChannel = new BroadcastChannel(BROADCAST_CHANNEL);
-    appearanceChannel.onmessage = (event: MessageEvent<{ theme?: InterfaceThemeMode; palette?: string; orgId?: string }>) => {
+    appearanceChannel.onmessage = (event: MessageEvent<{ theme?: InterfaceThemeMode; palette?: string; orgId?: string; layoutPack?: string; layout?: InterfacePackLayout | null }>) => {
       const data = event.data;
       if (!data) return;
       if (data.theme) applyThemeMode(data.theme);
       if (data.palette !== undefined && (!data.orgId || !activeOrgScope || data.orgId === activeOrgScope)) {
         applyPalette(data.palette);
       }
+      if (data.layoutPack && data.layoutPack === (currentPack()?.id ?? activePackId)) {
+        applyLayout(data.layout ? sanitizePackLayout(data.layout) : undefined);
+      }
     };
   }
   window.addEventListener("storage", (event) => {
+    const mounted = currentPack()?.id ?? activePackId;
     if (event.key === CACHE_THEME && (event.newValue === "system" || event.newValue === "light" || event.newValue === "dark")) {
       applyThemeMode(event.newValue);
     } else if (event.key === CACHE_LAST_PALETTE || (activeOrgScope && event.key === `${CACHE_PALETTE_PREFIX}${activeOrgScope}`)) {
       if (event.newValue) applyPalette(event.newValue);
+    } else if (mounted && event.key === `${CACHE_LAYOUT_PREFIX}${mounted}`) {
+      applyLayout(event.newValue ? readCachedLayout(mounted) : undefined);
     }
   });
 }
@@ -220,6 +250,7 @@ export async function bootInterfacePack(
     if (!queryPack) storageSet(CACHE_LAST_PACK, installedId);
     const cachedPalette = readCachedPalette();
     applyPalette(cachedPalette ?? packDescriptor(installedId)?.defaultPalette, { root });
+    applyLayout(readCachedLayout(installedId));
   }
   return installedId;
 }
@@ -246,6 +277,12 @@ export function reconcileSessionInterface(
     applyPalette(effective.palette, { locked: Boolean(effective.paletteLocked) });
   }
   const mounted = currentPack()?.id ?? activePackId;
+  const resolvedPack = target ?? effective.pack;
+  if (resolvedPack) {
+    const cleanLayout = sanitizePackLayout(effective.layout);
+    storageSet(`${CACHE_LAYOUT_PREFIX}${resolvedPack}`, cleanLayout ? JSON.stringify(cleanLayout) : undefined);
+    if (mounted === resolvedPack) applyLayout(cleanLayout);
+  }
   const queryPack = typeof location !== "undefined" ? new URLSearchParams(location.search).get("pack") : null;
   if (target && mounted && target !== mounted && !queryPack) {
     location.reload();

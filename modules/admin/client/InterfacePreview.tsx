@@ -208,11 +208,12 @@ function SlackMiniature({ paletteId, dark }: { paletteId: string; dark: boolean 
       <rect x="8" y="102" width="18" height="16" rx="4.5" fill={c.onChrome} fillOpacity={tileOpacity}/>
       <rect x="8" y="124" width="18" height="16" rx="4.5" fill={c.onChrome} fillOpacity={tileOpacity}/>
       <rect x="8" y="146" width="18" height="16" rx="4.5" fill={c.onChrome} fillOpacity={tileOpacity}/>
-      <line x1="7" y1="186" x2="27" y2="186" stroke={c.onChrome} strokeOpacity="0.16"/>
-      <circle cx="17" cy="199" r="7.5" fill={c.onChrome} fillOpacity={tileOpacity * 1.25}/>
-      <path d="M17 195.5v7M13.5 199h7" stroke={c.onChrome} strokeWidth="1.4" strokeLinecap="round"/>
-      <rect x="10" y="213" width="14" height="12" rx="3.5" fill={c.onChrome} fillOpacity={tileOpacity}/>
-      <rect x="9" y="232" width="16" height="16" rx="4.5" fill="#E66B36"/>
+      <line x1="7" y1="204" x2="27" y2="204" stroke={c.onChrome} strokeOpacity="0.16"/>
+      <rect x="10" y="212" width="14" height="12" rx="3.5" fill={c.onChrome} fillOpacity={tileOpacity}/>
+      <circle cx="13.8" cy="218" r="1.1" fill={c.onChrome} fillOpacity="0.85"/>
+      <circle cx="17" cy="218" r="1.1" fill={c.onChrome} fillOpacity="0.85"/>
+      <circle cx="20.2" cy="218" r="1.1" fill={c.onChrome} fillOpacity="0.85"/>
+      <rect x="9" y="230" width="16" height="16" rx="4.5" fill="#E66B36"/>
       {/* Flush tinted sidebar */}
       <path d="M36 33a6 6 0 0 1 6-6h78v227H42a6 6 0 0 1-6-6V33Z" fill={c.sidebar}/>
       <rect x="46" y="36" width="34" height="6.5" rx="3" fill={c.onSidebar} fillOpacity="0.92"/>

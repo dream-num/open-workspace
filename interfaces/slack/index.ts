@@ -43,6 +43,7 @@ export const slack: InterfacePack = {
     launcherStyle: "list",
     defaultStartPage: "chat",
     sidebarActionStyle: "header",
+    pinnableRail: true,
   },
   presentation: {
     [CHAT_MESSAGE_PRESENTATION]: "flat",

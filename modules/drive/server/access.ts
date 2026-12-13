@@ -148,26 +148,24 @@ export function filesAccess(repository: FilesRepository, authorization: Authoriz
   mountRefusal?: (file: OwnedFile) => WorkspaceError,
   /** Which ids are the organization's service accounts, which a shared drive counts as its own members (K6). */
   serviceAccounts?: ServiceAccounts) {
-  async function placements(caller: Caller, catalog: OwnedFile[], store = repository) {
+  async function placements(caller: Caller, catalog: OwnedFile[], store = repository, fullCatalog = false) {
     const placed = await placedInDrives(caller, catalog, store);
     for (const file of catalog) {
       // A mount keeps no place of its own in a Drive: its line replaces whatever the folders above would give.
       if (file.source) placed.set(file.id, { owner: file.owner, parents: placed.get(file.id)?.parents ?? [], boundary: { ...mountBoundary(file, caller), ...(mountRefusal ? { refusal: () => mountRefusal(file) } : {}) } });
     }
     // Enforce BP30/BP52 sensitivity label policy rules (noExternalSharing, noDownload) on labelled files.
-    const labelDefs = store.labelDefinitions ? await store.labelDefinitions(caller.workspace, false) : [];
-    const enforcingDefs = new Map(labelDefs.filter((def) => def.rules?.noExternalSharing || def.rules?.noDownload).map((def) => [def.id, def]));
-    if (enforcingDefs.size > 0 && store.allFileLabels) {
-      const assigned = await store.allFileLabels(caller.workspace);
+    if (placed.size) {
+      // Listing the entire Drive need not send every file id back to the database.
+      const assigned = await store.fileLabelRules(caller.workspace, fullCatalog ? undefined : [...placed.keys()]);
       const byFile = new Map<string, { noExternalSharing: boolean; noDownload: boolean; names: string[] }>();
-      for (const row of assigned) {
-        const def = enforcingDefs.get(row.labelId);
-        if (!def || !placed.has(row.fileId)) continue;
-        const current = byFile.get(row.fileId) ?? { noExternalSharing: false, noDownload: false, names: [] };
-        if (def.rules?.noExternalSharing) current.noExternalSharing = true;
-        if (def.rules?.noDownload) current.noDownload = true;
-        if (!current.names.includes(def.name)) current.names.push(def.name);
-        byFile.set(row.fileId, current);
+      for (const { fileId, name, rules } of assigned) {
+        if (!rules?.noExternalSharing && !rules?.noDownload) continue;
+        const current = byFile.get(fileId) ?? { noExternalSharing: false, noDownload: false, names: [] };
+        if (rules.noExternalSharing) current.noExternalSharing = true;
+        if (rules.noDownload) current.noDownload = true;
+        if (!current.names.includes(name)) current.names.push(name);
+        byFile.set(fileId, current);
       }
       const callerIsGuest = caller.context?.role === "guest" && caller.context.actor.kind !== "service";
       for (const [fileId, rule] of byFile) {
@@ -418,7 +416,7 @@ export function filesAccess(repository: FilesRepository, authorization: Authoriz
   async function decided(caller: Caller, id: string, action: Action, store: FilesRepository) {
     if (!authorization || !caller.context) {
       const catalog = await store.catalog(caller.workspace);
-      const granted = (await reach(caller, catalog, await placements(caller, catalog, store))).get(id);
+      const granted = (await reach(caller, catalog, await placements(caller, catalog, store, true))).get(id);
       if (!granted) throw unknown();
       const capability = Object.entries(capabilityOf).find(([, mapped]) => mapped === action)?.[0] as keyof FileCapabilities | undefined;
       const allowed = capability ? granted.capabilities[capability]
@@ -487,7 +485,7 @@ export function filesAccess(repository: FilesRepository, authorization: Authoriz
     /** The catalog as the caller may see it. */
     async visible(caller: Caller) {
       const catalog = await repository.catalog(caller.workspace);
-      const situated = await placements(caller, catalog);
+      const situated = await placements(caller, catalog, repository, true);
       const reached = await reach(caller, catalog, situated);
       const marks = await personalMarks(caller, catalog);
       const byId = new Map(catalog.map((file) => [file.id, file]));
@@ -523,12 +521,12 @@ export function filesAccess(repository: FilesRepository, authorization: Authoriz
       const catalog = await store.catalog(caller.workspace);
       const file = catalog.find((entry) => entry.id === id);
       if (!file) throw unknown();
-      const before = (await placements(caller, catalog, store)).get(id)!;
+      const before = (await placements(caller, catalog, store, true)).get(id)!;
       // Where it would be: under the folder, and owned as the move owns a file it takes out of a shared drive (moves.ts).
       const moved: OwnedFile = { ...file, parentId };
       const planned = catalog.map((entry) => entry.id === id ? moved : entry);
       if (driveIdOf(catalog, id) && !(parentId && driveIdOf(planned, id))) moved.owner = parentId ? catalog.find((entry) => entry.id === parentId)?.owner ?? caller.user : caller.user;
-      const after = (await placements(caller, planned, store)).get(id)!;
+      const after = (await placements(caller, planned, store, true)).get(id)!;
       return authorization.gains(caller.context, fileRef(caller.workspace, id), before, after);
     },
     /**

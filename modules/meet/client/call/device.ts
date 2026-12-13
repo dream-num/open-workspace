@@ -1,6 +1,9 @@
 import type { types } from "mediasoup-client";
 import type { IceServer, TrackSource } from "@open-workspace/core/call";
 import type { MediaDtlsParameters, MediaRtpCapabilities, MediaRtpParameters } from "@open-workspace/core/media-service";
+import { cameraProfile, priorityProfile } from "./camera-layers.ts";
+import { bufferScreen, watchGallery } from "./gallery.ts";
+import { watchCameraUplink } from "./camera-uplink.ts";
 import type { MediaDevice, TransportHandlers } from "./session.ts";
 
 /*
@@ -20,7 +23,7 @@ import type { MediaDevice, TransportHandlers } from "./session.ts";
  *   captured (call/local.ts), so a track can be published again after the media was set up anew.
  * - Nothing here captures, and nothing is sent that the session did not ask for.
  *
- * Simulcast and bandwidth adaptation are R9's: one encoding per track is sent. STUN and TURN servers arrive with the
+ * Large meetings may use two camera encodings. STUN and TURN servers arrive with the
  * join and are handed to both transports; an ICE restart hands them the servers it was answered, with fresh TURN
  * credentials (R4).
  */
@@ -29,6 +32,7 @@ import type { MediaDevice, TransportHandlers } from "./session.ts";
 export interface MediaEngine { Device: { factory(options?: types.DeviceOptions): Promise<types.Device> } }
 
 export interface MediaDeviceOptions {
+  meeting?: boolean;
   /** STUN and TURN servers the join answered (RTC-033). */
   iceServers?: IceServer[];
   /** ICE transport policy (`all` by default, or `relay` behind strict UDP-blocking firewalls / 443-only proxies). */
@@ -108,7 +112,13 @@ export async function loadMediaDevice(options: MediaDeviceOptions = {}): Promise
       });
       return {
         async produce(track, source) {
-          const producer = await transport.produce({ track, stopTracks: false, appData: { source } });
+          const profile = options.meeting && source === "camera"
+            ? cameraProfile(source, device.handlerName, device.sendRtpCapabilities.codecs, track.getSettings(), navigator.hardwareConcurrency)
+            : undefined;
+          const priority = options.meeting && (source === "microphone" || source === "screen-audio" || source === "screen") && device.handlerName === "Chrome111"
+            ? priorityProfile() : undefined;
+          const producer = await transport.produce({ track, stopTracks: false, appData: { source }, ...profile, ...priority });
+          if (profile) watchCameraUplink(producer);
           return {
             pause: () => producer.pause(),
             resume: () => producer.resume(),
@@ -122,11 +132,13 @@ export async function loadMediaDevice(options: MediaDeviceOptions = {}): Promise
     },
     recvTransport(description, handlers) {
       const transport = device.createRecvTransport(optionsOf(description));
+      const gallery = options.meeting && device.handlerName === "Chrome111" ? watchGallery(transport, handlers.galleryChanged) : undefined;
       wire(transport, handlers);
       return {
         async consume(consumer) {
           const made = await transport.consume({ id: consumer.id, producerId: consumer.producer, kind: consumer.kind, rtpParameters: consumer.rtpParameters as unknown as types.RtpParameters });
-          return { track: made.track, close: () => made.close() };
+          if (gallery && consumer.source === "screen") bufferScreen(made);
+          return { track: made.track, held: gallery?.(made, consumer.source), close: () => made.close() };
         },
         restartIce: restarter(transport),
         close: () => transport.close(),

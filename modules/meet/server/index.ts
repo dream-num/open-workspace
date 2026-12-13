@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
+import { BUS } from "@open-workspace/server-core/bus";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { CALL_RESOURCE } from "@open-workspace/core/call";
 import { AFTER_MEETING_DEFAULTS, callAfterMeetingEvents } from "@open-workspace/core/call-after-meeting";
@@ -127,7 +128,7 @@ export const meet: ServerModule = {
     id: "meet", version: "0.1.0", platform: PLATFORM_API,
     requires: [MEET_REPOSITORY, CALLS, CONFIGURATION], provides: [APPOINTMENT_MEETINGS, CALL_PRESENTATIONS, CALL_AGENDA_NOTES, CALL_OPEN_QUESTIONS, MEETING_SERIES_MEMORY_POLICY, CALL_MEETING_INFO, CALL_ATTENDEE_NOTES, MEET_ATTENDEE_SYNC],
     optional: [
-      EVENTS, MEMBERSHIPS, AUTHORIZATION, TIME, NOTIFICATIONS, TASKS, CALL_SCHEDULES, CALL_ATTENDANCE, MODELS, DOCUMENTS, AGENT_ACCOUNTS, REQUESTS, REGION_POLICY, RESOURCE_LINKS, SERVER_SKILLS,
+      BUS, EVENTS, MEMBERSHIPS, AUTHORIZATION, TIME, NOTIFICATIONS, TASKS, CALL_SCHEDULES, CALL_ATTENDANCE, MODELS, DOCUMENTS, AGENT_ACCOUNTS, REQUESTS, REGION_POLICY, RESOURCE_LINKS, SERVER_SKILLS,
       { ...CAPABILITIES, lookup: "on-use" }, { ...CALL_EVENTS, lookup: "on-use" }, { ...CALL_VOICE_SESSIONS, lookup: "on-use" },
       { ...CALL_AGENTS, lookup: "on-use" }, { ...CALL_AGENT_ANSWERS, lookup: "on-use" }, { ...ATTENDEE_NOTES_DELIVERY, lookup: "on-use" }, { ...TEXT_TRANSLATOR, lookup: "on-use" }, { ...PRESENTATION_COLLAB, lookup: "on-use" }, { ...AUDIENCES, lookup: "on-use" },
       { ...HOST_ACTS, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...DELEGATION_POLICY, lookup: "on-use" }, { ...INSIDE_AGENT_FEED, lookup: "on-use" }, { ...SKILLS, lookup: "on-use" },
@@ -431,7 +432,7 @@ export const meet: ServerModule = {
       return found;
     };
     const presentation = createPresentationService({
-      calls,
+      calls, bus: services.find(BUS),
       documents: () => services.find(DOCUMENTS),
       authorization: () => services.find(AUTHORIZATION),
       collab: () => services.find(PRESENTATION_COLLAB),

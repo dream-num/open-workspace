@@ -8,7 +8,7 @@ import {
 } from "../schema/rtc-hearing.ts";
 import {
   callColumns, callRow, callUpdate, callValues, endpointColumns, endpointRow, endpointUpdate, endpointValues, invitationColumns, invitationRow, invitationUpdate,
-  invitationValues, participantColumns, participantRow, participantUpdate, participantValues,
+  invitationValues, participantColumns, participantRow, participantUpdate, participantValues, stageParticipantsSql,
   bindingColumns, bindingRow, bindingUpdate, bindingValues, mediaObjectColumns, mediaObjectRow, mediaObjectUpdate, mediaObjectValues,
   callAgentColumns, callAgentRow, callAgentUpdate, callAgentValues, voiceSessionColumns, voiceSessionRow, voiceSessionUpdate, voiceSessionValues,
   type BindingRow, type CallAgentRow, type CallRow, type EndpointRow, type InvitationRow, type MediaObjectRow, type ParticipantRow, type VoiceSessionRow,
@@ -36,12 +36,16 @@ export function sqliteRtc(database: SqliteDatabase): RtcRepository {
   const participantOf = sql("SELECT * FROM rtc_participants WHERE workspace_id = ? AND call_id = ? AND user_id = ?");
   const putParticipant = sql(`INSERT INTO rtc_participants (${participantColumns}) VALUES (${marks(16)}) ON CONFLICT (workspace_id, id) DO UPDATE SET ${participantUpdate}`);
   const endpoints = sql("SELECT * FROM rtc_endpoints WHERE workspace_id = ? AND call_id = ? ORDER BY created_at, id");
+  const participantEndpoints = sql("SELECT * FROM rtc_endpoints WHERE workspace_id = ? AND call_id = ? AND participant_id = ? ORDER BY created_at, id");
+  const occupiedSeats = sql("SELECT COUNT(DISTINCT participant_id) AS seats FROM rtc_endpoints WHERE workspace_id = ? AND call_id = ? AND state <> 'left'");
   const endpoint = sql("SELECT * FROM rtc_endpoints WHERE workspace_id = ? AND id = ?");
   const putEndpoint = sql(`INSERT INTO rtc_endpoints (${endpointColumns}) VALUES (${marks(14)}) ON CONFLICT (workspace_id, id) DO UPDATE SET ${endpointUpdate}`);
   const binding = sql("SELECT * FROM rtc_room_bindings WHERE workspace_id = ? AND call_id = ?");
   const putBinding = sql(`INSERT INTO rtc_room_bindings (${bindingColumns}) VALUES (${marks(13)}) ON CONFLICT (workspace_id, call_id) DO UPDATE SET ${bindingUpdate}`);
   const mediaObject = sql("SELECT * FROM rtc_media_objects WHERE workspace_id = ? AND id = ?");
   const openMediaObjects = sql("SELECT * FROM rtc_media_objects WHERE workspace_id = ? AND call_id = ? AND state <> 'closed' ORDER BY created_at, id");
+  const endpointMedia = sql("SELECT * FROM rtc_media_objects WHERE workspace_id = ? AND call_id = ? AND endpoint_id = ? AND state <> 'closed' ORDER BY created_at, id");
+  const sessionMedia = sql("SELECT * FROM rtc_media_objects WHERE workspace_id = ? AND call_id = ? AND (endpoint_id = ? OR kind = 'producer') AND state <> 'closed' ORDER BY created_at, id");
   const mediaObjectsSince = sql("SELECT * FROM rtc_media_objects WHERE workspace_id = ? AND call_id = ? AND version > ? ORDER BY version, created_at, id");
   const mediaObjectByOperation = sql("SELECT * FROM rtc_media_objects WHERE workspace_id = ? AND call_id = ? AND endpoint_id = ? AND operation_id = ?");
   const mediaObjectByHandle = sql("SELECT * FROM rtc_media_objects WHERE workspace_id = ? AND call_id = ? AND handle = ?");
@@ -81,7 +85,10 @@ export function sqliteRtc(database: SqliteDatabase): RtcRepository {
     bindings: (states, limit) => (database.prepare(`SELECT * FROM rtc_room_bindings WHERE state IN (${marks(states.length)}) ORDER BY updated_at, workspace_id, call_id LIMIT ?`)
       .all(...states, limit) as BindingRow[]).map(bindingRow),
     mediaObject: (workspace, id) => one(mediaObject.get(workspace, id), mediaObjectRow),
-    openMediaObjects: (workspace, id) => (openMediaObjects.all(workspace, id) as MediaObjectRow[]).map(mediaObjectRow),
+    openMediaObjects: (workspace, id, scope) => {
+      const rows = scope ? (scope.includeProducers ? sessionMedia : endpointMedia).all(workspace, id, scope.endpoint) : openMediaObjects.all(workspace, id);
+      return (rows as MediaObjectRow[]).map(mediaObjectRow);
+    },
     mediaObjectsSince: (workspace, id, version) => (mediaObjectsSince.all(workspace, id, version) as MediaObjectRow[]).map(mediaObjectRow),
     mediaObjectByOperation: (workspace, id, endpointId, operationId) => one(mediaObjectByOperation.get(workspace, id, endpointId, operationId), mediaObjectRow),
     mediaObjectByHandle: (workspace, id, handle) => one(mediaObjectByHandle.get(workspace, id, handle), mediaObjectRow),
@@ -98,10 +105,20 @@ export function sqliteRtc(database: SqliteDatabase): RtcRepository {
     invitationsFor: (workspace, user, states) => (database.prepare(`SELECT * FROM rtc_invitations WHERE workspace_id = ? AND invitee = ? AND state IN (${marks(states.length)})
       ORDER BY offered_at DESC, call_id DESC`).all(workspace, user, ...states) as InvitationRow[]).map(invitationRow),
     participants: (workspace, id) => (participants.all(workspace, id) as ParticipantRow[]).map(participantRow),
+    stageRoster(workspace, id, self, seats) {
+      const rows = sql(stageParticipantsSql(() => "?")).all(workspace, id, self, workspace, id, seats, workspace, id) as ParticipantRow[];
+      const devices = sql(`SELECT * FROM rtc_endpoints WHERE workspace_id = ? AND call_id = ? AND state <> 'left'
+        AND participant_id IN (SELECT value FROM json_each(?)) ORDER BY created_at, id`).all(workspace, id, JSON.stringify(rows.map(row => row.id))) as EndpointRow[];
+      return { participants: rows.map(participantRow), endpoints: devices.map(endpointRow) };
+    },
     participant: (workspace, id) => { const row = participant.get(workspace, id) as ParticipantRow | undefined; return row && participantRow(row); },
     participantOf: (workspace, id, user) => { const row = participantOf.get(workspace, id, user) as ParticipantRow | undefined; return row && participantRow(row); },
     putParticipant: (entry) => void putParticipant.run(...participantValues(entry)),
-    endpoints: (workspace, id) => (endpoints.all(workspace, id) as EndpointRow[]).map(endpointRow),
+    endpoints: (workspace, id, participant) => {
+      const rows = participant === undefined ? endpoints.all(workspace, id) : participantEndpoints.all(workspace, id, participant);
+      return (rows as EndpointRow[]).map(endpointRow);
+    },
+    occupiedSeats: (workspace, id) => (occupiedSeats.get(workspace, id) as { seats: number }).seats,
     endpoint: (workspace, id) => { const row = endpoint.get(workspace, id) as EndpointRow | undefined; return row && endpointRow(row); },
     putEndpoint: (entry) => void putEndpoint.run(...endpointValues(entry)),
     callAgents: (workspace, id) => (callAgents.all(workspace, id) as CallAgentRow[]).map(callAgentRow),

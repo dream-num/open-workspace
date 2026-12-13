@@ -38,6 +38,10 @@ export default {
     label: "媒体服务等待时限",
     description: "工作区等待媒体服务应答的秒数，超过后改为查询该请求的实际结果。",
   },
+  "rtc.mediaCluster": {
+    label: "使用集群媒体节点",
+    description: "在集群中可用的媒体节点上创建新房间。切换集群模式和单个媒体服务地址前，请等待通话结束。",
+  },
   "rtc.mediaUrl": {
     label: "媒体服务地址",
     description: "工作区所用可选媒体服务的专用 HTTP 或 HTTPS 地址。",

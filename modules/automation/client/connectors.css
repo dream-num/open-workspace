@@ -55,6 +55,8 @@
 .cn-injection-ack { display: flex; align-items: flex-start; gap: 8px; padding-top: 6px; border-top: 1px solid color-mix(in srgb, var(--ow-color-error) 22%, transparent); font-size: 12px; font-weight: 500; cursor: pointer; }
 .cn-injection-ack input { margin-top: 2px; flex: none; }
 .cn-form-injection-review { display: grid; gap: 8px; margin-top: 10px; }
+.cn-grants { max-height: 10rem; overflow: auto; overflow-wrap: anywhere; }
+.fl-conn-group > summary { cursor: pointer; margin-bottom: 12px; }
 .cn-choices { display: grid; grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr)); gap: .25rem 1rem; }
 
 /* Admin > Apps > Connections, measured against Agent access management (docs/ui/admin.md). */

@@ -8,7 +8,7 @@ import {
 } from "../schema/rtc-hearing.ts";
 import {
   callColumns, callRow, callUpdate, callValues, endpointColumns, endpointRow, endpointUpdate, endpointValues, invitationColumns, invitationRow, invitationUpdate,
-  invitationValues, participantColumns, participantRow, participantUpdate, participantValues,
+  invitationValues, participantColumns, participantRow, participantUpdate, participantValues, stageParticipantsSql,
   bindingColumns, bindingRow, bindingUpdate, bindingValues, mediaObjectColumns, mediaObjectRow, mediaObjectUpdate, mediaObjectValues,
   type BindingRow, type CallRow, type EndpointRow, type InvitationRow, type MediaObjectRow, type ParticipantRow,
   callAgentColumns, callAgentRow, callAgentUpdate, callAgentValues, voiceSessionColumns, voiceSessionRow, voiceSessionUpdate, voiceSessionValues,
@@ -51,8 +51,12 @@ export function postgresRtc(database: PostgresDatabase): RtcRepository {
     bindings: async (on, states, limit) => (await on.query<BindingRow>(
       "SELECT * FROM rtc_room_bindings WHERE state = ANY($1) ORDER BY updated_at, workspace_id, call_id LIMIT $2", [states, limit])).rows.map(bindingRow),
     mediaObject: async (on, workspace, id) => one((await on.query<MediaObjectRow>("SELECT * FROM rtc_media_objects WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows, mediaObjectRow),
-    openMediaObjects: async (on, workspace, id) => (await on.query<MediaObjectRow>(
-      "SELECT * FROM rtc_media_objects WHERE workspace_id = $1 AND call_id = $2 AND state <> 'closed' ORDER BY created_at, id", [workspace, id])).rows.map(mediaObjectRow),
+    openMediaObjects: async (on, workspace, id, scope) => {
+      const where = !scope ? "" : scope.includeProducers ? " AND (endpoint_id = $3 OR kind = 'producer')" : " AND endpoint_id = $3";
+      return (await on.query<MediaObjectRow>(
+        `SELECT * FROM rtc_media_objects WHERE workspace_id = $1 AND call_id = $2 AND state <> 'closed'${where} ORDER BY created_at, id`,
+        scope ? [workspace, id, scope.endpoint] : [workspace, id])).rows.map(mediaObjectRow);
+    },
     mediaObjectsSince: async (on, workspace, id, version) => (await on.query<MediaObjectRow>(
       "SELECT * FROM rtc_media_objects WHERE workspace_id = $1 AND call_id = $2 AND version > $3 ORDER BY version, created_at, id", [workspace, id, version])).rows.map(mediaObjectRow),
     mediaObjectByOperation: async (on, workspace, id, endpointId, operationId) => one((await on.query<MediaObjectRow>(
@@ -85,6 +89,13 @@ export function postgresRtc(database: PostgresDatabase): RtcRepository {
       "SELECT * FROM rtc_invitations WHERE workspace_id = $1 AND invitee = $2 AND state = ANY($3) ORDER BY offered_at DESC, call_id DESC", [workspace, user, states])).rows.map(invitationRow),
     participants: async (on, workspace, id) => (await on.query<ParticipantRow>(
       "SELECT * FROM rtc_participants WHERE workspace_id = $1 AND call_id = $2 ORDER BY joined_at IS NULL, joined_at, id", [workspace, id])).rows.map(participantRow),
+    async stageRoster(on, workspace, id, self, seats) {
+      const rows = (await on.query<ParticipantRow>(stageParticipantsSql(index => "$" + index),
+        [workspace, id, self, workspace, id, seats, workspace, id])).rows;
+      const devices = (await on.query<EndpointRow>(`SELECT * FROM rtc_endpoints WHERE workspace_id = $1 AND call_id = $2 AND state <> 'left'
+        AND participant_id = ANY($3) ORDER BY created_at, id`, [workspace, id, rows.map(row => row.id)])).rows;
+      return { participants: rows.map(participantRow), endpoints: devices.map(endpointRow) };
+    },
     participant: async (on, workspace, id) => { const row = (await on.query<ParticipantRow>("SELECT * FROM rtc_participants WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0]; return row && participantRow(row); },
     participantOf: async (on, workspace, id, user) => {
       const row = (await on.query<ParticipantRow>("SELECT * FROM rtc_participants WHERE workspace_id = $1 AND call_id = $2 AND user_id = $3", [workspace, id, user])).rows[0];
@@ -93,7 +104,11 @@ export function postgresRtc(database: PostgresDatabase): RtcRepository {
     async putParticipant(on, entry) {
       await on.query(`INSERT INTO rtc_participants (${participantColumns}) VALUES (${marks(16)}) ON CONFLICT (workspace_id, id) DO UPDATE SET ${participantUpdate}`, participantValues(entry));
     },
-    endpoints: async (on, workspace, id) => (await on.query<EndpointRow>("SELECT * FROM rtc_endpoints WHERE workspace_id = $1 AND call_id = $2 ORDER BY created_at, id", [workspace, id])).rows.map(endpointRow),
+    endpoints: async (on, workspace, id, participant) => (await on.query<EndpointRow>(
+      `SELECT * FROM rtc_endpoints WHERE workspace_id = $1 AND call_id = $2${participant === undefined ? "" : " AND participant_id = $3"} ORDER BY created_at, id`,
+      participant === undefined ? [workspace, id] : [workspace, id, participant])).rows.map(endpointRow),
+    occupiedSeats: async (on, workspace, id) => (await on.query<{ seats: number }>(
+      "SELECT COUNT(DISTINCT participant_id)::integer AS seats FROM rtc_endpoints WHERE workspace_id = $1 AND call_id = $2 AND state <> 'left'", [workspace, id])).rows[0]!.seats,
     endpoint: async (on, workspace, id) => { const row = (await on.query<EndpointRow>("SELECT * FROM rtc_endpoints WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0]; return row && endpointRow(row); },
     async putEndpoint(on, entry) {
       await on.query(`INSERT INTO rtc_endpoints (${endpointColumns}) VALUES (${marks(14)}) ON CONFLICT (workspace_id, id) DO UPDATE SET ${endpointUpdate}`, endpointValues(entry));

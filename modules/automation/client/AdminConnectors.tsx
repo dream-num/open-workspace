@@ -5,16 +5,17 @@
  */
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Menu } from "@base-ui/react/menu";
-import type { ConnectorConnectionView, ConnectorOperation, ConnectorView } from "@open-workspace/automation-contracts/connectors";
+import type { ConnectorConnectionView, ConnectorOperation, ConnectorView, OrganizationUsers } from "@open-workspace/automation-contracts/connectors";
 import type { ConnectionUsageSummary, OutboundWorkspaceContentMode, SearchPresetView } from "@open-workspace/core/outside-connections";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import type { AdminPageProps } from "@open-workspace/client-core/admin";
+import { McpProvider, RedirectUri } from "./McpProvider";
 import { ConnectorPage } from "./ConnectorPage";
-import { ConnectorCatalog, connectorHref } from "./ConnectorCatalog";
+import { catalogHref, ConnectorCatalog, connectorHref } from "./ConnectorCatalog";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { Check, Plus, TriangleAlert } from "@open-workspace/client-core/ui/icons";
-import { useLoaded } from "./api";
+import { api, useLoaded } from "./api";
 import "./flows.css";
 import "./connectors.css";
 
@@ -168,21 +169,30 @@ function Dialog({ title, action, onClose, onSubmit, disabled, children }: { titl
 }
 
 export default function AdminConnectors({ route }: AdminPageProps) {
-  if (route) {
-    const [id, page, from] = route.split("/");
+  const [path, query] = route.split("?");
+  if (path) {
+    const [id, page, from] = path.split("/");
     return <ConnectorPage key={id} id={id} audience={page === "audience"} fromList={from === "list"}/>;
   }
-  return <ConnectorList/>;
+  return <ConnectorList returning={new URLSearchParams(query).get("accounts")}/>;
 }
 
-function ConnectorList() {
+async function authorizeAccount(connector: string, connection: string) {
+  const { pathname, search } = window.location;
+  const returnTo = pathname + search + catalogHref + "?accounts=" + encodeURIComponent(connector);
+  const started = await callCapability<{ authorizationUrl: string }>("automation.connector.connect", { connector, connection, returnTo });
+  window.location.assign(started.authorizationUrl);
+}
+
+function ConnectorList({ returning }: { returning: string | null }) {
   const t = useT();
   const connectors = useLoaded(() => callCapability<ConnectorView[]>("automation.admin.connector.list", {}), []);
   const presets = useLoaded(() => callCapability<SearchPresetView[]>("automation.admin.connector.presets", {}), []);
   const usage = useLoaded(() => callCapability<{ month: string; minimumGroupSize: number; connections: ConnectionUsageSummary[] }>("automation.admin.connector.usage", {}), []);
   const setting = useLoaded(async () => (await callCapability<Setting[]>("admin.setting.list", { scope: "organization" })).find((entry) => entry.key === PEOPLE_ADD), []);
   const [editing, setEditing] = useState<ConnectorView | "new" | { preset: SearchPresetView }>();
-  const [people, setPeople] = useState<ConnectorView>();
+  const [selected, setSelected] = useState<ConnectorView>();
+  const people = selected ?? connectors.value?.find(item => item.id === returning);
   const [removing, setRemoving] = useState<ConnectorView>();
   const [reading, setReading] = useState<string>();
   const [problem, setProblem] = useState("");
@@ -218,12 +228,12 @@ function ConnectorList() {
     {!connectors.value ? !connectors.error && <p role="status">{t("flows.loading")}</p> :
       <ConnectorCatalog connectors={organizations} turn={turn} mcpActions={(connector) => <>
         <Menu.Item disabled={reading !== undefined} onClick={() => void refresh(connector)}>{t("flows.activity.refresh")}</Menu.Item>
-        <Menu.Item onClick={() => setPeople(connector)}>{t("flows.connectors.people")}</Menu.Item>
+        <Menu.Item onClick={() => setSelected(connector)}>{t("flows.connectors.people")}</Menu.Item>
         <Menu.Item onClick={() => setEditing(connector)}>{t("flows.connections.edit")}</Menu.Item>
         <Menu.Item onClick={() => setRemoving(connector)}>{t("flows.connections.remove")}</Menu.Item>
       </>}/>}
     <div className="cn-mcp-settings">
-    <a href="#/admin/automation.connections">{t("flows.connectors.forFlows")}</a>
+    <p><a href="#/admin/p/automation.connections">{t("flows.connectors.forFlows")}</a> · <a href="#/admin/p/automation.datasync">{t("flows.datasync.admin.title")}</a></p>
     <label className="fl-conn-check">
       <input type="checkbox" checked={mayAdd} disabled={!setting.value}
         onChange={(event) => void act(() => callCapability("admin.setting.change", { key: PEOPLE_ADD, value: event.target.checked, expectedVersion: setting.value?.own?.version ?? 0 }))}/>
@@ -361,8 +371,22 @@ function ConnectorList() {
       preset={editing !== "new" && "preset" in editing ? editing.preset : undefined}
       onClose={() => setEditing(undefined)}
       onDone={reload}
+      onAuthorize={async connector => {
+        // The connector is already saved. On a failed handoff the admin can retry on that same account.
+        await act(async () => {
+          const account = await callCapability<ConnectorConnectionView>("automation.admin.connector.connection.create", {
+            connector: connector.id, name: connector.name,
+            users: { everyone: connector.audience.everyone, people: connector.audience.people, groups: connector.audience.groups },
+          });
+          await authorizeAccount(connector.id, account.id);
+        });
+      }}
     />}
-    {people && <ConnectionsDialog connector={people} onClose={() => { setPeople(undefined); reload(); }}/>}
+    {people && <ConnectionsDialog connector={people} onClose={() => {
+      setSelected(undefined);
+      if (returning) location.replace(catalogHref);
+      reload();
+    }}/>}
     {removing && <Dialog title={t("flows.connections.removeTitle", { name: removing.name })} action={t("flows.connections.remove")} onClose={() => setRemoving(undefined)}
       onSubmit={() => callCapability("automation.admin.connector.remove", { id: removing.id }).then(reload)}>
       <p>{t("flows.connectors.removeLead")}</p>
@@ -371,12 +395,16 @@ function ConnectorList() {
 }
 
 /** Adding a connector, or changing one: where it is, how people sign in, who it is offered to, and which tools are allowed. */
-function ConnectorForm({ connector, preset, onClose, onDone }: { connector?: ConnectorView; preset?: SearchPresetView; onClose: () => void; onDone: () => void }) {
+function ConnectorForm({ connector, preset, onClose, onDone, onAuthorize }: { connector?: ConnectorView; preset?: SearchPresetView; onClose: () => void; onDone: () => void; onAuthorize: (connector: ConnectorView) => Promise<void> }) {
   const t = useT();
   const [protocol, setProtocol] = useState<ConnectorView["kind"]>(connector?.kind ?? preset?.protocol ?? "mcp");
   const [name, setName] = useState(connector?.name ?? preset?.name ?? "");
   const [address, setAddress] = useState(connector?.address ?? preset?.address ?? "");
   const [kind, setKind] = useState(connector?.signIn.kind ?? (preset ? preset.authKind : "oauth"));
+  const [provider, setProvider] = useState("");
+  const [team, setTeam] = useState(false);
+  const canAuthorize = !connector && !preset && protocol === "mcp";
+  const authorize = canAuthorize && team && kind === "oauth";
   const [keyHeader, setKeyHeader] = useState(
     connector?.signIn.kind === "key"
       ? connector.signIn.header ?? ""
@@ -398,6 +426,15 @@ function ConnectorForm({ connector, preset, onClose, onDone }: { connector?: Con
   const [allowed, setAllowed] = useState<string[]>(connector?.operations.filter((operation) => operation.state === "allowed").map((operation) => operation.name) ?? []);
   const [ackRisk, setAckRisk] = useState(false);
   const [enabled, setEnabled] = useState(connector?.enabled ?? true);
+  const selectProvider = (value: string, url: string) => {
+    setProvider(value);
+    setName(value);
+    setAddress(url);
+    setTeam(Boolean(value));
+    setEveryone(false); setChosenPeople([]); setChosenGroups([]);
+    setKind("oauth");
+    setClientId(""); setClientSecret(""); setScope(""); setApiKey(""); setKeyHeader("");
+  };
   const [members, setMembers] = useState<Member[]>([]);
   const [groups, setGroups] = useState<Group[]>([]);
   useEffect(() => {
@@ -433,12 +470,14 @@ function ConnectorForm({ connector, preset, onClose, onDone }: { connector?: Con
       data: { private: own, region: region.trim() },
       outboundWorkspaceContent,
       ...(parsedCap !== undefined && Number.isInteger(parsedCap) && parsedCap > 0 ? { monthlyCallLimit: parsedCap } : connector ? { monthlyCallLimit: null } : {}),
-      enabled,
-      ...(clientSecret.trim() ? { clientSecret: clientSecret.trim() } : {}),
-      ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
+      enabled: authorize || enabled,
+      ...(kind === "oauth" && clientSecret.trim() ? { clientSecret: clientSecret.trim() } : {}),
+      ...(kind === "key" && apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
     };
-    if (!connector) await callCapability("automation.admin.connector.create", fields);
-    else {
+    if (!connector) {
+      const created = await callCapability<ConnectorView>("automation.admin.connector.create", fields);
+      if (authorize) return onAuthorize(created);
+    } else {
       await callCapability("automation.admin.connector.update", {
         id: connector.id, expectedVersion: connector.version, ...fields,
         allow: newlyAllowed, disallow: beforeAllowed.filter((each) => !allowed.includes(each)),
@@ -447,34 +486,44 @@ function ConnectorForm({ connector, preset, onClose, onDone }: { connector?: Con
     }
     onDone();
   };
-  return <Dialog title={connector ? t("flows.connections.editTitle", { name: connector.name }) : t("flows.connectors.addConnector")} action={connector ? t("flows.connections.save") : t("flows.connectors.add")}
+  return <Dialog title={connector ? t("flows.connections.editTitle", { name: connector.name }) : t("flows.connectors.addConnector")} action={connector ? t("flows.connections.save") : t(authorize ? "flows.connectors.addAndSignIn" : "flows.connectors.add")}
     disabled={!address.trim() || ((protocol === "mcp" || protocol === "http") && (!name.trim() || (kind === "oauth" && !clientId.trim()))) || (newlyAllowedFlagged.length > 0 && !ackRisk)} onClose={onClose} onSubmit={submit}>
     {!connector && <>
-      <label className="fl-conn-field">{t("flows.connectors.kind")}<select value={protocol} onChange={(event) => setProtocol(event.target.value as typeof protocol)}>
+      <label className="fl-conn-field">{t("flows.connectors.kind")}<select value={protocol} onChange={event => { if (provider) selectProvider("", ""); setProtocol(event.target.value as typeof protocol); }}>
         <option value="mcp">{t("flows.connectors.mcp")}</option>
         <option value="http">{t("flows.connectors.http")}</option>
         <option value="agent">{t("flows.connectors.agent")}</option>
       </select></label>
-      <p>{t(protocol === "agent" ? "flows.connectors.agentAddLead" : "flows.connectors.addConnectorLead")}</p>
+      {canAuthorize && <McpProvider value={provider} onSelect={selectProvider}/>}
+      {!authorize && <p>{t(protocol === "agent" ? "flows.connectors.agentAddLead" : protocol === "http" ? "flows.connectors.httpLead" : "flows.connectors.addConnectorLead")}</p>}
     </>}
     {protocol === "agent" ? <label className="fl-conn-field">{t("flows.connectors.agentAddress")}<input type="url" value={address} onChange={(event) => setAddress(event.target.value)}/></label> : <>
     <label className="fl-conn-field">{t("flows.mine.name")}<input value={name} maxLength={80} onChange={(event) => setName(event.target.value)}/></label>
-    <label className="fl-conn-field">{t("flows.connectors.address")}<input type="url" value={address} onChange={(event) => setAddress(event.target.value)}/></label>
+    <label className="fl-conn-field">{t(protocol === "mcp" ? "flows.connectors.address" : "flows.connections.address")}<input type="url" value={address} onChange={(event) => setAddress(event.target.value)}/></label>
     <label className="fl-conn-field">{t("flows.connectors.signIn")}
-      <select value={kind} onChange={(event) => setKind(event.target.value as typeof kind)}>
-        {(["oauth", "key", "none"] as const).map((each) => <option key={each} value={each}>{t(`flows.connectors.signInKind.${each}`)}</option>)}
+      <select value={authorize ? "organization" : kind} onChange={event => {
+        const shared = event.target.value === "organization";
+        setTeam(shared);
+        setKind(shared ? "oauth" : event.target.value as typeof kind);
+      }}>
+        {canAuthorize && <option value="organization">{t("flows.connectors.teamOAuth")}</option>}
+        {(["oauth", "key", "none"] as const).map((each) => <option key={each} value={each}>{connector && each !== "none" ? t(`flows.connections.proofKind.${each}`) : t(`flows.connectors.signInKind.${each}`)}</option>)}
       </select></label>
     {kind === "key" && <div className="fl-conn-fields">
       <label className="fl-conn-field">{t("flows.connectors.keyHeader")}<input value={keyHeader} placeholder={t("flows.connectors.keyHeaderPlaceholder")} onChange={(event) => setKeyHeader(event.target.value)}/></label>
-      <label className="fl-conn-field">{t("flows.connectors.orgApiKey")}<input type="password" autoComplete="off" value={apiKey} onChange={(event) => setApiKey(event.target.value)}/></label>
+      {!connector && <label className="fl-conn-field">{t("flows.connectors.orgApiKey")}<input type="password" autoComplete="off" value={apiKey} onChange={(event) => setApiKey(event.target.value)}/></label>}
     </div>}
+    {authorize && <p>{t("flows.connectors.teamHint")}</p>}
+    {kind === "oauth" && protocol === "mcp" && <RedirectUri/>}
     {kind === "oauth" && <div className="fl-conn-fields">
       <label className="fl-conn-field">{t("flows.connections.clientId")}<input value={clientId} onChange={(event) => setClientId(event.target.value)}/></label>
       <label className="fl-conn-field">{t("flows.connections.scope")}<input value={scope} onChange={(event) => setScope(event.target.value)}/></label>
       <label className="fl-conn-field">{t("flows.connections.clientSecret")}<input type="password" autoComplete="off" value={clientSecret} onChange={(event) => setClientSecret(event.target.value)}/></label>
     </div>}
     <fieldset className="fl-conn-group">
-      <legend>{t("flows.connectors.offeredTo")}</legend>
+      <legend>{t(authorize ? "flows.connectors.teamAccess" : "flows.connectors.offeredTo")}</legend>
+      {connector && <p>{t("flows.connectors.audienceNote")}</p>}
+      {!connector && kind === "key" && apiKey.trim() && <p>{t("flows.connectors.initialAccess")}</p>}
       <label className="fl-conn-check"><input type="checkbox" checked={everyone} onChange={(event) => setEveryone(event.target.checked)}/>{t("flows.connections.everyoneChoice")}</label>
       {!everyone && <div className="cn-choices">
         {groups.map((group) => <label key={`g:${group.id}`} className="fl-conn-check"><input type="checkbox" checked={chosenGroups.includes(group.id)} onChange={() => setChosenGroups(toggle(chosenGroups, group.id))}/>{t("flows.connections.groupNamed", { name: group.name })}</label>)}
@@ -503,8 +552,8 @@ function ConnectorForm({ connector, preset, onClose, onDone }: { connector?: Con
         )}
       </>}
     </fieldset>}
-    <fieldset className="fl-conn-group">
-      <legend>{t("flows.connections.data")}</legend>
+    <details className="fl-conn-group" open={Boolean(connector)}>
+      <summary>{t("flows.connectors.advanced")}</summary>
       <label className="fl-conn-check"><input type="checkbox" checked={own} onChange={(event) => setOwn(event.target.checked)}/>{t("flows.connections.private")}</label>
       <label className="fl-conn-field">{t("flows.connections.region")}<input value={region} maxLength={80} onChange={(event) => setRegion(event.target.value)}/></label>
       <label className="fl-conn-field">{t("flows.connectors.outboundWorkspaceContent")}
@@ -517,8 +566,8 @@ function ConnectorForm({ connector, preset, onClose, onDone }: { connector?: Con
       <label className="fl-conn-field">{t("flows.connectors.monthlyCallLimit")}
         <input type="number" min={1} max={10000000} placeholder={t("flows.connectors.noCap")} value={monthlyCallLimitText} onChange={(event) => setMonthlyCallLimitText(event.target.value)}/>
       </label>
-    </fieldset>
-    <label className="fl-conn-check"><input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)}/>{t("flows.connections.enabled")}</label>
+    </details>
+    {!authorize && <label className="fl-conn-check"><input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)}/>{t("flows.connections.enabled")}</label>}
     </>}
   </Dialog>;
 }
@@ -527,42 +576,98 @@ function ConnectorForm({ connector, preset, onClose, onDone }: { connector?: Con
 function ConnectionsDialog({ connector, onClose }: { connector: ConnectorView; onClose: () => void }) {
   const t = useT();
   const listed = useLoaded(() => callCapability<ConnectorConnectionView[]>("automation.admin.connector.connections", { connector: connector.id }), [connector.id]);
-  const [name, setName] = useState("");
-  const [key, setKey] = useState("");
+  const [editing, setEditing] = useState<ConnectorConnectionView | "new">();
   const [problem, setProblem] = useState("");
   const act = async (work: () => Promise<unknown>) => {
     setProblem("");
     try { await work(); } catch (error) { setProblem(errorText(error)); }
     void listed.reload();
   };
-  const signIn = (connection: ConnectorConnectionView) => act(async () => {
-    const { pathname, search, hash } = window.location;
-    const started = await callCapability<{ authorizationUrl?: string }>("automation.connector.connect", { connector: connector.id, connection: connection.id, returnTo: pathname + search + hash });
-    if (started.authorizationUrl) window.location.assign(started.authorizationUrl);
-  });
+  const organizationName = (connection: ConnectorConnectionView) => {
+    const name = connection.name ?? connection.id;
+    return listed.value?.some(other => other.id !== connection.id && other.name === name) ? name + " · " + connection.id : name;
+  };
+  const signIn = (connection: ConnectorConnectionView) => act(() => authorizeAccount(connector.id, connection.id));
+  if (editing) return <OrganizationAccount connector={connector} account={editing === "new" ? undefined : editing}
+    onClose={() => { setEditing(undefined); void listed.reload(); }}/>;
   return <Dialog title={t("flows.connectors.peopleTitle", { name: connector.name })} onClose={onClose}>
     {problem && <p className="error" role="alert">{problem}</p>}
-    {!listed.value ? <p role="status">{t("flows.loading")}</p> : !listed.value.length ? <p>{t("flows.connectors.nobodyConnected")}</p>
+    <p>{t("flows.connectors.audienceNote")}</p>
+    {listed.error ? <p role="alert">{errorText(listed.error)}</p> : !listed.value ? <p role="status">{t("flows.loading")}</p> : !listed.value.length ? <p>{t("flows.connectors.nobodyConnected")}</p>
       : <table className="ad-table fl-conn-table" aria-label={t("flows.connectors.peopleTitle", { name: connector.name })}>
         <tbody>{listed.value.map((connection) => <tr key={connection.id}>
-          <td>{connection.kind === "personal" ? connection.person?.name : connection.name}<span className="fl-conn-sub">{connection.kind === "personal" ? t("flows.connectors.personal") : t("flows.connectors.organization")}{connection.account ? ` · ${connection.account}` : ""}</span></td>
-          <td>{t(`flows.connectors.state.${connection.state}`)}</td>
+          <td>{connection.kind === "personal" ? connection.person?.name : organizationName(connection)}<span className="fl-conn-sub">{connection.kind === "personal" ? t("flows.connectors.personal") : t("flows.connectors.organization")}{connection.account ? ` · ${connection.account}` : ""}</span></td>
+          <td>{t(`flows.connectors.state.${connection.state}`)}
+            {connection.reason && <span className="fl-conn-sub">{connection.reason}</span>}
+            {connection.users && <span className="fl-conn-sub">{connection.users.everyone ? t("flows.connections.everyone")
+              : t("flows.connectors.accessCounts", { people: String(connection.users.people.length), groups: String(connection.users.groups.length), flows: String(connection.users.flows.length) })}</span>}
+          </td>
           <td className="fl-conn-actions">
-            {connection.kind === "organization" && connector.signIn.kind === "oauth" && <button type="button" className="ad-button" onClick={() => void signIn(connection)}>{t("flows.connectors.signInIntegration")}</button>}
+            {connection.kind === "organization" && <button type="button" className="ad-button" aria-label={t("flows.connections.editName", { name: organizationName(connection) })}
+              onClick={() => setEditing(connection)}>{t("flows.connections.edit")}</button>}
+            {connection.kind === "organization" && connection.state !== "off" && connector.signIn.kind === "oauth" && <button type="button" className="ad-button" onClick={() => void signIn(connection)}>{t("flows.connectors.signInIntegration")}</button>}
             {connection.state !== "off" && <button type="button" className="ad-button" aria-label={t("flows.connectors.turnOffNamed", { name: connection.person?.name ?? connection.name ?? connection.id })}
               onClick={() => void act(() => callCapability("automation.admin.connector.connection.update", { id: connection.id, expectedVersion: connection.version, enabled: false }))}>{t("flows.connectors.turnOff")}</button>}
           </td>
         </tr>)}</tbody>
       </table>}
-    <fieldset className="fl-conn-group">
-      <legend>{t("flows.connectors.organizationNew")}</legend>
-      <label className="fl-conn-field">{t("flows.mine.name")}<input value={name} maxLength={80} onChange={(event) => setName(event.target.value)}/></label>
-      {connector.signIn.kind === "key" && <label className="fl-conn-field">{t("flows.connectors.key")}<input type="password" autoComplete="off" value={key} onChange={(event) => setKey(event.target.value)}/></label>}
-      <button type="button" className="ad-button" disabled={!name.trim()} onClick={() => void act(async () => {
-        await callCapability("automation.admin.connector.connection.create", { connector: connector.id, name: name.trim(), users: {}, ...(key.trim() ? { key: key.trim() } : {}) });
-        setName(""); setKey("");
-      })}>{t("flows.connectors.organizationAdd")}</button>
-      <p className="fl-conn-hint">{t("flows.connectors.organizationHint")}</p>
-    </fieldset>
+    <button type="button" className="ad-button" onClick={() => setEditing("new")}>{t("flows.connectors.organizationNew")}</button>
+  </Dialog>;
+}
+
+function OrganizationAccount({ connector, account, onClose }: { connector: ConnectorView; account?: ConnectorConnectionView; onClose(): void }) {
+  const t = useT();
+  const [name, setName] = useState(account?.name ?? "");
+  const [key, setKey] = useState("");
+  const [users, setUsers] = useState<OrganizationUsers>(account?.users ?? { everyone: false, people: [], groups: [], flows: [] });
+  const [query, setQuery] = useState("");
+  const people = useLoaded(() => callCapability<Member[]>("organization.member.list", {}), []);
+  const groups = useLoaded(() => callCapability<Group[]>("organization.group.list", {}), []);
+  const flows = useLoaded(() => api.adminFlows(), []);
+  const [reactivate, setReactivate] = useState(false);
+  const acceptsKey = connector.signIn.kind === "key" && (account?.state !== "off" || reactivate);
+  const requiresKey = acceptsKey && (!account || reactivate);
+  const save = async () => {
+    const fields = { name: name.trim(), users, ...(acceptsKey && key.trim() ? { key: key.trim() } : {}) };
+    if (account) {
+      await callCapability("automation.admin.connector.connection.update", { id: account.id, expectedVersion: account.version, ...fields, ...(reactivate ? { enabled: true } : {}) });
+    } else {
+      await callCapability("automation.admin.connector.connection.create", { connector: connector.id, ...fields });
+    }
+  };
+  const choices = (kind: "people" | "groups" | "flows", entries: { id: string; name: string }[] | undefined, error: unknown) => {
+    const selected = users[kind];
+    // Keep grants visible and removable even when a directory entry has disappeared.
+    const names = new Map(entries?.map(item => [item.id, item.name]));
+    for (const id of selected) if (!names.has(id)) names.set(id, id);
+    const counts = new Map<string, number>();
+    for (const label of names.values()) counts.set(label, (counts.get(label) ?? 0) + 1);
+    const search = query.trim().toLocaleLowerCase();
+    const matches = [...names].filter(([, label]) => label.toLocaleLowerCase().includes(search));
+    return <fieldset className="fl-conn-group">
+      <legend>{t(`flows.connectors.grant.${kind}`)} ({selected.length})</legend>
+      {error ? <p role="alert">{errorText(error)}</p> : !entries ? <p role="status">{t("flows.loading")}</p> : null}
+      <div className="cn-grants">{matches.map(([id, label]) => <label className="fl-conn-check" key={id}>
+        <input type="checkbox" checked={selected.includes(id)} onChange={event => setUsers({ ...users,
+          [kind]: event.target.checked ? [...selected, id] : selected.filter(item => item !== id) })}/>{counts.get(label) === 1 ? label : label + " · " + id}
+      </label>)}</div>
+    </fieldset>;
+  };
+  return <Dialog title={account ? t("flows.connections.editTitle", { name: account.name ?? account.id }) : t("flows.connectors.organizationNew")}
+    action={t("flows.connections.save")} disabled={!name.trim() || (requiresKey && !key.trim())} onSubmit={save} onClose={onClose}>
+    <label className="fl-conn-field">{t("flows.mine.name")}<input value={name} maxLength={80} required onChange={event => setName(event.target.value)}/></label>
+    {account?.state === "off" && <label className="fl-conn-check"><input type="checkbox" checked={reactivate}
+      onChange={event => setReactivate(event.target.checked)}/>{t("flows.connectors.turnOnNamed", { name })}</label>}
+    {acceptsKey && <label className="fl-conn-field">{t(requiresKey || !account?.secretSet ? "flows.connectors.key" : "flows.connectors.replaceKey")}
+      <input type="password" autoComplete="off" value={key} required={requiresKey} onChange={event => setKey(event.target.value)}/></label>}
+    <p>{t("flows.connectors.organizationHint")}</p>
+    <label className="fl-conn-check"><input type="checkbox" checked={users.everyone}
+      onChange={event => setUsers({ ...users, everyone: event.target.checked })}/>{t("flows.connections.everyoneChoice")}</label>
+    {!users.everyone && <>
+      <label className="fl-conn-field">{t("flows.connectors.findGrant")}<input type="search" value={query} onChange={event => setQuery(event.target.value)}/></label>
+      {choices("people", people.value?.map(person => ({ id: person.userId, name: person.name })), people.error)}
+      {choices("groups", groups.value, groups.error)}
+      {choices("flows", flows.value?.map(flow => ({ id: flow.id, name: `${flow.name} · ${flow.owner.name}` })), flows.error)}
+    </>}
   </Dialog>;
 }

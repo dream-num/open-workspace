@@ -14,6 +14,8 @@ const dotted = (...parts: string[]) => parts.join(".");
 export const MEET_EVENTS = {
   meetings: dotted("meet", "meeting", "*"),
   messagePosted: dotted("meet", "message", "posted"),
+  presentationStarted: dotted("meet", "presentation", "started"),
+  presentationStopped: dotted("meet", "presentation", "stopped"),
   answerPosted: dotted("meet", "answer", "posted"),
   openQuestionNoted: dotted("meet", "openquestion", "noted"),
   minutesPosted: dotted("meet", "minutes", "posted"),

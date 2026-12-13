@@ -32,6 +32,7 @@ import { TIME } from "@open-workspace/server-core/time";
 import { rtcCapabilities } from "./capabilities.ts";
 import { createCallService, participantView } from "./call-service.ts";
 import { rtcEvents } from "./events.ts";
+import { RTC_MEDIA_NODES } from "./media-cluster.ts";
 import { createCallMedia, type CallMedia } from "./media.ts";
 import { createRtcPermissions } from "./permissions.ts";
 import { RTC_REPOSITORY } from "./repository.ts";
@@ -50,7 +51,7 @@ export const callsTurnedOff = "Your organization has turned calls off: nobody ca
 export function rtcModule(authority?: CallAuthority): ServerModule {
   return {
     manifest: { id: "rtc", version: "0.1.0", platform: PLATFORM_API, configuration: translateSettings(rtcSettings, { "zh-CN": settingsZhCN }), events: rtcEvents,
-      requires: [CONFIGURATION, JOIN_GRANT_USES, RTC_REPOSITORY, EVENTS], optional: [{ ...MEETING_CAPTURE, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...CALL_PRESENTATIONS, lookup: "on-use" }, KEPT_CONNECTIONS, BUS, MEMBERSHIPS, AUTHORIZATION, AUDIENCES, AGENT_ACCOUNTS, REGION_POLICY, SERVER_SKILLS, TIME],
+      requires: [CONFIGURATION, JOIN_GRANT_USES, RTC_REPOSITORY, EVENTS], optional: [{ ...MEETING_CAPTURE, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...CALL_PRESENTATIONS, lookup: "on-use" }, RTC_MEDIA_NODES, KEPT_CONNECTIONS, BUS, MEMBERSHIPS, AUTHORIZATION, AUDIENCES, AGENT_ACCOUNTS, REGION_POLICY, SERVER_SKILLS, TIME],
       provides: [RTC_PERMISSIONS, CALLS, CALL_EXITS, CALL_ATTENDANCE, CALL_AGENTS, CALL_VOICE_SESSIONS],
       privileges: [
         {
@@ -87,6 +88,8 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
       // Where the media is computed is asked of the organization's residency policy before its room is placed (RTC-050).
       const region = services.find(REGION_POLICY);
       const residency = mediaResidency(configuration, region);
+      const cluster = await configuration.value<boolean>("rtc.mediaCluster") ? services.find(RTC_MEDIA_NODES) ?? (async () => []) : undefined;
+      const hasMedia = async () => Boolean(cluster || await configuration.value<string>("rtc.mediaUrl"));
       const meetingLimit = async () => (await configuration.value<number>("rtc.meetingParticipants")) ?? CALL_DEFAULTS.participants;
       const maxDurationMinutes = async (workspace: string) =>
         (await configuration.value<number>("rtc.maxCallDurationMinutes", placesOf(workspace))) ?? CALL_DEFAULTS.maxDurationMinutes;
@@ -94,7 +97,7 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
       const clock = time ? () => Date.parse(time.now()) : Date.now;
       const calls = createCallService(repository, directory, bus, clock, async (ctx, answer) => {
         if (!media) return answer;
-        if (answer.endpoint && await configuration.value<string>("rtc.mediaUrl")) {
+        if (answer.endpoint && await hasMedia()) {
           const refused = await residency.refusal(ctx, answer.call.id);
           if (refused) return { ...answer, media: refused };
         }
@@ -106,9 +109,9 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
         }
         return joined;
       }, { membership: Boolean(members), meetingLimit, maxDurationMinutes, presenting: (workspace, call) => services.find(CALL_PRESENTATIONS)?.get(workspace, call) });
-      region?.declareProviders("rtc", async () => residency.placements(Boolean(await configuration.value<string>("rtc.mediaUrl"))));
+      region?.declareProviders("rtc", async () => residency.placements(await hasMedia()));
       const permissions = createRtcPermissions(configuration, services.get(JOIN_GRANT_USES));
-      media = createCallMedia({ repository, configuration, permissions, events: bus, unstop: calls.unstop,
+      media = createCallMedia({ repository, configuration, cluster, permissions, events: bus, unstop: calls.unstop,
         log: (error, message) => app.log.error(error, message),
         // What the lease renews: nothing where the organization turned calls off, and otherwise whom the call admits now (RTC-025).
         authorized: async (workspace, call) => await server.isOn(workspace) ? calls.authorize(workspace, call) : [] });
@@ -222,6 +225,9 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
       // Whatever changed a call, its media is made to match once the change is committed: ended, left, removed, stopped.
       const unlisten = bus.listen((event) => {
         if (!event.type.startsWith("rtc.") || event.type === "rtc.call.media" || typeof event.subject !== "string") return;
+        // An admission cannot invalidate an existing track. Let the room watcher report the new revision
+        // on its next pass instead of rescanning every device and subscription for each arrival.
+        if (event.type === "rtc.participant.admitted") return;
         void running.reconcile(event.workspace, event.subject).catch(err => app.log.error(err, "Reconciling a call's media failed"));
       });
       running.start();
@@ -299,7 +305,7 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
       }, 1000);
       timer.unref();
       return {
-        capabilities: [...rtcCapabilities({ ...calls, remove: removing }), ...relayCapabilities(configuration), ...statusCapabilities(rtcStatus({ configuration, residency, allowLoopback: server.config.testing }))],
+        capabilities: [...rtcCapabilities({ ...calls, remove: removing }), ...relayCapabilities(configuration), ...statusCapabilities(rtcStatus({ configuration, residency, cluster, allowLoopback: server.config.testing }))],
         async close() {
           clearInterval(timer); clearInterval(mediaTimer); clearInterval(voiceTimer);
           stopped = true; clearTimeout(leasing);

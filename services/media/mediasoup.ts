@@ -1,6 +1,7 @@
 import * as mediasoup from "mediasoup";
 import type { types } from "mediasoup";
-import { EngineRefusal, type EngineConsumer, type EngineEntry, type EngineExit, type EngineProducer, type EngineRoom, type EngineTransport, type MediaEngine } from "./engine.ts";
+import { watchPrimary } from "./camera-layers.ts";
+import { EngineRefusal, type EngineConsumer, type EngineEntry, type EngineExit, type EngineProducer, type EnginePipe, type EngineRoom, type EngineTransport, type MediaEngine } from "./engine.ts";
 
 /*
  * The engine on mediasoup (RTC-003, RTC-030 to RTC-033), written against the pinned version's own declarations. A
@@ -26,6 +27,8 @@ export interface MediasoupOptions {
   announcedAddress?: string;
   /** One port, for a WebRtcServer per worker from it on, or a range `[first, last]` for a port per transport. */
   ports: number | [number, number];
+  /** Receive queue bytes per shared worker UDP socket. Leave per-transport sockets at the system default. */
+  sharedUdpReceiveBytes?: number;
   /** Where mediasoup's own lines go; nothing of a session's keys is in them at this level. */
   log?: (line: string) => void;
 }
@@ -46,9 +49,24 @@ async function asked<T>(work: () => Promise<T>): Promise<T> {
   }
 }
 
-export async function createMediasoupEngine(options: MediasoupOptions): Promise<MediaEngine> {
+type Mirror = (id: string) => Promise<() => void>;
+interface NativeRoom extends EngineRoom {
+  router: types.Router;
+  forward(id: string, destination: types.Router): Promise<() => void>;
+  createTransport(onClose: (reason: string) => void, worker?: number, forward?: Mirror): Promise<EngineTransport>;
+}
+interface NativeEngine extends MediaEngine {
+  createRoom(worker: number, lost: (reason: string) => void, reservePipe?: (worker: number) => () => void): Promise<NativeRoom>;
+}
+
+export function createMediasoupEngine(options: MediasoupOptions): Promise<MediaEngine> {
+  return nativeEngine(options);
+}
+
+async function nativeEngine(options: MediasoupOptions): Promise<NativeEngine> {
   const pool: { worker: types.Worker; server?: types.WebRtcServer; lost: Set<(reason: string) => void> }[] = [];
   const listen = (port?: number): types.TransportListenInfo[] => (["udp", "tcp"] as const).map((protocol) => ({
+    ...(protocol === "udp" && port !== undefined && options.sharedUdpReceiveBytes && { recvBufferSize: options.sharedUdpReceiveBytes }),
     protocol, ip: options.listenIp, ...(options.announcedAddress ? { announcedAddress: options.announcedAddress } : {}), ...(port !== undefined ? { port } : {}),
   }));
   try {
@@ -71,15 +89,24 @@ export async function createMediasoupEngine(options: MediasoupOptions): Promise<
     throw error;
   }
 
+  const monitors = new WeakMap<EngineProducer, ReturnType<typeof watchPrimary>>();
   const producerOf = (made: types.Producer): EngineProducer => ({
     id: made.id, kind: made.kind,
     pause: () => made.pause(), resume: () => made.resume(), close: () => made.close(),
   });
   const consumerOf = (made: types.Consumer): EngineConsumer => ({
     id: made.id, kind: made.kind, rtpParameters: made.rtpParameters as EngineConsumer["rtpParameters"],
+    get layers() {
+      if (made.type !== "simulcast") return;
+      return { selected: made.currentLayers?.spatialLayer, preferred: made.preferredLayers?.spatialLayer, scores: made.score.producerScores };
+    },
     resume: () => made.resume(), close: () => made.close(),
   });
-  function transportOf(made: types.WebRtcTransport, mirror?: (id: string) => Promise<() => void>): EngineTransport {
+  function transportOf(made: types.WebRtcTransport, mirror?: Mirror): EngineTransport {
+    // The first simulcast camera receives the high layer. Other cameras share the
+    // thumbnail budget on this transport. Single-encoding screens are unaffected.
+    const cameras = new Set<types.Consumer>();
+    const sources = new WeakMap<types.Consumer, EngineProducer>();
     return {
       id: made.id,
       iceParameters: made.iceParameters as unknown as EngineTransport["iceParameters"],
@@ -87,12 +114,45 @@ export async function createMediasoupEngine(options: MediasoupOptions): Promise<
       dtlsParameters: made.dtlsParameters as unknown as EngineTransport["dtlsParameters"],
       connect: (dtlsParameters) => asked(() => made.connect({ dtlsParameters: dtlsParameters as unknown as types.DtlsParameters })),
       restartIce: async () => await made.restartIce() as unknown as EngineTransport["iceParameters"],
-      produce: async ({ kind, rtpParameters, paused }) => producerOf(await asked(() => made.produce({ kind, rtpParameters: rtpParameters as unknown as types.RtpParameters, paused }))),
+      async produce({ kind, rtpParameters, paused }) {
+        // A gallery opening several tiles at once should not make each viewer trigger another key frame.
+        const rtp = rtpParameters as unknown as types.RtpParameters;
+        const layered = kind === "video" && (rtp.encodings?.length ?? 0) > 1;
+        const native = await asked(() => made.produce({ kind, rtpParameters: rtp, paused, ...(layered && { keyFrameRequestDelay: 250 }) }));
+        const producer = producerOf(native);
+        const [low, high] = rtp.encodings ?? [];
+        if (layered && rtp.encodings?.length === 2 && low.rid && high.rid) {
+          monitors.set(producer, watchPrimary(native, low.rid, high.rid));
+        }
+        return producer;
+      },
       async consume({ producer, rtpCapabilities }) {
         const release = await mirror?.(producer.id);
         try {
           const consumer = await asked(() => made.consume({ producerId: producer.id, rtpCapabilities: rtpCapabilities as unknown as types.RtpCapabilities, paused: true }));
           if (release) consumer.observer.once("close", release);
+          if (consumer.type === "simulcast" && consumer.kind === "video") {
+            cameras.add(consumer);
+            sources.set(consumer, producer);
+            // Give the primary stream first choice when all thumbnails compete for the same estimate.
+            const promote = async (next: types.Consumer) => {
+              await next.setPriority(2);
+              await next.setPreferredLayers({ spatialLayer: 1 });
+              monitors.get(sources.get(next)!)?.(next);
+            };
+            consumer.observer.once("close", () => {
+              const first = cameras.values().next().value === consumer;
+              cameras.delete(consumer);
+              const next = cameras.values().next().value;
+              if (first && next && !made.closed) void promote(next).catch(() => undefined);
+            });
+            try {
+              if (cameras.size === 1) {
+                await consumer.setPriority(2);
+                monitors.get(producer)?.(consumer);
+              } else await consumer.setPreferredLayers({ spatialLayer: 0 });
+            } catch (error) { consumer.close(); throw error; }
+          }
           return consumerOf(consumer);
         } catch (error) { release?.(); throw error; }
       },
@@ -127,15 +187,16 @@ export async function createMediasoupEngine(options: MediasoupOptions): Promise<
         additional.set(worker, pending);
         return pending;
       }
-      async function mirror(id: string, destination: types.Router) {
+      async function mirror(id: string, destination: types.Router, secure = false) {
         let sources = mirrors.get(destination);
         if (!sources) { sources = new Map(); mirrors.set(destination, sources); }
         let shared = sources.get(id);
         if (!shared) {
           const releaseCapacity = reservePipe(index);
           const forget = () => { releaseCapacity(); sources.delete(id); };
-          // The SDK mirrors pause, resume and close. Only a loopback PipeTransport receives these packets.
-          const pipe = router.pipeToRouter({ producerId: id, router: destination, keepId: true, listenInfo: { protocol: "udp", ip: "127.0.0.1" }, enableSctp: false })
+          // Even loopback UDP can lose packets under load. A missing fragment on this
+          // shared hop affects every viewer, before WebRTC can repair downstream loss.
+          const pipe = router.pipeToRouter({ producerId: id, router: destination, keepId: true, listenInfo: { protocol: "udp", ip: "127.0.0.1" }, enableSctp: false, enableSrtp: secure, enableRtx: true })
             .then(({ pipeConsumer }) => {
               if (!pipeConsumer || pipeConsumer.closed) throw new Error("The source track closed while it was forwarded.");
               pipeConsumer.observer.once("close", forget);
@@ -146,18 +207,44 @@ export async function createMediasoupEngine(options: MediasoupOptions): Promise<
         }
         shared.subscribers++;
         const pipe = await shared.pipe;
-        return () => { if (--shared.subscribers === 0) pipe.close(); };
+        // A failed layer selection closes the consumer and also unwinds consume().
+        let released = false;
+        return () => {
+          if (released) return;
+          released = true;
+          if (--shared.subscribers === 0) pipe.close();
+        };
       }
-      const room: EngineRoom = {
+      const room: NativeRoom = {
+        router, forward: (id, destination) => mirror(id, destination, true),
         multipleWorkers: pool.length > 1,
         rtpCapabilities: router.rtpCapabilities as unknown as EngineRoom["rtpCapabilities"],
-        async createTransport(onClose, worker = index) {
+        async createTransport(onClose, worker = index, forward) {
           const destination = await receiverRouter(worker), server = pool[worker].server;
           const made = await destination.createWebRtcTransport(server
             ? { webRtcServer: server, enableUdp: true, enableTcp: true, preferUdp: true }
             : { listenInfos: listen(), enableUdp: true, enableTcp: true, preferUdp: true });
           made.on("dtlsstatechange", state => { if (state === "closed" || state === "failed") onClose("dtls_" + state); });
-          return transportOf(made, worker === index ? undefined : id => mirror(id, destination));
+          return transportOf(made, forward ?? (worker === index ? undefined : id => mirror(id, destination)));
+        },
+        async createPipe() {
+          const pipe = await router.createPipeTransport({
+            listenInfo: { protocol: "udp", ip: options.listenIp }, enableSctp: false, enableSrtp: true, enableRtx: true,
+          });
+          const srtp = pipe.srtpParameters;
+          if (!srtp || srtp.cryptoSuite !== "AEAD_AES_256_GCM") {
+            pipe.close();
+            throw new EngineRefusal("An encrypted inter-router transport is required.");
+          }
+          const result: EnginePipe = {
+            offer: { ip: options.listenIp, port: pipe.tuple.localPort, srtp: { cryptoSuite: srtp.cryptoSuite, keyBase64: srtp.keyBase64 } },
+            connect: peer => asked(() => pipe.connect({ ip: peer.ip, port: peer.port, srtpParameters: peer.srtp })),
+            export: async id => consumerOf(await asked(() => pipe.consume({ producerId: id }))),
+            import: async track => producerOf(await asked(() => pipe.produce({
+              id: track.producerHandle, kind: track.kind, rtpParameters: track.rtpParameters as unknown as types.RtpParameters,
+            }))),
+          };
+          return result;
         },
         async createExit({ producer, target, srtp }) {
           const plain = await router.createPlainTransport({
@@ -223,5 +310,48 @@ export async function createMediasoupEngine(options: MediasoupOptions): Promise<
     async close() {
       for (const { worker, lost } of pool) { lost.clear(); worker.close(); }
     },
+  };
+}
+
+/**
+ * Two independent native SFU engines under one local control plane. The registry still
+ * owns admissions, leases, producer handles and the epoch. Only SRTP and retransmissions
+ * cross the engine boundary. The loopback pair accepts no client-supplied destinations.
+ */
+export async function createLoopbackCascade(port: number): Promise<MediaEngine> {
+  const start = (ports: number) => nativeEngine({ workers: 1, listenIp: "127.0.0.1", ports });
+  const origin = await start(port);
+  const edge = await start(port + 1).catch(async error => { await origin.close(); throw error; });
+  return {
+    name: origin.name, version: origin.version, workers: 2,
+    network: { ...origin.network!, ports: { first: port, last: port + 1 } },
+    // The first receivers stay at the origin. Overflow goes only to the receiver SFU.
+    available: (worker, receiving) => worker === (receiving ? 1 : 0) && (receiving ? edge : origin).available!(0, receiving),
+    async createRoom(worker, lost, reserve) {
+      if (worker !== 0) throw new EngineRefusal("The receiver cannot own a call.");
+      const source = await origin.createRoom(0, lost, reserve);
+      let pending: Promise<NativeRoom> | undefined;
+      let closed = false;
+      return {
+        ...source,
+        multipleWorkers: true,
+        async createTransport(onClose, target = 0) {
+          if (closed) throw new EngineRefusal("This call has ended.");
+          if (target === 0) return source.createTransport(onClose);
+          if (target !== 1) throw new EngineRefusal("Unknown receiver.");
+          pending ??= edge.createRoom(0, lost).catch(error => { pending = undefined; throw error; });
+          const receiver = await pending;
+          if (closed) throw new EngineRefusal("This call has ended.");
+          return receiver.createTransport(onClose, 0, id => source.forward(id, receiver.router));
+        },
+        close() {
+          if (closed) return;
+          closed = true;
+          source.close();
+          void pending?.then(receiver => receiver.close(), () => {});
+        },
+      };
+    },
+    async close() { await Promise.all([origin.close(), edge.close()]); },
   };
 }

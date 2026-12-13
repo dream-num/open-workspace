@@ -47,16 +47,31 @@ function addressList(name: string, fallback: () => string[]): string[] {
 const exitAddresses = () => addressList("WORKSPACE_RTC_EXIT_ADDRESSES", () => [...DEFAULT_EXIT_ADDRESSES]);
 const entryAddresses = (exits: string[]) => addressList("WORKSPACE_RTC_ENTRY_ADDRESSES", () => [...exits]);
 
+function relay() {
+  const role = env.WORKSPACE_RTC_CASCADE_ROLE?.trim();
+  if (!role) return;
+  if (role !== "origin" && role !== "edge") return fail("The cascade role must be origin or edge.");
+  const group = env.WORKSPACE_RTC_CASCADE_GROUP?.trim();
+  const peers = addressList("WORKSPACE_RTC_CASCADE_PEERS", () => []);
+  const ip = env.WORKSPACE_RTC_LISTEN_IP?.trim();
+  if (!group || !peers.length || !ip || ip === "0.0.0.0" || ip === "::" || !exitAddressEntry(ip) || ip.includes("/")) {
+    return fail("The cascade requires a group, explicit peer allowlist and concrete media bind address.");
+  }
+  return { role, group, peers } as const;
+}
+const cascade = relay();
+const sharedUdpReceiveBytes = whole("WORKSPACE_RTC_SHARED_UDP_RECEIVE_BYTES", 0, 0);
+if (sharedUdpReceiveBytes > 0x7fffffff) fail("The UDP receive queue must fit a signed socket buffer size.");
 const log = (line: string) => console.error(line);
 const engine = await createMediasoupEngine({
   workers: whole("WORKSPACE_RTC_WORKERS", availableParallelism()),
   listenIp: env.WORKSPACE_RTC_LISTEN_IP?.trim() || "0.0.0.0",
   announcedAddress: env.WORKSPACE_RTC_ANNOUNCED_ADDRESS?.trim() || undefined,
-  ports: ports(), log,
+  ports: ports(), sharedUdpReceiveBytes, log,
 });
 const exits = exitAddresses();
 const service = createMediaService({
-  engine, nodeId: env.WORKSPACE_RTC_NODE?.trim() || hostname(),
+  engine, cascade, nodeId: env.WORKSPACE_RTC_NODE?.trim() || hostname(),
   consumersPerWorker: whole("WORKSPACE_RTC_CONSUMERS_PER_WORKER", 500), singleRouterReceivers: whole("WORKSPACE_RTC_SINGLE_ROUTER_RECEIVERS", 16),
   exitAddresses: exits, entryAddresses: entryAddresses(exits),
 });

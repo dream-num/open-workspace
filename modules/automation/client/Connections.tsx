@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { SIGNED_IN_ROUTE, connectorSignIns, type ConnectorSignInKind, type ConnectorView, type OfferedConnector } from "@open-workspace/automation-contracts/connectors";
+import { connectorSignIns, type ConnectorSignInKind, type ConnectorView, type OfferedConnector } from "@open-workspace/automation-contracts/connectors";
 import type {
   DataConnectionView, PersonalConnectionPolicy, PersonalOutboundWritePolicy,
 } from "@open-workspace/automation-contracts/data-sync";
 import { api } from "./api";
+import { McpProvider, RedirectUri } from "./McpProvider";
 import type { AppPageProps, ConnectionManagerProps } from "@open-workspace/client-core/apps";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { ProductBar } from "@open-workspace/client-core/home/bar";
@@ -72,7 +73,11 @@ function ConnectionList({ manager }: { manager?: ConnectionManagerProps }) {
     setChecked(previous => ({ ...previous, [connector]: t("flows.connectors.checked", { reads: result.reads, at: formatWhen(result.checkedAt, locale) }) }));
   });
   const updated = () => { load(); manager?.onChanged(); };
-  const state = (connector: OfferedConnector) => connector.connection ? t(`flows.connectors.state.${connector.connection.state}`) : t(connector.signIn === "none" ? "flows.connectors.signInKind.none" : "flows.connectors.notConnected");
+  const state = (connector: OfferedConnector) => {
+    if (connector.connection) return t(`flows.connectors.state.${connector.connection.state}`);
+    if (connector.organization.length) return t("flows.connectors.orgReady");
+    return t(connector.signIn === "none" ? "flows.connectors.signInKind.none" : "flows.connectors.notConnected");
+  };
   const shown = listed?.connectors.filter(connector => !manager || connector.kind === "mcp");
   const Heading = manager ? "h2" : "h1";
 
@@ -182,14 +187,6 @@ function KeyDialog({ connector, onClose, onDone }: { connector: OfferedConnector
   </Dialog>;
 }
 
-/**
- * Addresses published by the providers. A workspace or sandbox can have a different address.
- */
-const presets = {
-  Salesforce: "https://api.salesforce.com/platform/mcp/v1/platform/sobject-reads",
-  HubSpot: "https://mcp.hubspot.com",
-};
-
 function AddServer({ onClose, onDone }: { onClose: () => void; onDone: (made: ConnectorView) => Promise<void> }) {
   const t = useT();
   const [preset, setPreset] = useState("");
@@ -200,10 +197,10 @@ function AddServer({ onClose, onDone }: { onClose: () => void; onDone: (made: Co
   const [clientId, setClientId] = useState("");
   const [clientSecret, setClientSecret] = useState("");
   const [scope, setScope] = useState("");
-  const selectPreset = (value: string) => {
+  const selectPreset = (value: string, url: string) => {
     setPreset(value);
     setName(value);
-    setAddress(value ? presets[value as keyof typeof presets] : "");
+    setAddress(url);
     setKind("oauth");
     setClientId(""); setClientSecret(""); setScope(""); setKey("");
   };
@@ -215,16 +212,14 @@ function AddServer({ onClose, onDone }: { onClose: () => void; onDone: (made: Co
       await onDone(made);
     }}>
     <p>{t("flows.connectors.addLead")}</p>
-    <label className="fl-conn-field">{t("flows.connectors.provider")}<select value={preset} onChange={event => selectPreset(event.target.value)}>
-      <option value="">{t("flows.connectors.customServer")}</option>{Object.keys(presets).map(provider => <option key={provider}>{provider}</option>)}
-    </select></label>
+    <McpProvider value={preset} onSelect={selectPreset}/>
     <label className="fl-conn-field">{t("flows.mine.name")}<input value={name} maxLength={80} onChange={(event) => setName(event.target.value)}/></label>
     <label className="fl-conn-field">{t("flows.connectors.address")}<input type="url" value={address} onChange={(event) => setAddress(event.target.value)}/></label>
     <label className="fl-conn-field">{t("flows.connectors.signIn")}<select value={kind} onChange={event => setKind(event.target.value as ConnectorSignInKind)}>
       {connectorSignIns.map(signIn => <option key={signIn} value={signIn}>{t(`flows.connectors.signInKind.${signIn}`)}</option>)}
     </select></label>
     {kind === "oauth" && <>
-      <label className="fl-conn-field">{t("flows.connectors.redirectUri")}<input readOnly value={window.location.origin + SIGNED_IN_ROUTE}/></label>
+      <RedirectUri/>
       <label className="fl-conn-field">{t("flows.connections.clientId")}<input value={clientId} autoComplete="off" onChange={event => setClientId(event.target.value)}/></label>
       <label className="fl-conn-field">{t("flows.connectors.optionalSecret")}<input type="password" autoComplete="off" value={clientSecret} onChange={event => setClientSecret(event.target.value)}/></label>
       <label className="fl-conn-field">{t("flows.connectors.optionalScope")}<input value={scope} onChange={event => setScope(event.target.value)}/></label>

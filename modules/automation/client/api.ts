@@ -1,3 +1,4 @@
+import type { OfferedConnector, UsableOperation } from "@open-workspace/automation-contracts/connectors";
 import { adminPrivilegeIds, type AdminMeResult } from "@open-workspace/core/admin-roles";
 import { flowOperations } from "@open-workspace/automation-contracts";
 import { ownMentionCapabilities, type OwnMentionSource } from "@open-workspace/core/chat-platform-installations";
@@ -113,6 +114,13 @@ export const api = {
   adminFlows: () => callCapability<AdminFlow[]>("automation.admin.flow.list", {}),
   pause: (id: string, reason?: string) => callCapability<AdminFlow>("automation.admin.flow.pause", { id, ...(reason ? { reason } : {}) }),
   // Outside connections (X6): what a step may name, and what the organization's administrators manage.
+  connectorChoices: async (signal: AbortSignal) => {
+    const [operations, offered] = await Promise.all([
+      callCapability<UsableOperation[]>("automation.connection.operations", {}, { signal }),
+      callCapability<{ connectors: OfferedConnector[] }>("automation.connector.list", {}, { signal }),
+    ]);
+    return { operations, connectors: offered.connectors };
+  },
   usableConnections: () => callCapability<UsableConnection[]>("automation.connection.list", {}),
   connections: () => callCapability<ConnectionView[]>("automation.admin.connection.list", {}),
   createConnection: (input: object) => callCapability<ConnectionWithSecret>("automation.admin.connection.create", input),

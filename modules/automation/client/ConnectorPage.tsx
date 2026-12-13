@@ -69,7 +69,7 @@ export function ConnectorPage({ id, audience, fromList }: { id: string; audience
         <CardField label={t("flows.connectors.description")}>{card.description || t("flows.connectors.notReported")}</CardField>
         <CardField label={t("flows.connectors.skills")}>{card.skills.length ? <ul>{card.skills.map((skill, index) =>
           <li key={index}><strong>{skill.name}</strong> <code>{skill.id}</code><p>{skill.description}</p></li>)}</ul> : t("flows.connectors.noSkills")}</CardField>
-      </dl> : <dl className="cn-facts"><div><dt>{t("flows.connectors.signIn")}</dt><dd>{t(`flows.connectors.signInKind.${c.signIn.kind}`)}</dd></div>
+      </dl> : <dl className="cn-facts"><div><dt>{t("flows.connectors.signIn")}</dt><dd>{c.signIn.kind === "none" ? t("flows.connectors.signInKind.none") : t(`flows.connections.proofKind.${c.signIn.kind}`)}</dd></div>
         <div><dt>{t("flows.connectors.connected")}</dt><dd>{c.people}</dd></div><div><dt>{t("flows.connectors.addressColumn")}</dt><dd>{c.address}</dd></div></dl>}
     </section>
     <section className="cn-fact-card"><header><h2>{t("flows.connectors.accessPlaces")}</h2></header>
@@ -95,6 +95,7 @@ function AudiencePage({ connector: c, back, save, notice, busy }: {
     <form onSubmit={(event) => { event.preventDefault(); void save({ everyone: mode === "everyone", people: mode === "chosen" ? people : [], groups: mode === "chosen" ? groups : [], places: chat ? ["chat"] : [] }); }}>
       <h1>{t("flows.connectors.setAccess")}</h1><div className="cn-audience-identity"><Initial name={c.name}/><div><strong>{c.name}</strong><p>{c.id}</p></div></div>
       {notice}
+      {c.kind !== "agent" && <p>{t("flows.connectors.audienceNote")}</p>}
       <div className="cn-audience-options"><fieldset><legend>{t("flows.connectors.audience")}</legend>
         {(["everyone", "chosen", "nobody"] as const).map((key) => <div key={key}>
           <label className="cn-radio"><input type="radio" name="audience" checked={mode === key} onChange={() => setMode(key)}/>

@@ -1,5 +1,6 @@
 import { expect, test, type APIRequestContext } from "@playwright/test";
 import { CLIENT_ID, CLIENT_SECRET, startMcpService } from "./support/mcp-service.mjs";
+import { startOutsideService } from "./support/outside-service";
 import { SERVER, startEmpty } from "./support/workspace";
 
 /*
@@ -22,6 +23,133 @@ test.describe("Connections for people and agents", () => {
   // Connectors left behind would be in the next case's lists: each case removes its own.
   test.afterEach(async ({ request }) => {
     for (const connector of await capability<{ id: string }[]>(request, "automation.admin.connector.list")) await capability(request, "automation.admin.connector.remove", { id: connector.id });
+  });
+
+  test("AGT-19: grant an account, rotate its key and use the selected account in a flow", async ({ page, request }, info) => {
+    const service = await startOutsideService();
+    const connector = await capability<{ id: string; version: number }>(request, "automation.admin.connector.create", {
+      kind: "http", name: "Accounts", address: service.address, signIn: { kind: "key" },
+      audience: { everyone: true }, apiKey: "first-test-key",
+    });
+    const links = () => capability<{ id: string; version: number; name: string; users: { everyone: boolean; flows: string[] } }[]>(
+      request, "automation.admin.connector.connections", { connector: connector.id });
+    const [first] = await links();
+    const flow = await capability<{ id: string }>(request, "automation.flow.create", { definition: {
+      document: { dsl: "1.0.0", namespace: "default", name: "account-check", version: "1.0.0", title: "Account check" },
+      do: [{ read: { call: "automation.connection.read:1@default", with: { connector: connector.id, connection: first.id, operation: "read", arguments: { query: "April" } } } }],
+    } });
+    try {
+      await page.goto("/#/admin/p/automation.connectors");
+      await page.getByRole("row").filter({ hasText: service.address }).getByRole("button", { name: "Actions" }).click();
+      await page.getByRole("menuitem", { name: "Connections", exact: true }).click();
+      const accounts = page.getByRole("dialog", { name: "Connections to Accounts" });
+      await accounts.getByRole("button", { name: "A connection of the organization" }).click();
+      const add = page.getByRole("dialog", { name: "A connection of the organization" });
+      await add.getByLabel("Name", { exact: true }).fill("Finance");
+      await add.getByLabel("Key", { exact: true }).fill("second-test-key");
+      await add.getByLabel(/Account check/).check();
+      await add.getByRole("button", { name: "Save" }).click();
+      const edit = accounts.getByRole("button", { name: "Edit Finance" });
+      await expect(edit).toBeVisible();
+      const second = (await links()).find(link => link.name === "Finance")!;
+      expect(second.users.flows).toEqual([flow.id]);
+      expect(second.users.everyone).toBe(false);
+      const ambiguous = await request.post(SERVER + "/workspace-api/capabilities/automation.admin.connector.update", {
+        data: { id: connector.id, expectedVersion: connector.version, apiKey: "ambiguous-key" },
+      });
+      expect(ambiguous.status()).toBe(400);
+      await edit.click();
+      const change = page.getByRole("dialog", { name: "Edit Finance" });
+      await expect(change.getByLabel(/New API key/)).toHaveValue("");
+      await expect(change.getByLabel(/Account check/)).toBeChecked();
+      await info.attach("organization-access", { body: await change.screenshot(), contentType: "image/png" });
+      await change.getByLabel("Everyone in the organization").check();
+      await change.getByLabel(/New API key/).fill("replacement-test-key");
+      await change.getByRole("button", { name: "Save" }).click();
+      await expect(edit).toBeVisible();
+      const updated = await links();
+      expect(updated.find(link => link.id === first.id)?.version).toBe(first.version);
+      expect(updated.find(link => link.id === second.id)?.users.everyone).toBe(true);
+
+      await page.goto(`/#/flows/f/${flow.id}`);
+      await page.locator('[data-pointer="/do/0/read"]').click();
+      const account = page.getByLabel("App and account");
+      await expect(account).toHaveValue(first.id);
+      await account.selectOption({ label: "Accounts · Organization · Finance" });
+      const operation = page.getByRole("combobox", { name: "Operation" });
+      await expect(operation).toHaveValue("read");
+      await expect(page.getByLabel("query", { exact: true })).toHaveValue("April");
+      await info.attach("flow-account", { body: await page.locator(".fl-panel-form").screenshot(), contentType: "image/png" });
+      const saved = () => capability<{ draftRevision: number; definition: { do: { read: { with: object } }[] } }>(request, "automation.flow.get", { id: flow.id });
+      await expect.poll(async () => (await saved()).definition.do[0].read.with).toMatchObject({ connector: connector.id, connection: second.id, operation: "read" });
+      // Grant this flow alone. Its editor can still inspect the saved reference without a personal grant.
+      const current = updated.find(link => link.id === second.id)!;
+      await capability(request, "automation.admin.connector.connection.update", {
+        id: current.id, expectedVersion: current.version, users: { everyone: false, flows: [flow.id] },
+      });
+      await page.reload();
+      await page.locator('[data-pointer="/do/0/read"]').click();
+      await page.getByRole("button", { name: "Use account IDs or variables" }).click();
+      await expect(page.getByLabel("connection", { exact: true })).toHaveValue(second.id);
+      await capability(request, "automation.flow.turnon", { id: flow.id, revision: (await saved()).draftRevision });
+      await capability(request, "automation.flow.run", { id: flow.id, mode: "live" });
+      await expect.poll(() => service.calls.length).toBe(1);
+      expect(service.calls[0].headers.authorization).toBe("Bearer replacement-test-key");
+      expect(service.calls[0].json).toMatchObject({ query: "April" });
+
+      await page.goto("/#/admin/p/automation.connectors");
+      await page.getByRole("row").filter({ hasText: service.address }).getByRole("button", { name: "Actions" }).click();
+      await page.getByRole("menuitem", { name: "Connections", exact: true }).click();
+      await accounts.getByRole("button", { name: "Turn off Finance" }).click();
+      await expect(accounts.getByRole("button", { name: "Turn off Finance" })).toHaveCount(0);
+      await edit.click();
+      await change.getByLabel(/Account check/).uncheck();
+      await change.getByRole("button", { name: "Save" }).click();
+      await expect(edit).toBeVisible();
+      expect((await links()).find(link => link.id === second.id)).toMatchObject({ state: "off", secretSet: false, users: { flows: [] } });
+    } finally {
+      await service.stop();
+      await capability(request, "automation.flow.delete", { id: flow.id });
+    }
+  });
+
+  test("AGT-19: an administrator signs in once with an organization OAuth account", async ({ page, request }, info) => {
+    const service = await startMcpService();
+    try {
+      await page.goto("/#/admin/p/automation.connectors");
+      await page.getByRole("button", { name: "Add a connector" }).click();
+      const adding = page.getByRole("dialog", { name: "Add a connector" });
+      const provider = adding.getByRole("combobox", { name: /^Provider/ });
+      await provider.selectOption("GitHub");
+      await expect(adding.getByLabel("MCP server address")).toHaveValue("https://api.githubcopilot.com/mcp/");
+      await adding.getByLabel("Everyone in the organization").check();
+      await adding.getByLabel("Client ID").fill("previous-client");
+      await provider.selectOption("HubSpot");
+      await expect(adding.getByLabel("Client ID")).toHaveValue("");
+      await expect(adding.getByLabel("MCP server address")).toHaveValue("https://mcp.hubspot.com");
+      await provider.selectOption("Salesforce");
+      await expect(adding.getByLabel("MCP server address")).toHaveValue("https://api.salesforce.com/platform/mcp/v1/platform/sobject-reads");
+      await expect(adding.getByLabel("Redirect URL to register with the provider")).toHaveValue(/\/workspace-api\/automation\/connectors\/signed-in$/);
+      await expect(adding.getByLabel("Everyone in the organization")).not.toBeChecked();
+      await info.attach("organization-oauth", { body: await adding.screenshot(), contentType: "image/png" });
+      await adding.getByLabel("MCP server address").fill(service.mcp);
+      await adding.getByLabel("Client ID").fill(CLIENT_ID);
+      await adding.getByLabel("Client secret").fill(CLIENT_SECRET);
+      await adding.getByLabel("Everyone in the organization").check();
+      await adding.getByRole("button", { name: "Add and sign in" }).click();
+      await page.getByRole("link", { name: "Sign in as ada" }).click();
+      const accounts = page.getByRole("dialog", { name: "Connections to Salesforce" });
+      await expect(accounts).toContainText("ada@sales.example");
+      await expect(accounts).toContainText("Connected");
+      const [created] = await capability<{ id: string }[]>(request, "automation.admin.connector.list");
+      const links = await capability<{ kind: string; users: { everyone: boolean } }[]>(request, "automation.admin.connector.connections", { connector: created.id });
+      expect(links).toMatchObject([{ kind: "organization", users: { everyone: true } }]);
+      await page.goto("/#/connections");
+      await expect(page.getByRole("region", { name: "Salesforce" })).toContainText("Available through your organization");
+      expect(await capability(request, "automation.connection.operations")).toEqual([]);
+    } finally {
+      await service.close();
+    }
   });
 
   test("X9: add a personal OAuth server, check its account and read tools, reconnect, disconnect and remove it", async ({ page, request }, info) => {
@@ -93,7 +221,7 @@ test.describe("Connections for people and agents", () => {
       const actions = row.getByRole("button", { name: "Actions" });
       const menu = page.getByRole("menu");
       await expect(row).toContainText(service.mcp);
-      await expect(row).toContainText("Each person's account (OAuth)");
+      await expect(row).toContainText("OAuth client");
       await expect(page.locator("body")).not.toContainText(CLIENT_SECRET);
 
       // Its tools were read; they start off and are allowed one by one, each a read or a write.

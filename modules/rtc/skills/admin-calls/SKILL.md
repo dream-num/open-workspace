@@ -46,6 +46,10 @@ Almost everything here is the **deployment's**: `WORKSPACE_` variables of the se
 3. `WORKSPACE_RTC_MEDIA_REGION`: the region the media service runs in, by its id in Admin › Account › Data regions. Left empty, an organization whose policy limits where its data is processed has calls without audio or video.
 4. Read `capability:rtc.deployment.check`: `media`, `grantKey`, `network` and `lease` should be `ok`.
 
+### Media machines in one cluster
+
+For a cluster in a single media region, use `setting:rtc.mediaCluster` (`WORKSPACE_RTC_MEDIA_CLUSTER=true`) on every API and worker. This replaces single-address routing. Finish existing calls before changing modes. Keep the grant key on the workspace machines and provision the shared media secret on each SFU. Join each media machine with the media role alone, then run the workspace agent with its node file beside the loopback media service. Check the roster and run `capability:rtc.deployment.check` before admitting calls. The check describes one eligible machine. Test the announced media ports of every machine directly. Adding machines distributes rooms. One room still uses one media machine.
+
 ### Networks that block media: STUN and TURN
 
 1. The administrator runs the optional TURN service ([services/turn](../../../../services/turn/README.md), `compose.turn.yaml`) or another `coturn` deployment (Outside, 2).
@@ -127,4 +131,4 @@ A deployment administrator can open **Admin › Apps › Calls › Call relays**
 - `setting:recording.allowed` off for the organization stops new recordings; recordings made stay where they are, under their owners.
 - `setting:recording.transcription` to `off` makes no further transcripts by itself.
 
-The deployment's `setting:rtc.meetingParticipants` (`WORKSPACE_RTC_MEETING_PARTICIPANTS`) limits distinct people per meeting, including reconnecting participants. It defaults to 16. Size it against the number of media workers, the actual publishers and the tracks each listener receives. An extra device of someone already present uses the same place.
+The deployment's `setting:rtc.meetingParticipants` (`WORKSPACE_RTC_MEETING_PARTICIPANTS`) limits distinct people per meeting, including reconnecting participants. It accepts 2 through 2,000 and defaults to 16. Require a distributed real-media rehearsal before advertising a 2,000-person meeting. Size it against the number of media workers, the actual publishers and the tracks each listener receives. An extra device of someone already present uses the same place.

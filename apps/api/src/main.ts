@@ -32,6 +32,17 @@ let config = (() => {
 // collector reads every line of the process the same way.
 const log = createLogger(config.log).with({ ...(config.node ? { node: config.node.node } : {}), roles: config.roles.join(",") });
 if (config.log.format === "json") logConsole(log);
+// A media-only member forwards the cluster's control requests to its local SFU without opening the stores.
+if (config.node?.roles.length === 1 && config.node.roles[0] === "media") {
+  const { startMediaAgent } = await import("@open-workspace/rtc-server/media-cluster");
+  const agent = await startMediaAgent(config.node, config.variables.WORKSPACE_RTC_MEDIA_URL).catch(stop);
+  console.info("Workspace media agent is running.");
+  process.send?.("ready");
+  for (const signal of ["SIGINT", "SIGTERM"] as const) {
+    process.once(signal, async () => { await agent.close(); process.exit(0); });
+  }
+  await new Promise(() => undefined);
+}
 // The gateway holds none of the stores and starts none of the modules: it only sends requests on (N5).
 if (config.roles.includes("gateway")) {
   const { startGatewayProcess } = await import("./gateway.ts");

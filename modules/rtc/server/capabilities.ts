@@ -18,14 +18,16 @@ const snapshotSchema = {
 const one = (key: string, schema: unknown) => ({ type: "object", required: [key], properties: { [key]: schema } });
 
 export function rtcCapabilities(service: RtcCallService): Capability[] {
-  const get: Capability<{ call: string }> = {
+  const get: Capability<{ call: string; stage?: boolean }> = {
     definition: {
       ...reads, id: "rtc.call.get", version: 1, module: "rtc",
       acts: [{ act: "read", resource: "rtc.call", target: "call" }],
       description: "Answers a call you take part in or were rung for: its state, who is in it and who was invited, each invitation's state, and your role and the actions it allows. The call's id comes from rtc.call.list, rtc.call.ringing or an rtc event.",
-      input: { type: "object", required: ["call"], additionalProperties: false, properties: { call: callId } }, output: snapshotSchema,
+      input: { type: "object", required: ["call"], additionalProperties: false, properties: {
+        call: callId, stage: { type: "boolean", description: "For an admitted meeting participant, request the stage subset including yourself, initial seats, publishers, agents, raised hands and visible knocks. Omit for the complete roster." },
+      } }, output: snapshotSchema,
     },
-    run: ({ call }, context) => service.snapshot(context, call),
+    run: ({ call, stage }, context) => service.snapshot(context, call, stage),
   };
   const list: Capability<{ limit?: number }> = {
     definition: {
@@ -129,5 +131,5 @@ export function rtcCapabilities(service: RtcCallService): Capability[] {
     },
     run: async ({ call, participant, stop, reason }, context) => ({ participant: await service.restrict(context, call, participant, stop, reason) }),
   };
-  return [get, list, ringing, join, answer, leave, end, update, hand, lowerHands, admit, remove, restrict];
+  return [get, list, ringing, join, answer, leave, end, update, hand, lowerHands, admit, remove, restrict] as Capability[];
 }

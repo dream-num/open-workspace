@@ -17,6 +17,7 @@ import { readableNow, type Audiences } from "@open-workspace/server-core/audienc
 import type { Authorization } from "@open-workspace/server-core/authorization";
 import type { CallAgentAnswers, CallAgents } from "@open-workspace/server-core/call-agents";
 import type { CallPresentations, PresentationCollab, PresentationPageContent } from "@open-workspace/server-core/call-presentations";
+import type { Bus } from "@open-workspace/server-core/bus";
 import type { Calls } from "@open-workspace/server-core/calls";
 import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
@@ -24,6 +25,7 @@ import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { ModelService } from "@open-workspace/server-core/models";
 import type { AgentAppointmentRecord, MeetingRecord } from "./repository.ts";
+import { presentationPeers } from "./presentation-peers.ts";
 import { MEET_AGENT_SPEECH_USE } from "./speech.ts";
 
 /*
@@ -95,6 +97,7 @@ export interface NarrateResult {
 }
 
 export interface PresentationServiceOptions {
+  bus?: Bus;
   calls: Calls;
   documents?: () => Documents | undefined;
   authorization?: () => Authorization | undefined;
@@ -169,6 +172,11 @@ export function createPresentationService(options: PresentationServiceOptions) {
   const byCall = new Map<string, ActivePresentation>();
   /** Reverse index `(workspace, file) -> Set<callKey>` for O(1) lookup in `mayViewPresented`. */
   const byFile = new Map<string, Set<string>>();
+
+  const peers = options.bus?.shared ? presentationPeers(options.bus, (workspace, call) => {
+    const entry = byCall.get(callKey(workspace, call));
+    return entry && snapshotOf(entry);
+  }) : undefined;
 
   const indexAdd = (entry: ActivePresentation) => {
     const ck = callKey(entry.workspace, entry.call);
@@ -544,7 +552,17 @@ export function createPresentationService(options: PresentationServiceOptions) {
       options.throttleMs?.(context.workspace).then((v) => v ?? PRESENTATION_DEFAULTS.throttleMs) ?? Promise.resolve(PRESENTATION_DEFAULTS.throttleMs),
       options.followerRights?.(context.workspace).then((v) => v ?? "own") ?? Promise.resolve<"own" | "view_only">("own"),
     ]);
-    if (!existing) return { throttleMs, followerRightsPolicy };
+    if (!existing) {
+      if (peers && !callOver(call.state) && (await calls.participant(context, input.call))?.admission === "admitted") {
+        const remote = await peers.read(context.workspace, input.call);
+        if (remote) {
+          // A peer can report a slide, but cannot issue the owning API's temporary grant.
+          const presentation = followerRightsPolicy === "view_only" ? { ...remote, viewOnly: true } : remote;
+          return { presentation, throttleMs, followerRightsPolicy };
+        }
+      }
+      return { throttleMs, followerRightsPolicy };
+    }
     const effectiveRights = await effectiveRightsFor(context, existing, followerRightsPolicy);
     return {
       presentation: snapshotOf(existing, followerRightsPolicy === "view_only"),
@@ -1109,6 +1127,7 @@ export function createPresentationService(options: PresentationServiceOptions) {
     get,
     narrate,
     close() {
+      peers?.close();
       stopListening?.();
       stopDelegations?.();
       stopDelegations = undefined;

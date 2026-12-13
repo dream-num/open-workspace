@@ -1,8 +1,10 @@
 # Meet media capacity
 
-The current integrated build has **partial** 500-person coverage. The [original loopback test](https://github.com/dream-num/open-workspace/actions/runs/46205413458) reached 499/499 receivers. The [integrated repeat](https://github.com/dream-num/open-workspace/actions/runs/46214735153) reached 253/499 on the same class of machine. A separate [private-network rehearsal](https://github.com/dream-num/open-workspace/actions/runs/46215582980/job/141198814528) verified the receiver wiring at 7/7. A [two-host private LAN run](https://github.com/dream-num/open-workspace/actions/runs/46227157659) subsequently delivered the same live source to all 499 listeners. The measurement covers one audio publisher on the specified hardware.
+See [cluster and publisher drills](meet-cluster.md) for the two-API, two-SFU failover test, the device lease load test and the comparison with open-source benchmarks.
 
-Run `node --test tests/perf/meet-media-room.mts` after installing the workspace, the optional media service and desktop Chrome. `MEET_PEOPLE` selects 4 through 500 distinct people and defaults to 8. `MEET_REPORT` names a private JSON file for the measurements. The dedicated [workflow](../../.github/workflows/meet-capacity.yml) runs a 32-person regression on standard hosted Ubuntu for pull requests. Release qualification is a separate manual dispatch selecting 500 and the standard hosted macOS installer image. It runs the same 32-person reference followed by the 500-person acceptance; a failing full profile fails that workflow. Run larger profiles separately from development services.
+See [large-room drills](#large-room-drills) for 2,000-person server measurements. Browser media has **partial** 500-person coverage. The [original loopback test](https://github.com/dream-num/open-workspace/actions/runs/46205413458) reached 499/499 receivers. The [integrated repeat](https://github.com/dream-num/open-workspace/actions/runs/46214735153) reached 253/499 on the same class of machine. A separate [private-network rehearsal](https://github.com/dream-num/open-workspace/actions/runs/46215582980/job/141198814528) verified the receiver wiring at 7/7. A [two-host private LAN run](https://github.com/dream-num/open-workspace/actions/runs/46227157659) subsequently delivered the same live source to all 499 listeners. The measurement covers one audio publisher on the specified hardware.
+
+Run `node --test tests/perf/meet-media-room.mts` after installing the workspace, the optional media service and desktop Chrome. `MEET_PEOPLE` selects 4 through 2,000 distinct people and defaults to 8. `MEET_REPORT` names a private JSON file for the measurements. The dedicated [workflow](../../.github/workflows/meet-capacity.yml) runs a 32-person regression on standard hosted Ubuntu for pull requests. Release qualification is a separate manual dispatch selecting 500 and the standard hosted macOS installer image. It runs the same 32-person reference followed by the 500-person acceptance; a failing full profile fails that workflow. Run larger profiles separately from development services.
 
 The optional `MEET_MEDIA_PROFILE=camera` profile adds the browser’s test camera alongside the native microphone. It applies the same desktop camera constraints as Meet (1280 × 720 and 30 fps preferred) and uses the regular single encoding and the same two native workers. Every listener selects both tracks on its own transport. The report keeps each receiver’s negotiated codec, dimensions, received packets, bytes and decoded-frame increase in the shared five-second interval. Each browser waits up to five seconds for its opening camera statistics before the common measurement. It records elapsed time using its monotonic clock and credits only deltas between two reports for the same stream with nondecreasing counters. Missing reports, stream replacement and counter resets fail the camera gate. Passing requires all listeners to play and decode fresh video as well as the original two-tone audio. Use the stage-specific reports to qualify the actual resolution, frame rate and room size.
 
@@ -27,6 +29,71 @@ The manual run accepts exact audience counts in the order of `MEET_RECEIVER_PORT
 Listeners are assigned in turn to the available browsers. Each keeps its own authorization, native transport, decoder and report. Every receiver in a distributed run must also report a successful UDP candidate pair terminating at the chosen interface. The private report records each receiver’s browser and page, transport state before and after the window, selected UDP pair state, and offered and selected native port indices. Indices refer to the sorted native ports for this run; an unavailable selected port is recorded as -1. Addresses and login credentials are omitted. This distinguishes an inactive transport from a connected one with no fresh audio. Record the physical hosts separately and remove dedicated Chrome profiles and tunnels after the run.
 
 The [eight-person rehearsal](https://github.com/dream-num/open-workspace/actions/runs/46215582980/job/141198814528) used one disposable Ubuntu VM with two separate receiver network namespaces, each without a default route. An authenticated SSH tunnel reached each dedicated Chrome on loopback. Four receivers on the first private interface and three on the second passed the actual UDP path, fresh RTP and two-tone assertions. All eight left, and the ninth was refused. This verified the distributed wiring on one physical host.
+
+## Mixed meetings on OWS (RTC-019, RTC-032, RTC-051, RTC-052)
+
+Use Node 24 and the installed Chrome with the workspace and optional media service installed from their lockfiles. Run one room at a time. Choose an unused report name in a private directory.
+
+```sh
+MEET_CLUSTER=1 MEET_MEDIA_PROFILE=mixed MEET_PEOPLE=32 MEET_REPORT="${TMPDIR:-/tmp}/meet-mixed-32.json" node --test tests/perf/meet-media-room.mts
+```
+
+The mixed profile has two presenters. Both send a patterned microphone. One sends a camera and the other a changing 1280 × 720 canvas as a screen track. This exercises screen publishing and forwarding without reading the operator's desktop. The presenters receive each other. Each audience member selects both video tracks and the first microphone. The report uses the existing camera counters for both video sources. Input dimensions can exceed the actual decoded resolution.
+
+During the common media window the host creates a private slide file, starts a presentation and changes the slide. Up to 500 people post one unique message each, matching the history window. Everyone reads the entire conversation and checks the presentation file and current slide through the API. The host stops the presentation. The sample lasts at least five seconds and extends until these operations finish. Both joining and each activity phase use batches of four. Join time includes signaling and transport setup. It does not measure first audible speech. The chat percentile times the POST response. The separate [presentation test](../../apps/api/src/meet-present.test.ts) covers the collaboration WebSocket and access revocation.
+
+With `MEET_CLUSTER=1`, a temporary PostgreSQL instance holds the OWS roster, room bindings and calls. The test uses the S3 stand-in, in-memory bus, one API and a joined mTLS media agent in the test process with four native workers for the mixed profile through 500 people. Without the flag, it uses SQLite and direct signed media RPC. The [two-agent test](../../apps/api/src/rtc-cluster.test.ts) uses two signed media stand-ins to verify that placement, draining, room loss and removal do not route one room's objects to another machine.
+
+### Local measurements on 2026-12-13
+
+The working tree based on `83c44c2d0` ran on one Apple M3 Pro with 11 cores, 36 GiB RAM, Node 24.20.0, Chrome 159.0.8154.59 and mediasoup 3.32.2 over loopback UDP. Hardware was shared with other local work. These are individual runs. The direct and cluster profiles also differ in storage.
+
+| Route and sources | People | Room join time | Join P95 | Fresh audio | Fresh video tiles | Chat POST P95 | Received RTP, audio + video |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Direct, one mic | 32 | 1.422 s | — | 31/31 | — | — | 1.01 Mbit/s |
+| Direct, one mic | 100 | 3.066 s | — | 99/99 | — | — | 3.24 Mbit/s |
+| Direct, two cameras | 32 | 2.038 s | — | 32/32 | 62/62 | — | 11.65 Mbit/s |
+| Direct, mixed | 32 | 2.455 s | 353 ms | 32/32 | 62/62 | 14 ms | 6.76 Mbit/s |
+| OWS, mixed | 32 | 3.415 s | 431 ms | 32/32 | 62/62 | 18 ms | 7.72 Mbit/s |
+| OWS, mixed | 100 | 14.981 s | 783 ms | 100/100 | 198/198 | 89 ms | 51.83 Mbit/s |
+| OWS, mixed, pressure run | 150 | 56.728 s | 4,621 ms | 150/150 | 298/298 | 721 ms | 42.33 Mbit/s |
+
+The 100-person repeat completed a 5.067 s sample. All 100 participants read the 100 messages and the selected slide, the extra join returned 409, and 100 left in 3.805 s. The 307 consumers included forwarding pipes. Worker CPU was 8%, 7%, 7% and 7% of one core. The received video resolutions were 640 × 360 and 960 × 540. The first 100-person attempt produced receipts but was interrupted during browser teardown and is excluded. The repeat explicitly closed transports before closing Chrome.
+
+At 150 people all 150 message and slide reads passed, the 151st person was refused and all 150 left in 11.521 s. The sample extended to 19.253 s. All 298 tiles played, with at least 178 fresh frames each. The service counted 457 consumers and each worker used 9% of one core. The same computer ran the repository checks during the test. Chrome helper processes held open the browser output after the browsers exited. Two orphaned test crash handlers were stopped during teardown. The test runner eventually exited successfully. Treat this as a pressure observation. A clean repeat with separate receiver machines is needed before sizing a deployment.
+
+These measurements do not qualify simultaneous publishing by everyone, real display selection, long meetings, end-user rendering of shared files, file presentations across API processes, WAN, TURN, recording or inference. For all-to-all audio alone, 100 active microphones and 99 subscribers per microphone require 9,900 consumers before video and forwarding pipes. Keep the participant limit tied to the measured workload.
+
+## Large-room drills
+
+Use Node 24, the installed workspace and the optional media service. These two profiles run on loopback without Chrome. The OWS fixture uses one API, PostgreSQL, a test bus and object store, one joined media agent and the native SFU. Four joins run at a time. A session opens with a one-use grant over its own WebSocket. The host reads the full roster. The test checks the extra admission, 500 unique chat posts, the entire visible history and the selected slide for every account. It fails on an early signaling disconnect. The host ends the call.
+
+```sh
+MEET_CLUSTER=1 MEET_MEDIA_PROFILE=control MEET_PEOPLE=2000 MEET_REPORT=/tmp/meet-control.json node --test tests/perf/meet-media-room.mts
+MEET_CLUSTER=1 MEET_MEDIA_PROFILE=allocation MEET_PEOPLE=2000 MEET_REPORT=/tmp/meet-allocation.json node --test tests/perf/meet-media-room.mts
+```
+
+- `control` opens sessions without transports. Add `MEET_ROSTER=1` to read and validate one full roster per user after the room fills. The JSON byte count excludes compression and headers. This measures one wave with four outstanding reads, not sustained client polling.
+- `allocation` also uses the real signaling, database and SFU path to allocate two send transports, two microphones, a camera, a screen and a receive transport per person. Each person subscribes to every track from another person. The test checks the remaining objects and leases after chat and slides. The senders supply fixture DTLS parameters. Consumers remain paused. There is no remote DTLS handshake, RTP traffic or decoding in this profile.
+- The browser profiles above 500 require `MEET_RECEIVER_PORTS` and a private `MEET_MEDIA_LAN_IP`. Spread the work over dedicated hosts using the same controls as the LAN rehearsal. Stage smaller rooms first. Check packet and frame receipts, device memory, port availability, worker CPU and network egress at the intended bitrates. Repeat on TURN and during node loss. The browser `mixed` profile selects one microphone per listener, while `allocation` selects both.
+
+At 2,000 people the test budgets 5 workers for one microphone, 9 for one microphone and camera, 13 for mixed and 17 for allocation. These are test inputs. They keep the standard 500-consumer ceiling and target 480 direct consumers per worker to leave space for source pipes and partially filled batches. Provisioning needs actual traffic measurements. Set `WORKSPACE_RTC_WORKERS` on the SFU and choose a shared WebRTC port per worker with `WORKSPACE_RTC_PORTS`. Each room stays on one SFU. With every microphone subscribed by every other person, audio alone would need 3,998,000 direct subscriptions. A few presenters with a listening audience are the target here.
+
+### OWS measurements on 2026-12-13
+
+Local Apple M3 Pro, 11 CPU cores and 36 GiB of memory, Node 24.20.0. A separate direct SQLite control comparison used 500 accounts before and after the large-room changes. Total join time fell from 5.498 s to 2.549 s and per-person P95 from 69 ms to 27 ms. The chat and slide phase took 4.715 s and 2.899 s respectively. These are individual observations.
+
+A post-change OWS mixed browser run at 100 people took 8.337 s to join (P95 380 ms). All 100 receivers heard both tones and all 198 video tiles decoded frames in the 5.020 s sample. All 100 read chat and slides. Chat POST P95 was 27 ms. This browser run used one host and loopback.
+
+In each large OWS run, 2,000 distinct people joined one meeting, the 2,001st received HTTP 409 and all 2,000 read the 500 messages and the selected slide. The timings start after account provisioning. Join times include WebSocket setup and, for allocation, creating the subscriptions. The P95 is per person in batches of four. The host end time measures the HTTP response, excluding asynchronous teardown.
+
+| Profile | All joins | Join P95 | Chat POST P95 | Chat and slides | End |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Control | 35.084 s | 80 ms | 18 ms | 16.148 s | 609 ms |
+| Allocation | 197.766 s | 1,020 ms | 21 ms | 19.302 s | 657 ms |
+| Control with roster wave | 40.811 s | 100 ms | 21 ms | 21.028 s | 825 ms |
+
+Allocation held 7,996 paused consumers plus 64 forwarding pipes across 17 native workers. This intentionally oversubscribed the host's core count for an allocation test. Targeted tests ran on the same host during part of that run. The roster wave overlapped repository checks and took another 96.570 s to return 1,332,932,071 bytes of uncompressed JSON to 2,000 callers. This cost makes full refreshes on a three-second timer impractical. The page now coalesces reads, skips idle polls in larger live calls and refreshes on changes, reconnect and visibility changes. A wave after a change still returns full rosters. These runs use the signaling client and capabilities directly. They do not measure 2,000 rendered pages or sustained join and leave churn.
 
 ## Recording and concurrent model requests
 

@@ -377,20 +377,12 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
     const events = services.get(EVENTS);
     const configuration = services.find(CONFIGURATION);
     const documents = services.find(DOCUMENTS);
-    const defaultOf = (key: string) => automationSettings.find(setting => setting.key === key)!.default;
     const value = async <T extends ConfigValue>(key: string, workspace: string): Promise<T> =>
-      (await configuration?.value<T>(key, { organization: workspace })) ?? defaultOf(key) as T;
+      (await configuration?.value<T>(key, { organization: workspace })) ?? automationSettings.find((setting) => setting.key === key)!.default as T;
     const settings: Settings = {
       async limits(workspace) {
-        const at = { organization: workspace };
-        const snapshot = await configuration?.snapshot(at);
-        const limit = async (name: string) => {
-          const key = `automation.${name}`;
-          const stored = (await snapshot?.resolve(key, at))?.value;
-          return typeof stored === "number" ? stored : defaultOf(key) as number;
-        };
         const [steps, loop, aiSteps, branches, activeScheduledActionsPerPerson, runsPerDay, pauseAfterFailedRuns, pauseAfterFailingDays] = await Promise.all(
-          ["stepsPerRun", "loopItems", "aiStepsPerRun", "branchesPerFlow", "activeScheduledActionsPerPerson", "runsPerDay", "pauseAfterFailedRuns", "pauseAfterFailingDays"].map(limit));
+          ["stepsPerRun", "loopItems", "aiStepsPerRun", "branchesPerFlow", "activeScheduledActionsPerPerson", "runsPerDay", "pauseAfterFailedRuns", "pauseAfterFailingDays"].map((key) => value<number>(`automation.${key}`, workspace)));
         return { steps, loop, aiSteps, branches, activeScheduledActionsPerPerson, runsPerDay, pauseAfterFailedRuns, pauseAfterFailingDays };
       },
       allowed: (workspace) => value<boolean>("automation.allowFlows", workspace),

@@ -66,10 +66,6 @@ The five [SQLite adapters](src/sqlite/collaboration.ts) share `collaboration.sql
 
 The same-engine migration helpers upgrade the SDK's own schema versions. The Exchange service exports document content. Neither supplies the missing whole-store inventory and restore. A future transfer must verify original revisions, deletion markers, comment generations, worktree state and file hashes after restore. Until the SDK supplies that path, the two conversion commands examine tables for the presence of data in a read-only SQLite snapshot. Only SQLite internals and the SDK schema-version bookkeeping are excluded. The existing same-engine backup restores the complete file with its object data.
 
-## Configuration snapshots
-
-When a snapshot needs membership or department information, PostgreSQL keeps shared locks on configuration and organization in the usual store order. Independent readers can proceed together. Writers wait until the reads finish. The snapshot starts a read-only transaction when called alone and joins the caller's transaction when nested. An organization-only snapshot needs just the single statement that reads its settings.
-
 ## Flow transitions and queue limits (FLW-032, FLW-053, W14)
 
 For each PostgreSQL outbox insert, a materialized query acquires the event and publishing locks before the insert draws its sequence number. The listener confirms pending IDs together. It waits for their event locks first, then reads the committed IDs in a fresh statement. Filtering the original events by those IDs keeps publication order.

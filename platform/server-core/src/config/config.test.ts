@@ -51,23 +51,6 @@ function configuration(context: TestContext, env: Record<string, string> = {}, s
 const org = { organization: "acme" };
 const ada = { organization: "acme", user: "ada" };
 
-test("an organization snapshot reads once, keeps its limits and sees a change on the next read", async context => {
-  const { service, repository } = configuration(context);
-  await service.change(uploads.key, "organization", org, { value: 32, expectedVersion: 0, actor: "ada" });
-  const list = context.mock.method(repository, "listAt");
-  const order = context.mock.method(repository, "listExceptionOrders");
-  const before = await service.snapshot(org);
-  assert.equal((await before.resolve(uploads.key, org)).value, 32);
-  assert.equal((await before.resolve(theme.key, org)).value, "light");
-  assert.equal(list.mock.callCount(), 1);
-  assert.equal(order.mock.callCount(), 0);
-  await service.change(uploads.key, "organization", org, { value: 16, expectedVersion: 1, actor: "ada" });
-  assert.equal((await before.resolve(uploads.key, org)).value, 32);
-  assert.equal((await (await service.snapshot(org)).resolve(uploads.key, org)).value, 16);
-  const other = { organization: "other" };
-  assert.equal((await (await service.snapshot(other)).resolve(uploads.key, other)).value, 64);
-});
-
 test("a narrowed list keeps its intersection when the deployment removes an entry", async () => {
   const definition: ConfigDefinition = {
     key: "workspace.allowed", version: 1, type: "list", narrows: true, label: "Allowed options", description: "Options the organization can use.",

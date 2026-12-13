@@ -574,7 +574,7 @@ export function createConfiguration(options: {
     definitions: () => [...byKey.values()].map(publicDefinition),
     definition: (key) => { const definition = byKey.get(key); return definition && publicDefinition(definition); },
     async snapshot(at) {
-      const read = async (store: Pick<ConfigRepository, "listAt" | "listExceptionOrders">) => {
+      return repository.atomically(async (store) => {
         const hasGroup = [...byKey.values()].some((d) => d.scopes.includes("group"));
         const hasDept = [...byKey.values()].some((d) => d.scopes.includes("department"));
         const groups = hasGroup ? await groupsAt(at, true) : [];
@@ -585,7 +585,7 @@ export function createConfiguration(options: {
         if (at.organization && at.user) places.user = [at.user, JSON.stringify([at.organization, at.user])];
         const [stored, orders] = await Promise.all([
           store.listAt(places),
-          at.organization && groups.length ? store.listExceptionOrders(at.organization) : Promise.resolve([] as StoredExceptionOrder[]),
+          at.organization && hasGroup ? store.listExceptionOrders(at.organization) : Promise.resolve([] as StoredExceptionOrder[]),
         ]);
         const idOf = (scope: ConfigScope, id: string, key: string) => JSON.stringify([scope, id, key]);
         const entries = new Map(stored.map((entry) => [idOf(entry.scope, entry.scopeId, entry.key), entry]));
@@ -596,11 +596,7 @@ export function createConfiguration(options: {
           async (target) => target.organization === at.organization && target.user === at.user && target.department === at.department ? depts : [],
           async (org, key) => org === at.organization ? orderMap.get(key) : undefined,
         );
-      };
-      // Without a member, group or department there is no membership or group order to
-      // reconcile with settings. listAt already reads all the places in a single statement.
-      if (!at.user && !at.group && !at.department) return read(repository);
-      return repository.readSnapshot ? repository.readSnapshot(read) : repository.atomically(read);
+      });
     },
     async value(key, at = {}) {
       const definition = known(key);

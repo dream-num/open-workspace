@@ -430,7 +430,6 @@ export function checklistPool(database: PostgresDatabase) {
 /** What a transaction locks when it begins (decision 0068). */
 interface Plan {
   store: string;
-  readOnly?: boolean;
   /** The stores its transactions read in a scope, locked shared. */
   reads: readonly string[];
   /** Whether its own store has parts, and so is locked shared, with its parts' locks exclusive. */
@@ -447,7 +446,7 @@ interface Plan {
  * then the parts' in the order of their stores' names and their own. Answers the statement, its values, and the keys
  * of the locks for `held`.
  */
-function plan({ store, reads, parted, parts, readParts, readOnly }: Plan) {
+function plan({ store, reads, parted, parts, readParts }: Plan) {
   const whole = parted && !parts.length;
   const values: unknown[] = [TRANSACTING, STORES];
   const held = new Map<string, Promise<unknown>>();
@@ -457,7 +456,7 @@ function plan({ store, reads, parted, parts, readParts, readOnly }: Plan) {
     values.push(keyOf(name));
     held.set(name, taken);
     // A store with parts takes its own lock shared: its parts' locks make its transactions take turns (CAT-27).
-    const exclusive = name === store && !readOnly && (!parted || whole);
+    const exclusive = name === store && (!parted || whole);
     if (name === store && whole) held.set(wholeKey(store), taken);
     locks.push(`${exclusive ? "pg_advisory_xact_lock" : "pg_advisory_xact_lock_shared"}($2, $${values.length})`);
   }
@@ -480,15 +479,12 @@ function plan({ store, reads, parted, parts, readParts, readOnly }: Plan) {
  * else: waits through a failover for a primary that may write, since nothing has been done yet. The lock statement
  * may wait, so the reads after it see what the transaction before committed.
  */
-async function begin(database: PostgresDatabase, locks: { text: string; values: unknown[] }, bounded = false, readOnly = false): Promise<pg.PoolClient> {
+async function begin(database: PostgresDatabase, locks: { text: string; values: unknown[] }, bounded = false): Promise<pg.PoolClient> {
   const deadline = Date.now() + database.failoverWait;
   for (let pause = 100; ; pause = Math.min(pause * 2, 2_000)) {
     const client = await connectBy(database.pool, deadline);
     try {
-      // Check the primary before narrowing this transaction to reads. No statement of the
-      // caller can write while holding only a shared store lock.
-      const start = "BEGIN ISOLATION LEVEL READ COMMITTED; SELECT current_setting('transaction_read_only') AS ro";
-      const [, check] = await client.query(readOnly ? start + "; SET TRANSACTION READ ONLY" : start) as unknown as pg.QueryResult<{ ro: string }>[];
+      const [, check] = await client.query("BEGIN ISOLATION LEVEL READ COMMITTED; SELECT current_setting('transaction_read_only') AS ro") as unknown as pg.QueryResult<{ ro: string }>[];
       if (check.rows[0].ro === "on") throw Object.assign(new Error("A standby answered: the primary is failing over."), { code: "25006" });
       if (bounded) {
         // Bound the lock wait and stalled clients before taking the first lock. Preserve any shorter deployment timeout.
@@ -565,8 +561,6 @@ export function repositoryOf<R extends Atomic>(database: PostgresDatabase, state
   lock?: string;
   /** Limit lock waits, statement time and idle gaps to the pool deadline for short conditional writes. */
   bounded?: boolean;
-  /** A top-level snapshot can share its store with other readers. PostgreSQL rejects writes. */
-  readOnly?: boolean;
   joins?: boolean;
   /** Whether this store's statements inside another store's transaction take its lock shared (the default) or none. */
   joined?: "shared" | "none";
@@ -626,8 +620,8 @@ export function repositoryOf<R extends Atomic>(database: PostgresDatabase, state
   };
 
   async function runTransaction<T>(parts: readonly string[], change: (store: R) => Promise<T>): Promise<T> {
-    const locks = plan({ store, reads: options.reads ?? [], parted: Boolean(partOf), parts, readParts: options.readParts ?? [], readOnly: options.readOnly });
-    const client = await begin(database, locks, options.bounded, options.readOnly);
+    const locks = plan({ store, reads: options.reads ?? [], parted: Boolean(partOf), parts, readParts: options.readParts ?? [] });
+    const client = await begin(database, locks, options.bounded);
     const state: Transaction = { database, store, open: true, client, held: locks.held, naming: locks.naming };
     const during = () => { if (!state.open) throw ended(); };
     const inside: R = {

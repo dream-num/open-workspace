@@ -170,3 +170,62 @@ With ten organizations and two workers, median throughput rose 73% between build
 These are proposed engineering targets for this probe. Across all nine follow-up bursts with ten organizations and two workers, five met both 100 runs/s and a completion p95 of at most two seconds. None met the 500 ms admission p95 target. With 16 organizations and the long mix, all three dual-worker bursts met 75 runs/s and a completion p95 of at most six seconds. Two met the three-second queue p95 target. Measure admission under sustained load on dedicated hosts before setting production limits.
 
 Across the 36 measured follow-up bursts above, the probe verified 18,744 runs and 186,372 step outputs. These counts exclude warm-up runs and earlier-build controls.
+
+## Challenge experiment at `d13c6dd21` (settings changes subsequently removed)
+
+The controls use `2946bf1a8` with the same updated probe. The experiment combined admission and rank checks, wrote a page of leases together, returned finished tasks directly, combined outbox publication locks with the insert, confirmed event IDs in groups and read Flow limits from a fresh settings snapshot. The queue still grants two slots per organization and four per worker. The last section reports the retained version.
+
+The comparison uses the same WSL host and embedded PostgreSQL on disk. Short and single-step runs use 100 people in ten organizations. Mixed runs use 256 people in 16 organizations and alternate between one and 50 steps. Every person submits four runs. For two workers, each workload runs in two orders, with three measured bursts per build in each order. Each invocation has a fresh database. The host is shared and the measurements are sequential.
+
+An earlier control during heavy I/O contention reported two attempts for a task in the third short burst. The actor and organization matched. The strict single-attempt check failed, so that invocation is excluded. The observation does not establish a repeated external effect. These Flows only copy input values.
+
+### Query counts
+
+In separate diagnostics, one worker processed 400 short runs against a temporary PostgreSQL database on tmpfs. Counting PostgreSQL client calls during the burst, drain and verification showed 16,513 to 13,755 API calls and 30,579 to 23,366 worker calls, down 21% combined. The worker read `config_values` 810 times compared with 3,610 previously. The counts include polling and background work. Throughput was similar at 101.78 and 100.60 runs/s. These diagnostics are excluded from the disk measurements.
+
+### Two workers on disk
+
+The two order columns show median runs/s in each set of three bursts. Single-step ran the new build first in the first set. Short and mixed ran the control first. The second set reversed each pair. The remaining columns use all six bursts per row. Latencies are medians of per-burst p95s in milliseconds. For even sample counts the median averages the two middle observations.
+
+| Workload | Build | First set | Second set | Runs/s | Admission | Queue | Execution | Completion |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Single-step | Control | 46.47 | 64.09 | 56.05 | 1,542 | 1,725.5 | 208.5 | 3,407.5 |
+| Single-step | New | 128.99 | 63.20 | 73.56 | 1,243.5 | 1,793 | 118 | 2,646.5 |
+| Short | Control | 129.03 | 74.95 | 98.00 | 845.5 | 1,049 | 101 | 1,699 |
+| Short | New | 152.26 | 74.52 | 83.46 | 1,133 | 1,349 | 83.5 | 2,154.5 |
+| Mixed | Control | 99.92 | 74.40 | 87.87 | 2,708 | 3,143.5 | 111 | 4,820.5 |
+| Mixed | New | 65.38 | 70.66 | 66.67 | 3,876.5 | 6,894.5 | 203.5 | 8,742.5 |
+
+In the first set, one worker completed 110.65 short and 48.03 mixed runs/s. Two workers reached 1.38 and 1.36 times those rates, respectively. The proposed 1.9 times scaling goal remains open. The skewed burst measured 16,128 ms queue p95 for the largest organization and 137 ms for the other ten combined.
+
+The new build completed 16,216 runs and verified 248,908 step outputs across 25 bursts in these comparisons, including the single-worker and skew tests. Two of six short bursts met 150 runs/s. None met 200 ms admission p95 or one second completion p95. No single-step burst reached 220 runs/s. No mixed burst reached 100 runs/s, one second queue p95 or three seconds completion p95. These are local challenge goals. The probe does not measure a sustained error budget or recovery from a machine failure.
+
+### Isolating settings reads
+
+Both orders showed lower mixed throughput with the experimental build. A further comparison ran the same 256-person workload with two workers and three bursts per configuration, in the order shown.
+
+| Changes relative to control | Runs/s (range) | Admission p95 | Queue p95 | Execution p95 | Completion p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Queue and outbox | 97.84 (32.81–108.54) | 1,988 | 4,209 | 69 | 5,256 |
+| Queue, outbox and settings | 91.72 (75.12–109.32) | 2,127 | 3,586 | 95 | 4,993 |
+| Control | 88.43 (64.59–90.35) | 2,438 | 3,347 | 104 | 4,832 |
+
+The settings change offered no consistent benefit to justify a broader change to configuration transactions. The branch restores the original settings reads. The ranges overlap, and the host was busy during some bursts. These trials cannot isolate the cause of an individual slow burst.
+
+## Retained queue and outbox changes at `eaaea383c`
+
+The retained build completed 10,744 runs and verified 166,372 step outputs in 16 bursts on disk. Each row below covers three bursts. The counts include one more burst with a hot organization. The latency columns are medians in milliseconds. The API process recorded event loop p95 between 5.34 and 6.14 ms across the 16 bursts.
+
+| Workload | Workers | Runs/s (range) | Admission p95 | Queue p95 | Execution p95 | Completion p95 | Completion p99 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Single-step | 2 | 66.95 (66.10–97.78) | 1,069 | 1,963 | 81 | 2,868 | 2,909 |
+| Short | 1 | 99.33 (77.04–107.70) | 907 | 1,313 | 51 | 1,848 | 1,868 |
+| Short | 2 | 92.96 (56.99–94.10) | 800 | 1,651 | 123 | 2,235 | 2,270 |
+| Mixed | 1 | 92.84 (80.35–120.00) | 1,852 | 4,054 | 51 | 5,410 | 5,493 |
+| Mixed | 2 | 124.63 (42.78–136.73) | 1,595 | 2,394 | 54 | 3,560 | 3,595 |
+
+For the mixed workload, the second worker raised median throughput by 34% and cut completion p95 by 34%. Two bursts cleared 100 runs/s. The slowest reached only 42.78 runs/s and had a completion p95 of 17.71 seconds. All three missed the three-second completion and one-second queue targets. For short runs, the second worker lowered throughput by 6%. Keep one worker as the starting point for this workload on the measured host. None of the single-step or short bursts met their throughput targets.
+
+When one organization submitted 90% of 1,000 runs, its queue p95 reached 7,075 ms. The other ten organizations together saw 113 ms, within the 200 ms target in this one burst. A separate repeat of the single-worker SQL diagnostic recorded 14,097 API and 26,266 worker calls, down 14% combined from the control.
+
+These bursts do not establish sustained capacity. Multi-host scaling, four and eight workers, a 24-hour soak and recovery within five seconds still need dedicated measurements.

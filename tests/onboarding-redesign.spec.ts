@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { deflateSync } from "node:zlib";
 import { expect, test, type Page } from "@playwright/test";
-import { CORE, freshServer, makeAdministrator, WITH_AI } from "./support/first-run";
+import { CORE, freshServer, makeAdministrator, skipStarterPack, WITH_AI } from "./support/first-run";
 import { STUB_KEY, startModelStub } from "./support/model-stub.mjs";
 
 /*
@@ -184,14 +184,14 @@ test("Track A setup visual stage, dual-theme & reduced motion, DeepSeek tiers, i
 
     const rail = page.getByRole("navigation", { name: "Steps of the set-up" });
     await expect(rail.locator(".setup-track-label")).toHaveText(["Workspace", "Your agent"]);
-    await expect(rail.locator(".setup-progress")).toContainText("0 of 6 done");
+    await expect(rail.locator(".setup-progress")).toContainText("0 of 7 done");
     await expect(rail.locator(".setup-progress-track")).toBeVisible();
     const contentWidth = Math.round((await page.locator(".setup-content").boundingBox())!.width);
     expect(contentWidth).toBe(680);
 
     await makeAdministrator(page);
     await expect(page.getByRole("heading", { name: "A model that works" })).toBeVisible({ timeout: 30_000 });
-    await expect(rail.locator(".setup-progress")).toContainText("1 of 6 done");
+    await expect(rail.locator(".setup-progress")).toContainText("1 of 7 done");
 
     // 2. Sign-in split-stage (.sign-in-staged) renders aurora, hairline, and spotlight in light/dark themes and respects reduced motion.
     const anonCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -330,6 +330,8 @@ test("Track A setup visual stage, dual-theme & reduced motion, DeepSeek tiers, i
     await expect(preview).toBeVisible();
     await expect(preview.getByLabel(/Policies Team Drive/)).toBeChecked();
     await page.getByRole("button", { name: "Apply starter pack", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Choose your workspace layout" })).toBeVisible({ timeout: 30_000 });
+    await page.getByTestId("setup-interface-continue").click();
     await expect(page.getByRole("heading", { name: "Meet your Workspace Agent" })).toBeVisible({ timeout: 30_000 });
 
     // Create a user-owned document before cleanup to confirm 1-click removal never touches real user data.
@@ -567,8 +569,7 @@ test("CSV bulk import and one-time account activation via 8-character code and d
   try {
     await page.goto(server.link, { waitUntil: "domcontentloaded" });
     await makeAdministrator(page);
-    await expect(page.getByRole("heading", { name: "Workspace starter pack" })).toBeVisible({ timeout: 30_000 });
-    await page.getByRole("button", { name: "Continue with Clean Slate" }).click();
+    await skipStarterPack(page);
     await expect(page.getByRole("heading", { name: "Your workspace is ready" })).toBeVisible();
 
     // 1. Admin runs Bulk CSV Import for two employees and generates one-time activation codes & links.

@@ -1,7 +1,11 @@
 import { Checkbox } from "@open-workspace/client-core/ui/Checkbox";
-import { useCallback, useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
+import { IconButton } from "@open-workspace/client-core/ui/IconButton";
+import { useCallback, useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
+import type { AppManifest } from "@open-workspace/client-core/apps";
 import { callCapability } from "@open-workspace/client-core/capabilities";
+import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { currentPack } from "@open-workspace/client-core/interface";
 import { composing } from "@open-workspace/client-core/text";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import {
@@ -36,8 +40,8 @@ const sortKey = (me: string, listId: string) => `ow.calendar.tasks.sort.${me}.${
 type SortMode = "order" | "date" | "starred" | "title";
 interface SnackState { text: string; undo?: () => void }
 
-export function Tasks({ me, zone, item, list, anchor, passage, calendarHref, onOpenItem }: {
-  me: string; zone: TimeZoneId; item?: string; list?: string; anchor?: boolean; passage?: string; calendarHref: string; onOpenItem: (id?: string) => void;
+export function Tasks({ app, barNavigation, footer, me, zone, item, list, anchor, passage, calendarHref, onOpenItem }: {
+  app: AppManifest; barNavigation?: ReactNode; footer?: ReactNode; me: string; zone: TimeZoneId; item?: string; list?: string; anchor?: boolean; passage?: string; calendarHref: string; onOpenItem: (id?: string) => void;
 }) {
   const t = useT();
   const [lists, setLists] = useState<TodoList[]>([]);
@@ -202,13 +206,14 @@ export function Tasks({ me, zone, item, list, anchor, passage, calendarHref, onO
   const filtered = [...shownTop, ...todos.filter((todo) => todo.parent && view !== "pending" && matches(todo) && !shownTop.some((parent) => parent.id === todo.parent))];
   const multiColumn = view === "all" && shownLists.length > 1;
 
-  return <div className="cal-body cal-tasks">
+  const headerAction = currentPack()?.capabilities?.sidebarActionStyle === "header";
+  const sidebar = (
     <aside className="cal-side cal-tasks-side" aria-label={t("calendar.tasks.sidePanel")}>
       <a href={calendarHref} className="cal-back-link">
         <ArrowLeft size={18} aria-hidden/>
         <span>{t("calendar.backToCalendar")}</span>
       </a>
-      <button type="button" className="cal-create cal-tasks-create" onClick={() => setPanel({ draft: {} })}><Plus size={24}/>{t("calendar.create")}</button>
+      {!headerAction && <button type="button" className="cal-create cal-tasks-create" onClick={() => setPanel({ draft: {} })}><Plus size={24}/>{t("calendar.create")}</button>}
       <nav aria-label={t("calendar.tasks.filters")}>
         <ul className="cal-tasks-filters">
           {primaryFilters.map((filter) => <li key={filter}>
@@ -256,6 +261,18 @@ export function Tasks({ me, zone, item, list, anchor, passage, calendarHref, onO
       </section>
       <PersonalTaskRules/>
     </aside>
+  );
+
+  return <PageSurface
+    mode="workspace"
+    app={app}
+    title={t("calendar.tasks.title")}
+    className="cal-page"
+    barNavigation={barNavigation}
+    chrome={{ bodyClassName: "cal-body cal-tasks" }}
+    sidebarAction={headerAction ? <IconButton icon={Plus} size="sm" label={t("calendar.create")} onClick={() => setPanel({ draft: {} })}/> : undefined}
+    sidebar={sidebar}
+  >
     <main ref={boardRef} className={`cal-board ${multiColumn ? "multi-column" : ""}`} aria-label={t("calendar.tasks.title")}>
       {problem && <p className="cal-problem" role="alert" data-anchor-status={anchorUnavailable ? "unavailable" : undefined}>{problem}</p>}
       {anchorNotice && <p className="cal-anchor-notice" role="status" data-anchor-status="moved">{anchorNotice}</p>}
@@ -291,7 +308,8 @@ export function Tasks({ me, zone, item, list, anchor, passage, calendarHref, onO
         <button type="button" className="cal-round tiny" aria-label={t("calendar.close")} onClick={() => setSnack(undefined)}><X size={16}/></button>
       </span>
     </div>}
-  </div>;
+    {footer}
+  </PageSurface>;
 }
 
 /** The chips under a to-do's title: when it is due (overdue in red), when it is planned, its repetition, its steps, its people and its source. */

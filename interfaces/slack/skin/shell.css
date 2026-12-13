@@ -511,6 +511,7 @@
   --ow-color-on-primary: var(--ow-color-chrome-container);
   --ow-color-primary-container: var(--ow-color-chrome-selected);
   --ow-color-on-primary-container: var(--ow-color-on-chrome-selected);
+  --ow-color-secondary: var(--ow-color-on-chrome-container);
   --ow-color-secondary-container: var(--ow-color-chrome-selected);
   --ow-color-on-secondary-container: var(--ow-color-on-chrome-selected);
   --ow-color-state-hover: var(--ow-color-chrome-hover);
@@ -518,6 +519,9 @@
   --ow-color-divider: color-mix(in srgb, var(--ow-color-on-chrome-container) 16%, transparent);
   --ow-color-divider-soft: color-mix(in srgb, var(--ow-color-on-chrome-container) 14%, transparent);
   --ow-color-outline-variant: color-mix(in srgb, var(--ow-color-on-chrome-container) 18%, transparent);
+  /* Slack sidebars highlight active rows with crisp 6px rounded rectangles instead of Material full pills. */
+  --ow-radius-pill: var(--ow-radius-sm);
+  --ow-radius-16: var(--ow-radius-sm);
 }
 .ow-slack-sidebar-body > * {
   width: 100%;
@@ -705,6 +709,31 @@
     display: block; height: auto; overflow: visible; padding: 0; border-radius: var(--ow-radius-0); background: var(--ow-color-surface);
   }
 }
+/* AccountShell personal settings navigation (lives in ow-frame so :where(.ph a) never overrides active row ink) */
+.ac-shell { display: flex; flex-direction: column; min-height: 100%; background: var(--ow-color-content); }
+.ac-body { display: flex; flex: 1; min-width: 0; min-height: 0; }
+.ac-rail { width: 100%; flex: none; }
+.ac-nav { box-sizing: border-box; display: flex; flex-direction: column; gap: 2px; padding: 10px; }
+.ac-nav-head { display: flex; align-items: center; gap: 10px; padding: 6px 8px 12px; margin-bottom: 4px; border-bottom: 1px solid var(--ow-color-divider-soft); }
+.ac-nav-head > div { display: grid; gap: 1px; min-width: 0; }
+.ac-nav-head strong { overflow: hidden; font: var(--ow-font-weight-bold) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); color: var(--ow-color-on-surface); text-overflow: ellipsis; white-space: nowrap; }
+.ac-nav-head span:not(.avatar) { overflow: hidden; font: var(--ow-font-weight-regular) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); color: var(--ow-color-on-surface-variant); text-overflow: ellipsis; white-space: nowrap; }
+.ac-nav-section { display: flex; flex-direction: column; gap: 2px; margin-top: 8px; }
+.ac-nav .ac-nav-label { margin: 0 0 4px; padding-inline: 10px; font: var(--ow-font-weight-bold) var(--ow-font-size-11)/var(--ow-font-line-16) var(--ow-font-family-display); letter-spacing: 0.04em; text-transform: uppercase; color: var(--ow-color-on-surface-variant); }
+.ac-nav .ac-nav-link { box-sizing: border-box; display: flex; align-items: center; gap: 10px; min-height: var(--ow-control-height-32); padding: 4px 10px; border-radius: var(--ow-radius-sm); color: var(--ow-color-on-surface); text-decoration: none; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
+.ac-nav-link > svg { flex: none; color: var(--ow-color-on-surface-variant); }
+.ac-nav-link > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ac-nav-link:hover { background: var(--ow-color-state-hover); }
+.ac-nav .ac-nav-link[aria-current="page"] { background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
+.ac-nav .ac-nav-link[aria-current="page"] svg { color: var(--ow-color-on-primary-container); }
+.ow-slack-sidebar-body .ac-nav-link .product-icon.bare > span { color: var(--ow-color-on-surface-variant); }
+.ow-slack-sidebar-body .ac-nav-link[aria-current="page"] .product-icon.bare > span { color: var(--ow-color-on-primary-container); }
+.ac-nav-foot { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--ow-color-divider-soft); }
+.ac-content { flex: 1; min-width: 0; }
+.ac-drawer-toggle { display: none; }
+.ac-drawer .ac-nav { padding: 8px 12px 24px; }
+@media (max-width: 767px) { .ac-drawer-toggle { display: inline-grid; } }
+
 @media (prefers-reduced-motion: reduce) {
   .ow-slack-bar-btn, .ow-slack-bar-home, .ow-slack-bar-search form, .ow-slack-workspace-badge, .ow-slack-rail-item, .ow-slack-rail-tile { transition: none; }
 }
@@ -871,29 +900,6 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 .account-appearance-swatch:disabled { opacity: 0.55; cursor: default; }
 .ow-theme-popover .popover-items { min-width: 280px; padding: 6px; }
 .ow-interface-reload { border-radius: var(--ow-radius-0); border-block-end: 1px solid var(--ow-color-outline-variant); }
-
-/* AccountShell personal settings navigation */
-.ac-shell { display: flex; flex-direction: column; min-height: 100%; background: var(--ow-color-surface); }
-.ac-body { display: flex; flex: 1; min-width: 0; min-height: 0; }
-.ac-rail { width: 100%; flex: none; }
-.ac-nav { box-sizing: border-box; display: flex; flex-direction: column; gap: 2px; padding: 10px; }
-.ac-nav-head { display: flex; align-items: center; gap: 10px; padding: 6px 8px 12px; margin-bottom: 4px; border-bottom: 1px solid var(--ow-color-divider-soft); }
-.ac-nav-head > div { display: grid; gap: 1px; min-width: 0; }
-.ac-nav-head strong { overflow: hidden; font: var(--ow-font-weight-bold) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); color: var(--ow-color-on-surface); text-overflow: ellipsis; white-space: nowrap; }
-.ac-nav-head span:not(.avatar) { overflow: hidden; font: var(--ow-font-weight-regular) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); color: var(--ow-color-on-surface-variant); text-overflow: ellipsis; white-space: nowrap; }
-.ac-nav-section { display: flex; flex-direction: column; gap: 2px; margin-top: 8px; }
-.ac-nav .ac-nav-label { margin: 0 0 4px; padding-inline: 10px; font: var(--ow-font-weight-bold) var(--ow-font-size-11)/var(--ow-font-line-16) var(--ow-font-family-display); letter-spacing: 0.04em; text-transform: uppercase; color: var(--ow-color-on-surface-variant); }
-.ac-nav .ac-nav-link { box-sizing: border-box; display: flex; align-items: center; gap: 10px; min-height: var(--ow-control-height-32); padding: 4px 10px; border-radius: var(--ow-radius-sm); color: var(--ow-color-on-surface); text-decoration: none; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
-.ac-nav-link > svg { flex: none; color: var(--ow-color-on-surface-variant); }
-.ac-nav-link > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ac-nav-link:hover { background: var(--ow-color-state-hover); }
-.ac-nav-link[aria-current="page"] { background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
-.ac-nav-link[aria-current="page"] svg { color: var(--ow-color-on-primary-container); }
-.ac-nav-foot { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--ow-color-divider-soft); }
-.ac-content { flex: 1; min-width: 0; }
-.ac-drawer-toggle { display: none; }
-.ac-drawer .ac-nav { padding: 8px 12px 24px; }
-@media (max-width: 767px) { .ac-drawer-toggle { display: inline-grid; } }
 
 /* Sign-in & consent */
 .sign-in { position: relative; isolation: isolate; display: grid; align-content: center; justify-items: center; box-sizing: border-box; min-height: 100dvh; padding: 32px 24px; background: var(--ow-color-page); color: var(--ow-color-on-surface); font-family: var(--ow-font-family-body); overflow-x: clip; }

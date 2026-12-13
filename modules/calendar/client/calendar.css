@@ -348,7 +348,7 @@
 .cal-back-link:hover { background: var(--ow-color-state-hover); color: var(--ow-color-on-surface); }
 .cal-tasks-create { width: 116px; min-width: 116px; margin-inline-start: 8px; margin-block-end: 16px; }
 .cal-tasks-filters { margin: 0 0 8px; padding: 0; list-style: none; }
-.cal-tasks-filters button { display: flex; align-items: center; justify-content: space-between; width: 240px; height: var(--ow-control-height-32); padding-block: 0; padding-inline: 16px; border: 0; border-radius: var(--ow-radius-pill);
+.cal-tasks-filters button { display: flex; align-items: center; justify-content: space-between; width: 100%; max-width: 240px; height: var(--ow-control-height-32); padding-block: 0; padding-inline: 16px; border: 0; border-radius: var(--ow-radius-pill);
   background: transparent; color: var(--ow-color-on-surface); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); text-align: start; cursor: pointer; }
 .cal-tasks-filters button:hover { background: var(--ow-color-state-hover); }
 .cal-tasks-filters button.chosen { background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); }
@@ -356,7 +356,7 @@
 .cal-side-divider { height: 1px; margin: 8px 12px 12px; background: var(--ow-color-outline-variant); }
 .cal-tasks-smart button { height: var(--ow-control-height-32); padding-inline-start: 20px; font-weight: var(--ow-font-weight-regular); }
 .cal-count { color: var(--ow-color-on-surface-variant); font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); }
-.cal-tasks .cal-list li { justify-content: space-between; width: 240px; padding-inline-end: 16px; }
+.cal-tasks .cal-list li { justify-content: space-between; width: 100%; max-width: 240px; padding-inline-end: 16px; }
 .cal-new-list { display: inline-flex; align-items: center; gap: 8px; margin-inline-start: 12px; }
 .cal-new-list-field { width: 216px; height: var(--ow-control-height-32); margin-inline-start: 24px; padding: 0 8px; border: 0; border-bottom: 2px solid var(--ow-color-primary); border-radius: 0; outline: 0; box-shadow: none; background: transparent; color: var(--ow-color-on-surface); font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
 .cal-new-list-field:focus { border: 0; border-bottom: 2px solid var(--ow-color-primary); box-shadow: none; }

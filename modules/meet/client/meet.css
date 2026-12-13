@@ -61,9 +61,16 @@
 .mh-rail a:not(.current):hover .mh-rail-pill { background: var(--ow-color-state-hover-variant); color: var(--ow-color-on-surface); }
 .mh-rail a.current { color: var(--ow-color-secondary); }
 .mh-rail a.current .mh-rail-pill { background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); }
+.mh-rail.mh-rail-list { flex: 1 1 auto; width: 100%; padding: 10px 8px; gap: 4px; }
+.mh-rail.mh-rail-list a { flex-direction: row; justify-content: flex-start; gap: 10px; width: 100%; height: var(--ow-control-height-36); padding: 0 10px; border-radius: var(--ow-radius-sm); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); color: var(--ow-color-on-surface); }
+.mh-rail.mh-rail-list .mh-rail-pill { width: auto; height: auto; border-radius: 0; background: transparent; color: inherit; }
+.mh-rail.mh-rail-list a:not(.current):hover { background: var(--ow-color-state-hover); color: var(--ow-color-on-surface); }
+.mh-rail.mh-rail-list a:not(.current):hover .mh-rail-pill { background: transparent; }
+.mh-rail.mh-rail-list a.current { background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); }
+.mh-rail.mh-rail-list a.current .mh-rail-pill { background: transparent; color: inherit; }
 .mh-main { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; padding: 0 24px 32px; }
 .mh-day { width: min(1052px, 100%); margin-inline: auto; }
-.mh-day-head { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding: 22px 16px 8px; background: var(--ow-color-surface); }
+.mh-day-head { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding: 22px 16px 8px; background: var(--ow-color-content); }
 .mh-day-title { display: flex; align-items: center; gap: 12px; }
 .mh-day-head h1 { font: var(--ow-font-weight-regular) var(--ow-font-size-22)/var(--ow-font-line-28) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
 .mh-calendar-link { display: inline-grid; place-items: center; width: 40px; height: var(--ow-control-height-40); border-radius: var(--ow-radius-circle); color: var(--ow-color-on-surface-variant); text-decoration: none; transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), color var(--ow-motion-duration-short) var(--ow-motion-easing); }

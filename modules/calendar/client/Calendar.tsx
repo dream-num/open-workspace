@@ -633,14 +633,10 @@ function CalendarGrid({ app, route }: AppPageProps) {
   }
 
   if (tasks) {
-    return <PageSurface mode="workspace" app={app} className="cal-page" barNavigation={navigation}>
-      <Tasks me={me} zone={zone} item={tasks.item} list={tasks.list} anchor={tasks.anchor} passage={tasks.passage} calendarHref={lastCalendar.current} onOpenItem={(id) => {
-        // The employee may already have left the task while a confirmation was saving.
-        if (location.hash.slice(1) === route) location.hash = id ? `#/calendar/tasks/item/${encodeURIComponent(id)}` : "#/calendar/tasks";
-      }}/>
-      {/* The Tasks view reads its lists again by itself when a to-do changes. */}
-      <TodoMentionNotice onChanged={() => {}}/>
-    </PageSurface>;
+    return <Tasks app={app} barNavigation={navigation} me={me} zone={zone} item={tasks.item} list={tasks.list} anchor={tasks.anchor} passage={tasks.passage} calendarHref={lastCalendar.current} onOpenItem={(id) => {
+      // The employee may already have left the task while a confirmation was saving.
+      if (location.hash.slice(1) === route) location.hash = id ? `#/calendar/tasks/item/${encodeURIComponent(id)}` : "#/calendar/tasks";
+    }} footer={<TodoMentionNotice onChanged={() => {}}/>}/>;
   }
 
   const activeGhost = dialog?.kind === "quickNew" ? dialog.ghost : undefined;

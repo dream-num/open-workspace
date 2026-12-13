@@ -78,7 +78,9 @@ export async function skipStarterPack(page: Page) {
   await expect(page.getByRole("heading", { name: "Workspace starter pack" })).toBeVisible({ timeout: 30_000 });
   await page.getByRole("button", { name: "Continue with Clean Slate" }).click();
   const layoutBtn = page.getByTestId("setup-interface-continue");
-  if (await layoutBtn.isVisible({ timeout: 2_000 }).catch(() => false)) {
+  const nextHeading = page.getByRole("heading", { name: /Your workspace is ready|Meet your Workspace Agent|A model that works/ });
+  await expect(layoutBtn.or(nextHeading).first()).toBeVisible({ timeout: 30_000 });
+  if (await layoutBtn.isVisible()) {
     await layoutBtn.click();
   }
 }

@@ -4,6 +4,8 @@ import { appById, turnedOff, type AppPageProps } from "@open-workspace/client-co
 import { Popover } from "@open-workspace/client-core/shell";
 import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
 import { useT } from "@open-workspace/client-core/i18n";
+import { currentPack } from "@open-workspace/client-core/interface";
+import { IconButton } from "@open-workspace/client-core/ui/IconButton";
 import { BookOpen, CircleCheckBig, Compass, Globe, Plus, Workflow } from "@open-workspace/client-core/ui/icons";
 import { api, useLoaded } from "./api";
 import { FlowEditor } from "./Editor";
@@ -51,19 +53,30 @@ export default function Flows({ app, route }: AppPageProps) {
   const traceParams = new URLSearchParams(rawQuery);
   const initialTraceId = place === "traces" ? (id || traceParams.get("trace") || undefined) : undefined;
   const initialCorrelationId = place === "traces" ? (traceParams.get("correlation") || undefined) : undefined;
+  const headerAction = currentPack()?.capabilities?.sidebarActionStyle === "header";
+  const createMenuItems = (
+    <>
+      <button type="button" disabled={creating} onClick={create}><Workflow size={18}/>{t("flows.nav.create")}</button>
+      <a href="#/copilot/skills/new"><BookOpen size={18}/>{t("flows.nav.newSkill")}</a>
+    </>
+  );
+  const sidebarAction = headerAction ? (
+    hasSkills
+      ? <Popover label={t("flows.nav.new")} icon={<Plus size={18}/>} align="start">{createMenuItems}</Popover>
+      : <IconButton icon={Plus} size="sm" label={t("flows.nav.create")} disabled={creating} onClick={create}/>
+  ) : undefined;
   const sidebar = (
     <nav className={`fl-nav ${editor ? "fl-editor-rail" : ""}`} aria-label={t("flows.nav.label")}>
-      {hasSkills ? <Popover className="fl-create-menu" label={t("flows.nav.new")} icon={<Plus size={24}/>} align="start">
-        <button type="button" disabled={creating} onClick={create}><Workflow size={18}/>{t("flows.nav.create")}</button>
-        <a href="#/copilot/skills/new"><BookOpen size={18}/>{t("flows.nav.newSkill")}</a>
+      {!headerAction && (hasSkills ? <Popover className="fl-create-menu" label={t("flows.nav.new")} icon={<Plus size={24}/>} align="start">
+        {createMenuItems}
       </Popover> : <button type="button" className="fl-create" aria-label={t("flows.nav.create")} title={t("flows.nav.create")} disabled={creating} onClick={create}>
-        <Plus size={24}/><span>{t("flows.nav.create")}</span></button>}
+        <Plus size={24}/><span>{t("flows.nav.create")}</span></button>)}
       {links.map(({ href, label, Icon, current }) => <a key={href} href={href} aria-label={t(label)} title={t(label)} aria-current={current ? "page" : undefined}>
         <Icon size={20} filled={current}/><span>{t(label)}</span>
       </a>)}
     </nav>
   );
-  return <PageSurface mode="workspace" app={app} className="ph fl-shell" sidebar={sidebar} chrome={{ bodyClassName: "fl-body" }}>
+  return <PageSurface mode="workspace" app={app} className="ph fl-shell" sidebar={sidebar} sidebarAction={sidebarAction} chrome={{ bodyClassName: "fl-body" }}>
     {editor ? <div className="fl-editor-page">{problem && <p role="alert" className="fl-error">{problem}</p>}
       <FlowEditor key={id} id={id} back="#/flows/mine" me={me}/></div> :
     <main className={`fl-main ${library ? "fl-library" : ""}`}>

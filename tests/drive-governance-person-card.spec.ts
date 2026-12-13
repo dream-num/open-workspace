@@ -1,7 +1,7 @@
 import { deflateSync } from "node:zlib";
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import { firstDayInbox } from "./support/first-day-inbox";
-import { CORE, freshServer, makeAdministrator } from "./support/first-run";
+import { CORE, freshServer, makeAdministrator, skipStarterPack } from "./support/first-run";
 
 /*
  * End-to-end Chrome verification of Shared Drive Governance, Controlled Publishing,
@@ -102,8 +102,7 @@ test("Shared Drive governance UI, controlled publishing N=2 quorum, clickable Pe
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(server.link, { waitUntil: "domcontentloaded" });
     await makeAdministrator(page);
-    await expect(page.getByRole("heading", { name: "Workspace starter pack" })).toBeVisible({ timeout: 30_000 });
-    await page.getByRole("button", { name: "Continue with Clean Slate" }).click();
+    await skipStarterPack(page);
     await expect(page.getByRole("heading", { name: "Your workspace is ready" })).toBeVisible({ timeout: 20_000 });
 
     // Configure local native test mail provider so Mail compose opens with a real bound mailbox.

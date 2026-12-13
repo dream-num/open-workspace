@@ -5,7 +5,19 @@ import { receiverLayout, roomCapacity } from "./meet-room-capacity.ts";
 test("the 500-person media profiles keep the normal consumer limit and leave room for cross-worker pipes", () => {
   assert.deepEqual(roomCapacity(500, "audio"), { workerCount: 2, singleRouterReceivers: 16, directConsumers: 499 });
   assert.deepEqual(roomCapacity(500, "camera"), { workerCount: 2, singleRouterReceivers: 16, directConsumers: 998 });
+  assert.deepEqual(roomCapacity(32, "mixed"), { workerCount: 4, singleRouterReceivers: 16, directConsumers: 94 });
   assert.deepEqual(roomCapacity(500, "two-cameras"), { workerCount: 4, singleRouterReceivers: 16, directConsumers: 1498 });
+});
+
+test("a 2000-person room budgets each selected track and a source pipe to every other worker", () => {
+  for (const [profile, expected, sources, workers] of [
+    ["audio", 1999, 1, 5], ["camera", 3998, 2, 9], ["mixed", 5998, 4, 13], ["allocation", 7996, 4, 17],
+  ] as const) {
+    const { workerCount, directConsumers } = roomCapacity(2000, profile);
+    assert.equal(workerCount, workers);
+    assert.equal(directConsumers, expected);
+    assert.ok(directConsumers + (workerCount - 1) * sources < workerCount * 500);
+  }
 });
 
 test("the smallest media rehearsal can place a receiver on every configured worker", () => {
@@ -16,7 +28,7 @@ test("the smallest media rehearsal can place a receiver on every configured work
 });
 
 test("an exact private placement keeps independent receivers and the existing page size", () => {
-  for (const [people, smallHost] of [[4, 1], [32, 2], [150, 2], [500, 1], [500, 2]]) {
+  for (const [people, smallHost] of [[4, 1], [32, 2], [150, 2], [500, 1], [500, 2], [2000, 999]]) {
     const local = people - 2 - smallHost;
     const { pageByPerson, browserByPage } = receiverLayout(people, 2, 2, local + "," + smallHost);
     const hosts = pageByPerson.map(page => browserByPage[page]);

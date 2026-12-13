@@ -486,7 +486,7 @@ test("Base: Person and Group picks persist and notify the reader, silent assignm
   };
   ada.on("request", recordLookup);
   const openPicker = async (member: boolean, row: number) => {
-    const search = ada.getByPlaceholder("Select or add an option");
+    const search = ada.getByRole("combobox", { name: member ? "Search members" : "Search groups", exact: true });
     // After reload the save indicator can be ready before the grid accepts input.
     await expect(async () => {
       if (!await search.isVisible()) await ada.mouse.dblclick(member ? 540 : 710, 202 + 42 * row);

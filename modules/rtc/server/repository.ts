@@ -243,12 +243,16 @@ export interface RtcRepository extends RtcHearingRepository {
   invitationsFor(workspace: string, user: string, states: InvitationState[]): Promise<InvitationRecord[]>;
 
   participants(workspace: string, call: string): Promise<ParticipantRecord[]>;
+  /** Stage tiles, self, raised hands, agents, publishers and potential knocks. The service filters visibility. */
+  stageRoster(workspace: string, call: string, self: string, seats: number): Promise<{ participants: ParticipantRecord[]; endpoints: EndpointRecord[] }>;
   participant(workspace: string, id: string): Promise<ParticipantRecord | undefined>;
   /** A person's participant in a call: one per person and call, however many devices they join with (RTC-016). */
   participantOf(workspace: string, call: string, user: string): Promise<ParticipantRecord | undefined>;
   putParticipant(participant: ParticipantRecord): Promise<void>;
 
-  endpoints(workspace: string, call: string): Promise<EndpointRecord[]>;
+  endpoints(workspace: string, call: string, participant?: string): Promise<EndpointRecord[]>;
+  /** Count distinct occupied seats, including devices still inside their reconnect grace period. */
+  occupiedSeats(workspace: string, call: string): Promise<number>;
   endpoint(workspace: string, id: string): Promise<EndpointRecord | undefined>;
   putEndpoint(endpoint: EndpointRecord): Promise<void>;
 
@@ -258,7 +262,7 @@ export interface RtcRepository extends RtcHearingRepository {
   bindings(states: RoomBindingRecord["state"][], limit: number): Promise<RoomBindingRecord[]>;
   mediaObject(workspace: string, id: string): Promise<MediaObjectRecord | undefined>;
   /** A call's media objects that are not closed, oldest first. */
-  openMediaObjects(workspace: string, call: string): Promise<MediaObjectRecord[]>;
+  openMediaObjects(workspace: string, call: string, scope?: { endpoint: string; includeProducers?: boolean }): Promise<MediaObjectRecord[]>;
   /** A call's media objects changed after a media version, in the order they changed, closed ones too. */
   mediaObjectsSince(workspace: string, call: string, version: number): Promise<MediaObjectRecord[]>;
   /** The object an endpoint's operation made, for answering the same operation again. */

@@ -65,7 +65,7 @@ export interface OutsideConnectionsPortDeps {
   transport?: OutsideTransport;
   now(): number;
   offeredTo(connector: Connector, userId: string): Promise<boolean>;
-  namedOn(link: ConnectorLink, userId: string): Promise<boolean>;
+  namedOn(link: ConnectorLink, userId: string, flow?: string): Promise<boolean>;
   checkSending(connector: Pick<Connector, "id" | "name" | "address" | "data">, context: ExecutionContext, kinds: string[], args: Record<string, unknown>): Promise<void>;
   presented(connector: Connector, link: ConnectorLink | undefined, context: ExecutionContext): Promise<Presented>;
   checkAndRecordUsage(connector: Connector, context: ExecutionContext): Promise<void>;
@@ -258,30 +258,34 @@ function normalizeCrmResponse(connector: Connector, payload: unknown, fetchedAt:
   };
 }
 
-export function createOutsideConnectionsPort(deps: OutsideConnectionsPortDeps): OutsideConnectionsService {
+// Only an already routed operation supplies an account. Recheck that exact grant, even if another account is available.
+type RoutedAccount = { id: string; flow?: string };
+
+export function createOutsideConnectionsPort(deps: OutsideConnectionsPortDeps) {
   const { repository, audit, fileLabels, now } = deps;
 
-  async function resolveUsableLink(connector: Connector, context: ExecutionContext): Promise<{ allowed: boolean; link?: ConnectorLink }> {
+  async function resolveUsableLink(connector: Connector, context: ExecutionContext, account?: RoutedAccount): Promise<{ allowed: boolean; link?: ConnectorLink }> {
     if (!connector.enabled || connector.kind === "agent") return { allowed: false };
     const links = await repository.connectorLinks(context.workspace, { connector: connector.id });
     if (context.actor.kind !== "service" && await deps.offeredTo(connector, context.actor.id)) {
       const personal = links.find((l) => l.kind === "personal" && l.person?.id === context.actor.id);
-      if (personal?.state === "connected") return { allowed: true, link: personal };
-      if (!personal && connector.signIn.kind === "none") return { allowed: true };
+      if (personal?.state === "connected" && (!account || account.id === personal.id)) return { allowed: true, link: personal };
+      if (!personal && connector.signIn.kind === "none" && (!account || account.id === connector.id)) return { allowed: true };
     }
     for (const link of links) {
-      if (link.kind === "organization" && link.state === "connected" && await deps.namedOn(link, context.actor.id)) {
+      if (account && link.id !== account.id) continue;
+      if (link.kind === "organization" && link.state === "connected" && await deps.namedOn(link, context.actor.id, account?.flow)) {
         return { allowed: true, link };
       }
     }
     // Personal connectors added by the caller (e.g., uploaded code folder) with no external signIn are directly usable.
-    if (connector.addedBy?.id === context.actor.id && connector.signIn.kind === "none") {
+    if (!account && connector.addedBy?.id === context.actor.id && connector.signIn.kind === "none") {
       return { allowed: true };
     }
     return { allowed: false };
   }
 
-  async function accessibleConnectors(context: ExecutionContext, category?: OutsideConnectionCategory, connectionId?: string): Promise<{ connector: Connector; link?: ConnectorLink }[]> {
+  async function accessibleConnectors(context: ExecutionContext, category?: OutsideConnectionCategory, connectionId?: string, account?: RoutedAccount): Promise<{ connector: Connector; link?: ConnectorLink }[]> {
     const all = connectionId
       ? [await repository.connector(context.workspace, connectionId)].filter((c): c is Connector => Boolean(c))
       : await repository.connectors(context.workspace);
@@ -289,7 +293,7 @@ export function createOutsideConnectionsPort(deps: OutsideConnectionsPortDeps): 
     for (const connector of all) {
       if (!connector.enabled || connector.kind === "agent") continue;
       if (category && inferCategory(connector) !== category) continue;
-      const resolved = await resolveUsableLink(connector, context);
+      const resolved = await resolveUsableLink(connector, context, account);
       if (!resolved.allowed) continue;
       matches.push({ connector, link: resolved.link });
     }
@@ -835,8 +839,8 @@ export function createOutsideConnectionsPort(deps: OutsideConnectionsPortDeps): 
       return out;
     },
 
-    async read(context, input) {
-      const targets = await accessibleConnectors(context, undefined, input.connectionId);
+    async read(context, input: OutsideReadRequest, account?: RoutedAccount) {
+      const targets = await accessibleConnectors(context, undefined, input.connectionId, account);
       const match = targets[0];
       if (!match) {
         throw new WorkspaceError("not_found", `Outside connection ${input.connectionId} is not available to you.`);
@@ -906,5 +910,5 @@ export function createOutsideConnectionsPort(deps: OutsideConnectionsPortDeps): 
       await recordOutsideAudit(context, connector, link, readOp.name, sentArguments, "done", citation.injectionFlagged);
       return { data, citation };
     },
-  };
+  } satisfies OutsideConnectionsService;
 }

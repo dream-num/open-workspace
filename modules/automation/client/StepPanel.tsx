@@ -7,6 +7,7 @@ import { expressionBody, isExpression, parse, pathOf, piecesOf, valueOf, writePa
 import {
   addPath, listFilterOf, readFlow, removePath, replaceTask, schemaOfValue, setPathCondition, slotOf, taskAt, variablesAt, withListFilter, type FlowNode, type FunctionShape, type ListFilter, type Slot, type Variable,
 } from "@open-workspace/automation-contracts/tree";
+import { connectorCalls } from "@open-workspace/automation-contracts/connectors";
 import { connectionStepIds } from "@open-workspace/automation-contracts/connections";
 import {
   DATA_NODE_READ_STEP, DATA_NODE_WRITE_STEP, DATA_SYNC_STEP,
@@ -202,6 +203,91 @@ function ConnectionChoice({ input, onChange, problem }: { input: Record<string, 
         {(connection?.operations ?? []).map((entry) => <option key={entry.name} value={entry.name}>{entry.description ? `${entry.name}: ${entry.description}` : entry.name}</option>)}
       </select>
     </div>
+  </>;
+}
+
+/** Keep an omitted account relative to the runner. Never substitute another account for a saved step. */
+function ConnectorChoice({ input, reads, onChange, variables, problem }: {
+  input: Record<string, unknown>; reads: boolean; onChange(next: Record<string, unknown>): void; variables: Variable[]; problem?: FlowFinding;
+}) {
+  const t = useT();
+  const id = useId();
+  const catalog = useLoaded(api.connectorChoices, []);
+  const [manual, setManual] = useState(false);
+  const operations = catalog.value?.operations.filter(item => item.reads === reads) ?? [];
+  const accounts = new Map(operations.map(item => [item.connection, item]));
+  const selected = operations.find(item => item.connector === input.connector &&
+    (input.connection === undefined ? item.kind === "personal" : item.connection === input.connection));
+  const choices = operations.filter(item => item.connection === selected?.connection);
+  const action = choices.find(item => item.operation === input.operation);
+  const label = (item: typeof operations[number]) => {
+    const connector = catalog.value?.connectors.find(entry => entry.id === item.connector);
+    if (item.kind === "organization") {
+      const name = connector?.organization.find(account => account.id === item.connection)?.name ?? item.connection;
+      return t("flows.connectors.orgChoice", { app: item.connectorName, name });
+    }
+    if (connector?.signIn === "none") return item.connectorName;
+    if (item.connection !== input.connection) return t("flows.connectors.runnerChoice", { app: item.connectorName });
+    return item.connectorName + " · " + (connector?.connection?.account ?? t("flows.connectors.personal"));
+  };
+  const labels = new Map([...accounts.values()].map(item => [item.connection, label(item)]));
+  const seen = new Set<string>();
+  const repeated = new Set<string>();
+  for (const name of labels.values()) {
+    if (seen.has(name)) repeated.add(name);
+    seen.add(name);
+  }
+  const toggle = <button type="button" className="fl-text-button" onClick={() => setManual(!manual)}>
+    {t(manual ? "flows.connectors.chooseAccount" : "flows.connectors.manual")}
+  </button>;
+  // Only the runtime knows the runner. A grant to a flow alone will not appear in the editor's personal catalog.
+  if (manual) return <>
+    {toggle}
+    {Object.entries(connectorCalls.read.input.properties).map(([key, schema]) => <Field key={key} name={key} schema={schema}
+      value={input[key]} variables={variables} required={connectorCalls.read.input.required.includes(key)}
+      onChange={value => {
+        const next = { ...input };
+        if (value === undefined) delete next[key]; else next[key] = value;
+        onChange(next);
+      }}/>)}
+    {problem && <p className="fl-field-problem">{problem.message} {problem.fix}</p>}
+  </>;
+  return <>
+    <div className="fl-field">
+      <label htmlFor={id}>{t("flows.connectors.accountChoice")} *</label>
+      <select id={id} value={selected?.connection ?? ""} onChange={event => {
+        const item = accounts.get(event.target.value);
+        if (!item) return;
+        const next: Record<string, unknown> = { connector: item.connector };
+        if (item.kind === "organization") next.connection = item.connection;
+        if (item.connector === input.connector && operations.some(op => op.connection === item.connection && op.operation === input.operation)) {
+          next.operation = input.operation;
+          if (input.arguments !== undefined) next.arguments = input.arguments;
+        }
+        onChange(next);
+      }}>
+        <option value="" disabled>{input.connector ? t("flows.connectors.unavailable") : t("flows.panel.choose")}</option>
+        {[...labels].map(([key, name]) => <option key={key} value={key}>{repeated.has(name) ? name + " · " + key : name}</option>)}
+      </select>
+      {catalog.error ? <p role="alert">{errorText(catalog.error)}</p> : !catalog.value ? <p role="status">{t("flows.loading")}</p>
+        : !accounts.size && <p className="fl-field-hint">{t("flows.connectors.noMatching")} <a href="#/connections">{t("flows.connectors.title")}</a></p>}
+      {problem && <p className="fl-field-problem">{problem.message} {problem.fix}</p>}
+    </div>
+    <div className="fl-field">
+      <label htmlFor={id + "-operation"}>{t("flows.panel.operation")} *</label>
+      <select id={id + "-operation"} disabled={!selected} value={String(input.operation ?? "")} onChange={event => {
+        const { arguments: _arguments, ...rest } = input;
+        onChange({ ...rest, operation: event.target.value });
+      }}>
+        <option value="" disabled>{t("flows.panel.choose")}</option>
+        {input.operation && !action ? <option disabled value={String(input.operation)}>{String(input.operation)}</option> : null}
+        {choices.map(item => <option key={item.operation} value={item.operation}>{item.title ?? item.operation}</option>)}
+      </select>
+      {action?.description && <p className="fl-field-hint">{action.description}</p>}
+    </div>
+    {toggle}
+    {(action || input.arguments !== undefined) && <Field name={t("flows.connectors.parameters")} schema={action?.input ?? { type: "object" }}
+      value={input.arguments} variables={variables} onChange={value => onChange({ ...input, arguments: value })}/>}
   </>;
 }
 
@@ -623,6 +709,7 @@ export function StepPanel(props: PanelProps) {
     const capId = node.function.split(":")[0];
     const until = capId === waitUntilStep.id;
     const outside = connectionStepIds.includes(capId);
+    const connector = capId === connectorCalls.read.id || capId === connectorCalls.write.id;
     const dataNodeStep = capId === DATA_NODE_READ_STEP || capId === DATA_NODE_WRITE_STEP || capId === DATA_SYNC_STEP;
     const finds = capId === tableSteps.find.id;
     // The agent's step (WA4): the shape of its answer is a JSON Schema, written as one.
@@ -642,6 +729,8 @@ export function StepPanel(props: PanelProps) {
           input={input} onChange={change} textControl={(value, onChange) => <PiecesInput value={value} onChange={onChange} variables={variables}
             schema={{ type: "string" }} label={t("flows.chatMessage.text")}/>}
           memberControl={onPick => <VariablePicker variables={variables} schema={{ type: "string" }} onPick={onPick}/>}/>}
+        {connector && <ConnectorChoice key={node.pointer} input={input} reads={capId === connectorCalls.read.id} variables={variables} onChange={change}
+          problem={problemAt(`${node.pointer}/with/connector`) ?? problemAt(`${node.pointer}/with/operation`)}/>}
         {outside && <ConnectionChoice input={input} onChange={change} problem={problemAt(`${node.pointer}/with/connection`) ?? problemAt(`${node.pointer}/with/operation`)}/>}
         {dataNodeStep && <DataNodeStepForm capabilityId={capId} input={input} variables={variables} onChange={change} problem={problemAt(`${node.pointer}/with/nodeId`) ?? problemAt(node.pointer)}/>}
         {finds && <TableChoice value={input as TableValue} problem={problemAt(`${node.pointer}/with/file`)} onChange={(next) => {
@@ -657,7 +746,7 @@ export function StepPanel(props: PanelProps) {
             }}/><VariablePicker variables={variables} schema={properties.at} onPick={(reference) => change({ at: `\${ ${writePath(reference)} }` })}/></>}
           {problemAt(`${node.pointer}/with/at`) && <p className="fl-field-problem">{problemAt(`${node.pointer}/with/at`)?.message}</p>}
         </div>}
-        {!chatSend && !until && !dataNodeStep && Object.entries(properties).filter(([key]) => !outside || (key !== "connection" && key !== "operation" && key !== "schema")).filter(([key]) => !finds || !["file", "sheet", "table", "name"].includes(key)).filter(([key]) => !asks || key !== "output").filter(([key]) => !skilled || key !== "skills").map(([key, schema]) => <Field key={key} name={key} schema={schema} value={input[key]} variables={variables} required={required.includes(key)}
+        {!chatSend && !until && !dataNodeStep && !connector && Object.entries(properties).filter(([key]) => !outside || (key !== "connection" && key !== "operation" && key !== "schema")).filter(([key]) => !finds || !["file", "sheet", "table", "name"].includes(key)).filter(([key]) => !asks || key !== "output").filter(([key]) => !skilled || key !== "skills").map(([key, schema]) => <Field key={key} name={key} schema={schema} value={input[key]} variables={variables} required={required.includes(key)}
           problem={problemAt(`${node.pointer}/with/${key}`)}
           onChange={(value) => { const next = { ...input }; if (value === undefined) delete next[key]; else next[key] = value; replace({ ...node.task, with: next } as FlowTask); }}/>)}
         {asks && <JsonField name={t("flows.agentStep.output")} hint={t("flows.agentStep.outputHint")} value={input.output}

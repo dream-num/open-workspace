@@ -212,6 +212,10 @@ X9 exposes the same connection cards in a private secretary conversation. Each a
 
 The account detail and disconnect controls follow Google's list of linked apps and its per-app access review. The card uses the measured [personal Settings layout](README.md#connect-an-ai-assistant). The OAuth form uses the existing workspace dialog. The X9 Chromium case in `tests/connectors.spec.ts` attaches cropped images of the setup form and the checked account. Real provider consent screens depend on the deployment's registration. [Google Account linked-app controls](https://support.google.com/accounts/answer/13533235)
 
+In Admin, open **Actions → Connections** for a service to grant people, groups or flows access to a specific organization account. The existing 560 px dialog uses a shared search box and scrollable lists up to 10 rem high. The new connector form folds data and usage controls into **Advanced settings**. Changing the personal audience leaves organization grants intact.
+
+In the flow editor, the app and account selector lists accounts with an approved operation of the step's kind. Switching accounts on the same service preserves a compatible operation and its arguments. **Use account IDs or variables** lets authors inspect or edit references granted only to a flow. The AGT-19 browser scenario in `tests/connectors.spec.ts` captures both forms. No fresh Google comparison was made for these controls.
+
 ## Durable runs
 
 Built with F3 on 2026-11-24: what a run waits for, the decisions waiting for the reader, and the steps Ask for approval, Wait, Wait for an event and If a step fails. **Not compared with a Google page, and nothing here is a new measure.** Workspace Studio's Approvals page was read above only while empty, and its wait and failure steps were not captured; the agent that built this had no browser access to Google's products. What is built takes measures already recorded here, and the comparison is left to whoever reviews it with access.

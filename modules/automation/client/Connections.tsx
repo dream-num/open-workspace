@@ -72,7 +72,11 @@ function ConnectionList({ manager }: { manager?: ConnectionManagerProps }) {
     setChecked(previous => ({ ...previous, [connector]: t("flows.connectors.checked", { reads: result.reads, at: formatWhen(result.checkedAt, locale) }) }));
   });
   const updated = () => { load(); manager?.onChanged(); };
-  const state = (connector: OfferedConnector) => connector.connection ? t(`flows.connectors.state.${connector.connection.state}`) : t(connector.signIn === "none" ? "flows.connectors.signInKind.none" : "flows.connectors.notConnected");
+  const state = (connector: OfferedConnector) => {
+    if (connector.connection) return t(`flows.connectors.state.${connector.connection.state}`);
+    if (connector.organization.length) return t("flows.connectors.orgReady");
+    return t(connector.signIn === "none" ? "flows.connectors.signInKind.none" : "flows.connectors.notConnected");
+  };
   const shown = listed?.connectors.filter(connector => !manager || connector.kind === "mcp");
   const Heading = manager ? "h2" : "h1";
 

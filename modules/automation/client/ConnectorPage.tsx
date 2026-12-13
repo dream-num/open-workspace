@@ -95,6 +95,7 @@ function AudiencePage({ connector: c, back, save, notice, busy }: {
     <form onSubmit={(event) => { event.preventDefault(); void save({ everyone: mode === "everyone", people: mode === "chosen" ? people : [], groups: mode === "chosen" ? groups : [], places: chat ? ["chat"] : [] }); }}>
       <h1>{t("flows.connectors.setAccess")}</h1><div className="cn-audience-identity"><Initial name={c.name}/><div><strong>{c.name}</strong><p>{c.id}</p></div></div>
       {notice}
+      {c.kind !== "agent" && <p>{t("flows.connectors.audienceNote")}</p>}
       <div className="cn-audience-options"><fieldset><legend>{t("flows.connectors.audience")}</legend>
         {(["everyone", "chosen", "nobody"] as const).map((key) => <div key={key}>
           <label className="cn-radio"><input type="radio" name="audience" checked={mode === key} onChange={() => setMode(key)}/>

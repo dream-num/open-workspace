@@ -994,7 +994,7 @@ export function startConnectors(options: ConnectorsOptions) {
           connectionId: connector.id,
           operation: input.operation,
           arguments: input.arguments ?? {},
-        });
+        }, { id: link?.id ?? connector.id, ...("flow" in maker ? { flow: maker.flow } : {}) });
         return {
           connector: connector.name,
           operation: readRes.citation.operation,
@@ -1596,6 +1596,16 @@ export function startConnectors(options: ConnectorsOptions) {
     }
     if (input.address !== undefined) next.address = kind === "code" ? "local://code" : await checkedAddress(input.address, kind);
     if (input.signIn !== undefined) next.signIn = checkedSignIn(input.signIn);
+    const updatedApiKey = !own ? checkedSecretValue(input.apiKey, "API key") : undefined;
+    let keyTarget: ConnectorLink | undefined;
+    if (updatedApiKey) {
+      if (next.signIn.kind !== "key") throw new WorkspaceError("invalid_input", "This connector does not use an API key.");
+      const accounts = (await repository.connectorLinks(context.workspace, { connector: current.id })).filter(link => link.kind === "organization");
+      if (accounts.length > 1) {
+        throw new WorkspaceError("invalid_input", "Choose an organization account to update its key.", { hintCapabilities: ["automation.admin.connector.connection.update"] });
+      }
+      keyTarget = accounts[0];
+    }
     let sealed: string | undefined;
     if (input.clientSecret !== undefined) {
       const safeSecret = checkedSecretValue(input.clientSecret, "Client secret");
@@ -1614,7 +1624,6 @@ export function startConnectors(options: ConnectorsOptions) {
       }
     }
     if (input.enabled !== undefined) next.enabled = input.enabled;
-    const updatedApiKey = !own ? checkedSecretValue(input.apiKey, "API key") : undefined;
     let acknowledgedFlagged: FlaggedApproval[] = [];
     if (input.allow || input.disallow) {
       const outcome = decided(next.operations, input, context.actor.id);
@@ -1641,8 +1650,7 @@ export function startConnectors(options: ConnectorsOptions) {
     if (acknowledgedFlagged.length) await notifyPoisoning(context, next, acknowledgedFlagged, "acknowledged");
     if (moved) for (const link of await repository.connectorLinks(context.workspace, { connector: next.id })) await end(link, current, context, "removed", false);
     if (updatedApiKey && next.signIn.kind === "key") {
-      const existingLinks = await repository.connectorLinks(context.workspace, { connector: next.id });
-      const orgLink = existingLinks.find((entry) => entry.kind === "organization");
+      const orgLink = moved ? undefined : keyTarget;
       const newSecretRef = await secrets.write(JSON.stringify({ key: updatedApiKey, resource: next.address }));
       const at = now();
       if (orgLink) {
@@ -1652,6 +1660,7 @@ export function startConnectors(options: ConnectorsOptions) {
           if (orgLink.secretRef && orgLink.secretRef !== newSecretRef) await forget(orgLink.secretRef);
         } else {
           await forget(newSecretRef);
+          throw new WorkspaceError("conflict", "The account changed. Read it again before updating the key.");
         }
       } else {
         const createdLink: ConnectorLink = {
@@ -2190,9 +2199,16 @@ export function startConnectors(options: ConnectorsOptions) {
       }
       let sealed: string | undefined;
       const checkedKey = checkedSecretValue(input.key, "Key");
-      if (checkedKey) { sealed = await secrets.write(JSON.stringify({ key: checkedKey })); change.secretRef = sealed; change.state = "connected"; change.connectedAt = now(); }
+      if (checkedKey) {
+        if (connector.signIn.kind !== "key") throw new WorkspaceError("invalid_input", "This connector does not use an API key.");
+        sealed = await secrets.write(JSON.stringify({ key: checkedKey, resource: connector.address }));
+        change.secretRef = sealed;
+        change.state = "connected";
+        change.connectedAt = now();
+      }
       if (input.enabled === true && link.state === "off") change.state = sealed || link.secretRef || connector.signIn.kind === "none" ? "connected" : "pending";
       const next: ConnectorLink = { ...link, ...change, version: link.version + 1, changedAt: now() };
+      if (sealed) { delete next.rawSecret; delete next.reason; }
       if (!await repository.putConnectorLink(next, link.version)) { await forget(sealed); throw new WorkspaceError("conflict", "The connection was changed meanwhile. Read it again."); }
       if (sealed && link.secretRef) await forget(link.secretRef);
       if (next.state === "connected") await wakeWaiting(context.workspace, connector.id);
@@ -2398,7 +2414,7 @@ export function startConnectors(options: ConnectorsOptions) {
     transport: options.transport,
     now,
     offeredTo,
-    namedOn: (link, userId) => namedOn(link, userId),
+    namedOn,
     checkSending: sending,
     presented,
     checkAndRecordUsage,

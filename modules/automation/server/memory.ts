@@ -131,6 +131,7 @@ export function memoryAutomation(): AutomationRepository {
       const index = state.steps.findIndex((entry) => entry.run === step.run && entry.key === step.key);
       if (index >= 0) state.steps[index] = copy(step); else state.steps.push(copy(step));
     },
+    async putSteps(steps) { for (const step of steps) await store.putStep(step); },
     async steps(run) { return state.steps.filter((entry) => entry.run === run).sort((left, right) => left.position - right.position).map(copy); },
 
     async connections(workspace) {

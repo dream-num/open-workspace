@@ -551,6 +551,12 @@ export function startRunner(options: RunnerOptions) {
         }
       };
       const keyOf = (pointer: string, iteration: number[]) => iteration.length ? `${pointer}#${iteration.join(".")}` : pointer;
+      // A set only computes values from the run. A restart can recompute an uncommitted group.
+      // Persist it before any other kind of step, before leaving a list and on errors.
+      const assignments: StepRecord[] = [];
+      async function flushAssignments() {
+        if (assignments.length) await repository.putSteps(assignments.splice(0));
+      }
       const record = async (step: StepRecord) => { recorded.set(step.key, step); await repository.putStep(step); };
       const fresh = (key: string, pointer: string, name: string, iteration: number[]): StepRecord => {
         const found = recorded.get(key);
@@ -565,6 +571,11 @@ export function startRunner(options: RunnerOptions) {
       };
 
       async function sequence(list: FlowTasks, at: string, variables: Record<string, unknown>, iteration: number[]): Promise<"next" | "end"> {
+        try { return await walkList(list, at, variables, iteration); }
+        finally { await flushAssignments(); }
+      }
+
+      async function walkList(list: FlowTasks, at: string, variables: Record<string, unknown>, iteration: number[]): Promise<"next" | "end"> {
         let index = 0;
         let jumps = 0;
         while (index < list.length) {
@@ -594,6 +605,7 @@ export function startRunner(options: RunnerOptions) {
               !await options.acceptsChat?.(runContext(run), definition, trigger))
             throw new Stop("failed", fail("forbidden", "This linked chat source is no longer available to the flow."));
           const [name, task] = entryOf(list[index]);
+          if (assignments.length && (!("set" in task) || task.if !== undefined)) await flushAssignments();
           const pointer = taskPointer(at, index, name);
           const flow = await one(name, task, pointer, variables, iteration);
           const directive = flow.kind === "goto" ? flow.target : flow.kind === "next" ? task.then : flow.kind;
@@ -673,7 +685,10 @@ export function startRunner(options: RunnerOptions) {
           try { value = resolve((task as { set: unknown }).set, scopeOf(variables, null)); } catch (problem) {
             throw new Stop("failed", fail("invalid_input", `${name} could not work out its values: ${problem instanceof Error ? problem.message : String(problem)}`));
           }
-          await record({ ...fresh(key, pointer, name, iteration), state: "done", attempt: 1, startedAt: now(), durationMs: 0, output: value });
+          const step: StepRecord = { ...fresh(key, pointer, name, iteration), state: "done", attempt: 1, startedAt: now(), durationMs: 0, output: value };
+          recorded.set(key, step);
+          assignments.push(step);
+          if (assignments.length >= 16) await flushAssignments();
           exported(task, value, variables);
           return { kind: "next" };
         }

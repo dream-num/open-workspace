@@ -252,6 +252,7 @@ export function sqliteAutomation(database: SqliteDatabase): AutomationRepository
     documentRanInChain: (flowId, correlation, event) => Boolean(documentRanInChain.get(flowId, correlation, event)),
     documentRunsSince: (flowId, since) => (documentRunsSince.get(flowId, since) as { n: number }).n,
     putStep: (step) => void putStep.run(...stepValues(step)),
+    putSteps(steps) { for (const step of steps) putStep.run(...stepValues(step)); },
     steps: (run) => (steps.all(run) as StepRow[]).map(stepRow),
 
     isFileBacked: (workspace, id) => Boolean(sql("SELECT 1 FROM automation_flows WHERE workspace_id = ? AND id = ? AND file_backed = 1").get(workspace, id)),

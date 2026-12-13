@@ -518,6 +518,8 @@ export interface AutomationRepository {
   /** How many live runs a flow kept as a file started since a time, suppressed ones apart. */
   documentRunsSince(flow: string, since: number): Promise<number>;
   putStep(step: StepRecord): Promise<void>;
+  /** Consecutive pure assignments with distinct step keys, in execution order. */
+  putSteps(steps: readonly StepRecord[]): Promise<void>;
   /** A run's steps, in the order they were reached. */
   steps(run: string): Promise<StepRecord[]>;
 

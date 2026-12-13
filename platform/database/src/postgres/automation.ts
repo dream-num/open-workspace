@@ -1,5 +1,5 @@
 import { w7DocumentInserts } from "../schema/upgrade-flows.ts";
-import type { AutomationRepository } from "@open-workspace/automation-server/repository";
+import type { AutomationRepository, StepRecord } from "@open-workspace/automation-server/repository";
 import {
   mentionTaskValues, mentionTaskRow, type MentionTaskRow,
   approvalColumns, approvalRow, approvalValues, callbackColumns, callbackRow, callbackValues, connectionColumns, connectionRow, connectionValues,
@@ -22,7 +22,7 @@ import {
 import {
   incomingWebhookColumns, incomingWebhookFromRow, incomingWebhookValues, type IncomingWebhookRow,
 } from "../schema/incoming-webhooks.ts";
-import { repositoryOf, withTransactionReads, type PostgresDatabase } from "./database.ts";
+import { repositoryOf, withTransactionReads, type PostgresDatabase, type Queryable } from "./database.ts";
 
 const places = (columns: string) => columns.split(", ").map((_column, index) => `$${index + 1}`).join(", ");
 const updates = (columns: string, keys: string[]) => columns.split(", ").filter((column) => !keys.includes(column)).map((column) => `${column} = excluded.${column}`).join(", ");
@@ -39,6 +39,17 @@ function runWorkspace(method: string, [first]: readonly unknown[]): string | und
     case "putDocumentRun":
       return (first as { workspace: string }).workspace;
   }
+}
+
+async function putSteps(on: Queryable, steps: readonly StepRecord[]) {
+  if (!steps.length) return;
+  const rows = steps.map(stepValues);
+  let parameter = 0;
+  const values = rows.map(row => `(${row.map(() => `$${++parameter}`).join(", ")})`);
+  await on.query(`INSERT INTO automation_steps (run_id, step_key, position, pointer, name, iteration, state, attempt, started_at, duration_ms, input, output, error, marks)
+    VALUES ${values.join(", ")}
+    ON CONFLICT (run_id, step_key) DO UPDATE SET position = excluded.position, state = excluded.state, attempt = excluded.attempt, started_at = excluded.started_at,
+      duration_ms = excluded.duration_ms, input = excluded.input, output = excluded.output, error = excluded.error, marks = excluded.marks`, rows.flat());
 }
 
 export function postgresAutomation(database: PostgresDatabase): AutomationRepository {
@@ -300,12 +311,8 @@ export function postgresAutomation(database: PostgresDatabase): AutomationReposi
       [flowId, correlation, event])).rowCount ?? 0) > 0,
     documentRunsSince: async (on, flowId, since) => (await on.query<{ n: number }>(
       "SELECT COUNT(*)::integer AS n FROM automation_document_runs WHERE flow_id = $1 AND mode = 'live' AND at >= $2 AND state <> 'suppressed'", [flowId, since])).rows[0].n,
-    async putStep(on, step) {
-      await on.query(`INSERT INTO automation_steps (run_id, step_key, position, pointer, name, iteration, state, attempt, started_at, duration_ms, input, output, error, marks)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
-        ON CONFLICT (run_id, step_key) DO UPDATE SET position = excluded.position, state = excluded.state, attempt = excluded.attempt, started_at = excluded.started_at,
-          duration_ms = excluded.duration_ms, input = excluded.input, output = excluded.output, error = excluded.error, marks = excluded.marks`, stepValues(step));
-    },
+    putStep: (on, step) => putSteps(on, [step]),
+    putSteps,
     steps: async (on, run) => (await on.query<StepRow>("SELECT * FROM automation_steps WHERE run_id = $1 ORDER BY position, step_key", [run])).rows.map(stepRow),
 
     isFileBacked: async (on, workspace, id) => Boolean((await on.query("SELECT 1 FROM automation_flows WHERE workspace_id = $1 AND id = $2 AND file_backed = 1", [workspace, id])).rowCount),

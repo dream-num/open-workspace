@@ -171,6 +171,13 @@ export function automationRepositoryContract(name: string, make: () => Automatio
       step("/do/2/send", 3, { name: "send", state: "waiting", confirm: true }),
     ]);
     assert.deepEqual(await store.steps("r9"), []);
+
+    const assignments = [1, 2, 3].map(i => step(`/do/${i}/copy`, i, { run: "r2", name: "copy", output: { index: i } }));
+    await store.putSteps([]);
+    await store.putSteps(assignments.slice(0, 2));
+    await store.putSteps(assignments);
+    assert.deepEqual(await store.steps("r2"), assignments, "a replayed group keeps one history record per step");
+    assert.equal((await store.steps("r1")).length, 3);
   });
   const connection = (id: string, change: Partial<Connection> = {}): Connection => ({
     id, workspace: "default", name: `Service ${id}`, address: "https://erp.example.com/api", proof: { kind: "key", header: "X-Api-Key" }, secretRef: "secret:00000000-0000-4000-8000-000000000001",

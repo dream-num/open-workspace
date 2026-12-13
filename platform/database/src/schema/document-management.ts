@@ -117,6 +117,20 @@ export const labelDefinitionFromRow = (row: LabelDefinitionRow): LabelDefinition
   updatedBy: row.updated_by,
 });
 
+export interface FileLabelRuleRow { file_id: string; name: string; rules_json: string }
+
+export const fileLabelRulesQuery = (workspace: string, requested?: string) => `
+  SELECT a.file_id, d.name, d.rules_json
+  FROM drive_file_labels a JOIN drive_label_definitions d
+    ON d.workspace_id = a.workspace_id AND d.id = a.label_id
+  WHERE a.workspace_id = ${workspace}${requested ? ` AND a.file_id IN (${requested})` : ""}
+    AND d.state = 'active' AND d.rules_json <> ''
+  ORDER BY a.file_id, a.label_id`;
+
+export const fileLabelRuleFromRow = (row: FileLabelRuleRow) => ({
+  fileId: row.file_id, name: row.name, rules: JSON.parse(row.rules_json) as LabelDefinition["rules"],
+});
+
 export interface FileLabelRow {
   workspace_id: string;
   file_id: string;

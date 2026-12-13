@@ -133,6 +133,9 @@ export function filesRepositoryContract(name: string, make: () => FilesRepositor
     assert.deepEqual(await store.marks(one, "ada"), { a1: { starred: true, openedAt: 7 } });
     assert.deepEqual(await store.marks(one, "grace"), { a1: { openedAt: 9 } });
     assert.deepEqual(await store.marks(two, "ada"), {});
+    assert.deepEqual(await store.marks(one, "ada", ["a1", "a1"]), { a1: { starred: true, openedAt: 7 } });
+    assert.deepEqual(await store.marks(one, "ada", ["missing"]), {});
+    assert.deepEqual(await store.marks(one, "grace", []), {});
     await store.putMark(one, "ada", "a1", { starred: false });
     assert.deepEqual(await store.marks(one, "ada"), { a1: { openedAt: 7 } });
     await store.remove(one, ["a1"]);
@@ -500,6 +503,19 @@ export function filesRepositoryContract(name: string, make: () => FilesRepositor
     assert.deepEqual(plain(await store.fileLabels(one, "labeled-1")), [{ fileId: "labeled-1", labelId: "lbl-1", values: { level: "secret" }, updatedAt: 30, updatedBy: "ada" }]);
     assert.equal((await store.allFileLabels(one)).length, 1);
     assert.equal((await store.allFileLabels(two)).length, 0);
+    const definition = await store.labelDefinition(one, "lbl-1");
+    assert.ok(definition);
+    const restricted = { ...definition, rules: { noDownload: true, noExternalSharing: true }, version: 3 };
+    assert.equal(await store.updateLabelDefinition(one, restricted, 2), true);
+    assert.deepEqual(await store.fileLabelRules(one, ["labeled-1", "labeled-1"]), [
+      { fileId: "labeled-1", name: restricted.name, rules: restricted.rules },
+    ]);
+    assert.deepEqual(await store.fileLabelRules(one, ["missing"]), []);
+    assert.deepEqual(await store.fileLabelRules(one), await store.fileLabelRules(one, ["labeled-1"]));
+    assert.deepEqual(await store.fileLabelRules(one, []), []);
+    assert.deepEqual(await store.fileLabelRules(two, ["labeled-1"]), []);
+    assert.equal(await store.updateLabelDefinition(one, { ...restricted, state: "archived", version: 4 }, 3), true);
+    assert.deepEqual(await store.fileLabelRules(one, ["labeled-1"]), []);
     await assert.rejects(store.putFileLabel(two, { fileId: "labeled-1", labelId: "lbl-1", values: {}, updatedAt: 31, updatedBy: "ada" }));
     assert.equal(await store.removeFileLabel(one, "labeled-1", "lbl-1"), true);
     assert.equal(await store.removeFileLabel(one, "labeled-1", "lbl-1"), false);
@@ -515,13 +531,17 @@ export function filesRepositoryContract(name: string, make: () => FilesRepositor
 
     await store.putFileVersion(one, {
       id: "ver-1", fileId: "ap-file-1", versionNumber: 1, contentRevision: 100,
-      contentHash: "h1", size: 42, createdBy: "ada", createdAt: 100, note: "initial",
+      contentHash: "h1", size: 42, createdBy: "grace", createdAt: 100, note: "initial",
     });
     await store.putFileVersion(one, {
       id: "ver-2", fileId: "ap-file-1", versionNumber: 2, contentRevision: 200,
       contentHash: "h2", size: 84, createdBy: "ada", createdAt: 200,
     });
     assert.equal((await store.latestFileVersion(one, "ap-file-1"))?.versionNumber, 2);
+    assert.deepEqual([...await store.latestFileEditors(one, ["ap-file-1", "ap-file-2", "ap-file-1"])], [["ap-file-1", "ada"]]);
+    assert.deepEqual([...await store.latestFileEditors(one, [])], []);
+    assert.deepEqual([...await store.latestFileEditors(one, ["ap-file-2"])], []);
+    assert.deepEqual([...await store.latestFileEditors(two, ["ap-file-1"])], []);
     assert.deepEqual((await store.fileVersions(one, "ap-file-1")).map((v) => v.versionNumber), [1, 2]);
     assert.deepEqual(await store.fileVersions(two, "ap-file-1"), []);
 

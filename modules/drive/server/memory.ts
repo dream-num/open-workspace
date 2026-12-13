@@ -287,9 +287,16 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
         fileApprovalHistoryList = fileApprovalHistoryList.filter((entry) => !(entry.workspace === workspace && entry.fileId === id));
       }
     },
-    async marks(workspace, user) {
+    async marks(workspace, user, fileIds) {
       await pause();
       const found: Record<string, FileMark> = {};
+      if (fileIds) {
+        for (const file of fileIds) {
+          const mark = marks.get(markKey(workspace, user, file));
+          if (mark) found[file] = structuredClone(mark);
+        }
+        return found;
+      }
       for (const [key, mark] of marks) {
         const [inWorkspace, of, file] = key.split("\u0000");
         if (inWorkspace === workspace && of === user) found[file] = structuredClone(mark);
@@ -610,6 +617,17 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
         .sort((a, b) => a.fileId.localeCompare(b.fileId) || a.labelId.localeCompare(b.labelId))
         .map(({ workspace: _workspace, ...record }) => structuredClone(record));
     },
+    async fileLabelRules(workspace, fileIds) {
+      await pause();
+      const requested = fileIds && new Set(fileIds);
+      return [...fileLabelMap.values()]
+        .filter((entry) => entry.workspace === workspace && (!requested || requested.has(entry.fileId)))
+        .sort((a, b) => a.fileId.localeCompare(b.fileId) || a.labelId.localeCompare(b.labelId))
+        .flatMap(({ fileId, labelId }) => {
+          const def = labelDefs.get(labelDefKey(workspace, labelId));
+          return def?.state === "active" && def.rules ? [{ fileId, name: def.name, rules: structuredClone(def.rules) }] : [];
+        });
+    },
     async putFileLabel(workspace, record) {
       writing();
       await pause();
@@ -653,6 +671,17 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
     async latestFileVersion(workspace, fileId) {
       const list = await store.fileVersions(workspace, fileId);
       return list.at(-1);
+    },
+    async latestFileEditors(workspace, fileIds) {
+      await pause();
+      const requested = new Set(fileIds);
+      const latest = new Map<string, StoredFileVersion>();
+      for (const version of fileVersionsMap.values()) {
+        if (version.workspace !== workspace || !requested.has(version.fileId)) continue;
+        const current = latest.get(version.fileId);
+        if (!current || version.versionNumber > current.versionNumber) latest.set(version.fileId, version);
+      }
+      return new Map([...latest].map(([id, version]) => [id, version.createdBy]));
     },
     async putFileVersion(workspace, version) {
       writing();

@@ -2,7 +2,7 @@ import { normalizeTeamDriveGovernance } from "@open-workspace/core/team-drives";
 import type { FilesRepository, FirstDayPair } from "@open-workspace/drive-server/repository";
 import {
   fileLabelColumns, fileLabelFromRow, fileLabelValues, labelDefinitionColumns, labelDefinitionFromRow, labelDefinitionValues,
-  type FileLabelRow, type LabelDefinitionRow,
+  fileLabelRuleFromRow, fileLabelRulesQuery, type FileLabelRow, type FileLabelRuleRow, type LabelDefinitionRow,
 } from "../schema/document-management.ts";
 import {
   fileApprovalColumns, fileApprovalFromRow, fileApprovalHistoryColumns, fileApprovalHistoryFromRow, fileApprovalHistoryValues,
@@ -197,7 +197,13 @@ export function sqliteFiles(database: SqliteDatabase): FilesRepository {
     remove(workspace, ids) {
       for (const id of ids) remove.run(workspace, id);
     },
-    marks: (workspace, user) => Object.fromEntries((marks.all(workspace, user) as MarkRow[]).map((row) => [row.file_id, markOf(row)])),
+    marks(workspace, user, fileIds) {
+      const rows = fileIds
+        ? database.prepare("SELECT file_id, starred, opened_at FROM file_marks WHERE workspace_id = ? AND user_id = ? AND file_id IN (SELECT value FROM json_each(?))")
+          .all(workspace, user, JSON.stringify(fileIds))
+        : marks.all(workspace, user);
+      return Object.fromEntries((rows as MarkRow[]).map((row) => [row.file_id, markOf(row)]));
+    },
     putMark(workspace, user, file, mark) {
       const there = (marks.all(workspace, user) as MarkRow[]).find((row) => row.file_id === file);
       const starred = mark.starred ?? Boolean(there?.starred);
@@ -396,6 +402,11 @@ export function sqliteFiles(database: SqliteDatabase): FilesRepository {
       return (database.prepare("SELECT * FROM drive_file_labels WHERE workspace_id = ? ORDER BY file_id, label_id")
         .all(workspace) as FileLabelRow[]).map(fileLabelFromRow);
     },
+    fileLabelRules(workspace, fileIds) {
+      const query = database.prepare(fileLabelRulesQuery("?", fileIds && "SELECT value FROM json_each(?)"));
+      const rows = fileIds ? query.all(workspace, JSON.stringify(fileIds)) : query.all(workspace);
+      return (rows as FileLabelRuleRow[]).map(fileLabelRuleFromRow);
+    },
     putFileLabel(workspace, record) {
       const kept = database.prepare(`
         INSERT INTO drive_file_labels (${fileLabelColumns.join(", ")})
@@ -467,6 +478,17 @@ export function sqliteFiles(database: SqliteDatabase): FilesRepository {
       const row = database.prepare("SELECT * FROM drive_file_versions WHERE workspace_id = ? AND file_id = ? ORDER BY version_number DESC LIMIT 1")
         .get(workspace, fileId) as FileVersionRow | undefined;
       return row && fileVersionFromRow(row);
+    },
+    latestFileEditors(workspace, fileIds) {
+      const rows = database.prepare(`
+        SELECT requested.value AS file_id, (
+          SELECT created_by FROM drive_file_versions
+          WHERE workspace_id = ? AND file_id = requested.value ORDER BY version_number DESC LIMIT 1
+        ) AS created_by FROM json_each(?) requested`)
+        .all(workspace, JSON.stringify(fileIds)) as { file_id: string; created_by: string | null }[];
+      const editors = new Map<string, string>();
+      for (const row of rows) if (row.created_by !== null) editors.set(row.file_id, row.created_by);
+      return editors;
     },
     putFileVersion(workspace, version) {
       database.prepare(`
@@ -564,8 +586,8 @@ export function sqliteFiles(database: SqliteDatabase): FilesRepository {
     },
   }, { joinMethods: ["recordSent"], readJoins: [
     "catalog", "teamDrives", "teamDriveMembers", "findFileWorkspace", "publishSubmission", "publishSubmissionByRequest", "publishSubmissions",
-    "minutesDocument", "labelDefinitions", "fileLabels", "allFileLabels",
-    "fileVersions", "latestFileVersion", "fileLock", "allLockedFiles",
+    "minutesDocument", "labelDefinitions", "fileLabels", "allFileLabels", "fileLabelRules",
+    "fileVersions", "latestFileVersion", "latestFileEditors", "fileLock", "allLockedFiles",
     "fileApprovals", "fileApproval", "fileApprovalSteps", "allFileApprovalSteps", "fileApprovalHistory",
   ] });
   return { ...files, checklistTransaction: files.atomically, minutesDocumentTransaction: files.atomically };

@@ -242,6 +242,35 @@ export function automationRepositoryContract(name: string, make: () => Automatio
     assert.deepEqual(await store.steps("r1"), [step]);
   });
 
+  test(`${name}: a decision page filters reviewers before its limit and retains live announcement candidates`, async () => {
+    const store = await make();
+    const wait = (id: string, change: Partial<RunWait> = {}): RunWait => ({
+      id, workspace: "default", run: "r1", flow: "d1", step: id, kind: "decision", state: "pending",
+      createdAt: 100, until: 500, approvers: [{ id: "ada" }, { id: "bob" }], ...change,
+    });
+    await store.addWait(wait("a"));
+    await store.addWait(wait("zero", { message: "Review\u0000budget", state: "expired" }));
+    await store.addWait(wait("b", { announcement: "digest", approvers: [] }));
+    await store.addWait(wait("c", { approvers: [{ id: "bobby", name: "bob" }] }));
+    const longId = "reviewer".repeat(1250);
+    await store.addWait(wait("long", { approvers: [{ id: longId }] }));
+    assert.equal((await store.waits("default", { kind: "decision", state: "pending", reviewer: longId, limit: 1 }))[0].id, "long");
+    await store.addWait(wait("d", { workspace: "other" }));
+    const filter = { kind: "decision", state: "pending", reviewer: "bob", limit: 1 } as const;
+    const page = await store.waits("default", filter);
+    assert.deepEqual(page[0].inbox, { waiting: false });
+    await store.putDocumentFlow(documentFlow("d1"));
+    await store.addDocumentRun(documentRun("r1", { state: "waiting" }));
+    assert.deepEqual((await store.waits("default", filter))[0].inbox, { waiting: true, name: "Flow d1" });
+    assert.deepEqual((await store.waits("other", filter))[0].inbox, { waiting: false });
+    assert.deepEqual((await store.waits("default", { ...filter, state: "expired" })).map(row => row.id), ["zero"]);
+    assert.deepEqual(page.map(row => row.id), ["b"]);
+    assert.deepEqual((await store.waits("default", { ...filter, before: { at: 100, id: "b" } })).map(row => row.id), ["a"]);
+    await store.settleWait("a", "received", 200, { approved: true });
+    assert.deepEqual((await store.waits("default", { ...filter, state: "received" })).map(row => row.id), ["a"]);
+    assert.deepEqual(await store.waits("default", { ...filter, before: { at: 100, id: "b" } }), []);
+  });
+
   test(`${name}: what the steps of durable runs wait for is kept once per step, found by kind and event, and ends once (F3, EVT-04)`, async () => {
     const store = await make();
     const hold = (id: string, change: Partial<RunWait> = {}): RunWait =>

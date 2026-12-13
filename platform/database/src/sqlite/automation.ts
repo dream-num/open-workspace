@@ -3,7 +3,7 @@ import type { AutomationRepository } from "@open-workspace/automation-server/rep
 import {
   mentionTaskValues, mentionTaskRow, type MentionTaskRow,
   approvalColumns, approvalRow, approvalValues, callbackColumns, callbackRow, callbackValues, connectionColumns, connectionRow, connectionValues,
-  documentFlowRow, documentFlowValues, documentRunRow, documentRunValues, flowRow, flowValues, revisionRow, revisionValues, runRow, runValues, stepRow, stepValues, waitColumns, waitRow, waitValues, watchColumns, watchRow, watchValues, agentWatchColumns, agentWatchRow, agentWatchValues,
+  documentFlowRow, documentFlowValues, documentRunRow, documentRunValues, flowRow, flowValues, revisionRow, revisionValues, runRow, runValues, stepRow, stepValues, inboxPageSql, waitColumns, waitRow, waitValues, watchColumns, watchRow, watchValues, agentWatchColumns, agentWatchRow, agentWatchValues,
   connectorColumns, connectorRow, connectorValues, connectorLinkColumns, connectorLinkRow, connectorLinkValues, connectionUsageRow, type ConnectorRow, type ConnectorLinkRow, type ConnectionUsageDbRow,
   type ApprovalRow, type CallbackRow, type ConnectionRow, type DocumentFlowRow, type DocumentRunRow, type FlowRow, type RevisionRow, type RunRow, type StepRow, type WaitRow, type WatchRow, type AgentWatchRow,
 } from "../schema/automation.ts";
@@ -210,7 +210,7 @@ export function sqliteAutomation(database: SqliteDatabase): AutomationRepository
     addWait: (wait) => addWait.run(...waitValues(wait) as never[]).changes > 0,
     waitOf: (run, step) => { const row = waitOf.get(run, step) as WaitRow | undefined; return row && waitRow(row); },
     wait: (workspace, id) => { const row = waitById.get(workspace, id) as WaitRow | undefined; return row && waitRow(row); },
-    waits: (workspace, { kind, state, eventType, run, flow, before, limit }) => {
+    waits: (workspace, { reviewer, kind, state, eventType, run, flow, before, limit }) => {
       const where = ["workspace_id = ?"];
       const values: unknown[] = [workspace];
       if (kind) { where.push("kind = ?"); values.push(kind); }
@@ -218,8 +218,15 @@ export function sqliteAutomation(database: SqliteDatabase): AutomationRepository
       if (eventType) { where.push("event_type = ?"); values.push(eventType); }
       if (run) { where.push("run_id = ?"); values.push(run); }
       if (flow) { where.push("flow_id = ?"); values.push(flow); }
+      if (reviewer !== undefined) {
+        where.push(`(json_extract(details, '$.announcement') IS NOT NULL OR EXISTS (
+          SELECT 1 FROM json_each(details, '$.approvers') WHERE json_extract(value, '$.id') = ?
+        ))`);
+        values.push(reviewer);
+      }
       if (before) { where.push("(created_at, id) < (?, ?)"); values.push(before.at, before.id); }
-      return (database.prepare(`SELECT * FROM automation_waits WHERE ${where.join(" AND ")} ORDER BY created_at DESC, id DESC LIMIT ?`).all(...values as never[], limit) as WaitRow[]).map(waitRow);
+      const page = `SELECT * FROM automation_waits WHERE ${where.join(" AND ")} ORDER BY created_at DESC, id DESC LIMIT ?`;
+      return (database.prepare(reviewer === undefined ? page : inboxPageSql(page)).all(...values as never[], limit) as WaitRow[]).map(waitRow);
     },
     settleWait: (id, state, at, body, by) => settleWait.run(state, at, body === undefined ? null : JSON.stringify(body), by ? JSON.stringify(by) : null, id).changes > 0,
 

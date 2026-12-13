@@ -175,9 +175,19 @@ export function memoryAutomation(): AutomationRepository {
     },
     async waitOf(run, step) { const found = [...state.waits.values()].find((entry) => entry.run === run && entry.step === step); return found && copy(found); },
     async wait(workspace, id) { const found = state.waits.get(id); return found?.workspace === workspace ? copy(found) : undefined; },
-    async waits(workspace, { kind, state: wanted, eventType, run, flow, before, limit }) {
-      return [...state.waits.values()].filter((entry) => entry.workspace === workspace && (!kind || entry.kind === kind) && (!wanted || entry.state === wanted) && (!eventType || entry.eventType === eventType) && (!run || entry.run === run) && (!flow || entry.flow === flow) && (!before || entry.createdAt < before.at || (entry.createdAt === before.at && entry.id < before.id)))
-        .sort((left, right) => right.createdAt - left.createdAt || right.id.localeCompare(left.id)).slice(0, limit).map(copy);
+    async waits(workspace, { reviewer, kind, state: wanted, eventType, run, flow, before, limit }) {
+      return [...state.waits.values()]
+        .filter(entry => reviewer === undefined || entry.announcement || entry.approvers?.some(person => person.id === reviewer))
+        .filter((entry) => entry.workspace === workspace && (!kind || entry.kind === kind) && (!wanted || entry.state === wanted) && (!eventType || entry.eventType === eventType) && (!run || entry.run === run) && (!flow || entry.flow === flow) && (!before || entry.createdAt < before.at || (entry.createdAt === before.at && entry.id < before.id)))
+        .sort((left, right) => right.createdAt - left.createdAt || right.id.localeCompare(left.id)).slice(0, limit).map(entry => {
+          if (reviewer === undefined) return copy(entry);
+          const run = state.documentRuns.get(entry.run);
+          const flow = state.documents.get(entry.flow);
+          return { ...copy(entry), inbox: {
+            waiting: run?.workspace === workspace && run.state === "waiting",
+            ...(flow?.workspace === workspace ? { name: flow.name } : {}),
+          } };
+        });
     },
     async settleWait(id, to, at, body, by) {
       const found = state.waits.get(id);

@@ -587,8 +587,8 @@ export interface AutomationRepository {
   /** The wait of one step of a run. */
   waitOf(run: string, step: string): Promise<RunWait | undefined>;
   wait(workspace: string, id: string): Promise<RunWait | undefined>;
-  /** An organization's waits, newest first: by kind, state, the event type they wait for and the run they belong to. */
-  waits(workspace: string, filter: { kind?: RunWait["kind"]; state?: RunWait["state"]; eventType?: string; run?: string; flow?: string; before?: { at: number; id: string }; limit: number }): Promise<RunWait[]>;
+  /** Reviewer pages include run state and flow name. Announcements still need a live task-owner check. */
+  waits(workspace: string, filter: { reviewer?: string; kind?: RunWait["kind"]; state?: RunWait["state"]; eventType?: string; run?: string; flow?: string; before?: { at: number; id: string }; limit: number }): Promise<(RunWait & { inbox?: { waiting: boolean; name?: string } })[]>;
   /** Ends a wait that is still pending: answers whether this call ended it. Two answers at once end it once. */
   settleWait(id: string, state: "received" | "expired" | "cancelled", at: number, body?: unknown, by?: { id: string; name: string; agent?: { id: string; name: string } }): Promise<boolean>;
 

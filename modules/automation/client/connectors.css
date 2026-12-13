@@ -23,6 +23,10 @@
 .cn-operations code { padding: .125rem .5rem; border-radius: .25rem; background: var(--ow-color-surface-container); font: .8125rem/1.25rem var(--ow-font-family-mono); }
 .cn-reads, .cn-writes { font-size: .75rem; line-height: 1rem; color: var(--ow-color-on-surface-variant); }
 .cn-writes { color: var(--ow-color-success); font-weight: var(--ow-font-weight-medium); }
+.cn-providers { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); gap: .5rem; padding: 0 1.5rem 1rem; }
+.cn-providers button { display: grid; gap: .25rem; padding: .75rem; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); background: var(--ow-color-surface); text-align: start; color: inherit; font: 500 .875rem/1.25rem var(--ow-font-family-display); cursor: pointer; }
+.cn-providers button:hover { background: var(--ow-color-surface-container); }
+.cn-providers span { color: var(--ow-color-on-surface-variant); font-size: .75rem; font-weight: 400; }
 .cn-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; padding: .5rem 1rem; border-top: 1px solid var(--ow-color-outline-variant); }
 .cn-held { display: grid; gap: .5rem; }
 .cn-held del { color: var(--ow-color-on-surface-variant); }

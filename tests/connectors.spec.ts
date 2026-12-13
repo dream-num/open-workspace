@@ -18,6 +18,17 @@ async function capability<T = unknown>(request: APIRequestContext, id: string, i
   return response.json() as Promise<T>;
 }
 
+async function enablePersonalServers(request: APIRequestContext) {
+  const key = "automation.peopleAddServers";
+  const policy = async () => (await capability<{ key: string; own?: { version: number }; effective: { value: unknown } }[]>(request, "admin.setting.list", { scope: "organization" }))
+    .find(row => row.key === key)!;
+  const previous = await policy();
+  if (!previous.effective.value) await capability(request, "admin.setting.change", { key, value: true, expectedVersion: previous.own?.version ?? 0 });
+  return async () => {
+    if (!previous.effective.value) await capability(request, "admin.setting.change", { key, value: false, expectedVersion: (await policy()).own!.version });
+  };
+}
+
 test.describe("Connections for people and agents", () => {
   test.beforeEach(startEmpty);
   // Connectors left behind would be in the next case's lists: each case removes its own.
@@ -172,28 +183,79 @@ test.describe("Connections for people and agents", () => {
     }
   });
 
-  test("X9: add a personal OAuth server, check its account and read tools, reconnect, disconnect and remove it", async ({ page, request }, info) => {
+  test("X9: connect GitHub with a personal token from the service list", async ({ page, request }, info) => {
     const service = await startMcpService();
-    const personal = async () => (await capability<{ key: string; own?: { version: number }; effective: { value: unknown } }[]>(request, "admin.setting.list", { scope: "organization" }))
-      .find(row => row.key === "automation.peopleAddServers")!;
-    const previous = await personal();
+    const restore = await enablePersonalServers(request);
     try {
-      if (!previous.effective.value) await capability(request, "admin.setting.change", { key: previous.key, value: true, expectedVersion: previous.own?.version ?? 0 });
       await fetch(`${service.url}/stub/private-catalog`, { method: "POST", body: JSON.stringify({ required: true }) });
       await page.goto("/#/connections");
-      await page.getByRole("button", { name: "Add an MCP server" }).click();
+      const services = page.getByRole("region", { name: "Add a personal connection" });
+      await expect(services.getByRole("button", { name: /GitHub/ })).toBeVisible();
+      await info.attach("personal-services", { body: await services.screenshot(), contentType: "image/png" });
+      await page.setViewportSize({ width: 390, height: 844 });
+      expect(await services.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+      await services.getByRole("button", { name: /GitHub/ }).click();
+      const github = page.getByRole("dialog", { name: "Connect GitHub" });
+      const token = github.getByLabel("Personal access token");
+      await expect(token).toHaveAttribute("type", "password");
+      await expect(github.getByRole("link", { name: /fine-grained/ })).toHaveAttribute("href", "https://github.com/settings/personal-access-tokens/new");
+      await expect(github.getByLabel("Client ID")).toHaveCount(0);
+      await expect(github.getByLabel("MCP server address")).toHaveCount(0);
+      const submit = github.getByRole("button", { name: "Verify and connect" });
+      await expect(submit).toBeDisabled();
+      expect(await github.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+      await info.attach("github-personal", { body: await github.screenshot(), contentType: "image/png" });
+      await token.fill("discarded");
+      await github.getByText("More options").click();
+      await github.getByRole("button", { name: "Use OAuth instead" }).click();
+      await expect(github.getByLabel("Client ID")).toBeVisible();
+      await github.getByRole("button", { name: "Use a token instead" }).click();
+      await expect(token).toHaveValue("");
+      // Route the fixed provider to the local MCP fixture after checking what the form submitted.
+      await page.route("**/capabilities/automation.connector.add", async route => {
+        const body = route.request().postDataJSON();
+        expect(body.address).toBe("https://api.githubcopilot.com/mcp/");
+        expect(body.signIn).toEqual({ kind: "key" });
+        await route.continue({ postData: JSON.stringify({ ...body, address: service.mcp }) });
+      });
+      await token.fill("key-ada");
+      await submit.click();
+      const card = page.getByRole("region", { name: "GitHub", exact: true });
+      await expect(card).toContainText("Connected");
+      await card.getByRole("button", { name: "Test connection" }).click();
+      await expect(card.getByRole("status")).toContainText("Read-only tools available: 2");
+      await expect(page.locator("body")).not.toContainText("key-ada");
+      await card.getByRole("button", { name: "Remove GitHub" }).click();
+      await expect(card).toHaveCount(0);
+    } finally {
+      await restore();
+      await service.close();
+    }
+  });
+
+  test("X9: add a personal OAuth server, check its account and read tools, reconnect, disconnect and remove it", async ({ page, request }, info) => {
+    const service = await startMcpService();
+    const restore = await enablePersonalServers(request);
+    try {
+      await fetch(`${service.url}/stub/private-catalog`, { method: "POST", body: JSON.stringify({ required: true }) });
+      await page.goto("/#/connections");
+      const services = page.getByRole("region", { name: "Add a personal connection" });
+      await services.getByRole("button", { name: /Notion/ }).click();
+      const notion = page.getByRole("dialog", { name: "Connect Notion" });
+      await expect(notion.getByLabel("Client ID")).toHaveCount(0);
+      await expect(notion.getByRole("button", { name: "Continue to Notion" })).toBeEnabled();
+      await notion.getByText("More options").click();
+      await notion.getByRole("button", { name: "Use a token instead" }).click();
+      await expect(notion.getByLabel(/MCP token/)).toBeVisible();
+      await notion.getByRole("button", { name: "Cancel" }).click();
+      await services.getByRole("button", { name: /HubSpot/ }).click();
+      const hubspot = page.getByRole("dialog", { name: "Connect HubSpot" });
+      await expect(hubspot.getByRole("link", { name: /register an app/ })).toHaveAttribute("href", "https://developers.hubspot.com/ai-tools/mcp");
+      await expect(hubspot.getByLabel("Client ID")).toBeVisible();
+      await info.attach("personal-oauth-setup", { body: await hubspot.screenshot(), contentType: "image/png" });
+      await hubspot.getByRole("button", { name: "Cancel" }).click();
+      await services.getByRole("button", { name: "Add an MCP server" }).click();
       const adding = page.getByRole("dialog", { name: "Add an MCP server" });
-      const provider = adding.getByRole("combobox", { name: /^Provider/ });
-      await provider.selectOption("Notion");
-      await expect(adding.getByRole("checkbox", { name: /Register an OAuth client automatically/ })).toBeChecked();
-      await expect(adding.getByLabel("Client ID")).toHaveCount(0);
-      await expect(adding.getByRole("button", { name: "Add", exact: true })).toBeEnabled();
-      await provider.selectOption("Salesforce");
-      await expect(adding.getByLabel("MCP server address")).toHaveValue("https://api.salesforce.com/platform/mcp/v1/platform/sobject-reads");
-      await provider.selectOption("HubSpot");
-      await expect(adding.getByLabel("MCP server address")).toHaveValue("https://mcp.hubspot.com");
-      await info.attach("personal-oauth-setup", { body: await adding.screenshot(), contentType: "image/png" });
-      await provider.selectOption("");
       await adding.getByLabel("Name", { exact: true }).fill("Private sales");
       await adding.getByLabel("MCP server address").fill(service.mcp);
       await expect(adding.getByLabel("Redirect URL to register with the provider")).toHaveValue(new URL("/workspace-api/automation/connectors/signed-in", page.url()).href);
@@ -217,7 +279,7 @@ test.describe("Connections for people and agents", () => {
       await card.getByRole("button", { name: "Remove Private sales" }).click();
       await expect(card).toHaveCount(0);
     } finally {
-      if (!previous.effective.value) await capability(request, "admin.setting.change", { key: previous.key, value: false, expectedVersion: (await personal()).own!.version });
+      await restore();
       await service.close();
     }
   });
@@ -297,7 +359,7 @@ test.describe("Connections for people and agents", () => {
 
       // People may add servers of their own only once an administrator lets them.
       await page.goto("/#/connections");
-      await expect(page.getByRole("heading", { name: "Your own MCP servers" })).toHaveCount(0);
+      await expect(page.getByRole("heading", { name: "Add a personal connection" })).toHaveCount(0);
       await page.goto("/#/admin/p/automation.connectors");
       // The box shows what the server answers once the page has read it, and waits for each change it sends.
       const ownServers = page.getByLabel("People may add their own MCP servers");
@@ -305,7 +367,7 @@ test.describe("Connections for people and agents", () => {
       if (!await ownServers.isChecked()) await ownServers.click();
       await expect(ownServers).toBeChecked();
       await page.goto("/#/connections");
-      await expect(page.getByRole("heading", { name: "Your own MCP servers" })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Add a personal connection" })).toBeVisible();
 
       // Disconnecting forgets the sign-in.
       await page.getByRole("button", { name: "Disconnect Sales Cloud" }).click();

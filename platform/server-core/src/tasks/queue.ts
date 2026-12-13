@@ -289,8 +289,10 @@ export function createTasks(options: TaskOptions): Tasks {
 
   async function end(task: TaskRecord, state: "done" | "failed" | "cancelled", detail: { output?: unknown; error?: TaskRecord["error"] } = {}) {
     const ended = await repository.atomically(async (store) => {
-      if (!await store.finish(task.id, task.leaseOwner!, { state, ...detail, at: now() })) return undefined;
-      const after = await store.get(task.id);
+      const result = { state, ...detail, at: now() };
+      let after: TaskRecord | undefined;
+      if (store.finishAndGet) after = await store.finishAndGet(task.id, task.leaseOwner!, result);
+      else if (await store.finish(task.id, task.leaseOwner!, result)) after = await store.get(task.id);
       if (after) await options.ending?.(after);
       return after;
     });
@@ -448,8 +450,10 @@ export function createTasks(options: TaskOptions): Tasks {
         }
         const chosen: TaskRecord[] = [];
         while (chosen.length < free) {
-          const due = await store.due(queue.name, at, free - chosen.length, [...saturated]);
+          const remaining = free - chosen.length;
+          const due = await store.due(queue.name, at, remaining, [...saturated]);
           if (!due.length) break;
+          const leases: { id: string; owner: string }[] = [];
           for (const task of due) {
             if (saturated.has(task.workspace)) continue;
             const limit = await shareFor(task.workspace);
@@ -458,11 +462,15 @@ export function createTasks(options: TaskOptions): Tasks {
               continue;
             }
             const owner = `${worker}:${randomUUID()}`;
-            await store.take(task.id, owner, at, at + leaseMs);
+            leases.push({ id: task.id, owner });
             running[task.workspace] = (running[task.workspace] ?? 0) + 1;
             if (running[task.workspace] >= limit) saturated.add(task.workspace);
             chosen.push({ ...task, state: "running", attempts: task.attempts + 1, leaseOwner: owner, leaseUntil: at + leaseMs, startedAt: task.startedAt ?? at });
           }
+          // Persist each page before looking past saturated organizations for more work.
+          if (leases.length > 1 && store.takeMany) await store.takeMany(leases, at, at + leaseMs);
+          else for (const lease of leases) await store.take(lease.id, lease.owner, at, at + leaseMs);
+          if (due.length < remaining) break;
         }
         return chosen;
       });
@@ -569,22 +577,22 @@ export function createTasks(options: TaskOptions): Tasks {
         ...(earlier ? { actor: earlier.actor, scopes: earlier.scopes, localization: earlier.localization, correlationId: earlier.correlationId, ...(earlier.grantId ? { grantId: earlier.grantId } : {}) } : {}),
       };
       if (earlier && !earlier.grantId) delete record.grantId;
-      const task = await repository.atomically(async (store) => {
+      const { task, position } = await repository.atomically(async (store) => {
         const added = await store.add(record);
         // Asked for before under the same key: that task is the answer.
-        if (added.id !== record.id) return added;
+        if (added.id !== record.id) return { task: added };
         // It has to fit; when it does not, the transaction takes it back.
-        const counts = await store.waitingCounts?.(queue.name, context.workspace);
+        const counts = await store.admission?.(added, Math.max(now(), added.runAfter), Math.max(1, queue.organizationShare));
         if ((counts?.total ?? await store.waiting(queue.name)) > queue.maxWaiting) {
           throw new WorkspaceError("rate_limited", `The ${queue.name} queue is full. Try again in a little while.`);
         }
         if ((counts?.own ?? await store.waiting(queue.name, context.workspace)) > queue.maxWaitingPerOrganization) {
           throw new WorkspaceError("rate_limited", `This organization has as many ${queue.name} tasks waiting as it may. Try again when some have run.`);
         }
-        return added;
+        return { task: added, position: added.state === "queued" ? counts?.position : undefined };
       });
       if (timer) soon(task.queue);
-      return view(task);
+      return position === undefined ? view(task) : viewOf(task, position);
     },
     async ownedTask(id, caller, required = "read") {
       const record = await repository.get(id);

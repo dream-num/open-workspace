@@ -498,6 +498,46 @@ test("postgres: a cursor over the outbox never steps past an event whose transac
   }
 });
 
+test("postgres: admission counts delayed work but ranks only due tasks and expired leases", { timeout: LIMIT }, async () => {
+  const { database } = await fresh();
+  await withOther(database);
+  const tasks = postgresTasks(database);
+  const target = await tasks.add(task("target", { createdAt: 200 }));
+  await tasks.add(task("later", { runAfter: 600 }));
+  await tasks.add(task("retry", { state: "retrying", runAfter: 500 }));
+  await tasks.add(task("lease", { workspace: "other", state: "running", leaseUntil: 500, leaseOwner: "w" }));
+  await tasks.add(task("wait", { workspace: "other", state: "waiting", runAfter: 501 }));
+  await tasks.add(task("priority", { workspace: "other", priority: "interactive", createdAt: 300 }));
+  await tasks.add(task("done", { state: "done", endedAt: 300 }));
+  await tasks.add(task("different", { queue: "another" }));
+  for (const at of [499, 500, 501, 600]) {
+    for (const share of [1, 2, 4]) {
+      const position = await tasks.ahead(target, at, share);
+      assert.deepEqual(await tasks.admission!(target, at, share), { total: 5, own: 3, position });
+    }
+  }
+});
+
+test("postgres: a batch of leases retains separate owners and rejects stale completions", { timeout: LIMIT }, async () => {
+  const { database } = await fresh();
+  const tasks = postgresTasks(database);
+  await tasks.add(task("first", { state: "running", leaseOwner: "old", attempts: 1, startedAt: 200, leaseUntil: 300 }));
+  await tasks.add(task("second", { state: "waiting", waitingFor: "a service" }));
+  await tasks.atomically(async store => {
+    await store.takeMany!([{ id: "first", owner: "one" }, { id: "second", owner: "two" }], 301, 600);
+  });
+  const first = await tasks.get("first");
+  const second = await tasks.get("second");
+  assert.deepEqual([first?.startedAt, first?.attempts, first?.leaseUntil], [200, 2, 600]);
+  assert.deepEqual([second?.startedAt, second?.attempts, second?.waitingFor], [301, 1, undefined]);
+  const end = { state: "done" as const, at: 400, output: { answer: 42 } };
+  assert.equal(await tasks.finishAndGet!("first", "old", end), undefined);
+  assert.equal(await tasks.finishAndGet!("second", "one", end), undefined);
+  assert.equal((await tasks.finishAndGet!("first", "one", end))?.state, "done");
+  assert.deepEqual(await tasks.finishAndGet!("second", "two", end), await tasks.get("second"));
+  assert.equal(await tasks.finishAndGet!("second", "two", end), undefined);
+});
+
 test("postgres: a queue poll includes due retries, waits and expired leases at their exact boundaries", { timeout: LIMIT }, async () => {
   const { database } = await fresh();
   const tasks = postgresTasks(database);

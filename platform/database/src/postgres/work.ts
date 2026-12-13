@@ -5,7 +5,7 @@ import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { OutboxRepository } from "@open-workspace/server-core/events/repository";
 import { resultQuota, temporaryResultKind, type IdempotencyRepository } from "@open-workspace/server-core/idempotency";
 import type { RequestRepository } from "@open-workspace/server-core/requests/repository";
-import { positionFromCounts, type TaskPositionCounts, type TaskRepository } from "@open-workspace/server-core/tasks/repository";
+import { positionFromCounts, type TaskEnd, type TaskPositionCounts, type TaskRepository } from "@open-workspace/server-core/tasks/repository";
 import {
   auditColumnCount, auditColumns, auditRow, auditValues, deciderNeedle, decidersText, envelopeOf, idempotencyRow, json, requestColumns, requestRow, requestValues, taskColumns, taskPositionCountsSql, taskRow, taskValues,
   type AuditRow, type IdempotencyRow, type RequestRow, type TaskRow,
@@ -23,6 +23,9 @@ export function postgresTasks(database: PostgresDatabase): TaskRepository {
   const byKey = async (on: Queryable, workspace: string, kind: string, key: string) =>
     (await rows(on, "SELECT * FROM tasks WHERE workspace_id = $1 AND kind = $2 AND idempotency_key = $3", [workspace, kind, key]))[0];
   const count = async (on: Queryable, text: string, values: unknown[]) => (await on.query<{ n: number }>(text, values)).rows[0].n;
+  const finish = async (on: Queryable, id: string, owner: string, end: TaskEnd, returning: boolean) =>
+    on.query<TaskRow>(`UPDATE tasks SET state = $1, output = $2, error = $3, ended_at = $4, lease_owner = NULL, lease_until = NULL, waiting_for = NULL
+      WHERE id = $5 AND state = 'running' AND lease_owner = $6${returning ? " RETURNING *" : ""}`, [end.state, json(end.output), json(end.error), end.at, id, owner]);
   return repositoryOf<Required<TaskRepository>>(database, {
     async add(on, task) {
       // Joined publishers can hold different stores' locks. Order them by queue before
@@ -50,11 +53,24 @@ export function postgresTasks(database: PostgresDatabase): TaskRepository {
     waiting: (on, queue, workspace) => workspace === undefined
       ? count(on, `SELECT COUNT(*)::integer AS n FROM tasks WHERE queue = $1 AND state IN (${WAITING})`, [queue])
       : count(on, `SELECT COALESCE(SUM(CASE WHEN workspace_id = $2 THEN 1 ELSE 0 END), 0)::integer AS n FROM tasks WHERE queue = $1 AND state IN (${WAITING})`, [queue, workspace]),
-    async waitingCounts(on, queue, workspace) {
-      // This snapshot includes every earlier committed admission and the caller's task.
-      return (await on.query<{ total: number; own: number }>(`SELECT COUNT(*)::integer AS total,
-        (COUNT(*) FILTER (WHERE workspace_id = $2))::integer AS own FROM tasks
-        WHERE queue = $1 AND state IN (${WAITING})`, [queue, workspace])).rows[0];
+    async admission(on, task, at, share) {
+      // One scan under the admission lock. Future tasks use capacity but do not rank ahead.
+      // Expired leases do rank ahead, without counting a second time against waiting capacity.
+      const result = await on.query<TaskPositionCounts & { waiting: number }>(`WITH entries AS (
+        SELECT workspace_id, state <> 'running' AS waiting, state = 'running' AND lease_until >= $2 AS live,
+          CASE WHEN state = 'running' THEN lease_until < $2 ELSE run_after <= $2 END AS due,
+          (priority, created_at, id) < ($3, $4, $5) AS earlier
+        FROM tasks WHERE queue = $1 AND state IN (${WAITING}, 'running')
+      ) SELECT workspace_id AS workspace, (COUNT(*) FILTER (WHERE waiting))::integer AS waiting,
+        (COUNT(*) FILTER (WHERE live))::integer AS live, (COUNT(*) FILTER (WHERE due))::integer AS pending,
+        (COUNT(*) FILTER (WHERE due AND earlier))::integer AS earlier FROM entries GROUP BY workspace_id`,
+      [task.queue, at, task.priority === "interactive" ? 0 : 1, task.createdAt, task.id]);
+      let total = 0, own = 0;
+      for (const row of result.rows) {
+        total += row.waiting;
+        if (row.workspace === task.workspace) own = row.waiting;
+      }
+      return { total, own, position: positionFromCounts(task.workspace, share, result.rows) };
     },
     async ahead(on, task, at, share) {
       const result = await on.query<TaskPositionCounts>(taskPositionCountsSql("$1", "$2"), [at, task.id]);
@@ -87,6 +103,13 @@ export function postgresTasks(database: PostgresDatabase): TaskRepository {
       await on.query("UPDATE tasks SET state = 'running', attempts = attempts + 1, lease_owner = $1, lease_until = $2, started_at = COALESCE(started_at, $3), waiting_for = NULL WHERE id = $4",
         [owner, leaseUntil, now, id]);
     },
+    async takeMany(on, leases, now, leaseUntil) {
+      const changed = await on.query(`UPDATE tasks SET state = 'running', attempts = attempts + 1, lease_owner = lease.owner,
+        lease_until = $3, started_at = COALESCE(started_at, $4), waiting_for = NULL
+        FROM unnest($1::text[], $2::text[]) AS lease(id, owner) WHERE tasks.id = lease.id`,
+      [leases.map(lease => lease.id), leases.map(lease => lease.owner), leaseUntil, now]);
+      if (changed.rowCount !== leases.length) throw new Error("A task selected for a lease is missing.");
+    },
     async saveCheckpoint(on, id, owner, now, value) {
       const changed = await on.query("UPDATE tasks SET checkpoint = $1 WHERE id = $2 AND state = 'running' AND lease_owner = $3 AND lease_until >= $4 AND cancel_requested = 0", [json(value), id, owner, now]);
       return (changed.rowCount ?? 0) > 0;
@@ -100,10 +123,10 @@ export function postgresTasks(database: PostgresDatabase): TaskRepository {
       const row = (await on.query<{ cancel_requested: number }>("SELECT cancel_requested FROM tasks WHERE id = $1", [id])).rows[0];
       return { held, cancelRequested: Boolean(row?.cancel_requested) };
     },
-    async finish(on, id, owner, end) {
-      const changed = await on.query(`UPDATE tasks SET state = $1, output = $2, error = $3, ended_at = $4, lease_owner = NULL, lease_until = NULL, waiting_for = NULL
-        WHERE id = $5 AND state = 'running' AND lease_owner = $6`, [end.state, json(end.output), json(end.error), end.at, id, owner]);
-      return (changed.rowCount ?? 0) > 0;
+    finish: async (on, id, owner, end) => (await finish(on, id, owner, end, false)).rowCount === 1,
+    async finishAndGet(on, id, owner, end) {
+      const [row] = (await finish(on, id, owner, end, true)).rows;
+      return row && taskRow(row);
     },
     async reschedule(on, id, owner, next) {
       const changed = await on.query(`UPDATE tasks SET state = $1, run_after = $2, error = $3, waiting_for = $4, lease_owner = NULL, lease_until = NULL

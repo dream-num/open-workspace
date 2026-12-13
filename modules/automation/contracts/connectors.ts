@@ -23,7 +23,7 @@ export const mcpProviders: readonly { id: string; name: string; address: string;
   { id: "asana", name: "Asana", address: "https://mcp.asana.com/v2" },
   { id: "atlassian", name: "Atlassian (Jira, Confluence)", address: "https://mcp.atlassian.com/v2/mcp", registrationOrigin: "https://auth.atlassian.com" },
   { id: "github", name: "GitHub", address: "https://api.githubcopilot.com/mcp/" },
-  { id: "hubspot", name: "HubSpot", address: "https://mcp.hubspot.com" },
+  { id: "hubspot", name: "HubSpot", address: "https://mcp.hubspot.com/" },
   { id: "intercom", name: "Intercom", address: "https://mcp.intercom.com/mcp", registrationOrigin: "https://mcp.intercom.com" },
   { id: "linear", name: "Linear", address: "https://mcp.linear.app/mcp", registrationOrigin: "https://mcp.linear.app" },
   { id: "monday", name: "monday.com", address: "https://mcp.monday.com/mcp", registrationOrigin: "https://auth.monday.com" },

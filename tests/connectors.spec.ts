@@ -159,7 +159,7 @@ test.describe("Connections for people and agents", () => {
       await adding.getByLabel("Client ID").fill("previous-client");
       await provider.selectOption("HubSpot");
       await expect(adding.getByLabel("Client ID")).toHaveValue("");
-      await expect(adding.getByLabel("MCP server address")).toHaveValue("https://mcp.hubspot.com");
+      await expect(adding.getByLabel("MCP server address")).toHaveValue("https://mcp.hubspot.com/");
       await provider.selectOption("Salesforce");
       await expect(adding.getByLabel("MCP server address")).toHaveValue("https://api.salesforce.com/platform/mcp/v1/platform/sobject-reads");
       await expect(adding.getByLabel("Redirect URL to register with the provider")).toHaveValue(/\/workspace-api\/automation\/connectors\/signed-in$/);

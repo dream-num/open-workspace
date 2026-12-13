@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { mcpProviderFor, mcpProviders } from "@open-workspace/automation-contracts/connectors";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { createMcpClient } from "./mcp-client.ts";
 import { outsideRecords } from "./outside-records.ts";
@@ -82,6 +83,13 @@ test("record citations use stable external ids and public navigation links", () 
     { label: "Renewal", recordId: "41", href: "https://crm.example/deals/41" },
     { label: "Renewal", recordId: "S-7" },
   ]);
+});
+
+test("each built-in MCP service is recognized after its address is serialized for storage", () => {
+  for (const provider of mcpProviders) {
+    const address = URL.parse(provider.address)!.href;
+    assert.equal(mcpProviderFor({ kind: "mcp", address })?.id, provider.id);
+  }
 });
 
 test("a built-in MCP service registers a public client with only the workspace callback", async () => {

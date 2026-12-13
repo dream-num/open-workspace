@@ -538,6 +538,63 @@ test("postgres: a batch of leases retains separate owners and rejects stale comp
   assert.equal(await tasks.finishAndGet!("second", "two", end), undefined);
 });
 
+test("postgres: expired leases stay available from the share count through takeover (CL-04)", { timeout: LIMIT }, async () => {
+  const { database } = await fresh();
+  const tasks = postgresTasks(database);
+  for (const id of ["late", "retry", "live"]) {
+    await tasks.add(task(id, { state: "running", leaseOwner: "old", leaseUntil: id === "live" ? 501 : 500 }));
+  }
+  const counted = gate(), claim = gate();
+  const takeover = tasks.atomically(async store => {
+    const running = await store.running("test", 501);
+    counted.open();
+    await claim.opened;
+    assert.deepEqual(running, { default: 1 });
+    const due = await store.due("test", 501, 3);
+    assert.deepEqual(due.map(entry => entry.id), ["late", "retry"]);
+    await store.takeMany!(due.map(entry => ({ id: entry.id, owner: `next-${entry.id}` })), 501, 900);
+  });
+  await counted.opened;
+  // Standalone heartbeats and retries do not take the scheduler's store lock.
+  const renewal = tasks.renew("late", "old", 800);
+  const retry = tasks.reschedule("retry", "old", { state: "retrying", runAfter: 850 });
+  const heartbeat = tasks.renew("live", "old", 800);
+  try {
+    assert.ok(await pending(Promise.race([renewal, retry])));
+    assert.equal(await pending(heartbeat, 2000), false);
+  } finally {
+    claim.open();
+    await takeover;
+  }
+  assert.equal((await heartbeat).held, true);
+  assert.equal((await renewal).held, false);
+  assert.equal(await retry, false);
+  assert.deepEqual(await tasks.running("test", 502), { default: 3 });
+});
+
+test("postgres: a renewal that wins before takeover still counts against the organization share (CL-04)", { timeout: LIMIT }, async () => {
+  const { database } = await fresh();
+  const tasks = postgresTasks(database);
+  await tasks.add(task("busy", { state: "running", leaseOwner: "worker", leaseUntil: 500 }));
+  const renewed = gate(), commit = gate();
+  // Hold the row independently of the scheduler while its statement takes a snapshot.
+  const writer = postgresFiles(database).atomically(async () => {
+    assert.equal((await tasks.renew("busy", "worker", 800)).held, true);
+    renewed.open();
+    await commit.opened;
+  });
+  await renewed.opened;
+  const counts = tasks.atomically(store => store.running("test", 501));
+  try {
+    assert.ok(await pending(counts));
+  } finally {
+    commit.open();
+    await writer;
+  }
+  assert.deepEqual(await counts, { default: 1 });
+  assert.deepEqual(await tasks.due("test", 501, 1), []);
+});
+
 test("postgres: a queue poll includes due retries, waits and expired leases at their exact boundaries", { timeout: LIMIT }, async () => {
   const { database } = await fresh();
   const tasks = postgresTasks(database);

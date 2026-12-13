@@ -98,8 +98,13 @@ export function postgresTasks(database: PostgresDatabase): TaskRepository {
       (SELECT * FROM tasks WHERE queue = $1 AND state = 'running' AND lease_until < $2 AND workspace_id <> ALL($4::text[]) ORDER BY priority, created_at, id LIMIT $3)
     ) AS due_tasks ORDER BY priority, created_at, id LIMIT $3`, [queue, now, limit, saturated]),
     async running(on, queue, now) {
+      // Heartbeats and retries run outside the scheduling transaction. Lock just the expired
+      // leases through selection and takeover. If a heartbeat won, count its new lease.
       const found = await on.query<{ workspace_id: string; n: number }>(
-        "SELECT workspace_id, COUNT(*)::integer AS n FROM tasks WHERE queue = $1 AND state = 'running' AND lease_until >= $2 GROUP BY workspace_id", [queue, now]);
+        `SELECT workspace_id, COUNT(*)::integer AS n FROM tasks AS candidate
+          WHERE queue = $1 AND state = 'running' AND CASE WHEN lease_until >= $2 THEN true ELSE
+            (SELECT lease_until >= $2 FROM tasks WHERE id = candidate.id AND state = 'running' FOR NO KEY UPDATE)
+          END GROUP BY workspace_id`, [queue, now]);
       return Object.fromEntries(found.rows.map((row) => [row.workspace_id, row.n]));
     },
     async take(on, id, owner, now, leaseUntil) {
@@ -122,9 +127,11 @@ export function postgresTasks(database: PostgresDatabase): TaskRepository {
       return changed.rowCount ?? 0;
     },
     async renew(on, id, owner, leaseUntil) {
-      const held = ((await on.query("UPDATE tasks SET lease_until = $1 WHERE id = $2 AND state = 'running' AND lease_owner = $3", [leaseUntil, id, owner])).rowCount ?? 0) > 0;
+      const [held] = (await on.query<{ cancel_requested: number }>(
+        "UPDATE tasks SET lease_until = $1 WHERE id = $2 AND state = 'running' AND lease_owner = $3 RETURNING cancel_requested", [leaseUntil, id, owner])).rows;
+      if (held) return { held: true, cancelRequested: Boolean(held.cancel_requested) };
       const row = (await on.query<{ cancel_requested: number }>("SELECT cancel_requested FROM tasks WHERE id = $1", [id])).rows[0];
-      return { held, cancelRequested: Boolean(row?.cancel_requested) };
+      return { held: false, cancelRequested: Boolean(row?.cancel_requested) };
     },
     finish: async (on, id, owner, end) => (await finish(on, id, owner, end, false)).rowCount === 1,
     async finishAndGet(on, id, owner, end) {

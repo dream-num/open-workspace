@@ -298,3 +298,17 @@ test("GAT-18: when a zone's rules change, past instants stay and a future local 
   // Other zones are untouched.
   assert.equal(upgraded.toInstant(planned, "Europe/Berlin", automationDstPolicy).instant, time.toInstant(planned, "Europe/Berlin", automationDstPolicy).instant);
 });
+
+test("reused time slots keep the exact instant, zone and injected rules across a clock change", () => {
+  const zone = "America/New_York";
+  const transition = "2026-11-01T06:00:00.000Z";
+  const earlier = "2026-11-01T05:59:59.999Z";
+  const time = createTimeService();
+  const alternate = createTimeService({ rules: withZoneChange(intlZoneRules, "alternate", [{ zone, from: transition, offsetSeconds: -14400 }]) });
+  for (let i = 0; i < 2; i++) {
+    assert.equal(time.offsetSeconds(zone, earlier), -14400);
+    assert.equal(time.offsetSeconds(zone, transition), -18000);
+    assert.equal(time.offsetSeconds("UTC", transition), 0);
+    assert.equal(alternate.offsetSeconds(zone, transition), -14400);
+  }
+});

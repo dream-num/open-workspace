@@ -129,7 +129,9 @@ export function instant(epochMs: number): Instant {
 
 /** A local date and time counted as if it were UTC: for arithmetic on wall clocks, never an instant. */
 export function localMilliseconds(value: LocalDateTime): number {
-  const fields = parseLocalDateTime(value);
+  return wallMilliseconds(parseLocalDateTime(value));
+}
+function wallMilliseconds(fields: DateTimeFields): number {
   return epochDay(fields) * DAY_MS + fields.hour * 3_600_000 + fields.minute * 60_000 + fields.second * 1000 + fields.millisecond;
 }
 export function localFromMilliseconds(ms: number): LocalDateTime {
@@ -222,6 +224,8 @@ export interface ZoneRules {
   zones(): TimeZoneId[];
 }
 
+// Meetings share time slots. Cache exact instants only, so neither side of a clock change borrows the other's offset.
+const offsets = new Map<string, number>();
 const formats = new Map<string, Intl.DateTimeFormat | null>();
 function formatOf(zone: string) {
   let format = formats.get(zone);
@@ -246,6 +250,9 @@ export const intlZoneRules: ZoneRules = {
   version: (globalThis as { process?: { versions?: { tz?: string } } }).process?.versions?.tz ?? "unknown",
   offsetSeconds(zone, epochMs) {
     if (typeof zone !== "string" || !zone || zone.length > 64) return undefined;
+    const key = zone + ":" + epochMs;
+    const cached = offsets.get(key);
+    if (cached !== undefined) return cached;
     const format = formatOf(zone);
     if (!format) return undefined;
     const parts: Record<string, string> = {};
@@ -253,7 +260,10 @@ export const intlZoneRules: ZoneRules = {
     if (parts.era !== "AD") return undefined;
     const local = epochDay({ year: Number(parts.year), month: Number(parts.month), day: Number(parts.day) }) * 86_400
       + Number(parts.hour) * 3600 + Number(parts.minute) * 60 + Number(parts.second);
-    return local - Math.floor(epochMs / 1000);
+    const offset = local - Math.floor(epochMs / 1000);
+    if (offsets.size >= 4096) offsets.clear();
+    offsets.set(key, offset);
+    return offset;
   },
   zones() {
     const listed = Intl.supportedValuesOf("timeZone");
@@ -420,11 +430,14 @@ export function createTimeService(options: { clock?: IClock; rules?: ZoneRules }
     return high * 1000;
   };
 
-  function resolve(local: LocalDateTime, zone: TimeZoneId): LocalResolution {
-    const wall = localMilliseconds(local);
+  function resolveWall(wall: number, zone: TimeZoneId): LocalResolution {
     // The offsets a day before and a day after bracket any change; an instant is right when the zone, asked at that
     // instant, gives back the offset it was made with.
     const before = offsetAt(zone, wall - DAY_MS), after = offsetAt(zone, wall + DAY_MS);
+    if (before === after) {
+      const ms = wall - before * 1000;
+      if (offsetAt(zone, ms) === before) return { kind: "exact", instant: instant(ms), offsetSeconds: before };
+    }
     const candidates = [...new Set([before, after])].map((offset) => ({ offset, ms: wall - offset * 1000 })).filter(({ offset, ms }) => offsetAt(zone, ms) === offset)
       .sort((left, right) => left.ms - right.ms);
     if (candidates.length === 1) return { kind: "exact", instant: instant(candidates[0].ms), offsetSeconds: candidates[0].offset };
@@ -444,9 +457,14 @@ export function createTimeService(options: { clock?: IClock; rules?: ZoneRules }
     };
   }
 
+  function resolve(local: LocalDateTime, zone: TimeZoneId): LocalResolution {
+    return resolveWall(localMilliseconds(local), zone);
+  }
+
   function toInstant(local: LocalDateTime, zone: TimeZoneId, policy: DstPolicy): ZonedInstant {
-    const resolution = resolve(local, zone);
-    const normal = localDateTime(parseLocalDateTime(local));
+    const fields = parseLocalDateTime(local);
+    const resolution = resolveWall(wallMilliseconds(fields), zone);
+    const normal = localDateTime(fields);
     if (resolution.kind === "exact") return { instant: resolution.instant, applied: "exact", local: normal, resolution };
     if (resolution.kind === "skipped") {
       if (policy.skipped === "skip") return { applied: "skip", resolution };

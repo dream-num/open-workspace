@@ -262,6 +262,10 @@ export interface LocalSeries {
  */
 export function* localOccurrences(series: LocalSeries, instantOf?: (local: LocalDateTime) => number | undefined): Generator<LocalDateTime> {
   const start = localDateTime(parseLocalDateTime(series.start));
+  if (!series.recurrence && !series.exdates?.length && !series.rdates?.length) {
+    yield start;
+    return;
+  }
   const excluded = new Set((series.exdates ?? []).map((value) => localDateTime(parseLocalDateTime(value))));
   const added = [...new Set((series.rdates ?? []).map((value) => localDateTime(parseLocalDateTime(value))))].sort();
   const recurrence = series.recurrence ? parseRecurrence(series.recurrence) : undefined;
@@ -473,6 +477,8 @@ export function occurrenceTimeAt(series: EventSeries, recurrenceId: string): Eve
   const time = series.time;
   if (time.kind === "allDay") { const days = Math.round((localMilliseconds(time.end + NOON) - localMilliseconds(time.start + NOON)) / DAY); return { kind: "allDay", start: recurrenceId, end: addDays(recurrenceId, days) }; }
   if (time.kind === "instant") return { kind: "instant", start: recurrenceId, end: instant(epochMilliseconds(recurrenceId) + durationMs(time)) };
+  // At the original start no duration arithmetic is needed. Still normalize the end.
+  if (time.start === recurrenceId) return { ...time, end: localDateTime(parseLocalDateTime(time.end)) };
   return { ...time, start: recurrenceId, end: fromMs(localMilliseconds(recurrenceId) + durationMs(time)) };
 }
 
@@ -496,7 +502,8 @@ export function expandSeries(time: ITimeService, series: EventSeries, range: { f
     if (!start.instant) return undefined;
     // The end keeps the event's length on the wall clock; a skipped or repeated end is read as iCalendar reads it.
     const end = time.toInstant(at.end, zone, lenient);
-    return { start: epochMilliseconds(start.instant), end: Math.max(epochMilliseconds(end.instant!), epochMilliseconds(start.instant)), ...(start.applied !== "exact" ? { applied: start.applied } : {}) };
+    const startMs = epochMilliseconds(start.instant);
+    return { start: startMs, end: Math.max(epochMilliseconds(end.instant!), startMs), ...(start.applied !== "exact" ? { applied: start.applied } : {}) };
   };
 
   // The rule runs on the wall clock, or on instants for a series kept in UTC: the ids are the starts it gives.
@@ -520,12 +527,10 @@ export function expandSeries(time: ITimeService, series: EventSeries, range: { f
 
   const found: EventOccurrence[] = [];
   const seen = new Set<string>();
-  const consider = (recurrenceId: string, override?: SeriesOverride) => {
+  const consider = (recurrenceId: string, at: EventTime, span: ReturnType<typeof bounds>, override?: SeriesOverride) => {
     if (seen.has(recurrenceId)) return;
     seen.add(recurrenceId);
     if (override?.cancelled) return;
-    const at = override?.time ?? occurrenceTimeAt(series, recurrenceId);
-    const span = bounds(at);
     if (!span || span.end <= from && !(span.end === span.start && span.start >= from) || span.start >= to) return;
     found.push({
       id: `${series.uid}/${recurrenceId}`, recurrenceId, time: at, start: instant(span.start), end: instant(span.end),
@@ -533,14 +538,17 @@ export function expandSeries(time: ITimeService, series: EventSeries, range: { f
     });
   };
   // An occurrence moved by an override may fall in the range though its original time does not.
-  for (const override of overrides.values()) if (override.time) consider(override.recurrenceId, override);
+  for (const override of overrides.values()) {
+    if (override.time && !override.cancelled) consider(override.recurrenceId, override.time, bounds(override.time), override);
+  }
   let walked = 0;
   for (const recurrenceId of ids) {
     if (++walked > 100_000 || found.length >= limit) break;
-    const span = bounds(occurrenceTimeAt(series, recurrenceId));
+    const at = occurrenceTimeAt(series, recurrenceId);
+    const span = bounds(at);
     // A day past the range allows for the widest difference between two zones before the walk stops.
     if (span && span.start >= to + DAY) break;
-    consider(recurrenceId, overrides.get(recurrenceId));
+    consider(recurrenceId, at, span, overrides.get(recurrenceId));
   }
   return found.sort((left, right) => left.start.localeCompare(right.start) || left.id.localeCompare(right.id)).slice(0, limit);
 }

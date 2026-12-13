@@ -833,13 +833,32 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
     });
   }
 
-  async function hydrateDecision(context: ExecutionContext, stored: StoredDecision): Promise<DecisionRecord> {
-    const [rawOptions, rawVersions, rawMaterials, rawActions] = await Promise.all([
-      repository.listOptions(stored.workspaceId, stored.id),
-      repository.listOptionVersions(stored.workspaceId, stored.id),
-      repository.listMaterials(stored.workspaceId, stored.id),
-      repository.listActions(stored.workspaceId, stored.id),
+  // Read only the selected page. Material and task visibility still depend on the caller below.
+  async function relatedDecisions(workspace: string, ids: string[]) {
+    const [options, versions, materials, actions] = await Promise.all([
+      repository.listOptions(workspace, ids),
+      repository.listOptionVersions(workspace, ids),
+      repository.listMaterials(workspace, ids),
+      repository.listActions(workspace, ids),
     ]);
+    function byDecision<T extends { decisionId: string }>(rows: T[]) {
+      const grouped = new Map<string, T[]>();
+      for (const row of rows) {
+        const group = grouped.get(row.decisionId);
+        if (group) group.push(row);
+        else grouped.set(row.decisionId, [row]);
+      }
+      return grouped;
+    }
+    return { options: byDecision(options), versions: byDecision(versions), materials: byDecision(materials), actions: byDecision(actions) };
+  }
+
+  async function hydrateDecision(context: ExecutionContext, stored: StoredDecision, page?: Awaited<ReturnType<typeof relatedDecisions>>): Promise<DecisionRecord> {
+    const related = page ?? await relatedDecisions(stored.workspaceId, [stored.id]);
+    const rawOptions = related.options.get(stored.id) ?? [];
+    const rawVersions = related.versions.get(stored.id) ?? [];
+    const rawMaterials = related.materials.get(stored.id) ?? [];
+    const rawActions = related.actions.get(stored.id) ?? [];
 
     const optionsList: DecisionOption[] = materializeOptions(rawOptions, rawVersions);
     const materials: DecisionMaterial[] = [];
@@ -1366,6 +1385,7 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
       const roundBatch = rounds === 0 ? batchSize : Math.min(batchSize * 2 ** Math.min(rounds, 4), 200);
       const batch = await repository.listDecisions(context.workspace, {
         states,
+        ownerId: query.role === "owner" ? uid : undefined,
         typeId: query.typeId,
         projectId: query.projectId,
         departmentId: query.departmentId,
@@ -1425,7 +1445,9 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
     }
 
     if (query.overviewOnly) return { decisions: [], projects: [...projects.values()] };
-    const decisions = await Promise.all(matched.map((d) => hydrateDecision(context, d)));
+    if (!matched.length) return { decisions: [] };
+    const page = await relatedDecisions(context.workspace, matched.map(d => d.id));
+    const decisions = await Promise.all(matched.map((d) => hydrateDecision(context, d, page)));
     return { decisions, ...(nextCursor ? { nextCursor } : {}) };
   }
 

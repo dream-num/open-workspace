@@ -63,6 +63,24 @@ WORKSPACE_TEST_MAIL_WRITERS=16 WORKSPACE_TEST_MAIL_BATCHES=256 WORKSPACE_TEST_RE
   node --experimental-strip-types --test --test-concurrency=1 apps/api/src/mail-client-stress.test.ts
 ```
 
+### Measuring APPEND and FETCH
+
+The [C16 APPEND workload](https://github.com/stalwartlabs/benchmarks/blob/5c91044d56e2f9a66c9e9a3c7dbf708482edbd07/scenarios/c/c16-imap-append.yaml) keeps 16 sessions busy independently. The local variant uses ImapFlow and unique fixed-size messages. It starts timing after login and folder creation. Each sample covers one APPEND through its tagged response. Throughput covers the first write through the last acknowledgment, including message generation. After stopping the second daemon, a new connection to the survivor checks every assigned UID and compares every byte. A missing, duplicate or mismatched message fails the test.
+
+Use a release build and a disposable PostgreSQL instance. With no overrides the client suite runs a correctness check with two writes per connection. For a 10,000-message run use the following command from the repository root.
+
+```bash
+(cd services/mail && cargo build --release --locked --bin open-workspace-mail)
+WORKSPACE_MAIL_BIN="$PWD/services/mail/target/release/open-workspace-mail" WORKSPACE_TEST_REQUIRE_MAIL=1 \
+  WORKSPACE_TEST_MAIL_MODE=cluster WORKSPACE_TEST_MAIL_USERS=16 WORKSPACE_TEST_MAIL_KIB=4 \
+  WORKSPACE_TEST_MAIL_APPENDS=625 WORKSPACE_TEST_MAIL_READS=100 \
+  node --experimental-strip-types --test --test-concurrency=1 apps/api/src/mail-client-benchmark.test.ts
+```
+
+Choose `cluster`, `postgres` or `sqlite`. Set users to 1 for contention on one folder or 16 for independent mailboxes. Sizes are 4, 64 or 1024 KiB. APPENDS is per connection, up to 10,000 per session or 4 GiB of raw mail in total, whichever comes first. Allow additional space for metadata and the database log. READS repeats two patterns from [C17](https://github.com/stalwartlabs/benchmarks/blob/5c91044d56e2f9a66c9e9a3c7dbf708482edbd07/scenarios/c/c17-imap-mixed.yaml) on the first mailbox, a flags sync of up to 1,000 messages and a single body fetch. Use one user and 64 writes per connection to fill the window.
+
+Record p50, p95, p99, maximum, sample count and rate for each run. Alternate builds at least three times, keep storage durability and hardware fixed and report the median and spread. This regression uses no discarded warmup and a synthetic body. For public comparisons use the [upstream generator](https://github.com/stalwartlabs/benchmarks/tree/5c91044d56e2f9a66c9e9a3c7dbf708482edbd07/loadgen) with its corpus, warmup, sample counts and separate load hosts. [C03 SMTP](https://github.com/stalwartlabs/benchmarks/blob/5c91044d56e2f9a66c9e9a3c7dbf708482edbd07/scenarios/c/c03-smtp-in-throughput.yaml) and C17 use scheduled arrivals. Report only valid steps with at most 0.1% errors, SMTP p99 below one second and each applicable IMAP phase p99 below 500 ms. Keep rejected mail, failed steps and generator saturation visible. Timing is diagnostic in CI.
+
 ## 2. External Black-Box `imaptest` Stress Run (Optional Operator Check)
 
 When [Dovecot `imaptest`](https://github.com/dovecot/imaptest) is installed on a staging host, run our black-box wrapper against a dedicated test mailbox on `:993`:

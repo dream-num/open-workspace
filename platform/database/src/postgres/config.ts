@@ -15,12 +15,25 @@ const values = (entry: StoredSetting) => [entry.scope, entry.scopeId, entry.key,
 const columns = "scope, scope_id, key, value, lock, version, changed_by, changed_at";
 
 export function postgresConfig(database: PostgresDatabase): ConfigRepository {
-  return repositoryOf<ConfigRepository>(database, {
+  const options = { lock: "config", reads: ["organization"], joins: true };
+  const snapshots = repositoryOf<{ atomically<T>(read: () => Promise<T>): Promise<T> }>(database, {}, { ...options, readOnly: true });
+  const config = repositoryOf<ConfigRepository>(database, {
     list: async (on, scope, scopeId) => (await on.query<SettingRow>("SELECT * FROM config_values WHERE scope = $1 AND scope_id = $2 ORDER BY key", [scope, scopeId])).rows.map(setting),
     async listAt(on, places) {
+      const pairs = placePairs(places);
+      if (!pairs.length) return [];
+      // Normal requests read the installation, organization and person. Let the planner see the exact
+      // number of keys. Keep a single JSON parameter for the potentially large membership lists.
+      if (pairs.length <= 3) {
+        const keys = pairs.map((_, i) => `($${2 * i + 1}, $${2 * i + 2})`);
+        const result = await on.query<SettingRow>(
+          `SELECT * FROM config_values WHERE (scope, scope_id) IN (${keys.join(", ")})`, pairs.flat(),
+        );
+        return result.rows.map(setting);
+      }
       const result = await on.query<SettingRow>(`SELECT * FROM config_values
         WHERE (scope, scope_id) IN (SELECT pair->>0, pair->>1 FROM jsonb_array_elements($1::jsonb) AS pair)`,
-      [JSON.stringify(placePairs(places))]);
+      [JSON.stringify(pairs)]);
       return result.rows.map(setting);
     },
     async get(on, scope, scopeId, key) {
@@ -61,5 +74,7 @@ export function postgresConfig(database: PostgresDatabase): ConfigRepository {
           updated_at = excluded.updated_at, version = excluded.version
       `, [order.workspaceId, order.key, JSON.stringify(order.groupIds), order.updatedBy, order.updatedAt, order.version]);
     },
-  }, { lock: "config", reads: ["organization"], joins: true });
+  }, options);
+  // The joined methods use the snapshot connection, including when an outer transaction already owns it.
+  return { ...config, readSnapshot: read => snapshots.atomically(() => read(config)) };
 }

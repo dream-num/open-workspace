@@ -250,7 +250,7 @@ export function createTasks(options: TaskOptions): Tasks {
   let draining = false;
   let timer: NodeJS.Timeout | undefined;
   let passing: Promise<void> | undefined;
-  let wanted = false;
+  let pending = new Set<string>();
 
   let agentCheck: ((context: ExecutionContext, reach: TaskReach) => Promise<void>) | undefined;
   const resolveContext = options.contextOf ?? (async (task: TaskRecord): Promise<ExecutionContext> => ({
@@ -289,8 +289,10 @@ export function createTasks(options: TaskOptions): Tasks {
 
   async function end(task: TaskRecord, state: "done" | "failed" | "cancelled", detail: { output?: unknown; error?: TaskRecord["error"] } = {}) {
     const ended = await repository.atomically(async (store) => {
-      if (!await store.finish(task.id, task.leaseOwner!, { state, ...detail, at: now() })) return undefined;
-      const after = await store.get(task.id);
+      const result = { state, ...detail, at: now() };
+      let after: TaskRecord | undefined;
+      if (store.finishAndGet) after = await store.finishAndGet(task.id, task.leaseOwner!, result);
+      else if (await store.finish(task.id, task.leaseOwner!, result)) after = await store.get(task.id);
       if (after) await options.ending?.(after);
       return after;
     });
@@ -413,9 +415,13 @@ export function createTasks(options: TaskOptions): Tasks {
     await repository.reschedule(task.id, task.leaseOwner!, { state: "retrying", runAfter: now() + backoff(task.attempts), error: refusal });
   }
 
-  async function pass() {
+  async function pass(requested: ReadonlySet<string>) {
     if (draining) return;
+    const candidates = requested.size > 1 && repository.dueQueues
+      ? await repository.dueQueues([...requested], now()) : requested;
     for (const queue of queues.values()) {
+      if (draining) return;
+      if (!candidates.has(queue.name)) continue;
       const state = breaker(queue.name);
       if (state.restingUntil && state.restingUntil > now()) continue;
       if (state.restingUntil) { state.restingUntil = undefined; state.failures = 0; }
@@ -444,8 +450,10 @@ export function createTasks(options: TaskOptions): Tasks {
         }
         const chosen: TaskRecord[] = [];
         while (chosen.length < free) {
-          const due = await store.due(queue.name, at, free - chosen.length, [...saturated]);
+          const remaining = free - chosen.length;
+          const due = await store.due(queue.name, at, remaining, [...saturated]);
           if (!due.length) break;
+          const leases: { id: string; owner: string }[] = [];
           for (const task of due) {
             if (saturated.has(task.workspace)) continue;
             const limit = await shareFor(task.workspace);
@@ -454,33 +462,52 @@ export function createTasks(options: TaskOptions): Tasks {
               continue;
             }
             const owner = `${worker}:${randomUUID()}`;
-            await store.take(task.id, owner, at, at + leaseMs);
+            leases.push({ id: task.id, owner });
             running[task.workspace] = (running[task.workspace] ?? 0) + 1;
             if (running[task.workspace] >= limit) saturated.add(task.workspace);
             chosen.push({ ...task, state: "running", attempts: task.attempts + 1, leaseOwner: owner, leaseUntil: at + leaseMs, startedAt: task.startedAt ?? at });
           }
+          // Persist each page before looking past saturated organizations for more work.
+          if (leases.length > 1 && store.takeMany) await store.takeMany(leases, at, at + leaseMs);
+          else for (const lease of leases) await store.take(lease.id, lease.owner, at, at + leaseMs);
+          if (due.length < remaining) break;
         }
         return chosen;
       });
       for (const task of taken) {
         runningHere.set(queue.name, (runningHere.get(queue.name) ?? 0) + 1);
-        started.get(queue.name)?.push(now()) ?? started.set(queue.name, [now()]);
+        // Only queues with a rate limit keep a rolling window of start times.
+        started.get(queue.name)?.push(now());
         const work: Promise<void> = attempt(task).catch(() => undefined).finally(() => {
           runningHere.set(queue.name, (runningHere.get(queue.name) ?? 1) - 1);
           inFlight.delete(work);
           // A slot came free: what waits for it need not wait for the next pass.
-          if (timer) soon();
+          if (timer) soon(queue.name);
         });
         inFlight.add(work);
       }
     }
   }
 
-  async function tick() {
-    if (passing) { wanted = true; return passing; }
-    passing = pass().finally(() => { passing = undefined; });
+  async function runPending() {
+    if (passing) return passing;
+    if (!pending.size) return;
+    const requested = pending;
+    pending = new Set();
+    passing = pass(requested).finally(() => { passing = undefined; });
     await passing;
-    if (wanted) { wanted = false; await tick(); }
+    // A wake-up that fired during pass() left its queues for us. Otherwise yield to its scheduled turn.
+    if (pending.size && !scheduled) await runPending();
+  }
+
+  // Full polls discover work from other processes, elapsed waits and expired leases.
+  function requestAll() {
+    for (const name of queues.keys()) pending.add(name);
+  }
+
+  function tick() {
+    requestAll();
+    return runPending();
   }
 
   // A wake-up asked for inside someone's transaction must not run in it: the work it starts is nobody's transaction.
@@ -488,12 +515,14 @@ export function createTasks(options: TaskOptions): Tasks {
   const outside = AsyncResource.bind((work: () => void) => work());
   // One pass fills every free slot. A callback per enqueue or completion can monopolize the event loop on SQLite.
   let scheduled = false;
-  function soon() {
+  function soon(queue?: string) {
+    if (queue === undefined) requestAll();
+    else pending.add(queue);
     if (scheduled) return;
     scheduled = true;
     setImmediate(() => {
       scheduled = false;
-      if (timer) outside(() => void tick().catch(() => undefined));
+      if (timer) outside(() => void runPending().catch(() => undefined));
     });
   }
 
@@ -548,21 +577,22 @@ export function createTasks(options: TaskOptions): Tasks {
         ...(earlier ? { actor: earlier.actor, scopes: earlier.scopes, localization: earlier.localization, correlationId: earlier.correlationId, ...(earlier.grantId ? { grantId: earlier.grantId } : {}) } : {}),
       };
       if (earlier && !earlier.grantId) delete record.grantId;
-      const task = await repository.atomically(async (store) => {
+      const { task, position } = await repository.atomically(async (store) => {
         const added = await store.add(record);
         // Asked for before under the same key: that task is the answer.
-        if (added.id !== record.id) return added;
+        if (added.id !== record.id) return { task: added };
         // It has to fit; when it does not, the transaction takes it back.
-        if (await store.waiting(queue.name) > queue.maxWaiting) {
+        const counts = await store.admission?.(added, Math.max(now(), added.runAfter), Math.max(1, queue.organizationShare));
+        if ((counts?.total ?? await store.waiting(queue.name)) > queue.maxWaiting) {
           throw new WorkspaceError("rate_limited", `The ${queue.name} queue is full. Try again in a little while.`);
         }
-        if (await store.waiting(queue.name, context.workspace) > queue.maxWaitingPerOrganization) {
+        if ((counts?.own ?? await store.waiting(queue.name, context.workspace)) > queue.maxWaitingPerOrganization) {
           throw new WorkspaceError("rate_limited", `This organization has as many ${queue.name} tasks waiting as it may. Try again when some have run.`);
         }
-        return added;
+        return { task: added, position: added.state === "queued" ? counts?.position : undefined };
       });
-      if (timer) soon();
-      return view(task);
+      if (timer) soon(task.queue);
+      return position === undefined ? view(task) : viewOf(task, position);
     },
     async ownedTask(id, caller, required = "read") {
       const record = await repository.get(id);
@@ -609,7 +639,7 @@ export function createTasks(options: TaskOptions): Tasks {
     },
     async retry(id) {
       const after = await repository.retry(id, now());
-      if (after && timer) soon();
+      if (after && timer) soon(after.queue);
       return after && view(after);
     },
     async wake(id, expectedReason) {

@@ -222,7 +222,7 @@ export async function nativeMailServer(t: TestContext, mode: "sqlite" | "postgre
     });
     daemons.push(daemon);
     await waitForNativeMailTest(daemon, { endpoint: nativeEndpoint, port: nativePort, secret: internalSecret });
-    return { nativeEndpoint, imapPort, subPort, imapStarttlsPort, smtpsPort, stop: () => stop(daemon) };
+    return { nativeEndpoint, imapPort, subPort, smtpPort, imapStarttlsPort, smtpsPort, stop: () => stop(daemon) };
   };
   const primary = await startNode();
   const { nativeEndpoint } = primary;

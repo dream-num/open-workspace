@@ -1077,7 +1077,15 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
     },
     async sharedWith(context, type) {
       if ((await agentLine(context, type))?.access === "off") return [];
-      const subjects = await subjectsOf(context);
+      // A personal calendar or list can have no sharing at all. Only ask providers named by live grants.
+      let kinds: Set<Subject["kind"]> | undefined;
+      if (context.actor.kind === "person" && !transactionReads.getStore()) {
+        kinds = new Set(await repository.grantedKinds(context.workspace, type, [
+          "user", "members", "group", ...[...subjectProviders.values()].map(provider => provider.kind),
+        ]));
+        if (!kinds.size) return [];
+      }
+      const { subjects } = await subjectsWithCeilings(context, kinds);
       if (!subjects.length) return [];
       const ids = await repository.granted(context.workspace, type, subjects);
       if (!ids.length) return [];

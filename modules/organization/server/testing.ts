@@ -16,6 +16,28 @@ export function organizationRepositoryContract(name: string, make: (people: { id
     { id: "u-eve", name: "Eve" },
   ];
 
+  test(`${name}: active role ids respect membership, department state and organization boundaries`, async () => {
+    const store = await make(people);
+    await store.putMember("default", "u-ada", "member", "active", "test", 1);
+    await store.createDepartment({ id: "sales", workspaceId: "default", parentId: null, name: "Sales", sortOrder: 0, path: "/sales", state: "active", createdAt: 1, updatedAt: 1, version: 1 });
+    const fields = { workspaceId: "default", createdAt: 1, updatedAt: 1, createdBy: "u-ada" };
+    for (const id of ["root", "regional"]) {
+      await store.createOrgRole({ ...fields, id, name: id, description: "", version: 1 });
+      await store.putOrgRoleHolder({ ...fields, id, roleId: id, userId: "u-ada", departmentId: "sales", scope: "department_only" });
+    }
+    await store.putOrgRoleHolder({ ...fields, id: "both", roleId: "root", userId: "u-ada", departmentId: null, scope: "department_and_below" });
+    const read = () => store.activeOrgRoleIds("default", "u-ada");
+    assert.deepEqual(await read(), ["regional", "root"]);
+    assert.deepEqual(await store.activeOrgRoleIds("elsewhere", "u-ada"), []);
+    assert.deepEqual(await store.activeOrgRoleIds("default", "u-grace"), []);
+    await store.updateDepartment("default", "sales", { name: "Sales", sortOrder: 0, state: "archived", updatedAt: 2, version: 2 });
+    assert.deepEqual(await read(), ["root"]);
+    await store.putMember("default", "u-ada", "guest", "active", "test", 3);
+    assert.deepEqual(await read(), []);
+    await store.putMember("default", "u-ada", "member", "suspended", "test", 4);
+    assert.deepEqual(await read(), []);
+  });
+
   test(`${name}: delegated admin scopes are stored per organization and removed with member or group deletion`, async () => {
     const store = await make(people);
     await store.putMember("default", "u-ada", "owner", "active", "test", 1);

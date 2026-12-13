@@ -65,6 +65,7 @@ export function postgresDecisions(database: PostgresDatabase): DecisionsReposito
     listDecisions: async (on, workspaceId, filter = {}) => {
       const where = ["workspace_id = $1"];
       const params: unknown[] = [workspaceId];
+      if (filter.ownerId !== undefined) { params.push(filter.ownerId); where.push(`owner_id = $${params.length}`); }
       if (filter.states?.length) {
         const placeholders = filter.states.map((s) => {
           params.push(s);
@@ -103,8 +104,8 @@ export function postgresDecisions(database: PostgresDatabase): DecisionsReposito
     },
     listOptions: async (on, workspaceId, decisionId) =>
       (await on.query<DecisionOptionRow>(
-        'SELECT * FROM decision_options WHERE workspace_id = $1 AND decision_id = $2 ORDER BY created_at ASC, id COLLATE "C" ASC',
-        [workspaceId, decisionId],
+        'SELECT * FROM decision_options WHERE workspace_id = $1 AND decision_id = ANY($2::text[]) ORDER BY created_at ASC, id COLLATE "C" ASC',
+        [workspaceId, typeof decisionId === "string" ? [decisionId] : decisionId],
       )).rows.map(decisionOptionFromRow),
     deleteOption: async (on, workspaceId, decisionId, optionId) => {
       const res = await on.query("DELETE FROM decision_options WHERE workspace_id = $1 AND decision_id = $2 AND id = $3", [workspaceId, decisionId, optionId]);
@@ -123,8 +124,8 @@ export function postgresDecisions(database: PostgresDatabase): DecisionsReposito
     },
     listOptionVersions: async (on, workspaceId, decisionId) =>
       (await on.query<DecisionOptionVersionRow>(
-        "SELECT * FROM decision_option_versions WHERE workspace_id = $1 AND decision_id = $2 ORDER BY version ASC, created_at ASC",
-        [workspaceId, decisionId],
+        "SELECT * FROM decision_option_versions WHERE workspace_id = $1 AND decision_id = ANY($2::text[]) ORDER BY version ASC, created_at ASC",
+        [workspaceId, typeof decisionId === "string" ? [decisionId] : decisionId],
       )).rows.map(decisionOptionVersionFromRow),
 
     putMaterial: async (on, material) => {
@@ -148,8 +149,8 @@ export function postgresDecisions(database: PostgresDatabase): DecisionsReposito
     },
     listMaterials: async (on, workspaceId, decisionId) =>
       (await on.query<DecisionMaterialRow>(
-        'SELECT * FROM decision_materials WHERE workspace_id = $1 AND decision_id = $2 ORDER BY added_at ASC, id COLLATE "C" ASC',
-        [workspaceId, decisionId],
+        'SELECT * FROM decision_materials WHERE workspace_id = $1 AND decision_id = ANY($2::text[]) ORDER BY added_at ASC, id COLLATE "C" ASC',
+        [workspaceId, typeof decisionId === "string" ? [decisionId] : decisionId],
       )).rows.map(decisionMaterialFromRow),
     deleteMaterial: async (on, workspaceId, decisionId, materialId) => {
       const res = await on.query(
@@ -174,8 +175,8 @@ export function postgresDecisions(database: PostgresDatabase): DecisionsReposito
     },
     listActions: async (on, workspaceId, decisionId) =>
       (await on.query<DecisionActionRow>(
-        'SELECT * FROM decision_actions WHERE workspace_id = $1 AND decision_id = $2 ORDER BY linked_at ASC, id COLLATE "C" ASC',
-        [workspaceId, decisionId],
+        'SELECT * FROM decision_actions WHERE workspace_id = $1 AND decision_id = ANY($2::text[]) ORDER BY linked_at ASC, id COLLATE "C" ASC',
+        [workspaceId, typeof decisionId === "string" ? [decisionId] : decisionId],
       )).rows.map(decisionActionFromRow),
 
     putSourceLink: async (on, link) => {

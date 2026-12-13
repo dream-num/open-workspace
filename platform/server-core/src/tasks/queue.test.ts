@@ -43,6 +43,76 @@ test("a burst fills the free slots, then yields to interactive work before takin
   }
 });
 
+test("a burst wakes just the affected queues and a full poll still finds work from a different process", async (t) => {
+  const { tasks, repository, ended, at } = setup({ concurrency: 1 });
+  tasks.defineQueue(queue({ name: "other" }));
+  tasks.defineQueue(queue({ name: "remote" }));
+  const remote = kind(async () => {}, { kind: "test.remote.do", queue: "remote" });
+  tasks.define(remote);
+  tasks.define(kind(async () => {}));
+  tasks.define(kind(async () => {}, { kind: "test.other.do", queue: "other" }));
+  const producer = createTasks({ repository, now: at });
+  producer.defineQueue(queue({ name: "remote" }));
+  producer.define(remote);
+  tasks.start(60_000);
+  t.after(() => tasks.stop());
+  await nextTurn();
+  const scans = t.mock.method(repository, "running");
+  await producer.enqueue(remote.kind, {}, grace);
+  await tasks.enqueue("test.thing.do", {}, ada);
+  await tasks.enqueue("test.thing.do", {}, ada);
+  await tasks.enqueue("test.other.do", {}, grace);
+  await nextTurn();
+  assert.deepEqual(scans.mock.calls.map(call => call.arguments[0]), ["work", "other"]);
+  await nextTurn();
+  await nextTurn();
+  assert.equal(ended.length, 3, "a freed slot starts the next task without the timer");
+  assert.equal(scans.mock.calls.some(call => call.arguments[0] === "remote"), false);
+  await tasks.tick();
+  await tasks.idle();
+  assert.equal(ended.at(-1)?.kind, remote.kind);
+});
+
+test("a full poll arriving during a local wake-up still checks every queue", async t => {
+  const { tasks, repository, ended, advance } = setup();
+  tasks.defineQueue(queue({ name: "later" }));
+  tasks.define(kind(async () => {}));
+  tasks.define(kind(async () => {}, { kind: "test.later.do", queue: "later" }));
+  await tasks.enqueue("test.later.do", {}, grace, { runAfter: 1100 });
+  tasks.start(60_000);
+  t.after(() => tasks.stop());
+  await nextTurn();
+  const running = repository.running;
+  const scans = t.mock.method(repository, "running");
+  scans.mock.mockImplementationOnce(async (name, now) => {
+    await nextTurn();
+    return running(name, now);
+  });
+  await tasks.enqueue("test.thing.do", {}, ada);
+  await nextTurn();
+  advance(100);
+  await tasks.tick();
+  await tasks.idle();
+  assert.deepEqual(ended.map(task => task.kind).sort(), ["test.later.do", "test.thing.do"]);
+});
+
+test("a rate-limited queue counts starts until the minute expires", async () => {
+  const { tasks, advance, ended } = setup({ perMinute: 1 });
+  tasks.define(kind(async () => {}));
+  await tasks.enqueue("test.thing.do", {}, ada);
+  await tasks.enqueue("test.thing.do", {}, grace);
+  await tasks.tick();
+  await tasks.idle();
+  advance(59_999);
+  await tasks.tick();
+  await tasks.idle();
+  assert.equal(ended.length, 1);
+  advance(1);
+  await tasks.tick();
+  await tasks.idle();
+  assert.equal(ended.length, 2);
+});
+
 test("a task runs as the one who asked, in its turn, and answers with its output", async () => {
   const { tasks } = setup();
   const seen: ExecutionContext[] = [];

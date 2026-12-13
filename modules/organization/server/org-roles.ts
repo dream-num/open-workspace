@@ -358,21 +358,7 @@ export function createOrganizationRoles(options: {
       const roles = await repository.orgRoles(workspace);
       return new Map(roles.filter((r) => wanted.has(r.id)).map((r) => [r.id, r.name]));
     },
-    async rolesHeldBy(workspace, userId) {
-      const member = await repository.member(workspace, userId);
-      if (!member || member.state !== "active" || member.role === "guest") return [];
-      // Sequential queries so callers running inside a single PostgreSQL transaction client never pipeline concurrently.
-      const holders = await repository.orgRoleHolders(workspace, { userId });
-      const activeDepts = await repository.departments(workspace, { includeArchived: false });
-      const activeDeptIds = new Set(activeDepts.map((d) => d.id));
-      const ids = new Set<string>();
-      for (const h of holders) {
-        if (h.departmentId === null || activeDeptIds.has(h.departmentId)) {
-          ids.add(h.roleId);
-        }
-      }
-      return [...ids].sort();
-    },
+    rolesHeldBy: (workspace, userId) => repository.activeOrgRoleIds(workspace, userId),
     getRole: (workspace, roleId) => repository.orgRole(workspace, roleId),
     listRoles: (workspace) => repository.orgRoles(workspace),
     resolveHolders: (workspace, roleId, departmentId) => resolveHoldersInternal(repository, workspace, roleId, departmentId),

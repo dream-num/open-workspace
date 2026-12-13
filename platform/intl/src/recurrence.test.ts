@@ -17,6 +17,22 @@ const local = (series: LocalSeries, count = 20) => take(localOccurrences(series)
 const days = (series: LocalSeries, count = 20) => local(series, count).map((value) => value.slice(0, 10));
 const NEW_YORK = "America/New_York";
 
+test("a single event keeps normalized times, DST choices, exclusions and the half-open range", () => {
+  const series: EventSeries = { uid: "one", time: {
+    kind: "zoned", start: "2026-11-01T01:30:00", end: "2026-11-01T02:15", timeZone: NEW_YORK,
+    dst: { repeated: "later", skipped: "shiftForward" },
+  } };
+  const range = { from: "2026-11-01T06:00:00Z", to: "2026-11-01T08:00:00Z", viewerZone: "UTC" };
+  const [occurrence] = expandSeries(time, series, range);
+  assert.equal(occurrence.start, "2026-11-01T06:30:00.000Z");
+  assert.equal(occurrence.time.end, "2026-11-01T02:15:00");
+  assert.equal(occurrence.applied, "later");
+  assert.deepEqual(expandSeries(time, series, { ...range, to: occurrence.start }), []);
+  assert.deepEqual(expandSeries(time, series, { ...range, from: occurrence.end }), []);
+  assert.deepEqual(expandSeries(time, { ...series, exdates: ["2026-11-01T01:30"] }, range), []);
+  assert.deepEqual(expandSeries(time, { ...series, recurrence: "FREQ=DAILY;COUNT=1" }, range), [occurrence]);
+});
+
 test("GAT-16: a weekly meeting at 9 in New York stays at 9 when the clocks change, and its instants follow", () => {
   const meeting = { start: "2026-02-23T09:00", recurrence: "FREQ=WEEKLY;BYDAY=MO", timeZone: NEW_YORK, dst: automationDstPolicy };
   const planned = take(zonedOccurrences(time, meeting), 5);

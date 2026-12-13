@@ -5,15 +5,23 @@ import pg from "pg";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import type { WorkspaceFile } from "@open-workspace/core/files";
 import { isWorkspaceError } from "@open-workspace/core/errors";
+import { flowEvents } from "@open-workspace/automation-server/flows";
+import { startRunner } from "@open-workspace/automation-server/runner";
+import { createRegistry } from "@open-workspace/server-core/capabilities";
+import { createEvents } from "@open-workspace/server-core/events";
+import { createTasks } from "@open-workspace/server-core/tasks";
 import type { TaskRecord } from "@open-workspace/server-core/tasks/repository";
 import { workspaceMigrations } from "../schema/index.ts";
 import type { Migration } from "../schema/migration.ts";
 import { startTestPostgres, type TestPostgres } from "../testing/postgres.ts";
 import { postgresAccess } from "./access.ts";
 import { postgresAccounts } from "./accounts.ts";
+import { postgresAutomation } from "./automation.ts";
 import { defaultSpaceSettings } from "@open-workspace/chat-contracts";
 import type { StoredConversation } from "@open-workspace/chat-server/repository";
 import { postgresChat } from "./chat.ts";
+import { contactBook } from "@open-workspace/contacts-server/repository";
+import { postgresContacts } from "./contacts.ts";
 import { postgresConfig } from "./config.ts";
 import { compareReleases, openPostgres, repositoryOf, withTransactionReads, type PostgresDatabase, type PostgresOptions, type Queryable } from "./database.ts";
 import { postgresFiles } from "./files.ts";
@@ -88,6 +96,40 @@ async function pending(promise: Promise<unknown>, after = 300) {
   return await Promise.race([promise.then(() => "settled", () => "settled"), wait(after, marker)]) === marker;
 }
 
+test("postgres: contacts serialize one book across nodes while other owners keep writing", { timeout: LIMIT }, async () => {
+  const { database, url } = await fresh();
+  const other = await openPostgres(url, workspaceMigrations);
+  opened.push(other);
+  const first = postgresContacts(database);
+  const second = postgresContacts(other);
+  const book = contactBook("default", "ada");
+  const entered = gate();
+  const held = gate();
+  const writing = first.atomically(book, async store => {
+    await store.bumpSyncCtag("default", "ada", "revision", 1);
+    entered.open();
+    await held.opened;
+  });
+  await entered.opened;
+  const same = second.atomically(book, store => store.getSyncCtag("default", "ada"));
+  try {
+    await second.atomically(contactBook("default", "bob"), store => store.bumpSyncCtag("default", "bob", "other", 2));
+    assert.ok(await pending(same));
+    const whole = second.atomically(store => store.listExternal("default"));
+    assert.ok(await pending(whole));
+    held.open();
+    await whole;
+  } finally {
+    held.open();
+    await writing;
+  }
+  assert.equal(await same, "revision");
+  await assert.rejects(first.atomically(book, store => store.list("default", "bob")), /did not name/);
+  await assert.rejects(first.atomically(book, store => store.listExternal("default")), /whole of the store/);
+  await assert.rejects(first.atomically(book, store => store.listForIndex("default", "ada", "", 1)), /whole of the store/);
+  await assert.rejects(first.atomically(book, store => store.sweepTrash(1)), /whole of the store/);
+});
+
 test("postgres: transactions of different stores do not wait for each other; those of one store take turns", { timeout: LIMIT }, async () => {
   const { database } = await fresh();
   const files = postgresFiles(database);
@@ -157,6 +199,77 @@ const space = (workspace: string, id: string, version = 1): StoredConversation =
 const withOther = async (database: PostgresDatabase) => {
   await database.pool.query("INSERT INTO workspaces (id, name, created_at, created_by) VALUES ('other', 'Other', 1, 'test')");
 };
+
+test("postgres: Flow transitions run across organizations and remain ordered with whole-store changes (FLW-032, FLW-053)", { timeout: LIMIT }, async () => {
+  const { database } = await fresh();
+  await withOther(database);
+  const flows = postgresAutomation(database);
+  const held = gate(), entered = gate();
+  const first = flows.atomically("default", async store => {
+    await store.putDocumentFlow({ id: "f", workspace: "default", owner: { id: "ada", name: "Ada" }, name: "First", createdAt: 1, enabled: false });
+    entered.open();
+    await held.opened;
+  });
+  await entered.opened;
+  const same = flows.atomically("default", store => store.documentFlow("default", "f"));
+  try {
+    const other = flows.atomically("other", store => store.documentFlow("other", "f"));
+    assert.equal(await pending(other, 2000), false);
+    assert.equal(await other, undefined);
+    assert.ok(await pending(same));
+    await assert.rejects(flows.atomically("other", tx => tx.documentRun("default", "r")), /part "default"/);
+    await assert.rejects(flows.atomically("other", tx => tx.scheduledDocuments()), /whole of the store/);
+    const whole = flows.atomically(store => store.documentFlow("default", "f"));
+    assert.ok(await pending(whole));
+    held.open();
+    assert.equal((await whole)?.name, "First");
+  } finally {
+    held.open();
+    await first;
+  }
+  assert.equal((await same)?.name, "First");
+});
+
+test("postgres: concurrent Flow starts share the last queue slot and roll back the refused run and event (FLW-053)", { timeout: LIMIT }, async () => {
+  const { database } = await fresh();
+  await withOther(database);
+  const repository = postgresAutomation(database);
+  const queue = postgresTasks(database);
+  const outbox = postgresOutbox(database);
+  const tasks = createTasks({ repository: queue });
+  tasks.defineQueue({ name: "automation", concurrency: 2, organizationShare: 1, maxWaiting: 1, maxWaitingPerOrganization: 1, timeoutMs: 1000 });
+  const events = createEvents({ outbox, tasks });
+  events.declare("automation", Object.values(flowEvents));
+  const runner = startRunner({ repository, tasks, events, registry: createRegistry(), blocked: async () => [],
+    limits: async () => ({ runsPerDay: 30, steps: 50, loop: 20, aiSteps: 0, pauseAfterFailedRuns: 0, pauseAfterFailingDays: 0 }) });
+  const held = gate(), entered = gate();
+  const first = repository.atomically("default", async () => {
+    await tasks.enqueue("automation.run.execute", { run: "first" }, {
+      workspace: "default", actor: { id: "ada", name: "Ada", kind: "person" }, scopes: ["read", "write"], requestId: "first", channel: "http",
+    });
+    entered.open();
+    await held.opened;
+  });
+  await entered.opened;
+  const run = { id: "second", workspace: "other", actor: { id: "bea", name: "Bea" }, mode: "live" as const,
+    state: "queued" as const, flow: "f", revision: 1, at: 10, correlationId: "second" };
+  const refused = runner.start(run, runner.runContext(run));
+  try {
+    assert.ok(await pending(refused));
+  } finally {
+    held.open();
+    await first;
+  }
+  await assert.rejects(refused, error => isWorkspaceError(error) && error.code === "rate_limited");
+  assert.equal(await repository.documentRun("other", run.id), undefined);
+  assert.deepEqual(await outbox.undispatched(10), []);
+  const [accepted] = await queue.list({ queue: "automation", limit: 2 });
+  assert.equal(await queue.waiting("automation"), 1);
+  await tasks.cancel(accepted.id);
+  const retry = await runner.start(run, runner.runContext(run));
+  assert.equal((await repository.documentRun("other", run.id))?.task, retry.task.id);
+  assert.deepEqual((await outbox.undispatched(10)).map(entry => entry.type), [flowEvents.queued.type]);
+});
 
 test("postgres: Chat's transactions of two organizations do not wait for each other; those of one organization take turns (CAT-27)", { timeout: LIMIT }, async () => {
   const { database } = await fresh();
@@ -421,6 +534,118 @@ test("postgres: a cursor over the outbox never steps past an event whose transac
   }
 });
 
+test("postgres: admission counts delayed work but ranks only due tasks and expired leases", { timeout: LIMIT }, async () => {
+  const { database } = await fresh();
+  await withOther(database);
+  const tasks = postgresTasks(database);
+  const target = await tasks.add(task("target", { createdAt: 200 }));
+  await tasks.add(task("later", { runAfter: 600 }));
+  await tasks.add(task("retry", { state: "retrying", runAfter: 500 }));
+  await tasks.add(task("lease", { workspace: "other", state: "running", leaseUntil: 500, leaseOwner: "w" }));
+  await tasks.add(task("wait", { workspace: "other", state: "waiting", runAfter: 501 }));
+  await tasks.add(task("priority", { workspace: "other", priority: "interactive", createdAt: 300 }));
+  await tasks.add(task("done", { state: "done", endedAt: 300 }));
+  await tasks.add(task("different", { queue: "another" }));
+  for (const at of [499, 500, 501, 600]) {
+    for (const share of [1, 2, 4]) {
+      const position = await tasks.ahead(target, at, share);
+      assert.deepEqual(await tasks.admission!(target, at, share), { total: 5, own: 3, position });
+    }
+  }
+});
+
+test("postgres: a batch of leases retains separate owners and rejects stale completions", { timeout: LIMIT }, async () => {
+  const { database } = await fresh();
+  const tasks = postgresTasks(database);
+  await tasks.add(task("first", { state: "running", leaseOwner: "old", attempts: 1, startedAt: 200, leaseUntil: 300 }));
+  await tasks.add(task("second", { state: "waiting", waitingFor: "a service" }));
+  await tasks.atomically(async store => {
+    await store.takeMany!([{ id: "first", owner: "one" }, { id: "second", owner: "two" }], 301, 600);
+  });
+  const first = await tasks.get("first");
+  const second = await tasks.get("second");
+  assert.deepEqual([first?.startedAt, first?.attempts, first?.leaseUntil], [200, 2, 600]);
+  assert.deepEqual([second?.startedAt, second?.attempts, second?.waitingFor], [301, 1, undefined]);
+  const end = { state: "done" as const, at: 400, output: { answer: 42 } };
+  assert.equal(await tasks.finishAndGet!("first", "old", end), undefined);
+  assert.equal(await tasks.finishAndGet!("second", "one", end), undefined);
+  assert.equal((await tasks.finishAndGet!("first", "one", end))?.state, "done");
+  assert.deepEqual(await tasks.finishAndGet!("second", "two", end), await tasks.get("second"));
+  assert.equal(await tasks.finishAndGet!("second", "two", end), undefined);
+});
+
+test("postgres: expired leases stay available from the share count through takeover (CL-04)", { timeout: LIMIT }, async () => {
+  const { database } = await fresh();
+  const tasks = postgresTasks(database);
+  for (const id of ["late", "retry", "live"]) {
+    await tasks.add(task(id, { state: "running", leaseOwner: "old", leaseUntil: id === "live" ? 501 : 500 }));
+  }
+  const counted = gate(), claim = gate();
+  const takeover = tasks.atomically(async store => {
+    const running = await store.running("test", 501);
+    counted.open();
+    await claim.opened;
+    assert.deepEqual(running, { default: 1 });
+    const due = await store.due("test", 501, 3);
+    assert.deepEqual(due.map(entry => entry.id), ["late", "retry"]);
+    await store.takeMany!(due.map(entry => ({ id: entry.id, owner: `next-${entry.id}` })), 501, 900);
+  });
+  await counted.opened;
+  // Standalone heartbeats and retries do not take the scheduler's store lock.
+  const renewal = tasks.renew("late", "old", 800);
+  const retry = tasks.reschedule("retry", "old", { state: "retrying", runAfter: 850 });
+  const heartbeat = tasks.renew("live", "old", 800);
+  try {
+    assert.ok(await pending(Promise.race([renewal, retry])));
+    assert.equal(await pending(heartbeat, 2000), false);
+  } finally {
+    claim.open();
+    await takeover;
+  }
+  assert.equal((await heartbeat).held, true);
+  assert.equal((await renewal).held, false);
+  assert.equal(await retry, false);
+  assert.deepEqual(await tasks.running("test", 502), { default: 3 });
+});
+
+test("postgres: a renewal that wins before takeover still counts against the organization share (CL-04)", { timeout: LIMIT }, async () => {
+  const { database } = await fresh();
+  const tasks = postgresTasks(database);
+  await tasks.add(task("busy", { state: "running", leaseOwner: "worker", leaseUntil: 500 }));
+  const renewed = gate(), commit = gate();
+  // Hold the row independently of the scheduler while its statement takes a snapshot.
+  const writer = postgresFiles(database).atomically(async () => {
+    assert.equal((await tasks.renew("busy", "worker", 800)).held, true);
+    renewed.open();
+    await commit.opened;
+  });
+  await renewed.opened;
+  const counts = tasks.atomically(store => store.running("test", 501));
+  try {
+    assert.ok(await pending(counts));
+  } finally {
+    commit.open();
+    await writer;
+  }
+  assert.deepEqual(await counts, { default: 1 });
+  assert.deepEqual(await tasks.due("test", 501, 1), []);
+});
+
+test("postgres: a queue poll includes due retries, waits and expired leases at their exact boundaries", { timeout: LIMIT }, async () => {
+  const { database } = await fresh();
+  const tasks = postgresTasks(database);
+  const names = ["test", "later", "retry", "wait", "leased", "done", "empty"];
+  await tasks.add(task("ready"));
+  await tasks.add(task("later", { queue: "later", runAfter: 501 }));
+  await tasks.add(task("retry", { queue: "retry", state: "retrying", runAfter: 500 }));
+  await tasks.add(task("wait", { queue: "wait", state: "waiting", runAfter: 500 }));
+  await tasks.add(task("leased", { queue: "leased", state: "running", leaseOwner: "worker", leaseUntil: 500 }));
+  await tasks.add(task("done", { queue: "done", state: "done", endedAt: 400 }));
+  await tasks.add(task("unknown", { queue: "other" }));
+  assert.deepEqual([...await tasks.dueQueues!(names, 500)].sort(), ["retry", "test", "wait"]);
+  assert.deepEqual([...await tasks.dueQueues!(names, 501)].sort(), ["later", "leased", "retry", "test", "wait"]);
+});
+
 test("postgres: the queues, the outbox and the audit log joined in a transaction hold up none of their own", { timeout: LIMIT }, async () => {
   const { database } = await fresh();
   const files = postgresFiles(database);
@@ -442,6 +667,30 @@ test("postgres: the queues, the outbox and the audit log joined in a transaction
   held.open();
   await change;
   assert.deepEqual((await tasks.due("test", 1_000, 10)).map((entry) => entry.id), ["t-joined"]);
+});
+
+test("postgres: batch outbox confirmation waits for a transaction and omits its rolled back events", { timeout: LIMIT }, async () => {
+  const { database } = await fresh();
+  const outbox = postgresOutbox(database);
+  const files = postgresFiles(database);
+  await outbox.add(event("kept"), 1);
+  for (const keep of [true, false]) {
+    const held = gate(), published = gate();
+    const ids = [`first-${keep}`, `second-${keep}`];
+    const change = files.atomically(async () => {
+      for (const id of ids) await outbox.add(event(id), 2);
+      published.open();
+      await held.opened;
+      if (!keep) throw new Error("roll back");
+    });
+    await published.opened;
+    const found = outbox.atomically(store => store.confirmed!(["kept", ...ids, "missing"]));
+    try { assert.ok(await pending(found)); }
+    finally { held.open(); }
+    if (keep) await change;
+    else await assert.rejects(change, /roll back/);
+    assert.deepEqual([...(await found)].sort(), keep ? [ids[0], "kept", ids[1]] : ["kept"]);
+  }
 });
 
 test("postgres: an event asked for by its id is answered once the transaction that published it has ended", { timeout: LIMIT }, async () => {
@@ -684,4 +933,45 @@ test("postgres: concurrent organization and config transactions that cross-read 
   release.open();
   const [, orgResult] = await Promise.all([configTx, orgTx]);
   assert.deepEqual(orgResult, { limit: "50", count: 0 });
+});
+
+test("postgres: configuration snapshots overlap but hold settings and membership writers until the last read", { timeout: LIMIT }, async () => {
+  const { database, url } = await fresh();
+  const first = postgresConfig(database);
+  const other = await openPostgres(url, workspaceMigrations);
+  opened.push(other);
+  const second = postgresConfig(other);
+  const entered = gate();
+  const release = gate();
+  const snapshot = first.readSnapshot!(async store => {
+    await store.listAt({ organization: "default" });
+    entered.open();
+    await release.opened;
+    return store.listAt({ organization: "default" });
+  });
+  await entered.opened;
+  try {
+    const simultaneous = second.readSnapshot!(store => store.listExceptionOrders("default"));
+    assert.equal(await pending(simultaneous, 2000), false);
+    assert.deepEqual(await simultaneous, []);
+    const writer = second.atomically(store => store.put({
+      scope: "organization", scopeId: "default", key: "name", value: '"Team"', lock: null, version: 1, changedBy: "ada", changedAt: 1,
+    }));
+    const membership = postgresOrganization(other).atomically(store => store.members("default"));
+    assert.ok(await pending(writer));
+    assert.ok(await pending(membership));
+    release.open();
+    assert.deepEqual(await snapshot, []);
+    await Promise.all([writer, membership]);
+    const read = () => first.readSnapshot!(store => store.listAt({ organization: "default" }));
+    assert.equal((await read())[0].value, '"Team"');
+    await assert.rejects(first.readSnapshot!(() => first.remove("organization", "default", "name")));
+    assert.equal((await read())[0].value, '"Team"');
+    await first.atomically(async store => {
+      await store.remove("organization", "default", "name");
+      assert.deepEqual(await read(), [], "a snapshot inside a change sees its transaction's writes");
+    });
+  } finally {
+    release.open();
+  }
 });

@@ -4,6 +4,19 @@ import {
   checkFlowCreate, checkFlowRun, checkFlowUpdate, flowDslVersion, flowEvents, flowFunctionName, flowOperations, type FlowView,
 } from "@open-workspace/automation-contracts";
 import { contextFor, createRegistry } from "@open-workspace/server-core/capabilities";
+import { inputValidators } from "./schema.ts";
+
+test("Flow input validators reuse identical schemas, distinguish changed definitions and evict old entries", () => {
+  const inputs = inputValidators();
+  const schema = { $id: "https://example.org/inputs", type: "integer" };
+  const first = inputs.validator(schema);
+  assert.equal(inputs.validator({ ...schema }), first);
+  assert.equal(first(1), true);
+  assert.equal(inputs.validator({ ...schema, type: "string" })(1), false);
+  for (let i = 0; i < 500; i++) inputs.validator({ const: i });
+  assert.notEqual(inputs.validator(schema), first);
+  assert.equal(inputs.validator(schema)("1"), false);
+});
 
 test("Flows use versioned default catalog calls and object inputs for MCP", () => {
   assert.equal(flowFunctionName({ id: "office.document.create", version: 2 }), "office.document.create:2@default");

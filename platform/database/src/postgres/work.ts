@@ -5,12 +5,12 @@ import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { OutboxRepository } from "@open-workspace/server-core/events/repository";
 import { resultQuota, temporaryResultKind, type IdempotencyRepository } from "@open-workspace/server-core/idempotency";
 import type { RequestRepository } from "@open-workspace/server-core/requests/repository";
-import { positionFromCounts, type TaskPositionCounts, type TaskRepository } from "@open-workspace/server-core/tasks/repository";
+import { positionFromCounts, type TaskEnd, type TaskPositionCounts, type TaskRepository } from "@open-workspace/server-core/tasks/repository";
 import {
   auditColumnCount, auditColumns, auditRow, auditValues, deciderNeedle, decidersText, envelopeOf, idempotencyRow, json, requestColumns, requestRow, requestValues, taskColumns, taskPositionCountsSql, taskRow, taskValues,
   type AuditRow, type IdempotencyRow, type RequestRow, type TaskRow,
 } from "../schema/work.ts";
-import { lockResource, repositoryOf, type PostgresDatabase, type Queryable } from "./database.ts";
+import { keyOf, lockResource, repositoryOf, resourceSpace, type PostgresDatabase, type Queryable } from "./database.ts";
 
 /* The platform's own stores in PostgreSQL (schema/work.ts), with SQLite's rules. Each joins a transaction it is called in. */
 
@@ -23,9 +23,19 @@ export function postgresTasks(database: PostgresDatabase): TaskRepository {
   const byKey = async (on: Queryable, workspace: string, kind: string, key: string) =>
     (await rows(on, "SELECT * FROM tasks WHERE workspace_id = $1 AND kind = $2 AND idempotency_key = $3", [workspace, kind, key]))[0];
   const count = async (on: Queryable, text: string, values: unknown[]) => (await on.query<{ n: number }>(text, values)).rows[0].n;
-  return repositoryOf<TaskRepository>(database, {
+  const finish = async (on: Queryable, id: string, owner: string, end: TaskEnd, returning: boolean) =>
+    on.query<TaskRow>(`UPDATE tasks SET state = $1, output = $2, error = $3, ended_at = $4, lease_owner = NULL, lease_until = NULL, waiting_for = NULL
+      WHERE id = $5 AND state = 'running' AND lease_owner = $6${returning ? " RETURNING *" : ""}`, [end.state, json(end.output), json(end.error), end.at, id, owner]);
+  return repositoryOf<Required<TaskRepository>>(database, {
     async add(on, task) {
-      await on.query(`INSERT INTO tasks (${taskColumns}) VALUES (${placeholders(26)}) ON CONFLICT DO NOTHING`, taskValues(task));
+      // Joined publishers can hold different stores' locks. Order them by queue before
+      // reserving any idempotency key, including a second key in the same transaction.
+      // Take the lock as the input to INSERT. The quota check still needs a fresh
+      // statement to see the preceding admission after a wait on this lock.
+      const [added] = await rows(on, `WITH admission AS MATERIALIZED (SELECT pg_advisory_xact_lock($1, $2))
+        INSERT INTO tasks (${taskColumns}) SELECT ${placeholders(26, 3)} FROM admission ON CONFLICT DO NOTHING RETURNING *`,
+      [resourceSpace("task-admission"), keyOf(task.queue), ...taskValues(task)]);
+      if (added) return added;
       return task.idempotencyKey === undefined ? (await one(on, task.id))!
         : byKey(on, task.workspace, task.kind, task.idempotencyKey);
     },
@@ -46,9 +56,35 @@ export function postgresTasks(database: PostgresDatabase): TaskRepository {
     waiting: (on, queue, workspace) => workspace === undefined
       ? count(on, `SELECT COUNT(*)::integer AS n FROM tasks WHERE queue = $1 AND state IN (${WAITING})`, [queue])
       : count(on, `SELECT COALESCE(SUM(CASE WHEN workspace_id = $2 THEN 1 ELSE 0 END), 0)::integer AS n FROM tasks WHERE queue = $1 AND state IN (${WAITING})`, [queue, workspace]),
+    async admission(on, task, at, share) {
+      // One scan under the admission lock. Future tasks use capacity but do not rank ahead.
+      // Expired leases do rank ahead, without counting a second time against waiting capacity.
+      const result = await on.query<TaskPositionCounts & { waiting: number }>(`WITH entries AS (
+        SELECT workspace_id, state <> 'running' AS waiting, state = 'running' AND lease_until >= $2 AS live,
+          CASE WHEN state = 'running' THEN lease_until < $2 ELSE run_after <= $2 END AS due,
+          (priority, created_at, id) < ($3, $4, $5) AS earlier
+        FROM tasks WHERE queue = $1 AND state IN (${WAITING}, 'running')
+      ) SELECT workspace_id AS workspace, (COUNT(*) FILTER (WHERE waiting))::integer AS waiting,
+        (COUNT(*) FILTER (WHERE live))::integer AS live, (COUNT(*) FILTER (WHERE due))::integer AS pending,
+        (COUNT(*) FILTER (WHERE due AND earlier))::integer AS earlier FROM entries GROUP BY workspace_id`,
+      [task.queue, at, task.priority === "interactive" ? 0 : 1, task.createdAt, task.id]);
+      let total = 0, own = 0;
+      for (const row of result.rows) {
+        total += row.waiting;
+        if (row.workspace === task.workspace) own = row.waiting;
+      }
+      return { total, own, position: positionFromCounts(task.workspace, share, result.rows) };
+    },
     async ahead(on, task, at, share) {
       const result = await on.query<TaskPositionCounts>(taskPositionCountsSql("$1", "$2"), [at, task.id]);
       return positionFromCounts(task.workspace, share, result.rows);
+    },
+    async dueQueues(on, queues, now) {
+      // One indexed probe per queue, including work left behind by a stopped worker.
+      const result = await on.query<{ name: string }>(`SELECT name FROM unnest($1::text[]) AS q(name)
+        WHERE EXISTS (SELECT 1 FROM tasks WHERE queue = q.name AND state IN (${WAITING}) AND run_after <= $2)
+          OR EXISTS (SELECT 1 FROM tasks WHERE queue = q.name AND state = 'running' AND lease_until < $2)`, [queues, now]);
+      return new Set(result.rows.map(row => row.name));
     },
     // Use per-state UNION ALL branches so PostgreSQL seeks tasks_due (queue, state, priority, created_at)
     // and never scans historical done/failed/cancelled rows under sustained 1-minute wake load (BP64 Step S.2).
@@ -62,13 +98,25 @@ export function postgresTasks(database: PostgresDatabase): TaskRepository {
       (SELECT * FROM tasks WHERE queue = $1 AND state = 'running' AND lease_until < $2 AND workspace_id <> ALL($4::text[]) ORDER BY priority, created_at, id LIMIT $3)
     ) AS due_tasks ORDER BY priority, created_at, id LIMIT $3`, [queue, now, limit, saturated]),
     async running(on, queue, now) {
+      // Heartbeats and retries run outside the scheduling transaction. Lock just the expired
+      // leases through selection and takeover. If a heartbeat won, count its new lease.
       const found = await on.query<{ workspace_id: string; n: number }>(
-        "SELECT workspace_id, COUNT(*)::integer AS n FROM tasks WHERE queue = $1 AND state = 'running' AND lease_until >= $2 GROUP BY workspace_id", [queue, now]);
+        `SELECT workspace_id, COUNT(*)::integer AS n FROM tasks AS candidate
+          WHERE queue = $1 AND state = 'running' AND CASE WHEN lease_until >= $2 THEN true ELSE
+            (SELECT lease_until >= $2 FROM tasks WHERE id = candidate.id AND state = 'running' FOR NO KEY UPDATE)
+          END GROUP BY workspace_id`, [queue, now]);
       return Object.fromEntries(found.rows.map((row) => [row.workspace_id, row.n]));
     },
     async take(on, id, owner, now, leaseUntil) {
       await on.query("UPDATE tasks SET state = 'running', attempts = attempts + 1, lease_owner = $1, lease_until = $2, started_at = COALESCE(started_at, $3), waiting_for = NULL WHERE id = $4",
         [owner, leaseUntil, now, id]);
+    },
+    async takeMany(on, leases, now, leaseUntil) {
+      const changed = await on.query(`UPDATE tasks SET state = 'running', attempts = attempts + 1, lease_owner = lease.owner,
+        lease_until = $3, started_at = COALESCE(started_at, $4), waiting_for = NULL
+        FROM unnest($1::text[], $2::text[]) AS lease(id, owner) WHERE tasks.id = lease.id`,
+      [leases.map(lease => lease.id), leases.map(lease => lease.owner), leaseUntil, now]);
+      if (changed.rowCount !== leases.length) throw new Error("A task selected for a lease is missing.");
     },
     async saveCheckpoint(on, id, owner, now, value) {
       const changed = await on.query("UPDATE tasks SET checkpoint = $1 WHERE id = $2 AND state = 'running' AND lease_owner = $3 AND lease_until >= $4 AND cancel_requested = 0", [json(value), id, owner, now]);
@@ -79,14 +127,16 @@ export function postgresTasks(database: PostgresDatabase): TaskRepository {
       return changed.rowCount ?? 0;
     },
     async renew(on, id, owner, leaseUntil) {
-      const held = ((await on.query("UPDATE tasks SET lease_until = $1 WHERE id = $2 AND state = 'running' AND lease_owner = $3", [leaseUntil, id, owner])).rowCount ?? 0) > 0;
+      const [held] = (await on.query<{ cancel_requested: number }>(
+        "UPDATE tasks SET lease_until = $1 WHERE id = $2 AND state = 'running' AND lease_owner = $3 RETURNING cancel_requested", [leaseUntil, id, owner])).rows;
+      if (held) return { held: true, cancelRequested: Boolean(held.cancel_requested) };
       const row = (await on.query<{ cancel_requested: number }>("SELECT cancel_requested FROM tasks WHERE id = $1", [id])).rows[0];
-      return { held, cancelRequested: Boolean(row?.cancel_requested) };
+      return { held: false, cancelRequested: Boolean(row?.cancel_requested) };
     },
-    async finish(on, id, owner, end) {
-      const changed = await on.query(`UPDATE tasks SET state = $1, output = $2, error = $3, ended_at = $4, lease_owner = NULL, lease_until = NULL, waiting_for = NULL
-        WHERE id = $5 AND state = 'running' AND lease_owner = $6`, [end.state, json(end.output), json(end.error), end.at, id, owner]);
-      return (changed.rowCount ?? 0) > 0;
+    finish: async (on, id, owner, end) => (await finish(on, id, owner, end, false)).rowCount === 1,
+    async finishAndGet(on, id, owner, end) {
+      const [row] = (await finish(on, id, owner, end, true)).rows;
+      return row && taskRow(row);
     },
     async reschedule(on, id, owner, next) {
       const changed = await on.query(`UPDATE tasks SET state = $1, run_after = $2, error = $3, waiting_for = $4, lease_owner = NULL, lease_until = NULL
@@ -123,21 +173,31 @@ export function postgresTasks(database: PostgresDatabase): TaskRepository {
  * steps past an event that may still commit. The keys are the outbox's own range of advisory locks.
  */
 const PUBLISHING = 2_000_000_000;
+const eventLocks = resourceSpace("outbox");
 const publishing = `SELECT min(((classid::bigint - ${PUBLISHING}) << 31) + objid::bigint) FROM pg_locks
   WHERE locktype = 'advisory' AND objsubid = 2 AND classid::bigint BETWEEN ${PUBLISHING} AND ${PUBLISHING + 1023}
   AND database = (SELECT oid FROM pg_database WHERE datname = current_database()) AND pid <> pg_backend_pid()`;
 
 export function postgresOutbox(database: PostgresDatabase): OutboxRepository {
   const envelopes = async (on: Queryable, text: string, values: unknown[]) => (await on.query<{ envelope: string }>(text, values)).rows.map(envelopeOf);
-  return repositoryOf<OutboxRepository>(database, {
+  return repositoryOf<Required<OutboxRepository>>(database, {
     async add(on, event: EventEnvelope, at) {
-      // The event's own lock, kept to the end of the transaction it is published in: a reader that asks for it by its
-      // id waits for that transaction, which is how the events' listeners learn that it committed (server-core's
-      // events/bus.ts), now that transactions of different stores no longer take turns.
-      await lockResource(on, "outbox", event.id);
-      // Said to be publishing, before its number is drawn: a reader that goes on from a cursor stops before it (following).
-      await on.query(`SELECT pg_advisory_xact_lock_shared(${PUBLISHING} + (last_value >> 31)::integer, (last_value & 2147483647)::integer) FROM outbox_seq_seq`);
-      await on.query("INSERT INTO outbox (id, workspace_id, type, envelope, created_at) VALUES ($1, $2, $3, $4, $5)", [event.id, event.workspace, event.type, JSON.stringify(event), at]);
+      // INSERT consumes the locked row before drawing its sequence number. Listeners wait on the
+      // event key, and a cursor stops at the publishing key until the transaction has ended.
+      await on.query(`WITH publishing AS MATERIALIZED (
+        SELECT pg_advisory_xact_lock($6, $7),
+          pg_advisory_xact_lock_shared(${PUBLISHING} + (last_value >> 31)::integer, (last_value & 2147483647)::integer)
+        FROM outbox_seq_seq
+      ) INSERT INTO outbox (id, workspace_id, type, envelope, created_at)
+        SELECT $1, $2, $3, $4, $5 FROM publishing`,
+      [event.id, event.workspace, event.type, JSON.stringify(event), at, eventLocks, keyOf(event.id)]);
+    },
+    async confirmed(on, ids) {
+      if (!ids.length) return new Set<string>();
+      await on.query("SELECT pg_advisory_xact_lock($1, key) FROM unnest($2::integer[]) AS locks(key)", [eventLocks, ids.map(keyOf)]);
+      // A separate statement takes a fresh snapshot after waiting for every publisher.
+      const result = await on.query<{ id: string }>("SELECT id FROM outbox WHERE id = ANY($1)", [ids]);
+      return new Set(result.rows.map(row => row.id));
     },
     undispatched: (on, limit) => envelopes(on, "SELECT envelope FROM outbox WHERE dispatched_at IS NULL ORDER BY seq LIMIT $1", [limit]),
     async stats(on) {

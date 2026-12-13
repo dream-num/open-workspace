@@ -518,6 +518,8 @@ export interface AutomationRepository {
   /** How many live runs a flow kept as a file started since a time, suppressed ones apart. */
   documentRunsSince(flow: string, since: number): Promise<number>;
   putStep(step: StepRecord): Promise<void>;
+  /** Consecutive pure assignments with distinct step keys, in execution order. */
+  putSteps(steps: readonly StepRecord[]): Promise<void>;
   /** A run's steps, in the order they were reached. */
   steps(run: string): Promise<StepRecord[]>;
 
@@ -587,10 +589,11 @@ export interface AutomationRepository {
   /** The wait of one step of a run. */
   waitOf(run: string, step: string): Promise<RunWait | undefined>;
   wait(workspace: string, id: string): Promise<RunWait | undefined>;
-  /** An organization's waits, newest first: by kind, state, the event type they wait for and the run they belong to. */
-  waits(workspace: string, filter: { kind?: RunWait["kind"]; state?: RunWait["state"]; eventType?: string; run?: string; flow?: string; before?: { at: number; id: string }; limit: number }): Promise<RunWait[]>;
+  /** Reviewer pages include run state and flow name. Announcements still need a live task-owner check. */
+  waits(workspace: string, filter: { reviewer?: string; kind?: RunWait["kind"]; state?: RunWait["state"]; eventType?: string; run?: string; flow?: string; before?: { at: number; id: string }; limit: number }): Promise<(RunWait & { inbox?: { waiting: boolean; name?: string } })[]>;
   /** Ends a wait that is still pending: answers whether this call ended it. Two answers at once end it once. */
   settleWait(id: string, state: "received" | "expired" | "cancelled", at: number, body?: unknown, by?: { id: string; name: string; agent?: { id: string; name: string } }): Promise<boolean>;
+  cancelRequestWaits(workspace: string, run: string, at: number): Promise<void>;
 
   /** What a flow that starts on a table has seen of it (F4). */
   tableWatch(workspace: string, flow: string): Promise<TableWatch | undefined>;
@@ -683,6 +686,8 @@ export interface AutomationRepository {
   /** Prunes expired replay deduplication rows whose `expiresAt <= cutoffAt`. */
   pruneIncomingWebhookReplays(cutoffAt: number): Promise<number>;
 
+  /** A run transition confined to one organization. Other changes still take the whole store. */
+  atomically<T>(workspace: string, change: (store: AutomationRepository) => Promise<T>): Promise<T>;
   atomically<T>(change: (store: AutomationRepository) => Promise<T>): Promise<T>;
 }
 

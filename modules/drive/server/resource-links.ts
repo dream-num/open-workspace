@@ -98,6 +98,20 @@ async function canSummarize(models: ModelService | undefined, context: Execution
   return availability.state === "ready";
 }
 
+async function editorIds(repository: FilesRepository, workspace: string, fileIds: string[]) {
+  try {
+    return await repository.latestFileEditors(workspace, fileIds);
+  } catch {
+    // Keep editor lookup best-effort per file without flooding the pool on a failed batch.
+    const editors = new Map<string, string>();
+    for (const id of fileIds) {
+      const version = await repository.latestFileVersion(workspace, id).catch(() => undefined);
+      if (version?.createdBy) editors.set(id, version.createdBy);
+    }
+    return editors;
+  }
+}
+
 export function driveResourceLinkResolver(options: DriveResourceLinkResolverOptions): ResourceLinkModuleResolver {
   const { repository, access, memberships, models, allowAccessRequests = false } = options;
 
@@ -126,48 +140,29 @@ export function driveResourceLinkResolver(options: DriveResourceLinkResolverOpti
         }
       }
 
-      const [marks, shielded, labelInfo, versionEntries, modelReady] = accessibleFiles.length
+      const fileIds = [...accessibleIds];
+      const [marks, shielded, labels, editors, modelReady] = fileIds.length
         ? await Promise.all([
-          repository.marks(context.workspace, context.actor.id).catch((): Record<string, { openedAt?: number }> => ({})),
+          repository.marks(context.workspace, context.actor.id, fileIds).catch((): Record<string, { openedAt?: number }> => ({})),
           access.protectedIds(context.workspace, catalog),
-          (async () => {
-            if (!repository.labelDefinitions || !repository.allFileLabels) return new Set<string>();
-            const [definitions, assigned] = await Promise.all([
-              repository.labelDefinitions(context.workspace, false),
-              repository.allFileLabels(context.workspace),
-            ]);
-            const forbiddenDefs = new Set(
-              definitions
-                .filter((def) => Boolean(def.rules?.noDownload || (def.rules as { noPreview?: boolean } | undefined)?.noPreview))
-                .map((def) => def.id),
-            );
-            const forbiddenFiles = new Set<string>();
-            if (forbiddenDefs.size > 0) {
-              for (const row of assigned) {
-                if (forbiddenDefs.has(row.labelId)) forbiddenFiles.add(row.fileId);
-              }
-            }
-            return forbiddenFiles;
-          })(),
-          Promise.all(
-            accessibleFiles.map(async (file) => [
-              file.id,
-              repository.latestFileVersion ? await repository.latestFileVersion(context.workspace, file.id).catch(() => undefined) : undefined,
-            ] as const),
-          ),
+          repository.fileLabelRules(context.workspace, fileIds),
+          editorIds(repository, context.workspace, fileIds),
           canSummarize(models, context),
         ])
-        : [{} as Record<string, { openedAt?: number }>, new Set<string>(), new Set<string>(), [], false] as const;
+        : [{} as Record<string, { openedAt?: number }>, new Set<string>(), [], new Map<string, string>(), false] as const;
 
-      const latestVersionByFile = new Map(versionEntries);
+      const labelInfo = new Set<string>();
+      for (const { fileId, rules } of labels) {
+        if (rules?.noDownload || (rules as { noPreview?: boolean } | undefined)?.noPreview) labelInfo.add(fileId);
+      }
 
       // Batch-resolve owner and latest-editor directory profiles in a single query.
       const personIds = new Set<string>();
       for (const file of accessibleFiles) {
         const driveId = file.source ? undefined : driveIdOf(catalog, file.id);
         if (!driveId && file.owner) personIds.add(file.owner);
-        const latest = latestVersionByFile.get(file.id);
-        if (latest?.createdBy) personIds.add(latest.createdBy);
+        const editor = editors.get(file.id);
+        if (editor) personIds.add(editor);
       }
       const peopleList: Person[] = personIds.size && memberships
         ? await memberships.people(context.workspace, [...personIds]).catch(() => [])
@@ -208,12 +203,12 @@ export function driveResourceLinkResolver(options: DriveResourceLinkResolverOpti
             isCaller: file.owner === context.actor.id,
           };
 
-        const latest = latestVersionByFile.get(file.id);
-        const editorPerson = latest?.createdBy ? peopleById.get(latest.createdBy) : undefined;
-        const lastEditorName = latest?.createdBy
+        const editor = editors.get(file.id);
+        const editorPerson = editor ? peopleById.get(editor) : undefined;
+        const lastEditorName = editor
           ? (editorPerson?.name
-            || (latest.createdBy === context.actor.id ? context.actor.name : undefined)
-            || (!memberships ? latest.createdBy : undefined))
+            || (editor === context.actor.id ? context.actor.name : undefined)
+            || (!memberships ? editor : undefined))
           : undefined;
         const rawOpenedAt = marks[file.id]?.openedAt;
         const openedAt = typeof rawOpenedAt === "number" && Number.isFinite(rawOpenedAt) && rawOpenedAt >= 0

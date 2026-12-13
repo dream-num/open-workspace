@@ -14,6 +14,20 @@ const event = (id: string, change: Partial<EventEnvelope> = {}): EventEnvelope =
 });
 
 export function outboxContract(name: string, make: () => OutboxRepository | Promise<OutboxRepository>) {
+  test(`${name}: outbox statistics follow pending timestamps independently of dispatch order`, async () => {
+    const store = await make();
+    assert.deepEqual(await store.stats(), { undispatched: 0 });
+    await store.add(event("first"), 30);
+    await store.add(event("oldest", { workspace: "other" }), 10);
+    await store.add(event("second"), 30);
+    assert.deepEqual(await store.stats(), { undispatched: 3, oldestUndispatchedAt: 10 });
+    assert.deepEqual((await store.undispatched(2)).map(entry => entry.id), ["first", "oldest"]);
+    await store.dispatched(["oldest"], 40);
+    assert.deepEqual(await store.stats(), { undispatched: 2, oldestUndispatchedAt: 30 });
+    await store.dispatched(["first", "second"], 50);
+    assert.deepEqual(await store.stats(), { undispatched: 0 });
+  });
+
   test(`${name}: events before and after consent have distinct positions even at the same instant`, async () => {
     const store = await make();
     for (const id of ["before", "consent", "after"]) await store.add(event(id), 10);

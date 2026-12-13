@@ -186,6 +186,7 @@ export interface StoredDecisionProposal {
 }
 
 export interface StoredDecisionFilter {
+  ownerId?: string;
   states?: readonly DecisionState[];
   typeId?: string;
   projectId?: string;
@@ -214,19 +215,19 @@ export interface DecisionsRepository {
 
   putOption(option: StoredDecisionOption): Promise<void>;
   getOption(workspaceId: string, optionId: string): Promise<StoredDecisionOption | undefined>;
-  listOptions(workspaceId: string, decisionId: string): Promise<StoredDecisionOption[]>;
+  listOptions(workspaceId: string, decisionId: string | readonly string[]): Promise<StoredDecisionOption[]>;
   deleteOption(workspaceId: string, decisionId: string, optionId: string): Promise<boolean>;
 
   putOptionVersion(version: StoredDecisionOptionVersion): Promise<void>;
-  listOptionVersions(workspaceId: string, decisionId: string): Promise<StoredDecisionOptionVersion[]>;
+  listOptionVersions(workspaceId: string, decisionId: string | readonly string[]): Promise<StoredDecisionOptionVersion[]>;
 
   putMaterial(material: StoredDecisionMaterial): Promise<void>;
   getMaterial(workspaceId: string, decisionId: string, materialId: string): Promise<StoredDecisionMaterial | undefined>;
-  listMaterials(workspaceId: string, decisionId: string): Promise<StoredDecisionMaterial[]>;
+  listMaterials(workspaceId: string, decisionId: string | readonly string[]): Promise<StoredDecisionMaterial[]>;
   deleteMaterial(workspaceId: string, decisionId: string, materialId: string): Promise<boolean>;
 
   putAction(action: StoredDecisionAction): Promise<void>;
-  listActions(workspaceId: string, decisionId: string): Promise<StoredDecisionAction[]>;
+  listActions(workspaceId: string, decisionId: string | readonly string[]): Promise<StoredDecisionAction[]>;
 
   putSourceLink(link: StoredDecisionSourceLink): Promise<void>;
   getSourceLinkByRef(workspaceId: string, sourceType: string, sourceId: string): Promise<StoredDecisionSourceLink | undefined>;
@@ -345,6 +346,7 @@ export function memoryDecisionsRepository(): DecisionsRepository {
     },
     async listDecisions(workspaceId, filter = {}) {
       let rows = [...decisions.values()].filter((d) => d.workspaceId === workspaceId);
+      if (filter.ownerId !== undefined) rows = rows.filter((d) => d.ownerId === filter.ownerId);
       if (filter.states?.length) rows = rows.filter((d) => filter.states!.includes(d.state));
       if (filter.typeId) rows = rows.filter((d) => d.typeId === filter.typeId);
       if (filter.projectId) rows = rows.filter((d) => d.projectId === filter.projectId);
@@ -368,8 +370,9 @@ export function memoryDecisionsRepository(): DecisionsRepository {
       return row ? structuredClone(row) : undefined;
     },
     async listOptions(workspaceId, decisionId) {
+      const ids = new Set(typeof decisionId === "string" ? [decisionId] : decisionId);
       return [...options.values()]
-        .filter((o) => o.workspaceId === workspaceId && o.decisionId === decisionId)
+        .filter((o) => o.workspaceId === workspaceId && ids.has(o.decisionId))
         .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
         .map((r) => structuredClone(r));
     },
@@ -387,8 +390,9 @@ export function memoryDecisionsRepository(): DecisionsRepository {
       versions.set(key(version.workspaceId, version.id), structuredClone(version));
     },
     async listOptionVersions(workspaceId, decisionId) {
+      const ids = new Set(typeof decisionId === "string" ? [decisionId] : decisionId);
       return [...versions.values()]
-        .filter((v) => v.workspaceId === workspaceId && v.decisionId === decisionId)
+        .filter((v) => v.workspaceId === workspaceId && ids.has(v.decisionId))
         .sort((a, b) => a.version - b.version || a.createdAt - b.createdAt)
         .map((r) => structuredClone(r));
     },
@@ -401,8 +405,9 @@ export function memoryDecisionsRepository(): DecisionsRepository {
       return row && row.decisionId === decisionId ? structuredClone(row) : undefined;
     },
     async listMaterials(workspaceId, decisionId) {
+      const ids = new Set(typeof decisionId === "string" ? [decisionId] : decisionId);
       return [...materials.values()]
-        .filter((m) => m.workspaceId === workspaceId && m.decisionId === decisionId)
+        .filter((m) => m.workspaceId === workspaceId && ids.has(m.decisionId))
         .sort((a, b) => a.addedAt - b.addedAt || a.id.localeCompare(b.id))
         .map((r) => structuredClone(r));
     },
@@ -417,8 +422,9 @@ export function memoryDecisionsRepository(): DecisionsRepository {
       actions.set(key(action.workspaceId, action.id), structuredClone(action));
     },
     async listActions(workspaceId, decisionId) {
+      const ids = new Set(typeof decisionId === "string" ? [decisionId] : decisionId);
       return [...actions.values()]
-        .filter((a) => a.workspaceId === workspaceId && a.decisionId === decisionId)
+        .filter((a) => a.workspaceId === workspaceId && ids.has(a.decisionId))
         .sort((a, b) => a.linkedAt - b.linkedAt || a.id.localeCompare(b.id))
         .map((r) => structuredClone(r));
     },

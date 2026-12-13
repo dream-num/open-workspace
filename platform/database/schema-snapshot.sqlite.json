@@ -1,7 +1,7 @@
 {
   "engine": "sqlite",
-  "lastMigrationId": 847,
-  "migrationCount": 345,
+  "lastMigrationId": 849,
+  "migrationCount": 347,
   "migrations": {
     "1": {
       "name": "files",
@@ -1382,9 +1382,17 @@
     "847": {
       "name": "chat: pause notifications for one conversation member",
       "sha256": "68682ee43b8c00e4a39dd1e5c6b5b3579c33c4c149c573bc788fde0b43d27437"
+    },
+    "848": {
+      "name": "decision inbox candidates by reviewer and ordered waits",
+      "sha256": "e37ddd3a37ea32ae780f31a7b30eddd07c71d5811a9520a44a251fc01f135248"
+    },
+    "849": {
+      "name": "pending event timestamps for outbox statistics",
+      "sha256": "5c99f0c10b15e3075c6c7223c0df3027d16f1d73aee6d67a73e2602dcfbbcd5a"
     }
   },
-  "migrationsHash": "78a11d097d5a64ba8ccb0078e0490f314f88eda8aa1f5ec8ddcfe5123e043b9c",
+  "migrationsHash": "bfb0ac2da009c2134bd6fd11cff416c27ef2d18605482fd16e02530688266e09",
   "schemaVersion": 1,
   "tables": {
     "account_links": {
@@ -8287,6 +8295,10 @@
         }
       ],
       "indexes": {
+        "automation_waits_page": {
+          "definition": "CREATE INDEX automation_waits_page ON automation_waits (workspace_id, kind, state, created_at DESC, id DESC)",
+          "unique": false
+        },
         "automation_waits_pending": {
           "definition": "CREATE INDEX automation_waits_pending ON automation_waits (workspace_id, state, event_type)",
           "unique": false
@@ -41141,6 +41153,10 @@
         }
       ],
       "indexes": {
+        "outbox_pending_age": {
+          "definition": "CREATE INDEX outbox_pending_age ON outbox (dispatched_at, created_at) WHERE dispatched_at IS NULL",
+          "unique": false
+        },
         "outbox_waiting": {
           "definition": "CREATE INDEX outbox_waiting ON outbox (dispatched_at, seq)",
           "unique": false

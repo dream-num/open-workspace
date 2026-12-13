@@ -90,7 +90,7 @@ const fakeMemberships: Memberships = {
   },
 };
 
-test("Drive resource links parse all file and folder patterns and resolve per-reader cards with cover, activity, protection, labels, and restricted isolation (CHAT-129, CHAT-135)", async () => {
+test("Drive resource links parse all file and folder patterns and resolve per-reader cards with cover, activity, protection, labels, and restricted isolation (CHAT-129, CHAT-135)", async (t) => {
   const repository = memoryFiles();
   const grants = new Map<string, Map<string, Role>>([
     ["doc-1", new Map([["bob", "editor"], ["carol", "viewer"]])],
@@ -167,6 +167,11 @@ test("Drive resource links parse all file and folder patterns and resolve per-re
   assert.deepEqual(links.parse(`${ORIGIN}/#/folder/fld-1`, "org-1")?.ref, { workspace: "org-1", type: "drive.folder", id: "fld-1" });
 
   // Resolve batch for Bob (editor on doc-1, viewer on slide-1/pdf-1/fld-1/protected-1/labelled-1/trashed-1, unauthorized on private-1).
+  const marks = t.mock.method(repository, "marks");
+  const editors = t.mock.method(repository, "latestFileEditors");
+  const versions = t.mock.method(repository, "latestFileVersion");
+  const rules = t.mock.method(repository, "fileLabelRules");
+  const allLabels = t.mock.method(repository, "allFileLabels");
   const bobCards = await links.resolve(ctx("bob", "Bob Builder"), [
     { workspace: "org-1", type: "drive.file", id: "doc-1" },
     { workspace: "org-1", type: "drive.file", id: "slide-1" },
@@ -179,6 +184,14 @@ test("Drive resource links parse all file and folder patterns and resolve per-re
     { workspace: "org-1", type: "drive.file", id: "does-not-exist" },
     { workspace: "org-2", type: "drive.file", id: "doc-1" },
   ]);
+
+  const visible = ["doc-1", "slide-1", "pdf-1", "fld-1", "protected-1", "labelled-1"];
+  assert.deepEqual(marks.mock.calls.map((call) => call.arguments), [["org-1", "bob", visible]]);
+  assert.deepEqual(editors.mock.calls.map((call) => call.arguments), [["org-1", visible]]);
+  assert.equal(versions.mock.callCount(), 0);
+  assert.equal(allLabels.mock.callCount(), 0);
+  assert.equal(rules.mock.callCount(), 2);
+  assert.deepEqual(rules.mock.calls[1]?.arguments, ["org-1", visible]);
 
   assert.deepEqual(bobCards[0], {
     ref: { workspace: "org-1", type: "drive.file", id: "doc-1" },
@@ -280,4 +293,32 @@ test("Drive resource links parse all file and folder patterns and resolve per-re
     assert.deepEqual(ownerDoc.reader, { role: "manager", canShare: true, canManage: true });
     assert.equal(ownerDoc.summarize, false);
   }
+
+  grants.get("doc-1")?.delete("bob");
+  const [revoked] = await links.resolve(ctx("bob"), [{ workspace: "org-1", type: "drive.file", id: "doc-1" }]);
+  assert.equal(revoked?.state, "restricted");
+  assert.equal(editors.mock.callCount(), 2);
+});
+
+test("Drive cards keep partial activity on read errors but fail closed on preview policy errors", async (t) => {
+  const repository = memoryFiles();
+  const access = filesAccess(repository, undefined);
+  const links = createResourceLinks(ORIGIN);
+  links.register(driveResourceLinkResolver({ repository, access, memberships: fakeMemberships }));
+  const refs = ["first", "second"].map((id) => ({ workspace: "org-1", type: "drive.file", id }));
+  for (const { id } of refs) {
+    await repository.put("org-1", "ada", { id, name: id, kind: "doc", parentId: null, createdAt: 1, modifiedAt: 2 });
+    await repository.putFileVersion("org-1", { id, fileId: id, versionNumber: 1, contentRevision: 2, createdBy: "bob", createdAt: 2 });
+  }
+  const fail = async () => { throw new Error("read failed"); };
+  t.mock.method(repository, "marks", fail);
+  t.mock.method(repository, "latestFileEditors", fail);
+  t.mock.method(repository, "latestFileVersion").mock.mockImplementationOnce(fail);
+  const cards = await links.resolve(ctx("ada"), refs);
+  assert.deepEqual(cards.map((card) => card.state === "ok" && card.activity), [
+    { savedAt: 2 }, { savedAt: 2, lastEditorName: "Bob Builder" },
+  ]);
+  // Access succeeds. The independent preview policy lookup fails.
+  t.mock.method(repository, "fileLabelRules").mock.mockImplementationOnce(fail, 1);
+  assert.deepEqual(await links.resolve(ctx("ada"), refs), refs.map((ref) => ({ ref, state: "restricted" })));
 });

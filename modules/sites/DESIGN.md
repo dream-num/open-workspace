@@ -44,6 +44,7 @@ In the workspace database, in both of its forms, every row with its workspace.
 
 ## How it works
 
+- A project read takes the entry and draft grants from one Drive catalog lookup. The authorization service evaluates the published resource with those inherited grants and its own grants. Approval locks and protected-browser checks still limit draft editing. The lookup lives only for this read.
 - A page is served from a separate origin without credentials. Its bridge calls `sites.binding.query`, `mutate` and `export`, and each call checks the visitor, the site, the source and the range.
 - First on the server, through the office module's `office.range.*` capabilities; later also in the browser, joined to collaboration.
 

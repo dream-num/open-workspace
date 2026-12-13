@@ -15,6 +15,8 @@ export interface OutboxRepository {
   /** Marks events as handed on. */
   dispatched(ids: string[], at: number): Promise<void>;
   get(id: string): Promise<EventEnvelope | undefined>;
+  /** Wait for the publishers to finish and return just the IDs kept, for live listeners. */
+  confirmed?(ids: readonly string[]): Promise<ReadonlySet<string>>;
   /** The stable outbox sequence for an event of this workspace, as a decimal integer. */
   position(workspace: string, id: string): Promise<string | undefined>;
   /** Forgets events handed on before a time. */

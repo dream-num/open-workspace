@@ -1,0 +1,318 @@
+import assert from "node:assert/strict";
+import { fork } from "node:child_process";
+import { once } from "node:events";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createHistogram } from "node:perf_hooks";
+import { setImmediate as yieldTurn, setTimeout as wait } from "node:timers/promises";
+import { parseArgs } from "node:util";
+import { summarizeLatencies } from "../../apps/api/src/benchmark-300-seats.ts";
+import { removeTestDirectory } from "../../platform/database/src/testing/directory.ts";
+import { seedEnterprise } from "../../platform/database/src/testing/enterprise.ts";
+import { startTestPostgres } from "../../platform/database/src/testing/postgres.ts";
+
+const { values } = parseArgs({ options: {
+  large: { type: "boolean", default: false },
+  pool: { type: "string", default: "12" },
+  metrics: { type: "boolean", default: false },
+  workflowsOnly: { type: "boolean", default: false },
+  compare: { type: "boolean", default: false },
+  rates: { type: "string" },
+  seconds: { type: "string", default: "30" },
+  active: { type: "string" },
+  drainRate: { type: "string" },
+  seats: { type: "string", default: "100000" },
+  concurrency: { type: "string", default: "16" },
+  rounds: { type: "string", default: "10" },
+} });
+const seats = Number(values.seats), concurrency = Number(values.concurrency), rounds = Number(values.rounds);
+const active = Number(values.active ?? concurrency), seconds = Number(values.seconds);
+const rates = values.rates?.split(",").map(Number) ?? [];
+const drainRate = values.drainRate === undefined ? undefined : Number(values.drainRate);
+const { large, metrics, compare, workflowsOnly } = values;
+const pools = values.pool.split(",").map(Number);
+assert(pools.every(pool => Number.isSafeInteger(pool) && pool >= 2));
+assert([seats, concurrency, rounds, seconds, active, ...rates, drainRate ?? 1].every(n => Number.isSafeInteger(n) && n > 0));
+assert(seats > active + 1 && active >= concurrency && concurrency <= 128);
+
+async function startNode(url: string, directory: string, pool: number) {
+  const child = fork(new URL("./enterprise-node.mts", import.meta.url), [], { silent: false });
+  const exited = once(child, "exit");
+  child.send({ url, directory, pool, metrics });
+  const [ready] = await Promise.race([once(child, "message"), exited]);
+  if (!ready?.address || (metrics && !ready.scrape)) {
+    if (child.connected) child.disconnect();
+    await exited;
+    throw new Error("API process failed to start its listeners.");
+  }
+  return { address: String(ready.address), scrape: ready.scrape as string | undefined, async close() {
+    if (child.connected) child.disconnect();
+    await exited;
+  } };
+}
+
+type Session = Awaited<ReturnType<typeof seedEnterprise>>["sessions"][number];
+type Node = Awaited<ReturnType<typeof startNode>>;
+async function request(node: Node, session: Session, operation: string, input: object) {
+  const response = await fetch(node.address + "/workspace-api/capabilities/" + operation, {
+    method: "POST", headers: { origin: "http://127.0.0.1:4999", cookie: session.cookie, "content-type": "application/json" },
+    body: JSON.stringify(input), signal: AbortSignal.timeout(60_000),
+  });
+  return { status: response.status, body: await response.json() };
+}
+
+async function call<T>(node: Node, session: Session, operation: string, input: object) {
+  const response = await request(node, session, operation, input);
+  const { body } = response;
+  if (response.status !== 200) throw new Error(operation + " " + response.status + " " + (body as { message?: string }).message);
+  return body as T;
+}
+
+const reads = [
+  "calendar.event.list", "todos.item.list", "forms.response.mine", "sites.project.get", "contacts.contact.list", "automation.decision.list",
+  ...(workflowsOnly ? [] : ["decisions.decision.list"]),
+];
+async function exercise(node: Node, session: Session, operation: string) {
+  const { person } = session;
+  if (operation === "contacts.contact.update") {
+    const result = await call<{ version: number }>(node, session, operation, {
+      id: person + "-1", expectedVersion: session.version, contact: { name: { full: "Revision " + session.version } },
+    });
+    assert.equal(result.version, session.version + 1);
+    session.version = result.version;
+    return;
+  }
+  if (operation === "sites.project.get") {
+    const result = await call<{ id: string; version: number; access: { canEdit: boolean } }>(node, session, operation, { site: person });
+    assert.equal(result.id, person);
+    assert(result.access.canEdit);
+    assert.equal(result.version, session.expected);
+  } else if (operation === "decisions.decision.list") {
+    const result = await call<{ decisions: { id: string; ownerId: string }[] }>(node, session, operation, { role: "owner" });
+    assert.equal(result.decisions.length, session.expected);
+    assert(result.decisions.every(row => row.ownerId === person && row.id.startsWith(person + "-")));
+  } else if (operation === "automation.decision.list") {
+    const result = await call<{ id: string }[]>(node, session, operation, {});
+    assert.equal(result.length, large ? Math.min(50, session.expected * 5) : 1);
+    assert(result.every(row => row.id.startsWith(person + "-")));
+  } else {
+    const input = operation === "calendar.event.list" ? { from: "2026-11-16T00:00:00Z", to: "2026-11-23T00:00:00Z" }
+      : operation === "forms.response.mine" ? { formId: "survey" } : {};
+    const result = await call<Record<string, { id: string; event?: string }[]>>(node, session, operation, input);
+    const rows = result.occurrences ?? result.items ?? result.responses ?? result.contacts;
+    const factor = operation === "todos.item.list" || operation === "contacts.contact.list" ? 5 : 10;
+    const count = session.expected * (large ? factor : 1);
+    assert.equal(rows.length, operation === "contacts.contact.list" ? Math.min(50, count) : count, operation);
+    assert(rows.every(row => (row.event ?? row.id).startsWith(person + "-")), operation);
+  }
+}
+
+async function measure(nodes: Node[], sessions: Session[], cycles: number, mixed: boolean, phase?: string) {
+  const operations = mixed ? [...reads, "contacts.contact.update"] : reads;
+  const samples = operations.map(() => [] as number[]);
+  const errors = operations.map(() => 0);
+  const started = performance.now();
+  await Promise.all(sessions.map(async (session, worker) => {
+    for (let step = 0; step < cycles * operations.length; step++) {
+      const index = (worker + step) % operations.length;
+      const node = nodes[(worker + Math.floor(step / operations.length)) % nodes.length];
+      const start = performance.now();
+      try {
+        await exercise(node, session, operations[index]);
+        samples[index].push(performance.now() - start);
+      } catch (error) {
+        if (!errors[index]++) console.error(operations[index], error);
+      }
+    }
+  }));
+  const seconds = (performance.now() - started) / 1000;
+  const overall = summarizeLatencies(samples.flat(), errors.reduce((a, b) => a + b, 0));
+  const result = { nodes: nodes.length, concurrency: sessions.length, cycles, mixed, phase, seconds, rps: (overall.count - overall.errors) / seconds, overall,
+    operations: Object.fromEntries(operations.map((id, i) => [id, summarizeLatencies(samples[i], errors[i])])) };
+  console.log(JSON.stringify(result));
+  assert.equal(overall.errors, 0);
+}
+
+// Sample the existing gauges at most once per second. Do not queue scrapes on a saturated node.
+function monitor(nodes: Node[]) {
+  if (!metrics) return undefined;
+  const samples = nodes.map(() => ({ count: 0, errors: 0, peakWaiting: 0, peakBusy: 0, maxLoopP99Ms: 0 }));
+  let pending: Promise<void[]> | undefined;
+  const timer = setInterval(() => {
+    if (pending) return;
+    pending = Promise.all(nodes.map(async (node, index) => {
+      const sample = samples[index];
+      try {
+        const response = await fetch(node.scrape!, { signal: AbortSignal.timeout(3000) });
+        const body = await response.text();
+        const gauge = (label: string) => {
+          const value = Number(body.split(label + " ")[1]?.split("\n")[0]);
+          assert(Number.isFinite(value));
+          return value;
+        };
+        const state = (name: string) => gauge(`workspace_database_pool_connections{state="${name}"}`);
+        sample.peakWaiting = Math.max(sample.peakWaiting, state("waiting"));
+        sample.peakBusy = Math.max(sample.peakBusy, state("open") - state("idle"));
+        sample.maxLoopP99Ms = Math.max(sample.maxLoopP99Ms, 1000 * gauge('nodejs_eventloop_lag_seconds{quantile="0.99"}'));
+        sample.count++;
+      } catch { sample.errors++; }
+    })).finally(() => { pending = undefined; });
+  }, 1000);
+  return async () => {
+    clearInterval(timer);
+    await pending;
+    return samples;
+  };
+}
+
+// Keep offering requests on schedule even when a node slows down. Never queue an unbounded backlog.
+async function arrivals(nodes: Node[], sessions: Session[], rate: number, drain = false) {
+  const operations = [...reads, "contacts.contact.update"];
+  const histogram = () => createHistogram({ figures: 3 });
+  const latency = histogram();
+  const lag = histogram();
+  const stats = operations.map(() => ({ latency: histogram(), errors: 0, dropped: 0 }));
+  const busy = new Map<Session, { node: Node; pending: Promise<void> }>();
+  const initialNodes = nodes.length;
+  const offered = rate * seconds;
+  const finishMonitoring = monitor(nodes);
+  const missed = { capacity: 0, session: 0, deadline: 0 };
+  const start = performance.now();
+  let stopping: Promise<void> | undefined;
+  let drainedMs: number | undefined;
+  let peak = 0;
+  for (let i = 0; i < offered; i++) {
+    if (i > 0 && i % (60 * rate) === 0) {
+      // Point-in-time totals include completions through this tick. In-flight calls finish in the final summary.
+      console.log(JSON.stringify({
+        progressSeconds: i / rate, rate, offered: i, successful: latency.count, inFlight: busy.size,
+        errors: stats.reduce((sum, stat) => sum + stat.errors, 0), dropped: stats.reduce((sum, stat) => sum + stat.dropped, 0),
+        p95Ms: latency.percentile(95) / 1000, p99Ms: latency.percentile(99) / 1000,
+      }));
+    }
+    const scheduled = start + i * 1000 / rate;
+    while (scheduled > performance.now()) {
+      // A 1 ms timer would overshoot the last arrival at rates above 1,000/s.
+      if (scheduled - performance.now() < 2 && i >= offered - Math.ceil(rate / 500)) await yieldTurn();
+      else await wait(Math.max(1, scheduled - performance.now()));
+    }
+    if (drain && !stopping && i >= offered / 2) {
+      const retiring = nodes.pop()!;
+      const pending = [...busy.values()].filter(item => item.node === retiring).map(item => item.pending);
+      const began = performance.now();
+      stopping = Promise.all(pending).then(() => retiring.close()).then(() => { drainedMs = performance.now() - began; });
+    }
+    const session = sessions[i % sessions.length];
+    const round = Math.floor(i / sessions.length);
+    const index = (i % sessions.length + round) % operations.length;
+    const operation = operations[index];
+    const stat = stats[index];
+    const now = performance.now();
+    lag.record(Math.max(1, Math.round((now - scheduled) * 1000)));
+    if (busy.size >= 128 || busy.has(session) || now >= start + seconds * 1000) {
+      if (busy.size >= 128) missed.capacity++;
+      else if (busy.has(session)) missed.session++;
+      else missed.deadline++;
+      stat.dropped++;
+      continue;
+    }
+    // Alternate the starting node each cycle too, so even-sized mixes exercise every operation on both nodes.
+    const cycle = Math.floor((i % sessions.length) / operations.length);
+    const node = nodes[(i % sessions.length + round + (operations.length % 2 ? 0 : cycle)) % nodes.length];
+    const pending = exercise(node, session, operation).then(() => {
+      const us = Math.max(1, Math.round((performance.now() - scheduled) * 1000));
+      latency.record(us);
+      stat.latency.record(us);
+    }, error => {
+      if (!stat.errors++) console.error(operation, error);
+    }).finally(() => { busy.delete(session); });
+    busy.set(session, { node, pending });
+    peak = Math.max(peak, busy.size);
+  }
+  await Promise.all([...busy.values()].map(item => item.pending));
+  const elapsed = Math.max(seconds, (performance.now() - start) / 1000);
+  await stopping;
+  const resources = await finishMonitoring?.();
+  const summarize = (h: ReturnType<typeof histogram>) => ({
+    successful: h.count, p50Ms: h.percentile(50) / 1000, p95Ms: h.percentile(95) / 1000, p99Ms: h.percentile(99) / 1000,
+  });
+  const errors = stats.reduce((sum, stat) => sum + stat.errors, 0);
+  const dropped = stats.reduce((sum, stat) => sum + stat.dropped, 0);
+  assert.equal(latency.count + errors + dropped, offered);
+  console.log(JSON.stringify({
+    initialNodes, finalNodes: nodes.length, drainedMs, rate, seconds, offered, errors, dropped, missed, peak, resources, rps: latency.count / elapsed,
+    dispatch: summarize(lag), overall: summarize(latency),
+    operations: Object.fromEntries(operations.map((op, i) => [op, {
+      ...summarize(stats[i].latency), dropped: stats[i].dropped, errors: stats[i].errors,
+    }])),
+  }));
+  if (dropped || errors) process.exitCode = 1;
+}
+
+async function trial(url: string, data: Awaited<ReturnType<typeof seedEnterprise>>, pool: number) {
+  const directory = await mkdtemp(join(tmpdir(), "enterprise-load-"));
+  const nodes: Node[] = [];
+  try {
+    const { counts } = data;
+    const all = data.sessions.slice(0, active);
+    const probe = data.sessions[active];
+    const sessions = Array.from({ length: concurrency }, (_, i) => all[Math.floor(i * active / concurrency)]);
+    console.log(JSON.stringify({ counts, concurrency, rounds, active, large, pool, metrics, compare, workflowsOnly }));
+    for (let i = 0; i < 2; i++) {
+      const node = await startNode(url, join(directory, String(i)), pool);
+      nodes.push(node);
+      for (const operation of reads) {
+        const start = performance.now();
+        await exercise(node, sessions[0], operation);
+        console.error("warmup", i, operation, Math.round(performance.now() - start));
+      }
+    }
+    await measure(nodes, sessions.slice(0, 2), 1, false);
+    if (compare) {
+      // Compare the same members on both topologies in both orders before the rate sweep.
+      const single = nodes.slice(0, 1);
+      await measure(nodes, sessions, Math.min(5, rounds), true, "warmup");
+      await measure(single, sessions, rounds, true, "forward");
+      await measure(nodes, sessions, rounds, true, "forward");
+      await measure(nodes, sessions, rounds, true, "reverse");
+      await measure(single, sessions, rounds, true, "reverse");
+    }
+    await measure(nodes, sessions, rounds, true);
+    for (const rate of rates) await arrivals(nodes, all, rate);
+    const contact = await call<{ id: string }>(nodes[1], probe, "contacts.contact.create", { contact: { name: { full: "Cross-node check" } } });
+    // Both API processes race the same saved revision. Exactly one write can commit.
+    const edits = await Promise.all(nodes.map((node, index) => request(node, probe, "contacts.contact.update", {
+      id: contact.id, expectedVersion: 1, contact: { name: { full: "Node " + index } },
+    })));
+    assert.deepEqual(edits.map(edit => edit.status).sort(), [200, 409]);
+    const winner = edits.findIndex(edit => edit.status === 200);
+    if (drainRate) await arrivals(nodes, all, drainRate, true);
+    else await nodes.pop()!.close();
+    const saved = await call<{ name: { full: string } }>(nodes[0], probe, "contacts.contact.get", { id: contact.id });
+    assert.equal(saved.name.full, "Node " + winner);
+    console.log(JSON.stringify({ concurrentEdits: [200, 409], afterDrain: "winning edit visible" }));
+    await measure(nodes, sessions, rounds, true);
+    const edited = all.filter(session => session.version > 1);
+    for (let start = 0; start < edited.length; start += 8) {
+      await Promise.all(edited.slice(start, start + 8).map(async session => {
+        const current = await call<{ version: number }>(nodes[0], session, "contacts.contact.get", { id: session.person + "-1" });
+        assert.equal(current.version, session.version);
+      }));
+    }
+    console.log(JSON.stringify({ verifiedContactVersions: edited.length }));
+  } finally {
+    for (const node of nodes) await node.close();
+    removeTestDirectory(directory);
+  }
+}
+
+const postgres = await startTestPostgres();
+try {
+  const url = await postgres.database();
+  const data = await seedEnterprise(url, seats, active + 1, large);
+  // Keep versions and sessions in memory across trials. Never run more than two API processes.
+  for (const pool of pools) await trial(url, data, pool);
+} finally {
+  await postgres.stop();
+}

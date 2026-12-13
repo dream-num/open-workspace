@@ -62,6 +62,7 @@ export interface TaskFilter {
 
 /** One organization's eligible work at a single queue read. No task input or actor leaves the store. */
 export interface TaskPositionCounts { workspace: string; live: number; pending: number; earlier: number }
+export interface TaskEnd { state: "done" | "failed" | "cancelled"; output?: unknown; error?: TaskRecord["error"]; at: number }
 
 /** Rank by available organization slots, then by the queue's usual priority, creation time and ID. */
 export function positionFromCounts(workspace: string, share: number, counts: TaskPositionCounts[]) {
@@ -87,8 +88,12 @@ export interface TaskRepository {
   list(filter: TaskFilter): Promise<TaskRecord[]>;
   /** How many of a queue's tasks wait their turn (queued, waiting or retrying), in all or of one organization. */
   waiting(queue: string, workspace?: string): Promise<number>;
+  /** Count every waiting task for admission and rank only those due at the new task's start time. */
+  admission?(task: TaskRecord, at: number, organizationShare: number): Promise<{ total: number; own: number; position: number }>;
   /** Snapshot of due work ahead, using each organization's share and its leases at the requested time. */
   ahead(task: TaskRecord, at: number, organizationShare: number): Promise<number>;
+  /** A poll can skip empty queues. The worker still rechecks leases and shares when claiming work. */
+  dueQueues?(queues: readonly string[], now: number): Promise<ReadonlySet<string>>;
   /**
    * Tasks of a queue that may be taken at `now`, in the order they are due: interactive before batch, then oldest
    * first. That is a task waiting its turn whose time has come, and a running one whose lease ran out.
@@ -98,12 +103,16 @@ export interface TaskRepository {
   running(queue: string, now: number): Promise<Record<string, number>>;
   /** Takes a task for `owner`: running, one more attempt, the lease until `leaseUntil`. */
   take(id: string, owner: string, now: number, leaseUntil: number): Promise<void>;
+  /** Grant a set of distinct leases selected in the same scheduling transaction. */
+  takeMany?(leases: readonly { id: string; owner: string }[], now: number, leaseUntil: number): Promise<void>;
   /** Extends a lease the owner still holds. Answers whether it holds, and whether someone asked the task to stop. */
   /** Writes recovery data only while this lease is current and cancellation has not been requested. */
   saveCheckpoint(id: string, owner: string, now: number, value: unknown): Promise<boolean>;
   renew(id: string, owner: string, leaseUntil: number): Promise<{ held: boolean; cancelRequested: boolean }>;
   /** Ends a task its owner holds. */
-  finish(id: string, owner: string, end: { state: "done" | "failed" | "cancelled"; output?: unknown; error?: TaskRecord["error"]; at: number }): Promise<boolean>;
+  finish(id: string, owner: string, end: TaskEnd): Promise<boolean>;
+  /** Return the row for completion hooks only if the same owner still held the lease. */
+  finishAndGet?(id: string, owner: string, end: TaskEnd): Promise<TaskRecord | undefined>;
   /** Gives a task its owner holds back to the queue, for later. */
   reschedule(id: string, owner: string, next: { state: "queued" | "waiting" | "retrying"; runAfter: number; error?: TaskRecord["error"]; waitingFor?: string }): Promise<boolean>;
   /**

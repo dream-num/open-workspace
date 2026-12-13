@@ -2,7 +2,7 @@ import { normalizeTeamDriveGovernance } from "@open-workspace/core/team-drives";
 import type { FilesRepository, FirstDayPair } from "@open-workspace/drive-server/repository";
 import {
   fileLabelColumns, fileLabelFromRow, fileLabelValues, labelDefinitionColumns, labelDefinitionFromRow, labelDefinitionValues,
-  type FileLabelRow, type LabelDefinitionRow,
+  fileLabelRuleFromRow, fileLabelRulesQuery, type FileLabelRow, type FileLabelRuleRow, type LabelDefinitionRow,
 } from "../schema/document-management.ts";
 import {
   fileApprovalColumns, fileApprovalFromRow, fileApprovalHistoryColumns, fileApprovalHistoryFromRow, fileApprovalHistoryValues,
@@ -187,12 +187,26 @@ function catalog(database: PostgresDatabase, reads: string[], bounded = false): 
       return (await on.query<{ id: string }>("SELECT id FROM files WHERE workspace_id=$1 AND id>$2 ORDER BY id LIMIT $3", [workspace, after, limit])).rows.map(row => row.id);
     },
     async catalog(on, workspace, ids) {
+      // A single top-level entry needs no recursive plan. For a nested entry re-read the whole
+      // chain in one statement, so a concurrent move cannot splice two catalog snapshots.
+      if (ids?.length === 1) {
+        const [file] = (await on.query<FileRow & { owner_name: string | null }>(
+          "SELECT files.*, users.name AS owner_name FROM files LEFT JOIN users ON users.id = files.owner WHERE files.workspace_id = $1 AND files.id = $2",
+          [workspace, ids[0]])).rows;
+        if (!file) return [];
+        if (file.parent_id === null) return [ownedEntry(file)];
+      }
       const query = catalogQuery("$1", ids ? "SELECT unnest($2::text[])" : undefined);
       return (await on.query<FileRow & { owner_name: string | null }>(query, ids ? [workspace, ids] : [workspace])).rows.map(ownedEntry);
     },
     put: async (on, workspace, owner, file) => { await on.query(put, fileValues(workspace, owner, file)); },
-    marks: async (on, workspace, user) => Object.fromEntries((await on.query<MarkRow>(
-      "SELECT file_id, starred, opened_at FROM file_marks WHERE workspace_id = $1 AND user_id = $2", [workspace, user])).rows.map((row) => [row.file_id, markOf(row)])),
+    async marks(on, workspace, user, fileIds) {
+      const query = "SELECT file_id, starred, opened_at FROM file_marks WHERE workspace_id = $1 AND user_id = $2";
+      const result = fileIds
+        ? await on.query<MarkRow>(query + " AND file_id = ANY($3::text[])", [workspace, user, fileIds])
+        : await on.query<MarkRow>(query, [workspace, user]);
+      return Object.fromEntries(result.rows.map((row) => [row.file_id, markOf(row)]));
+    },
     async putMark(on, workspace, user, file, mark) {
       const [there] = (await on.query<MarkRow>("SELECT file_id, starred, opened_at FROM file_marks WHERE workspace_id = $1 AND user_id = $2 AND file_id = $3", [workspace, user, file])).rows;
       const starred = mark.starred ?? Boolean(there?.starred);
@@ -412,6 +426,10 @@ function catalog(database: PostgresDatabase, reads: string[], bounded = false): 
     async allFileLabels(on, workspace) {
       return (await on.query<FileLabelRow>("SELECT * FROM drive_file_labels WHERE workspace_id = $1 ORDER BY file_id, label_id", [workspace])).rows.map(fileLabelFromRow);
     },
+    async fileLabelRules(on, workspace, fileIds) {
+      const query = fileLabelRulesQuery("$1", fileIds && "SELECT unnest($2::text[])");
+      return (await on.query<FileLabelRuleRow>(query, fileIds ? [workspace, fileIds] : [workspace])).rows.map(fileLabelRuleFromRow);
+    },
     async putFileLabel(on, workspace, record) {
       const kept = await on.query(`
         INSERT INTO drive_file_labels (${fileLabelColumns.join(", ")})
@@ -490,6 +508,16 @@ function catalog(database: PostgresDatabase, reads: string[], bounded = false): 
         [workspace, fileId],
       )).rows;
       return row && fileVersionFromRow(row);
+    },
+    async latestFileEditors(on, workspace, fileIds) {
+      // Seek the last version per requested id without scanning each file's history.
+      const { rows } = await on.query<{ file_id: string; created_by: string }>(`
+        SELECT requested.file_id, latest.created_by FROM unnest($2::text[]) AS requested(file_id)
+        CROSS JOIN LATERAL (
+          SELECT created_by FROM drive_file_versions
+          WHERE workspace_id = $1 AND file_id = requested.file_id ORDER BY version_number DESC LIMIT 1
+        ) latest`, [workspace, fileIds]);
+      return new Map(rows.map((row) => [row.file_id, row.created_by]));
     },
     async putFileVersion(on, workspace, version) {
       await on.query(`
@@ -598,8 +626,8 @@ function catalog(database: PostgresDatabase, reads: string[], bounded = false): 
     },
   }, { lock: "drive", reads, bounded, joinMethods: ["recordSent"], readJoins: [
     "catalog", "teamDrives", "teamDriveMembers", "findFileWorkspace", "publishSubmission", "publishSubmissionByRequest", "publishSubmissions",
-    "minutesDocument", "labelDefinitions", "fileLabels", "allFileLabels",
-    "fileVersions", "latestFileVersion", "fileLock", "allLockedFiles",
+    "minutesDocument", "labelDefinitions", "fileLabels", "allFileLabels", "fileLabelRules",
+    "fileVersions", "latestFileVersion", "latestFileEditors", "fileLock", "allLockedFiles",
     "fileApprovals", "fileApproval", "fileApprovalSteps", "allFileApprovalSteps", "fileApprovalHistory",
   ] });
 }

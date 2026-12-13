@@ -40,7 +40,7 @@ import {
   allDuplicatePairs, checkedDetails, checkedExternalDetails, fold, invalid, matchesContactQuery,
   matchingFields, searchContacts, searchExternalContacts, unique,
 } from "./model.ts";
-import { CONTACTS_REPOSITORY, type ArchivedContact, type ContactsRepository } from "./repository.ts";
+import { contactBook, CONTACTS_REPOSITORY, type ArchivedContact, type ContactsRepository } from "./repository.ts";
 import { readVCards, writeVCards } from "./vcard.ts";
 
 const BOOK = "contacts.list";
@@ -598,7 +598,7 @@ function createAddressBookService(options: {
     }
     const ownEmails = await accountEmails(ctx.workspace, ctx.actor.id);
     const ts = now();
-    await repository.atomically(async (store) => {
+    await repository.atomically(contactBook(ctx.workspace, ctx.actor.id), async (store) => {
       const personal = await store.list(ctx.workspace, ctx.actor.id);
       const byEmail = new Map(personal.flatMap(c => c.emails.map(email => [fold(email), c.id] as const)));
       const seen = new Set<string>();
@@ -654,6 +654,8 @@ function contactCapabilities(options: {
     }
     await bumpSync(store, ctx);
     await publish(ctx, verb, contact);
+    // An edit that left labels alone already has the ordered labels read under this book's lock.
+    if (verb === "updated" && !syncLabels) return contact;
     return (await store.get(ctx.workspace, ctx.actor.id, contact.id)) ?? contact;
   }
 
@@ -749,7 +751,7 @@ function contactCapabilities(options: {
       ...write, id: "contacts.contact.create", idempotent: false, acts: acts("create"),
       description: "Create a personal contact. Its name stays in the order given. A contact receives no invitation or workspace access.",
       input: object({ contact: detailsSchema }), output: contactSchema,
-    }, (input, ctx) => repository.atomically(async store => {
+    }, (input, ctx) => repository.atomically(contactBook(ctx.workspace, ctx.actor.id), async store => {
       const details = checkedDetails(input.contact as ContactChanges);
       if (details.labelIds?.length) await ensureLabelsExist(store, ctx.workspace, ctx.actor.id, details.labelIds);
       const id = randomUUID();
@@ -761,7 +763,7 @@ function contactCapabilities(options: {
       description: "Create personal contacts from a reviewed list of names and optional details, validating all rows before completing the batch.",
       input: object({ contacts: { type: "array", minItems: 1, maxItems: 500, items: detailsSchema } }),
       output: listOf(contactSchema),
-    }, (input, ctx) => repository.atomically(async store => {
+    }, (input, ctx) => repository.atomically(contactBook(ctx.workspace, ctx.actor.id), async store => {
       const rows: Contact[] = [];
       for (const changes of input.contacts as ContactChanges[]) {
         const details = checkedDetails(changes);
@@ -776,7 +778,7 @@ function contactCapabilities(options: {
       ...write, id: "contacts.contact.update", acts: acts("edit"),
       description: "Replace the editable details of your contact at the version you reviewed. Preserve every source reference.",
       input: object({ id: identifier, expectedVersion: version, contact: detailsSchema }), output: contactSchema,
-    }, (input, ctx) => repository.atomically(async store => {
+    }, (input, ctx) => repository.atomically(contactBook(ctx.workspace, ctx.actor.id), async store => {
       const before = await existing(store, ctx, String(input.id), Number(input.expectedVersion));
       const rawInput = input.contact as ContactChanges;
       const details = checkedDetails(rawInput);
@@ -802,7 +804,7 @@ function contactCapabilities(options: {
       ...write, id: "contacts.contact.delete", effect: "destructive", acts: acts("delete"),
       description: "Delete one contact from your own address book at the version you reviewed. Return its identifier after deletion.",
       input: object({ id: identifier, expectedVersion: version }), output: lookup,
-    }, (input, ctx) => repository.atomically(async store => {
+    }, (input, ctx) => repository.atomically(contactBook(ctx.workspace, ctx.actor.id), async store => {
       const before = await existing(store, ctx, String(input.id), Number(input.expectedVersion));
       await archive(store, ctx, before);
       return { id: before.id };
@@ -842,7 +844,7 @@ function contactCapabilities(options: {
       ...write, id: "contacts.contact.merge", effect: "destructive", acts: acts("edit", "delete"),
       description: "Confirm that two suggested entries in your own book are one contact. Keep the selected name and birthday, append missing addresses, emails, phones and labels, and preserve all sources.",
       input: object({ keep: identifier, keepVersion: version, duplicate: identifier, duplicateVersion: version }), output: contactSchema,
-    }, (input, ctx) => repository.atomically(async store => {
+    }, (input, ctx) => repository.atomically(contactBook(ctx.workspace, ctx.actor.id), async store => {
       const keep = await existing(store, ctx, String(input.keep), Number(input.keepVersion));
       const other = await existing(store, ctx, String(input.duplicate), Number(input.duplicateVersion));
       if (keep.id === other.id || !matchingFields(keep, other).length) invalid("Choose two different entries that still match.");
@@ -862,7 +864,7 @@ function contactCapabilities(options: {
       ...write, id: "contacts.contact.trash", effect: "destructive", acts: acts("delete"),
       description: "Move the selected versions of your personal contacts to Trash together and return their identifiers for recovery.",
       input: object({ contacts: selection }), output: object({ ids: listOf(identifier) }),
-    }, (input, ctx) => repository.atomically(async store => {
+    }, (input, ctx) => repository.atomically(contactBook(ctx.workspace, ctx.actor.id), async store => {
       const rows = reviewed(input.contacts);
       for (const row of rows) await archive(store, ctx, await existing(store, ctx, row.id, row.version));
       return { ids: rows.map(row => row.id) };
@@ -872,7 +874,7 @@ function contactCapabilities(options: {
       ...write, id: "contacts.trash.change", effect: "destructive", acts: acts("edit", "delete"),
       description: "Recover or permanently delete selected trash entries. Undo also restores a merge survivor if its version is unchanged.",
       input: object({ contacts: selection, action: { enum: ["recover", "undo", "purge"] } }), output: object({ ids: listOf(identifier) }),
-    }, (input, ctx) => repository.atomically(async store => {
+    }, (input, ctx) => repository.atomically(contactBook(ctx.workspace, ctx.actor.id), async store => {
       const cutoff = trashCutoff(now());
       await store.expire(ctx.workspace, ctx.actor.id, cutoff);
       const available = new Map((await store.archived(ctx.workspace, ctx.actor.id, cutoff)).map(row => [row.contact.id, row]));
@@ -908,7 +910,7 @@ function contactCapabilities(options: {
       ...write, id: "contacts.duplicates.dismiss", acts: acts("edit"),
       description: "Dismiss a duplicate suggestion for two reviewed contacts in your address book without changing either record.",
       input: object({ contacts: { ...selection, minItems: 2, maxItems: 2 } }), output: lookup,
-    }, (input, ctx) => repository.atomically(async store => {
+    }, (input, ctx) => repository.atomically(contactBook(ctx.workspace, ctx.actor.id), async store => {
       const [first, second] = reviewed(input.contacts);
       const a = await existing(store, ctx, first.id, first.version);
       const b = await existing(store, ctx, second.id, second.version);
@@ -922,7 +924,7 @@ function contactCapabilities(options: {
       description: "Merge reviewed groups atomically. In each group the first contact survives. Pass the removed entries to contacts.trash.change to undo.",
       input: object({ groups: { type: "array", minItems: 1, items: { ...selection, minItems: 2 } } }),
       output: object({ contacts: listOf(contactSchema) }),
-    }, (input, ctx) => repository.atomically(async store => {
+    }, (input, ctx) => repository.atomically(contactBook(ctx.workspace, ctx.actor.id), async store => {
       const groups = input.groups as Reviewed[][];
       reviewed(groups.flat());
       const contacts: Contact[] = [];
@@ -942,7 +944,7 @@ function contactCapabilities(options: {
       output: object({ created: { type: "integer" }, existing: { type: "integer" } }),
     }, async (input, ctx) => {
       const parsed = readVCards(String(input.vcard)).map(row => ({ source: row.source, details: checkedDetails(row.details) }));
-      return repository.atomically(async store => {
+      return repository.atomically(contactBook(ctx.workspace, ctx.actor.id), async store => {
         const contacts = await store.list(ctx.workspace, ctx.actor.id);
         const known = new Set(contacts.flatMap(row => row.sources.filter(s => s.provider === "vcard").map(s => s.id)));
         let created = 0;
@@ -972,7 +974,7 @@ function contactCapabilities(options: {
     }, async (input, ctx) => {
       const { detected, entries } = readCsvContacts(String(input.csv), (input.format as ContactImportCsvFormat | undefined) ?? "auto");
       const validated = entries.map(row => ({ source: row.source, details: checkedDetails(row.details), labels: row.labels }));
-      return repository.atomically(async store => {
+      return repository.atomically(contactBook(ctx.workspace, ctx.actor.id), async store => {
         const contacts = await store.list(ctx.workspace, ctx.actor.id);
         const known = new Set(contacts.flatMap(row => row.sources.filter(s => s.provider === "csv").map(s => s.id)));
         const existingEmails = new Set(contacts.flatMap(row => row.emails.map(fold)));
@@ -1089,7 +1091,7 @@ function contactCapabilities(options: {
       description: "Create a personal contact label for grouping contacts and sending or sharing to the label.",
       input: object({ name: { type: "string", minLength: 1, maxLength: 100 }, color: { type: "string", maxLength: 32 } }, ["name"]),
       output: contactLabelSchema,
-    }, (input, ctx) => repository.atomically(async store => {
+    }, (input, ctx) => repository.atomically(contactBook(ctx.workspace, ctx.actor.id), async store => {
       const name = String(input.name ?? "").trim();
       if (!name || name.length > 100) invalid("Give the label a name between 1 and 100 characters.");
       const color = input.color ? String(input.color).trim().slice(0, 32) : undefined;
@@ -1109,7 +1111,7 @@ function contactCapabilities(options: {
       description: "Rename or recolor one personal contact label in your address book by id, returning the updated label with its current contact count.",
       input: object({ id: identifier, name: { type: "string", minLength: 1, maxLength: 100 }, color: { type: "string", maxLength: 32 } }, ["id", "name"]),
       output: contactLabelSchema,
-    }, (input, ctx) => repository.atomically(async store => {
+    }, (input, ctx) => repository.atomically(contactBook(ctx.workspace, ctx.actor.id), async store => {
       const id = String(input.id);
       const before = await store.getLabel(ctx.workspace, ctx.actor.id, id);
       if (!before) throw new WorkspaceError("not_found", "Label not found.");
@@ -1129,7 +1131,7 @@ function contactCapabilities(options: {
       ...write, id: "contacts.label.delete", effect: "destructive", acts: acts("delete"),
       description: "Delete a personal contact label. Contacts assigned to the label are kept in your address book.",
       input: lookup, output: lookup,
-    }, (input, ctx) => repository.atomically(async store => {
+    }, (input, ctx) => repository.atomically(contactBook(ctx.workspace, ctx.actor.id), async store => {
       const id = String(input.id);
       const before = await store.getLabel(ctx.workspace, ctx.actor.id, id);
       if (!before) throw new WorkspaceError("not_found", "Label not found.");
@@ -1147,7 +1149,7 @@ function contactCapabilities(options: {
         remove: listOf(identifier),
       }, ["labelId"]),
       output: contactLabelSchema,
-    }, (input, ctx) => repository.atomically(async store => {
+    }, (input, ctx) => repository.atomically(contactBook(ctx.workspace, ctx.actor.id), async store => {
       const labelId = String(input.labelId);
       const label = await store.getLabel(ctx.workspace, ctx.actor.id, labelId);
       if (!label) throw new WorkspaceError("not_found", "Label not found.");
@@ -1233,7 +1235,7 @@ function contactCapabilities(options: {
         const enabled = await configuration.value<boolean>(contactsSettingKeys.autoCaptureOther, { organization: ctx.workspace });
         if (enabled === false) return { recorded: false };
       }
-      return repository.atomically(async store => {
+      return repository.atomically(contactBook(ctx.workspace, ctx.actor.id), async store => {
         const personal = await store.list(ctx.workspace, ctx.actor.id);
         const saved = personal.find(c => c.emails.some(e => fold(e) === email));
         if (saved) { await store.recordFrequency(ctx.workspace, ctx.actor.id, saved.id, 1); return { recorded: false }; }
@@ -1256,7 +1258,7 @@ function contactCapabilities(options: {
       description: "Promote an entry from Other contacts into your personal contacts with one click.",
       input: lookup,
       output: contactSchema,
-    }, (input, ctx) => repository.atomically(async store => {
+    }, (input, ctx) => repository.atomically(contactBook(ctx.workspace, ctx.actor.id), async store => {
       const other = await store.getOther(ctx.workspace, ctx.actor.id, String(input.id));
       if (!other || other.dismissed) throw new WorkspaceError("not_found", "Other contact not found.");
       const details = checkedDetails({
@@ -1276,7 +1278,7 @@ function contactCapabilities(options: {
       ...write, id: "contacts.other.dismiss", effect: "destructive", acts: acts("delete"),
       description: "Dismiss an auto-captured entry from your Other contacts list by id so it is hidden from suggestions and future auto-capture, returning its id.",
       input: lookup, output: lookup,
-    }, (input, ctx) => repository.atomically(async store => {
+    }, (input, ctx) => repository.atomically(contactBook(ctx.workspace, ctx.actor.id), async store => {
       const id = String(input.id);
       const changed = await store.dismissOther(ctx.workspace, ctx.actor.id, id);
       if (!changed) throw new WorkspaceError("not_found", "Other contact not found.");

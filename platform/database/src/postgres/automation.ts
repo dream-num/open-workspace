@@ -1,9 +1,9 @@
 import { w7DocumentInserts } from "../schema/upgrade-flows.ts";
-import type { AutomationRepository } from "@open-workspace/automation-server/repository";
+import type { AutomationRepository, StepRecord } from "@open-workspace/automation-server/repository";
 import {
   mentionTaskValues, mentionTaskRow, type MentionTaskRow,
   approvalColumns, approvalRow, approvalValues, callbackColumns, callbackRow, callbackValues, connectionColumns, connectionRow, connectionValues,
-  documentFlowRow, documentFlowValues, documentRunRow, documentRunValues, flowRow, flowValues, revisionRow, revisionValues, runRow, runValues, stepRow, stepValues, waitColumns, waitRow, waitValues, watchColumns, watchRow, watchValues, agentWatchColumns, agentWatchRow, agentWatchValues,
+  documentFlowRow, documentFlowValues, documentRunRow, documentRunValues, flowRow, flowValues, revisionRow, revisionValues, runRow, runValues, stepRow, stepValues, inboxPageSql, waitColumns, waitRow, waitValues, watchColumns, watchRow, watchValues, agentWatchColumns, agentWatchRow, agentWatchValues,
   connectorColumns, connectorRow, connectorValues, connectorLinkColumns, connectorLinkRow, connectorLinkValues, connectionUsageRow, type ConnectorRow, type ConnectorLinkRow, type ConnectionUsageDbRow,
   type ApprovalRow, type CallbackRow, type ConnectionRow, type DocumentFlowRow, type DocumentRunRow, type FlowRow, type RevisionRow, type RunRow, type StepRow, type WaitRow, type WatchRow, type AgentWatchRow,
 } from "../schema/automation.ts";
@@ -22,10 +22,35 @@ import {
 import {
   incomingWebhookColumns, incomingWebhookFromRow, incomingWebhookValues, type IncomingWebhookRow,
 } from "../schema/incoming-webhooks.ts";
-import { repositoryOf, withTransactionReads, type PostgresDatabase } from "./database.ts";
+import { repositoryOf, withTransactionReads, type PostgresDatabase, type Queryable } from "./database.ts";
 
 const places = (columns: string) => columns.split(", ").map((_column, index) => `$${index + 1}`).join(", ");
 const updates = (columns: string, keys: string[]) => columns.split(", ").filter((column) => !keys.includes(column)).map((column) => `${column} = excluded.${column}`).join(", ");
+
+// Only operations scoped by workspace can join a partitioned run transition.
+function runWorkspace(method: string, [first]: readonly unknown[]): string | undefined {
+  switch (method) {
+    case "documentFlow":
+    case "documentRun":
+    case "cancelRequestWaits":
+      return first as string;
+    case "putDocumentFlow":
+    case "addDocumentRun":
+    case "putDocumentRun":
+      return (first as { workspace: string }).workspace;
+  }
+}
+
+async function putSteps(on: Queryable, steps: readonly StepRecord[]) {
+  if (!steps.length) return;
+  const rows = steps.map(stepValues);
+  let parameter = 0;
+  const values = rows.map(row => `(${row.map(() => `$${++parameter}`).join(", ")})`);
+  await on.query(`INSERT INTO automation_steps (run_id, step_key, position, pointer, name, iteration, state, attempt, started_at, duration_ms, input, output, error, marks)
+    VALUES ${values.join(", ")}
+    ON CONFLICT (run_id, step_key) DO UPDATE SET position = excluded.position, state = excluded.state, attempt = excluded.attempt, started_at = excluded.started_at,
+      duration_ms = excluded.duration_ms, input = excluded.input, output = excluded.output, error = excluded.error, marks = excluded.marks`, rows.flat());
+}
 
 export function postgresAutomation(database: PostgresDatabase): AutomationRepository {
   const store = repositoryOf<AutomationRepository>(database, {
@@ -213,7 +238,7 @@ export function postgresAutomation(database: PostgresDatabase): AutomationReposi
     addWait: async (on, wait) => ((await on.query(`INSERT INTO automation_waits (${waitColumns}) VALUES (${places(waitColumns)}) ON CONFLICT DO NOTHING`, waitValues(wait))).rowCount ?? 0) > 0,
     waitOf: async (on, run, step) => { const row = (await on.query<WaitRow>("SELECT * FROM automation_waits WHERE run_id = $1 AND step_key = $2", [run, step])).rows[0]; return row && waitRow(row); },
     wait: async (on, workspace, id) => { const row = (await on.query<WaitRow>("SELECT * FROM automation_waits WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0]; return row && waitRow(row); },
-    async waits(on, workspace, { kind, state, eventType, run, flow, before, limit }) {
+    async waits(on, workspace, { reviewer, kind, state, eventType, run, flow, before, limit }) {
       const where = ["workspace_id = $1"];
       const values: unknown[] = [workspace];
       if (kind) { values.push(kind); where.push(`kind = $${values.length}`); }
@@ -221,12 +246,20 @@ export function postgresAutomation(database: PostgresDatabase): AutomationReposi
       if (eventType) { values.push(eventType); where.push(`event_type = $${values.length}`); }
       if (run) { values.push(run); where.push(`run_id = $${values.length}`); }
       if (flow) { values.push(flow); where.push(`flow_id = $${values.length}`); }
+      if (reviewer !== undefined) {
+        values.push(reviewer);
+        where.push(`automation_wait_reviewers(details) && ARRAY['dynamic', 'person:' || left($${values.length}::text, 128)]::text[]`);
+      }
       if (before) { values.push(before.at, before.id); where.push(`(created_at, id) < ($${values.length - 1}, $${values.length})`); }
       values.push(limit);
-      return (await on.query<WaitRow>(`SELECT * FROM automation_waits WHERE ${where.join(" AND ")} ORDER BY created_at DESC, id DESC LIMIT $${values.length}`, values)).rows.map(waitRow);
+      const page = `SELECT * FROM automation_waits WHERE ${where.join(" AND ")} ORDER BY created_at DESC, id DESC LIMIT $${values.length}`;
+      return (await on.query<WaitRow>(reviewer === undefined ? page : inboxPageSql(page), values)).rows.map(waitRow);
     },
     settleWait: async (on, id, state, at, body, by) => ((await on.query("UPDATE automation_waits SET state = $1, settled_at = $2, body = $3, settled_by = $4 WHERE id = $5 AND state = 'pending'",
       [state, at, body === undefined ? null : JSON.stringify(body), by ? JSON.stringify(by) : null, id])).rowCount ?? 0) > 0,
+    async cancelRequestWaits(on, workspace, run, at) {
+      await on.query("UPDATE automation_waits SET state = 'cancelled', settled_at = $1 WHERE workspace_id = $2 AND run_id = $3 AND kind = 'request' AND state = 'pending'", [at, workspace, run]);
+    },
 
 
     documentFlows: async (on, workspace) => (await on.query<DocumentFlowRow>("SELECT * FROM automation_documents WHERE workspace_id = $1 ORDER BY created_at, id", [workspace])).rows.map(documentFlowRow),
@@ -283,12 +316,8 @@ export function postgresAutomation(database: PostgresDatabase): AutomationReposi
       [flowId, correlation, event])).rowCount ?? 0) > 0,
     documentRunsSince: async (on, flowId, since) => (await on.query<{ n: number }>(
       "SELECT COUNT(*)::integer AS n FROM automation_document_runs WHERE flow_id = $1 AND mode = 'live' AND at >= $2 AND state <> 'suppressed'", [flowId, since])).rows[0].n,
-    async putStep(on, step) {
-      await on.query(`INSERT INTO automation_steps (run_id, step_key, position, pointer, name, iteration, state, attempt, started_at, duration_ms, input, output, error, marks)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
-        ON CONFLICT (run_id, step_key) DO UPDATE SET position = excluded.position, state = excluded.state, attempt = excluded.attempt, started_at = excluded.started_at,
-          duration_ms = excluded.duration_ms, input = excluded.input, output = excluded.output, error = excluded.error, marks = excluded.marks`, stepValues(step));
-    },
+    putStep: (on, step) => putSteps(on, [step]),
+    putSteps,
     steps: async (on, run) => (await on.query<StepRow>("SELECT * FROM automation_steps WHERE run_id = $1 ORDER BY position, step_key", [run])).rows.map(stepRow),
 
     isFileBacked: async (on, workspace, id) => Boolean((await on.query("SELECT 1 FROM automation_flows WHERE workspace_id = $1 AND id = $2 AND file_backed = 1", [workspace, id])).rowCount),
@@ -478,7 +507,7 @@ export function postgresAutomation(database: PostgresDatabase): AutomationReposi
     async pruneIncomingWebhookReplays(on, cutoffAt) {
       return (await on.query("DELETE FROM automation_incoming_webhook_replays WHERE expires_at <= $1", [cutoffAt])).rowCount ?? 0;
     },
-  }, { lock: "automation", readJoins: ["documentFlow", "documentRun"] });
+  }, { lock: "automation", partOf: runWorkspace, readJoins: ["documentFlow", "documentRun"] });
   return {
     ...store,
     claimConnectionUsage: (workspace, connectionId, departmentId, month, limit, at) =>

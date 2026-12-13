@@ -49,7 +49,7 @@ async function uiLanguage(reader: ConfigReader, at: ConfigContext, setting: Effe
 
 export async function defaultLanguage(configuration: ConfigurationService, organization?: string): Promise<EffectiveSetting> {
   const at = { organization };
-  const reader = await configuration.snapshot(at);
+  const reader = await configuration.snapshot(at, [keys.allowedUiLocales, keys.uiLocale, fallbackKey]);
   const policy = await reader.resolve(keys.allowedUiLocales, at);
   const setting = await reader.resolve(keys.uiLocale, at);
   const fallback = await reader.resolve(fallbackKey);
@@ -88,8 +88,8 @@ export function createPreferences(configuration: ConfigurationService, currentPa
 
   return async (subject: LocalizationSubject, deviceTimeZone?: string): Promise<LocalizationPreferencesView & LocalizationResolution> => {
     const at = places(subject);
-    const reader = await configuration.snapshot(at);
     const prefs = [keys.uiLocale, keys.formatLocale, keys.timeZone, keys.followDevice] as const;
+    const reader = await configuration.snapshot(at, [keys.allowedUiLocales, ...prefs, fallbackKey]);
     const [policy, language, region, zone, follow] = await Promise.all([keys.allowedUiLocales, ...prefs].map((key) => reader.resolve(key, at)));
     const [ownLanguage, ownRegion, ownZone, ownFollow] = await Promise.all(prefs.map((key) => at.user ? reader.stored(key, "user", at) : { version: 0 }));
     const organizationVersions = await Promise.all([keys.allowedUiLocales, ...prefs].map(async (key) => (await reader.stored(key, "organization", at)).version));

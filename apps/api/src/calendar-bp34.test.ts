@@ -136,6 +136,13 @@ for (const engine of ["sqlite", "postgres"] as const) {
     }, hedy);
     assert.deepEqual(ev1.resources?.map((r) => [r.id, r.status]), [[boardroom.id, "accepted"], [projector.id, "accepted"]]);
 
+    const week = await http<{ occurrences: { event: string; resources?: { id: string; buildingName?: string }[] }[] }>(
+      "calendar.event.list", { from: "2036-06-10T00:00:00Z", to: "2036-06-11T00:00:00Z" }, hedy,
+    );
+    assert.deepEqual(week.occurrences.find(row => row.event === ev1.id)?.resources?.map(r => [r.id, r.buildingName]), [
+      [boardroom.id, "HQ Tower"], [projector.id, "HQ Tower"],
+    ]);
+
     // Check live availability via MCP during occupied slot -> busy.
     const availBusy = await mcp<{ resources: { id: string; available: boolean }[] }>("calendar.resource.availability", {
       resources: [boardroom.id], from: "2036-06-10T10:00:00.000Z", to: "2036-06-10T11:00:00.000Z",

@@ -97,6 +97,46 @@ function world(beginning = "2026-03-06T14:00:00.000Z") {
 
 const note = (text: string) => ({ call: "notes.note.add:1@default", with: { text } });
 
+test("FLW-030: pure assignments are kept before a call and a wait, then replayed without repeating the call", async t => {
+  const at = world(), first = at.server();
+  const batches = t.mock.method(at.repository, "putSteps");
+  const id = await at.start(first, [
+    ...Array.from({ length: 17 }, (_, i) => ({ [`copy${i}`]: { set: { index: i } } })),
+    { source: { set: { text: "saved" }, export: exportAs("source") } },
+    { send: note("${ $context.source.text }") },
+    { marker: { set: { index: 18 } } },
+    { pause: { wait: "PT1H" } },
+    { final: { set: { text: "${ $context.source.text }" } } },
+  ]);
+  await first.work();
+  assert.equal((await at.run(id)).state, "waiting");
+  assert.deepEqual(at.calls, ["saved"]);
+  assert.deepEqual(batches.mock.calls.map(call => call.arguments[0].length), [16, 2, 1]);
+  assert.deepEqual((await at.steps(id)).marker.output, { index: 18 });
+  at.clock.set("2026-03-06T15:00:00.000Z");
+  await at.server().work();
+  assert.equal((await at.run(id)).state, "done");
+  assert.deepEqual(at.calls, ["saved"]);
+  assert.deepEqual((await at.steps(id)).final.output, { text: "saved" });
+  assert.equal(batches.mock.callCount(), 4);
+});
+
+test("FLW-032: an invalid expression keeps earlier assignments and a failed checkpoint prevents the next call", async t => {
+  const at = world(), on = at.server();
+  const id = await at.start(on, [{ first: { set: { ok: true } } }, { invalid: { set: { text: "${ ( }" } } }]);
+  await on.work();
+  assert.equal((await at.run(id)).state, "failed");
+  assert.deepEqual((await at.steps(id)).first.output, { ok: true });
+  t.mock.method(at.repository, "putSteps", async () => Promise.reject("Storage offline."), { times: 1 });
+  const retry = await at.start(on, [{ first: { set: { ok: true } } }, { send: note("once") }]);
+  await on.work();
+  assert.deepEqual(at.calls, []);
+  at.clock.set("2026-03-06T14:01:00.000Z");
+  await at.server().work();
+  assert.equal((await at.run(retry)).state, "done");
+  assert.deepEqual(at.calls, ["once"]);
+});
+
 test("committed ranges match physical cells and columns, or defined-name IDs at the event revision", () => {
   assert.deepEqual(sheetRectangle("$B$2:D9"), { startRow: 1, endRow: 8, startColumn: 1, endColumn: 3 });
   assert.equal(sheetRectangle("D1:B9"), undefined);

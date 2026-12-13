@@ -142,10 +142,10 @@ export function startDurable(options: DurableOptions) {
     return wait.announcement ? (await currentReview(wait))?.approvers.map(id => ({ id })) ?? [] : wait.approvers ?? [];
   }
 
-  async function* decisionWaits(workspace: string, state: RunWait["state"], flow?: string) {
+  async function* decisionWaits(workspace: string, state: RunWait["state"], filter: { flow?: string; reviewer?: string }) {
     let before: { at: number; id: string } | undefined;
     for (;;) {
-      const batch = await repository.waits(workspace, { kind: "decision", state, flow, before, limit: 100 });
+      const batch = await repository.waits(workspace, { kind: "decision", state, ...filter, before, limit: 100 });
       yield* batch;
       if (batch.length < 100) return;
       const last = batch[batch.length - 1];
@@ -165,7 +165,7 @@ export function startDurable(options: DurableOptions) {
     async handle(event) {
       for (const flow of await affected(event)) {
         await options.requests?.refreshManagers(event.workspace, "automation.taskowner", flow);
-        for await (const wait of decisionWaits(event.workspace, "pending", flow)) {
+        for await (const wait of decisionWaits(event.workspace, "pending", { flow })) {
           if (!wait.announcement || !wait.actor || wait.until <= now()) continue;
           const review = await currentReview(wait);
           if (!review?.approvers.length) continue;
@@ -178,12 +178,11 @@ export function startDurable(options: DurableOptions) {
   });
 
   /** A decision as the people who may answer it see it. */
-  const shown = async (wait: RunWait): Promise<FlowDecision> => {
-    const flow = await repository.documentFlow(wait.workspace, wait.flow);
+  const shown = (wait: RunWait, approvers: FlowDecision["approvers"], name?: string): FlowDecision => {
     const body = wait.body as { approved?: boolean; note?: string } | undefined;
     const state: FlowDecision["state"] = wait.state === "pending" ? "pending" : wait.state === "expired" ? "expired" : wait.state === "cancelled" ? "cancelled" : body?.approved ? "approved" : "declined";
     return {
-      id: wait.id, run: wait.run, flow: wait.flow, ...(flow ? { name: flow.name } : {}), step: wait.step, message: wait.message ?? "", approvers: await approversOf(wait), ...(wait.requirePerson && { requirePerson: true }),
+      id: wait.id, run: wait.run, flow: wait.flow, ...(name !== undefined ? { name } : {}), step: wait.step, message: wait.message ?? "", approvers, ...(wait.requirePerson && { requirePerson: true }),
       asker: { id: wait.actor?.id ?? "", name: wait.actor?.name ?? "" }, state, askedAt: wait.createdAt, until: wait.until,
       ...(wait.settledBy ? { answeredBy: wait.settledBy } : {}), ...(wait.settledAt !== undefined && wait.state === "received" ? { answeredAt: wait.settledAt } : {}),
       ...(body?.note ? { note: body.note } : {}),
@@ -279,10 +278,12 @@ export function startDurable(options: DurableOptions) {
     }, async ({ state = "pending", limit = 50 }, context) => {
       const found: FlowDecision[] = [];
       const stored = state === "pending" ? "pending" : state === "approved" || state === "declined" ? "received" : state;
-      for await (const wait of decisionWaits(context.workspace, stored)) {
+      for await (const wait of decisionWaits(context.workspace, stored, { reviewer: context.actor.id })) {
         if (wait.announcement && (context.actor.kind !== "person" || agentCall(context))) continue;
-        if (!(await approversOf(wait)).some(entry => entry.id === context.actor.id) || !await live(wait)) continue;
-        const decision = await shown(wait);
+        if (wait.state === "pending" && !wait.inbox?.waiting) continue;
+        const approvers = await approversOf(wait);
+        if (!approvers.some(entry => entry.id === context.actor.id)) continue;
+        const decision = shown(wait, approvers, wait.inbox?.name);
         if (decision.state !== state) continue;
         found.push(decision);
         if (found.length >= limit) break;
@@ -306,7 +307,9 @@ export function startDurable(options: DurableOptions) {
       const by = { id: context.actor.id, name: context.actor.name, ...(context.actor.agent ? { agent: { id: context.actor.agent.id, name: context.actor.agent.name } } : {}) };
       const body = { approved, ...(review && { version: review.version, owner: review.owner }), ...(note?.trim() ? { note: note.trim() } : {}) };
       if (!await settle(wait, "received", context, body, by)) throw new WorkspaceError("conflict", "Someone answered this decision first.");
-      return shown((await repository.wait(context.workspace, id))!);
+      const saved = (await repository.wait(context.workspace, id))!;
+      const flow = await repository.documentFlow(saved.workspace, saved.flow);
+      return shown(saved, await approversOf(saved), flow?.name);
     }),
   ];
 

@@ -39,6 +39,7 @@ export function sqliteCalendar(database: SqliteDatabase): CalendarRepository {
   const removeEventResources = sql("DELETE FROM calendar_event_resources WHERE workspace_id = ? AND event_id = ?");
   const addEventResource = sql("INSERT INTO calendar_event_resources (workspace_id, event_id, resource_id, status) VALUES (?, ?, ?, ?) ON CONFLICT (workspace_id, event_id, resource_id) DO UPDATE SET status = excluded.status");
   const removeEvent = sql("DELETE FROM calendar_events WHERE workspace_id = ? AND id = ?");
+  const selectedBuildings = sql("SELECT * FROM calendar_buildings WHERE workspace_id = ? AND id IN (SELECT value FROM json_each(?)) ORDER BY name, id");
   const listBuildings = sql("SELECT * FROM calendar_buildings WHERE workspace_id = ? ORDER BY name, id");
   const oneBuilding = sql("SELECT * FROM calendar_buildings WHERE workspace_id = ? AND id = ?");
   const putBuildingSql = sql(`INSERT INTO calendar_buildings (workspace_id, id, name, description, floors, address, version, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -46,6 +47,7 @@ export function sqliteCalendar(database: SqliteDatabase): CalendarRepository {
   const clearBuildingResources = sql("UPDATE calendar_resources SET building_id = NULL WHERE workspace_id = ? AND building_id = ?");
   const clearBuildingWorkLocations = sql("UPDATE calendar_work_locations SET kind = 'office', building_id = NULL WHERE workspace_id = ? AND building_id = ?");
   const removeBuildingSql = sql("DELETE FROM calendar_buildings WHERE workspace_id = ? AND id = ?");
+  const selectedResources = sql("SELECT * FROM calendar_resources WHERE workspace_id = ? AND id IN (SELECT value FROM json_each(?)) ORDER BY kind, name, id");
   const listResources = sql("SELECT * FROM calendar_resources WHERE workspace_id = ? ORDER BY kind, name, id");
   const oneResource = sql("SELECT * FROM calendar_resources WHERE workspace_id = ? AND id = ?");
   const putResourceSql = sql(`INSERT INTO calendar_resources (workspace_id, id, kind, name, building_id, floor, capacity, features, description, active, version, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -139,7 +141,7 @@ export function sqliteCalendar(database: SqliteDatabase): CalendarRepository {
     addBusinessCalendarVersion: (entry) => addVersion.run(...businessCalendarVersionValues(entry)).changes > 0,
     businessCalendarVersion: (workspace, id, number) => { const row = version.get(workspace, id, number) as BusinessCalendarVersionRow | undefined; return row && businessCalendarVersionRow(row); },
     businessCalendarVersions: (workspace, id) => (versions.all(workspace, id) as BusinessCalendarVersionRow[]).map(businessCalendarVersionRow),
-    buildings: (workspace) => (listBuildings.all(workspace) as BuildingRow[]).map(buildingRow),
+    buildings: (workspace, ids) => ((ids ? selectedBuildings.all(workspace, JSON.stringify(ids)) : listBuildings.all(workspace)) as BuildingRow[]).map(buildingRow),
     building: (workspace, id) => { const row = oneBuilding.get(workspace, id) as BuildingRow | undefined; return row && buildingRow(row); },
     putBuilding: (entry) => void putBuildingSql.run(...buildingValues(entry)),
     removeBuilding: (workspace, id) => {
@@ -147,7 +149,7 @@ export function sqliteCalendar(database: SqliteDatabase): CalendarRepository {
       clearBuildingResources.run(workspace, id);
       removeBuildingSql.run(workspace, id);
     },
-    resources: (workspace) => (listResources.all(workspace) as ResourceRow[]).map(resourceRow),
+    resources: (workspace, ids) => ((ids ? selectedResources.all(workspace, JSON.stringify(ids)) : listResources.all(workspace)) as ResourceRow[]).map(resourceRow),
     resource: (workspace, id) => { const row = oneResource.get(workspace, id) as ResourceRow | undefined; return row && resourceRow(row); },
     putResource: (entry) => void putResourceSql.run(...resourceValues(entry)),
     removeResource: (workspace, id) => {

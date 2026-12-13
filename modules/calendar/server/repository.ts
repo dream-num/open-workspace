@@ -303,13 +303,13 @@ export interface CalendarRepository {
   atomically<T>(change: (store: CalendarRepository) => Promise<T>): Promise<T>;
 
   /** Organization buildings for conference rooms and working locations (BP34). */
-  buildings(workspace: string): Promise<BuildingRecord[]>;
+  buildings(workspace: string, ids?: string[]): Promise<BuildingRecord[]>;
   building(workspace: string, id: string): Promise<BuildingRecord | undefined>;
   putBuilding(building: BuildingRecord): Promise<void>;
   removeBuilding(workspace: string, id: string): Promise<void>;
 
   /** Organization bookable conference rooms and equipment resources (BP34). */
-  resources(workspace: string): Promise<ResourceRecord[]>;
+  resources(workspace: string, ids?: string[]): Promise<ResourceRecord[]>;
   resource(workspace: string, id: string): Promise<ResourceRecord | undefined>;
   putResource(resource: ResourceRecord): Promise<void>;
   removeResource(workspace: string, id: string): Promise<void>;

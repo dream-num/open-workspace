@@ -273,8 +273,8 @@ export interface FilesRepository {
   taken(ids: string[]): Promise<string[]>;
   /** Removes an organization's entries, what is stored of their content and everyone's marks on them. */
   remove(workspace: string, ids: string[]): Promise<void>;
-  /** A person's marks on the files of an organization, by file. */
-  marks(workspace: string, user: string): Promise<Record<string, FileMark>>;
+  /** A person's marks, optionally limited to the requested files. */
+  marks(workspace: string, user: string, fileIds?: readonly string[]): Promise<Record<string, FileMark>>;
   /** Sets what is given of a person's mark on a file, which must be the organization's. */
   putMark(workspace: string, user: string, file: string, mark: FileMark): Promise<void>;
   /** A file's content, when the file is the organization's. */
@@ -372,6 +372,8 @@ export interface FilesRepository {
   /** Classification labels attached to one file or all files in the organization. */
   fileLabels(workspace: string, fileId: string): Promise<StoredFileLabel[]>;
   allFileLabels(workspace: string): Promise<StoredFileLabel[]>;
+  /** Active policy rules in label order, optionally scoped to part of the catalog. */
+  fileLabelRules(workspace: string, fileIds?: readonly string[]): Promise<(Pick<LabelDefinition, "name" | "rules"> & { fileId: string })[]>;
   putFileLabel(workspace: string, record: StoredFileLabel): Promise<void>;
   removeFileLabel(workspace: string, fileId: string, labelId: string): Promise<boolean>;
   /** Exact byte size per file_id in file_contents (bytes size or UTF-8 snapshot length), for pooled storage accounting. */
@@ -393,6 +395,8 @@ export interface FilesRepository {
   /** Drive file versions, locks, approval requests, steps and immutable history (BP55 Step 1). */
   fileVersions(workspace: string, fileId: string): Promise<StoredFileVersion[]>;
   latestFileVersion(workspace: string, fileId: string): Promise<StoredFileVersion | undefined>;
+  /** Author of the highest numbered version of each requested file that has one. */
+  latestFileEditors(workspace: string, fileIds: readonly string[]): Promise<Map<string, string>>;
   putFileVersion(workspace: string, version: StoredFileVersion): Promise<void>;
   fileLock(workspace: string, fileId: string): Promise<StoredFileLock | undefined>;
   allLockedFiles(workspace: string): Promise<StoredFileLock[]>;

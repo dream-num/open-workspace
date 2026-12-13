@@ -171,6 +171,13 @@ export function automationRepositoryContract(name: string, make: () => Automatio
       step("/do/2/send", 3, { name: "send", state: "waiting", confirm: true }),
     ]);
     assert.deepEqual(await store.steps("r9"), []);
+
+    const assignments = [1, 2, 3].map(i => step(`/do/${i}/copy`, i, { run: "r2", name: "copy", output: { index: i } }));
+    await store.putSteps([]);
+    await store.putSteps(assignments.slice(0, 2));
+    await store.putSteps(assignments);
+    assert.deepEqual(await store.steps("r2"), assignments, "a replayed group keeps one history record per step");
+    assert.equal((await store.steps("r1")).length, 3);
   });
   const connection = (id: string, change: Partial<Connection> = {}): Connection => ({
     id, workspace: "default", name: `Service ${id}`, address: "https://erp.example.com/api", proof: { kind: "key", header: "X-Api-Key" }, secretRef: "secret:00000000-0000-4000-8000-000000000001",
@@ -242,6 +249,35 @@ export function automationRepositoryContract(name: string, make: () => Automatio
     assert.deepEqual(await store.steps("r1"), [step]);
   });
 
+  test(`${name}: a decision page filters reviewers before its limit and retains live announcement candidates`, async () => {
+    const store = await make();
+    const wait = (id: string, change: Partial<RunWait> = {}): RunWait => ({
+      id, workspace: "default", run: "r1", flow: "d1", step: id, kind: "decision", state: "pending",
+      createdAt: 100, until: 500, approvers: [{ id: "ada" }, { id: "bob" }], ...change,
+    });
+    await store.addWait(wait("a"));
+    await store.addWait(wait("zero", { message: "Review\u0000budget", state: "expired" }));
+    await store.addWait(wait("b", { announcement: "digest", approvers: [] }));
+    await store.addWait(wait("c", { approvers: [{ id: "bobby", name: "bob" }] }));
+    const longId = "reviewer".repeat(1250);
+    await store.addWait(wait("long", { approvers: [{ id: longId }] }));
+    assert.equal((await store.waits("default", { kind: "decision", state: "pending", reviewer: longId, limit: 1 }))[0].id, "long");
+    await store.addWait(wait("d", { workspace: "other" }));
+    const filter = { kind: "decision", state: "pending", reviewer: "bob", limit: 1 } as const;
+    const page = await store.waits("default", filter);
+    assert.deepEqual(page[0].inbox, { waiting: false });
+    await store.putDocumentFlow(documentFlow("d1"));
+    await store.addDocumentRun(documentRun("r1", { state: "waiting" }));
+    assert.deepEqual((await store.waits("default", filter))[0].inbox, { waiting: true, name: "Flow d1" });
+    assert.deepEqual((await store.waits("other", filter))[0].inbox, { waiting: false });
+    assert.deepEqual((await store.waits("default", { ...filter, state: "expired" })).map(row => row.id), ["zero"]);
+    assert.deepEqual(page.map(row => row.id), ["b"]);
+    assert.deepEqual((await store.waits("default", { ...filter, before: { at: 100, id: "b" } })).map(row => row.id), ["a"]);
+    await store.settleWait("a", "received", 200, { approved: true });
+    assert.deepEqual((await store.waits("default", { ...filter, state: "received" })).map(row => row.id), ["a"]);
+    assert.deepEqual(await store.waits("default", { ...filter, before: { at: 100, id: "b" } }), []);
+  });
+
   test(`${name}: what the steps of durable runs wait for is kept once per step, found by kind and event, and ends once (F3, EVT-04)`, async () => {
     const store = await make();
     const hold = (id: string, change: Partial<RunWait> = {}): RunWait =>
@@ -265,6 +301,18 @@ export function automationRepositoryContract(name: string, make: () => Automatio
     assert.equal(await store.settleWait("w1", "expired", 500), true);
     assert.deepEqual(await store.waitOf("r1", "/do/0/w1"), hold("w1", { state: "expired", settledAt: 500 }));
     assert.deepEqual((await store.waits("default", { state: "pending", limit: 10 })).map((entry) => entry.id), ["w2"]);
+
+    // Ending one run leaves settled requests, other runs and other organizations alone.
+    for (const wait of [hold("pending"), hold("received"), hold("later", { run: "r2" }), hold("elsewhere", { workspace: "other" })]) {
+      await store.addWait({ ...wait, kind: "request" });
+    }
+    await store.settleWait("received", "received", 510);
+    await store.atomically("default", tx => tx.cancelRequestWaits("default", "r1", 520));
+    assert.deepEqual(await store.wait("default", "pending"), hold("pending", { kind: "request", state: "cancelled", settledAt: 520 }));
+    assert.equal((await store.wait("default", "received"))?.state, "received");
+    assert.equal((await store.wait("default", "later"))?.state, "pending");
+    assert.equal((await store.wait("other", "elsewhere"))?.state, "pending");
+    assert.deepEqual(await store.wait("default", "w2"), listen);
 
     // A step keeps what it waits for and the failure its catch took; an organization's flow keeps whom it runs as and who chose that.
     const step: StepRecord = { run: "r1", key: "/do/1/approve", position: 2, pointer: "/do/1/approve", name: "approve", iteration: [], state: "waiting", attempt: 1,

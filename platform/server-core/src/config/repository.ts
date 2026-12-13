@@ -42,6 +42,8 @@ export function placePairs(places: ConfigPlaces): [string, string][] {
 }
 
 export interface ConfigRepository {
+  /** Read a consistent set of settings and memberships alongside other readers, when supported. */
+  readSnapshot?<T>(read: (store: Pick<ConfigRepository, "listAt" | "listExceptionOrders">) => Promise<T>): Promise<T>;
   /** Every value kept at one place. */
   list(scope: ConfigScope, scopeId: string): Promise<StoredSetting[]>;
   /** Read the supplied places together in a single database snapshot. */

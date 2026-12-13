@@ -494,6 +494,28 @@ export const automationMigrations: Migration[] = [
     sqlite: connectionUsageTable("INTEGER"),
     postgres: connectionUsageTable("BIGINT"),
   },
+  {
+    id: 848,
+    name: "decision inbox candidates by reviewer and ordered waits",
+    sqlite: "CREATE INDEX automation_waits_page ON automation_waits (workspace_id, kind, state, created_at DESC, id DESC);",
+    // Index each reviewer immediately so every inbox read avoids a scan of the pending GIN list.
+    // Announcements resolve reviewers at read time. Keep unrepresentable JSON escapes in the candidate set too:
+    // PostgreSQL jsonb rejects escaped NULs in otherwise valid messages stored as text.
+    postgres: `
+      CREATE FUNCTION automation_wait_reviewers(details text) RETURNS text[]
+      LANGUAGE plpgsql IMMUTABLE STRICT AS $$
+      DECLARE data jsonb;
+      BEGIN
+        data := details::jsonb;
+        IF data ? 'announcement' THEN RETURN ARRAY['dynamic']; END IF;
+        -- Bound index keys even for long external identifiers. The service checks the full reviewer id.
+        RETURN ARRAY(SELECT 'person:' || left(person ->> 'id', 128) FROM jsonb_array_elements(data -> 'approvers') person);
+      EXCEPTION WHEN untranslatable_character OR invalid_text_representation OR invalid_parameter_value OR numeric_value_out_of_range THEN
+        RETURN ARRAY['dynamic'];
+      END $$;
+      CREATE INDEX automation_waits_reviewers ON automation_waits USING gin (automation_wait_reviewers(details)) WITH (fastupdate = off) WHERE kind = 'decision';
+    `,
+  },
 ];
 
 export interface MentionTaskRow { id: string; workspace_id: string; message_id: string; connector_id: string; sequence: number | string; body: string }
@@ -651,7 +673,15 @@ export const callbackRow = (row: CallbackRow): CallbackWait => {
   };
 };
 
+/** Enrich only the bounded reviewer page. A missing run cannot have a live decision. */
+export const inboxPageSql = (page: string) => `
+  SELECT w.*, r.state AS run_state, f.name AS flow_name FROM (${page}) w
+  LEFT JOIN automation_document_runs r ON r.workspace_id = w.workspace_id AND r.id = w.run_id
+  LEFT JOIN automation_documents f ON f.workspace_id = w.workspace_id AND f.id = w.flow_id
+  ORDER BY w.created_at DESC, w.id DESC`;
+
 export interface WaitRow {
+  run_state?: string | null; flow_name?: string | null;
   id: string; workspace_id: string; run_id: string; flow_id: string; step_key: string; kind: string; state: string; created_at: number | string; until_at: number | string;
   event_type: string | null; details: string | null; body: string | null; settled_at: number | string | null; settled_by: string | null;
 }
@@ -662,11 +692,12 @@ export const waitValues = (wait: RunWait) => {
   return [wait.id, wait.workspace, wait.run, wait.flow, wait.step, wait.kind, wait.state, wait.createdAt, wait.until, wait.eventType ?? null,
     Object.keys(details).length ? JSON.stringify(details) : null, json(wait.body), wait.settledAt ?? null, json(wait.settledBy)];
 };
-export const waitRow = (row: WaitRow): RunWait => {
+export const waitRow = (row: WaitRow): RunWait & { inbox?: { waiting: boolean; name?: string } } => {
   const details = parsed<WaitDetails>(row.details) ?? {};
   const settledAt = number(row.settled_at);
   const settledBy = parsed<RunWait["settledBy"]>(row.settled_by);
   return {
+    ...(row.run_state !== undefined ? { inbox: { waiting: row.run_state === "waiting", ...(row.flow_name != null ? { name: row.flow_name } : {}) } } : {}),
     id: row.id, workspace: row.workspace_id, run: row.run_id, flow: row.flow_id, step: row.step_key, kind: row.kind as RunWait["kind"], state: row.state as RunWait["state"],
     createdAt: Number(row.created_at), until: Number(row.until_at), ...(row.event_type !== null ? { eventType: row.event_type } : {}), ...details,
     ...(row.body !== null ? { body: JSON.parse(row.body) } : {}), ...(settledAt !== undefined ? { settledAt } : {}), ...(settledBy ? { settledBy } : {}),

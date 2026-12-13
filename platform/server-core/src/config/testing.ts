@@ -34,6 +34,8 @@ export function configRepositoryContract(name: string, make: () => ConfigReposit
     const rows = await store.listAt({ organization: "org", installation: "desk", user: "person" });
     assert.deepEqual(rows.sort((a, b) => a.scope.localeCompare(b.scope)), [install, org, person]);
     assert.deepEqual(await store.listAt({ user: "person" }), [person]);
+    assert.deepEqual(await store.listAt({ user: ["person", "person", "absent", "another"] }), [person]);
+    assert.deepEqual(await store.listAt({ user: ["person", "person"] }), [person]);
     assert.deepEqual(await store.listAt({}), []);
   });
 

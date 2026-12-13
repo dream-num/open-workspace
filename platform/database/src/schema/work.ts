@@ -202,6 +202,12 @@ export const workMigrations: Migration[] = [{
     ALTER TABLE requests ADD COLUMN required_approvals INTEGER NOT NULL DEFAULT 1;
     ALTER TABLE requests ADD COLUMN approvals_json TEXT NOT NULL DEFAULT '[]';
   `,
+}, {
+  // Metrics count pending events and find their oldest timestamp. Keep the larger envelope out of this scan.
+  id: 849,
+  name: "pending event timestamps for outbox statistics",
+  sqlite: "CREATE INDEX outbox_pending_age ON outbox (dispatched_at, created_at) WHERE dispatched_at IS NULL;",
+  postgres: "CREATE INDEX outbox_pending_age ON outbox (created_at) WHERE dispatched_at IS NULL;",
 }];
 
 function requests(big: string) {

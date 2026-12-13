@@ -84,6 +84,10 @@ Decision briefs request one-hop entity expansion when checking for conflicting f
 - **Lineage & independent counting:** Cycle-safe ancestor traversal resolves every restatement to its independent root origin(s), groups appearances under `"same source"`, and counts confirmations/positions strictly once per independent root origin.
 - **Fail-closed live source-rights redaction:** Every read re-checks both decision read access and live read access to the cited source (plus any unreadable ancestor in a restatement's lineage chain). Unreadable sources return a redacted stub (`redacted: true`, anchor resource kind + `"A cited <kind> is restricted"`) stripping `quote`, `summary`, `conditions`, and sensitive metadata.
 
+## Reading a page
+
+The owner view applies the caller's id in the repository before pagination, using the existing workspace and owner index. The service still enforces visibility and the requested role. Only the returned page needs its options, versions, materials and actions. Each collection is read once for those decision ids and grouped by decision. Material and task access checks run for the viewer before returning any details. Overview requests skip these collections.
+
 ## Open
 
 - `BP74`: full RACI/DACI decision rights evaluation in `modules/authorization` and per-type `agentDecision` (`with_review` / bounded `without_review`).

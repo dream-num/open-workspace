@@ -1,3 +1,4 @@
+import type { Subject } from "@open-workspace/core/access";
 import type { AccessRepository } from "@open-workspace/authorization-server/repository";
 import {
   administeredColumns, grantRow, partColumns, partRow, protectedPlaceRow, settingRow, subjectColumns, type GrantDbRow, type PartDbRow, type ProtectedPlaceDbRow, type SettingDbRow,
@@ -8,6 +9,13 @@ export function postgresAccess(database: PostgresDatabase): AccessRepository {
   const store = repositoryOf<AccessRepository>(database, {
     grants: async (on, workspace, type, resources) => (await on.query<GrantDbRow>(
       "SELECT * FROM grants WHERE workspace_id = $1 AND resource_type = $2 AND resource_id = ANY($3) ORDER BY granted_at, subject_kind, subject_id", [workspace, type, resources])).rows.map(grantRow),
+    async grantedKinds(on, workspace, type, kinds) {
+      // One bounded index probe per registered kind, even when a workspace has millions of grants.
+      const rows = await on.query<{ kind: Subject["kind"] }>(`SELECT kind FROM unnest($3::text[]) AS candidate(kind)
+        WHERE (SELECT 1 FROM grants WHERE workspace_id = $1 AND resource_type = $2 AND subject_kind = candidate.kind LIMIT 1) IS NOT NULL`,
+      [workspace, type, kinds]);
+      return rows.rows.map(row => row.kind);
+    },
     async granted(on, workspace, type, subjects) {
       if (!subjects.length) return [];
       const values: unknown[] = [workspace, type];

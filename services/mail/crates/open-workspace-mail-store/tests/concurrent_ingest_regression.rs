@@ -66,6 +66,51 @@ async fn assert_counts(store: &MailStore, folders: &[&FolderRecord], total: i64,
     }
 }
 
+async fn assert_thread_stats(store: &MailStore) {
+    // Compare the materialized counts and dates with the messages after each
+    // write. A rolled-back insert must not leave an empty thread either.
+    let sql = "SELECT COUNT(*) FROM mail_threads t WHERE t.message_count = 0
+        OR t.message_count <> (SELECT COUNT(*) FROM mail_messages m WHERE m.thread_id = t.id)
+        OR t.last_received_at <> (SELECT MAX(m.received_at) FROM mail_messages m WHERE m.thread_id = t.id)";
+    let mismatches: i64 = match store.db() {
+        DbPool::Sqlite(pool) => sqlx::query_scalar(sql).fetch_one(pool).await.unwrap(),
+        DbPool::Postgres(pool) => sqlx::query_scalar(sql).fetch_one(pool).await.unwrap(),
+    };
+    assert_eq!(mismatches, 0, "thread metadata must match its messages");
+}
+
+async fn assert_thread_merge(store: &MailStore, mut input: IngestMessageInput) {
+    input.idempotency_key = None;
+    input.label_ids.clear();
+    let mut threads = Vec::new();
+    // Deliver a reply before its parent, then bridge two existing threads.
+    // The final reply has the oldest date and must not move the thread back.
+    for (id, refs, offset) in [
+        ("reply", "<parent@ext.test>", 30),
+        ("other", "", 20),
+        ("parent", "", 10),
+        ("bridge", "<parent@ext.test> <other@ext.test>", 0),
+    ] {
+        input.raw_bytes = format!(
+            "From: sender@ext.test\r\nMessage-ID: <{id}@ext.test>\r\nSubject: {id}\r\nReferences: {refs}\r\n\r\nBody\r\n"
+        ).into_bytes();
+        input.received_at = 1_700_000_000_000 + offset;
+        let added = store.ingest_message(input.clone()).await.unwrap();
+        assert!(!added.duplicate);
+        threads.push(added.thread_id);
+        assert_thread_stats(store).await;
+    }
+    assert_ne!(threads[0], threads[1]);
+    assert_eq!(threads[0], threads[2]);
+    assert_eq!(threads[0], threads[3]);
+    let merged = store
+        .get_thread("ws-1", &input.mailbox_id, &threads[0], false)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(merged.messages.len(), 4);
+}
+
 async fn assert_concurrent_ingest_idempotent(
     store: Arc<MailStore>,
     mailbox_id: &str,
@@ -165,7 +210,8 @@ async fn assert_concurrent_ingest_idempotent(
     assert_counts(&store, &folders, 1, 1).await;
     assert_blob_refs(&store).await;
     input.label_ids.pop();
-    let added = store.ingest_message(input).await.unwrap();
+    assert_thread_stats(&store).await;
+    let added = store.ingest_message(input.clone()).await.unwrap();
     assert_eq!(added.imap_uid, inbox.next_uid + 1);
     assert_blob_refs(&store).await;
     assert_counts(&store, &folders, 2, 1).await;
@@ -196,6 +242,7 @@ async fn assert_concurrent_ingest_idempotent(
         .await
         .unwrap();
     assert_counts(&store, &folders, 2, 1).await;
+    assert_thread_merge(&store, input).await;
 }
 
 #[tokio::test]

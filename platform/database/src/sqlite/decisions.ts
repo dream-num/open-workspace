@@ -66,7 +66,7 @@ export function sqliteDecisions(database: SqliteDatabase): DecisionsRepository {
     ON CONFLICT (workspace_id, id) DO UPDATE SET
       title = excluded.title, current_version = excluded.current_version, updated_at = excluded.updated_at`);
   const getOption = sql("SELECT * FROM decision_options WHERE workspace_id = ? AND id = ?");
-  const listOptions = sql("SELECT * FROM decision_options WHERE workspace_id = ? AND decision_id = ? ORDER BY created_at ASC, id ASC");
+  const listOptions = sql("SELECT * FROM decision_options WHERE workspace_id = ? AND decision_id IN (SELECT value FROM json_each(?)) ORDER BY created_at ASC, id ASC");
   const deleteOption = sql("DELETE FROM decision_options WHERE workspace_id = ? AND decision_id = ? AND id = ?");
 
   const putOptionVersion = sql(`INSERT INTO decision_option_versions (
@@ -77,7 +77,7 @@ export function sqliteDecisions(database: SqliteDatabase): DecisionsRepository {
       summary = excluded.summary, risks_json = excluded.risks_json, cost = excluded.cost,
       needs_json = excluded.needs_json, closes_at = excluded.closes_at,
       proposed_by_evidence_id = excluded.proposed_by_evidence_id`);
-  const listOptionVersions = sql("SELECT * FROM decision_option_versions WHERE workspace_id = ? AND decision_id = ? ORDER BY version ASC, created_at ASC");
+  const listOptionVersions = sql("SELECT * FROM decision_option_versions WHERE workspace_id = ? AND decision_id IN (SELECT value FROM json_each(?)) ORDER BY version ASC, created_at ASC");
 
   const putMaterial = sql(`INSERT INTO decision_materials (
       id, workspace_id, decision_id, kind, title, pinned_anchor_json, known_at,
@@ -90,7 +90,7 @@ export function sqliteDecisions(database: SqliteDatabase): DecisionsRepository {
       source_resource_id = excluded.source_resource_id, external_record_json = excluded.external_record_json,
       source_path = excluded.source_path, stale = excluded.stale, drift_summary = excluded.drift_summary`);
   const getMaterial = sql("SELECT * FROM decision_materials WHERE workspace_id = ? AND decision_id = ? AND id = ?");
-  const listMaterials = sql("SELECT * FROM decision_materials WHERE workspace_id = ? AND decision_id = ? ORDER BY added_at ASC, id ASC");
+  const listMaterials = sql("SELECT * FROM decision_materials WHERE workspace_id = ? AND decision_id IN (SELECT value FROM json_each(?)) ORDER BY added_at ASC, id ASC");
   const deleteMaterial = sql("DELETE FROM decision_materials WHERE workspace_id = ? AND decision_id = ? AND id = ?");
 
   const putAction = sql(`INSERT INTO decision_actions (
@@ -104,7 +104,7 @@ export function sqliteDecisions(database: SqliteDatabase): DecisionsRepository {
       driver_name = excluded.driver_name, status = excluded.status,
       graded_outcome = excluded.graded_outcome, failure_class = excluded.failure_class,
       correlation_id = excluded.correlation_id, completed_at = excluded.completed_at`);
-  const listActions = sql("SELECT * FROM decision_actions WHERE workspace_id = ? AND decision_id = ? ORDER BY linked_at ASC, id ASC");
+  const listActions = sql("SELECT * FROM decision_actions WHERE workspace_id = ? AND decision_id IN (SELECT value FROM json_each(?)) ORDER BY linked_at ASC, id ASC");
 
   const putSourceLink = sql(`INSERT INTO decision_source_links (
       id, workspace_id, decision_id, source_kind, source_module, source_type, source_id,
@@ -148,6 +148,7 @@ export function sqliteDecisions(database: SqliteDatabase): DecisionsRepository {
     listDecisions: (workspaceId, filter = {}) => {
       const where = ["workspace_id = ?"];
       const params: unknown[] = [workspaceId];
+      if (filter.ownerId !== undefined) { where.push("owner_id = ?"); params.push(filter.ownerId); }
       if (filter.states?.length) {
         where.push(`state IN (${marks(filter.states.length)})`);
         params.push(...filter.states);
@@ -171,13 +172,13 @@ export function sqliteDecisions(database: SqliteDatabase): DecisionsRepository {
       return row ? decisionOptionFromRow(row) : undefined;
     },
     listOptions: (workspaceId, decisionId) =>
-      (listOptions.all(workspaceId, decisionId) as DecisionOptionRow[]).map(decisionOptionFromRow),
+      (listOptions.all(workspaceId, JSON.stringify(typeof decisionId === "string" ? [decisionId] : decisionId)) as DecisionOptionRow[]).map(decisionOptionFromRow),
     deleteOption: (workspaceId, decisionId, optionId) =>
       Number(deleteOption.run(workspaceId, decisionId, optionId).changes) > 0,
 
     putOptionVersion: (version) => { putOptionVersion.run(...decisionOptionVersionValues(version)); },
     listOptionVersions: (workspaceId, decisionId) =>
-      (listOptionVersions.all(workspaceId, decisionId) as DecisionOptionVersionRow[]).map(decisionOptionVersionFromRow),
+      (listOptionVersions.all(workspaceId, JSON.stringify(typeof decisionId === "string" ? [decisionId] : decisionId)) as DecisionOptionVersionRow[]).map(decisionOptionVersionFromRow),
 
     putMaterial: (material) => { putMaterial.run(...decisionMaterialValues(material)); },
     getMaterial: (workspaceId, decisionId, materialId) => {
@@ -185,13 +186,13 @@ export function sqliteDecisions(database: SqliteDatabase): DecisionsRepository {
       return row ? decisionMaterialFromRow(row) : undefined;
     },
     listMaterials: (workspaceId, decisionId) =>
-      (listMaterials.all(workspaceId, decisionId) as DecisionMaterialRow[]).map(decisionMaterialFromRow),
+      (listMaterials.all(workspaceId, JSON.stringify(typeof decisionId === "string" ? [decisionId] : decisionId)) as DecisionMaterialRow[]).map(decisionMaterialFromRow),
     deleteMaterial: (workspaceId, decisionId, materialId) =>
       Number(deleteMaterial.run(workspaceId, decisionId, materialId).changes) > 0,
 
     putAction: (action) => { putAction.run(...decisionActionValues(action)); },
     listActions: (workspaceId, decisionId) =>
-      (listActions.all(workspaceId, decisionId) as DecisionActionRow[]).map(decisionActionFromRow),
+      (listActions.all(workspaceId, JSON.stringify(typeof decisionId === "string" ? [decisionId] : decisionId)) as DecisionActionRow[]).map(decisionActionFromRow),
 
     putSourceLink: (link) => { putSourceLink.run(...decisionSourceLinkValues(link)); },
     getSourceLinkByRef: (workspaceId, sourceType, sourceId) => {

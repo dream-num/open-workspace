@@ -131,6 +131,7 @@ export function memoryAutomation(): AutomationRepository {
       const index = state.steps.findIndex((entry) => entry.run === step.run && entry.key === step.key);
       if (index >= 0) state.steps[index] = copy(step); else state.steps.push(copy(step));
     },
+    async putSteps(steps) { for (const step of steps) await store.putStep(step); },
     async steps(run) { return state.steps.filter((entry) => entry.run === run).sort((left, right) => left.position - right.position).map(copy); },
 
     async connections(workspace) {
@@ -175,15 +176,32 @@ export function memoryAutomation(): AutomationRepository {
     },
     async waitOf(run, step) { const found = [...state.waits.values()].find((entry) => entry.run === run && entry.step === step); return found && copy(found); },
     async wait(workspace, id) { const found = state.waits.get(id); return found?.workspace === workspace ? copy(found) : undefined; },
-    async waits(workspace, { kind, state: wanted, eventType, run, flow, before, limit }) {
-      return [...state.waits.values()].filter((entry) => entry.workspace === workspace && (!kind || entry.kind === kind) && (!wanted || entry.state === wanted) && (!eventType || entry.eventType === eventType) && (!run || entry.run === run) && (!flow || entry.flow === flow) && (!before || entry.createdAt < before.at || (entry.createdAt === before.at && entry.id < before.id)))
-        .sort((left, right) => right.createdAt - left.createdAt || right.id.localeCompare(left.id)).slice(0, limit).map(copy);
+    async waits(workspace, { reviewer, kind, state: wanted, eventType, run, flow, before, limit }) {
+      return [...state.waits.values()]
+        .filter(entry => reviewer === undefined || entry.announcement || entry.approvers?.some(person => person.id === reviewer))
+        .filter((entry) => entry.workspace === workspace && (!kind || entry.kind === kind) && (!wanted || entry.state === wanted) && (!eventType || entry.eventType === eventType) && (!run || entry.run === run) && (!flow || entry.flow === flow) && (!before || entry.createdAt < before.at || (entry.createdAt === before.at && entry.id < before.id)))
+        .sort((left, right) => right.createdAt - left.createdAt || right.id.localeCompare(left.id)).slice(0, limit).map(entry => {
+          if (reviewer === undefined) return copy(entry);
+          const run = state.documentRuns.get(entry.run);
+          const flow = state.documents.get(entry.flow);
+          return { ...copy(entry), inbox: {
+            waiting: run?.workspace === workspace && run.state === "waiting",
+            ...(flow?.workspace === workspace ? { name: flow.name } : {}),
+          } };
+        });
     },
     async settleWait(id, to, at, body, by) {
       const found = state.waits.get(id);
       if (!found || found.state !== "pending") return false;
       state.waits.set(id, { ...found, state: to, settledAt: at, ...(body !== undefined ? { body: copy(body) } : {}), ...(by ? { settledBy: copy(by) } : {}) });
       return true;
+    },
+    async cancelRequestWaits(workspace, run, at) {
+      for (const [id, wait] of state.waits) {
+        if (wait.workspace === workspace && wait.run === run && wait.kind === "request" && wait.state === "pending") {
+          state.waits.set(id, { ...wait, state: "cancelled", settledAt: at });
+        }
+      }
     },
 
     async tableWatch(workspace, flow) { const found = state.watches.get(`${workspace}:${flow}`); return found && copy(found); },
@@ -490,7 +508,8 @@ export function memoryAutomation(): AutomationRepository {
       return pruned;
     },
 
-    async atomically(change) {
+    async atomically<T>(first: string | ((store: AutomationRepository) => Promise<T>), second?: (store: AutomationRepository) => Promise<T>) {
+      const change = typeof first === "string" ? second! : first;
       if (inside.getStore()) return change(store);
       const work = turn.then(() => inside.run(true, async () => {
         const before = structuredClone(state);

@@ -7,7 +7,7 @@ import type { Events } from "@open-workspace/server-core/events";
 import { parseContactsTable } from "@open-workspace/server-core/export-import/contacts-table";
 import type { ContactsImportPort, ContactsImportPortResult } from "@open-workspace/server-core/export-import/ports";
 import { checkedDetails, fold } from "./model.ts";
-import type { ContactsRepository } from "./repository.ts";
+import { contactBook, type ContactsRepository } from "./repository.ts";
 import { readVCards } from "./vcard.ts";
 
 /*
@@ -60,7 +60,7 @@ async function importNormalizedEntries(
     }
   }
 
-  return repository.atomically(async (store) => {
+  return repository.atomically(contactBook(workspace, targetUserId), async (store) => {
     const existingContacts = await store.list(workspace, targetUserId);
     const knownSources = new Set(existingContacts.flatMap((row) => row.sources.filter((s) => s.provider === provider).map((s) => s.id)));
     const existingEmails = new Set(existingContacts.flatMap((row) => row.emails.map(fold)));

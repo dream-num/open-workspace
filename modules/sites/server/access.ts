@@ -1,4 +1,4 @@
-import type { Role } from "@open-workspace/core/access";
+import type { FileCapabilities, Role } from "@open-workspace/core/access";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { ResourceRef } from "@open-workspace/core/resource";
@@ -31,6 +31,18 @@ function fromDraft(capabilities: Awaited<ReturnType<Documents["capabilities"]>>,
   return "viewer";
 }
 
+function placement(id: string, owner: string | undefined, role: Role | undefined): Placement {
+  return { owner: owner ?? "", parents: [], boundary: { id, ...(role ? { role } : {}), actions: { delete: false, trash: false, move: false } } };
+}
+
+function rights(canEdit: boolean, published: FileCapabilities | undefined): SiteAccess | undefined {
+  if (!published?.canRead && !canEdit) return undefined;
+  return {
+    canEdit, canView: Boolean(published?.canRead), canPublish: Boolean(published?.canRead && published.canEdit),
+    canShare: Boolean(published?.canRead && published.canShare), canManage: Boolean(published?.canRead && published.canManageAccess),
+  };
+}
+
 export function siteAccess(documents: Documents, authorization: Authorization, repository: SitesRepository) {
   /** The Site's Drive file, whoever may see it, when it is a Site that is not in Trash. */
   async function entryOf(workspace: string, id: string) {
@@ -51,7 +63,7 @@ export function siteAccess(documents: Documents, authorization: Authorization, r
         const draft = context.actor.kind === "system" ? undefined : await authorization.check(context, { workspace, type: "drive.file", id }, "read")
           .then((reach) => reach.capabilities, () => undefined);
         const role = fromDraft(draft, project?.editorsPublish ?? false);
-        placed.set(id, { owner: entry.accessOwner ?? "", parents: [], boundary: { id, ...(role ? { role } : {}), actions: { delete: false, trash: false, move: false } } });
+        placed.set(id, placement(id, entry.accessOwner, role));
       }
       return placed;
     },
@@ -61,8 +73,31 @@ export function siteAccess(documents: Documents, authorization: Authorization, r
   const may = (context: ExecutionContext, id: string, action: "read" | "edit" | "share" | "manage_access") =>
     authorization.check(context, siteRef(context.workspace, id), action).then(() => true, () => false);
 
+  /** A single catalog read supplies the entry, draft rights and inherited publication role. */
+  async function describe(context: ExecutionContext, id: string) {
+    const { workspace } = context;
+    if (!documents.inspectAccess) {
+      const entry = await entryOf(workspace, id);
+      if (!entry) return undefined;
+      const [draft, published] = await Promise.all([
+        documents.capabilities(callerOf(context), id).catch(() => undefined),
+        authorization.check(context, siteRef(workspace, id), "read").then(reach => reach.capabilities, () => undefined),
+      ]);
+      return { entry, rights: rights(Boolean(draft?.canEdit), published), project: undefined };
+    }
+    const [file, project] = await Promise.all([
+      documents.inspectAccess(callerOf(context), id), repository.project(workspace, id),
+    ]);
+    if (!file || file.entry.kind !== SITE_KIND || file.entry.trashedAt || file.entry.inTrash) return undefined;
+    const role = context.actor.kind === "system" ? undefined : fromDraft(file.inherited, project?.editorsPublish ?? false);
+    const placed = placement(id, file.entry.accessOwner, role);
+    const published = await authorization.reach(context, PUBLISHED_SITE, new Map([[id, placed]]));
+    return { entry: file.entry, rights: rights(file.canEdit, published.get(id)?.capabilities), project };
+  }
+
   return {
     entryOf,
+    describe,
     async navigation(context: ExecutionContext, items: SiteNavigationItem[]): Promise<SiteNavigationItem[]> {
       const visible: SiteNavigationItem[] = [];
       for (const item of items) {
@@ -81,11 +116,7 @@ export function siteAccess(documents: Documents, authorization: Authorization, r
     },
     /** What the caller may do with a Site, or `undefined` when they have no access at all. */
     async of(context: ExecutionContext, id: string): Promise<SiteAccess | undefined> {
-      const draft = await documents.capabilities(callerOf(context), id).catch(() => undefined);
-      const [canView, canPublish, canShare, canManage] = await Promise.all([may(context, id, "read"), may(context, id, "edit"), may(context, id, "share"), may(context, id, "manage_access")]);
-      const canEdit = Boolean(draft?.canEdit);
-      if (!canView && !canEdit) return undefined;
-      return { canEdit, canPublish, canView, canShare, canManage };
+      return (await describe(context, id))?.rights;
     },
     /** Refuses unless the caller may change the draft. */
     async edit(context: ExecutionContext, id: string) {

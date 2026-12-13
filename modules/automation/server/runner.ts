@@ -239,20 +239,29 @@ export function startRunner(options: RunnerOptions) {
 
   const eventOf = (run: DocumentRun) => ({ id: run.id, flow: run.flow, revision: run.revision });
 
-  /** Queues a run that is kept: its task runs it as its actor and preserves validated inbound traceparent across async worker hops. */
-  async function queueIn(store: AutomationRepository, run: DocumentRun, key: string, requester = runContext(run), like?: string) {
+  /** Keep the run and its outbox event before competing for the last queue slot. Admission failure rolls back all three. */
+  async function queueIn(store: AutomationRepository, run: DocumentRun, key: string, requester = runContext(run), options: { start?: boolean; like?: string } = {}) {
     const validatedTraceparent = parseTraceparent(requester.traceparent)?.raw;
+    const queued: DocumentRun = { ...run, task: randomUUID(), state: "queued" };
+    if (options.start) {
+      if (!await store.addDocumentRun(queued)) throw new WorkspaceError("conflict", "That run was started already.");
+    } else {
+      await store.putDocumentRun(queued);
+    }
+    await events.publish(runContext(run, undefined, validatedTraceparent), flowEvents.queued.type, eventOf(queued), { subject: run.id });
     // An organization's run is the service account's work, whoever of its administrators started or resumed it.
     const as = run.actor.kind === "service" ? taskContext(run, undefined, validatedTraceparent) : requester;
     const task = await tasks.enqueue(
       EXECUTE,
       { run: run.id, ...(validatedTraceparent ? { traceparent: validatedTraceparent } : {}) },
       as,
-      { idempotencyKey: key, priority: run.mode === "test" ? "interactive" : "batch", ...(like ? { like } : {}) },
+      { id: queued.task, idempotencyKey: key, priority: run.mode === "test" ? "interactive" : "batch", like: options.like },
     );
-    const queued = { ...run, task: task.id, state: "queued" as const };
-    await store.putDocumentRun(queued);
-    await events.publish(runContext(run, undefined, validatedTraceparent), flowEvents.queued.type, eventOf(queued), { subject: run.id });
+    // A retry under the same key can resolve to a task already kept.
+    if (task.id !== queued.task) {
+      queued.task = task.id;
+      await store.putDocumentRun(queued);
+    }
     return { run: queued, task };
   }
 
@@ -279,58 +288,47 @@ export function startRunner(options: RunnerOptions) {
       const { error: _error, endedAt: _endedAt, reason: _reason, ...rest } = latest;
       // It goes on as its task ran, whoever ended the wait: a run an app started stays the app's, and its next step
       // is asked about as the app's (section 13, item 3 of the agent permissions).
-      return queueIn(store, rest, `${latest.id}:wake:${latest.task}`, runContext(rest), latest.task);
+      return queueIn(store, rest, `${latest.id}:wake:${latest.task}`, runContext(rest), { like: latest.task });
     });
   }
 
   async function start(run: DocumentRun, requester: ExecutionContext) {
-    return repository.atomically(async (store) => {
+    return repository.atomically(run.workspace, async (store) => {
       if (run.mode === "live" && run.actor.kind === "service") {
         const active = await store.documentFlow(run.workspace, run.flow, "share");
         if (run.reviewActivation && (!active?.enabled || active.activeRevision !== run.revision || active.enabledBy?.id !== run.actor.id || active.service?.reviewActivation !== run.reviewActivation))
           throw new WorkspaceError("conflict", "The report delivery changed before the proposal was queued.");
         run = { ...run, reviewActivation: active?.service?.reviewActivation };
       }
-      if (!await store.addDocumentRun(run)) throw new WorkspaceError("conflict", "That run was started already.");
-      return queueIn(store, run, `${run.id}:start`, requester);
+      return queueIn(store, run, `${run.id}:start`, requester, { start: true });
     });
   }
 
-  /** Records how a run of a live flow ended, for the flow's failing and pausing (FLW-032). */
-  async function settle(run: DocumentRun) {
-    // A declined, withdrawn or outdated employee proposal affects that delivery alone.
-    if (run.mode !== "live" || run.reportProposer) return;
-    const limits = await options.limits(run.workspace);
-    await repository.atomically(async (store) => {
-      const flow = await store.documentFlow(run.workspace, run.flow, "update");
-      if (!flow) return;
-      const context = runContext(run, run.id);
-      if (run.state === "done") {
-        if (flow.failing) { const { failing: _failing, ...rest } = flow; await store.putDocumentFlow(rest); }
-        return;
-      }
-      if (run.state !== "failed") return;
-      const at = now();
-      const failing = flow.failing ? { ...flow.failing, runs: flow.failing.runs + 1, ...(run.error ? { error: run.error } : {}) } : { since: at, runs: 1, ...(run.error ? { error: run.error } : {}) };
-      let next: DocumentFlow = { ...flow, failing };
-      // Told once per failing flow, not once per run.
-      if (!flow.failing) {
-        await events.publish(context, flowEvents.failing.type, {
-          id: flow.id, revision: run.revision, owner: (flow.enabledBy ?? flow.owner).id, run: run.id, code: run.error?.code ?? "internal", message: run.error?.message ?? "The run failed.",
-        }, { subject: flow.id });
-      }
-      const byCount = limits.pauseAfterFailedRuns > 0 && failing.runs >= limits.pauseAfterFailedRuns;
-      const byTime = limits.pauseAfterFailingDays > 0 && at - failing.since >= limits.pauseAfterFailingDays * DAY;
-      if (flow.enabled && (byCount || byTime)) {
-        const reason = byCount
-          ? `Paused after ${failing.runs} failed runs in a row. The last failed because: ${run.error?.message ?? "the run failed"}`
-          : `Paused after failing for ${limits.pauseAfterFailingDays} days. The last run failed because: ${run.error?.message ?? "the run failed"}`;
-        next = { ...next, enabled: false, paused: { reason, at } };
-        await events.publish(context, flowEvents.paused.type, { id: flow.id, owner: (flow.enabledBy ?? flow.owner).id, reason }, { subject: flow.id });
-        await events.publish(context, flowEvents.disabled.type, { id: flow.id, revision: flow.activeRevision ?? run.revision }, { subject: flow.id });
-      }
-      await store.putDocumentFlow(next);
-    });
+  /** The failure count and the end of the run must commit in the same order across workers (FLW-032). */
+  async function recordFailure(store: AutomationRepository, run: DocumentRun, limits: Awaited<ReturnType<RunnerOptions["limits"]>>) {
+    const flow = await store.documentFlow(run.workspace, run.flow, "update");
+    if (!flow) return;
+    const context = runContext(run, run.id);
+    const at = now();
+    const failing = flow.failing ? { ...flow.failing, runs: flow.failing.runs + 1, ...(run.error ? { error: run.error } : {}) } : { since: at, runs: 1, ...(run.error ? { error: run.error } : {}) };
+    let next: DocumentFlow = { ...flow, failing };
+    // Told once per failing flow, not once per run.
+    if (!flow.failing) {
+      await events.publish(context, flowEvents.failing.type, {
+        id: flow.id, revision: run.revision, owner: (flow.enabledBy ?? flow.owner).id, run: run.id, code: run.error?.code ?? "internal", message: run.error?.message ?? "The run failed.",
+      }, { subject: flow.id });
+    }
+    const byCount = limits.pauseAfterFailedRuns > 0 && failing.runs >= limits.pauseAfterFailedRuns;
+    const byTime = limits.pauseAfterFailingDays > 0 && at - failing.since >= limits.pauseAfterFailingDays * DAY;
+    if (flow.enabled && (byCount || byTime)) {
+      const reason = byCount
+        ? `Paused after ${failing.runs} failed runs in a row. The last failed because: ${run.error?.message ?? "the run failed"}`
+        : `Paused after failing for ${limits.pauseAfterFailingDays} days. The last run failed because: ${run.error?.message ?? "the run failed"}`;
+      next = { ...next, enabled: false, paused: { reason, at } };
+      await events.publish(context, flowEvents.paused.type, { id: flow.id, owner: (flow.enabledBy ?? flow.owner).id, reason }, { subject: flow.id });
+      await events.publish(context, flowEvents.disabled.type, { id: flow.id, revision: flow.activeRevision ?? run.revision }, { subject: flow.id });
+    }
+    await store.putDocumentFlow(next);
   }
 
   async function end(run: DocumentRun, state: DocumentRun["state"], error?: FlowRunError, wait?: FlowStepWait, awaiting?: FlowStepAwait) {
@@ -339,7 +337,10 @@ export function startRunner(options: RunnerOptions) {
     // A run that waits says what for; schema-drift stops also record paused_schema_drift as their reason.
     const ended: DocumentRun = { ...kept, state, ...(state === "waiting" ? {} : { endedAt: now() }), ...(error ? { error } : {}), ...((state === "waiting" || why === "paused_schema_drift") && why ? { reason: why } : {}) };
     if (!error) delete ended.error;
-    await repository.atomically(async (store) => {
+    // An employee's proposal affects only that delivery. Only failures need the latest pause settings.
+    const trackFailures = run.mode === "live" && !run.reportProposer;
+    const limits = trackFailures && state === "failed" ? await options.limits(run.workspace) : undefined;
+    await repository.atomically(run.workspace, async (store) => {
       await store.putDocumentRun(ended);
       const type = state === "done" ? flowEvents.completed.type : state === "failed" ? flowEvents.failed.type : state === "cancelled" ? flowEvents.cancelled.type : undefined;
       if (type) await events.publish(runContext(run, run.id), type, eventOf(ended), { subject: run.id });
@@ -347,7 +348,7 @@ export function startRunner(options: RunnerOptions) {
       // A run that ended waits for no request any more: what its steps waited for is settled with it, since nothing
       // else ends a request's wait but the request's decision, which a run that ended no longer needs.
       if (state === "done" || state === "failed" || state === "cancelled") {
-        for (const wait of await store.waits(run.workspace, { kind: "request", state: "pending", run: run.id, limit: 500 })) await store.settleWait(wait.id, "cancelled", now());
+        await store.cancelRequestWaits(run.workspace, run.id, now());
       }
       if (state === "waiting" && awaiting) {
         await events.publish(runContext(run, run.id), durableEvents.awaiting.type, {
@@ -355,8 +356,15 @@ export function startRunner(options: RunnerOptions) {
           ...(awaiting.request ? { request: awaiting.request } : {}),
         }, { subject: run.id });
       }
+      if (limits) await recordFailure(store, ended, limits);
+      else if (trackFailures && state === "done") {
+        const flow = await store.documentFlow(run.workspace, run.flow, "update");
+        if (flow?.failing) {
+          const { failing: _failing, ...rest } = flow;
+          await store.putDocumentFlow(rest);
+        }
+      }
     });
-    await settle(ended);
     if (["done", "failed", "cancelled"].includes(state)) {
       await options.audit?.add({
         id: randomUUID(),
@@ -451,7 +459,7 @@ export function startRunner(options: RunnerOptions) {
         return { state: (await end(kept, "failed", { code: "unauthenticated", message: refused, hint: `An administrator can turn ${kept.actor.name} on again in Admin › Security, or turn the flow on as another account; then resume the run.` })).state };
       }
       let run: DocumentRun = { ...kept, state: "running", task: task.id };
-      await repository.atomically(async (store) => {
+      await repository.atomically(run.workspace, async (store) => {
         await store.putDocumentRun(run);
         if (kept.state === "queued") await events.publish(runContext(run, run.id), flowEvents.started.type, eventOf(run), { subject: run.id });
       });
@@ -543,6 +551,12 @@ export function startRunner(options: RunnerOptions) {
         }
       };
       const keyOf = (pointer: string, iteration: number[]) => iteration.length ? `${pointer}#${iteration.join(".")}` : pointer;
+      // A set only computes values from the run. A restart can recompute an uncommitted group.
+      // Persist it before any other kind of step, before leaving a list and on errors.
+      const assignments: StepRecord[] = [];
+      async function flushAssignments() {
+        if (assignments.length) await repository.putSteps(assignments.splice(0));
+      }
       const record = async (step: StepRecord) => { recorded.set(step.key, step); await repository.putStep(step); };
       const fresh = (key: string, pointer: string, name: string, iteration: number[]): StepRecord => {
         const found = recorded.get(key);
@@ -557,6 +571,11 @@ export function startRunner(options: RunnerOptions) {
       };
 
       async function sequence(list: FlowTasks, at: string, variables: Record<string, unknown>, iteration: number[]): Promise<"next" | "end"> {
+        try { return await walkList(list, at, variables, iteration); }
+        finally { await flushAssignments(); }
+      }
+
+      async function walkList(list: FlowTasks, at: string, variables: Record<string, unknown>, iteration: number[]): Promise<"next" | "end"> {
         let index = 0;
         let jumps = 0;
         while (index < list.length) {
@@ -586,6 +605,7 @@ export function startRunner(options: RunnerOptions) {
               !await options.acceptsChat?.(runContext(run), definition, trigger))
             throw new Stop("failed", fail("forbidden", "This linked chat source is no longer available to the flow."));
           const [name, task] = entryOf(list[index]);
+          if (assignments.length && (!("set" in task) || task.if !== undefined)) await flushAssignments();
           const pointer = taskPointer(at, index, name);
           const flow = await one(name, task, pointer, variables, iteration);
           const directive = flow.kind === "goto" ? flow.target : flow.kind === "next" ? task.then : flow.kind;
@@ -665,7 +685,10 @@ export function startRunner(options: RunnerOptions) {
           try { value = resolve((task as { set: unknown }).set, scopeOf(variables, null)); } catch (problem) {
             throw new Stop("failed", fail("invalid_input", `${name} could not work out its values: ${problem instanceof Error ? problem.message : String(problem)}`));
           }
-          await record({ ...fresh(key, pointer, name, iteration), state: "done", attempt: 1, startedAt: now(), durationMs: 0, output: value });
+          const step: StepRecord = { ...fresh(key, pointer, name, iteration), state: "done", attempt: 1, startedAt: now(), durationMs: 0, output: value };
+          recorded.set(key, step);
+          assignments.push(step);
+          if (assignments.length >= 16) await flushAssignments();
           exported(task, value, variables);
           return { kind: "next" };
         }

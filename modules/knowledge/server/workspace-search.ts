@@ -53,15 +53,31 @@ export function workspaceSearch(index: Index, queries: ReadonlyMap<string, Nativ
     return async (module, place) => (!place || place.workspace === workspace) && await enabled(workspace, module, place ? [place] : []);
   }
   type Reopen = (type: string) => Promise<ReadonlyMap<string, NativeKnowledgeHit> | undefined>;
-  async function native(id: string, context: ExecutionContext, reopen?: Reopen) {
+  type Checks = Map<string, Promise<boolean>>;
+  // Only identical organization settings can be shared. Use a new map for each
+  // provider response and each group of concurrent rechecks, never for grants.
+  function placeEnabled(workspace: string, provider: NativeKnowledgeSource, hit: NativeKnowledgeHit, checks?: Checks) {
+    const { module } = provider;
+    const places = hit.places ?? [];
+    if (!checks) return enabled(workspace, module, places);
+    const scope = JSON.stringify([module, hit.resource.type, places]);
+    if (!checks.has(scope)) checks.set(scope, enabled(workspace, module, places));
+    return checks.get(scope)!;
+  }
+  async function moduleEnabled(workspace: string, module: string) {
+    return !(await disabled(workspace)).has(module) && await enabled(workspace, module, []);
+  }
+  async function native(id: string, context: ExecutionContext, group?: { reopen: Reopen; modules: Checks; places: Checks }) {
     const [resource, key] = unpack("knowledge.source", id.slice(7), missing) as [ResourceRef, string];
     const provider = queries.get(resource.type);
-    if (resource.workspace !== context.workspace || !provider || (await disabled(context.workspace)).has(provider.module) ||
-      !await enabled(context.workspace, provider.module, [])) throw missing();
-    const page = await reopen?.(resource.type);
+    if (resource.workspace !== context.workspace || !provider) throw missing();
+    const active = group?.modules.get(provider.module) ?? moduleEnabled(context.workspace, provider.module);
+    group?.modules.set(provider.module, active);
+    if (!await active) throw missing();
+    const page = await group?.reopen(resource.type);
     const hit = page ? page.get(id) : await provider.get(context, resource, key, allowed(context.workspace));
     if (!hit || !valid(hit, context.workspace, resource.type) || hit.key !== key || !samePlace(hit.resource, resource) ||
-      !await enabled(context.workspace, provider.module, hit.places ?? [])) throw missing();
+      !await placeEnabled(context.workspace, provider, hit, page ? group?.places : undefined)) throw missing();
     return { hit, provider };
   }
   async function get(id: string, context: ExecutionContext) {
@@ -135,9 +151,10 @@ export function workspaceSearch(index: Index, queries: ReadonlyMap<string, Nativ
         const page = await provider.search(context, request, allowed(workspace));
         if (page.hits.length > count || page.nextCursor !== undefined && page.nextCursor === after) throw new Error("A native source returned an invalid page.");
         const accepted: KnowledgePassage[] = [];
+        const checks: Checks = new Map();
         for (const hit of page.hits) {
           if (!valid(hit, workspace, type) || !inScope(hit, provider.module, input)) continue;
-          if (!await enabled(workspace, provider.module, hit.places ?? [])) continue;
+          if (!await placeEnabled(workspace, provider, hit, checks)) continue;
           const result = passage(hit);
           if (provider.route?.(input) === "native") indexedIds.set(result.id, passageId(hit.resource, hit.key));
           accepted.push(result);
@@ -190,13 +207,14 @@ export function workspaceSearch(index: Index, queries: ReadonlyMap<string, Nativ
     };
     const reopened: KnowledgePassage[] = [];
     for (let i = 0; i < passages.length; i += 4) {
+      const group = { reopen, modules: new Map<string, Promise<boolean>>(), places: new Map<string, Promise<boolean>>() };
       const batch = await Promise.all(passages.slice(i, i + 4).map(async hit => {
         try {
           if (!hit.id.startsWith("source.")) {
             const fresh = currentLocal.get(hit.id);
             return fresh?.revision === hit.revision ? fresh : undefined;
           }
-          const { hit: fresh, provider } = await native(hit.id, context, reopen);
+          const { hit: fresh, provider } = await native(hit.id, context, group);
           if (fresh.revision !== hit.revision || !inScope(fresh, provider.module, input)) return;
           // An occurrence-specific search can find the very same indexed passage. Keep its stable citation only
           // after both readers authorize it, and preserve the live citation for a different segment time.

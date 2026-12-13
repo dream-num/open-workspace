@@ -80,6 +80,11 @@ test("an unprotected file is not asked about; a protected one is refused to ever
   }
   assert.deepEqual((await authorization.protectedPlaces!("acme", budget)).map((place) => place.id), ["finance"]);
   assert.deepEqual([...await authorization.protectedAmong!("acme", "drive.file", tree)].sort(), ["budget", "finance"]);
+  for (const id of ["budget", "finance", "notes"]) {
+    const one = new Map([[id, tree.get(id)!]]);
+    assert.deepEqual([...await authorization.protectedAmong!("acme", "drive.file", one)], id === "notes" ? [] : [id]);
+    assert.equal((await authorization.protectedAmong!("elsewhere", "drive.file", one)).size, 0);
+  }
 });
 
 test("EAT-03: the key's standing is asked at each check, so a revocation ends an open connection's next check", async () => {

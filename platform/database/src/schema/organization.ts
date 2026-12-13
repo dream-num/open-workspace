@@ -984,3 +984,11 @@ export const orgRoleConflictRow = (row: OrgRoleConflictRow): OrganizationRoleCon
   createdAt: Number(row.created_at),
   createdBy: row.created_by,
 });
+
+/** Resolve a single member's authorization subjects without enumerating departments or unrelated holders. */
+export const activeOrgRoleIdsSql = (engine: "sqlite" | "postgres") => `
+  SELECT DISTINCT h.role_id FROM workspace_org_role_holders h
+  JOIN memberships m ON m.workspace_id = h.workspace_id AND m.user_id = h.user_id
+  LEFT JOIN workspace_departments d ON d.workspace_id = h.workspace_id AND d.id = h.department_id
+  WHERE h.workspace_id = ${engine === "postgres" ? "$1" : "?"} AND h.user_id = ${engine === "postgres" ? "$2" : "?"}
+    AND m.state = 'active' AND m.role <> 'guest' AND (h.department_id IS NULL OR d.state = 'active')`;

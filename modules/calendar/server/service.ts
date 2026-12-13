@@ -173,7 +173,11 @@ export function eventCapabilities(options: {
   }
   /** The calendars the caller reads at all: their own, then those shared with or subscribed by them, each with its live level. */
   async function reachable(context: ExecutionContext): Promise<{ calendar: CalendarRecord; level: AccessLevel; subscribed?: boolean }[]> {
-    const own = await repository.calendars(context.workspace, context.actor.id);
+    const [own, subscriptions, sharedIds] = await Promise.all([
+      repository.calendars(context.workspace, context.actor.id),
+      repository.subscriptions(context.workspace, context.actor.id),
+      access.sharedWith(context),
+    ]);
     const found: { calendar: CalendarRecord; level: AccessLevel; subscribed?: boolean }[] = [];
     if (context.actor.kind === "person" && !own.some((entry) => entry.primary)) {
       const primary = await access.calendar(context.workspace, primaryId(context.actor.id));
@@ -181,9 +185,9 @@ export function eventCapabilities(options: {
     }
     for (const calendar of own) found.push({ calendar, level: "manage" });
     const seen = new Set(found.map((entry) => entry.calendar.id));
-    const subscribedIds = new Set((await repository.subscriptions(context.workspace, context.actor.id)).map((s) => s.calendar));
+    const subscribedIds = new Set(subscriptions.map((s) => s.calendar));
     const shared: { calendar: CalendarRecord; level: AccessLevel; subscribed?: boolean }[] = [];
-    for (const id of [...new Set([...await access.sharedWith(context), ...subscribedIds])]) {
+    for (const id of [...new Set([...sharedIds, ...subscribedIds])]) {
       if (seen.has(id)) continue;
       const calendar = await access.calendar(context.workspace, id);
       const level = calendar && await access.level(context, calendar);
@@ -783,7 +787,18 @@ export function eventCapabilities(options: {
       const levels = new Map(reading.map((entry) => [entry.calendar.id, entry.level]));
       const occurrences: OccurrenceView[] = [];
       const seen = new Set<string>();
-      const [allResources, allBuildings] = await Promise.all([repository.resources(context.workspace), repository.buildings(context.workspace)]);
+      const [events, invitations] = await Promise.all([
+        repository.events(context.workspace, [...colors.keys()], from, to),
+        input.calendars ? [] : repository.invitations(context.workspace, context.actor.id, from, to),
+      ]);
+      // A personal week usually has no room bookings. Load only referenced rooms and their buildings.
+      const resourceIds = new Set<string>();
+      for (const record of [...events, ...invitations]) {
+        for (const booking of record.resources ?? []) resourceIds.add(booking.resourceId);
+      }
+      const allResources = resourceIds.size ? await repository.resources(context.workspace, [...resourceIds]) : [];
+      const buildingIds = new Set(allResources.flatMap(resource => resource.buildingId ? [resource.buildingId] : []));
+      const allBuildings = buildingIds.size ? await repository.buildings(context.workspace, [...buildingIds]) : [];
       const resMap = new Map(allResources.map((r) => [r.id, r]));
       const bldMap = new Map(allBuildings.map((b) => [b.id, b]));
       const resolveRes = (record: EventRecord): EventResourceView[] | undefined => {
@@ -829,13 +844,13 @@ export function eventCapabilities(options: {
           }
         }
       }
-      for (const record of await repository.events(context.workspace, [...colors.keys()], from, to)) {
+      for (const record of events) {
         seen.add(record.id);
         collect(record, colors.get(record.calendar)!, { level: levels.get(record.calendar), invited: false });
       }
       if (!input.calendars) {
         const own = reading.find((entry) => entry.calendar.primary && entry.calendar.owner === context.actor.id)?.calendar.color ?? DEFAULT_COLOR;
-        for (const record of await repository.invitations(context.workspace, context.actor.id, from, to)) {
+        for (const record of invitations) {
           if (!seen.has(record.id)) collect(record, own, { level: "read", invited: true });
         }
       }

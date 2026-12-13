@@ -141,10 +141,20 @@ async function checkCrossNodeSync(writer: ImapFlow, reader: ImapFlow) {
     assert.ok(saved && saved.uid);
     ids.push(saved.uid);
   }
-  assert.equal((await reader.mailboxOpen(folder)).exists, 6);
+  const selected = await reader.mailboxOpen(folder);
+  assert.equal(selected.exists, 6);
+  assert.ok(selected.highestModseq);
   await writer.mailboxOpen(folder);
   assert.ok(await writer.messageDelete([ids[0], ids[2]], uid));
   const keep = [ids[1], ids[3]];
+  assert.ok(await writer.messageFlagsAdd([ids[3], ids[5]], ["\\Flagged"], uid));
+  const updates = await reader.fetchAll(keep, { uid: true, flags: true }, { uid: true, changedSince: selected.highestModseq });
+  assert.deepEqual(updates.map((m) => m.uid), [ids[3]]);
+  assert.ok(updates[0].flags?.has("\\Flagged"));
+  // The previous FETCH did not include the last message. Its new flags
+  // must still be visible when addressed by sequence number.
+  const tail = await reader.fetchOne("*", { uid: true, flags: true });
+  assert.ok(tail && tail.uid === ids[5] && tail.flags?.has("\\Flagged"));
   const rows = await reader.fetchAll(keep, { uid: true, envelope: true }, uid);
   assert.deepEqual(rows.map((m) => m.uid), keep);
   assert.deepEqual(rows.map((m) => m.envelope?.subject), ["Cluster 2", "Cluster 4"]);

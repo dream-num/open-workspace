@@ -38,6 +38,7 @@ In the workspace database, in both of its forms, every row with its workspace.
 - A file's id survives renaming and moving. A save names the revision it started from and is refused if the file has moved on.
 - Creating a file gives its creator the manager role on it; in a team Drive that is a grant and not ownership.
 - Trash marks first; cleaning happens later and never removes a version something still refers to.
+- For linked file cards, access checks include the requested files and their ancestors. Only readable, active files enter the batch for personal marks and the last editor. Preview restrictions are read again before showing the cards. If that lookup fails, the cards stay restricted.
 
 ## Mounted files (W11)
 

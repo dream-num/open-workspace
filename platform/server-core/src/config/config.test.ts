@@ -221,6 +221,26 @@ test("only settings that declare the group scope can be set for a named group of
   await assert.rejects(config.change(scoped.key, "group", { group: "sales" }, request), { code: "invalid_input" });
 });
 
+test("personal snapshots skip unrelated memberships, retain revisions and reject unrequested keys", async () => {
+  const repository = memoryConfig();
+  const grouped: ConfigDefinition = { ...sharing, scopes: ["organization", "group", "user"] };
+  const definitions = [theme, grouped];
+  const config = createConfiguration({ definitions, deployment: loadDeployment(definitions, {}), repository,
+    secrets: sealedSecrets(repository, Buffer.alloc(32)),
+    groupsOf: async () => assert.fail("unrelated group lookup"),
+    departmentChainOf: async () => assert.fail("unrelated department lookup"),
+  });
+  const before = await config.snapshot(ada, [theme.key]);
+  await config.change(theme.key, "user", ada, { actor: "ada", value: "dark", expectedVersion: 0 });
+  assert.equal((await before.resolve(theme.key, ada)).value, "light");
+  assert.equal((await before.stored(theme.key, "user", ada)).version, 0);
+  await assert.rejects(before.resolve(grouped.key, ada), /not requested/);
+  await assert.rejects(before.stored(grouped.key, "user", ada), /not requested/);
+  const after = await config.snapshot(ada, [theme.key]);
+  assert.equal((await after.resolve(theme.key, ada)).value, "dark");
+  assert.equal((await after.stored(theme.key, "user", ada)).version, 1);
+});
+
 test("group ceilings intersect before group locks, in a stable membership snapshot", async () => {
   const common = { version: 1, label: "Group rule", description: "A narrowing rule.", narrows: true,
     scopes: ["organization", "group", "user"], effect: "live" } satisfies Partial<ConfigDefinition>;
@@ -245,6 +265,8 @@ test("group ceilings intersect before group locks, in a stable membership snapsh
   await config.change("sample.actions", "group", sales, update("ask"));
   await config.change("sample.actions", "user", member, update("forbid"));
   const snapshot = await config.snapshot(member);
+  const restricted = await config.snapshot(member, ["sample.limit"]);
+  assert.equal((await restricted.resolve("sample.limit", member)).value, 2);
   assert.equal((await snapshot.resolve("sample.limit", member)).value, 2);
   assert.deepEqual((await snapshot.resolve("sample.apps", member)).value, ["Chat"]);
   assert.equal(await config.value("sample.online", member), false);

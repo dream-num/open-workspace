@@ -136,8 +136,9 @@ function calendar(database: PostgresDatabase, reads: string[]) {
     },
     businessCalendarVersions: async (on, workspace, id) =>
       (await on.query<BusinessCalendarVersionRow>("SELECT * FROM calendar_business_calendar_versions WHERE workspace_id = $1 AND calendar_id = $2 ORDER BY version DESC", [workspace, id])).rows.map(businessCalendarVersionRow),
-    buildings: async (on, workspace) =>
-      (await on.query<BuildingRow>("SELECT * FROM calendar_buildings WHERE workspace_id = $1 ORDER BY name, id", [workspace])).rows.map(buildingRow),
+    buildings: async (on, workspace, ids) =>
+      (await on.query<BuildingRow>("SELECT * FROM calendar_buildings WHERE workspace_id = $1" + (ids ? " AND id = ANY($2::text[])" : "") + " ORDER BY name, id",
+        ids ? [workspace, ids] : [workspace])).rows.map(buildingRow),
     async building(on, workspace, id) {
       const row = (await on.query<BuildingRow>("SELECT * FROM calendar_buildings WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0];
       return row && buildingRow(row);
@@ -152,8 +153,9 @@ function calendar(database: PostgresDatabase, reads: string[]) {
       await on.query("UPDATE calendar_resources SET building_id = NULL WHERE workspace_id = $1 AND building_id = $2", [workspace, id]);
       await on.query("DELETE FROM calendar_buildings WHERE workspace_id = $1 AND id = $2", [workspace, id]);
     },
-    resources: async (on, workspace) =>
-      (await on.query<ResourceRow>("SELECT * FROM calendar_resources WHERE workspace_id = $1 ORDER BY kind, name, id", [workspace])).rows.map(resourceRow),
+    resources: async (on, workspace, ids) =>
+      (await on.query<ResourceRow>("SELECT * FROM calendar_resources WHERE workspace_id = $1" + (ids ? " AND id = ANY($2::text[])" : "") + " ORDER BY kind, name, id",
+        ids ? [workspace, ids] : [workspace])).rows.map(resourceRow),
     async resource(on, workspace, id) {
       const row = (await on.query<ResourceRow>("SELECT * FROM calendar_resources WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0];
       return row && resourceRow(row);

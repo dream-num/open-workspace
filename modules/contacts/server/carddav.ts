@@ -8,7 +8,7 @@ import type { ConfigurationService } from "@open-workspace/server-core/config/se
 import type { Events } from "@open-workspace/server-core/events";
 import type { ServerContext } from "@open-workspace/server-core/module";
 import { checkedDetails } from "./model.ts";
-import type { ContactsRepository } from "./repository.ts";
+import { contactBook, type ContactsRepository } from "./repository.ts";
 import { readVCards, writeVCard } from "./vcard.ts";
 
 /*
@@ -454,7 +454,7 @@ export function registerCardDavRoutes(options: {
         const ifMatch = normalizeEtag(request.headers["if-match"]);
         const ifNoneMatch = normalizeEtag(request.headers["if-none-match"]);
 
-        const result = await repository.atomically(async (store) => {
+        const result = await repository.atomically(contactBook(caller.workspace, caller.userId), async (store) => {
           const before = await store.get(caller.workspace, caller.userId, id);
           if (ifNoneMatch.includes("*") && before) return { status: 412 as const };
           if (ifMatch.length > 0 && (!before || (!ifMatch.includes("*") && !ifMatch.includes(etagOf(before))))) {
@@ -509,7 +509,7 @@ export function registerCardDavRoutes(options: {
         const id = parseResourceUid(request.params.resource);
         if (!id) { reply.code(400).send("Invalid contact identifier."); return; }
         const ifMatch = normalizeEtag(request.headers["if-match"]);
-        const result = await repository.atomically(async (store) => {
+        const result = await repository.atomically(contactBook(caller.workspace, caller.userId), async (store) => {
           const before = await store.get(caller.workspace, caller.userId, id);
           if (!before) return { status: 404 as const };
           if (ifMatch.length > 0 && !ifMatch.includes("*") && !ifMatch.includes(etagOf(before))) {

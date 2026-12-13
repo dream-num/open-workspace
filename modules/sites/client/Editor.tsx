@@ -22,7 +22,7 @@ import { BindingDialog, BindingsPanel } from "./Bindings";
 import { getProject, readFile, readPart, updateDraft, type Project } from "./api";
 import { DriveMediaDialog, EmbedDialog, NewPageDialog, PublishDialog, SettingsDialog, ShareSiteDialog } from "./Dialogs";
 import { HistoryPanel, ProposalsPanel } from "./History";
-import { MaterialButton } from "@open-workspace/client-core/ui/MaterialButton";
+import { Button } from "@open-workspace/client-core/ui/Button";
 import { SiteFrame } from "./SiteFrame";
 import "./sites.css";
 
@@ -295,7 +295,7 @@ export default function SiteEditor({ file, files, returnTo }: FileViewProps) {
         onKeyDown={(event) => { if (event.key === "Enter") (event.target as HTMLInputElement).blur(); }}/>
       <span className="ss-status" role="status">{status === "saved" && <CloudCheck size={18}/>}{statusText}</span>
       <span className="ss-bar-gap"/>
-      {returnTo && <MaterialButton icon={ArrowLeft} href={`#${returnTo.route}`}>{t(returnLabel(returnTo))}</MaterialButton>}
+      {returnTo && <Button icon={ArrowLeft} href={`#${returnTo.route}`}>{t(returnLabel(returnTo))}</Button>}
       {assistantReady && <button type="button" className="ss-icon" aria-label={t("sites.assistant")} title={t("sites.assistant")} aria-pressed={showingAssistant}
         onClick={() => showingAssistant ? closePanel() : ensurePanelOpen("copilot")}><Sparkles size={24}/></button>}
       <a className="ss-icon" href={`#/sites/preview/${site}/${project.version}`} aria-label={t("sites.preview")} title={t("sites.preview")}
@@ -332,7 +332,7 @@ export default function SiteEditor({ file, files, returnTo }: FileViewProps) {
             </select>
           </label>
           {access?.canEdit && <>
-            <MaterialButton variant="filled-tonal" icon={Plus} onClick={() => setDialog("page")}>{t("sites.newPage")}</MaterialButton>
+            <Button variant="tonal" icon={Plus} onClick={() => setDialog("page")}>{t("sites.newPage")}</Button>
             {(multiplePages || canDeletePage) && <Popover className="ss-page-menu" label={t("sites.pageActions", { page: pageTitle(page) })} icon={<EllipsisVertical size={18}/>} align="start">
               {multiplePages && <button type="button" onClick={() => void setNavigation(inNavigation(page)
                 ? navigation.filter(item => !("page" in item.target && item.target.page === page))
@@ -342,26 +342,26 @@ export default function SiteEditor({ file, files, returnTo }: FileViewProps) {
                 <Trash2 size={18}/>{t("sites.deletePage")}</button>}
             </Popover>}
           </>}
-          {Boolean(project.pendingBindings) && <MaterialButton variant="outlined" icon={Table} onClick={() => setDialog("proposals")}>
-            {t("sites.bound.pending", { count: project.pendingBindings! })}</MaterialButton>}
-          {!project.linkedSheets && access?.canEdit && pages.length > 0 && <MaterialButton variant="outlined" icon={Table} onClick={() => setDialog("bind")}>{t("sites.bound.linkSheet")}</MaterialButton>}
-          {Boolean(project.linkedSheets) && <MaterialButton variant="outlined" icon={Table} onClick={() => setDialog("bindings")}>
-            {t("sites.bound.linked", { count: project.linkedSheets! })}</MaterialButton>}
-          {access?.canEdit && pages.length > 0 && source === undefined && showingAssistant && <MaterialButton ref={pickButton} icon={Sparkles} active={picking}
-            onClick={() => { resetPick(); setPicking(!picking); }}>{t(picking ? "sites.part.cancel" : "sites.part.select")}</MaterialButton>}
+          {Boolean(project.pendingBindings) && <Button variant="outlined" icon={Table} onClick={() => setDialog("proposals")}>
+            {t("sites.bound.pending", { count: project.pendingBindings! })}</Button>}
+          {!project.linkedSheets && access?.canEdit && pages.length > 0 && <Button variant="outlined" icon={Table} onClick={() => setDialog("bind")}>{t("sites.bound.linkSheet")}</Button>}
+          {Boolean(project.linkedSheets) && <Button variant="outlined" icon={Table} onClick={() => setDialog("bindings")}>
+            {t("sites.bound.linked", { count: project.linkedSheets! })}</Button>}
+          {access?.canEdit && pages.length > 0 && source === undefined && showingAssistant && <Button ref={pickButton} icon={Sparkles} active={picking}
+            onClick={() => { resetPick(); setPicking(!picking); }}>{t(picking ? "sites.part.cancel" : "sites.part.select")}</Button>}
           {showingAssistant && selection && <div className="ss-selection ss-part-chip">
             <span>{selection.label}</span>
             <button type="button" className="ss-clear" aria-label={t("sites.part.clear")} title={t("sites.part.clear")} onClick={resetPick}><X size={16}/></button>
           </div>}
-          <MaterialButton icon={FileCode} active={source !== undefined} expanded={source !== undefined} disabled={!access?.canEdit || !pages.length}
-            onClick={() => source !== undefined ? setSourceDraft(undefined) : void openSource()}>{t("sites.editHtml")}</MaterialButton>
+          <Button icon={FileCode} active={source !== undefined} expanded={source !== undefined} disabled={!access?.canEdit || !pages.length}
+            onClick={() => source !== undefined ? setSourceDraft(undefined) : void openSource()}>{t("sites.editHtml")}</Button>
         </div>
         {picking && <div className="ss-selection" role="status">{t("sites.part.hint")}</div>}
         {source !== undefined ? <div className="ss-source">
           <div className="ss-canvas-bar">
-            <MaterialButton icon={Image} onClick={() => setDialog("image")}>{t("sites.insert.image")}</MaterialButton>
-            <MaterialButton icon={Video} onClick={() => setDialog("driveVideo")}>{t("sites.insert.driveVideo")}</MaterialButton>
-            <MaterialButton icon={FileCode} onClick={() => setDialog("embed")}>{t("sites.insert.embed")}</MaterialButton>
+            <Button icon={Image} onClick={() => setDialog("image")}>{t("sites.insert.image")}</Button>
+            <Button icon={Video} onClick={() => setDialog("driveVideo")}>{t("sites.insert.driveVideo")}</Button>
+            <Button icon={FileCode} onClick={() => setDialog("embed")}>{t("sites.insert.embed")}</Button>
           </div>
           <textarea value={source.content} spellCheck={false} aria-label={t("sites.htmlOf", { page })} onChange={(event) => setSourceDraft({ ...source, content: event.target.value })}/>
           <div className="dialog-actions">

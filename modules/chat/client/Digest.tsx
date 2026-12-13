@@ -2,6 +2,7 @@ import { chatRoute, digestDeliveries, type ConversationView, type DigestView } f
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { displayDate } from "@open-workspace/client-core/model";
 import { errorText } from "@open-workspace/client-core/shell";
+import { Select } from "@open-workspace/client-core/ui/Select";
 import { Lock, MessageCircleReply } from "@open-workspace/client-core/ui/icons";
 import type { Availability } from "@open-workspace/core/capability";
 import { useEffect, useState } from "react";
@@ -49,12 +50,12 @@ export function DigestSection({ conversation, manages }: { conversation: Convers
     <p className="ch-note">{t("chat.digest.means")}</p>
     {manages ? <>
       <label className="ch-label">{t("chat.digest.frequency")}
-        <select value={frequency} disabled={busy || Boolean(why) || !view} aria-describedby={why ? `digest-why-${conversation.id}` : undefined}
+        <Select value={frequency} disabled={busy || Boolean(why) || !view} aria-describedby={why ? `digest-why-${conversation.id}` : undefined}
           onChange={(event) => void act(() => chatApi.setDigest(conversation.id, { frequency: event.target.value as "daily" | "weekly" | "off", ...(view?.delivery ? { delivery: view.delivery } : {}) }))}>
           <option value="off">{t("chat.digest.off")}</option>
           <option value="daily">{t("chat.digest.daily")}</option>
           <option value="weekly">{t("chat.digest.weekly")}</option>
-        </select></label>
+        </Select></label>
       {why && <small id={`digest-why-${conversation.id}`} className="ch-catchup-why">{why}</small>}
       {view?.frequency && <fieldset className="ch-agent-choice"><legend>{t("chat.digest.delivery")}</legend>
         {digestDeliveries.map((delivery) => <label key={delivery} className="ch-check"><input type="radio" name={`ch-digest-${conversation.id}`} checked={view.delivery === delivery}

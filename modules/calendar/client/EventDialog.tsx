@@ -11,7 +11,7 @@ import { searchAddressBook } from "@open-workspace/client-core/people/directory"
 import { PersonName } from "@open-workspace/client-core/people/PersonCard";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { composing } from "@open-workspace/client-core/text";
-import { MaterialButton } from "@open-workspace/client-core/ui/MaterialButton";
+import { Button } from "@open-workspace/client-core/ui/Button";
 import { Modal } from "@open-workspace/client-core/shell";
 import { AlignLeft, Bell, Building, CalendarDays, Clock3, Globe, Lock, Monitor, Repeat, Users, Video, X } from "@open-workspace/client-core/ui/icons";
 import type { DstPolicy, PlainDate, TimeZoneId } from "@open-workspace/core/localization";
@@ -440,7 +440,7 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
           </div></div>
           {(meetingState !== "none" || canAddMeet) && <div className="cal-row"><Video size={20} aria-hidden/>
             <div className="cal-fields cal-meet-row">
-              {meetingState === "none" && <MaterialButton variant="outlined" onClick={() => { meetingDismissed.current = false; setMeetingState("pending"); }}>{t("calendar.meet.add")}</MaterialButton>}
+              {meetingState === "none" && <Button variant="outlined" onClick={() => { meetingDismissed.current = false; setMeetingState("pending"); }}>{t("calendar.meet.add")}</Button>}
               {meetingState === "pending" && <div className="cal-meet-attached">
                 <span>{t("calendar.meet.pending")}</span>
                 <button type="button" className="cal-round small" aria-label={t("calendar.meet.remove")} title={t("calendar.meet.remove")} onClick={() => { meetingDismissed.current = true; setMeetingState("none"); }}><X size={16}/></button>

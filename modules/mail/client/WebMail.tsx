@@ -17,6 +17,7 @@ import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import { GENERAL_CONTEXT } from "@open-workspace/core/surface";
 import { extractMailMessageParagraphs, isSelfHostedProvider, MAILBOX_RESOURCE } from "@open-workspace/mail-contracts";
 import { download, errorText, Popover } from "@open-workspace/client-core/shell";
+import { Select } from "@open-workspace/client-core/ui/Select";
 import {
   ArrowLeft, ArrowRight, AtSign, Bookmark, Check, ChevronDown, ChevronLeft, ChevronRight, Download, Eye, Archive, FileCode, FileText, Globe, Mail, MoveToInbox, Settings, Menu, Paperclip, Pencil, Plus, Reply, RotateCw,
   Search, Send, ShieldCheck, SlidersHorizontal, Sparkles, Star, Tag, Trash2, TriangleAlert, Undo2, UserMinus, X,
@@ -254,9 +255,9 @@ function SearchOptions({ mailbox, query, onSearch, onClose }: { mailbox: Mailbox
       <label className="ml-option"><span>{t("mail.web.before")}</span><input type="date" value={form.before} disabled={Boolean(unavailable("before"))} onChange={(event) => setForm({ ...form, before: event.target.value })}/></label>
     </div>
     <label className="ml-option"><span>{t("mail.web.searchIn")}</span>
-      <select value={form.folder} onChange={(event) => setForm({ ...form, folder: event.target.value as MailFolder })}>
+      <Select value={form.folder} onChange={(event) => setForm({ ...form, folder: event.target.value as MailFolder })}>
         {(["all", "inbox", "sent", "drafts"] as const).map((folder) => <option key={folder} value={folder}>{t(`mail.folder.${folder}`)}</option>)}
-      </select></label>
+      </Select></label>
     <label className="ml-check"><input type="checkbox" checked={form.hasAttachment} disabled={Boolean(attachmentWhy)} onChange={(event) => setForm({ ...form, hasAttachment: event.target.checked })}/>
       {t("mail.web.hasAttachment")}</label>
     {attachmentWhy && <p className="ml-why">{attachmentWhy}</p>}

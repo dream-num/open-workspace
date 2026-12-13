@@ -74,7 +74,7 @@ The container image is built on `node` (Debian) and run beside the official `pos
 
 The installed server command uses `uqr` 0.1.3 (MIT) to encode a private certificate enrollment URL as a QR code. It is pure JavaScript, has no dependencies and occupies 79,278 unpacked bytes. Node has no QR encoder. The browser entry does not import it. [Upstream implementation and license](https://github.com/unjs/uqr)
 
-Sites loads the filled tonal, outlined and text buttons from `@material/web` 2.5.0 (Apache-2.0) in its editor. The three button modules with their runtime measure about 15 KB minified and gzipped in isolation. Material Web uses Lit (BSD-3-Clause) and the existing tslib runtime (0BSD).
+The shared UI controls in `platform/client-core/src/ui/` replaced `@material/web` 2.5.0 (Apache-2.0) and the unused `lucide-react` package in U7b; both dependencies were removed from the workspace.
 
 Native mail tests include [small test vectors and notices](../services/mail/crates/open-workspace-mail-mime/tests/fixtures/mail_vectors/LICENSES) from Go (BSD-3-Clause), go-message, MimeKit, libmime and libqp (MIT). Only tests read these fixtures.
 

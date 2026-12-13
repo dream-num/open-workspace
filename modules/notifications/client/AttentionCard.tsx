@@ -3,7 +3,8 @@ import { createPortal } from "react-dom";
 import { useSession } from "@open-workspace/client-core/account";
 import { AgentAvatar } from "@open-workspace/client-core/AgentAvatar";
 import { attentionDefaultText, attentionSource, notifyAttentionChanged, openAttentionDetail, showAttentionSnackbar, useAttentionCardHost } from "@open-workspace/client-core/attention";
-import { MaterialButton, MaterialIconButton } from "@open-workspace/client-core/ui/MaterialButton";
+import { Button } from "@open-workspace/client-core/ui/Button";
+import { IconButton } from "@open-workspace/client-core/ui/IconButton";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { composing, UserText } from "@open-workspace/client-core/text";
@@ -242,7 +243,7 @@ export default function AttentionCard() {
           </span>
         )}
       </div>
-      <MaterialIconButton icon={X} className="nt-at-card-close" label={t("notifications.attention.dismiss")} disabled={busy !== ""} onClick={() => void onDismiss()}/>
+      <IconButton icon={X} className="nt-at-card-close" label={t("notifications.attention.dismiss")} disabled={busy !== ""} onClick={() => void onDismiss()}/>
     </div>
 
     <div className="nt-at-card-title">{item.title}</div>
@@ -252,9 +253,9 @@ export default function AttentionCard() {
     {item.requiresDetailReview && !item.openedAt && <div className="nt-at-card-warn"><TriangleAlert size={12}/> {t("notifications.attention.reviewRequired")}</div>}
 
     <div className="nt-at-card-actions">
-      <MaterialIconButton icon={BellOff} className="nt-at-card-mute" label={t("notifications.attention.stopSuggesting")}
+      <IconButton icon={BellOff} className="nt-at-card-mute" label={t("notifications.attention.stopSuggesting")}
         data-testid="attention-card-mute" disabled={busy !== ""} onClick={() => void onMuteKind()}/>
-      <MaterialButton
+      <Button
         icon={Clock3}
         expanded={showSnooze}
         data-testid="attention-card-later"
@@ -262,29 +263,29 @@ export default function AttentionCard() {
         onClick={() => setShowSnooze((v) => !v)}
       >
         {t("notifications.attention.later")}
-      </MaterialButton>
-      <MaterialButton
-        variant={canConfirmFromCard ? "text" : "filled-tonal"}
+      </Button>
+      <Button
+        variant={canConfirmFromCard ? "text" : "tonal"}
         data-testid="attention-card-details"
         disabled={busy !== ""}
         onClick={() => openAttentionDetail(item.id)}
       >
         {t("notifications.attention.viewDetails")}
-      </MaterialButton>
-      {canConfirmFromCard && primaryAction && <MaterialButton
+      </Button>
+      {canConfirmFromCard && primaryAction && <Button
         variant="filled"
         data-testid="attention-card-primary"
         disabled={busy !== ""}
         onClick={() => void onPrimary(primaryAction)}
       >
         {attentionDefaultText(t, primaryAction.label)}
-      </MaterialButton>}
+      </Button>}
     </div>
 
     {showSnooze && <div className="nt-at-card-snooze">
-      <MaterialButton variant="outlined" disabled={busy !== ""} onClick={() => void onSnooze(15)}>{t("notifications.attention.snooze15m")}</MaterialButton>
-      <MaterialButton variant="outlined" disabled={busy !== ""} onClick={() => void onSnooze(60)}>{t("notifications.attention.snooze1h")}</MaterialButton>
-      <MaterialButton variant="outlined" disabled={busy !== ""} onClick={() => void onSnooze(24 * 60)}>{t("notifications.attention.snoozeTomorrow")}</MaterialButton>
+      <Button variant="outlined" disabled={busy !== ""} onClick={() => void onSnooze(15)}>{t("notifications.attention.snooze15m")}</Button>
+      <Button variant="outlined" disabled={busy !== ""} onClick={() => void onSnooze(60)}>{t("notifications.attention.snooze1h")}</Button>
+      <Button variant="outlined" disabled={busy !== ""} onClick={() => void onSnooze(24 * 60)}>{t("notifications.attention.snoozeTomorrow")}</Button>
     </div>}
   </section>;
   return host ? createPortal(content, host) : content;

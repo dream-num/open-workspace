@@ -54,7 +54,7 @@ export const skinClasses: readonly string[] = [
   "ow-iw-btn", "ow-iw-card", "ow-iw-check", "ow-iw-code", "ow-iw-dialog", "ow-iw-err", "ow-iw-field", "ow-iw-grid",
   "ow-iw-hint", "ow-iw-info", "ow-iw-job-head", "ow-iw-job-title", "ow-iw-lead", "ow-iw-ok", "ow-iw-pill",
   "ow-iw-section-head", "ow-iw-stat", "ow-iw-stats", "ow-iw-tab", "ow-iw-table", "ow-iw-table-wrap", "ow-iw-tabs",
-  "ow-iw-warn", "ow-kept", "ow-kept-dock", "ow-kept-place", "ow-layer", "ow-list", "ow-list-item", "ow-list-mark", "ow-material-button", "ow-menu",
+  "ow-iw-warn", "ow-kept", "ow-kept-dock", "ow-kept-place", "ow-layer", "ow-list", "ow-list-item", "ow-list-mark", "ow-menu",
   "ow-menu-arrow", "ow-menu-item", "ow-menu-mark", "ow-menu-separator", "ow-menubar", "ow-menubar-button", "ow-mirror",
   "ow-mode", "ow-mode-item", "ow-panel", "ow-panel-body", "ow-panel-button", "ow-panel-close", "ow-panel-head",
   "ow-popover-custom", "ow-popover-reset", "ow-popup",
@@ -65,7 +65,22 @@ export const skinClasses: readonly string[] = [
   "ow-search", "ow-search-path", "ow-search-results", "ow-split",
   "ow-split-arrow", "ow-step", "ow-step-value", "ow-stepper", "ow-stepper-group", "ow-swatch", "ow-swatches",
   "ow-tool", "ow-tool-arrow", "ow-tool-caret", "ow-tool-select", "ow-tool-value", "ow-toolbar", "ow-toolbar-bar",
-  "ow-toolbar-separator", "ow-toolbar-side", "ow-tooltip", "ow-voice", "ow-voice-install", "ow-voice-meter", "ow-voice-mic",
+  "ow-toolbar-separator", "ow-toolbar-side", "ow-tooltip",
+  "ow-ui-badge", "ow-ui-banner", "ow-ui-banner-actions", "ow-ui-banner-body", "ow-ui-btn",
+  "ow-ui-card", "ow-ui-card-interactive", "ow-ui-chip",
+  "ow-ui-dialog", "ow-ui-dialog-actions", "ow-ui-dialog-backdrop", "ow-ui-dialog-body", "ow-ui-dialog-desc", "ow-ui-dialog-head", "ow-ui-dialog-title",
+  "ow-ui-field", "ow-ui-field-error", "ow-ui-field-hint", "ow-ui-field-label",
+  "ow-ui-icon-btn", "ow-ui-input",
+  "ow-ui-list-item", "ow-ui-list-item-body", "ow-ui-list-item-sub", "ow-ui-list-item-title",
+  "ow-ui-menu", "ow-ui-menu-item", "ow-ui-menu-positioner", "ow-ui-menu-sep", "ow-ui-menu-trigger",
+  "ow-ui-nav-badge", "ow-ui-nav-item", "ow-ui-nav-label",
+  "ow-ui-popover", "ow-ui-popover-positioner", "ow-ui-popover-trigger",
+  "ow-ui-radio", "ow-ui-radio-input", "ow-ui-select",
+  "ow-ui-snackbar", "ow-ui-snackbar-action", "ow-ui-snackbar-text",
+  "ow-ui-switch", "ow-ui-switch-label", "ow-ui-switch-row", "ow-ui-switch-thumb",
+  "ow-ui-tab", "ow-ui-tabs", "ow-ui-tabs-list", "ow-ui-tabs-panel", "ow-ui-textarea",
+  "ow-ui-tooltip", "ow-ui-tooltip-positioner",
+  "ow-voice", "ow-voice-install", "ow-voice-meter", "ow-voice-mic",
   "ow-voice-send", "ow-voice-settings", "ow-voice-status", "ow-voice-time", "ow-voice-words", "own", "panel-button",
   "panel-expanded", "panel-open", "parts-ask", "parts-list", "parts-name",
   "pc-action", "pc-actions", "pc-bio", "pc-card", "pc-chip", "pc-chip-name", "pc-departed", "pc-facts", "pc-head", "pc-holder", "pc-line", "pc-mark",
@@ -107,7 +122,7 @@ export const skinClasses: readonly string[] = [
  * The data attributes a skin may select on: the form factor and the print restriction the frames set, and the states
  * the behavior kit (Base UI) sets on its parts.
  */
-export const skinAttributes: readonly string[] = ["data-after", "data-before", "data-disabled", "data-form-factor", "data-highlighted", "data-initial", "data-panel", "data-panel-expanded", "data-phone-review", "data-popup-open", "data-print-restricted", "data-state", "data-theme", "data-tool", "data-tools-only"];
+export const skinAttributes: readonly string[] = ["data-active", "data-after", "data-before", "data-checked", "data-disabled", "data-form-factor", "data-highlighted", "data-initial", "data-panel", "data-panel-expanded", "data-phone-review", "data-popup-open", "data-print-restricted", "data-selected", "data-size", "data-state", "data-theme", "data-tone", "data-tool", "data-tools-only", "data-variant"];
 
 /** The rule preludes of a stylesheet: what stands before each block, without comments and quoted text. */
 function preludes(css: string): string[] {

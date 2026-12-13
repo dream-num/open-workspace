@@ -4,7 +4,7 @@ import { attentionCardHost } from "@open-workspace/client-core/attention";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { Check, RotateCw, X } from "@open-workspace/client-core/ui/icons";
-import { MaterialButton } from "@open-workspace/client-core/ui/MaterialButton";
+import { Button } from "@open-workspace/client-core/ui/Button";
 import type { DecisionRecord } from "@open-workspace/core/decisions";
 import { FEATURE_SUITES } from "@open-workspace/core/feature-suites";
 import { decisionsApi, type ResolvedDecisionRightsView } from "./api";
@@ -197,7 +197,7 @@ export function WhoDecidesBadge({
           </p>
           {pendingAgent.rationale && <p>{pendingAgent.rationale}</p>}
           <div className="dc-card-actions">
-            <MaterialButton
+            <Button
               variant="filled"
               icon={Check}
               disabled={busy}
@@ -205,8 +205,8 @@ export function WhoDecidesBadge({
               onClick={() => void handleReview("confirm")}
             >
               {t("decisions.agent.confirm")}
-            </MaterialButton>
-            <MaterialButton
+            </Button>
+            <Button
               variant="outlined"
               icon={X}
               disabled={busy}
@@ -214,7 +214,7 @@ export function WhoDecidesBadge({
               onClick={() => void handleReview("decline")}
             >
               {t("decisions.agent.decline")}
-            </MaterialButton>
+            </Button>
           </div>
         </section>
       )}
@@ -225,7 +225,7 @@ export function WhoDecidesBadge({
             <span className="dc-pill dc-agent-pill-warn" data-testid="agent-without-review-pill">
               {t("decisions.agent.withoutReviewBadge")}
             </span>
-            <MaterialButton
+            <Button
               variant="outlined"
               icon={RotateCw}
               disabled={busy}
@@ -233,7 +233,7 @@ export function WhoDecidesBadge({
               onClick={() => void handleReopen()}
             >
               {t("decisions.agent.reopen")}
-            </MaterialButton>
+            </Button>
           </div>
           <p className="dc-muted">
             {t("decisions.agent.withoutReviewMeta", {

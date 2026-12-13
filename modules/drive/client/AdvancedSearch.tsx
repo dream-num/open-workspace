@@ -2,6 +2,8 @@ import { useId, useState, type FormEvent, type ReactNode } from "react";
 import { emptyFileQuery, formatFileQuery, splitSearchWords, type FileLocation, type FileQuery } from "@open-workspace/core/file-query";
 import { Dialog } from "@open-workspace/client-core/home/dialogs";
 import { useT } from "@open-workspace/client-core/i18n";
+import { Select } from "@open-workspace/client-core/ui/Select";
+import { TextField } from "@open-workspace/client-core/ui/TextField";
 import { plainDate, presetOf, presetRange } from "./search";
 
 /*
@@ -97,48 +99,48 @@ export default function AdvancedSearch({ initial, types, owners, labels, onSearc
   return <Dialog title={t("drive.search.advanced")} className="dr-advanced" onClose={onClose}>
     <form onSubmit={submit} data-testid="drive-advanced-search">
       <div className="dr-advanced-fields">
-        {field("type", t("drive.type"), <select id={`${id}-type`} value={type} onChange={(event) => setType(event.target.value)}>
+        {field("type", t("drive.type"), <Select id={`${id}-type`} value={type} onChange={(event) => setType(event.target.value)}>
           <option value="">{t("drive.search.any")}</option>
           {types.map((choice) => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
           {extraType && <option value={extraType}>{extraType}</option>}
-        </select>)}
-        {field("owner", t("drive.search.owner"), <select id={`${id}-owner`} value={owner} onChange={(event) => setOwner(event.target.value)}>
+        </Select>)}
+        {field("owner", t("drive.search.owner"), <Select id={`${id}-owner`} value={owner} onChange={(event) => setOwner(event.target.value)}>
           <option value="">{t("drive.search.anyone")}</option>
           <option value="me">{t("drive.search.ownedByMe")}</option>
           <option value="-me">{t("drive.search.notOwnedByMe")}</option>
           {owners.map((choice) => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
           {extraOwner && <option value={extraOwner}>{extraOwnerLabel}</option>}
-        </select>)}
-        {field("words", t("drive.search.hasTheWords"), <input id={`${id}-words`} type="text" value={words} placeholder={t("drive.search.hasTheWordsHint")}
+        </Select>)}
+        {field("words", t("drive.search.hasTheWords"), <TextField id={`${id}-words`} type="text" value={words} placeholder={t("drive.search.hasTheWordsHint")}
           onChange={(event) => setWords(event.target.value)}/>)}
-        {field("name", t("drive.search.itemName"), <input id={`${id}-name`} type="text" value={name} placeholder={t("drive.search.itemNameHint")}
+        {field("name", t("drive.search.itemName"), <TextField id={`${id}-name`} type="text" value={name} placeholder={t("drive.search.itemNameHint")}
           onChange={(event) => setName(event.target.value)}/>)}
         {field("location", t("drive.search.location"), <>
-          <select id={`${id}-location`} value={location} onChange={(event) => setLocation(event.target.value as FileLocation | "")}>
+          <Select id={`${id}-location`} value={location} onChange={(event) => setLocation(event.target.value as FileLocation | "")}>
             <option value="">{t("drive.search.anywhere")}</option>
             <option value="my-files">{t("drive.myFiles")}</option>
             <option value="shared-with-me">{t("drive.page.shared")}</option>
             <option value="shared-drives">{t("drive.page.projects")}</option>
-          </select>
+          </Select>
           <span className="dr-advanced-checks">
             <label><input type="checkbox" checked={trashed} onChange={(event) => setTrashed(event.target.checked)}/>{t("drive.search.inTrash")}</label>
             <label><input type="checkbox" checked={starred} onChange={(event) => setStarred(event.target.checked)}/>{t("drive.starred")}</label>
           </span>
         </>)}
         {field("date", t("drive.search.dateModified"), <>
-          <select id={`${id}-date`} value={date} onChange={(event) => setDate(event.target.value as DateChoice)}>
+          <Select id={`${id}-date`} value={date} onChange={(event) => setDate(event.target.value as DateChoice)}>
             {dateChoices.map((choice) => <option key={choice} value={choice}>{t(`drive.search.date.${choice}`)}</option>)}
-          </select>
+          </Select>
           {date === "custom" && <span className="dr-advanced-dates">
             <label>{t("drive.search.after")}<input type="date" value={after} max={before ? shiftDay(before, -1) : undefined} onChange={(event) => setAfter(event.target.value)}/></label>
             <label>{t("drive.search.before")}<input type="date" value={before} min={after ? shiftDay(after, 1) : undefined} onChange={(event) => setBefore(event.target.value)}/></label>
           </span>}
         </>)}
-        {(labels.length > 0 || extraLabel) && field("label", t("drive.labels.filter"), <select id={`${id}-label`} value={label} onChange={(event) => setLabel(event.target.value)}>
+        {(labels.length > 0 || extraLabel) && field("label", t("drive.labels.filter"), <Select id={`${id}-label`} value={label} onChange={(event) => setLabel(event.target.value)}>
           <option value="">{t("drive.search.any")}</option>
           {labels.map((choice) => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
           {extraLabel && <option value={extraLabel}>{extraLabel}</option>}
-        </select>)}
+        </Select>)}
       </div>
       <div className="dialog-actions">
         <button type="button" className="text-button" onClick={reset}>{t("drive.search.reset")}</button>

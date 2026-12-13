@@ -1,4 +1,4 @@
-import { MaterialButton } from "@open-workspace/client-core/ui/MaterialButton";
+import { Button } from "@open-workspace/client-core/ui/Button";
 import { Checkbox } from "@open-workspace/client-core/ui/Checkbox";
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { appointmentTime } from "./format";
@@ -243,17 +243,17 @@ export function ExternalCalendarsDialog({ onClose, onChanged, reconnect, result,
                     : t("calendar.coex.oauth.active")}</span>}
                   {account.providerKind === "google" && account.status === "reconnect_required" && (
                     account.autoRefresh
-                    ? <MaterialButton variant="filled-tonal" disabled={busy || !connections.some(c => c.id === account.connectionId && c.googleOAuth)} onClick={() => void authorize(account.connectionId, account.orgWriteAllowed && account.userWriteEnabled, account.id)}>
+                    ? <Button variant="tonal" disabled={busy || !connections.some(c => c.id === account.connectionId && c.googleOAuth)} onClick={() => void authorize(account.connectionId, account.orgWriteAllowed && account.userWriteEnabled, account.id)}>
                       {t("calendar.coex.oauth.reconnect")}
-                    </MaterialButton> :
+                    </Button> :
                     <form className="cal-coex-form" onSubmit={e => void reconnectGoogle(e, account)}>
                       <label>
                         <span>{t("calendar.coex.newAccessToken")}</span>
                         <input name="accessToken" type="password" autoComplete="new-password" required/>
                       </label>
-                      <MaterialButton type="submit" variant="filled-tonal" disabled={Boolean(syncingId)}>
+                      <Button type="submit" variant="tonal" disabled={Boolean(syncingId)}>
                         {t("calendar.coex.reconnectButton")}
-                      </MaterialButton>
+                      </Button>
                     </form>
                   )}
                   {account.providerKind === "google" && (account.canWrite || account.meetingCalendarId) && <label className="cal-field">
@@ -353,17 +353,17 @@ export function ExternalCalendarsDialog({ onClose, onChanged, reconnect, result,
               <Checkbox disabled={Boolean(selectedConn?.googleOAuth && !selectedConn.orgWriteAllowed)} checked={userWriteEnabled && (!selectedConn?.googleOAuth || selectedConn.orgWriteAllowed)} onChange={(e) => setUserWriteEnabled(e.target.checked)}/>
               <span>{t("calendar.coex.userWriteToggle")}</span>
             </label>
-            {selectedConn?.googleOAuth ? <MaterialButton type="submit" variant="filled" disabled={busy}>
+            {selectedConn?.googleOAuth ? <Button type="submit" variant="filled" disabled={busy}>
               {t("calendar.coex.oauth.connect")}
-            </MaterialButton> : <MaterialButton type="submit" variant="filled-tonal" icon={Plus} disabled={busy || !connectionId || !accountLabel.trim() || (selectedConn?.kind !== "caldav" && !accessToken.trim())}>
+            </Button> : <Button type="submit" variant="tonal" icon={Plus} disabled={busy || !connectionId || !accountLabel.trim() || (selectedConn?.kind !== "caldav" && !accessToken.trim())}>
               {t("calendar.coex.connectButton")}
-            </MaterialButton>}
+            </Button>}
           </form>
         )}
       </section>
     </div>
     <div className="cal-dialog-actions">
-      <MaterialButton variant="text" onClick={onClose}>{t("calendar.done")}</MaterialButton>
+      <Button variant="text" onClick={onClose}>{t("calendar.done")}</Button>
     </div>
   </Modal>;
 }

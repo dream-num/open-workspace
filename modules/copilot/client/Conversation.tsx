@@ -3,7 +3,7 @@ import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { sessionScope, useSession } from "@open-workspace/client-core/account";
 import { attentionCardHost } from "@open-workspace/client-core/attention";
-import { MaterialButton } from "@open-workspace/client-core/ui/MaterialButton";
+import { Button } from "@open-workspace/client-core/ui/Button";
 import { appById, appName } from "@open-workspace/client-core/apps";
 import { requestPage } from "@open-workspace/core/request";
 import { knowledgeCapabilities } from "@open-workspace/core/knowledge";
@@ -360,8 +360,8 @@ function TurnView({ turn, target, store, sourceLabels, showFeedbackRequest }: { 
       {turn.run.context?.providerId === SETUP_CONTEXT && turn.ask.input !== undefined && <pre className="cp-ask-input">{JSON.stringify(turn.ask.input, null, 2)}</pre>}
       <details className="cp-ask-details"><summary>{t("copilot.source.details")}</summary><code>{turn.ask.capability}</code></details>
       <div className="cp-ask-actions">
-        <MaterialButton variant="outlined" onClick={() => void answer(turn, false)}>{t("copilot.ask.deny")}</MaterialButton>
-        <MaterialButton variant="filled" onClick={() => void answer(turn, true)}>{t("copilot.ask.allow")}</MaterialButton>
+        <Button variant="outlined" onClick={() => void answer(turn, false)}>{t("copilot.ask.deny")}</Button>
+        <Button variant="filled" onClick={() => void answer(turn, true)}>{t("copilot.ask.allow")}</Button>
       </div>
       {/* The question is a request (AP3): it is decided here, on its page, or on a phone, by the same decision. */}
       <p className="cp-ask-elsewhere">{t("copilot.ask.elsewhere")} <a href={turn.ask.link ?? `#/requests/${encodeURIComponent(turn.ask.id)}`}>{t("copilot.ask.open")}</a></p>

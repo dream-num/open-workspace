@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
-import { MaterialButton } from "@open-workspace/client-core/ui/MaterialButton";
+import { Button } from "@open-workspace/client-core/ui/Button";
 import { Phone, Video } from "@open-workspace/client-core/ui/icons";
 import type { InvitationView } from "@open-workspace/core/call";
 import type { EventEnvelope } from "@open-workspace/core/event";
@@ -53,8 +53,8 @@ function IncomingCalls() {
     </div>
     {problem && <p role="alert">{problem}</p>}
     <div className="meet-incoming-actions">
-      <MaterialButton variant="outlined" icon={Phone} onClick={() => void answer(false)}>{t("meet.ring.decline")}</MaterialButton>
-      <MaterialButton variant="filled-tonal" icon={Video} onClick={() => void answer(true)}>{t("meet.ring.accept")}</MaterialButton>
+      <Button variant="outlined" icon={Phone} onClick={() => void answer(false)}>{t("meet.ring.decline")}</Button>
+      <Button variant="tonal" icon={Video} onClick={() => void answer(true)}>{t("meet.ring.accept")}</Button>
     </div>
   </div>;
 }

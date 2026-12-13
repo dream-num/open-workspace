@@ -15,7 +15,7 @@ import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { PersonName } from "@open-workspace/client-core/people/PersonCard";
 import { serverStatus } from "@open-workspace/client-core/server";
 import { download, errorText } from "@open-workspace/client-core/shell";
-import { MaterialButton } from "@open-workspace/client-core/ui/MaterialButton";
+import { Button } from "@open-workspace/client-core/ui/Button";
 import { Download, Pencil, Play } from "@open-workspace/client-core/ui/icons";
 import type { PinnedAnchor } from "@open-workspace/core/anchors";
 import { API } from "@open-workspace/core/api";
@@ -34,9 +34,9 @@ export function RecordingTime({ segment, target, play }: {
   segment: TranscriptSegment; target?: ReplayTarget; play(object: string, seconds: number): void;
 }) {
   const locale = useLocale();
-  return <MaterialButton icon={Play} disabled={!target} onClick={() => {
+  return <Button icon={Play} disabled={!target} onClick={() => {
     if (target) play(target.object, target.seconds);
-  }}>{recordingTimeLabel(locale, segment.startMs / 1000)}</MaterialButton>;
+  }}>{recordingTimeLabel(locale, segment.startMs / 1000)}</Button>;
 }
 
 function reviewPassages(minutes: MeetingSummary, transcript: Transcript) {
@@ -66,8 +66,8 @@ function EvidenceAccess({ minutes }: { minutes: MeetingSummary }) {
   return <details><summary>{t("meet.minutes.evidenceAccess")}</summary>
     <p>{t("meet.minutes.evidenceScope")}</p>
     <PeoplePicker kinds={["person"]} disabled={busy} label={t("meet.minutes.evidenceEmployee")} onPick={entry => { setPerson(entry); setNotice(""); setProblem(""); }}/>
-    {person && <><MaterialButton disabled={busy} onClick={() => void change(true)}>{t("meet.minutes.shareEvidence", { name: person.name })}</MaterialButton>
-      <MaterialButton disabled={busy} onClick={() => void change(false)}>{t("meet.minutes.unshareEvidence", { name: person.name })}</MaterialButton></>}
+    {person && <><Button disabled={busy} onClick={() => void change(true)}>{t("meet.minutes.shareEvidence", { name: person.name })}</Button>
+      <Button disabled={busy} onClick={() => void change(false)}>{t("meet.minutes.unshareEvidence", { name: person.name })}</Button></>}
     {problem && <p role="alert">{problem}</p>}{notice && <p role="status">{notice}</p>}
   </details>;
 }
@@ -295,7 +295,7 @@ export function RecordingMinutes({ transcript, recording, clocks, play, target }
   return <section aria-label={t("meet.minutes.title")} className="mr-transcript mr-minutes">
     <h2>{t("meet.minutes.title")}</h2>
     {!id && <><p>{t("meet.minutes.destination")}</p>
-      <MaterialButton variant="filled-tonal" disabled={pending} onClick={() => void generate()}>{t("meet.minutes.generate")}</MaterialButton></>}
+      <Button variant="tonal" disabled={pending} onClick={() => void generate()}>{t("meet.minutes.generate")}</Button></>}
     {(problem || read.problem) && <p role="alert">{problem || read.problem}</p>}
     {minutes && <>
       <p role="status">{t(minutes.modelAccessDenied ? "meet.minutes.modelDenied" : `meet.minutes.state.${minutes.state}`)}</p>
@@ -322,16 +322,16 @@ export function RecordingMinutes({ transcript, recording, clocks, play, target }
               <PeoplePicker kinds={["person"]} disabled={pending} label={t("meet.minutes.chooseOwner")} onPick={person => setDraft({ ...draft, assigneeId: person.id })}/>
               {(draft.assigneeId === undefined ? item.assigneeId ?? item.suggestedOwner?.user : draft.assigneeId) && <>
                 <PersonName id={(draft.assigneeId ?? item.assigneeId ?? item.suggestedOwner?.user)!}/>
-                <MaterialButton disabled={pending} onClick={() => setDraft({ ...draft, assigneeId: null })}>{t("meet.minutes.clearOwner")}</MaterialButton>
+                <Button disabled={pending} onClick={() => setDraft({ ...draft, assigneeId: null })}>{t("meet.minutes.clearOwner")}</Button>
               </>}
               <label>{t("meet.minutes.dueDate")}<input type="date" disabled={pending} value={(draft.dueDate === undefined ? item.dueDate : draft.dueDate) ?? ""}
                 onChange={event => setDraft({ ...draft, dueDate: event.target.value || null })}/></label>
-              {item.suggestedDue?.date && <MaterialButton disabled={pending} onClick={() => setDraft({ ...draft, dueDate: item.suggestedDue!.date })}>{t("meet.minutes.useDate")}</MaterialButton>}
+              {item.suggestedDue?.date && <Button disabled={pending} onClick={() => setDraft({ ...draft, dueDate: item.suggestedDue!.date })}>{t("meet.minutes.useDate")}</Button>}
             </>}
-            <MaterialButton variant="filled-tonal" disabled={pending || !draft.text.trim() || draft.revision !== minutes.revision} onClick={() => void save()}>{t("meet.minutes.save")}</MaterialButton>
-            <MaterialButton disabled={pending} onClick={() => { setDraft(undefined); setProblem(undefined); }}>{t("meet.minutes.cancel")}</MaterialButton>
-          </div> : <MaterialButton icon={Pencil} disabled={pending || !!draft} onClick={() => setDraft({ item: index, text: item.text, revision: minutes.revision })}>
-            {t(item.kind === "action" && !item.assigneeId && !item.suggestedOwner?.user ? "meet.minutes.chooseOwner" : "meet.minutes.edit")}</MaterialButton>)}
+            <Button variant="tonal" disabled={pending || !draft.text.trim() || draft.revision !== minutes.revision} onClick={() => void save()}>{t("meet.minutes.save")}</Button>
+            <Button disabled={pending} onClick={() => { setDraft(undefined); setProblem(undefined); }}>{t("meet.minutes.cancel")}</Button>
+          </div> : <Button icon={Pencil} disabled={pending || !!draft} onClick={() => setDraft({ item: index, text: item.text, revision: minutes.revision })}>
+            {t(item.kind === "action" && !item.assigneeId && !item.suggestedOwner?.user ? "meet.minutes.chooseOwner" : "meet.minutes.edit")}</Button>)}
           {evidencePickerReady && (
             <EvidenceMenu testId={`minutes-item-use-as-evidence-${index}`}
               onClick={() => openDecisionEvidencePicker(
@@ -395,23 +395,23 @@ export function RecordingMinutes({ transcript, recording, clocks, play, target }
                       )}
                     </>
                   )}
-                  <MaterialButton type="submit" disabled={pending || loadingDecisions || !dec || !selectedOptionId}>
+                  <Button type="submit" disabled={pending || loadingDecisions || !dec || !selectedOptionId}>
                     {t("meet.minutes.proposeSubmit")}
-                  </MaterialButton>
-                  <MaterialButton disabled={pending} onClick={() => setProposingItem(null)}>
+                  </Button>
+                  <Button disabled={pending} onClick={() => setProposingItem(null)}>
                     {t("meet.minutes.cancel")}
-                  </MaterialButton>
+                  </Button>
                 </form>
               );
             }
             return (
-              <MaterialButton
+              <Button
                 disabled={pending}
                 data-testid={`minutes-propose-item-${index}`}
                 onClick={() => void openProposePicker(index)}
               >
                 {t("meet.minutes.proposeForDecision")}
-              </MaterialButton>
+              </Button>
             );
           })()}
         </li>)}</ol> : <p>{t("meet.minutes.empty")}</p>)}
@@ -438,9 +438,9 @@ export function RecordingMinutes({ transcript, recording, clocks, play, target }
       </details>}
       <div className="mr-transcript-actions">
         {nativeEditor && minutes.documentRef && <a href={`#/file/${encodeURIComponent(minutes.documentRef.id)}`}>{t("meet.minutes.openDoc")}</a>}
-        {nativeEditor && minutes.you?.createDocument && <MaterialButton disabled={pending} onClick={() => void createDocument()}>{t("meet.minutes.createDoc")}</MaterialButton>}
-        {minutes.you?.export && <MaterialButton variant="outlined" icon={Download} disabled={pending} onClick={() => void exportText()}>{t("meet.minutes.download")}</MaterialButton>}
-        {minutes.you?.proposeTodos && <MaterialButton disabled={pending} onClick={() => void propose()}>{t("meet.minutes.proposeTasks")}</MaterialButton>}
+        {nativeEditor && minutes.you?.createDocument && <Button disabled={pending} onClick={() => void createDocument()}>{t("meet.minutes.createDoc")}</Button>}
+        {minutes.you?.export && <Button variant="outlined" icon={Download} disabled={pending} onClick={() => void exportText()}>{t("meet.minutes.download")}</Button>}
+        {minutes.you?.proposeTodos && <Button disabled={pending} onClick={() => void propose()}>{t("meet.minutes.proposeTasks")}</Button>}
       </div>
       {minutes.you?.shareEvidence && <EvidenceAccess key={minutes.id} minutes={minutes}/>}
       {proposed !== undefined && <p role="status">{t("meet.minutes.tasksProposed", { count: proposed })}</p>}

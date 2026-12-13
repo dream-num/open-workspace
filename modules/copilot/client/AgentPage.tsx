@@ -1,7 +1,8 @@
 import { lazy, useCallback, useEffect, useState } from "react";
 import { useModelsConfigured } from "@open-workspace/client-core/account";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
-import { MaterialButton, MaterialIconButton } from "@open-workspace/client-core/ui/MaterialButton";
+import { Button } from "@open-workspace/client-core/ui/Button";
+import { IconButton } from "@open-workspace/client-core/ui/IconButton";
 import { callCapability, capabilityLabel } from "@open-workspace/client-core/capabilities";
 import { DailyReport } from "./DailyReport";
 import { PendingChangesPanel } from "./PendingChangesPanel";
@@ -164,17 +165,17 @@ function PersonalWakeCadence({ onSaved }: { onSaved: () => void }) {
           onChange={(event) => setMinutes(event.target.value)}
         />
       </label>
-      <MaterialButton
+      <Button
         variant="outlined"
         disabled={saving || Boolean(state.locked) || !Number.isInteger(parsed) || parsed < 1 || parsed > 1440}
         onClick={() => void save(parsed)}
       >
         {t("copilot.profile.save")}
-      </MaterialButton>
+      </Button>
       {state.ownMinutes !== undefined && !state.locked && (
-        <MaterialButton variant="outlined" disabled={saving} onClick={() => void save(null)}>
+        <Button variant="outlined" disabled={saving} onClick={() => void save(null)}>
           {t("copilot.work.cadenceReset")}
-        </MaterialButton>
+        </Button>
       )}
     </div>
     {preview && <p className="ag-detail" data-testid="personal-wake-preview">
@@ -265,12 +266,12 @@ export function TaskOverview({ work, includeSchedule }: { work: ReturnType<typeo
           </div>
           <div className="ag-actions">
             {status.state === "stopped"
-              ? <MaterialButton variant="outlined" icon={Play} disabled={busy !== ""} onClick={() => act("resume", () => callCapability("copilot.agent.resume"))}>{t("copilot.work.resume")}</MaterialButton>
+              ? <Button variant="outlined" icon={Play} disabled={busy !== ""} onClick={() => act("resume", () => callCapability("copilot.agent.resume"))}>{t("copilot.work.resume")}</Button>
               : <>
-                <MaterialButton variant="outlined" disabled={busy !== "" || !status.proactive.on || status.state === "notConfigured"} onClick={() => act("wake", () => callCapability("copilot.agent.wake"))}>{t("copilot.work.checkNow")}</MaterialButton>
-                <MaterialButton variant="outlined" icon={StopCircle} disabled={busy !== ""} onClick={() => act("stop", () => callCapability("copilot.agent.stop"))}>{t("copilot.work.stop")}</MaterialButton>
+                <Button variant="outlined" disabled={busy !== "" || !status.proactive.on || status.state === "notConfigured"} onClick={() => act("wake", () => callCapability("copilot.agent.wake"))}>{t("copilot.work.checkNow")}</Button>
+                <Button variant="outlined" icon={StopCircle} disabled={busy !== ""} onClick={() => act("stop", () => callCapability("copilot.agent.stop"))}>{t("copilot.work.stop")}</Button>
               </>}
-            <MaterialIconButton icon={Settings} href="#/copilot/agent" label={t("copilot.work.settings")}/>
+            <IconButton icon={Settings} href="#/copilot/agent" label={t("copilot.work.settings")}/>
           </div>
         </header>
         {problem && <p className="cp-error" role="alert">{problem}</p>}
@@ -362,8 +363,8 @@ function Proposal({ request, busy, onAccept, onDecline }: { request: WorkspaceRe
       <a className="ag-link" href={requestPage(request.id)}><ExternalLink size={16}/>{t("copilot.work.openRequest")}</a>
     </div>
     <div className="ag-buttons">
-      <MaterialButton variant="filled" icon={Check} disabled={busy} onClick={onAccept}>{t("copilot.work.accept")}</MaterialButton>
-      <MaterialButton variant="outlined" icon={X} disabled={busy} onClick={onDecline}>{t("copilot.work.decline")}</MaterialButton>
+      <Button variant="filled" icon={Check} disabled={busy} onClick={onAccept}>{t("copilot.work.accept")}</Button>
+      <Button variant="outlined" icon={X} disabled={busy} onClick={onDecline}>{t("copilot.work.decline")}</Button>
     </div>
   </li>;
 }
@@ -377,7 +378,7 @@ function Failure({ failure, name }: { failure: FailureView; name: string }) {
       <strong>{t(`copilot.work.failure.${failure.budgetPeriod === "month" ? "monthlyBudget" : failure.kind}`, { name, subject: failure.subject ?? "" })}</strong>
       <span className="ag-detail">{t("copilot.work.failureCount", { count: failure.count })}{failure.paused ? ` · ${t("copilot.work.paused")}` : ""}</span>
     </div>
-    {access && <MaterialButton variant="filled" href={access}>{t("copilot.work.askAccess")}</MaterialButton>}
+    {access && <Button variant="filled" href={access}>{t("copilot.work.askAccess")}</Button>}
     {failure.action?.kind === "tellAdministrator" && <span className="ag-detail">{t("copilot.work.tellAdministrator")}</span>}
   </li>;
 }

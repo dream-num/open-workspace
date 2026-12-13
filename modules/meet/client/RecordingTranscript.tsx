@@ -4,7 +4,7 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { PersonName } from "@open-workspace/client-core/people/PersonCard";
 import { serverStatus } from "@open-workspace/client-core/server";
 import { download, errorText, ShareDialog } from "@open-workspace/client-core/shell";
-import { MaterialButton } from "@open-workspace/client-core/ui/MaterialButton";
+import { Button } from "@open-workspace/client-core/ui/Button";
 import { fileAsNow } from "@open-workspace/client-core/storage";
 import type { WorkspaceFile } from "@open-workspace/client-core/model";
 import { Download, FileText, Users } from "@open-workspace/client-core/ui/icons";
@@ -119,14 +119,14 @@ export function RecordingTranscript({ recording, clocks, media, play, compact }:
     finally { if (mounted.current) setPending(false); }
   }
   if (!installed || !loaded || (!id && !["owner", "manager", "editor"].includes(recording.you.role ?? ""))) return null;
-  const trigger = compact && <MaterialButton expanded={expanded} onClick={() => setExpanded(!expanded)}>{t("meet.transcript.title")}</MaterialButton>;
+  const trigger = compact && <Button expanded={expanded} onClick={() => setExpanded(!expanded)}>{t("meet.transcript.title")}</Button>;
   if (!expanded) return trigger;
   return <>{trigger}<section aria-label={t("meet.transcript.title")} className="mr-transcript">
     <h2>{t("meet.transcript.title")}</h2>
     {!id && <>
       {recording.transcription === "queue_full" && recording.you.role === "owner" && <p role="status">{t("meet.transcript.queueFull")}</p>}
       <p>{t("meet.transcript.destination")}</p>
-      <MaterialButton variant="filled-tonal" disabled={pending} onClick={() => void request()}>{t("meet.transcript.generate")}</MaterialButton>
+      <Button variant="tonal" disabled={pending} onClick={() => void request()}>{t("meet.transcript.generate")}</Button>
     </>}
     {(problem || readProblem) && <p role="alert">{problem || readProblem}</p>}
     {result && <>
@@ -137,8 +137,8 @@ export function RecordingTranscript({ recording, clocks, media, play, compact }:
         <p>{result.revision === result.originalRevision ? t("meet.transcript.original") : t("meet.transcript.version", { revision: result.revision })}
           {result.edited && <> · {t("meet.transcript.editedBy")} <PersonName id={result.edited.by}/></>}</p>
         {result.revision < result.latestRevision && <p role="status">{t("meet.transcript.older")}</p>}
-        {result.revision > result.originalRevision && <MaterialButton disabled={pending} onClick={() => setRevision(result.revision - 1)}>{t("meet.transcript.previous")}</MaterialButton>}
-        {result.revision < result.latestRevision && <MaterialButton disabled={pending} onClick={() => setRevision(result.revision + 1 === result.latestRevision ? undefined : result.revision + 1)}>{t("meet.transcript.next")}</MaterialButton>}
+        {result.revision > result.originalRevision && <Button disabled={pending} onClick={() => setRevision(result.revision - 1)}>{t("meet.transcript.previous")}</Button>}
+        {result.revision < result.latestRevision && <Button disabled={pending} onClick={() => setRevision(result.revision + 1 === result.latestRevision ? undefined : result.revision + 1)}>{t("meet.transcript.next")}</Button>}
       </>}
       {result.segments.length > 0 && <TranscriptPassages key={result.id + ":" + result.revision} transcript={result} clocks={clocks} media={media} play={play} refresh={refresh} callId={recording.callId}/>}
       {result.state === "ready" && (result.driveFile || driveLink) && (
@@ -150,11 +150,11 @@ export function RecordingTranscript({ recording, clocks, media, play, compact }:
       )}
       {result.state === "ready" && result.you?.export && (
         <div className="mr-transcript-actions">
-          <MaterialButton data-testid="transcript-file-drive" variant="filled-tonal" icon={FileText} disabled={pending} onClick={() => void fileInDrive()}>
+          <Button data-testid="transcript-file-drive" variant="tonal" icon={FileText} disabled={pending} onClick={() => void fileInDrive()}>
             {t(result.driveFile || driveLink ? "meet.transcript.updateDrive" : "meet.transcript.saveToDrive")}
-          </MaterialButton>
-          {filedId && <MaterialButton variant="outlined" icon={Users} onClick={() => void shareDocument()}>{t("meet.transcript.shareDocument")}</MaterialButton>}
-          <MaterialButton variant="outlined" icon={Download} disabled={pending} onClick={() => void exportSubtitles()}>{t("meet.transcript.download")}</MaterialButton>
+          </Button>
+          {filedId && <Button variant="outlined" icon={Users} onClick={() => void shareDocument()}>{t("meet.transcript.shareDocument")}</Button>}
+          <Button variant="outlined" icon={Download} disabled={pending} onClick={() => void exportSubtitles()}>{t("meet.transcript.download")}</Button>
         </div>
       )}
       {result.state === "ready" && result.you?.export && <p className="mr-note">{t("meet.transcript.saveAudience")}</p>}

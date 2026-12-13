@@ -627,7 +627,7 @@
 .cal-admin-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; }
 .cal-admin-form > label:not(.cal-coex-check), .cal-admin-row > label:not(.cal-coex-check) { display: flex; flex-direction: column; gap: 4px; min-width: 0; font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); color: var(--ow-color-on-surface-variant); }
 .cal-admin-form :is(input:not([type="checkbox"]):not([type="radio"]), select) { width: 100%; min-width: 0; }
-.cal-admin-form > .ow-material-button { align-self: flex-start; }
+.cal-admin-form > .ow-ui-btn { align-self: flex-start; }
 .cal-admin-form button { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; }
 .cal-admin-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
 .cal-admin-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); }

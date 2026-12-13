@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
-import { MaterialButton } from "@open-workspace/client-core/ui/MaterialButton";
+import { Button } from "@open-workspace/client-core/ui/Button";
 import { Video } from "@open-workspace/client-core/ui/icons";
 import { MEETING_CODE } from "@open-workspace/core/meeting-code";
 
@@ -17,7 +17,7 @@ export function MeetingAttachment({ id, compact = false }: { id: string; compact
     return () => { active = false; };
   }, [id]);
   if (!code) return <span>{t(code === undefined ? "calendar.meetingLoading" : "calendar.meetingUnavailable")}</span>;
-  const link = <MaterialButton variant="filled-tonal" icon={Video} href={`#/meet/${code}`}>{t("calendar.openMeeting")}</MaterialButton>;
+  const link = <Button variant="tonal" icon={Video} href={`#/meet/${code}`}>{t("calendar.openMeeting")}</Button>;
   return compact ? link : <div className="cal-meet-detail">
     {link}
     <span className="cal-muted">{code}</span>

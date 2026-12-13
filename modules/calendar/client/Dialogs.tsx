@@ -6,7 +6,7 @@ import { useSession } from "@open-workspace/client-core/account";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { composing } from "@open-workspace/client-core/text";
 import { useLiveEvents } from "@open-workspace/client-core/live";
-import { MaterialButton } from "@open-workspace/client-core/ui/MaterialButton";
+import { Button } from "@open-workspace/client-core/ui/Button";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { AlignLeft, Bell, Building, CalendarDays, Check, Lock, Mail, Monitor, Paperclip, Pencil, Repeat, Trash2, Users, Video, X } from "@open-workspace/client-core/ui/icons";
 import { MeetingAttachment } from "./MeetingAttachment";
@@ -82,7 +82,7 @@ function PersonalBrief({ occurrence, offer }: { occurrence: Occurrence; offer: b
   if (!offer || !choice?.allowed) return null;
   return <div className="cal-details-row"><Paperclip size={20} aria-hidden/><div>
     {choice.enabled ? <span role="status">{t("calendar.prep.enabled")}</span>
-      : <MaterialButton variant="outlined" disabled={busy} onClick={() => void enable()}>{t("calendar.prep.enable")}</MaterialButton>}
+      : <Button variant="outlined" disabled={busy} onClick={() => void enable()}>{t("calendar.prep.enable")}</Button>}
     {error && <p role="alert">{error}</p>}
   </div></div>;
 }
@@ -132,8 +132,8 @@ function OccurrenceConflictActions({ occurrence, zone, saved }: { occurrence: Oc
   }
   return <section className="cal-occurrence-conflict" aria-label={t("calendar.coex.chooseTime")}>
     <strong>{t("calendar.coex.chooseTime")}</strong>
-    <div><span>{localTime}</span><MaterialButton variant="outlined" disabled={busy} onClick={() => void choose("ows")}>{t("calendar.coex.keepOws")}</MaterialButton></div>
-    <div><span>{googleTime}</span><MaterialButton variant="outlined" disabled={busy} onClick={() => void choose("google")}>{t("calendar.coex.keepGoogle")}</MaterialButton></div>
+    <div><span>{localTime}</span><Button variant="outlined" disabled={busy} onClick={() => void choose("ows")}>{t("calendar.coex.keepOws")}</Button></div>
+    <div><span>{googleTime}</span><Button variant="outlined" disabled={busy} onClick={() => void choose("google")}>{t("calendar.coex.keepGoogle")}</Button></div>
     {error && <p role="alert" className="cal-problem">{error}</p>}
   </section>;
 }
@@ -356,7 +356,7 @@ export function EventDetails({ occurrence, anchor, highlighted, calendars, zone,
         <p className="cal-agent-hint">{t("calendar.agent.updateHint")}</p>
         <div className="cal-agent-update-actions">
           {savedNotice && <span className="cal-agent-saved" role="status">{t("calendar.agent.saved")}</span>}
-          <MaterialButton type="submit" variant="filled" disabled={savingUpdate}>{t("calendar.agent.saveUpdate")}</MaterialButton>
+          <Button type="submit" variant="filled" disabled={savingUpdate}>{t("calendar.agent.saveUpdate")}</Button>
         </div>
       </form>}
     </div>}

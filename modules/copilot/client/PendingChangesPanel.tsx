@@ -1,6 +1,6 @@
 import { attentionDefaultText } from "@open-workspace/client-core/attention";
 import { useCallback, useEffect, useState } from "react";
-import { MaterialButton } from "@open-workspace/client-core/ui/MaterialButton";
+import { Button } from "@open-workspace/client-core/ui/Button";
 import { callCapability, capabilityLabel } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { UserText } from "@open-workspace/client-core/text";
@@ -181,32 +181,32 @@ export function PendingChangesPanel({ listedRequests = [] }: { listedRequests?: 
       {noteForId === item.id && <div className="cp-pending-note">
         <input type="text" value={revisionNote} onChange={(e) => setRevisionNote(e.target.value)}
           placeholder={t("copilot.pending.notePlaceholder")} aria-label={t("copilot.pending.noteLabel")} disabled={isBusy}/>
-        <MaterialButton variant="filled" disabled={isBusy || !revisionNote.trim()} onClick={() => void requestChanges(item)}>
+        <Button variant="filled" disabled={isBusy || !revisionNote.trim()} onClick={() => void requestChanges(item)}>
           {t("copilot.pending.sendChanges")}
-        </MaterialButton>
-        <MaterialButton variant="outlined" disabled={isBusy} onClick={() => { setNoteForId(undefined); setRevisionNote(""); }}>
+        </Button>
+        <Button variant="outlined" disabled={isBusy} onClick={() => { setNoteForId(undefined); setRevisionNote(""); }}>
           {t("copilot.pending.cancel")}
-        </MaterialButton>
+        </Button>
       </div>}
 
       <div className="cp-pending-actions">
-        {canConfirmCard && <MaterialButton variant="filled" icon={Check} disabled={isBusy}
+        {canConfirmCard && <Button variant="filled" icon={Check} disabled={isBusy}
           onClick={() => void confirmItem(item, !isExpanded && !item.detailOpenedAt)}>
           {t("copilot.pending.confirm")}
-        </MaterialButton>}
-        <MaterialButton variant="outlined" disabled={isBusy} onClick={() => void openDetails(item)}>
+        </Button>}
+        <Button variant="outlined" disabled={isBusy} onClick={() => void openDetails(item)}>
           {isExpanded ? t("copilot.pending.hideDetails") : t("copilot.pending.viewDetails")}
-        </MaterialButton>
-        {item.worktreeId && <MaterialButton variant="outlined" disabled={isBusy}
+        </Button>
+        {item.worktreeId && <Button variant="outlined" disabled={isBusy}
           onClick={() => setNoteForId((prev) => prev === item.id ? undefined : item.id)}>
           {t("copilot.pending.askForChanges")}
-        </MaterialButton>}
-        <MaterialButton variant="outlined" disabled={isBusy} onClick={() => void snoozeItem(item)}>
+        </Button>}
+        <Button variant="outlined" disabled={isBusy} onClick={() => void snoozeItem(item)}>
           {t("copilot.pending.later")}
-        </MaterialButton>
-        <MaterialButton variant="outlined" icon={X} disabled={isBusy} onClick={() => void discardItem(item)}>
+        </Button>
+        <Button variant="outlined" icon={X} disabled={isBusy} onClick={() => void discardItem(item)}>
           {t("copilot.pending.discard")}
-        </MaterialButton>
+        </Button>
       </div>
     </li>;
   }
@@ -215,9 +215,9 @@ export function PendingChangesPanel({ listedRequests = [] }: { listedRequests?: 
     <h2 id="ag-pending-changes">
       {t("copilot.pending.title")}
       {standalone.length > 0 && <span className="ag-count">{standalone.length}</span>}
-      {snoozedCount > 0 && <MaterialButton variant="outlined" onClick={() => setShowSnoozed((prev) => !prev)}>
+      {snoozedCount > 0 && <Button variant="outlined" onClick={() => setShowSnoozed((prev) => !prev)}>
         {showSnoozed ? t("copilot.pending.hideSnoozed") : t("copilot.pending.showSnoozed", { count: snoozedCount })}
-      </MaterialButton>}
+      </Button>}
     </h2>
     {error && <p className="cp-error" role="alert">{error}</p>}
     {statusMsg && <p className="cp-bp-ok" role="status">{statusMsg}</p>}
@@ -240,18 +240,18 @@ export function PendingChangesPanel({ listedRequests = [] }: { listedRequests?: 
             <strong><UserText>{edit.fileName ?? edit.fileId}</UserText></strong>
             <span className="ag-detail">{t("copilot.pending.byYourSecretary", { capability: capabilityLabel(t, edit.capability) })}</span>
           </div>
-          <MaterialButton variant="outlined" disabled={busyId === edit.id} onClick={() => void undoDirect(edit)}>
+          <Button variant="outlined" disabled={busyId === edit.id} onClick={() => void undoDirect(edit)}>
             {t("copilot.pending.undo")}
-          </MaterialButton>
+          </Button>
         </li>)}
         {undoableConfirmed.map((item) => <li key={item.id} className="ag-row" data-confirmed-undo-id={item.id}>
           <div className="ag-text">
             <strong><UserText>{item.summary}</UserText></strong>
             <span className="ag-detail">{t("copilot.pending.confirmedCanUndo")}</span>
           </div>
-          <MaterialButton variant="outlined" disabled={busyId === item.id} onClick={() => void undoPending(item)}>
+          <Button variant="outlined" disabled={busyId === item.id} onClick={() => void undoPending(item)}>
             {t("copilot.pending.undo")}
-          </MaterialButton>
+          </Button>
         </li>)}
       </ul>
     </div>}

@@ -129,7 +129,7 @@ body.panel-open .nt-at-card { inset-inline-end: clamp(16px, calc(var(--side-pane
 .nt-at-card-actions, .nt-at-card-snooze { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 8px; padding-top: 4px; }
 .nt-at-card-mute { margin-inline: -6px auto; }
 .nt-at-card-snooze { border-block-start: 1px solid var(--ow-color-divider-soft); padding-top: 12px; }
-.nt-at-card-snooze .ow-material-button { flex: 1 1 auto; --md-outlined-button-leading-space: 12px; --md-outlined-button-trailing-space: 12px; }
+.nt-at-card-snooze .ow-ui-btn { flex: 1 1 auto; padding-inline: 12px; }
 @media (max-width: 600px) {
   .nt-card > .nt-head { padding: 12px; gap: 6px 4px; justify-content: space-between; }
   .nt-card .nt-filter { flex-basis: 100%; gap: 4px; }

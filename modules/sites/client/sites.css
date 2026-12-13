@@ -28,7 +28,7 @@
 @supports (appearance: base-select) {
   .ss-page-pick select { padding-inline: 10px; }
 }
-.ss-canvas-bar md-text-button[data-active] { background: var(--ow-color-secondary-container); border-radius: var(--ow-radius-full); }
+.ss-canvas-bar .ow-ui-btn[data-active] { background: var(--ow-color-secondary-container); border-radius: var(--ow-radius-full); }
 .ss-canvas-frame, .ss-source, .ss-frame-message { flex: 1; width: 100%; border: 0; border-radius: var(--ow-radius-8); background: var(--ow-color-surface); box-shadow: var(--ow-elevation-control); }
 .ss-frame-message { display: grid; place-items: center; color: var(--ow-color-on-surface-muted); padding: 24px; text-align: center; }
 .ss-source { display: flex; flex-direction: column; padding: 12px; }

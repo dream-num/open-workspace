@@ -5,7 +5,7 @@ import { appointmentMeetingType } from "@open-workspace/calendar-contracts/booki
 import { useSession } from "@open-workspace/client-core/account";
 import { appById, turnedOff } from "@open-workspace/client-core/apps";
 import { createEventMeeting } from "./event-meeting";
-import { MaterialButton } from "@open-workspace/client-core/ui/MaterialButton";
+import { Button } from "@open-workspace/client-core/ui/Button";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { Modal } from "@open-workspace/client-core/shell";
 import { composing } from "@open-workspace/client-core/text";
@@ -255,7 +255,7 @@ export function QuickCreatePopover({ draft, anchor, calendars, todoLists, todosO
       {addMeeting ? <div className="cal-meet-attached">
         <span>{t("calendar.meet.pending")}</span>
         <button type="button" className="cal-round tiny" aria-label={t("calendar.meet.remove")} onClick={() => setAddMeeting(false)}><X size={14}/></button>
-      </div> : <MaterialButton variant="text" onClick={() => setAddMeeting(true)}>{t("calendar.meet.add")}</MaterialButton>}
+      </div> : <Button variant="text" onClick={() => setAddMeeting(true)}>{t("calendar.meet.add")}</Button>}
     </div>}
 
     {mode === "event" && <div className="cal-row">

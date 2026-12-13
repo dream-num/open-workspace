@@ -1112,6 +1112,32 @@ impl MailStore {
     // IMAP4rev1 Helpers
     // -------------------------------------------------------------------------
 
+    /// Membership and flag changes advance the mailbox clock. Deleting a
+    /// label can also move mail into Archive, advancing only its next UID.
+    pub async fn imap_folder_version(
+        &self,
+        mailbox_id: &str,
+        folder_id: &str,
+    ) -> Result<Option<(i64, i64)>, MailError> {
+        let sql = "SELECT m.modseq, CAST(f.next_uid AS BIGINT)
+                   FROM mail_mailboxes m JOIN mail_folders f ON f.mailbox_id = m.id
+                   WHERE m.id = $1 AND f.id = $2";
+        match &self.db {
+            DbPool::Sqlite(pool) => sqlx::query_as(sql)
+                .bind(mailbox_id)
+                .bind(folder_id)
+                .fetch_optional(pool)
+                .await
+                .map_err(db_err),
+            DbPool::Postgres(pool) => sqlx::query_as(sql)
+                .bind(mailbox_id)
+                .bind(folder_id)
+                .fetch_optional(pool)
+                .await
+                .map_err(db_err),
+        }
+    }
+
     pub async fn imap_fetch_uids(
         &self,
         mailbox_id: &str,

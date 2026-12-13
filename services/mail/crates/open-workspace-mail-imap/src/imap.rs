@@ -2257,6 +2257,7 @@ impl ImapServer {
             folder_id: target.folder.id,
             writable,
             highest_modseq,
+            synced_version: None,
             messages,
         })
     }
@@ -2300,6 +2301,18 @@ impl ImapServer {
         sel: &mut SelectedFolder,
         emit_updates: bool,
     ) -> std::io::Result<()> {
+        // Read the version before loading membership. A concurrent commit
+        // then forces another refresh on the next poll. A partial FETCH or
+        // STORE can advance highest_modseq without reconciling EXPUNGEs.
+        let version = self
+            .store
+            .imap_folder_version(&sel.mailbox_id, &sel.folder_id)
+            .await
+            .ok()
+            .flatten();
+        if version.is_some() && version == sel.synced_version {
+            return Ok(());
+        }
         let Ok(fresh) = self
             .store
             .imap_fetch_uids(&sel.mailbox_id, &sel.folder_id, None)
@@ -2337,6 +2350,7 @@ impl ImapServer {
             .map(|m| m.modseq)
             .fold(sel.highest_modseq, i64::max);
         sel.messages = fresh;
+        sel.synced_version = version;
         Ok(())
     }
 
@@ -2497,6 +2511,7 @@ struct SelectedFolder {
     folder_id: String,
     writable: bool,
     highest_modseq: i64,
+    synced_version: Option<(i64, i64)>,
     messages: Vec<ImapMessageMeta>,
 }
 

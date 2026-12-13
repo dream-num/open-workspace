@@ -114,6 +114,39 @@ async function checkReusedPath(left: ImapFlow, right: ImapFlow) {
   assert.notEqual(recreated, replacement);
 }
 
+async function checkPolling(writer: ImapFlow, reader: ImapFlow) {
+  const folder = "Polling";
+  const append = async (subject: string) => {
+    const saved = await writer.append(folder, Buffer.from("From: " + ALICE + "\r\nSubject: " + subject + "\r\n\r\nBody\r\n"));
+    assert.ok(saved && saved.uid);
+    return saved.uid;
+  };
+  await writer.mailboxCreate(folder);
+  const original = await append("Original");
+  await writer.mailboxOpen(folder);
+  await reader.mailboxOpen(folder);
+  await reader.noop();
+  await reader.noop();
+
+  // The count is unchanged but the selected UID has been replaced.
+  assert.ok(await writer.messageDelete(original, uid));
+  const replacement = await append("Replacement");
+  assert.ok(replacement > original);
+  await reader.noop();
+  assert.deepEqual(await reader.search({ all: true }, uid), [replacement]);
+  await writer.mailboxClose();
+
+  // Removing the last label moves the message to Archive without a
+  // mailbox clock tick. The reader must observe the newly assigned UID.
+  await reader.mailboxOpen("Archive");
+  await reader.noop();
+  await reader.noop();
+  await writer.mailboxDelete(folder);
+  await reader.noop();
+  const last = await reader.fetchOne("*", { envelope: true });
+  assert.ok(last && last.envelope?.subject === "Replacement");
+}
+
 // A sleeping client on the second process must see the first process's
 // APPEND before the server's 30-second IDLE poll, then read the shared blob.
 async function checkCrossNodeSync(writer: ImapFlow, reader: ImapFlow) {
@@ -303,6 +336,7 @@ for (const mode of ["sqlite", "postgres", "cluster"] as const) {
     const writer = primary.imap(t, reader, "starttls");
     await writer.connect();
     await checkReusedPath(writer, fresh);
+    await checkPolling(writer, fresh);
     await checkSearchFlags(writer, fresh);
   });
 }

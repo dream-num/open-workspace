@@ -142,6 +142,16 @@ impl MailStore {
                 unread_count = unread_count + $2
             WHERE id = $1 AND workspace_id = $3 AND mailbox_id = $4
             RETURNING next_uid - 1";
+        // A fresh thread starts with this message in the same transaction. Only
+        // existing threads can have older replies or newly merged siblings.
+        // Match the full mail_messages_thread index prefix for both aggregates.
+        const REFRESH_THREAD: &str = "UPDATE mail_threads
+            SET (message_count, last_received_at) = (
+                SELECT CAST(COUNT(*) AS INTEGER), MAX(received_at) FROM mail_messages
+                WHERE workspace_id = mail_threads.workspace_id AND mailbox_id = mail_threads.mailbox_id
+                  AND thread_id = mail_threads.id
+            )
+            WHERE id = $1";
         let unread = i32::from(!input.is_seen);
         let res: Result<IngestMessageResult, IngestAbort> = match &self.db {
             DbPool::Sqlite(pool) => {
@@ -194,7 +204,7 @@ impl MailStore {
                     }
 
                     // Resolve / merge thread_id.
-                    let thread_id = resolve_and_merge_thread_sqlite(
+                    let (thread_id, new_thread) = resolve_and_merge_thread_sqlite(
                         &mut conn,
                         &input.workspace_id,
                         &input.mailbox_id,
@@ -327,16 +337,13 @@ impl MailStore {
                         .map_err(db_err)?;
                     }
 
-                    sqlx::query(
-                        "UPDATE mail_threads SET
-                           message_count = (SELECT COUNT(*) FROM mail_messages WHERE thread_id = mail_threads.id),
-                           last_received_at = COALESCE((SELECT MAX(received_at) FROM mail_messages WHERE thread_id = mail_threads.id), mail_threads.last_received_at)
-                         WHERE id = $1",
-                    )
-                    .bind(&thread_id)
-                    .execute(&mut *conn)
-                    .await
-                    .map_err(db_err)?;
+                    if !new_thread {
+                        sqlx::query(REFRESH_THREAD)
+                            .bind(&thread_id)
+                            .execute(&mut *conn)
+                            .await
+                            .map_err(db_err)?;
+                    }
 
                     Ok(IngestTxOutcome::Inserted(IngestMessageResult {
                         message_id: msg_uuid.clone(),
@@ -424,7 +431,7 @@ impl MailStore {
                     )));
                 }
 
-                let thread_id = resolve_and_merge_thread_pg(
+                let (thread_id, new_thread) = resolve_and_merge_thread_pg(
                     &mut tx,
                     &input.workspace_id,
                     &input.mailbox_id,
@@ -557,16 +564,13 @@ impl MailStore {
                         .map_err(db_err)?;
                     }
 
-                    sqlx::query(
-                        "UPDATE mail_threads SET
-                           message_count = (SELECT COUNT(*)::INTEGER FROM mail_messages WHERE thread_id = mail_threads.id),
-                           last_received_at = COALESCE((SELECT MAX(received_at) FROM mail_messages WHERE thread_id = mail_threads.id), mail_threads.last_received_at)
-                         WHERE id = $1",
-                    )
-                    .bind(&thread_id)
-                    .execute(&mut *tx)
-                    .await
-                    .map_err(db_err)?;
+                    if !new_thread {
+                        sqlx::query(REFRESH_THREAD)
+                            .bind(&thread_id)
+                            .execute(&mut *tx)
+                            .await
+                            .map_err(db_err)?;
+                    }
 
                     tx.commit().await.map_err(IngestAbort::Commit)?;
                     Ok(IngestMessageResult {
@@ -3031,7 +3035,7 @@ async fn resolve_and_merge_thread_sqlite(
     raw_subject: &str,
     subject_norm: &str,
     received_at: i64,
-) -> Result<String, MailError> {
+) -> Result<(String, bool), MailError> {
     let mut matched_threads: Vec<String> = Vec::new();
 
     // 1. Messages whose rfc_message_id is in our In-Reply-To / References.
@@ -3097,7 +3101,7 @@ async fn resolve_and_merge_thread_sqlite(
                 .await
                 .map_err(db_err)?;
         }
-        return Ok(canonical);
+        return Ok((canonical, false));
     }
 
     // 3. 30-day reply/forward normalized subject fallback.
@@ -3119,7 +3123,7 @@ async fn resolve_and_merge_thread_sqlite(
         .await
         .map_err(db_err)?;
         if let Some(tid) = existing {
-            return Ok(tid);
+            return Ok((tid, false));
         }
     }
 
@@ -3127,7 +3131,7 @@ async fn resolve_and_merge_thread_sqlite(
     let new_tid = Uuid::new_v4().to_string();
     sqlx::query(
         "INSERT INTO mail_threads (id, workspace_id, mailbox_id, subject_norm, last_received_at, message_count)
-         VALUES ($1, $2, $3, $4, $5, 0)",
+         VALUES ($1, $2, $3, $4, $5, 1)",
     )
     .bind(&new_tid)
     .bind(workspace_id)
@@ -3137,7 +3141,7 @@ async fn resolve_and_merge_thread_sqlite(
     .execute(&mut *conn)
     .await
     .map_err(db_err)?;
-    Ok(new_tid)
+    Ok((new_tid, true))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3150,7 +3154,7 @@ async fn resolve_and_merge_thread_pg(
     raw_subject: &str,
     subject_norm: &str,
     received_at: i64,
-) -> Result<String, MailError> {
+) -> Result<(String, bool), MailError> {
     let mut matched_threads: Vec<String> = Vec::new();
 
     for ref_id in candidate_refs {
@@ -3214,7 +3218,7 @@ async fn resolve_and_merge_thread_pg(
                 .await
                 .map_err(db_err)?;
         }
-        return Ok(canonical);
+        return Ok((canonical, false));
     }
 
     if candidate_refs.is_empty()
@@ -3235,14 +3239,14 @@ async fn resolve_and_merge_thread_pg(
         .await
         .map_err(db_err)?;
         if let Some(tid) = existing {
-            return Ok(tid);
+            return Ok((tid, false));
         }
     }
 
     let new_tid = Uuid::new_v4().to_string();
     sqlx::query(
         "INSERT INTO mail_threads (id, workspace_id, mailbox_id, subject_norm, last_received_at, message_count)
-         VALUES ($1, $2, $3, $4, $5, 0)",
+         VALUES ($1, $2, $3, $4, $5, 1)",
     )
     .bind(&new_tid)
     .bind(workspace_id)
@@ -3252,7 +3256,7 @@ async fn resolve_and_merge_thread_pg(
     .execute(&mut **tx)
     .await
     .map_err(db_err)?;
-    Ok(new_tid)
+    Ok((new_tid, true))
 }
 
 struct ExtractedMessageRow {

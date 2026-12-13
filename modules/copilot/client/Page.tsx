@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { useSession } from "@open-workspace/client-core/account";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
-import { ProductBar } from "@open-workspace/client-core/home/bar";
+import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
 import { useT } from "@open-workspace/client-core/i18n";
 import { UnifiedSearch } from "@open-workspace/client-core/knowledge";
 import { Modal } from "@open-workspace/client-core/shell";
@@ -120,17 +120,25 @@ export default function Page({ app, route }: AppPageProps) {
       {tab === "history" ? <History onOpen={showChat}/> : tab === "profile" ? <Profile/> : tab === "skills" ? <Skills key={route} create={initial.newSkill}/> : <AgentSettings/>}
     </div>}
   </>;
-  return <div className="cp-page">
-    <ProductBar app={app}/>
-    <div className="cp-page-body">
-      {menuOpen ? <Modal className="cp-nav-dialog" labelledBy="cp-nav-title" onClose={() => setMenuOpen(false)}>
+  return <PageSurface
+    mode="workspace"
+    app={app}
+    title={heading}
+    className="cp-page"
+    sidebar={menuOpen ? undefined : <aside className="cp-sources">{navigation}</aside>}
+    chrome={{ bodyClassName: "cp-page-body" }}
+    overlays={<>
+      {menuOpen && <Modal className="cp-nav-dialog" labelledBy="cp-nav-title" onClose={() => setMenuOpen(false)}>
         <header className="cp-settings-header">
           <h2 id="cp-nav-title">{t("copilot.nav.title")}</h2>
           <button type="button" className="cp-icon" aria-label={t("copilot.close")} onClick={() => setMenuOpen(false)}><X size={20}/></button>
         </header>
         <div className="cp-sources">{navigation}</div>
-      </Modal> : <aside className="cp-sources">{navigation}</aside>}
-      <main className="cp-main" aria-label={heading}>
+      </Modal>}
+      <PersonalSettingsModal open={settingsTab} onClose={() => setSettingsTab(undefined)}/>
+    </>}
+  >
+    <main className="cp-main" aria-label={heading}>
         {wideTool && <div className="cp-mobile-head">{menuButton}<span className="cp-page-title">{tab === "tasks" ? heading : title}</span></div>}
         {taskTab ? <div className="ag-main">
           {!showTasks ? <p role="status">{work.status === undefined ? t("copilot.loading") : work.error || t("copilot.work.proactiveOff")}</p> :
@@ -169,7 +177,5 @@ export default function Page({ app, route }: AppPageProps) {
           {mode === "connectors" && <ConnectionsOverview/>}
         </>}
       </main>
-    </div>
-    <PersonalSettingsModal open={settingsTab} onClose={() => setSettingsTab(undefined)}/>
-  </div>;
+  </PageSurface>;
 }

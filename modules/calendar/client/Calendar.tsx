@@ -7,7 +7,7 @@ import type { ManagedBooking } from "@open-workspace/calendar-contracts/booking"
 import { BookingManagement } from "./BookingManagement";
 import { useSession } from "@open-workspace/client-core/account";
 import { Popover } from "@open-workspace/client-core/shell";
-import { ProductBar } from "@open-workspace/client-core/home/bar";
+import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { composing } from "@open-workspace/client-core/text";
 import { useLiveEvents } from "@open-workspace/client-core/live";
@@ -632,26 +632,30 @@ function CalendarGrid({ app, route }: AppPageProps) {
   }
 
   if (tasks) {
-    return <div className="cal-page">
-      <ProductBar app={app} navigation={navigation}/>
+    return <PageSurface mode="workspace" app={app} className="cal-page" barNavigation={navigation}>
       <Tasks me={me} zone={zone} item={tasks.item} list={tasks.list} anchor={tasks.anchor} passage={tasks.passage} calendarHref={lastCalendar.current} onOpenItem={(id) => {
         // The employee may already have left the task while a confirmation was saving.
         if (location.hash.slice(1) === route) location.hash = id ? `#/calendar/tasks/item/${encodeURIComponent(id)}` : "#/calendar/tasks";
       }}/>
       {/* The Tasks view reads its lists again by itself when a to-do changes. */}
       <TodoMentionNotice onChanged={() => {}}/>
-    </div>;
+    </PageSurface>;
   }
 
   const activeGhost = dialog?.kind === "quickNew" ? dialog.ghost : undefined;
 
-  return <div className={`cal-page ${finding ? "cal-finding" : ""} ${drawer ? "with-drawer" : ""}`} onKeyDownCapture={key => {
+  return <div style={{ display: "contents" }} onKeyDownCapture={key => {
     // Escape in the select popup dismisses its options before the surrounding dialog.
     if (key.key === "Escape" && key.target instanceof HTMLOptionElement) key.stopPropagation();
   }}>
-    <ProductBar app={app} navigation={navigation} drawer={finding ? <><button type="button" className="cal-round" aria-label={t("calendar.backToCalendar")} onClick={closeSearch}><ArrowLeft size={22}/></button><h1>{t("workspace.search")}</h1></> : drawerButton}/>
-    <div className="cal-body">
-      {drawer && <aside className="cal-side" aria-label={t("calendar.sidePanel")}>
+    <PageSurface
+      mode="workspace"
+      app={app}
+      className={`cal-page ${finding ? "cal-finding" : ""} ${drawer ? "with-drawer" : ""}`}
+      barLeading={finding ? <><button type="button" className="cal-round" aria-label={t("calendar.backToCalendar")} onClick={closeSearch}><ArrowLeft size={22}/></button><h1>{t("workspace.search")}</h1></> : drawerButton}
+      barNavigation={navigation}
+      chrome={{ bodyClassName: "cal-body" }}
+      sidebar={drawer ? <aside className="cal-side" aria-label={t("calendar.sidePanel")}>
         <div className="cal-create-place" ref={createMenuRef}>
           <button type="button" className="cal-create" aria-haspopup="menu" aria-expanded={creating} onClick={() => setCreating(!creating)}>
             <Plus size={24}/>
@@ -750,7 +754,32 @@ function CalendarGrid({ app, route }: AppPageProps) {
           <button type="button" className="cal-side-tool" onClick={() => setDialog({ kind: "mailEvents" })}><Mail size={16} aria-hidden/> {t("calendar.mail.title")}</button>
           <button type="button" className="cal-side-tool" onClick={() => setDialog({ kind: "externalCalendars" })}><Globe size={16} aria-hidden/> {t("calendar.coex.title")}</button>
         </section>
-      </aside>}
+      </aside> : undefined}
+      overlays={<>
+        {snack && <div className="cal-snackbar" role="status">{snack}<button type="button" className="cal-round tiny" aria-label={t("calendar.close")} onClick={() => setSnack(undefined)}><X size={16}/></button></div>}
+        {dialog?.kind === "quickNew" && <QuickCreatePopover
+          key={JSON.stringify([dialog.draft.date, dialog.draft.endDate, dialog.draft.minutes, dialog.draft.endMinutes, dialog.draft.allDay])}
+          draft={dialog.draft} anchor={dialog.anchor} calendars={calendars} todoLists={todoLists} todosOff={todosOff} zone={zone}
+          onClose={() => setDialog(undefined)} onSaved={saved}
+          onMoreOptions={(fullDraft) => setDialog({ kind: "new", draft: fullDraft })}/>}
+        {dialog?.kind === "new" && <EventDialog key={JSON.stringify([dialog.draft.date, dialog.draft.endDate, dialog.draft.minutes, dialog.draft.endMinutes, dialog.draft.allDay, dialog.draft.attendees])}
+          me={me} draft={dialog.draft} calendars={calendars} zone={zone} onClose={() => setDialog(undefined)} onSaved={saved}/>}
+        {dialog?.kind === "edit" && <EventDialog me={me} event={dialog.event} occurrence={dialog.occurrence} calendars={calendars} zone={zone} onClose={() => setDialog(undefined)} onSaved={saved}/>}
+        {dialog?.kind === "details" && <EventDetails occurrence={dialog.occurrence} anchor={dialog.anchor} highlighted={dialog.highlighted} calendars={calendars} zone={zone} onClose={() => setDialog(undefined)}
+          onEdit={(event) => setDialog({ kind: "edit", event, occurrence: dialog.occurrence })} onDeleted={saved}/>}
+        {dialog?.kind === "sharing" && <SharingDialog calendar={dialog.calendar} onClose={() => setDialog(undefined)} onChanged={loadCalendars}/>}
+        {dialog?.kind === "appointments" && canSchedule && <AppointmentSchedules calendars={mine} zone={zone} create={dialog.create} onClose={() => setDialog(undefined)}/>}
+        {dialog?.kind === "newCalendar" && <NewCalendarDialog onClose={() => setDialog(undefined)} onMade={() => { setDialog(undefined); loadCalendars(); }}/>}
+        {dialog?.kind === "discover" && <DiscoverCalendarsDialog onClose={() => setDialog(undefined)} onChanged={() => { loadCalendars(); load(); }}/>}
+        {dialog?.kind === "workLocation" && <WorkLocationDialog date={dialog.date} onClose={() => setDialog(undefined)} onSaved={saved}/>}
+        {dialog?.kind === "insights" && <TimeInsightsDialog from={from} to={to} zone={zone} onClose={() => setDialog(undefined)}/>}
+        {dialog?.kind === "mailEvents" && <EventsFromMailDialog zone={zone} onClose={() => setDialog(undefined)} onSynced={(msg) => { setSnack(msg); load(); }}/>}
+        {dialog?.kind === "externalCalendars" && <ExternalCalendarsDialog zone={zone} reconnect={dialog.reconnect} result={dialog.result} accountId={dialog.account} onClose={() => setDialog(undefined)} onChanged={(msg) => { setSnack(msg); load(); }}/>}
+        {dialog?.kind === "todo" && <TodoPanel key={dialog.todo?.id ?? "new"} todo={dialog.todo} draft={dialog.draft} lists={todoLists} zone={zone} me={me}
+          onClose={() => setDialog(undefined)} onChanged={(message, keepOpen) => { if (keepOpen) { setSnack(message); loadTodos(); } else saved(message); }}/>}
+        <TodoMentionNotice onChanged={() => loadTodos()}/>
+      </>}
+    >
       <main className="cal-panel" aria-label={title}>
         {problem && <p className="cal-problem" role="alert">{problem}</p>}
         {anchorProblem && <p className="cal-problem" role="alert" data-anchor-status="unavailable">{anchorProblem}</p>}
@@ -796,29 +825,7 @@ function CalendarGrid({ app, route }: AppPageProps) {
             })}/>
         )}
       </main>
-    </div>
-    {snack && <div className="cal-snackbar" role="status">{snack}<button type="button" className="cal-round tiny" aria-label={t("calendar.close")} onClick={() => setSnack(undefined)}><X size={16}/></button></div>}
-    {dialog?.kind === "quickNew" && <QuickCreatePopover
-      key={JSON.stringify([dialog.draft.date, dialog.draft.endDate, dialog.draft.minutes, dialog.draft.endMinutes, dialog.draft.allDay])}
-      draft={dialog.draft} anchor={dialog.anchor} calendars={calendars} todoLists={todoLists} todosOff={todosOff} zone={zone}
-      onClose={() => setDialog(undefined)} onSaved={saved}
-      onMoreOptions={(fullDraft) => setDialog({ kind: "new", draft: fullDraft })}/>}
-    {dialog?.kind === "new" && <EventDialog key={JSON.stringify([dialog.draft.date, dialog.draft.endDate, dialog.draft.minutes, dialog.draft.endMinutes, dialog.draft.allDay, dialog.draft.attendees])}
-      me={me} draft={dialog.draft} calendars={calendars} zone={zone} onClose={() => setDialog(undefined)} onSaved={saved}/>}
-    {dialog?.kind === "edit" && <EventDialog me={me} event={dialog.event} occurrence={dialog.occurrence} calendars={calendars} zone={zone} onClose={() => setDialog(undefined)} onSaved={saved}/>}
-    {dialog?.kind === "details" && <EventDetails occurrence={dialog.occurrence} anchor={dialog.anchor} highlighted={dialog.highlighted} calendars={calendars} zone={zone} onClose={() => setDialog(undefined)}
-      onEdit={(event) => setDialog({ kind: "edit", event, occurrence: dialog.occurrence })} onDeleted={saved}/>}
-    {dialog?.kind === "sharing" && <SharingDialog calendar={dialog.calendar} onClose={() => setDialog(undefined)} onChanged={loadCalendars}/>}
-    {dialog?.kind === "appointments" && canSchedule && <AppointmentSchedules calendars={mine} zone={zone} create={dialog.create} onClose={() => setDialog(undefined)}/>}
-    {dialog?.kind === "newCalendar" && <NewCalendarDialog onClose={() => setDialog(undefined)} onMade={() => { setDialog(undefined); loadCalendars(); }}/>}
-    {dialog?.kind === "discover" && <DiscoverCalendarsDialog onClose={() => setDialog(undefined)} onChanged={() => { loadCalendars(); load(); }}/>}
-    {dialog?.kind === "workLocation" && <WorkLocationDialog date={dialog.date} onClose={() => setDialog(undefined)} onSaved={saved}/>}
-    {dialog?.kind === "insights" && <TimeInsightsDialog from={from} to={to} zone={zone} onClose={() => setDialog(undefined)}/>}
-    {dialog?.kind === "mailEvents" && <EventsFromMailDialog zone={zone} onClose={() => setDialog(undefined)} onSynced={(msg) => { setSnack(msg); load(); }}/>}
-    {dialog?.kind === "externalCalendars" && <ExternalCalendarsDialog zone={zone} reconnect={dialog.reconnect} result={dialog.result} accountId={dialog.account} onClose={() => setDialog(undefined)} onChanged={(msg) => { setSnack(msg); loadCalendars(); load(); }}/>}
-    {dialog?.kind === "todo" && <TodoPanel key={dialog.todo?.id ?? "new"} todo={dialog.todo} draft={dialog.draft} lists={todoLists} zone={zone} me={me}
-      onClose={() => setDialog(undefined)} onChanged={(message, keepOpen) => { if (keepOpen) { setSnack(message); loadTodos(); } else saved(message); }}/>}
-    <TodoMentionNotice onChanged={() => loadTodos()}/>
+    </PageSurface>
   </div>;
 }
 

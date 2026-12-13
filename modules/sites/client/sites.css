@@ -1,5 +1,5 @@
 /* The editor retains the measured Sites header. The draft shares its canvas with the workspace assistant. */
-.ss-editor { display: flex; flex-direction: column; height: 100dvh; background: var(--ow-color-page); color: var(--ow-color-on-surface); font: var(--ow-font-size-14) var(--ow-font-family-body); }
+.ss-editor { display: flex; flex-direction: column; height: var(--ow-frame-height, 100dvh); background: var(--ow-color-page); color: var(--ow-color-on-surface); font: var(--ow-font-size-14) var(--ow-font-family-body); }
 .ss-editor *, .ss-editor *::before, .ss-editor *::after, .ss-preview *, .ss-published * { box-sizing: border-box; }
 .ss-bar { display: flex; align-items: center; gap: 4px; height: 64px; padding-block: 0; padding-inline: 8px 12px; background: var(--ow-color-surface); border-bottom: 1px solid var(--ow-color-outline-variant); }
 .ss-logo { display: inline-grid; place-items: center; width: 48px; height: 48px; }
@@ -17,7 +17,7 @@
 .ss-publish-main { height: 36px; padding-block: 0; padding-inline: 24px 16px; border: 0; border-start-start-radius: var(--ow-radius-4); border-end-start-radius: var(--ow-radius-4); border-start-end-radius: 0; border-end-end-radius: 0; background: var(--ow-color-primary); color: var(--ow-color-on-primary);
   font: var(--ow-font-weight-medium) var(--ow-font-size-14)/36px var(--ow-font-family-display); cursor: pointer; }
 .ss-publish-main:disabled { opacity: .5; cursor: default; }
-.ss-publish-more .popover-trigger { width: 32px; height: 36px; border: 0; border-inline-start: 1px solid rgb(255 255 255 / 0.4); border-start-start-radius: 0; border-end-start-radius: 0; border-start-end-radius: var(--ow-radius-4); border-end-end-radius: var(--ow-radius-4);
+.ss-publish-more .popover-trigger { width: 32px; height: 36px; border: 0; border-inline-start: 1px solid color-mix(in srgb, var(--ow-color-on-primary) 40%, transparent); border-start-start-radius: 0; border-end-start-radius: 0; border-start-end-radius: var(--ow-radius-4); border-end-end-radius: var(--ow-radius-4);
   background: var(--ow-color-primary); color: var(--ow-color-on-primary); cursor: pointer; }
 .ss-toast { position: fixed; inset-inline-start: 24px; bottom: 24px; z-index: 50; margin: 0; padding: 14px 16px; border-radius: var(--ow-radius-4); background: var(--ow-color-inverse-surface); color: var(--ow-color-on-inverse-surface); box-shadow: var(--ow-elevation-popup); }
 .ss-body { display: flex; flex: 1; min-height: 0; }
@@ -134,10 +134,10 @@
 }
 
 /* The company home: the workspace's header in the organization's colors, and the published release filling what is left. */
-.ss-company { display: flex; flex-direction: column; height: 100dvh; min-height: 0; }
-.ss-company > .ph-bar { flex: 0 0 auto; background: var(--ss-company-surface, var(--ow-color-surface)); border-bottom: 1px solid var(--ow-color-outline-variant); }
+.ss-company { display: flex; flex-direction: column; height: var(--ow-frame-height, 100dvh); min-height: 0; }
+.ss-company .ph-bar { flex: 0 0 auto; background: var(--ss-company-surface, var(--ow-color-surface)); border-bottom: 1px solid var(--ow-color-outline-variant); }
 /* The organization's background is chosen against the light theme's text; the dark theme keeps the workspace's own. */
-:root[data-theme="dark"] .ss-company > .ph-bar { background: var(--ow-color-surface); }
+:root[data-theme="dark"] .ss-company .ph-bar { background: var(--ow-color-surface); }
 .ss-company-page { flex: 1; min-height: 0; display: flex; }
 .ss-company-frame { flex: 1; min-height: 0; width: 100%; }
 .ss-company-message { flex: 1; min-height: 0; }

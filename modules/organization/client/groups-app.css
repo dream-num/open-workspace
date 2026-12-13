@@ -2,7 +2,7 @@
  * Groups workspace app (BP25; GM3 --ow-* tokens, logical CSS properties only, zero overflow at 1440x900 and 390x844).
  */
 .grp-page {
-  min-height: 100dvh;
+  min-height: var(--ow-frame-height, 100dvh);
   background: var(--ow-color-page);
   color: var(--ow-color-on-surface);
   display: flex;

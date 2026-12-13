@@ -55,7 +55,7 @@ The pack `google` follows Google Workspace, as recorded in [docs/ui/](../docs/ui
 
 ## Open
 
-- The apps' own stylesheets select Google's frame on its inner elements (`.ph-bar-start`, `.ph-bar-end`, `.ph-bar-navigation` in Calendar, Mail, Sites and Localization), which another pack's bar may not have. U3 decides whether those names become part of every bar frame or the apps stop relying on them
+- ~~The apps' own stylesheets select Google's frame on its inner elements (`.ph-bar-start`, `.ph-bar-end`, `.ph-bar-navigation` in Calendar, Mail, Sites and Localization)~~ — **Resolved in U6**: pages declare regions via `<PageSurface>`, and layout CSS offsets read `--ow-frame-top` / `--ow-frame-start` with zero `:not(.ph-bar button)` selectors.
 - A pack's frames are in the first script. Google's are small; a pack with heavier frames would need them loaded with `import()`, which the contract does not offer
 - A pack that arranges commands into a menu of its own (a ribbon's tab) needs that menu's name, and a pack brings no texts (docs/design/interface.md, section 2). Today a new menu's label is shown in English unless the editor's namespace has a message for its id
 - An organization's own arrangement of the navigation (hiding or reordering the workspace's entries, docs/design/interface.md section 5) would be configuration that the platform applies before the pack, not part of the pack
@@ -66,4 +66,4 @@ The pack `google` follows Google Workspace, as recorded in [docs/ui/](../docs/ui
 - A brand's own typeface. A brand chooses among the device's fonts today. A typeface of the company's needs its files, which only a deployment can bring (`platform/client-core/src/fonts.ts` registers a deployment's sets); whether an organization may upload font files, and under which license check, is not settled
 - Whether a color that fails should rather be adjusted than refused. U4 refuses and offers the nearest readable shade, as [the design](../docs/design/interface.md#3-tokens) says a brand is refused on saving; Material's way, deriving every role from a seed and never showing the seed itself, would accept any color and show none exactly
 - An editor that is open when the brand changes keeps its theme until it is opened again: the engine's theme is read from the tokens when the editor mounts
-- The pack's own stylesheets outside the four U1 migrated, Admin's among them, still write some colors out, so they do not follow a brand; migrating them is U1's remainder
+- ~~The pack's own stylesheets outside the four U1 migrated, Admin's among them, still write some colors out, so they do not follow a brand; migrating them is U1's remainder~~ — **Resolved in U6**: every module client stylesheet uses design tokens only, enforced by `scripts/tokens.test.mjs`.

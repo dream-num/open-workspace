@@ -8,6 +8,7 @@ import { AppPanels } from "../panels";
 import { AppDisplayName, AppsLauncher, appPath, ProductIcon } from "../shell";
 import { Search, X } from "../ui/icons";
 import { shellBarFrame } from "../frames/own";
+import { useInsidePageSurface } from "../frames/PageSurface";
 
 /**
  * When an account settings page is wrapped in `AccountShell`, the shell renders the single full-width `ProductBar`
@@ -36,13 +37,14 @@ export function ProductBar({ app, search, brand, navigation, drawer }: {
 }) {
   const markLabel = useId();
   const insideAccountShell = useContext(InsideAccountShell);
+  const insidePageSurface = useInsidePageSurface();
   const t = useT();
   const locale = useLocale();
   const other = interfaceLocales().find((choice) => choice !== locale);
   const field = useRef<HTMLInputElement>(null);
   // A page of the organization's own falls back to the organization's brand, and then shows its logo once, here.
   const organization = useBrand();
-  if (insideAccountShell) return null;
+  if (insideAccountShell || insidePageSurface) return null;
   const logo = brand ? brand.logo ?? organization?.logo?.url : undefined;
   const Bar = shellBarFrame();
   return <Bar drawer={drawer} variant={brand ? "branded" : undefined}

@@ -5,7 +5,7 @@
 .app-dialog.fl-report-dialog .fl-report-heading h2 { margin: 0; overflow-wrap: anywhere; }
 .fl-report-dialog details > summary { cursor: pointer; color: var(--ow-color-primary); }
 
-.fl-shell { display: flex; flex-direction: column; height: 100dvh; min-height: 0; background: var(--ow-color-surface); }
+.fl-shell { display: flex; flex-direction: column; height: var(--ow-frame-height, 100dvh); min-height: 0; background: var(--ow-color-surface); }
 .fl-body { display: flex; flex: 1; min-height: 0; }
 .fl-nav { display: flex; flex: none; flex-direction: column; gap: 2px; width: 256px; padding-block: 8px 24px; padding-inline: 0 12px; overflow-y: auto; }
 .fl-nav a { display: flex; align-items: center; gap: 12px; height: var(--ow-control-height-32); padding-block: 0; padding-inline: 24px 12px; border-start-start-radius: 0; border-start-end-radius: var(--ow-radius-16); border-end-end-radius: var(--ow-radius-16); border-end-start-radius: 0; color: var(--ow-color-on-surface); text-decoration: none; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }

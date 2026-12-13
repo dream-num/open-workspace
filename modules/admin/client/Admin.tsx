@@ -1,4 +1,4 @@
-import { Activity, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type FormEvent, type ReactNode } from "react";
+import { Activity, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { frequencies, parseRepeatInterval, repeatIntervalLabel, type Frequency } from "@open-workspace/intl/recurrence";
 import { routes } from "@open-workspace/core/api";
 import type { ConfigLayer, ConfigValue, EffectiveSetting, GroupExceptionOrder, ServiceDisplay, SettingTranslation, StoredSettingState } from "@open-workspace/core/configuration";
@@ -12,7 +12,7 @@ import { aiopsCapabilities, type SettingExplanation } from "@open-workspace/core
 import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { useFormFactor } from "@open-workspace/client-core/form-factor";
 import { PhoneDrawer } from "@open-workspace/client-core/home/dialogs";
-import { ProductBar } from "@open-workspace/client-core/home/bar";
+import { PageSurface, SurfaceSearchBox } from "@open-workspace/client-core/frames/PageSurface";
 import { pickLocalized, useLocale, useT, type Locale } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { askSecretary, provideAdminSurface } from "@open-workspace/client-core/surface";
@@ -477,7 +477,7 @@ function DeploymentLanguage() {
 }
 
 function ConsoleShell({ app, search, navigation, page, children }: {
-  app: AppPageProps["app"]; search?: ComponentProps<typeof ProductBar>["search"];
+  app: AppPageProps["app"]; search?: { label: string; value: string; onChange: (value: string) => void };
   navigation: ReactNode; page: string; children: ReactNode;
 }) {
   const t = useT();
@@ -495,15 +495,20 @@ function ConsoleShell({ app, search, navigation, page, children }: {
     if (search?.value) search.onChange("");
     if (phone) close();
   }}>{navigation}</nav>;
-  return <div className="ph ad-shell">
-    <ProductBar app={app} search={search} drawer={nav && <button ref={button} type="button" className="ph-icon-button"
+  return <PageSurface
+    mode="workspace"
+    app={app}
+    className="ph ad-shell"
+    barLeading={nav && <button ref={button} type="button" className="ph-icon-button"
       aria-label={t("workspace.mainMenu")} title={t("workspace.mainMenu")} aria-haspopup={phone ? "dialog" : undefined}
-      aria-expanded={phone ? open : !collapsed} onClick={() => phone ? setOpen(true) : setCollapsed(!collapsed)}><Menu size={24}/></button>}/>
-    <div className="ad-body">
-      {phone ? nav && <div className="ad-drawer"><PhoneDrawer open={open} onClose={close}>{nav}</PhoneDrawer></div> : !collapsed && nav}
-      <main ref={main} className="ad-main">{children}</main>
-    </div>
-  </div>;
+      aria-expanded={phone ? open : !collapsed} onClick={() => phone ? setOpen(true) : setCollapsed(!collapsed)}><Menu size={24}/></button>}
+    barSearch={search && <SurfaceSearchBox label={search.label} value={search.value} onChange={search.onChange}/>}
+    sidebar={!phone && !collapsed ? nav : undefined}
+    chrome={{ bodyClassName: "ad-body" }}
+    overlays={phone && nav ? <div className="ad-drawer"><PhoneDrawer open={open} onClose={close}>{nav}</PhoneDrawer></div> : undefined}
+  >
+    <main ref={main} className="ad-main">{children}</main>
+  </PageSurface>;
 }
 
 function OrganizationConsole({ app, route }: AppPageProps) {
@@ -1046,7 +1051,7 @@ export default function Admin(props: AppPageProps) {
   const who = useSession();
   const t = useT();
   useEffect(() => { void refreshSession(); }, []);
-  if (who === undefined) return <div className="ph ad-shell"><ProductBar app={props.app}/><p role="status">{t("admin.loading")}</p></div>;
+  if (who === undefined) return <PageSurface mode="workspace" app={props.app} className="ph ad-shell"><p role="status">{t("admin.loading")}</p></PageSurface>;
   const principal = who?.principal;
   if (!who || principal?.scopes.includes("admin") || administers(principal?.workspace?.role))
     return <OrganizationConsole key={principal?.workspace?.id} {...props}/>;

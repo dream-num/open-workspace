@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useState, type CSSProperties } from "react";
-import type { AppPageProps } from "@open-workspace/client-core/apps";
-import { ProductBar } from "@open-workspace/client-core/home/bar";
+import { appById, type AppPageProps } from "@open-workspace/client-core/apps";
+import { PageSurface, SurfaceSearchBox } from "@open-workspace/client-core/frames/PageSurface";
 import { NewMark, ProductIcon } from "@open-workspace/client-core/shell";
 import { translateText, useT } from "@open-workspace/client-core/i18n";
 import type { WorkspaceFile } from "@open-workspace/client-core/model";
@@ -201,11 +201,12 @@ function FormsHome({ app }: { app: AppPageProps["app"] }) {
         : t("forms.status.draft");
 
   return (
-    <div className="fm-home">
-      <ProductBar
-        app={app}
-        search={{ label: t("forms.home.searchPlaceholder"), value: search, onChange: setSearch }}
-      />
+    <PageSurface
+      mode="workspace"
+      app={app}
+      className="fm-home"
+      barSearch={<SurfaceSearchBox label={t("forms.home.searchPlaceholder")} value={search} onChange={setSearch}/>}
+    >
 
       <section className="fm-gallery-band">
         <div className="fm-gallery-inner">
@@ -330,7 +331,7 @@ function FormsHome({ app }: { app: AppPageProps["app"] }) {
           )}
         </div>
       </section>
-    </div>
+    </PageSurface>
   );
 }
 
@@ -461,7 +462,7 @@ export function FormWorkspace({
       : t("forms.status.draft");
 
   return (
-    <div className={`fm-shell${fontClass}`} style={style}>
+    <PageSurface mode="file" app={appById("forms")} title={liveTitle ?? form.title} className={`fm-shell${fontClass}`} style={style} chrome={{ bar: false }}>
       <header className="fm-topbar">
         <div className="fm-topbar-row">
           <div className="fm-topbar-left">
@@ -670,7 +671,7 @@ export function FormWorkspace({
           />
         </Suspense>
       )}
-    </div>
+    </PageSurface>
   );
 }
 

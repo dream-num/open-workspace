@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { globSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -133,4 +133,22 @@ test("the pack brings a context for every shape and font a brand may choose, and
   assert.match(css, /:root\[data-brand-color\]\[data-theme="dark"\] \{\n  --ow-color-primary-hover: color-mix\(in srgb, var\(--ow-palette-primary-200\) 8%, transparent\);/);
   assert.match(css, /:root\[data-shape="square"\] \{[^}]*--ow-radius-pill: 0px;/);
   assert.match(css, /:root\[data-font="system"\] \{\n  --ow-font-family-display: system-ui,/);
+});
+
+test("U6: module client stylesheets hold zero hardcoded color literals and zero :not(.ph-bar button) selectors", () => {
+  const root = join(import.meta.dirname, "..");
+  const files = globSync("modules/*/client/**/*.css", { cwd: root }).sort();
+  assert.ok(files.length >= 50, "module client stylesheets are scanned");
+  const problems = [];
+  for (const file of files) {
+    const raw = readFileSync(join(root, file), "utf8");
+    const stripped = raw
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/url\([^)]*\)/g, "")
+      .replace(/\[[^\]{}]*\](?=[^{}]*\{)/g, "");
+    const colors = stripped.match(/#[\da-fA-F]{3,8}\b|\b(?:rgba?|hsla?)\(/g) ?? [];
+    for (const literal of colors) problems.push(`${file}: color literal ${literal}`);
+    if (stripped.includes(":not(.ph-bar button)")) problems.push(`${file}: legacy selector :not(.ph-bar button)`);
+  }
+  assert.deepEqual(problems, []);
 });

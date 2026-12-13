@@ -3,7 +3,7 @@ import { administers } from "@open-workspace/core/organization";
 import { useSession } from "@open-workspace/client-core/account";
 import { apps, type AppPageProps } from "@open-workspace/client-core/apps";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
-import { ProductBar } from "@open-workspace/client-core/home/bar";
+import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
 import { useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { errorText } from "@open-workspace/client-core/shell";
@@ -49,8 +49,14 @@ export default function Company({ app, route }: AppPageProps) {
   const colors = home ? { "--ph-brand-primary": home.theme.primary, ...(home.theme.surface ? { "--ss-company-surface": home.theme.surface } : {}) } as CSSProperties : undefined;
   const administrator = administers(who?.principal?.workspace?.role);
 
-  return <div className="ph ss-company" style={colors}>
-    <ProductBar app={app} {...(home ? { brand: { name: home.name, logo: home.logo } } : {})} navigation={navigation}/>
+  return <PageSurface
+    mode="workspace"
+    app={app}
+    className="ph ss-company"
+    style={colors}
+    brand={home ? { name: home.name, logo: home.logo } : undefined}
+    barNavigation={navigation}
+  >
     {(home || failure?.code === "not_found") && apps().map(({ id, companyHome: Entry }) => Entry && <Suspense key={id} fallback={null}><Entry/></Suspense>)}
     {failure ? <main className="message ss-company-message" role="alert">
       <h1>{failure.code === "not_found" ? t("sites.company.none") : failure.code === "forbidden" ? t("sites.company.needAccess") : t("sites.cannotOpen")}</h1>
@@ -65,5 +71,5 @@ export default function Company({ app, route }: AppPageProps) {
       : <main className="ss-company-page">
         <SiteFrame target={{ site: home.site, page }} title={home.name} className="ss-company-frame" ownNavigation={false} reload={reloads}/>
       </main>}
-  </div>;
+  </PageSurface>;
 }

@@ -1,7 +1,7 @@
-.ap-page { min-height: 100dvh; color: var(--ow-color-on-surface); background: var(--ow-color-page); }
+.ap-page { min-height: var(--ow-frame-height, 100dvh); color: var(--ow-color-on-surface); background: var(--ow-color-page); }
 .ap-layout { display: grid; grid-template-columns: minmax(200px, 256px) minmax(0, 1fr); gap: 16px; padding: 4px 16px 24px; }
 .ap-nav { display: flex; flex-direction: column; align-items: stretch; gap: 4px; min-width: 0; }
-.ap-page button:not(.ph-bar button), .ap-modal button { font: inherit; cursor: pointer; }
+.ap-layout button, .ap-modal button { font: inherit; cursor: pointer; }
 .ap-nav button, .ap-panel button, .ap-modal button {
   border: 0; background: transparent; border-radius: var(--ow-radius-pill);
   color: var(--ow-color-primary); padding: 8px 16px;

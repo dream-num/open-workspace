@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { appById, turnedOff, type AppPageProps } from "@open-workspace/client-core/apps";
 import { sessionScope, useSession } from "@open-workspace/client-core/account";
-import { AccountMenu } from "@open-workspace/client-core/AccountMenu";
+import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
 import { LazyHairlineStage } from "@open-workspace/client-core/atmosphere";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useFormFactor } from "@open-workspace/client-core/form-factor";
@@ -9,7 +9,7 @@ import { keep, KeptPlace } from "@open-workspace/client-core/kept";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { deviceTimeZone, useLocalizationPreferences } from "@open-workspace/client-core/localization";
-import { AppsLauncher, errorText, ProductIcon } from "@open-workspace/client-core/shell";
+import { errorText } from "@open-workspace/client-core/shell";
 import { CalendarDays, Check, ChevronLeft, ChevronRight, Copy, Keyboard, Link, Phone, Plus, Search, Users, Video, VideoCall, X } from "@open-workspace/client-core/ui/icons";
 import { meetingCodeOf } from "@open-workspace/core/meeting-code";
 import type { CallView } from "@open-workspace/core/call";
@@ -96,27 +96,22 @@ function Home({ tab, phone, app }: { tab: "meetings" | "calls"; phone: boolean; 
     if (valid) go(valid);
     else setProblem(t("meet.home.badCode"));
   };
-  return <div className="mh">
-    <header className={`mh-bar ${tab === "calls" ? "mh-bar-calls" : ""}`}>
-      <a className="mh-logo" href="#/meet"><ProductIcon kind={app.id} size={40}/><span>{t("meet.home.product")}</span></a>
-      {tab !== "calls" && <div className="mh-bar-center">
-        <form className="mh-code" onSubmit={join}>
-          <label className="mh-code-field">
-            <Keyboard size={20}/>
-            <input value={code} onChange={(event) => { setCode(event.target.value); setProblem(undefined); }} placeholder={t("meet.home.codePlaceholder")} aria-label={t("meet.home.codePlaceholder")}/>
-          </label>
-          <button type="submit" className="mh-join" disabled={off || !code.trim()} title={off ? t("meet.home.callsOff") : undefined}>{t("meet.home.join")}</button>
-        </form>
-        <NewMeeting off={off}/>
-      </div>}
-      <div className="mh-bar-end">
-        <AppsLauncher current={app.id}/>
-        <AccountMenu/>
-      </div>
-    </header>
-    {off && <p className="mh-problem" role="status">{t("meet.home.callsOff")}</p>}
-    {problem && <p className="mh-problem" role="alert">{problem}</p>}
-    <div className="mh-body">
+  return <PageSurface
+    mode="workspace"
+    app={app}
+    title={t("meet.home.product")}
+    className="mh"
+    barNavigation={tab !== "calls" ? <div className="mh-bar-center">
+      <form className="mh-code" onSubmit={join}>
+        <label className="mh-code-field">
+          <Keyboard size={20}/>
+          <input value={code} onChange={(event) => { setCode(event.target.value); setProblem(undefined); }} placeholder={t("meet.home.codePlaceholder")} aria-label={t("meet.home.codePlaceholder")}/>
+        </label>
+        <button type="submit" className="mh-join" disabled={off || !code.trim()} title={off ? t("meet.home.callsOff") : undefined}>{t("meet.home.join")}</button>
+      </form>
+      <NewMeeting off={off}/>
+    </div> : undefined}
+    sidebar={(
       <nav className="mh-rail" aria-label={t("meet.home.rail")}>
         <a href="#/meet" className={tab === "meetings" ? "current" : ""} aria-current={tab === "meetings" ? "page" : undefined}>
           <span className="mh-rail-pill" aria-hidden="true"><CalendarDays size={22} filled={tab === "meetings"}/></span>
@@ -127,9 +122,23 @@ function Home({ tab, phone, app }: { tab: "meetings" | "calls"; phone: boolean; 
           <span>{t("meet.home.calls")}</span>
         </a>
       </nav>
-      <main className="mh-main">{tab === "calls" ? <Calls off={off}/> : <Meetings locale={locale} phone={phone} off={off}/>}</main>
-    </div>
-  </div>;
+    )}
+    chrome={{
+      barClassName: `mh-bar ${tab === "calls" ? "mh-bar-calls" : ""}`,
+      barEndClassName: "mh-bar-end",
+      logoClassName: "mh-logo",
+      logoHref: "#/meet",
+      logoText: t("meet.home.product"),
+      appPanels: "none",
+      bodyClassName: "mh-body",
+    }}
+  >
+    <main className="mh-main">
+      {off && <p className="mh-problem" role="status">{t("meet.home.callsOff")}</p>}
+      {problem && <p className="mh-problem" role="alert">{problem}</p>}
+      {tab === "calls" ? <Calls off={off}/> : <Meetings locale={locale} phone={phone} off={off}/>}
+    </main>
+  </PageSurface>;
 }
 
 /** New meeting: for later, now, or scheduled in Calendar. */

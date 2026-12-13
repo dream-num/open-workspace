@@ -1,7 +1,7 @@
 /* Forms GM3 workspace & public respondent styles (Google Forms parity; semantic --ow-* tokens & logical RTL properties). */
 
 .fm-shell {
-  min-height: 100dvh;
+  min-height: var(--ow-frame-height, 100dvh);
   background: var(--fm-bg, color-mix(in srgb, var(--fm-accent, var(--ow-color-tertiary)) 10%, var(--ow-color-page)));
   color: var(--ow-color-on-surface);
   display: flex;
@@ -22,7 +22,7 @@
 }
 
 .fm-home {
-  min-height: 100dvh;
+  min-height: var(--ow-frame-height, 100dvh);
   background: var(--ow-color-surface);
   color: var(--ow-color-on-surface);
 }
@@ -185,7 +185,7 @@
   position: relative;
   display: grid;
   place-items: center;
-  color: var(--fm-card-accent, #673ab7);
+  color: var(--fm-card-accent, var(--ow-color-tertiary));
   aspect-ratio: 4 / 3;
   overflow: hidden;
   text-decoration: none;
@@ -368,8 +368,8 @@
   flex-direction: column;
   gap: 18px;
   position: sticky;
-  inset-block-start: 92px;
-  max-height: calc(100dvh - 92px);
+  inset-block-start: calc(var(--ow-frame-top, 0px) + 92px);
+  max-height: calc(var(--ow-frame-height, 100dvh) - 92px);
   overflow-y: auto;
   box-shadow: var(--ow-elevation-compact-menu);
 }
@@ -416,7 +416,7 @@
 
 .fm-floating-rail {
   position: sticky;
-  inset-block-start: 112px;
+  inset-block-start: calc(var(--ow-frame-top, 0px) + 112px);
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -470,7 +470,7 @@
   border: 1px solid var(--ow-color-outline-variant);
   border-radius: var(--ow-radius-12);
   padding: 22px 24px;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  box-shadow: var(--ow-elevation-control);
   transition: box-shadow var(--ow-motion-duration-short) var(--ow-motion-easing),
     border-color var(--ow-motion-duration-short) var(--ow-motion-easing);
 }
@@ -494,7 +494,7 @@
   border-start-start-radius: var(--ow-radius-8);
   border-start-end-radius: var(--ow-radius-8);
   background: var(--fm-accent, var(--ow-color-tertiary));
-  color: #ffffff;
+  color: var(--ow-palette-neutral-0);
   font-size: var(--ow-font-size-12);
   font-weight: var(--ow-font-weight-medium);
 }
@@ -798,8 +798,8 @@
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  background: #ffffff;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  background: var(--ow-palette-neutral-0);
+  box-shadow: var(--ow-elevation-switch-thumb);
   transition: transform var(--ow-motion-duration-short) var(--ow-motion-easing);
 }
 
@@ -918,7 +918,7 @@
 .fm-btn-primary {
   background: var(--fm-accent, var(--ow-color-tertiary));
   border-color: transparent;
-  color: #ffffff;
+  color: var(--ow-palette-neutral-0);
 }
 
 .fm-btn-primary:hover:not(:disabled) {
@@ -929,7 +929,7 @@
 :root[data-theme="dark"] .fm-btn-primary {
   background: var(--fm-accent, var(--ow-color-tertiary-container));
   border-color: transparent;
-  color: #ffffff;
+  color: var(--ow-palette-neutral-0);
 }
 
 :root[data-theme="dark"] .fm-btn-primary:hover:not(:disabled) {
@@ -1088,7 +1088,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: #ffffff;
+  color: var(--ow-palette-neutral-0);
   transition: transform var(--ow-motion-duration-short) var(--ow-motion-easing);
 }
 
@@ -1192,7 +1192,7 @@
 .fm-scale-btn.active {
   background: var(--fm-accent, var(--ow-color-tertiary));
   border-color: var(--fm-accent, var(--ow-color-tertiary));
-  color: #ffffff;
+  color: var(--ow-palette-neutral-0);
 }
 
 /* Crisp Google Forms star/heart/thumb rating row */
@@ -1237,7 +1237,7 @@
 }
 
 .fm-rating-btn.active {
-  color: #f59e0b;
+  color: var(--ow-color-warning);
 }
 
 .fm-grid-table,

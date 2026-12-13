@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { useSession } from "@open-workspace/client-core/account";
 import { appById, turnedOff, type AppPageProps } from "@open-workspace/client-core/apps";
 import { Popover } from "@open-workspace/client-core/shell";
-import { ProductBar } from "@open-workspace/client-core/home/bar";
+import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
 import { useT } from "@open-workspace/client-core/i18n";
 import { BookOpen, CircleCheckBig, Compass, Globe, Plus, Workflow } from "@open-workspace/client-core/ui/icons";
 import { api, useLoaded } from "./api";
@@ -32,11 +32,11 @@ export default function Flows({ app, route }: AppPageProps) {
   const [rawPath, rawQuery = ""] = route.split("?", 2);
   const [, , place = "", id = "", digest = ""] = rawPath.split("/");
   if (place === "external-ref") {
-    return <div className="ph fl-shell"><ProductBar app={app}/><main className="fl-main"><ExternalReferenceView route={route}/></main></div>;
+    return <PageSurface mode="workspace" app={app} className="ph fl-shell"><main className="fl-main"><ExternalReferenceView route={route}/></main></PageSurface>;
   }
-  if (place === "report" && /^[\w.~-]+$/.test(id) && /^[a-f0-9]{64}$/.test(digest)) return <div className="ph fl-shell"><ProductBar app={app}/>
-    <ReportDeliveryPage key={id + digest} report={{ file: id, digest }}/></div>;
-  if (place === "r" && id) return <div className="ph fl-shell"><ProductBar app={app}/><RunOf key={id} id={id} me={me}/></div>;
+  if (place === "report" && /^[\w.~-]+$/.test(id) && /^[a-f0-9]{64}$/.test(digest)) return <PageSurface mode="workspace" app={app} className="ph fl-shell">
+    <ReportDeliveryPage key={id + digest} report={{ file: id, digest }}/></PageSurface>;
+  if (place === "r" && id) return <PageSurface mode="workspace" app={app} className="ph fl-shell"><RunOf key={id} id={id} me={me}/></PageSurface>;
   const page = place === "mine" ? "mine" : place === "activity" ? "activity" : place === "traces" ? "traces" : "discover";
   const editor = place === "f" && Boolean(id);
   const library = page === "mine" || page === "activity";
@@ -51,31 +51,30 @@ export default function Flows({ app, route }: AppPageProps) {
   const traceParams = new URLSearchParams(rawQuery);
   const initialTraceId = place === "traces" ? (id || traceParams.get("trace") || undefined) : undefined;
   const initialCorrelationId = place === "traces" ? (traceParams.get("correlation") || undefined) : undefined;
-  return <div className="ph fl-shell">
-    <ProductBar app={app}/>
-    <div className="fl-body">
-      <nav className={`fl-nav ${editor ? "fl-editor-rail" : ""}`} aria-label={t("flows.nav.label")}>
-        {hasSkills ? <Popover className="fl-create-menu" label={t("flows.nav.new")} icon={<Plus size={24}/>} align="start">
-          <button type="button" disabled={creating} onClick={create}><Workflow size={18}/>{t("flows.nav.create")}</button>
-          <a href="#/copilot/skills/new"><BookOpen size={18}/>{t("flows.nav.newSkill")}</a>
-        </Popover> : <button type="button" className="fl-create" aria-label={t("flows.nav.create")} title={t("flows.nav.create")} disabled={creating} onClick={create}>
-          <Plus size={24}/><span>{t("flows.nav.create")}</span></button>}
-        {links.map(({ href, label, Icon, current }) => <a key={href} href={href} aria-label={t(label)} title={t(label)} aria-current={current ? "page" : undefined}>
-          <Icon size={20} filled={current}/><span>{t(label)}</span>
-        </a>)}
-      </nav>
-      {editor ? <div className="fl-editor-page">{problem && <p role="alert" className="fl-error">{problem}</p>}
-        <FlowEditor key={id} id={id} back="#/flows/mine" me={me}/></div> :
-      <main className={`fl-main ${library ? "fl-library" : ""}`}>
-        {library && <nav className="fl-library-tabs" aria-label={t("flows.nav.mine")}>
-          <a href="#/flows/mine" aria-current={page === "mine" ? "page" : undefined}>{t("flows.nav.mine")}</a>
-          <a href="#/flows/activity" aria-current={page === "activity" ? "page" : undefined}>{t("flows.nav.activity")}</a>
-        </nav>}
-        {problem && <p role="alert" className="fl-error">{problem}</p>}
-        {page === "discover" ? <Discover/> : page === "mine" ? <MyFlows me={me}/> : page === "traces" ? <TraceTimelinePanel initialTraceId={initialTraceId} initialCorrelationId={initialCorrelationId}/> : <Activity/>}
-      </main>}
-    </div>
-  </div>;
+  const sidebar = (
+    <nav className={`fl-nav ${editor ? "fl-editor-rail" : ""}`} aria-label={t("flows.nav.label")}>
+      {hasSkills ? <Popover className="fl-create-menu" label={t("flows.nav.new")} icon={<Plus size={24}/>} align="start">
+        <button type="button" disabled={creating} onClick={create}><Workflow size={18}/>{t("flows.nav.create")}</button>
+        <a href="#/copilot/skills/new"><BookOpen size={18}/>{t("flows.nav.newSkill")}</a>
+      </Popover> : <button type="button" className="fl-create" aria-label={t("flows.nav.create")} title={t("flows.nav.create")} disabled={creating} onClick={create}>
+        <Plus size={24}/><span>{t("flows.nav.create")}</span></button>}
+      {links.map(({ href, label, Icon, current }) => <a key={href} href={href} aria-label={t(label)} title={t(label)} aria-current={current ? "page" : undefined}>
+        <Icon size={20} filled={current}/><span>{t(label)}</span>
+      </a>)}
+    </nav>
+  );
+  return <PageSurface mode="workspace" app={app} className="ph fl-shell" sidebar={sidebar} chrome={{ bodyClassName: "fl-body" }}>
+    {editor ? <div className="fl-editor-page">{problem && <p role="alert" className="fl-error">{problem}</p>}
+      <FlowEditor key={id} id={id} back="#/flows/mine" me={me}/></div> :
+    <main className={`fl-main ${library ? "fl-library" : ""}`}>
+      {library && <nav className="fl-library-tabs" aria-label={t("flows.nav.mine")}>
+        <a href="#/flows/mine" aria-current={page === "mine" ? "page" : undefined}>{t("flows.nav.mine")}</a>
+        <a href="#/flows/activity" aria-current={page === "activity" ? "page" : undefined}>{t("flows.nav.activity")}</a>
+      </nav>}
+      {problem && <p role="alert" className="fl-error">{problem}</p>}
+      {page === "discover" ? <Discover/> : page === "mine" ? <MyFlows me={me}/> : page === "traces" ? <TraceTimelinePanel initialTraceId={initialTraceId} initialCorrelationId={initialCorrelationId}/> : <Activity/>}
+    </main>}
+  </PageSurface>;
 }
 
 function RunOf({ id, me }: { id: string; me?: string }) {

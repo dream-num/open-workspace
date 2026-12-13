@@ -22,6 +22,7 @@ import { FilePicker } from "../files/FilePicker";
 import { HelpDialog, PhoneDrawer, SettingsDialog } from "./dialogs";
 import { useFileLayout, usePreference, writePreference } from "./preferences";
 import { homeFrame, shellBarFrame } from "../frames/own";
+import { PageSurface } from "../frames/PageSurface";
 import { arrangeNavigation, NAVIGATION_SEPARATOR, type NavigationEntry } from "../navigation";
 
 const owners = { anyone: "workspace.owner.anyone", me: "workspace.owner.me", others: "workspace.owner.others" } as const;
@@ -204,23 +205,25 @@ export default function ProductHome({ app, files }: AppPageProps) {
   // The frame of the kind's pictures sets the proportions of the template strip and the file cards.
   const Home = homeFrame();
   const Bar = shellBarFrame();
-  return <Home variants={[`ph-frame-${made.frame ?? "page"}`, ...(made.margins ? ["ph-margins"] : [])]} style={{ "--product": app.color } as CSSProperties}
-    bar={<Bar
-      drawer={<button ref={navButton} type="button" className="ph-icon-button ph-menu-button" aria-label={t("workspace.mainMenu")} title={t("workspace.mainMenu")}
-        aria-expanded={drawer} onClick={() => setDrawer(true)}><Menu size={24}/></button>}
-      mark={<a className="ph-logo" href={appPath(app)} title={homeLabel}><ProductIcon kind={app.id} size={40}/><span>{product}</span></a>}
-      search={<form className="ph-search" role="search" onSubmit={(event) => event.preventDefault()}>
-        <button type="submit" aria-label={t("workspace.search")} title={t("workspace.search")}><Search size={22}/></button>
-        <input ref={search} type="search" placeholder={t("workspace.search")} aria-label={t("workspace.search")} value={query}
-          onChange={(event) => setQuery(event.target.value)}/>
-        {query && <button type="button" aria-label={t("workspace.clearSearch")} title={t("workspace.clearSearch")}
-          onClick={() => { setQuery(""); search.current?.focus(); }}><X size={22}/></button>}
-      </form>}
-      language={other && <button type="button" className="ph-language" aria-label={`${t("workspace.language")}: ${other === "en-US" ? "EN" : "中文"}`} title={t("workspace.language")}
-        onClick={() => chooseInterfaceLocale(other)}>{other === "en-US" ? "EN" : "中文"}</button>}
-      panels={<AppPanels current={app.id}/>}
-      launcher={<AppsLauncher current={app.id}/>}
-      account={<AccountMenu/>}/>}
+  const searchBox = <form className="ph-search" role="search" onSubmit={(event) => event.preventDefault()}>
+    <button type="submit" aria-label={t("workspace.search")} title={t("workspace.search")}><Search size={22}/></button>
+    <input ref={search} type="search" placeholder={t("workspace.search")} aria-label={t("workspace.search")} value={query}
+      onChange={(event) => setQuery(event.target.value)}/>
+    {query && <button type="button" aria-label={t("workspace.clearSearch")} title={t("workspace.clearSearch")}
+      onClick={() => { setQuery(""); search.current?.focus(); }}><X size={22}/></button>}
+  </form>;
+  return <PageSurface mode="workspace" app={app} title={product} barSearch={searchBox} chrome={{ bar: false }}>
+    <Home variants={[`ph-frame-${made.frame ?? "page"}`, ...(made.margins ? ["ph-margins"] : [])]} style={{ "--product": app.color } as CSSProperties}
+      bar={<Bar
+        drawer={<button ref={navButton} type="button" className="ph-icon-button ph-menu-button" aria-label={t("workspace.mainMenu")} title={t("workspace.mainMenu")}
+          aria-expanded={drawer} onClick={() => setDrawer(true)}><Menu size={24}/></button>}
+        mark={<a className="ph-logo" href={appPath(app)} title={homeLabel}><ProductIcon kind={app.id} size={40}/><span>{product}</span></a>}
+        search={searchBox}
+        language={other && <button type="button" className="ph-language" aria-label={`${t("workspace.language")}: ${other === "en-US" ? "EN" : "中文"}`} title={t("workspace.language")}
+          onClick={() => chooseInterfaceLocale(other)}>{other === "en-US" ? "EN" : "中文"}</button>}
+        panels={<AppPanels current={app.id}/>}
+        launcher={<AppsLauncher current={app.id}/>}
+        account={<AccountMenu/>}/>}
     navigation={<>
       {!phone && drawer && <div className="ph-scrim" onClick={() => setDrawer(false)}/>}
       {phone ? <PhoneDrawer open={drawer} onClose={closeDrawer}>{navigation}</PhoneDrawer> : navigation}
@@ -332,5 +335,6 @@ export default function ProductHome({ app, files }: AppPageProps) {
     {dialog === "picker" && <FilePicker title={t("workspace.openAFile")} kinds={[kind]} protectedFiles onPick={({ files: [file] }) => { location.href = filePath(file); setDialog(undefined); }} onClose={() => setDialog(undefined)}/>}
     {dialog === "settings" && <SettingsDialog onClose={() => setDialog(undefined)}/>}
     {dialog === "help" && <HelpDialog onClose={() => setDialog(undefined)}/>}
-    </>}/>;
+    </>}/>
+  </PageSurface>;
 }

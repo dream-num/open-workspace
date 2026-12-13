@@ -4,7 +4,8 @@ import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import { FILE_RESOURCE } from "@open-workspace/core/surface";
 import { useSession } from "@open-workspace/client-core/account";
 import { useT } from "@open-workspace/client-core/i18n";
-import { appName, appOfKind, returnLabel, type FileViewProps } from "@open-workspace/client-core/apps";
+import { appById, appName, appOfKind, returnLabel, type FileViewProps } from "@open-workspace/client-core/apps";
+import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
 import { Dialog } from "@open-workspace/client-core/home/dialogs";
 import { formatBytes, type Kind } from "@open-workspace/client-core/model";
 import { AppPanels } from "@open-workspace/client-core/panels";
@@ -144,7 +145,8 @@ export default function Preview({ file, files, back, returnTo }: FileViewProps) 
   }
   const act = (operation: () => Promise<unknown>) => { setError(""); void operation().catch((error: unknown) => setError(errorText(error))); };
 
-  return <main className="dv">
+  return <PageSurface mode="file" app={appById("drive")} title={file.name} chrome={{ bar: false }}>
+  <main className="dv">
     <header className="dv-bar">
       {/* Opened from a Chat thread, the arrow leads back there (CHAT-043). */}
       {returnTo ? <a className="dv-button" href={`#${returnTo.route}`} aria-label={t(returnLabel(returnTo))} title={t(returnLabel(returnTo))}><ArrowLeft size={20} className="ow-mirror"/></a>
@@ -298,5 +300,6 @@ export default function Preview({ file, files, back, returnTo }: FileViewProps) 
     </Dialog>}
     {renaming && <FileDialog action={{ type: "name", file }} files={files} onClose={() => setRenaming(false)}
       onSubmit={async (value) => { await updateFile(file.id, { name: value }); }}/>}
-  </main>;
+  </main>
+  </PageSurface>;
 }

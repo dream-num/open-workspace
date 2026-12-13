@@ -1,5 +1,5 @@
 .rq-page {
-  height: 100dvh; overflow: auto; box-sizing: border-box;
+  height: var(--ow-frame-height, 100dvh); overflow: auto; box-sizing: border-box;
   background: var(--ow-color-page); color: var(--ow-color-on-surface);
   font: 400 15px/1.55 var(--ow-font-family-body); overflow-wrap: anywhere;
 }

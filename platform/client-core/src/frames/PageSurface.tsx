@@ -1,7 +1,38 @@
-import { createContext, useContext } from "react";
+import { createContext, useContext, useRef } from "react";
+import { useT } from "../i18n";
+import { Search, X } from "../ui/icons";
 import { pageSurfaceFrame } from "./own";
 import type { PageSurfaceProps } from "./places";
 import { useRegisterPageSurface } from "./shell-store";
+
+/** Standard search input used in `PageSurface` `barSearch` places (renders as `.ph-search` in inline bars and lifts cleanly to topBar in persistent shells). */
+export function SurfaceSearchBox({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
+  const t = useT();
+  const field = useRef<HTMLInputElement>(null);
+  return (
+    <form className="ph-search" role="search" onSubmit={(event) => { event.preventDefault(); field.current?.focus(); }}>
+      <button type="submit" aria-label={t("workspace.search")} title={t("workspace.search")}><Search size={22}/></button>
+      <input
+        ref={field}
+        type="search"
+        placeholder={label}
+        aria-label={label}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+      />
+      {value && (
+        <button
+          type="button"
+          aria-label={t("workspace.clearSearch")}
+          title={t("workspace.clearSearch")}
+          onClick={() => { onChange(""); field.current?.focus(); }}
+        >
+          <X size={22}/>
+        </button>
+      )}
+    </form>
+  );
+}
 
 /**
  * Indicates that the current subtree is already rendered inside a `<PageSurface>` so nested legacy components

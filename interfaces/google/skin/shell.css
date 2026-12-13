@@ -213,11 +213,11 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 .popover.account .popover-items .account-invitation .account-text.primary { background: var(--ow-color-primary); color: var(--ow-color-on-primary); }
 
 /* Persistent left-navigation shell for personal configuration pages (AccountShell.tsx). */
-.ac-shell { display: flex; flex-direction: column; min-height: 100dvh; background: var(--ow-color-page); }
+.ac-shell { display: flex; flex-direction: column; min-height: var(--ow-frame-height, 100dvh); background: var(--ow-color-page); }
 .ac-body { display: flex; flex: 1; min-width: 0; min-height: 0; }
 .ac-rail { width: 260px; flex: none; border-inline-end: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 62%, transparent); background: var(--ow-color-surface); }
 :root[data-theme="dark"] .ac-rail { border-inline-end-color: color-mix(in srgb, var(--ow-color-on-surface) 10%, transparent); }
-.ac-nav { position: sticky; top: 0; box-sizing: border-box; display: flex; flex-direction: column; gap: 2px; max-height: calc(100dvh - 64px); overflow-y: auto; padding: 12px 12px 24px; }
+.ac-nav { position: sticky; top: 0; box-sizing: border-box; display: flex; flex-direction: column; gap: 2px; max-height: calc(var(--ow-frame-height, 100dvh) - 64px); overflow-y: auto; padding: 12px 12px 24px; }
 .ac-nav-head { display: flex; align-items: center; gap: 12px; padding: 8px 12px 14px; margin-bottom: 4px; border-bottom: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 55%, transparent); }
 .ac-nav-head > div { display: grid; gap: 1px; min-width: 0; }
 .ac-nav-head strong { overflow: hidden; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); color: var(--ow-color-on-surface); text-overflow: ellipsis; white-space: nowrap; }

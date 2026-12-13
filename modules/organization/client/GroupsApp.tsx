@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
 import { useSession } from "@open-workspace/client-core/account";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { callCapability } from "@open-workspace/client-core/capabilities";
-import { ProductBar } from "@open-workspace/client-core/home/bar";
+import { PageSurface, SurfaceSearchBox } from "@open-workspace/client-core/frames/PageSurface";
 import { useT } from "@open-workspace/client-core/i18n";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { PersonName } from "@open-workspace/client-core/people/PersonCard";
@@ -33,15 +33,16 @@ export default function GroupsApp({ app, route }: AppPageProps) {
   const groupId = segments[1] ? safeDecode(segments[1]) : undefined;
   const [search, setSearch] = useState("");
 
-  return <div className="grp-page">
-    <ProductBar
-      app={app}
-      search={groupId ? undefined : { value: search, onChange: setSearch, label: t("organization.groups.app.searchPlaceholder") }}
-    />
+  return <PageSurface
+    mode="workspace"
+    app={app}
+    className="grp-page"
+    barSearch={groupId ? undefined : <SurfaceSearchBox value={search} onChange={setSearch} label={t("organization.groups.app.searchPlaceholder")}/>}
+  >
     <main className="grp-main">
       {groupId ? <GroupDetailView key={groupId} id={groupId}/> : <AllGroupsView query={search}/>}
     </main>
-  </div>;
+  </PageSurface>;
 }
 
 function safeDecode(value: string) {

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { createPortal } from "react-dom";
 import { useSession } from "@open-workspace/client-core/account";
 import { AccountMenu } from "@open-workspace/client-core/AccountMenu";
+import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
 import { appById, turnedOff } from "@open-workspace/client-core/apps";
 import { inCall, setInCall, watchInCall } from "@open-workspace/client-core/capture/call-presence";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
@@ -439,7 +440,9 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
       {person.hand && <span className="mc-hand" aria-label={t("meet.call.handRaised")}><Hand size={20} filled/></span>}
     </div>;
   });
-  return <><div className={placed ? "mc" : "mc mc-away"}>
+  return <>
+    {placed && <PageSurface mode="immersive" app={appById("meet")} chrome={{ bar: false }}>{null}</PageSurface>}
+    <div className={placed ? "mc" : "mc mc-away"}>
     <div className="mc-stage-pills">
       <AgendaPill view={agendaState.view} timekeeping={agendaState.timekeeping} onOpen={() => setPanel("agenda")}/>
       <ListeningPill listening={currentListening} participants={snapshot.participants}/>
@@ -822,7 +825,8 @@ function GreenRoom({ meeting, phone, onJoin, onRefresh, noise, mediaPrefs, relay
   const cameraNotice = video && (cameraState === "paused" || cameraState === "ended") ? t(`meet.camera.${cameraState}`) : undefined;
   const micNotice = audio && (micState === "paused" || micState === "ended") ? t(`meet.microphone.${micState}`) : undefined;
   const previewFilter = videoFilterOf(mediaPrefs.appearanceTouchUp, mediaPrefs.lightingAdjustment);
-  return <div className="mg-page">
+  return <PageSurface mode="file" app={appById("meet")} title={meeting?.title ?? t("meet.home.product")} chrome={{ bar: false }}>
+  <div className="mg-page">
     <header className="mg-bar">
       <a className="mh-logo" href="#/meet"><ProductIcon kind="meet" size={40}/><span>{t("meet.home.product")}</span></a>
       <div className="mh-bar-end"><AccountMenu/></div>
@@ -881,12 +885,14 @@ function GreenRoom({ meeting, phone, onJoin, onRefresh, noise, mediaPrefs, relay
         <button type="button" className="mg-present" disabled title={t("meet.green.presentWhy")}><ScreenShare size={20}/>{t("meet.green.present")}</button>
       </form>
     </div>
-  </div>;
+  </div>
+  </PageSurface>;
 }
 
 function Ended({ title, text, again }: { title: string; text?: string; again?: () => void }) {
   const t = useT();
-  return <div className="mg-page">
+  return <PageSurface mode="file" app={appById("meet")} title={title} chrome={{ bar: false }}>
+  <div className="mg-page">
     <header className="mg-bar">
       <a className="mh-logo" href="#/meet"><ProductIcon kind="meet" size={40}/><span>{t("meet.home.product")}</span></a>
       <div className="mh-bar-end"><AccountMenu/></div>
@@ -899,7 +905,8 @@ function Ended({ title, text, again }: { title: string; text?: string; again?: (
         <button type="button" className="me-home" onClick={() => go("")}>{t("meet.ended.home")}</button>
       </div>
     </div>
-  </div>;
+  </div>
+  </PageSurface>;
 }
 
 

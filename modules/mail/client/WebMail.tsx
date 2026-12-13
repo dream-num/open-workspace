@@ -1,6 +1,6 @@
 import { UndoSend, pendingSends, type PendingSend } from "./UndoSend";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
-import { AccountMenu } from "@open-workspace/client-core/AccountMenu";
+import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
 import { useSession } from "@open-workspace/client-core/account";
 import { appName, type AppPageProps } from "@open-workspace/client-core/apps";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
@@ -16,8 +16,7 @@ import { capability, provideSurface, providerId } from "@open-workspace/client-c
 import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import { GENERAL_CONTEXT } from "@open-workspace/core/surface";
 import { extractMailMessageParagraphs, isSelfHostedProvider, MAILBOX_RESOURCE } from "@open-workspace/mail-contracts";
-import { AppPanels } from "@open-workspace/client-core/panels";
-import { AppsLauncher, download, errorText, Popover, ProductIcon } from "@open-workspace/client-core/shell";
+import { download, errorText, Popover } from "@open-workspace/client-core/shell";
 import {
   ArrowLeft, ArrowRight, AtSign, Bookmark, Check, ChevronDown, ChevronLeft, ChevronRight, Download, Eye, Archive, FileCode, FileText, Globe, Mail, MoveToInbox, Settings, Menu, Paperclip, Pencil, Plus, Reply, RotateCw,
   Search, Send, ShieldCheck, SlidersHorizontal, Sparkles, Star, Tag, Trash2, TriangleAlert, Undo2, UserMinus, X,
@@ -1056,12 +1055,12 @@ export default function WebMail({ app, route }: AppPageProps) {
   const count = (folder: MailFolder) => counted?.folders.find((entry) => entry.folder === folder);
 
   const hasDrawer = Boolean(!problem && status && mailboxes && (mailboxes.length || place.mailbox));
-  const bar = <header className="ph-bar ml-bar">
-    <div className="ph-bar-start">
-      {hasDrawer && <button type="button" className="ph-icon-button" aria-label={t("mail.web.mainMenu")} title={t("mail.web.mainMenu")} aria-expanded={drawer} onClick={() => setDrawer(!drawer)}><Menu size={24}/></button>}
-      <a className="ph-logo" href="#/mail" aria-label={appName(app, locale)}><ProductIcon kind={app.id} size={40}/><span>{appName(app, locale)}</span></a>
-    </div>
-    <div className="ml-search-place">
+  const mailSurface = {
+    mode: "workspace" as const,
+    app,
+    title: appName(app, locale),
+    barLeading: hasDrawer && <button type="button" className="ph-icon-button" aria-label={t("mail.web.mainMenu")} title={t("mail.web.mainMenu")} aria-expanded={drawer} onClick={() => setDrawer(!drawer)}><Menu size={24}/></button>,
+    barSearch: <div className="ml-search-place">
       <form className="ml-search" role="search" onSubmit={(event) => { event.preventDefault(); search(parseSearch(typed)); }}>
         <button type="submit" className="ml-round" aria-label={t("mail.web.search")} title={t("mail.web.search")} disabled={!current}><Search size={22}/></button>
         <input type="search" value={typed} disabled={!current} placeholder={t("mail.web.searchMail")} aria-label={t("mail.web.searchMail")} onChange={(event) => setTyped(event.target.value)}/>
@@ -1069,8 +1068,8 @@ export default function WebMail({ app, route }: AppPageProps) {
         <button type="button" className="ml-round" aria-label={t("mail.web.searchOptions")} title={t("mail.web.searchOptions")} aria-expanded={options} disabled={!current} onClick={() => setOptions(!options)}><SlidersHorizontal size={22}/></button>
       </form>
       {options && current && <SearchOptions key={typed} mailbox={current} query={parseSearch(typed)} onSearch={search} onClose={() => setOptions(false)}/>}
-    </div>
-    <div className="ph-bar-end">
+    </div>,
+    barActions: <>
       {current && <button type="button" className="ml-round ml-ai-toggle" aria-label={t("mail.ai.panel.open")} title={t("mail.ai.panel.open")}
         aria-pressed={aiPanel} onClick={() => setAiPanel((open) => !open)}><Sparkles size={20} filled={aiPanel}/></button>}
       {current && <Popover className="ml-settings" icon={<Settings size={22}/>} label={t("mail.web.settings")}>
@@ -1086,12 +1085,20 @@ export default function WebMail({ app, route }: AppPageProps) {
           <button type="button" onClick={() => setSettingsDialog({ type: "aliases", mailbox: current.address })}><AtSign size={18}/>{t("mail.aliases.title")}</button>
         </>}
       </Popover>}
-      <AppPanels current={app.id}/>
-      <AppsLauncher current={app.id}/>
-      {mailboxes && <MailboxMenu mailboxes={mailboxes} current={current} unified={unified} onChoose={choose} onChooseUnified={chooseUnified} onAdd={hasConnectOptions ? () => setAdding({}) : undefined}/>}
-      <AccountMenu organization={false}/>
-    </div>
-  </header>;
+    </>,
+    barAfterLauncher: mailboxes && <MailboxMenu mailboxes={mailboxes} current={current} unified={unified} onChoose={choose} onChooseUnified={chooseUnified} onAdd={hasConnectOptions ? () => setAdding({}) : undefined}/>,
+    accountOrganization: false,
+  };
+  const mailChrome = {
+    barClassName: "ph-bar ml-bar",
+    barStartClassName: "ph-bar-start",
+    barEndClassName: "ph-bar-end",
+    logoClassName: "ph-logo",
+    logoHref: "#/mail",
+    logoLabel: appName(app, locale),
+    logoText: appName(app, locale),
+    appPanels: "before" as const,
+  };
 
   const [previewFile, setPreviewFile] = useState<AttachmentTarget>();
   const [selectedRows, setSelectedRows] = useState<string[]>([]);
@@ -1100,8 +1107,8 @@ export default function WebMail({ app, route }: AppPageProps) {
   const listScope = JSON.stringify([organization, me, address, route, position]);
   const activeScope = useRef(listScope);
   activeScope.current = listScope;
-  if (problem) return <div className="ml-page">{bar}<p className="ml-empty" role="alert">{problem}</p></div>;
-  if (!status || !mailboxes) return <div className="ml-page">{bar}<p className="ml-empty" role="status">{t("mail.web.loading")}</p></div>;
+  if (problem) return <PageSurface {...mailSurface} className="ml-page" chrome={mailChrome}><p className="ml-empty" role="alert">{problem}</p></PageSurface>;
+  if (!status || !mailboxes) return <PageSurface {...mailSurface} className="ml-page" chrome={mailChrome}><p className="ml-empty" role="status">{t("mail.web.loading")}</p></PageSurface>;
   const closeSettings = () => setSettingsDialog(undefined);
   const dialog = settingsDialog && current?.address === settingsDialog.mailbox
     ? <Suspense fallback={null}>{settingsDialog.type === "vacation"
@@ -1116,13 +1123,13 @@ export default function WebMail({ app, route }: AppPageProps) {
   const said = connectSaid && <p className="ml-problem" role="alert">{t(`mail.web.connect.${["denied", "unknown", "expired"].includes(connectSaid) ? connectSaid : "failed"}`)}</p>;
   if (!mailboxes.length && !place.mailbox) {
     const off = status.mode === "off" && !canAdd;
-    return <div className="ml-page">{bar}{said}<section className="ml-empty ml-setup" aria-label={t("mail.web.notReady")}>
+    return <PageSurface {...mailSurface} className="ml-page" chrome={mailChrome} overlays={dialog}>{said}<section className="ml-empty ml-setup" aria-label={t("mail.web.notReady")}>
       <Mail size={48} aria-hidden/>
       <h1>{t(off ? "mail.web.notSetUp" : "mail.web.noMailbox")}</h1>
       <p>{t(off ? (status.selfHosted ? "mail.web.serverMissing" : "mail.web.hostingUnavailable")
         : (canAdd ? "mail.web.noMailboxConnect" : "mail.web.noMailboxHint"))}</p>
       {hasConnectOptions && <button type="button" className="ml-filled" onClick={() => setAdding({})}>{t("mail.web.addMailbox")}</button>}
-    </section>{dialog}</div>;
+    </section></PageSurface>;
   }
 
   const listed = list?.messages ?? [];
@@ -1163,9 +1170,12 @@ export default function WebMail({ app, route }: AppPageProps) {
   const total = list?.total ?? 0;
   const back = routeOf({ ...place, mailbox: address, message: undefined });
   const range = total ? t("mail.web.range", { first: position + 1, last: Math.min(position + PAGE_SIZE, total), total }) : "";
-  return <div className={`ml-page ${drawer ? "" : "folded"}`}>
-    {bar}
-    <div className="ml-main-row">
+  return <PageSurface
+    {...mailSurface}
+    className={`ml-page ${drawer ? "" : "folded"}`}
+    chrome={{ ...mailChrome, bodyClassName: "ml-main-row" }}
+    aside={aiPanel && address ? <MailAiPanel mailbox={address} messageId={selectedMessage} subject={visibleThread?.subject} assistant={status?.assistant} onClose={() => setAiPanel(false)}/> : undefined}
+    sidebar={(
       <nav className="ml-nav" aria-label={t("mail.web.folders")}>
         <button type="button" className="ml-compose" disabled={!current?.rights.sendAs} title={current?.rights.sendAs ? undefined : t("mail.web.readOnly")} onClick={() => compose()}><Pencil size={24}/><span>{t("mail.web.compose")}</span></button>
         {NAVIGATION.map((folder) => {
@@ -1218,6 +1228,77 @@ export default function WebMail({ app, route }: AppPageProps) {
           </div>
         </div>}
       </nav>
+    )}
+    overlays={<>
+      {previewFile && !place.message && (previewFile.mailbox === address || unified) && <AttachmentPreview target={previewFile} close={() => setPreviewFile(undefined)}/>}
+      {pending.map(entry => {
+        const { receipt, mailbox, draft: original } = entry;
+        const remove = () => {
+          savedReceipts.remove(receipt.send);
+          setPending(current => current.filter(item => item.receipt.send !== receipt.send));
+        };
+        const dismiss = () => setUndoId(current => current === receipt.send ? undefined : current);
+        const restore = (error?: string) => {
+          if (!original) { if (error) setNotice(error); return; }
+          const recovered = { ...original, send: newSend() };
+          if (!drafts.get(original.from) && draft?.from !== original.from) drafts.put(recovered);
+          if (!draft && original.from === address) {
+            ++openingDraft.current;
+            setRestored({ send: recovered.send, error });
+            setDraft(recovered);
+          } else if (error) setNotice(error);
+        };
+        return <UndoSend key={receipt.send} pending={entry} inMailbox={address === mailbox} visible={Boolean(original) && undoId === receipt.send && address === mailbox}
+          dismiss={dismiss} problem={setNotice} restored={() => { dismiss(); remove(); restore(); setFolderVersion(value => value + 1); }}
+          ended={(outcome, failure) => {
+            remove(); dismiss();
+            if (failure) restore(failure);
+            if (mailbox !== address) return;
+            const refused = outcome?.recipients.filter(recipient => recipient.state === "refused").map(recipient => recipient.address);
+            if (refused?.length) setNotice(t("mail.web.sentExcept", { addresses: refused.join(", ") }));
+            setThreadVersion(value => value + 1);
+            setFolderVersion(value => value + 1);
+          }}/>;
+      })}
+      {draft && draftMailbox?.rights.sendAs && <Composer key={draft.send} ref={composer} draft={draft} mailbox={draftMailbox} visible={draft.from === address} writing={status?.writing}
+        outboundLimit={status?.limits?.outboundAttachmentBytes} legalSignature={status?.legalSignature}
+        onChange={next => setDraft(current => current?.send === next.send ? next : current)}
+        onClose={(keep, finished) => {
+          if (keep) drafts.put(finished);
+          else if (drafts.get(finished.from)?.send === finished.send) drafts.remove(finished.from);
+          setDraft(current => current?.send === finished.send ? undefined : current);
+        }}
+        editingBody={restored?.send === draft.send} initialProblem={restored?.send === draft.send ? restored.error : undefined}
+        onSent={(receipt, submitted) => {
+          if (drafts.get(submitted.from)?.send === submitted.send) drafts.remove(submitted.from);
+          setDraft(current => current?.send === submitted.send ? undefined : current);
+          savedReceipts.put(submitted.from, receipt);
+          setPending(list => [...list.filter(entry => entry.receipt.send !== receipt.send), { receipt, mailbox: submitted.from, draft: submitted }]);
+          setUndoId(receipt.send);
+          setNotice("");
+        }}
+        onBulkSent={async (outcome, draftId) => {
+          if (drafts.get(draft.from)?.send === draft.send) drafts.remove(draft.from);
+          setDraft(current => current?.send === draft.send ? undefined : current);
+          let notice = t("mail.merge.sentSummary", { sent: outcome.sent, total: outcome.total, failed: outcome.failed });
+          if (draftId && !outcome.failed) {
+            try { await mailApi.discardDraft(draft.from, draftId); }
+            catch (failure) { notice += " " + t("mail.merge.draftCleanupFailed", { reason: errorText(failure) }); }
+          }
+          setNotice(notice);
+          loadList();
+          loadFolders();
+        }}
+        recipients={addressList}/>}
+      {naming && address && <LabelDialog title={t(naming.label ? "mail.label.renameTitle" : "mail.label.newTitle")} initial={naming.label?.name} onClose={() => setNaming(undefined)}
+        onDone={async (name) => {
+          const made = naming.label ? (await mailApi.renameLabel(address, naming.label.id, name)).label : (await mailApi.createLabel(address, name)).label;
+          naming.then?.(made);
+          loadFolders();
+        }}/>}
+      {dialog}
+    </>}
+  >
       <main className="ml-panel" aria-label={current ? t("mail.web.mailboxOf", { address: current.address }) : t("mail.web.mailbox")}>
         {said}
         {current?.state === "reconnect" && <div className="ml-reconnect" role="alert">
@@ -1269,74 +1350,5 @@ export default function WebMail({ app, route }: AppPageProps) {
           </ul>}
         </>}
       </main>
-      {aiPanel && address && <MailAiPanel mailbox={address} messageId={selectedMessage} subject={visibleThread?.subject} assistant={status?.assistant} onClose={() => setAiPanel(false)}/>}
-    </div>
-    {previewFile && !place.message && (previewFile.mailbox === address || unified) && <AttachmentPreview target={previewFile} close={() => setPreviewFile(undefined)}/>}
-    {pending.map(entry => {
-      const { receipt, mailbox, draft: original } = entry;
-      const remove = () => {
-        savedReceipts.remove(receipt.send);
-        setPending(current => current.filter(item => item.receipt.send !== receipt.send));
-      };
-      const dismiss = () => setUndoId(current => current === receipt.send ? undefined : current);
-      const restore = (error?: string) => {
-        if (!original) { if (error) setNotice(error); return; }
-        const recovered = { ...original, send: newSend() };
-        if (!drafts.get(original.from) && draft?.from !== original.from) drafts.put(recovered);
-        if (!draft && original.from === address) {
-          ++openingDraft.current;
-          setRestored({ send: recovered.send, error });
-          setDraft(recovered);
-        } else if (error) setNotice(error);
-      };
-      return <UndoSend key={receipt.send} pending={entry} inMailbox={address === mailbox} visible={Boolean(original) && undoId === receipt.send && address === mailbox}
-        dismiss={dismiss} problem={setNotice} restored={() => { dismiss(); remove(); restore(); setFolderVersion(value => value + 1); }}
-        ended={(outcome, failure) => {
-          remove(); dismiss();
-          if (failure) restore(failure);
-          if (mailbox !== address) return;
-          const refused = outcome?.recipients.filter(recipient => recipient.state === "refused").map(recipient => recipient.address);
-          if (refused?.length) setNotice(t("mail.web.sentExcept", { addresses: refused.join(", ") }));
-          setThreadVersion(value => value + 1);
-          setFolderVersion(value => value + 1);
-        }}/>;
-    })}
-    {draft && draftMailbox?.rights.sendAs && <Composer key={draft.send} ref={composer} draft={draft} mailbox={draftMailbox} visible={draft.from === address} writing={status?.writing}
-      outboundLimit={status?.limits?.outboundAttachmentBytes} legalSignature={status?.legalSignature}
-      onChange={next => setDraft(current => current?.send === next.send ? next : current)}
-      onClose={(keep, finished) => {
-        if (keep) drafts.put(finished);
-        else if (drafts.get(finished.from)?.send === finished.send) drafts.remove(finished.from);
-        setDraft(current => current?.send === finished.send ? undefined : current);
-      }}
-      editingBody={restored?.send === draft.send} initialProblem={restored?.send === draft.send ? restored.error : undefined}
-      onSent={(receipt, submitted) => {
-        if (drafts.get(submitted.from)?.send === submitted.send) drafts.remove(submitted.from);
-        setDraft(current => current?.send === submitted.send ? undefined : current);
-        savedReceipts.put(submitted.from, receipt);
-        setPending(list => [...list.filter(entry => entry.receipt.send !== receipt.send), { receipt, mailbox: submitted.from, draft: submitted }]);
-        setUndoId(receipt.send);
-        setNotice("");
-      }}
-      onBulkSent={async (outcome, draftId) => {
-        if (drafts.get(draft.from)?.send === draft.send) drafts.remove(draft.from);
-        setDraft(current => current?.send === draft.send ? undefined : current);
-        let notice = t("mail.merge.sentSummary", { sent: outcome.sent, total: outcome.total, failed: outcome.failed });
-        if (draftId && !outcome.failed) {
-          try { await mailApi.discardDraft(draft.from, draftId); }
-          catch (failure) { notice += " " + t("mail.merge.draftCleanupFailed", { reason: errorText(failure) }); }
-        }
-        setNotice(notice);
-        loadList();
-        loadFolders();
-      }}
-      recipients={addressList}/>}
-    {naming && address && <LabelDialog title={t(naming.label ? "mail.label.renameTitle" : "mail.label.newTitle")} initial={naming.label?.name} onClose={() => setNaming(undefined)}
-      onDone={async (name) => {
-        const made = naming.label ? (await mailApi.renameLabel(address, naming.label.id, name)).label : (await mailApi.createLabel(address, name)).label;
-        naming.then?.(made);
-        loadFolders();
-      }}/>}
-    {dialog}
-  </div>;
+  </PageSurface>;
 }

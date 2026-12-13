@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useSession } from "@open-workspace/client-core/account";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
-import { ProductBar } from "@open-workspace/client-core/home/bar";
+import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
@@ -168,9 +168,12 @@ export default function Approvals({ app, route }: AppPageProps) {
   }
 
   return (
-    <div className="ph ap-page">
-      <ProductBar app={app} />
-      <div className="ap-layout">
+    <PageSurface
+      mode="workspace"
+      app={app}
+      className="ph ap-page"
+      chrome={{ bodyClassName: "ap-layout" }}
+      sidebar={(
         <nav className="ap-nav" aria-label={t("approvals.nav.label")}>
           <button
             type="button"
@@ -243,7 +246,33 @@ export default function Approvals({ app, route }: AppPageProps) {
             <span>{t("approvals.nav.delegations")}</span>
           </button>
         </nav>
+      )}
+      overlays={<>
+        {newModalTemplateId !== null && (
+          <RequestModal
+            templates={templates}
+            onOpenTemplates={canManage ? () => {
+              setNewModalTemplateId(null);
+              go("#/approvals/templates");
+            } : undefined}
+            initialTemplateId={newModalTemplateId || undefined}
+            onClose={() => setNewModalTemplateId(null)}
+            onCreated={(created) => {
+              setNewModalTemplateId(null);
+              refreshAll();
+              go(`#/approvals/${encodeURIComponent(created.id)}`);
+            }}
+          />
+        )}
 
+        {delegationOpen && (
+          <DelegationModal
+            templates={templates}
+            onClose={() => setDelegationOpen(false)}
+          />
+        )}
+      </>}
+    >
         <main className="ap-panel">
           {detailId ? (
             <RequestDetail
@@ -440,31 +469,6 @@ export default function Approvals({ app, route }: AppPageProps) {
             </>
           )}
         </main>
-      </div>
-
-      {newModalTemplateId !== null && (
-        <RequestModal
-          templates={templates}
-          onOpenTemplates={canManage ? () => {
-            setNewModalTemplateId(null);
-            go("#/approvals/templates");
-          } : undefined}
-          initialTemplateId={newModalTemplateId || undefined}
-          onClose={() => setNewModalTemplateId(null)}
-          onCreated={(created) => {
-            setNewModalTemplateId(null);
-            refreshAll();
-            go(`#/approvals/${encodeURIComponent(created.id)}`);
-          }}
-        />
-      )}
-
-      {delegationOpen && (
-        <DelegationModal
-          templates={templates}
-          onClose={() => setDelegationOpen(false)}
-        />
-      )}
-    </div>
+    </PageSurface>
   );
 }

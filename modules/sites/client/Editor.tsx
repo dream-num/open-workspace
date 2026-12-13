@@ -2,6 +2,7 @@ import { attribute } from "./html";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CELL_ADDRESS, isPage, siteEventTypes, type SiteNavigationItem } from "@open-workspace/sites-contracts";
 import type { FileViewProps } from "@open-workspace/client-core/apps";
+import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
 import { capabilityCatalog, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
@@ -285,7 +286,8 @@ export default function SiteEditor({ file, files, returnTo }: FileViewProps) {
   if (failure && !project) return <main className="message" role="alert"><h1>{t("sites.cannotOpen")}</h1><p>{failure}</p><a href={appPath(appById("sites")!)}>{t("sites.backToSites")}</a></main>;
   if (!project) return <main className="message" role="status">{t("sites.opening")}</main>;
 
-  return <div className="ss-editor">
+  return <PageSurface mode="file" app={appById("sites")} title={name} chrome={{ bar: false }}>
+  <div className="ss-editor">
     <header className="ss-bar">
       <a className="ss-logo" href={returnTo ? `#${returnTo.route}` : "#/sites"} title={t(returnTo ? returnLabel(returnTo) : "sites.sitesHome")} aria-label={returnTo ? t("workspace.returnFromProduct", { product: t("sites.sitesHome") }) : t("sites.sitesHome")}><ProductIcon kind="sites" size={40}/></a>
       <input className="ss-name" value={name} aria-label={t("sites.siteName")} disabled={!access?.canEdit} onChange={(event) => setName(event.target.value)}
@@ -401,5 +403,6 @@ export default function SiteEditor({ file, files, returnTo }: FileViewProps) {
       void insertBinding(piece);
     }}/>}
     {dialog === "bindings" && <BindingsPanel project={project} page={page} files={files} onAdd={() => setDialog("bind")} onClose={() => setDialog(undefined)} onChanged={() => { void load(); setReload((count) => count + 1); }}/>}
-  </div>;
+  </div>
+  </PageSurface>;
 }

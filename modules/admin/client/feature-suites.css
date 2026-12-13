@@ -17,8 +17,8 @@
   gap: 12px;
   padding: 12px 16px;
   border-radius: var(--ow-radius-md, 12px);
-  background: var(--ow-color-surface-container-low, #f8f9fa);
-  border: 1px solid var(--ow-color-outline-variant, #dadce0);
+  background: var(--ow-color-surface-container-low);
+  border: 1px solid var(--ow-color-outline-variant);
   font-size: 13px;
 }
 
@@ -33,7 +33,7 @@
   font-size: 14px;
   font-weight: 600;
   letter-spacing: 0.01em;
-  color: var(--ow-color-on-surface-variant, #5f6368);
+  color: var(--ow-color-on-surface-variant);
   text-transform: uppercase;
 }
 
@@ -49,13 +49,13 @@
   gap: 12px;
   padding: 18px 20px;
   border-radius: var(--ow-radius-lg, 16px);
-  background: var(--ow-color-surface, #ffffff);
-  border: 1px solid var(--ow-color-outline-variant, #dadce0);
+  background: var(--ow-color-surface);
+  border: 1px solid var(--ow-color-outline-variant);
   transition: border-color 140ms ease, box-shadow 140ms ease;
 }
 
 .fs-card.is-enabled {
-  border-color: var(--ow-color-primary, #1a73e8);
+  border-color: var(--ow-color-primary);
 }
 
 .fs-card.is-hidden-no-model {
@@ -79,20 +79,20 @@
   margin: 0;
   font-size: 16px;
   font-weight: 600;
-  color: var(--ow-color-on-surface, #1f1f1f);
+  color: var(--ow-color-on-surface);
 }
 
 .fs-card-id {
   font-size: 12px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  color: var(--ow-color-on-surface-variant, #5f6368);
+  color: var(--ow-color-on-surface-variant);
 }
 
 .fs-summary {
   margin: 0;
   font-size: 13px;
   line-height: 1.5;
-  color: var(--ow-color-on-surface-variant, #444746);
+  color: var(--ow-color-on-surface-variant);
 }
 
 .fs-badges {
@@ -109,28 +109,28 @@
   border-radius: 999px;
   font-size: 12px;
   font-weight: 500;
-  background: var(--ow-color-surface-container-high, #e8eaed);
-  color: var(--ow-color-on-surface-variant, #444746);
+  background: var(--ow-color-surface-container-high);
+  color: var(--ow-color-on-surface-variant);
 }
 
 .fs-badge-locked {
-  background: var(--ow-color-secondary-container, #d3e3fd);
-  color: var(--ow-color-on-secondary-container, #041e49);
+  background: var(--ow-color-secondary-container);
+  color: var(--ow-color-on-secondary-container);
 }
 
 .fs-badge-requires {
-  background: var(--ow-color-surface-container-highest, #e1e3e1);
-  color: var(--ow-color-on-surface, #1f1f1f);
+  background: var(--ow-color-surface-container-highest);
+  color: var(--ow-color-on-surface);
 }
 
 .fs-badge-model {
-  background: var(--ow-color-warning-container, #fef7e0);
-  color: var(--ow-color-on-warning-container, #5f4300);
+  background: var(--ow-color-warning-container);
+  color: var(--ow-color-on-warning-container);
 }
 
 .fs-badge-active {
-  background: var(--ow-color-primary-container, #d3e3fd);
-  color: var(--ow-color-on-primary-container, #041e49);
+  background: var(--ow-color-primary-container);
+  color: var(--ow-color-on-primary-container);
 }
 
 .fs-includes {
@@ -141,7 +141,7 @@
   gap: 4px;
   font-size: 13px;
   line-height: 1.45;
-  color: var(--ow-color-on-surface, #1f1f1f);
+  color: var(--ow-color-on-surface);
 }
 
 .fs-switch {
@@ -157,7 +157,7 @@
 .fs-switch input {
   width: 18px;
   height: 18px;
-  accent-color: var(--ow-color-primary, #1a73e8);
+  accent-color: var(--ow-color-primary);
 }
 
 .fs-switch.is-locked {

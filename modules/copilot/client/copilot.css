@@ -311,7 +311,7 @@ p.cp-context[data-sight="file"]::before { background: var(--ow-color-on-surface-
 .cp-history-when { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
 .cp-history-empty { color: var(--ow-color-on-surface-variant); }
 
-.cp-page { display: flex; flex-direction: column; height: 100dvh; background: var(--ow-color-surface); }
+.cp-page { display: flex; flex-direction: column; height: var(--ow-frame-height, 100dvh); background: var(--ow-color-surface); }
 .cp-page-body { display: flex; flex: 1; min-height: 0; gap: 16px; padding: 0 16px 16px; }
 .cp-sources { display: flex; flex-direction: column; gap: 8px; flex: 0 0 320px; box-sizing: border-box; padding: 16px; border: 1px solid var(--ow-color-outline-variant); border-radius: 16px; background: var(--ow-color-page); overflow: auto; }
 .cp-new { display: inline-flex; align-items: center; gap: 8px; align-self: flex-start; padding: 10px 16px; border: 0; border-radius: 16px; background: var(--ow-color-secondary-container);

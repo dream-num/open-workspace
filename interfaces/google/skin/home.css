@@ -5,7 +5,7 @@
  * at most five columns. The list layout and the dialogs were not measured; they reuse the same metrics.
  */
 .ph { --ph-columns: 5; --ph-pitch: 230px;
-  min-height: 100dvh; background: var(--ow-color-surface); color: var(--ow-color-on-surface); font: var(--ow-font-size-14) var(--ow-font-family-body); }
+  min-height: var(--ow-frame-height, 100dvh); background: var(--ow-color-surface); color: var(--ow-color-on-surface); font: var(--ow-font-size-14) var(--ow-font-family-body); }
 .ph *, .ph *::before, .ph *::after { box-sizing: border-box; }
 :where(.ph button) { font: inherit; color: inherit; cursor: pointer; }
 :where(.ph button:disabled) { cursor: default; }

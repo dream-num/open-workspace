@@ -63,7 +63,7 @@
 .ml-file-cover > :is(img, iframe) { width: 100%; height: 100%; border: 0; object-fit: contain; }
 .ml-file-dialog { border: 0; border-radius: 16px; padding: 0; width: min(960px, calc(100vw - 40px)); max-height: calc(100dvh - 40px); overflow: hidden;
   color: var(--ow-color-on-surface); background: var(--ow-color-surface); box-shadow: var(--ow-elevation-menu); }
-.ml-file-dialog::backdrop { background: var(--ow-color-scrim, rgb(0 0 0 / 54%)); }
+.ml-file-dialog::backdrop { background: var(--ow-color-scrim); }
 .ml-file-dialog-inner { display: flex; flex-direction: column; height: min(740px, calc(100dvh - 40px)); }
 .ml-file-dialog header { display: flex; align-items: center; min-height: 56px; padding-inline: 20px 8px; border-bottom: 1px solid var(--ow-color-divider-subtle); }
 .ml-file-dialog header strong { margin-inline-end: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

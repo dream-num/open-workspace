@@ -239,7 +239,7 @@
 .office-quote-media, .office-quote-file { display: inline-flex; align-items: center; gap: 4px; flex: none; max-width: 48%; }
 .office-quote-file bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .office-quote-media :is(img, video, .miniature) { width: 36px; height: 30px; object-fit: cover; border-radius: 4px; }
-.office-quote-media video + svg { margin-inline-start: -29px; margin-inline-end: 11px; fill: white; color: white; filter: drop-shadow(0 1px 2px #000); }
+.office-quote-media video + svg { margin-inline-start: -29px; margin-inline-end: 11px; fill: var(--ow-palette-neutral-0); color: var(--ow-palette-neutral-0); filter: drop-shadow(0 1px 2px var(--ow-color-preview-video)); }
 /* The name's own line says when (comment-look.tsx); the SDK's says it again in digits. */
 :is([id^="PANEL-"], [id^="CELL-"]) time { display: none; }
 :is([id^="PANEL-"], [id^="CELL-"]) .univer-select-text { color: var(--ow-color-on-surface) !important; font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); }
@@ -402,10 +402,10 @@
 .office-comment-attachments li:not(:has(.office-comment-media)) { padding-inline-start: 6px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); }
 .office-comment-media { position: relative; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; width: 96px; height: 64px; max-width: 100%; overflow: hidden; border-radius: var(--ow-radius-8); background: var(--ow-color-surface-container); }
 .office-comment-media img, .office-comment-media video { display: block; width: 100%; height: 100%; object-fit: cover; }
-.office-comment-media.is-playing { width: 240px; height: auto; aspect-ratio: 16 / 9; background: #000; }
+.office-comment-media.is-playing { width: 240px; height: auto; aspect-ratio: 16 / 9; background: var(--ow-color-preview-video); }
 .office-comment-media.is-playing video { object-fit: contain; }
-.office-comment-media > .office-comment-play { position: absolute; inset: 0; display: grid; place-items: center; padding: 0; border: 0; border-radius: inherit; background: transparent; color: #fff; cursor: pointer; }
-.office-comment-media > .office-comment-play svg { box-sizing: content-box; padding: 4px; border-radius: 50%; background: rgb(0 0 0 / 64%); }
+.office-comment-media > .office-comment-play { position: absolute; inset: 0; display: grid; place-items: center; padding: 0; border: 0; border-radius: inherit; background: transparent; color: var(--ow-palette-neutral-0); cursor: pointer; }
+.office-comment-media > .office-comment-play svg { box-sizing: content-box; padding: 4px; border-radius: 50%; background: color-mix(in srgb, var(--ow-color-preview-video) 64%, transparent); }
 .office-comment-attachments li:has(.office-comment-media) > .office-comment-remove { position: absolute; inset-block-start: 2px; inset-inline-end: 2px; border-radius: 50%; background: var(--ow-color-surface); box-shadow: var(--ow-elevation-control); }
 .office-comment-missing-preview { color: var(--ow-color-on-surface-variant); }
 .office-comment-unavailable { color: var(--ow-color-on-surface-variant); }

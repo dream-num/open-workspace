@@ -5,7 +5,8 @@ import { useSession } from "./account";
 import { groupAccountApps, useAccountApps } from "./account-apps";
 import { Avatar } from "./AccountMenu";
 import type { AppManifest } from "./apps";
-import { InsideAccountShell, ProductBar } from "./home/ProductBar";
+import { InsideAccountShell } from "./home/ProductBar";
+import { PageSurface } from "./frames/PageSurface";
 import { useT } from "./i18n";
 import { AppDisplayName, appPath, Modal, ProductIcon } from "./shell";
 import { filesPlace } from "./storage";
@@ -114,17 +115,14 @@ export default function AccountShell({ app, children }: { app: AppManifest; chil
   );
 
   return (
-    <div className="ph ac-shell">
-      <ProductBar app={app} drawer={drawerButton}/>
-      <div className="ac-body">
-        <aside className="ac-rail">{navContent()}</aside>
-        <div className="ac-content">
-          <InsideAccountShell.Provider value={true}>
-            {children}
-          </InsideAccountShell.Provider>
-        </div>
-      </div>
-      {drawerOpen && (
+    <PageSurface
+      mode="workspace"
+      app={app}
+      className="ph ac-shell"
+      barLeading={drawerButton}
+      sidebar={<aside className="ac-rail">{navContent()}</aside>}
+      chrome={{ bodyClassName: "ac-body" }}
+      overlays={drawerOpen && (
         <Modal className="phone-drawer ac-drawer" labelledBy={drawerTitleId} onClose={() => setDrawerOpen(false)}>
           <div className="phone-drawer-head">
             <span id={drawerTitleId}>{t("workspace.account.nav")}</span>
@@ -135,6 +133,12 @@ export default function AccountShell({ app, children }: { app: AppManifest; chil
           {navContent(() => setDrawerOpen(false))}
         </Modal>
       )}
-    </div>
+    >
+      <div className="ac-content">
+        <InsideAccountShell.Provider value={true}>
+          {children}
+        </InsideAccountShell.Provider>
+      </div>
+    </PageSurface>
   );
 }

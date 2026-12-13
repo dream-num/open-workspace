@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { appById, type FileViewProps } from "@open-workspace/client-core/apps";
 import { callCapability } from "@open-workspace/client-core/capabilities";
-import { ProductBar } from "@open-workspace/client-core/home/bar";
+import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { ArrowLeft } from "@open-workspace/client-core/ui/icons";
@@ -98,8 +98,7 @@ export function TranscriptSource({ target }: { target: TranscriptAnchorRouteTarg
     />;
   }
   const emptyClocks = new Map();
-  return <div className="ph mr-file">
-    <ProductBar app={appById("meet")!}/>
+  return <PageSurface mode="file" app={appById("meet")!} title={t("meet.transcript.title")} className="ph mr-file">
     <main className="mr-file-body">
       <div className="mr-file-head">
         <a className="mr-file-back" href="#/meet" aria-label={t("meet.recordingFile.back")} title={t("meet.recordingFile.back")}><ArrowLeft size={20}/></a>
@@ -119,7 +118,7 @@ export function TranscriptSource({ target }: { target: TranscriptAnchorRouteTarg
         />
       </section>
     </main>
-  </div>;
+  </PageSurface>;
 }
 
 function RecordingReader({ file, back, target, initialRecording, anchorQuery }: {
@@ -191,8 +190,7 @@ function RecordingReader({ file, back, target, initialRecording, anchorQuery }: 
   }, [anchorQueryKey, hasExplicitTarget, recording?.id, recording?.revision, recording?.callId]);
 
   const activeTarget = target ?? queryTarget;
-  return <div className="ph mr-file">
-    <ProductBar app={appById("meet")!}/>
+  return <PageSurface mode="file" app={appById("meet")!} title={file.name} className="ph mr-file">
     <main className="mr-file-body">
       <div className="mr-file-head">
         <a className="mr-file-back" href={back} aria-label={t("meet.recordingFile.back")} title={t("meet.recordingFile.back")}><ArrowLeft size={20}/></a>
@@ -208,5 +206,5 @@ function RecordingReader({ file, back, target, initialRecording, anchorQuery }: 
         <RecordingPlayback key={recording.id + ":" + recording.revision} recording={recording} target={activeTarget}/>
       </>}
     </main>
-  </div>;
+  </PageSurface>;
 }

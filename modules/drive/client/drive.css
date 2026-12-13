@@ -7,8 +7,8 @@
  * and 320px menus on the tonal surface. The preview page further down and the details dialog were not measured.
  * The last desktop grid track reserves the measured 56px right column.
  */
-.dr { display: grid; grid-template: 64px minmax(0, 1fr) / 256px minmax(0, 1fr) 56px; height: 100dvh; overflow: hidden;
-  background: var(--ow-color-page); color: var(--ow-color-on-surface); font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); }
+.dr { background: var(--ow-color-page); color: var(--ow-color-on-surface); font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); }
+.dr:has(> .dr-bar) { display: grid; grid-template: 64px minmax(0, 1fr) / 256px minmax(0, 1fr) 56px; height: var(--ow-frame-height, 100dvh); overflow: hidden; }
 .dr *, .dr *::before, .dr *::after { box-sizing: border-box; }
 :where(.dr) button { font: inherit; color: inherit; cursor: pointer; }
 .dr button:disabled { cursor: default; }
@@ -301,7 +301,7 @@ section:first-child > .dr-group { margin-top: 8px; }
  * The Drive file viewer (class prefix `dv-`): a dark stage with the file in the middle and its actions in a bar
  * on top, the arrangement of Google Drive's preview. Sizes here were not measured from Google.
  */
-.dv { display: flex; flex-direction: column; height: 100dvh; background: var(--ow-color-preview-stage); color: var(--ow-color-on-preview-stage); font: var(--ow-font-size-14) var(--ow-font-family-body); }
+.dv { display: flex; flex-direction: column; height: var(--ow-frame-height, 100dvh); background: var(--ow-color-preview-stage); color: var(--ow-color-on-preview-stage); font: var(--ow-font-size-14) var(--ow-font-family-body); }
 .dv *, .dv *::before { box-sizing: border-box; }
 .dv button { font: inherit; cursor: pointer; }
 .dv button:disabled { cursor: default; opacity: .5; }

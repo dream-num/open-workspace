@@ -17,7 +17,7 @@
 /* The part a model is to change: what lies outside it is darkened, as outside the frame. */
 .mi-sheet[data-area] canvas { touch-action: none; cursor: crosshair; }
 .mi-dim { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
-.mi-dim div { position: absolute; box-shadow: 0 0 0 200vmax rgba(0, 0, 0, .5); }
+.mi-dim div { position: absolute; box-shadow: 0 0 0 200vmax color-mix(in srgb, var(--ow-palette-neutral-1000) 50%, transparent); }
 .mi-area { position: absolute; border: 1px solid var(--ow-color-on-preview-stage); cursor: move; touch-action: none; }
 
 .mi-head { flex: 0 0 auto; display: grid; justify-items: center; gap: 4px; padding: 12px 16px 4px; }

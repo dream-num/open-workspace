@@ -2,9 +2,9 @@
   margin-top: 8px;
   padding: 10px 12px;
   border-radius: var(--ow-radius-12, 12px);
-  border: 1px solid var(--ow-color-outline-variant, #dadce0);
-  background: var(--ow-color-surface-tonal, #f8f9fa);
-  color: var(--ow-color-on-surface, #1f1f1f);
+  border: 1px solid var(--ow-color-outline-variant);
+  background: var(--ow-color-surface-tonal);
+  color: var(--ow-color-on-surface);
   font-size: var(--ow-font-size-13, 13px);
   display: flex;
   flex-direction: column;
@@ -24,11 +24,11 @@
   align-items: center;
   gap: 6px;
   font-size: var(--ow-font-size-12, 12px);
-  color: var(--ow-color-on-surface-variant, #5f6368);
+  color: var(--ow-color-on-surface-variant);
 }
 
 .ds-proposal-meta a {
-  color: var(--ow-color-primary, #1a73e8);
+  color: var(--ow-color-primary);
   font-weight: var(--ow-font-weight-medium, 500);
   text-decoration: none;
 }
@@ -40,7 +40,7 @@
 .ds-notice {
   margin: 0;
   font-size: var(--ow-font-size-12, 12px);
-  color: var(--ow-color-on-surface-variant, #5f6368);
+  color: var(--ow-color-on-surface-variant);
   font-weight: var(--ow-font-weight-medium, 500);
 }
 
@@ -58,9 +58,9 @@
   height: 30px;
   padding: 0 12px;
   border-radius: var(--ow-radius-pill, 999px);
-  border: 1px solid var(--ow-color-outline, #747775);
-  background: var(--ow-color-surface, #ffffff);
-  color: var(--ow-color-on-surface, #1f1f1f);
+  border: 1px solid var(--ow-color-outline);
+  background: var(--ow-color-surface);
+  color: var(--ow-color-on-surface);
   font: inherit;
   font-size: var(--ow-font-size-12, 12px);
   font-weight: var(--ow-font-weight-medium, 500);
@@ -69,7 +69,7 @@
 }
 
 .ds-chip:hover:not(:disabled) {
-  background: var(--ow-color-state-hover, rgba(26, 115, 232, 0.08));
+  background: var(--ow-color-state-hover);
 }
 
 .ds-chip:disabled {
@@ -78,14 +78,14 @@
 }
 
 .ds-chip.active {
-  background: var(--ow-color-primary-container, #d3e3fd);
-  border-color: var(--ow-color-primary, #1a73e8);
-  color: var(--ow-color-on-primary-container, #041e49);
+  background: var(--ow-color-primary-container);
+  border-color: var(--ow-color-primary);
+  color: var(--ow-color-on-primary-container);
 }
 
 .ds-chip.ds-withdraw {
   border-style: dashed;
-  color: var(--ow-color-on-surface-variant, #5f6368);
+  color: var(--ow-color-on-surface-variant);
 }
 
 .ds-inline-form {
@@ -101,9 +101,9 @@
   height: 32px;
   padding: 0 10px;
   border-radius: var(--ow-radius-8, 8px);
-  border: 1px solid var(--ow-color-outline, #747775);
-  background: var(--ow-color-surface, #ffffff);
-  color: var(--ow-color-on-surface, #1f1f1f);
+  border: 1px solid var(--ow-color-outline);
+  background: var(--ow-color-surface);
+  color: var(--ow-color-on-surface);
   font: inherit;
   font-size: var(--ow-font-size-13, 13px);
 }
@@ -113,8 +113,8 @@
   padding: 0 14px;
   border: 0;
   border-radius: var(--ow-radius-pill, 999px);
-  background: var(--ow-color-primary, #1a73e8);
-  color: var(--ow-color-on-primary, #ffffff);
+  background: var(--ow-color-primary);
+  color: var(--ow-color-on-primary);
   font: inherit;
   font-size: var(--ow-font-size-12, 12px);
   font-weight: var(--ow-font-weight-medium, 500);
@@ -127,7 +127,7 @@
   border: 0;
   border-radius: var(--ow-radius-pill, 999px);
   background: transparent;
-  color: var(--ow-color-on-surface-variant, #5f6368);
+  color: var(--ow-color-on-surface-variant);
   font: inherit;
   font-size: var(--ow-font-size-12, 12px);
   cursor: pointer;
@@ -153,7 +153,7 @@
 
 .ds-person {
   font-weight: var(--ow-font-weight-medium, 500);
-  color: var(--ow-color-on-surface, #1f1f1f);
+  color: var(--ow-color-on-surface);
 }
 
 .ds-pill {
@@ -163,31 +163,31 @@
   border-radius: var(--ow-radius-pill, 999px);
   font-size: 11px;
   font-weight: var(--ow-font-weight-medium, 500);
-  background: var(--ow-color-surface, #ffffff);
-  border: 1px solid var(--ow-color-outline-variant, #dadce0);
+  background: var(--ow-color-surface);
+  border: 1px solid var(--ow-color-outline-variant);
 }
 
 .ds-pill.agree {
-  background: var(--ow-color-success-container, #e6f4ea);
-  color: var(--ow-color-on-success-container, #137333);
+  background: var(--ow-color-success-container);
+  color: var(--ow-color-on-success-container);
   border-color: transparent;
 }
 
 .ds-pill.disagree {
-  background: var(--ow-color-error-container, #fce8e6);
-  color: var(--ow-color-on-error-container, #c5221f);
+  background: var(--ow-color-error-container);
+  color: var(--ow-color-on-error-container);
   border-color: transparent;
 }
 
 .ds-pill.agree_with_conditions {
-  background: var(--ow-color-secondary-container, #e8f0fe);
-  color: var(--ow-color-on-secondary-container, #174ea6);
+  background: var(--ow-color-secondary-container);
+  color: var(--ow-color-on-secondary-container);
   border-color: transparent;
 }
 
 .ds-pill.question {
-  background: var(--ow-color-surface-variant, #f1f3f4);
-  color: var(--ow-color-on-surface-variant, #3c4043);
+  background: var(--ow-color-surface-container-high);
+  color: var(--ow-color-on-surface-variant);
   border-color: transparent;
 }
 
@@ -197,13 +197,13 @@
   padding: 0 6px;
   height: 18px;
   border-radius: var(--ow-radius-8, 8px);
-  background: var(--ow-color-surface-variant, #e8eaed);
-  color: var(--ow-color-on-surface-variant, #5f6368);
+  background: var(--ow-color-surface-container-high);
+  color: var(--ow-color-on-surface-variant);
   font-size: 11px;
 }
 
 .ds-detail {
-  color: var(--ow-color-on-surface, #1f1f1f);
+  color: var(--ow-color-on-surface);
 }
 
 .ds-history-toggle {
@@ -211,7 +211,7 @@
   border: 0;
   background: transparent;
   padding: 2px 0;
-  color: var(--ow-color-primary, #1a73e8);
+  color: var(--ow-color-primary);
   font: inherit;
   font-size: var(--ow-font-size-12, 12px);
   cursor: pointer;
@@ -221,16 +221,16 @@
   list-style: none;
   margin: 0;
   padding: 6px 0 0 10px;
-  border-inline-start: 2px solid var(--ow-color-outline-variant, #dadce0);
+  border-inline-start: 2px solid var(--ow-color-outline-variant);
   display: flex;
   flex-direction: column;
   gap: 4px;
-  color: var(--ow-color-on-surface-variant, #5f6368);
+  color: var(--ow-color-on-surface-variant);
   font-size: 11px;
 }
 
 .ds-error {
   margin: 0;
-  color: var(--ow-color-error, #d93025);
+  color: var(--ow-color-error);
   font-size: var(--ow-font-size-12, 12px);
 }

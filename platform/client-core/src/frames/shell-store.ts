@@ -1,5 +1,5 @@
-import { useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
-import type { PageAccountStatus, PageHelpExtras, PageMode } from "./places";
+import { createElement, Fragment, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
+import type { PageAccountStatus, PageHelpExtras, PageMode } from "./places.ts";
 
 /*
  * Split static/dynamic external store connecting route-level `<PageSurface>` declarations to the persistent outer
@@ -58,7 +58,7 @@ function notifySlot(key: ShellContributionKey) {
   for (const listener of listeners) listener();
 }
 
-function updateRegistration(token: symbol, meta: ShellMeta, contributions: ShellContributions) {
+export function updateSurfaceRegistration(token: symbol, meta: ShellMeta, contributions: ShellContributions) {
   const prev = activeRegistration;
   activeRegistration = { token, meta, contributions };
 
@@ -77,7 +77,7 @@ function updateRegistration(token: symbol, meta: ShellMeta, contributions: Shell
   }
 }
 
-function clearRegistration(token: symbol) {
+export function clearSurfaceRegistration(token: symbol) {
   if (activeRegistration?.token !== token) return;
   const prev = activeRegistration;
   activeRegistration = undefined;
@@ -90,31 +90,39 @@ function clearRegistration(token: symbol) {
   }
 }
 
+export function subscribeShellMeta(listener: () => void) {
+  metaListeners.add(listener);
+  return () => { metaListeners.delete(listener); };
+}
+
+export function getShellMeta(): ShellMeta {
+  return currentMeta;
+}
+
+export function subscribeShellSlot(key: ShellContributionKey, listener: () => void) {
+  let set = slotListeners.get(key);
+  if (!set) {
+    set = new Set();
+    slotListeners.set(key, set);
+  }
+  set.add(listener);
+  return () => { set.delete(listener); };
+}
+
+export function getShellContribution<K extends ShellContributionKey>(key: K): ShellContributions[K] {
+  return activeRegistration?.contributions[key];
+}
+
 /** Subscribes to structural shell metadata (`mode`, `hasSidebar`, `appId`), changing only on route/mode switches. */
 export function useShellMeta(): ShellMeta {
-  return useSyncExternalStore(
-    (listener) => {
-      metaListeners.add(listener);
-      return () => { metaListeners.delete(listener); };
-    },
-    () => currentMeta,
-    () => DEFAULT_META,
-  );
+  return useSyncExternalStore(subscribeShellMeta, getShellMeta, () => DEFAULT_META);
 }
 
 /** Subscribes to a single dynamic slot contributed by the active `<PageSurface>`. */
 export function useShellContribution<K extends ShellContributionKey>(key: K): ShellContributions[K] {
   return useSyncExternalStore(
-    (listener) => {
-      let set = slotListeners.get(key);
-      if (!set) {
-        set = new Set();
-        slotListeners.set(key, set);
-      }
-      set.add(listener);
-      return () => { set.delete(listener); };
-    },
-    () => activeRegistration?.contributions[key],
+    (listener) => subscribeShellSlot(key, listener),
+    () => getShellContribution(key),
     () => undefined,
   );
 }
@@ -122,7 +130,7 @@ export function useShellContribution<K extends ShellContributionKey>(key: K): Sh
 /** Renders a single contributed `ReactNode` slot inside the outer `<AppShell>` without re-rendering siblings. */
 export function ShellSlot({ name, fallback = null }: { name: "barSearch" | "accountItems" | "title"; fallback?: ReactNode }) {
   const value = useShellContribution(name);
-  return <>{value ?? fallback}</>;
+  return createElement(Fragment, null, value ?? fallback);
 }
 
 /**
@@ -142,16 +150,16 @@ export function useRegisterPageSurface(
     if (!active) return;
     const token = Symbol("page-surface");
     tokenRef.current = token;
-    updateRegistration(token, latestRef.current.meta, latestRef.current.contributions);
+    updateSurfaceRegistration(token, latestRef.current.meta, latestRef.current.contributions);
     return () => {
       if (tokenRef.current === token) tokenRef.current = undefined;
-      clearRegistration(token);
+      clearSurfaceRegistration(token);
     };
   }, [active]);
 
   useLayoutEffect(() => {
     if (!active || !tokenRef.current) return;
-    updateRegistration(tokenRef.current, meta, contributions);
+    updateSurfaceRegistration(tokenRef.current, meta, contributions);
   });
 }
 

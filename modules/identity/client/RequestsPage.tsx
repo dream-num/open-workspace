@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { apps, type AppPageProps, type RequestIdentityProps } from "@open-workspace/client-core/apps";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
+import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
@@ -253,9 +254,9 @@ function All() {
   </div></main>;
 }
 
-export default function RequestsPage({ route }: AppPageProps) {
+export default function RequestsPage({ app, route }: AppPageProps) {
   const segment = /^\/requests\/([^/?]+)/.exec(route)?.[1];
   let id: string | undefined;
   try { id = segment ? decodeURIComponent(segment) : undefined; } catch { id = undefined; }
-  return id ? <One key={id} id={id}/> : <All/>;
+  return <PageSurface mode="workspace" app={app} chrome={{ bar: false }}>{id ? <One key={id} id={id}/> : <All/>}</PageSurface>;
 }

@@ -2,7 +2,7 @@ import { attentionKindName } from "@open-workspace/client-core/attention";
 import { useEffect, useState } from "react";
 import { useSession } from "@open-workspace/client-core/account";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
-import { ProductBar } from "@open-workspace/client-core/home/bar";
+import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { ATTENTION_FILTER_KINDS, type AttentionKindDeclaration, type AttentionPreferencesView } from "@open-workspace/core/attention";
@@ -39,8 +39,7 @@ const services: Record<string, string> = { apns: "iOS", fcm: "Android", huawei: 
 export default function Notifications({ app, route }: AppPageProps) {
   const t = useT();
   const settings = route.split("?")[0].split("/")[2] === "settings";
-  return <div className="ph nt-page">
-    <ProductBar app={app}/>
+  return <PageSurface mode="workspace" app={app} className="ph nt-page">
     <main className="nt-main">
       <nav className="nt-tabs" aria-label={t("notifications.title")}>
         <a href="#/notifications" aria-current={settings ? undefined : "page"}>{t("notifications.title")}</a>
@@ -49,7 +48,7 @@ export default function Notifications({ app, route }: AppPageProps) {
       </nav>
       {settings ? <SettingsView/> : <ListView/>}
     </main>
-  </div>;
+  </PageSurface>;
 }
 
 function ListView() {

@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useSession } from "@open-workspace/client-core/account";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { callCapability } from "@open-workspace/client-core/capabilities";
-import { ProductBar } from "@open-workspace/client-core/home/bar";
+import { PageSurface, SurfaceSearchBox } from "@open-workspace/client-core/frames/PageSurface";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { PeoplePicker, type PickerEntry } from "@open-workspace/client-core/people/PeoplePicker";
 import { PersonName } from "@open-workspace/client-core/people/PersonCard";
@@ -474,15 +474,20 @@ export default function Contacts({ app, route }: AppPageProps) {
           <button type="button" className="ct-icon-btn small" aria-label={t("contacts.labels.delete")} onClick={() => open({ kind: "deleteLabel", label })}><Trash2 size={14}/></button>
         </div>)}
       </nav>;
-  return <div className="ph ct-page">
-    <ProductBar app={app} drawer={<button className="ct-nav-toggle" aria-label={t("contacts.navigation")} onClick={() => setDrawer(true)}><Menu/></button>} search={{ label: t("contacts.search"), value: query, onChange: value => { setChosen([]); setQuery(value); leaveDetail(); setError(""); } }}/>
-    <main className="ct-layout">
-      <div className="ct-sidebar">{navigation}</div>
+  return <PageSurface
+    mode="workspace"
+    app={app}
+    className="ph ct-page"
+    barLeading={<button className="ct-nav-toggle" aria-label={t("contacts.navigation")} onClick={() => setDrawer(true)}><Menu/></button>}
+    barSearch={<SurfaceSearchBox label={t("contacts.search")} value={query} onChange={value => { setChosen([]); setQuery(value); leaveDetail(); setError(""); }}/>}
+    sidebar={<div className="ct-sidebar">{navigation}</div>}
+    chrome={{ bodyClassName: "ct-layout" }}
+    overlays={<>
       {drawer && <Modal className="ct-modal ct-drawer" labelledBy="ct-drawer-title" onClose={() => setDrawer(false)}>
         <header><h2 id="ct-drawer-title">{t("contacts.navigation")}</h2><button aria-label={t("contacts.cancel")} onClick={() => setDrawer(false)}><X/></button></header>{navigation}</Modal>}
-
-
-      <section className="ct-panel">
+    </>}
+  >
+      <main className="ct-panel">
         {!modal && error && <p role="alert">{error}</p>}
         {notice && <div role="status" className="ct-notice">{notice}
           {undoSave && <button disabled={busy} onClick={() => void change(undoSavedContact)}>{t("contacts.undo")}</button>}
@@ -678,8 +683,6 @@ export default function Contacts({ app, route }: AppPageProps) {
             {loading && <p role="status">{t("contacts.loading")}</p>}
           </>}
         </>}
-      </section>
-    </main>
 
     {(modal === "create" || modal === "edit") && <ContactEditor contact={modal === "edit" ? selected : undefined} labels={labels} busy={busy} error={error} onClose={close} onSave={save}/>}
 
@@ -787,5 +790,6 @@ export default function Contacts({ app, route }: AppPageProps) {
         <button className="ct-primary" disabled={busy} onClick={() => void change(confirm)}>
           {t(modal === "delete" ? "contacts.delete" : "contacts.merge")}</button></footer>
     </Modal>}
-  </div>;
+      </main>
+  </PageSurface>;
 }

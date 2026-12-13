@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useFeatureSuite, useModelsConfigured, useSession } from "@open-workspace/client-core/account";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
-import { ProductBar } from "@open-workspace/client-core/home/bar";
+import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { displayDate } from "@open-workspace/client-core/model";
 import { errorText } from "@open-workspace/client-core/shell";
@@ -362,9 +362,12 @@ function DecisionsPage({ app, route }: AppPageProps) {
   );
 
   return (
-    <div className="ph dc-page">
-      <ProductBar app={app} />
-      <div className="dc-layout">
+    <PageSurface
+      mode="workspace"
+      app={app}
+      className="ph dc-page"
+      chrome={{ bodyClassName: "dc-layout" }}
+      sidebar={(
         <nav className="dc-nav" aria-label={t("decisions.nav.label")}>
           <button
             type="button"
@@ -445,7 +448,20 @@ function DecisionsPage({ app, route }: AppPageProps) {
             </button>
           )}
         </nav>
-
+      )}
+      overlays={newOpen && (
+        <NewDecisionDialog
+          workspaceId={workspaceId}
+          prefill={draftPrefill}
+          onClose={closeNewDialog}
+          onCreated={(created) => {
+            setNewOpen(false);
+            setDraftPrefill(undefined);
+            location.hash = `#/decisions/${encodeURIComponent(created.id)}`;
+          }}
+        />
+      )}
+    >
         <main className="dc-panel">
           {!modelsConfigured && (parsed.decisionId || section !== "all") && modelNotice}
 
@@ -813,21 +829,7 @@ function DecisionsPage({ app, route }: AppPageProps) {
             </section>
           )}
         </main>
-      </div>
-
-      {newOpen && (
-        <NewDecisionDialog
-          workspaceId={workspaceId}
-          prefill={draftPrefill}
-          onClose={closeNewDialog}
-          onCreated={(created) => {
-            setNewOpen(false);
-            setDraftPrefill(undefined);
-            location.hash = `#/decisions/${encodeURIComponent(created.id)}`;
-          }}
-        />
-      )}
-    </div>
+    </PageSurface>
   );
 }
 

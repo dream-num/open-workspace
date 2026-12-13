@@ -9,7 +9,8 @@ import {
 } from "@open-workspace/client-core/ui/icons";
 import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type DragEvent as ReactDragEvent, type FormEvent as ReactFormEvent, type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
-import { AccountMenu, Avatar } from "@open-workspace/client-core/AccountMenu";
+import { Avatar } from "@open-workspace/client-core/AccountMenu";
+import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
 import { Cover, hasCover } from "@open-workspace/client-core/covers";
 import { readPreference, useFileLayout } from "@open-workspace/client-core/home/preferences";
 import { Dialog, HelpDialog, PhoneDrawer, SettingsDialog } from "@open-workspace/client-core/home/dialogs";
@@ -38,8 +39,7 @@ import { serverStatus } from "@open-workspace/client-core/server";
 import { byName, nameFilter } from "@open-workspace/client-core/names";
 import { arrangeNavigation, NAVIGATION_SEPARATOR, navigationGroups, type NavigationEntry } from "@open-workspace/client-core/navigation";
 import { composing, limited, limitedInput, NAME_LENGTH, UserText } from "@open-workspace/client-core/text";
-import { AppsLauncher, download, errorText, FileDialog, filePath, ProductIcon, ShareDialog, type Action, NewMark } from "@open-workspace/client-core/shell";
-import { AppPanels } from "@open-workspace/client-core/panels";
+import { download, errorText, FileDialog, filePath, ProductIcon, ShareDialog, type Action, NewMark } from "@open-workspace/client-core/shell";
 import { createFile, deleteFile, duplicateFile, filesChanged, filesPlace, readContent, sharingHere, updateFile } from "@open-workspace/client-core/storage";
 import { convertsOnUpload, editorsFor, uploadIcon, uploadTone, viewerFor } from "@open-workspace/client-core/uploads";
 import { editUpload } from "./edit-upload";
@@ -208,7 +208,7 @@ function useStorageSummary(files: WorkspaceFile[]) {
  * The page
  * ------------------------------------------------------------------------------------------------------------- */
 
-export function Drive({ route, files }: AppPageProps) {
+export function Drive({ app, route, files }: AppPageProps) {
   const t = useT();
   const locale = useLocale();
   const session = useSession();
@@ -1156,26 +1156,35 @@ export function Drive({ route, files }: AppPageProps) {
       </a>}
     </aside>;
 
-  return <div ref={root} className={`dr ${navOpen ? "nav-open" : ""}`}>
-    <header className="dr-bar">
-      <button ref={navButton} type="button" className="dr-icon dr-nav-toggle" aria-label={t("drive.mainMenu")} title={t("drive.mainMenu")} aria-expanded={navOpen} onClick={() => setNavOpen(!navOpen)}><MenuIcon size={24}/></button>
-      <a className="dr-logo" href="#/" title={t("drive.drive")}><ProductIcon kind="drive" size={40}/><span>{brand ? extensionText(brand, locales) : t("drive.drive")}</span></a>
-      <SearchBox value={query} onChange={setQuery} inputRef={search} files={live} locale={locale} scope={scope ?? "local"} current={asked}
-        owners={owners} mark={(file) => <FileMark file={file}/>} owner={owner} onSearch={runSearch} onOpen={open} openChip={searchMenuChip} onChip={searchChip}
-        onAdvanced={(base) => setAdvanced(base)}/>
-      <div className="dr-bar-end">
-        <button type="button" className="dr-icon" aria-label={t("drive.settings")} title={t("drive.settings")} onClick={() => setDialog("settings")}><Settings size={24}/></button>
-        <AppPanels current="drive"/>
-        <AppsLauncher current="drive" help={{ label: t("drive.help"), action: t("drive.quickGuide"), open: () => setDialog("help") }}/>
-        <AccountMenu/>
-      </div>
-    </header>
-
-    {phone ? <PhoneDrawer open={navOpen} onClose={closeDrawer}>{sidebar}</PhoneDrawer> : sidebar}
-    {phone && <button type="button" className="dr-new dr-phone-new" aria-haspopup="menu" disabled={!mayAdd} title={mayAdd ? undefined : notAllowed} onClick={showNew}>
-      <NewMark size={24}/><span>{t("drive.new")}</span></button>}
-    {!phone && navOpen && <div className="dr-scrim" onClick={() => setNavOpen(false)}/>}
-
+  return <PageSurface
+    mode="workspace"
+    app={app}
+    title={brand ? extensionText(brand, locales) : t("drive.drive")}
+    className={`dr ${navOpen ? "nav-open" : ""}`}
+    rootRef={root}
+    barLeading={<button ref={navButton} type="button" className="dr-icon dr-nav-toggle" aria-label={t("drive.mainMenu")} title={t("drive.mainMenu")} aria-expanded={navOpen} onClick={() => setNavOpen(!navOpen)}><MenuIcon size={24}/></button>}
+    barSearch={<SearchBox value={query} onChange={setQuery} inputRef={search} files={live} locale={locale} scope={scope ?? "local"} current={asked}
+      owners={owners} mark={(file) => <FileMark file={file}/>} owner={owner} onSearch={runSearch} onOpen={open} openChip={searchMenuChip} onChip={searchChip}
+      onAdvanced={(base) => setAdvanced(base)}/>}
+    barActions={<button type="button" className="dr-icon" aria-label={t("drive.settings")} title={t("drive.settings")} onClick={() => setDialog("settings")}><Settings size={24}/></button>}
+    helpExtras={{ label: t("drive.help"), action: t("drive.quickGuide"), open: () => setDialog("help") }}
+    sidebar={!phone ? sidebar : undefined}
+    chrome={{
+      barClassName: "dr-bar",
+      barEndClassName: "dr-bar-end",
+      logoClassName: "dr-logo",
+      logoHref: "#/",
+      logoLabel: t("drive.drive"),
+      logoText: brand ? extensionText(brand, locales) : t("drive.drive"),
+      appPanels: "before",
+    }}
+    overlays={<>
+      {phone && <PhoneDrawer open={navOpen} onClose={closeDrawer}>{sidebar}</PhoneDrawer>}
+      {phone && <button type="button" className="dr-new dr-phone-new" aria-haspopup="menu" disabled={!mayAdd} title={mayAdd ? undefined : notAllowed} onClick={showNew}>
+        <NewMark size={24}/><span>{t("drive.new")}</span></button>}
+      {!phone && navOpen && <div className="dr-scrim" onClick={() => setNavOpen(false)}/>}
+    </>}
+  >
     <main className={`dr-panel ${dropping ? "dropping" : ""}`}
       onDragOver={(event) => { if (!trashedView && mayAdd && event.dataTransfer.types.includes("Files")) { event.preventDefault(); setDropping(true); } }}
       onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDropping(false); }}
@@ -1457,5 +1466,5 @@ export function Drive({ route, files }: AppPageProps) {
     </Suspense>}
     {dialog === "settings" && <SettingsDialog onClose={() => setDialog(undefined)}/>}
     {dialog === "help" && <HelpDialog onClose={() => setDialog(undefined)}/>}
-  </div>;
+  </PageSurface>;
 }

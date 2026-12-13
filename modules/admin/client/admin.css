@@ -1,5 +1,5 @@
 /* Google Admin's sections with the Cloud console's continuous header and rail (docs/ui/admin.md). */
-.ad-shell { display: flex; flex-direction: column; height: 100dvh; min-height: 0; }
+.ad-shell { display: flex; flex-direction: column; height: var(--ow-frame-height, 100dvh); min-height: 0; }
 .ad-body { display: flex; flex: 1; min-height: 0; }
 .ad-nav { width: 272px; flex: none; padding-block: 8px 24px; padding-inline-end: 16px; overflow-y: auto; scrollbar-width: thin; }
 .ad-nav h2 { display: flex; align-items: center; gap: 16px; margin: 0; font: inherit; }

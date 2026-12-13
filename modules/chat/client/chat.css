@@ -4,7 +4,7 @@
  * current one #c2e7ff, and white panels of radius 28, 16px apart. List rows are 60px with a 40px picture; the list's
  * title is 24/32. The desktop space header also uses the 2026-11-23 populated-space measurements in #272.
  */
-.ch { height: 100dvh; display: flex; flex-direction: column; background: var(--ow-color-page); color: var(--ow-color-on-surface); font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
+.ch { height: var(--ow-frame-height, 100dvh); display: flex; flex-direction: column; background: var(--ow-color-page); color: var(--ow-color-on-surface); font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
 .ch *, .ch *::before, .ch *::after { box-sizing: border-box; }
 :where(.ch) button { font: inherit; color: inherit; cursor: pointer; }
 .ch button:disabled { cursor: default; opacity: .5; }
@@ -48,7 +48,7 @@
 .ch-menu .popover-trigger:hover, .ch-plus .popover-trigger:hover { background: var(--ow-color-state-hover-variant); color: var(--ow-color-on-surface); }
 
 /* Layout and drawer */
-.ch-layout { flex: 1; min-height: 0; display: flex; height: calc(100dvh - var(--ow-control-height-64)); }
+.ch-layout { flex: 1; min-height: 0; display: flex; height: calc(var(--ow-frame-height, 100dvh) - var(--ow-control-height-64)); }
 .ch-drawer { flex: 0 0 256px; display: none; flex-direction: column; gap: 2px; padding: 4px 12px 16px 12px; overflow-y: auto; }
 .ch.drawer-open .ch-drawer { display: flex; }
 .ch-new .popover-trigger { display: inline-flex; align-items: center; gap: 12px; height: var(--ow-control-height-56); margin: 4px 0 12px; padding: 0 20px 0 16px; border: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 55%, transparent); border-radius: var(--ow-radius-16);
@@ -306,7 +306,7 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-more-label { display: flex; flex-direction: column; min-width: 0; }
 .ch-more-reason { font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); color: var(--ow-color-on-surface-variant); }
 .ch-starred-mark { display: inline-flex; align-items: center; color: var(--ow-color-primary); }
-.ch-toast { position: fixed; bottom: 24px; inset-inline-start: 50%; transform: translateX(-50%); z-index: 60; padding: 10px 18px; border-radius: var(--ow-radius-8); background: var(--ow-color-inverse-surface, #303030); color: var(--ow-color-inverse-on-surface, #f2f2f2); font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); box-shadow: var(--ow-elevation-menu); pointer-events: none; }
+.ch-toast { position: fixed; bottom: 24px; inset-inline-start: 50%; transform: translateX(-50%); z-index: 60; padding: 10px 18px; border-radius: var(--ow-radius-8); background: var(--ow-color-inverse-surface); color: var(--ow-color-on-inverse-surface); font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); box-shadow: var(--ow-elevation-menu); pointer-events: none; }
 
 /* Starred messages section */
 .ch-starred-view { display: flex; flex-direction: column; gap: 16px; }
@@ -317,7 +317,7 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-unstar-btn { flex: 0 0 auto; color: var(--ow-color-primary); }
 
 /* Phone long-press action sheet (CHAT-146) */
-.ch-sheet-backdrop { position: fixed; inset: 0; z-index: 70; display: flex; align-items: flex-end; justify-content: center; background: rgba(0, 0, 0, 0.4); }
+.ch-sheet-backdrop { position: fixed; inset: 0; z-index: 70; display: flex; align-items: flex-end; justify-content: center; background: var(--ow-color-scrim); }
 .ch-message-sheet { width: 100%; max-width: 480px; max-height: 82dvh; overflow-y: auto; padding: 8px 0 calc(16px + env(safe-area-inset-bottom, 0px)); border-radius: 24px 24px 0 0; background: var(--ow-color-surface); box-shadow: var(--ow-elevation-menu); }
 .ch-sheet-handle { width: 36px; height: 4px; margin: 4px auto 12px; border-radius: 9999px; background: var(--ow-color-outline-variant); }
 .ch-sheet-reactions { display: flex; align-items: center; justify-content: space-around; gap: 8px; padding: 4px 16px 12px; border-bottom: 1px solid var(--ow-color-outline-variant); }
@@ -1128,8 +1128,8 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
   z-index: 1200;
   display: flex;
   flex-direction: column;
-  background: color-mix(in srgb, #0b0e14 92%, transparent);
-  color: #f8fafd;
+  background: color-mix(in srgb, var(--ow-color-preview-video) 92%, transparent);
+  color: var(--ow-color-on-preview-stage);
   font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body);
 }
 .ch-lightbox *, .ch-lightbox *::before, .ch-lightbox *::after {
@@ -1143,8 +1143,8 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
   gap: 12px;
   min-height: var(--ow-control-height-56);
   padding: 8px 16px;
-  background: color-mix(in srgb, #0b0e14 82%, transparent);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+  background: color-mix(in srgb, var(--ow-color-preview-video) 82%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--ow-palette-neutral-0) 12%, transparent);
 }
 .ch-lightbox-title {
   flex: 1;
@@ -1176,7 +1176,7 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
   padding: 0 10px;
   border: 0;
   border-radius: var(--ow-radius-8);
-  background: rgba(255, 255, 255, 0.1);
+  background: color-mix(in srgb, var(--ow-palette-neutral-0) 10%, transparent);
   color: inherit;
   font: inherit;
   font-size: var(--ow-font-size-13);
@@ -1184,7 +1184,7 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
   cursor: pointer;
 }
 .ch-lightbox-btn:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.2);
+  background: color-mix(in srgb, var(--ow-palette-neutral-0) 20%, transparent);
 }
 .ch-lightbox-btn:disabled {
   opacity: 0.4;
@@ -1228,7 +1228,7 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
   gap: 12px;
   padding: 24px;
   border-radius: var(--ow-radius-12);
-  background: rgba(255, 255, 255, 0.08);
+  background: color-mix(in srgb, var(--ow-palette-neutral-0) 8%, transparent);
   text-align: center;
 }
 
@@ -1282,8 +1282,8 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
   inset-inline-end: 8px;
   padding: 2px 8px;
   border-radius: var(--ow-radius-pill);
-  background: rgba(15, 23, 42, 0.72);
-  color: #f8fafd;
+  background: color-mix(in srgb, var(--ow-color-preview-stage) 72%, transparent);
+  color: var(--ow-color-on-preview-stage);
   font-size: var(--ow-font-size-11);
   line-height: var(--ow-font-line-16);
 }
@@ -1292,8 +1292,8 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
   display: flex;
   flex-direction: column;
   width: 100%;
-  background: #0b0e14;
-  color: #f8fafd;
+  background: var(--ow-color-preview-stage);
+  color: var(--ow-color-on-preview-stage);
 }
 .ch-video-close {
   position: absolute;
@@ -1307,17 +1307,17 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
   padding: 0;
   border: 0;
   border-radius: var(--ow-radius-circle);
-  background: rgba(15, 23, 42, 0.72);
+  background: color-mix(in srgb, var(--ow-color-preview-stage) 72%, transparent);
   color: inherit;
 }
 .ch-video-close:hover {
-  background: rgba(15, 23, 42, 0.90);
+  background: color-mix(in srgb, var(--ow-color-preview-stage) 90%, transparent);
 }
 .ch-video-player {
   display: block;
   width: 100%;
   max-height: 260px;
-  background: #000;
+  background: var(--ow-color-preview-video);
 }
 .ch-video-notice {
   margin: 0;
@@ -1486,10 +1486,10 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
   gap: 4px;
   height: 26px;
   padding: 0 10px;
-  border: 1px solid var(--ow-color-outline-variant, #dadce0);
+  border: 1px solid var(--ow-color-outline-variant);
   border-radius: 13px;
-  background: var(--ow-color-surface-container-low, #f8fafd);
-  color: var(--ow-color-on-surface, #1f1f1f);
+  background: var(--ow-color-surface-container-low);
+  color: var(--ow-color-on-surface);
   font-size: 12px;
   font-weight: 500;
   line-height: 16px;
@@ -1497,7 +1497,7 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
   white-space: nowrap;
 }
 .ch-access-chip:hover:not(:disabled) {
-  background: var(--ow-color-surface-container, #e9eef6);
+  background: var(--ow-color-surface-container);
 }
 .ch-access-chip:disabled {
   opacity: 0.55;
@@ -1511,9 +1511,9 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
   min-width: 210px;
   padding: 6px 0;
   border-radius: 12px;
-  background: var(--ow-color-surface, #ffffff);
-  border: 1px solid var(--ow-color-outline-variant, #dadce0);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.14);
+  background: var(--ow-color-surface);
+  border: 1px solid var(--ow-color-outline-variant);
+  box-shadow: var(--ow-elevation-menu);
   display: flex;
   flex-direction: column;
 }
@@ -1525,21 +1525,21 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
   padding: 8px 14px;
   border: none;
   background: transparent;
-  color: var(--ow-color-on-surface, #1f1f1f);
+  color: var(--ow-color-on-surface);
   font-size: 13px;
   line-height: 18px;
   text-align: start;
   cursor: pointer;
 }
 .ch-access-menu button:hover:not(:disabled) {
-  background: var(--ow-color-state-hover, rgba(31, 31, 31, 0.08));
+  background: var(--ow-color-state-hover);
 }
 .ch-access-menu button:disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
 .ch-access-menu button.danger {
-  color: var(--ow-color-error, #b3261e);
+  color: var(--ow-color-error);
 }
 .ch-access-check {
   width: 16px;
@@ -1551,7 +1551,7 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-access-sep {
   height: 1px;
   margin: 4px 0;
-  background: var(--ow-color-outline-variant, #e1e3e1);
+  background: var(--ow-color-outline-variant);
 }
 .ch-access-error {
   margin: 4px 12px;
@@ -1576,14 +1576,14 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
   justify-content: center;
   width: 28px;
   height: 28px;
-  border: 1px solid var(--ow-color-outline-variant, #dadce0);
+  border: 1px solid var(--ow-color-outline-variant);
   border-radius: 50%;
-  background: var(--ow-color-surface, #ffffff);
-  color: var(--ow-color-on-surface-variant, #444746);
+  background: var(--ow-color-surface);
+  color: var(--ow-color-on-surface-variant);
   cursor: pointer;
 }
 .ch-composer-link-dismiss:hover {
-  background: var(--ow-color-state-hover, rgba(31, 31, 31, 0.08));
+  background: var(--ow-color-state-hover);
 }
 .ch-forward-access {
   display: flex;
@@ -1763,18 +1763,18 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 
 /* Video messages (CHAT-166; docs/ui/chat.md "Video messages"): a Material 3 dialog over the page with the camera,
    then the recording, and the composer's capture buttons; a video message is labelled above its player. */
-.ch-video-backdrop { position: fixed; z-index: 60; inset: 0; display: grid; place-items: center; padding: 16px; background: rgba(0, 0, 0, .32); }
+.ch-video-backdrop { position: fixed; z-index: 60; inset: 0; display: grid; place-items: center; padding: 16px; background: var(--ow-color-scrim); }
 .ch-video-dialog { box-sizing: border-box; display: flex; flex-direction: column; gap: 16px; width: min(560px, 100%); max-height: calc(100dvh - 32px); padding: 24px; border-radius: var(--ow-radius-28); background: var(--ow-color-surface-container-high); color: var(--ow-color-on-surface); box-shadow: var(--ow-elevation-dialog); overflow: auto; }
 .ch-video-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .ch-video-head h2 { margin: 0; font: var(--ow-font-weight-regular) var(--ow-font-size-24)/var(--ow-font-line-32) var(--ow-font-family-display); }
 .ch-video-head .ch-capture-icon { display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer; }
 .ch-video-head .ch-capture-icon:hover { background: var(--ow-color-state-hover-variant); }
-.ch-video-frame { position: relative; display: grid; place-items: center; aspect-ratio: 16 / 9; overflow: hidden; border-radius: var(--ow-radius-12); background: #000; }
+.ch-video-frame { position: relative; display: grid; place-items: center; aspect-ratio: 16 / 9; overflow: hidden; border-radius: var(--ow-radius-12); background: var(--ow-color-preview-video); }
 .ch-video-frame video { width: 100%; height: 100%; object-fit: cover; }
 .ch-video-frame video[controls] { object-fit: contain; }
 .ch-video-frame video.mirror { transform: scaleX(-1); }
 .ch-capture-count.big { position: absolute; width: 64px; height: 64px; font-size: 28px; }
-.ch-video-note { position: absolute; margin: 0; padding: 0 24px; color: #fff; text-align: center; }
+.ch-video-note { position: absolute; margin: 0; padding: 0 24px; color: var(--ow-palette-neutral-0); text-align: center; }
 .ch-video-status { display: flex; align-items: center; gap: 12px; min-height: 20px; color: var(--ow-color-on-surface-variant); }
 .ch-video-problem { color: var(--ow-color-error); }
 .ch-capture-panel.ch-video-actions { justify-content: flex-end; gap: 8px; margin: 0; padding: 0; border: 0; background: transparent; }

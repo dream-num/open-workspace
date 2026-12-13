@@ -10,7 +10,7 @@ import {
   auditColumnCount, auditColumns, auditRow, auditValues, deciderNeedle, decidersText, envelopeOf, idempotencyRow, json, requestColumns, requestRow, requestValues, taskColumns, taskPositionCountsSql, taskRow, taskValues,
   type AuditRow, type IdempotencyRow, type RequestRow, type TaskRow,
 } from "../schema/work.ts";
-import { lockResource, repositoryOf, type PostgresDatabase, type Queryable } from "./database.ts";
+import { keyOf, lockResource, repositoryOf, resourceSpace, type PostgresDatabase, type Queryable } from "./database.ts";
 
 /* The platform's own stores in PostgreSQL (schema/work.ts), with SQLite's rules. Each joins a transaction it is called in. */
 
@@ -163,21 +163,31 @@ export function postgresTasks(database: PostgresDatabase): TaskRepository {
  * steps past an event that may still commit. The keys are the outbox's own range of advisory locks.
  */
 const PUBLISHING = 2_000_000_000;
+const eventLocks = resourceSpace("outbox");
 const publishing = `SELECT min(((classid::bigint - ${PUBLISHING}) << 31) + objid::bigint) FROM pg_locks
   WHERE locktype = 'advisory' AND objsubid = 2 AND classid::bigint BETWEEN ${PUBLISHING} AND ${PUBLISHING + 1023}
   AND database = (SELECT oid FROM pg_database WHERE datname = current_database()) AND pid <> pg_backend_pid()`;
 
 export function postgresOutbox(database: PostgresDatabase): OutboxRepository {
   const envelopes = async (on: Queryable, text: string, values: unknown[]) => (await on.query<{ envelope: string }>(text, values)).rows.map(envelopeOf);
-  return repositoryOf<OutboxRepository>(database, {
+  return repositoryOf<Required<OutboxRepository>>(database, {
     async add(on, event: EventEnvelope, at) {
-      // The event's own lock, kept to the end of the transaction it is published in: a reader that asks for it by its
-      // id waits for that transaction, which is how the events' listeners learn that it committed (server-core's
-      // events/bus.ts), now that transactions of different stores no longer take turns.
-      await lockResource(on, "outbox", event.id);
-      // Said to be publishing, before its number is drawn: a reader that goes on from a cursor stops before it (following).
-      await on.query(`SELECT pg_advisory_xact_lock_shared(${PUBLISHING} + (last_value >> 31)::integer, (last_value & 2147483647)::integer) FROM outbox_seq_seq`);
-      await on.query("INSERT INTO outbox (id, workspace_id, type, envelope, created_at) VALUES ($1, $2, $3, $4, $5)", [event.id, event.workspace, event.type, JSON.stringify(event), at]);
+      // INSERT consumes the locked row before drawing its sequence number. Listeners wait on the
+      // event key, and a cursor stops at the publishing key until the transaction has ended.
+      await on.query(`WITH publishing AS MATERIALIZED (
+        SELECT pg_advisory_xact_lock($6, $7),
+          pg_advisory_xact_lock_shared(${PUBLISHING} + (last_value >> 31)::integer, (last_value & 2147483647)::integer)
+        FROM outbox_seq_seq
+      ) INSERT INTO outbox (id, workspace_id, type, envelope, created_at)
+        SELECT $1, $2, $3, $4, $5 FROM publishing`,
+      [event.id, event.workspace, event.type, JSON.stringify(event), at, eventLocks, keyOf(event.id)]);
+    },
+    async confirmed(on, ids) {
+      if (!ids.length) return new Set<string>();
+      await on.query("SELECT pg_advisory_xact_lock($1, key) FROM unnest($2::integer[]) AS locks(key)", [eventLocks, ids.map(keyOf)]);
+      // A separate statement takes a fresh snapshot after waiting for every publisher.
+      const result = await on.query<{ id: string }>("SELECT id FROM outbox WHERE id = ANY($1)", [ids]);
+      return new Set(result.rows.map(row => row.id));
     },
     undispatched: (on, limit) => envelopes(on, "SELECT envelope FROM outbox WHERE dispatched_at IS NULL ORDER BY seq LIMIT $1", [limit]),
     async stats(on) {

@@ -576,6 +576,30 @@ test("postgres: the queues, the outbox and the audit log joined in a transaction
   assert.deepEqual((await tasks.due("test", 1_000, 10)).map((entry) => entry.id), ["t-joined"]);
 });
 
+test("postgres: batch outbox confirmation waits for a transaction and omits its rolled back events", { timeout: LIMIT }, async () => {
+  const { database } = await fresh();
+  const outbox = postgresOutbox(database);
+  const files = postgresFiles(database);
+  await outbox.add(event("kept"), 1);
+  for (const keep of [true, false]) {
+    const held = gate(), published = gate();
+    const ids = [`first-${keep}`, `second-${keep}`];
+    const change = files.atomically(async () => {
+      for (const id of ids) await outbox.add(event(id), 2);
+      published.open();
+      await held.opened;
+      if (!keep) throw new Error("roll back");
+    });
+    await published.opened;
+    const found = outbox.atomically(store => store.confirmed!(["kept", ...ids, "missing"]));
+    try { assert.ok(await pending(found)); }
+    finally { held.open(); }
+    if (keep) await change;
+    else await assert.rejects(change, /roll back/);
+    assert.deepEqual([...(await found)].sort(), keep ? [ids[0], "kept", ids[1]] : ["kept"]);
+  }
+});
+
 test("postgres: an event asked for by its id is answered once the transaction that published it has ended", { timeout: LIMIT }, async () => {
   const { database } = await fresh();
   const files = postgresFiles(database);

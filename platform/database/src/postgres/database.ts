@@ -361,13 +361,18 @@ function reach(transaction: Transaction, store: string, method: string, part: st
   return part === undefined ? claimStore(transaction, store) : claimPart(transaction, store, part, exclusive);
 }
 
+/** The first key of a resource lock, also used by statements that lock several resources. */
+export function resourceSpace(store: string) {
+  return keyOf(`${store}:`);
+}
+
 /**
  * Takes the lock of one resource of a store, such as one event of the outbox, to the end of the transaction it is
  * called in: another transaction that takes it waits for this one to end. Taken outside every transaction, it waits
  * for whichever holds it and is let go at once. Statements after it see what that transaction committed.
  */
 export async function lockResource(on: Queryable, store: string, id: string) {
-  await on.query("SELECT pg_advisory_xact_lock($1, $2)", [keyOf(`${store}:`), keyOf(id)]);
+  await on.query("SELECT pg_advisory_xact_lock($1, $2)", [resourceSpace(store), keyOf(id)]);
 }
 
 /** Lets designated repository reads use the current transaction's connection. */

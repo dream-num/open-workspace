@@ -122,6 +122,10 @@ export function createEvents(options: {
           const committed = await outbox.atomically(async (store) => {
             const waiting = unconfirmed;
             unconfirmed = [];
+            if (store.confirmed) {
+              const kept = await store.confirmed(waiting.map(event => event.id));
+              return waiting.filter(event => kept.has(event.id));
+            }
             const found: EventEnvelope[] = [];
             for (const event of waiting) if (await store.get(event.id)) found.push(event);
             return found;

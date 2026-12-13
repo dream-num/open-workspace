@@ -68,6 +68,8 @@ The same-engine migration helpers upgrade the SDK's own schema versions. The Exc
 
 ## Flow transitions and queue limits (FLW-032, FLW-053, W14)
 
+For each PostgreSQL outbox insert, a materialized query acquires the event and publishing locks before the insert draws its sequence number. The listener confirms pending IDs together. It waits for their event locks first, then reads the committed IDs in a fresh statement. Filtering the original events by those IDs keeps publication order.
+
 The worker applies the queue's priorities and organization shares before writing a page of leases in one update. Each task gets its own lease owner. Completion checks that owner and returns the updated row in the same statement, so only a successful update can trigger the completion hooks.
 
 PostgreSQL orders run creation, execution start and completion by organization using the partition locks of decision 0068. The repository names the workspace of each statement allowed in those transactions. Other changes still take the whole Automation store. The same ordering covers a run's pending request waits and the failure streak of its Flow. SQLite keeps its single writer.

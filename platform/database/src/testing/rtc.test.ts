@@ -65,6 +65,22 @@ for (const backend of ["sqlite", "postgres"] as const) {
       await tx.putEndpoint(endpoint("handover"));
     });
     assert.deepEqual((await store.endpoints("default", "call")).filter(e => e.mode === "publish").map(e => e.id), ["handover"]);
+    assert.equal(await store.occupiedSeats("default", "call"), 1);
+    assert.equal(await store.occupiedSeats("another", "call"), 0);
+    assert.deepEqual(await store.stageRoster("another", "call", "p", 1), { participants: [], endpoints: [] });
+    const stage = await store.stageRoster("default", "call", "p", 1);
+    assert.deepEqual(stage.participants, [participant]);
+    assert.deepEqual(stage.endpoints, await store.endpoints("default", "call"));
+    assert.deepEqual(await store.endpoints("default", "call", "other"), []);
+    assert.deepEqual(await store.endpoints("default", "call", "p"), await store.endpoints("default", "call"));
+    await assert.rejects(store.atomically(async tx => {
+      await tx.putEndpoint({ ...publisher!, mode: "listen", state: "reconnecting" });
+      await tx.putEndpoint({ ...endpoint("handover"), state: "left" });
+      assert.equal(await tx.occupiedSeats("default", "call"), 1);
+      await tx.putEndpoint({ ...publisher!, mode: "listen", state: "left" });
+      assert.equal(await tx.occupiedSeats("default", "call"), 0);
+      throw new Error("Roll back departures");
+    }), /Roll back departures/);
     await assert.rejects(store.atomically(async tx => {
       await tx.putEndpoint({ ...endpoint("handover"), state: "left" });
       throw new Error("Roll back seat release");
@@ -141,11 +157,24 @@ for (const backend of ["sqlite", "postgres"] as const) {
     const consumer: MediaObjectRecord = { workspace: "default", id: "c1", call: "call", endpoint: "desktop", participant: "p", mediaEpoch: 1, connectionEpoch: 2, kind: "consumer",
       transport: "t1", producer: "p1", handle: "handle-c1", state: "paused", connected: false, operationId: "op-2", version: 3, createdAt: 120 };
     await store.atomically(async tx => { for (const object of [transport, producer, consumer]) await tx.putMediaObject(object); });
+    await store.atomically(async tx => {
+      for (const [i, id] of ["first", "self", "unused", "hand", "p", "waiting"].entries()) {
+        await tx.putParticipant({ ...participant, id, user: id === "p" ? participant.user : id, joinedAt: i,
+          admission: id === "waiting" ? "waiting" : "admitted", ...(id === "hand" && { hand: 1 }) });
+      }
+      const stage = await tx.stageRoster("default", "call", "self", 1);
+      assert.deepEqual(stage.participants.map(row => row.id), ["first", "self", "hand", "p", "waiting"]);
+      assert.deepEqual(await tx.stageRoster("default", "other", "self", 1), { participants: [], endpoints: [] });
+    });
     assert.deepEqual(await store.mediaObject("default", "t1"), transport);
     assert.deepEqual(await store.mediaObject("default", "c1"), consumer);
     assert.equal(await store.mediaObject("another", "p1"), undefined, "an object is its organization's");
     assert.deepEqual((await store.openMediaObjects("default", "call")).map(object => object.id), ["t1", "p1", "c1"]);
     assert.deepEqual(await store.openMediaObjects("default", "other"), []);
+    assert.deepEqual(await store.openMediaObjects("default", "call", { endpoint: "desktop" }), [transport, consumer]);
+    assert.deepEqual(await store.openMediaObjects("default", "call", { endpoint: "desktop", includeProducers: true }), [transport, producer, consumer]);
+    assert.deepEqual(await store.openMediaObjects("default", "call", { endpoint: "other", includeProducers: true }), [producer]);
+    assert.deepEqual(await store.openMediaObjects("another", "call", { endpoint: "desktop", includeProducers: true }), []);
     // An operation is an endpoint's: the same key on another endpoint is another act, and on the same one it is refused.
     assert.deepEqual(await store.mediaObjectByOperation("default", "call", "desktop", "op-1"), transport);
     assert.deepEqual(await store.mediaObjectByOperation("default", "call", "phone", "op-1"), producer);

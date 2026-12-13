@@ -279,6 +279,21 @@ export const invitationRow = (row: InvitationRow): InvitationRecord => ({
   offeredAt: Number(row.offered_at), expiresAt: Number(row.expires_at), revision: row.revision, ...set("answeredAt", number(row.answered_at)), ...set("answeredEndpoint", optional(row.answered_endpoint)),
 });
 
+/** Select the small working set before transferring participant and endpoint records to the API. */
+export function stageParticipantsSql(mark: (index: number) => string) {
+  return `SELECT * FROM rtc_participants WHERE workspace_id = ${mark(1)} AND call_id = ${mark(2)} AND (
+    id = ${mark(3)} OR admission = 'waiting' OR (admission = 'admitted' AND (
+      kind = 'agent' OR hand IS NOT NULL OR id IN (
+        SELECT id FROM rtc_participants WHERE workspace_id = ${mark(4)} AND call_id = ${mark(5)} AND admission = 'admitted'
+        ORDER BY joined_at IS NULL, joined_at, id LIMIT ${mark(6)}
+      ) OR id IN (
+        SELECT participant_id FROM rtc_media_objects WHERE workspace_id = ${mark(7)} AND call_id = ${mark(8)}
+        AND kind = 'producer' AND state IN ('active', 'paused')
+      )
+    ))
+  ) ORDER BY joined_at IS NULL, joined_at, id`;
+}
+
 export interface ParticipantRow {
   workspace_id: string; id: string; call_id: string; user_id: string; name: string; role: string; admission: string; source: string; reason: string;
   joined_at: number | string | null; left_at: number | string | null; hand: number | string | null; stopped: string; revision: number; kind: string; agent: string | null;

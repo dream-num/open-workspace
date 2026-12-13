@@ -64,6 +64,7 @@
     "./glossaries": "./src/glossaries.ts",
     "./groups": "./src/groups.ts",
     "./html-text": "./src/html-text.ts",
+    "./interface": "./src/interface.ts",
     "./knowledge": "./src/knowledge.ts",
     "./language-packs": "./src/language-packs.ts",
     "./learning": "./src/learning.ts",

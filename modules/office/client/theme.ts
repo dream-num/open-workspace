@@ -45,7 +45,7 @@ export function syncEditorTheme(
   apply();
   events.addEventListener(TOKENS_CHANGED, apply);
   const observer = typeof MutationObserver === "function" ? new MutationObserver(apply) : undefined;
-  observer?.observe(root, { attributes: true, attributeFilter: ["data-theme", "data-brand-color"] });
+  observer?.observe(root, { attributes: true, attributeFilter: ["data-theme", "data-palette", "data-brand-color"] });
   return () => {
     events.removeEventListener(TOKENS_CHANGED, apply);
     observer?.disconnect();

@@ -61,21 +61,54 @@ function serverLabels(root, selected, entries) {
 
 /** Only the generated composition entry may import the public file registered for its side. */
 export function registeredImport(file, target, dir, manifest) {
+  const cleanTarget = target.split("?")[0];
+  if (file === "apps/web/src/interfaces.ts" && manifest.openWorkspace?.interface) {
+    const item = manifest.openWorkspace.interface;
+    const bundleMatch = ["development", "production"].some((mode) => contributionSource(dir, manifest, item, "client", mode) === cleanTarget);
+    const previewMatch = Boolean(item.preview && posix.normalize(posix.join(dir, item.preview)) === cleanTarget);
+    return bundleMatch || previewMatch;
+  }
   return Object.entries(sides).some(([side, rules]) => rules.file === file &&
-    manifest.openWorkspace?.[side]?.some(item => ["development", "production"].some(mode => contributionSource(dir, manifest, item, side, mode) === target)));
+    manifest.openWorkspace?.[side]?.some(item => ["development", "production"].some(mode => contributionSource(dir, manifest, item, side, mode) === cleanTarget)));
 }
 
 /** The server, client and Admin registries for one selection; tracked manifests and the lockfile belong to pnpm. */
 export function moduleLists(root, selected, mode = buildMode()) {
   const problems = [];
   const entries = { server: [], client: [], admin: [] };
+  const interfaces = [];
   for (const dir of workspacePackages(root)) {
     const manifest = readManifest(root, dir);
     const described = manifest.openWorkspace;
     if (!described) continue;
     for (const side of Object.keys(described)) {
       if (side === "engine" && dir.startsWith("engines/")) continue;
-      if (!sides[side]) { problems.push(`${dir}: "openWorkspace" has "${side}", which is not "server", "client" or "admin".`); continue; }
+      if (side === "interface" && dir.startsWith("interfaces/")) {
+        const item = described.interface;
+        const source = contributionSource(dir, manifest, item, "client", mode);
+        if (!source) { problems.push(`${dir}: "openWorkspace.interface" names ${item.from ?? "."}, which must export a file in its package.`); continue; }
+        if (!item.id || !/^[a-z0-9-]+$/.test(item.id)) problems.push(`${dir}: "openWorkspace.interface" needs a lowercase "id".`);
+        if (!item.name || !item.description) problems.push(`${dir}: "openWorkspace.interface" needs "name" and "description".`);
+        if (!Number.isFinite(item.order)) problems.push(`${dir}: "openWorkspace.interface" needs "order".`);
+        const feature = `interface-${item.id}`;
+        if (selected.has(feature)) {
+          interfaces.push({
+            id: item.id,
+            name: item.name,
+            description: item.description,
+            translations: item.translations,
+            order: item.order,
+            source,
+            export: item.export ?? "pack",
+            preview: item.preview ? posix.normalize(posix.join(dir, item.preview)) : undefined,
+            defaultPalette: item.defaultPalette ?? "default",
+            palettes: item.palettes ?? [],
+            themeColor: item.themeColor ?? { light: "#ffffff", dark: "#131314" },
+          });
+        }
+        continue;
+      }
+      if (!sides[side]) { problems.push(`${dir}: "openWorkspace" has "${side}", which is not "server", "client", "admin" or "interface".`); continue; }
       for (const item of described[side]) {
         const source = contributionSource(dir, manifest, item, side, mode);
         if (!source) { problems.push(`${dir}: "openWorkspace" names ${item.from ?? "."}, which must export a file in its package.`); continue; }
@@ -115,7 +148,66 @@ export function moduleLists(root, selected, mode = buildMode()) {
     written.push({ file: rules.file, text });
   }
 
-  return { problems, written, serverEntries: entries.server, counts: { server: entries.server.length, client: entries.client.length, admin: entries.admin.length } };
+  // Interface packs (U8): client receives tiny lazy descriptors (`load: () => import(...)`) so only the active pack
+  // downloads; server receives pure-data metadata with zero client imports.
+  const sortedPacks = interfaces.sort((left, right) => left.order - right.order || left.id.localeCompare(right.id));
+  const seenPack = new Set();
+  for (const pack of sortedPacks) {
+    if (seenPack.has(pack.id)) problems.push(`Two interface packs share id "${pack.id}".`);
+    seenPack.add(pack.id);
+  }
+  const webFile = "apps/web/src/interfaces.ts";
+  const previewImports = sortedPacks
+    .filter((pack) => pack.preview)
+    .map((pack) => {
+      const rel = posix.relative(posix.dirname(webFile), pack.preview);
+      const safe = pack.id.replace(/[^a-zA-Z0-9_]/g, "_");
+      return `import preview_${safe} from "${rel.startsWith(".") ? rel : "./" + rel}?no-inline";`;
+    });
+  const webEntries = sortedPacks.map((pack) => {
+    const rel = posix.relative(posix.dirname(webFile), pack.source);
+    const specifier = rel.startsWith(".") ? rel : `./${rel}`;
+    const safe = pack.id.replace(/[^a-zA-Z0-9_]/g, "_");
+    const previewProp = pack.preview ? `, preview: preview_${safe}` : "";
+    const transProp = pack.translations ? `, translations: ${JSON.stringify(pack.translations)}` : "";
+    const loadExpr = pack.export === "pack"
+      ? `() => import(${JSON.stringify(specifier)})`
+      : `() => import(${JSON.stringify(specifier)}).then((m) => ({ pack: m.${pack.export} }))`;
+    return `  { id: ${JSON.stringify(pack.id)}, name: ${JSON.stringify(pack.name)}, description: ${JSON.stringify(pack.description)}${transProp}, defaultPalette: ${JSON.stringify(pack.defaultPalette)}, palettes: ${JSON.stringify(pack.palettes)}, themeColor: ${JSON.stringify(pack.themeColor)}${previewProp}, load: ${loadExpr} },`;
+  });
+  written.push({
+    file: webFile,
+    text: [
+      "// Written by scripts/modules.mjs from each installed interface pack's package.json (`openWorkspace.interface`).",
+      "// Not committed: `pnpm install` and `pnpm check` write it again. Packs load lazily via dynamic `import()`.",
+      `import type { PackDescriptor } from "@open-workspace/client-core/interface";`,
+      ...previewImports,
+      "",
+      "/** The interface packs installed in this copy, in order. Only tiny metadata is bundled in the entry script. */",
+      "export const installedInterfaces: readonly PackDescriptor[] = [",
+      ...webEntries,
+      "];",
+      "",
+    ].join("\n"),
+  });
+
+  const apiPacks = sortedPacks.map(({ id, name, description, translations, defaultPalette, palettes, themeColor }) => ({
+    id, name, description, ...(translations ? { translations } : {}), defaultPalette, palettes, themeColor,
+  }));
+  written.push({
+    file: "apps/api/src/interfaces.ts",
+    text: [
+      "// Written by scripts/modules.mjs from each installed interface pack's package.json (`openWorkspace.interface`).",
+      "// Pure data only — the server never imports client pack code. Not committed.",
+      `import type { InstalledInterfaceMeta } from "@open-workspace/core/interface";`,
+      "",
+      "/** Pure-data catalog of interface packs installed in this copy, in order. */",
+      `export const installedInterfaces: readonly InstalledInterfaceMeta[] = ${JSON.stringify(apiPacks, null, 2)};`,
+      "",
+    ].join("\n"),
+  });
+
+  return { problems, written, serverEntries: entries.server, counts: { server: entries.server.length, client: entries.client.length, admin: entries.admin.length, interfaces: sortedPacks.length } };
 }
 
 /** Writes what is out of date and says what it wrote; throws with every problem the descriptions have. */

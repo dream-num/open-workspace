@@ -1,6 +1,7 @@
 import type { AvatarStyle, SignInOwed } from "./accounts.ts";
 import type { ExtensionManifest } from "./extensions.ts";
 import type { FeatureSuiteId } from "./feature-suites.ts";
+import type { EffectiveInterface } from "./interface.ts";
 /*
  * What the page and the workspace server say to each other, written once and used by both: the page through
  * platform/client-core/src/server.ts, the server from server/. Only types and plain constants live here, in syntax Node
@@ -361,6 +362,8 @@ export interface Session {
   defaultAvatarStyle?: AvatarStyle;
   /** Whether the signed-in organization has at least one enabled AI model connection with an enabled model (BP70 / Part P.3). */
   modelsConfigured?: boolean;
+  /** The effective interface pack and personal appearance for the active organization (U8). */
+  interface?: EffectiveInterface;
 }
 
 /**
@@ -386,4 +389,6 @@ export interface ModuleStatus {
 export interface ServerStatus {
   ok: true;
   modules: Partial<ModuleStatus>;
+  /** Deployment-level effective default interface pack for pre-sign-in / public / guest pages (U8). */
+  interface?: { pack: string; defaultPalette?: string; installed?: string[] };
 }

@@ -4,7 +4,35 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="referrer" content="no-referrer" />
+    <meta name="theme-color" content="#f8fafd" />
     <title>File picker · Open Workspace</title>
+    <style>@layer ow-reset, ow-tokens, ow-base, ow-controls, ow-components, ow-frame, ow-module, ow-utilities;</style>
+    <meta name="ow-pack-anchor" />
+    <!--ow-pack-manifest-->
+    <script>
+      (function(){try{
+        var r=document.documentElement,s=localStorage,m=window.__OW_PACKS__;
+        var t=s.getItem("ow.interface.theme");
+        var dark=t==="dark"||(t!=="light"&&matchMedia("(prefers-color-scheme: dark)").matches);
+        r.dataset.theme=dark?"dark":"light";r.style.colorScheme=r.dataset.theme;
+        var org=s.getItem("ow.interface.org");
+        var p=(org&&s.getItem("ow.interface.palette."+org))||s.getItem("ow.interface.palette");
+        if(p&&p!=="default")r.dataset.palette=p;
+        var q=new URLSearchParams(location.search).get("pack");
+        var id=q||(org&&s.getItem("ow.interface.pack."+org))||s.getItem("ow.interface.pack");
+        if(m&&m.packs){
+          if(!id||!Object.prototype.hasOwnProperty.call(m.packs,id))id=m.defaultPack;
+          var entry=m.packs[id];
+          if(entry){
+            var anchor=document.querySelector('meta[name="ow-pack-anchor"]');
+            for(var i=0;i<entry.css.length;i++){
+              var l=document.createElement("link");l.rel="stylesheet";l.href=entry.css[i];
+              if(anchor&&anchor.parentNode)anchor.parentNode.insertBefore(l,anchor);else document.head.appendChild(l);
+            }
+          }
+        }
+      }catch(e){}})();
+    </script>
   </head>
   <body>
     <div id="root"></div>

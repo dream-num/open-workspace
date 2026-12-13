@@ -29,6 +29,7 @@
     "./atmosphere": "./src/atmosphere/index.ts",
     "./attention": "./src/attention.ts",
     "./base.css": "./src/base.css",
+    "./boot": "./src/boot.ts",
     "./brand": "./src/brand.ts",
     "./capabilities": "./src/capabilities.ts",
     "./covers": "./src/covers.tsx",

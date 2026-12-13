@@ -81,7 +81,7 @@ test("the generated lists import chosen public contributions without editing ent
   assert.ok(text("apps/api/src/modules.ts").includes("云端硬盘"));
   assert.match(text("apps/web/src/apps/modules.ts"), /export const installedApps: AppManifest\[\] = \[drive\];/);
   assert.match(text("apps/web/src/apps/modules.ts"), /from "\.\.\/\.\.\/\.\.\/\.\.\/modules\/drive\/client\/manifest\.tsx"/);
-  assert.deepEqual(written.map(entry => entry.file).sort(), ["apps/api/src/modules.ts", "apps/web/src/apps/admin.ts", "apps/web/src/apps/modules.ts"]);
+  assert.deepEqual(written.map(entry => entry.file).sort(), ["apps/api/src/interfaces.ts", "apps/api/src/modules.ts", "apps/web/src/apps/admin.ts", "apps/web/src/apps/modules.ts", "apps/web/src/interfaces.ts"]);
   assert.deepEqual(JSON.parse(readFileSync(join(root, "apps/web/package.json"), "utf8")).dependencies, {});
   assert.doesNotMatch(readFileSync(join(root, "apps/api/package.json"), "utf8"), /office/);
 });
@@ -148,4 +148,49 @@ test("features CLI --install installs everything without prompting and plain inv
   const listed = spawnSync(process.execPath, [script], { encoding: "utf8", env: { ...process.env, CI: "" } });
   assert.equal(listed.status, 0, listed.stderr);
   assert.match(listed.stdout, /Change features by command: pnpm features --all/);
+});
+
+test("AC3: interface packs install independently via pnpm features with lazy client descriptors and pure-data server metadata", (context) => {
+  const root = workspace(context);
+  const patterns = readFileSync(join(root, "pnpm-workspace.yaml"), "utf8");
+  write(root, "pnpm-workspace.yaml", patterns + "  - interfaces/*\n");
+  for (const [id, order] of [["alpha", 10], ["beta", 20]]) {
+    write(root, `interfaces/${id}/bundle.ts`, `export const pack = { id: "${id}" };\n`);
+    write(root, `interfaces/${id}/preview.svg`, "<svg/>\n");
+    write(root, `interfaces/${id}/package.json`, {
+      name: `@x/interface-${id}`,
+      type: "module",
+      exports: { ".": "./bundle.ts", "./bundle": "./bundle.ts", "./preview.svg": "./preview.svg" },
+      openWorkspace: {
+        interface: {
+          id,
+          name: id,
+          description: `${id} pack`,
+          order,
+          from: "./bundle",
+          export: "pack",
+          preview: "./preview.svg",
+          defaultPalette: "default",
+          palettes: [{ id: "default", label: "Default", swatch: "#112233" }],
+          themeColor: { light: "#ffffff", dark: "#111111" },
+        },
+      },
+    });
+  }
+  const features = loadFeatures(root);
+  assert.deepEqual(features.filter((f) => f.kind === "interface").map((f) => f.id), ["interface-alpha", "interface-beta"]);
+  // Leaving out alpha keeps beta alone; leaving out beta too is refused (at least one pack stays installed).
+  const onlyBeta = without(features, complete(features, ["interface-alpha", "interface-beta"]), "interface-alpha");
+  assert.equal(onlyBeta.has("interface-alpha"), false);
+  assert.equal(onlyBeta.has("interface-beta"), true);
+  assert.equal(without(features, onlyBeta, "interface-beta").has("interface-beta"), true, "cannot remove the last installed pack");
+
+  const { problems, written } = moduleLists(root, onlyBeta);
+  assert.deepEqual(problems, []);
+  const webText = written.find((entry) => entry.file === "apps/web/src/interfaces.ts").text;
+  const apiText = written.find((entry) => entry.file === "apps/api/src/interfaces.ts").text;
+  assert.match(webText, /import\("\.\.\/\.\.\/\.\.\/interfaces\/beta\/bundle\.ts"\)/);
+  assert.doesNotMatch(webText, /interfaces\/alpha/);
+  assert.match(apiText, /"id": "beta"/);
+  assert.doesNotMatch(apiText, /interfaces\/beta\/bundle/, "server interface catalog holds pure data only");
 });

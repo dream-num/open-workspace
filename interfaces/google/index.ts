@@ -5,6 +5,7 @@ import { EditorFrame } from "./frames/EditorFrame";
 import { HomeFrame } from "./frames/HomeFrame";
 import { PageSurface } from "./frames/PageSurface";
 import { ShellBarFrame } from "./frames/ShellBarFrame";
+import previewUrl from "./preview.svg?no-inline";
 import productSprite from "./product-marks.svg?no-inline";
 import { tokens } from "./tokens";
 
@@ -46,6 +47,9 @@ export const google: InterfacePack = {
     railIconStyle: "product",
     persistentChrome: false,
   },
+  defaultPalette: "default",
+  palettes: [{ id: "default", label: "Default", swatch: "#0b57d0", darkSwatch: "#a8c7fa" }],
+  preview: previewUrl,
   frames: { appShell: AppShell, pageSurface: PageSurface, bar: ShellBarFrame, editor: EditorFrame, home: HomeFrame },
   icons: {
     family: "Material Symbols",

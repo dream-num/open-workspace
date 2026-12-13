@@ -17,6 +17,7 @@ runNode(...typescript, "scripts/capabilities.mjs", "--parity", "--contracts");
 runNode(...typescript, "scripts/anchors.mjs");
 runNode(...typescript, "scripts/resource-links.mjs");
 runNode("scripts/capture.mjs");
+runNode("scripts/interface-isolation.mjs");
 runNode("scripts/docs.mjs");
 runNode("scripts/licenses.mjs");
 runNode("scripts/messages.mjs");

@@ -1,0 +1,4 @@
+/* Google Workspace pack typefaces, loaded only when the Google pack is active (AC10). */
+@import "@fontsource-variable/dm-sans/index.css";
+@import "@fontsource-variable/google-sans";
+@import "@fontsource-variable/roboto";

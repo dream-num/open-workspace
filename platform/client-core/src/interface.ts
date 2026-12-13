@@ -1,4 +1,5 @@
-import type { ComponentType } from "react";
+import type { InstalledInterfaceMeta, InterfacePaletteMeta, InterfaceThemeMode } from "@open-workspace/core/interface";
+import { useSyncExternalStore, type ComponentType } from "react";
 import type { CommandCatalog, EditorArrangement } from "./ui/arrange";
 import type { AppShellProps, EditorFrameProps, HomeFrameProps, PageSurfaceProps, ShellBarFrameProps } from "./frames/places";
 import type { NavigationArrangement, NavigationEntry, NavigationPlace } from "./navigation";
@@ -31,49 +32,43 @@ export interface InterfacePackCapabilities {
 }
 
 /** One built-in color palette offered by an interface pack (`:root[data-palette="<id>"]`). */
-export interface InterfacePalette {
-  id: string;
-  /** Display name or fallback label. */
-  name: string;
-  /** Optional preview swatches (`[chrome, sidebar, accent]`) for appearance pickers. */
-  swatches?: readonly [string, string, string];
+export type InterfacePalette = InterfacePaletteMeta;
+
+/** Tiny descriptor emitted into `apps/web/src/interfaces.ts` for O(1) lazy pack loading (U8). */
+export interface PackDescriptor extends InstalledInterfaceMeta {
+  /** Static preview URL for Admin › Account › Interface. */
+  readonly preview?: string;
+  /** Dynamic loader fetching only this pack's CSS, fonts, frames, and arrangements on demand. */
+  readonly load: () => Promise<{ pack: InterfacePack }>;
 }
 
 export interface InterfacePack {
-  /** A short name, such as "google". */
+  /** A short lowercase pack identifier. */
   id: string;
   /** What the pack is called where packs are offered. A name, not a message: a pack brings no texts of its own. */
   name: string;
   version: string;
   /** The `INTERFACE_CONTRACT` it was built for. */
   contract: number;
-  /** The product it follows, where its measures are recorded, as `docs/ui/` for the pack `google`. */
+  /** The product reference where its measures are recorded (for example `docs/ui/`). */
   reference: string;
   /**
-   * The token set's custom properties and contexts, which the application loads as a stylesheet before the first
-   * page (`tokens.css`), so that nothing waits for a script to have a color. Listed here so that a page can say
-   * which contexts the pack has (`theme`, `shape`, `font`).
+   * The token set's custom properties and contexts, loaded as a stylesheet before the first page (`tokens.css`)
+   * so nothing waits for a script to have a color.
    */
   tokens: { stylesheet: string; contexts: Record<string, readonly string[]> };
   /**
    * The stylesheets over the components' class names (`skinClasses` in skin.ts). `stylesheets` are loaded by the
-   * application, in order, after the client core's `base.css`. `parts` load lazily alongside the chunk of the
-   * component that uses them, so the first page carries only what it needs.
+   * pack bundle after the client core's `base.css`. `parts` load lazily alongside the chunk of the component that
+   * uses them, so the first page carries only what it needs.
    */
   skin?: {
     stylesheets: readonly string[];
     parts?: Partial<Record<SkinPart, () => Promise<unknown>>>;
   };
   /**
-   * The frames, each given the places of frames/places.ts. Absent: the platform's own (frames/own.tsx), which draw the
-   * places in order and lay out nothing. A frame keeps the class names and attributes the platform's own put on the
-   * outermost element (`ph-bar`, `editor-shell`, `ph-file-home`, `data-print-restricted`), which the apps' stylesheets
-   * and the print restriction read.
-   */
-  /**
    * The pack's icon set declaration and optional per-symbol overrides. The platform ships Material Symbols Outlined
-   * (weight 400, optical sizes 20/24/48) as the default used by `google`; another pack (such as Microsoft 365) can
-   * resolve overrides by symbol name without modifying any module.
+   * (weight 400, optical sizes 20/24/48); another pack can resolve overrides by symbol name without modifying modules.
    */
   icons?: {
     family: string;
@@ -86,10 +81,12 @@ export interface InterfacePack {
   };
   /** Capabilities describing how the pack's outer shell and file frames divide workspace places. */
   capabilities?: InterfacePackCapabilities;
-  /** Optional built-in color palettes selectable via `data-palette` (e.g. `blue`, `slate`, `emerald`, `plum`). */
+  /** Optional built-in color palettes selectable via `data-palette`. */
   palettes?: readonly InterfacePalette[];
   /** Default palette id when none is chosen by the organization or user. */
   defaultPalette?: string;
+  /** Browser address-bar theme colors per resolved theme mode. */
+  themeColor?: { readonly light: string; readonly dark: string };
   /** Module presentation options supplied by the pack (keyed by module option id). */
   presentation?: Readonly<Record<string, string>>;
   /** Optional static preview image URL displayed in Admin › Account › Interface. */
@@ -102,19 +99,101 @@ export interface InterfacePack {
     home?: ComponentType<HomeFrameProps>;
   };
   arrange?: {
-    /**
-     * Where an editor's commands sit for a kind of file. Given the catalog of its commands and the editor's own
-     * arrangement; `undefined` keeps the editor's own. Checked against the catalog when the editor opens.
-     */
     editor?(kind: string, commands: CommandCatalog<unknown>, own: EditorArrangement): EditorArrangement | undefined;
-    /**
-     * Where a place's navigation entries stand, and in which groups (navigation.ts). Given the entries the platform
-     * offers there, which already follow who may see what, and the platform's own order; `undefined` keeps that order.
-     * An entry left out is not drawn in that place, which forbids nothing.
-     */
     navigation?(place: NavigationPlace, entries: readonly NavigationEntry[], own: NavigationArrangement): NavigationArrangement | undefined;
   };
 }
+
+// ---------------------------------------------------------------------------
+// Installed pack descriptors (registered once by apps/web from generated interfaces.ts)
+// ---------------------------------------------------------------------------
+
+let descriptors: readonly PackDescriptor[] = [];
+
+export function registerInstalledPacks(packs: readonly PackDescriptor[]): void {
+  descriptors = packs;
+}
+
+export const installedPackDescriptors = (): readonly PackDescriptor[] => descriptors;
+
+export const packDescriptor = (id: string | undefined): PackDescriptor | undefined =>
+  id ? descriptors.find((entry) => entry.id === id) : undefined;
+
+// ---------------------------------------------------------------------------
+// Module presentation option registry (U8-5, AC7)
+// ---------------------------------------------------------------------------
+
+interface PresentationDeclaration {
+  readonly allowed: readonly string[];
+  readonly defaultValue: string;
+}
+
+const presentationOptions = new Map<string, PresentationDeclaration>();
+const packListeners = new Set<() => void>();
+let packVersion = 0;
+
+function notifyPackChange() {
+  packVersion += 1;
+  for (const listener of packListeners) listener();
+}
+
+/**
+ * Declares a module presentation option (U8-5). Modules register allowed values and a default; an interface pack may
+ * choose one of the declared values in `pack.presentation`. Undeclared values are refused when the pack installs.
+ */
+export function registerPresentationOption(id: string, allowed: readonly string[], defaultValue: string): void {
+  if (!allowed.includes(defaultValue)) {
+    throw new Error(`Presentation option "${id}" default "${defaultValue}" is not in allowed values [${allowed.join(", ")}].`);
+  }
+  presentationOptions.set(id, { allowed: [...allowed], defaultValue });
+  // If a pack was installed before a lazy module registered its option, validate it now and warn if invalid.
+  if (installed?.presentation && Object.hasOwn(installed.presentation, id)) {
+    const value = installed.presentation[id];
+    if (!allowed.includes(value)) {
+      console.error(`Interface pack "${installed.id}" supplied undeclared presentation "${id}=${value}" (allowed: ${allowed.join(", ")}). Falling back to "${defaultValue}".`);
+    }
+  }
+  notifyPackChange();
+}
+
+/** Validates a pack's declared `presentation` map against all currently registered module presentation options. */
+export function validatePackPresentation(pack: InterfacePack): string | undefined {
+  if (!pack.presentation) return undefined;
+  for (const [id, value] of Object.entries(pack.presentation)) {
+    const declared = presentationOptions.get(id);
+    if (!declared) continue;
+    if (!declared.allowed.includes(value)) {
+      return `The interface pack "${pack.id}" set presentation "${id}" to "${value}", which is not among [${declared.allowed.join(", ")}].`;
+    }
+  }
+  return undefined;
+}
+
+/** Reads the active value for a registered presentation option (or `fallback` if unregistered). */
+export function presentationValue(id: string, fallback = ""): string {
+  const declared = presentationOptions.get(id);
+  const raw = installed?.presentation?.[id];
+  if (declared) {
+    return raw !== undefined && declared.allowed.includes(raw) ? raw : declared.defaultValue;
+  }
+  return raw ?? fallback;
+}
+
+/** React hook returning the active value for a module presentation option. */
+export function usePresentation(id: string, fallback = ""): string {
+  return useSyncExternalStore(
+    (listener) => {
+      packListeners.add(listener);
+      return () => { packListeners.delete(listener); };
+    },
+    () => presentationValue(id, fallback),
+    () => presentationValue(id, fallback),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Active pack installation & lazy skin parts
+// ---------------------------------------------------------------------------
 
 let installed: InterfacePack | undefined;
 const requestedParts = new Set<SkinPart>();
@@ -126,6 +205,7 @@ export function refusal(pack: InterfacePack): string | undefined {
   if (pack.contract !== INTERFACE_CONTRACT) {
     return `The interface pack "${pack.id}" was built for contract ${pack.contract}; this workspace offers contract ${INTERFACE_CONTRACT}.`;
   }
+  return validatePackPresentation(pack);
 }
 
 /**
@@ -156,8 +236,9 @@ export function loadSkinPart(part: SkinPart): Promise<void> {
 }
 
 /**
- * Installs the page's interface pack, before the first page draws. A pack built for another contract is refused with
- * the reason, and the page keeps the platform's own frames and arrangements; the call says whether it was installed.
+ * Installs the page's interface pack, before the first page draws. A pack built for another contract or carrying an
+ * undeclared presentation option is refused with the reason, and the page keeps the platform's own frames and
+ * arrangements; the call says whether it was installed.
  */
 export function installPack(pack: InterfacePack): boolean {
   const reason = refusal(pack);
@@ -167,16 +248,137 @@ export function installPack(pack: InterfacePack): boolean {
   }
   installed = pack;
   for (const part of requestedParts) void loadSkinPart(part);
+  notifyPackChange();
   return true;
+}
+
+// ---------------------------------------------------------------------------
+// Theme mode (`system | light | dark`), palette (`data-palette`), `theme-color`, and `color-scheme`
+// ---------------------------------------------------------------------------
+
+export interface AppearanceSnapshot {
+  readonly theme: InterfaceThemeMode;
+  readonly resolvedTheme: "light" | "dark";
+  readonly palette: string;
+  readonly paletteLocked: boolean;
+}
+
+let activeThemeMode: InterfaceThemeMode = "system";
+let activeResolvedTheme: "light" | "dark" = "light";
+let activePalette = "default";
+let activePaletteLocked = false;
+let appearanceSnapshot: AppearanceSnapshot = {
+  theme: activeThemeMode,
+  resolvedTheme: activeResolvedTheme,
+  palette: activePalette,
+  paletteLocked: activePaletteLocked,
+};
+const appearanceListeners = new Set<() => void>();
+let systemMediaQuery: MediaQueryList | undefined;
+let systemMediaListener: (() => void) | undefined;
+
+function emitAppearance() {
+  appearanceSnapshot = {
+    theme: activeThemeMode,
+    resolvedTheme: activeResolvedTheme,
+    palette: activePalette,
+    paletteLocked: activePaletteLocked,
+  };
+  for (const listener of appearanceListeners) listener();
+}
+
+export function subscribeAppearance(listener: () => void): () => void {
+  appearanceListeners.add(listener);
+  return () => { appearanceListeners.delete(listener); };
+}
+
+export const currentAppearance = (): AppearanceSnapshot => appearanceSnapshot;
+
+export function useAppearance(): AppearanceSnapshot {
+  return useSyncExternalStore(subscribeAppearance, currentAppearance, currentAppearance);
+}
+
+/** Synchronizes `<meta name="theme-color">` and `:root` `color-scheme` with the active pack, theme, and palette. */
+export function syncThemeColor(root: HTMLElement | undefined = typeof document !== "undefined" ? document.documentElement : undefined): void {
+  if (!root || typeof document === "undefined") return;
+  const resolved = root.dataset.theme === "dark" ? "dark" : "light";
+  root.style.colorScheme = resolved;
+  const desc = packDescriptor(installed?.id);
+  const colors = installed?.themeColor ?? desc?.themeColor;
+  const selectedPalette = (installed?.palettes ?? desc?.palettes)?.find((entry) => entry.id === activePalette);
+  // Prefer pack chrome swatch for multi-palette packs when set, else pack themeColor.
+  const fallback = colors?.[resolved] ?? (resolved === "dark" ? "#131314" : "#f8fafd");
+  const color = selectedPalette && (installed?.palettes?.length ?? desc?.palettes?.length ?? 0) > 1
+    ? (resolved === "dark" ? (selectedPalette.darkSwatch ?? fallback) : selectedPalette.swatch)
+    : fallback;
+  let meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+  if (!meta) {
+    meta = document.createElement("meta");
+    meta.name = "theme-color";
+    document.head?.appendChild(meta);
+  }
+  meta.content = color;
+}
+
+/** Applies `system`, `light`, or `dark` theme mode without remounting any React tree or editor. */
+export function applyThemeMode(mode: InterfaceThemeMode, root: HTMLElement | undefined = typeof document !== "undefined" ? document.documentElement : undefined): void {
+  activeThemeMode = mode;
+  if (systemMediaQuery && systemMediaListener) {
+    systemMediaQuery.removeEventListener("change", systemMediaListener);
+    systemMediaQuery = undefined;
+    systemMediaListener = undefined;
+  }
+  const setResolved = (resolved: "light" | "dark") => {
+    activeResolvedTheme = resolved;
+    if (root) root.dataset.theme = resolved;
+    syncThemeColor(root);
+    emitAppearance();
+  };
+  if (mode === "light" || mode === "dark") {
+    setResolved(mode);
+    return;
+  }
+  if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+    const query = window.matchMedia("(prefers-color-scheme: dark)");
+    const sync = () => setResolved(query.matches ? "dark" : "light");
+    systemMediaQuery = query;
+    systemMediaListener = sync;
+    query.addEventListener("change", sync);
+    sync();
+  } else {
+    setResolved("light");
+  }
+}
+
+/** Applies a pack palette (`data-palette`) without remounting any React tree or editor. */
+export function applyPalette(
+  palette: string | null | undefined,
+  options?: { locked?: boolean; root?: HTMLElement },
+): void {
+  const root = options?.root ?? (typeof document !== "undefined" ? document.documentElement : undefined);
+  const desc = packDescriptor(installed?.id);
+  const available = installed?.palettes ?? desc?.palettes ?? [];
+  const defaultId = installed?.defaultPalette ?? desc?.defaultPalette ?? available[0]?.id ?? "default";
+  const resolved = palette && (!available.length || available.some((entry) => entry.id === palette)) ? palette : defaultId;
+  activePalette = resolved;
+  if (options?.locked !== undefined) activePaletteLocked = options.locked;
+  if (root) {
+    if (resolved === "default") root.removeAttribute("data-palette");
+    else root.dataset.palette = resolved;
+  }
+  syncThemeColor(root);
+  emitAppearance();
 }
 
 /** Follow the device theme unless the embedding page has already chosen a theme. */
 export function followSystemTheme(root = document.documentElement) {
-  if (root.hasAttribute("data-theme")) return;
-  const dark = window.matchMedia("(prefers-color-scheme: dark)");
-  const apply = () => { root.dataset.theme = dark.matches ? "dark" : "light"; };
-  apply();
-  dark.addEventListener("change", apply);
+  if (root.hasAttribute("data-theme")) {
+    activeResolvedTheme = root.dataset.theme === "dark" ? "dark" : "light";
+    syncThemeColor(root);
+    emitAppearance();
+    return;
+  }
+  applyThemeMode("system", root);
 }
 
 /** The pack installed on this page, if any. */
@@ -184,3 +386,21 @@ export const currentPack = (): InterfacePack | undefined => installed;
 
 /** Optional icon override provided by the installed interface pack for a semantic symbol name. */
 export const packIcon = (name: string): IconComponent | undefined => installed?.icons?.resolve?.(name);
+
+/** Resets runtime registry state (tests only). */
+export function resetInterfaceForTests(): void {
+  installed = undefined;
+  descriptors = [];
+  presentationOptions.clear();
+  activeThemeMode = "system";
+  activeResolvedTheme = "light";
+  activePalette = "default";
+  activePaletteLocked = false;
+  if (systemMediaQuery && systemMediaListener) {
+    systemMediaQuery.removeEventListener("change", systemMediaListener);
+    systemMediaQuery = undefined;
+    systemMediaListener = undefined;
+  }
+  notifyPackChange();
+  emitAppearance();
+}

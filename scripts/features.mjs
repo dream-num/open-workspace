@@ -53,6 +53,32 @@ export function loadFeatures(root) {
       planned: sides.every(Boolean),
     });
   }
+  // Interface packs (U8, decision 0107): each pack under interfaces/<id>/package.json (`openWorkspace.interface`) is
+  // independently installable via `pnpm features` (feature id `interface-<id>`). At least one pack always stays installed.
+  const interfaces = join(root, "interfaces");
+  for (const dir of existsSync(interfaces) ? readdirSync(interfaces).sort() : []) {
+    const file = join(interfaces, dir, "package.json");
+    if (!existsSync(file)) continue;
+    const manifest = JSON.parse(readFileSync(file, "utf8"));
+    const described = manifest.openWorkspace?.interface;
+    if (!described) continue;
+    if (!described.id || !described.name || !described.description) {
+      problems.push(`interfaces/${dir}/package.json openWorkspace.interface needs "id", "name" and "description".`);
+    }
+    if (!Number.isFinite(described.order)) problems.push(`interfaces/${dir}/package.json openWorkspace.interface needs "order".`);
+    features.push({
+      id: `interface-${described.id ?? dir}`,
+      name: described.name ?? dir,
+      description: described.description ?? "",
+      order: 900 + (described.order ?? 0),
+      core: false,
+      kind: "interface",
+      packId: described.id ?? dir,
+      requires: [],
+      translations: described.translations ?? {},
+      planned: false,
+    });
+  }
   const ids = new Set(features.map((feature) => feature.id));
   for (const feature of features) {
     for (const needed of feature.requires) {
@@ -64,7 +90,7 @@ export function loadFeatures(root) {
   return features.sort(byOrder);
 }
 
-/** What `features` adds to a choice: the core, and everything a chosen feature needs. */
+/** What `features` adds to a choice: the core, everything a chosen feature needs, and at least one interface pack. */
 export function complete(features, chosen) {
   const selected = new Set([...chosen, ...features.filter((feature) => feature.core).map((feature) => feature.id)]);
   for (let added = true; added;) {
@@ -74,15 +100,25 @@ export function complete(features, chosen) {
       for (const needed of feature.requires) if (!selected.has(needed)) { selected.add(needed); added = true; }
     }
   }
+  const packs = features.filter((feature) => feature.kind === "interface");
+  if (packs.length && !packs.some((pack) => selected.has(pack.id))) {
+    selected.add(packs[0].id);
+  }
   return selected;
 }
 
-/** A choice without `id`, and without what needs it. The core cannot be left out. */
+/** A choice without `id`, and without what needs it. The core and the last remaining interface pack cannot be left out. */
 export function without(features, selected, id) {
   const next = new Set(selected);
   const leave = (gone) => {
-    if (features.find((feature) => feature.id === gone)?.core || !next.delete(gone)) return;
-    for (const feature of features) if (feature.requires.includes(gone)) leave(feature.id);
+    const feature = features.find((entry) => entry.id === gone);
+    if (!feature || feature.core) return;
+    if (feature.kind === "interface") {
+      const remaining = features.filter((entry) => entry.kind === "interface" && next.has(entry.id) && entry.id !== gone);
+      if (remaining.length === 0) return;
+    }
+    if (!next.delete(gone)) return;
+    for (const other of features) if (other.requires.includes(gone)) leave(other.id);
   };
   leave(id);
   return next;

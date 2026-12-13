@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { navigation } from "@open-workspace/interface-google/arrange/navigation";
+import { navigation } from "./navigation.ts";
 import { NAVIGATION_SEPARATOR, placeNavigation, type NavigationEntry, type NavigationPlace } from "@open-workspace/client-core/navigation";
 
 /*

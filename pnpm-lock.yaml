@@ -1056,9 +1056,6 @@ importers:
       '@open-workspace/identity-client':
         specifier: workspace:*
         version: link:../../modules/identity/client
-      '@open-workspace/interface-google':
-        specifier: workspace:*
-        version: link:../../interfaces/google
       '@open-workspace/localization-client':
         specifier: workspace:*
         version: link:../../modules/localization/client

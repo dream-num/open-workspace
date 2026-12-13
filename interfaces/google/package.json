@@ -7,6 +7,9 @@
   "description": "The default interface pack: Google Workspace's look, its design tokens and the pack that names them",
   "exports": {
     ".": "./index.ts",
+    "./bundle": "./bundle.ts",
+    "./fonts.css": "./fonts.css",
+    "./preview.svg": "./preview.svg",
     "./tokens.css": "./tokens.css",
     "./arrange/navigation": "./arrange/navigation.ts",
     "./skin/controls.css": "./skin/controls.css",
@@ -19,6 +22,28 @@
     "./skin/embed.css": "./skin/embed.css",
     "./skin/voice.css": "./skin/voice.css",
     "./skin/knowledge.css": "./skin/knowledge.css"
+  },
+  "openWorkspace": {
+    "interface": {
+      "id": "google",
+      "name": "Google Workspace",
+      "description": "Google Workspace layout, Material 3 controls, and top application bar",
+      "translations": {
+        "zh-CN": {
+          "name": "Google Workspace",
+          "description": "Google Workspace 布局、Material 3 控件与顶部应用栏"
+        }
+      },
+      "order": 10,
+      "from": "./bundle",
+      "export": "pack",
+      "preview": "./preview.svg",
+      "defaultPalette": "default",
+      "palettes": [
+        { "id": "default", "label": "Default", "swatch": "#0b57d0", "darkSwatch": "#a8c7fa" }
+      ],
+      "themeColor": { "light": "#f8fafd", "dark": "#131314" }
+    }
   },
   "dependencies": {
     "@open-workspace/client-core": "workspace:*"

@@ -360,7 +360,7 @@ p.cp-context[data-sight="file"]::before { background: var(--ow-color-on-surface-
 
 /* The desktop editors. Applied when the side panel is docked beside Docs, Sheets or Slides (not expanded full-window). */
 @media (min-width: 1024px) {
-  body.panel-open:not(.panel-expanded):has(.editor-shell.editor-desktop):has(.side-panel[data-panel="copilot"]) {
+  body.panel-open:not(.panel-expanded) .ow-app:has(.editor-shell.editor-desktop):has(.side-panel[data-panel="copilot"]) {
     --side-panel-offset: calc(var(--side-panel-width) + 8px);
 
     & .side-panel[data-panel="copilot"] {

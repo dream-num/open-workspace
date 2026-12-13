@@ -1,3 +1,4 @@
+@layer ow-frame {
 /*
  * Product home pages (class prefix `ph-`). Sizes, spacing and colors were read from the Google Docs, Sheets and
  * Slides home screens on 2026-11-19: a 64px bar, a #f0f4f9 template band, and 210px cards on a 230px pitch in
@@ -294,4 +295,5 @@
 
 @media (prefers-reduced-motion: reduce) {
   .ph-drawer, .ph-icon-button, .ph-language, .ph-bar-navigation a, .ph-search, .ph-search button { transition: none; }
+}
 }

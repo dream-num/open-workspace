@@ -29,9 +29,10 @@ import {
 import { entryLabel, isAvailable, menuTexts, reasonText, type MenuAction, type MenuEntry, type MenuGroup } from "../ui/menu";
 import { arrangeEditor } from "./arrangement";
 import { editorFrame } from "../frames/own";
+import { PageSurface } from "../frames/PageSurface";
 import { MenuBar } from "../ui/MenuBar";
 import { Toolbar, toolTexts, type ToolEntry } from "../ui/Toolbar";
-import { loadSkinPart } from "../interface";
+import { currentPack, loadSkinPart } from "../interface";
 import { download, FileDialog, Popover, ProductIcon, ShareDialog } from "../shell";
 import { serverStatus } from "../server";
 import type { AppActions, EditorContext, EditorDialogProps, EditorModule, EditorSession, SelectionFormat } from "./session";
@@ -797,7 +798,9 @@ function Editor({ file, kind, back, closing, returnTo, reviewOnPhone }: { review
   const phoneActions = phoneFrame && view ? view.searchable.flatMap(group => group.entries.filter(
     (entry): entry is MenuAction<EditorContext> => entry !== "separator" && (Boolean(entry.phone) || (reviewOnPhone && entry.id === "view.comments")))) : [];
   const Frame = editorFrame();
-  return <Frame root={shell} kind={kind} phone={phoneFrame} menusHidden={menusHidden} printRestricted={!canPrint || lost}
+  const fileFrameOwnsWorkspacePlaces = currentPack()?.capabilities?.fileFrameOwnsWorkspacePlaces !== false;
+  return <PageSurface mode="file" app={owner} title={file.name} chrome={{ bar: false }}>
+    <Frame root={shell} kind={kind} phone={phoneFrame} menusHidden={menusHidden} printRestricted={!canPrint || lost}
     // Opening a related file makes its product mark a way back to the source.
     home={<a className="editor-home" href={home} aria-label={homeLabel} title={returnTo ? t(returnLabel(returnTo)) : homeLabel} onClick={(event) => {
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -887,8 +890,8 @@ function Editor({ file, kind, back, closing, returnTo, reviewOnPhone }: { review
         <button type="button" onClick={() => run(() => app.copyLink())}><Link size={18}/>{t("workspace.copyLink")}</button>
       </Popover>
     </>}
-    panels={<><AppPanels current={owner?.id ?? kind}/><PanelButtons/></>}
-    account={<AccountMenu/>}
+    panels={fileFrameOwnsWorkspacePlaces ? <><AppPanels current={owner?.id ?? kind}/><PanelButtons/></> : <AppPanels current={owner?.id ?? kind}/>}
+    account={fileFrameOwnsWorkspacePlaces ? <AccountMenu/> : undefined}
     // Products that keep the SDK's own layout, such as Base and Board, define no application toolbar.
     toolbar={context && view && view.tools.length > 0 && <Toolbar entries={view.tools} menus={view.searchable} context={context} run={run} label={t("workspace.editingToolbar")} messages={messages}
       modes={editable && loaded?.product.modes} collapsed={menusHidden} onCollapse={setMenusHidden}/>}
@@ -928,5 +931,6 @@ function Editor({ file, kind, back, closing, returnTo, reviewOnPhone }: { review
         onSubmit={async (destination) => { await updateFile(file.id, { parentId: destination || null }); setNote("workspace.fileMoved"); }}/>}
       {panel?.type === "details" && <DetailsDialog file={file} files={panel.files} onClose={() => setPanel(undefined)}/>}
       {panel?.type === "share" && <ShareDialog file={file} files={panel.files} onClose={() => setPanel(undefined)}/>}
-    </>}/>;
+    </>}/>
+  </PageSurface>;
 }

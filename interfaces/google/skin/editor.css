@@ -1,3 +1,4 @@
+@layer ow-frame {
 /*
  * Application UI layer for the editors. Class names carry the `ow-` prefix; Univer's own styles are untouched.
  * Colors and metrics follow the Google Sheets editor as measured on 2026-11-19; the editor reads the active interface palette.
@@ -7,7 +8,7 @@
  * 8,7 with a 36px icon, the name at x=54 in 18px type with 28px star, move and save badges after it, the menu
  * bar at x=54 y=34, a 60px action cluster on the right, and a 40px toolbar pill below.
  */
-.editor-shell { display: flex; flex-direction: column; height: 100dvh; background: var(--ow-color-page); color: var(--ow-color-on-surface); font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); }
+.editor-shell { display: flex; flex-direction: column; height: var(--ow-frame-height, 100dvh); background: var(--ow-color-page); color: var(--ow-color-on-surface); font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); }
 .editor-shell :focus-visible:not(input):not(textarea):not(select), .editor-shell :is(input[type="checkbox"], input[type="radio"]):focus-visible { outline: 2px solid var(--ow-color-focus-ring); outline-offset: 2px; }
 .editor-shell:fullscreen { background: var(--ow-color-page); }
 .editor-header { display: flex; align-items: flex-start; flex: 0 0 auto; min-height: var(--ow-control-height-60); padding-inline-end: 12px; }
@@ -193,4 +194,5 @@
 @media (prefers-reduced-motion: reduce) {
   .editor-home, .editor-name > input, .editor-tool, .editor-round, .editor-header .secondary,
   .editor-share > .popover-trigger, .ow-menubar-button, .ow-search, .ow-tool, .ow-tool-select { transition: none; }
+}
 }

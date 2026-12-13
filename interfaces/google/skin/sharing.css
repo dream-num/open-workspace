@@ -1,3 +1,4 @@
+@layer ow-components {
 /* The Share dialog, after Google Drive's (docs/ui/drive.md, "Share"). */
 /* Measured on Google Drive (docs/ui/drive.md, "Share"): 512 wide, 24 inside, corners of 8. */
 .app-dialog.sh-dialog { width: min(512px, calc(100vw - 32px)); padding: 24px; border-radius: var(--ow-radius-8); }
@@ -62,3 +63,4 @@
 .sh-text { border: 0; background: none; color: var(--ow-color-primary); }
 .sh-outlined:hover, .sh-text:hover { background: var(--ow-color-primary-hover); }
 .sh-toast { position: absolute; inset-inline-start: 24px; bottom: 72px; margin: 0 !important; padding: 8px 12px; border-radius: var(--ow-radius-4); background: var(--ow-color-inverse-surface); color: var(--ow-color-on-inverse-surface) !important; }
+}

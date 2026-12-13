@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { fileIdInRoute, readReturn } from "@open-workspace/core/navigation";
 import { isSuiteEnabled, linkRoute, sessionScope, useSession } from "./account";
 import { apps, appById, appIdentityName, appName, appOfKind, brandSource, homeApp, kindById, landingAddress, pageFor, publicPageFor, turnedOff, unavailableFileOf, viewFor, type AppManifest } from "./apps";
@@ -9,13 +9,16 @@ import { useT } from "./i18n";
 import { useLiveEvents } from "./live";
 import { refreshLocalization, useLocalizationPreferences } from "./localization";
 import { ancestry, isContainer, isTrashed, type WorkspaceFile } from "./model";
-import { errorText, filePath } from "./shell";
+import { errorText, filePath, AppsLauncherButton, HeaderStatusWidgets, HelpTrigger } from "./shell";
+import { AccountMenu } from "./AccountMenu";
 import { AttentionHost } from "./AttentionHost";
 import { EmergencyStopBanner } from "./EmergencyStopBanner";
 import { FeedbackHost } from "./feedback/FeedbackHost";
-import { PanelHost } from "./panels";
+import { PanelButtons, PanelHost } from "./panels";
 import { KeptHost } from "./kept";
 import { TooltipHost } from "./TooltipHost";
+import { appShellFrame } from "./frames/own";
+import { useShellContribution, useShellMeta } from "./frames/shell-store";
 import { provideSurface } from "./surface";
 import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import { FILE_RESOURCE, GENERAL_CONTEXT } from "@open-workspace/core/surface";
@@ -80,6 +83,53 @@ function SessionOverlays() {
     if (!Overlay || turnedOff(app, session.servicesOff)) return null;
     return <Suspense key={app.id + sessionScope(session)} fallback={null}><Overlay/></Suspense>;
   })}</>;
+}
+
+function WorkspaceHelpPlace() {
+  const helpExtras = useShellContribution("helpExtras");
+  return <HelpTrigger help={helpExtras}/>;
+}
+
+function WorkspaceAccountPlace() {
+  const status = useShellContribution("accountStatus");
+  const items = useShellContribution("accountItems");
+  const organization = useShellContribution("accountOrganization");
+  return <AccountMenu organization={organization ?? true} status={status}>{items}</AccountMenu>;
+}
+
+/**
+ * Persistent outer workspace shell mounted once above routes inside `WorkspacePage` so navigation between apps and
+ * files never unmounts persistent chrome or `PanelHost` (Copilot). `<KeptHost/>` stays beside `WorkspacePage`.
+ */
+function WorkspaceAppShell({
+  fallbackMode,
+  currentAppId,
+  children,
+}: {
+  fallbackMode: "workspace" | "file";
+  currentAppId?: string;
+  children: ReactNode;
+}) {
+  const meta = useShellMeta();
+  const mode = meta.mode === "immersive" ? "immersive" : fallbackMode === "file" ? "file" : meta.mode;
+  const activeAppId = meta.appId ?? currentAppId;
+  const Shell = appShellFrame();
+  return (
+    <Shell
+      mode={mode}
+      currentAppId={activeAppId}
+      banner={<EmergencyStopBanner/>}
+      panels={<PanelButtons/>}
+      status={<HeaderStatusWidgets/>}
+      help={<WorkspaceHelpPlace/>}
+      apps={activeAppId ? <AppsLauncherButton current={activeAppId}/> : undefined}
+      account={<WorkspaceAccountPlace/>}
+      aside={<PanelHost/>}
+      overlays={<><AttentionHost/><FeedbackHost/><TooltipHost/></>}
+    >
+      {children}
+    </Shell>
+  );
 }
 
 function TabTitle({ title }: { title: string }) {
@@ -252,15 +302,20 @@ function WorkspacePage({ route }: { route: string }) {
     if (!file) return unavailable;
     // A file can outlive its app: the catalog keeps it, and it opens again once the app is installed.
     if (!kind) return <main className="message"><h1>{t("workspace.theAppThatOpensThisFile")}</h1><a href="#/files">{t("workspace.backToFiles")}</a></main>;
-    const refused = off(appOfKind(file.kind));
+    const fileApp = appOfKind(file.kind);
+    const refused = off(fileApp);
     if (refused) return refused;
     const parents = ancestry(all, file);
     const back = parents.length ? filePath(parents[parents.length - 1]) : "#/files";
     // An editor is made for one form factor, so turning the phone into a desktop opens the file again.
     const View = viewFor(kind, form) ?? EditorShell;
-    return <><EmergencyStopBanner/><Suspense fallback={<main className="message" role="status">{kind.editor && t("workspace.loadingEditor")}</main>}>
-      <View key={`${file.id}:${form}`} file={file} files={all} back={back} {...(returnTo ? { returnTo } : {})}/>
-    </Suspense><PanelHost/><AttentionHost/><FeedbackHost/><TooltipHost/></>;
+    return (
+      <WorkspaceAppShell fallbackMode="file" currentAppId={fileApp?.id}>
+        <Suspense fallback={<main className="message" role="status">{kind.editor && t("workspace.loadingEditor")}</main>}>
+          <View key={`${file.id}:${form}`} file={file} files={all} back={back} {...(returnTo ? { returnTo } : {})}/>
+        </Suspense>
+      </WorkspaceAppShell>
+    );
   }
   const shown = app ?? homeApp();
   const refused = off(shown);
@@ -269,13 +324,14 @@ function WorkspacePage({ route }: { route: string }) {
   const Page = pageFor(shown, form);
   const inAccountShell = Boolean(shown.account?.(who?.principal?.workspace));
   const pageNode = <Page key={shown.id} app={shown} route={route} files={all}/>;
-  return <>
-    <EmergencyStopBanner/>
-    {PageIdentity && <PageIdentity>{identity =>
-      <TabTitle title={identity ? `${appIdentityName(shown, identity)} - Open ${appName(shown)}` : tabTitle}/>
-    }</PageIdentity>}
-    <Suspense fallback={<main className="message" role="status"/>}>
-      {inAccountShell ? <AccountShell app={shown}>{pageNode}</AccountShell> : pageNode}
-    </Suspense><PanelHost/><AttentionHost/><FeedbackHost/><TooltipHost/>
-  </>;
+  return (
+    <WorkspaceAppShell fallbackMode="workspace" currentAppId={shown.id}>
+      {PageIdentity && <PageIdentity>{identity =>
+        <TabTitle title={identity ? `${appIdentityName(shown, identity)} - Open ${appName(shown)}` : tabTitle}/>
+      }</PageIdentity>}
+      <Suspense fallback={<main className="message" role="status"/>}>
+        {inAccountShell ? <AccountShell app={shown}>{pageNode}</AccountShell> : pageNode}
+      </Suspense>
+    </WorkspaceAppShell>
+  );
 }

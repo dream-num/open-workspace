@@ -6,6 +6,7 @@ import { useLocale, useT } from "./i18n";
 import { composing } from "./text";
 import { X } from "./ui/icons";
 import { currentPack, loadSkinPart } from "./interface";
+import { getAppShellElement } from "./frames/shell-store";
 import { registerPanelOpener } from "./surface";
 
 void loadSkinPart("panels");
@@ -196,6 +197,19 @@ function readSavedPanelWidth(): number | undefined {
   }
 }
 
+/** Writes dynamic aside width onto `.ow-app` (never `:root`) so dragging avoids document-wide style recalcs. */
+function applyAsideWidth(px: number | undefined) {
+  const target = getAppShellElement();
+  if (!target) return;
+  if (px !== undefined) {
+    target.style.setProperty("--ow-aside-width", `${px}px`);
+    target.style.setProperty("--side-panel-width", `${px}px`);
+  } else {
+    target.style.removeProperty("--ow-aside-width");
+    target.style.removeProperty("--side-panel-width");
+  }
+}
+
 /** The open panel, on the right of the page. */
 export function PanelHost() {
   const t = useT();
@@ -203,7 +217,7 @@ export function PanelHost() {
   const app = usePanelApps().find((entry) => entry.id === current);
   const [width, setWidth] = useState<number | undefined>(() => readSavedPanelWidth());
   const [expanded, setExpanded] = useState(false);
-  const dragRef = useRef<{ pointerId: number; startX: number; startWidth: number; rtl: boolean } | undefined>(undefined);
+  const dragRef = useRef<{ pointerId: number; startX: number; startWidth: number; rtl: boolean; latestWidth: number; rafId?: number } | undefined>(undefined);
   const toggleExpand = useCallback(() => setExpanded((value) => !value), []);
 
   useEffect(() => {
@@ -211,29 +225,51 @@ export function PanelHost() {
   }, [current, app?.id]);
 
   useEffect(() => {
-    document.body.classList.toggle("panel-open", Boolean(app));
-    return () => document.body.classList.remove("panel-open");
+    const active = Boolean(app);
+    document.body.classList.toggle("panel-open", active);
+    const shell = getAppShellElement();
+    if (shell) {
+      if (active) shell.dataset.asideOpen = "true";
+      else delete shell.dataset.asideOpen;
+    }
+    return () => {
+      document.body.classList.remove("panel-open");
+      const currentShell = getAppShellElement();
+      if (currentShell) delete currentShell.dataset.asideOpen;
+    };
   }, [app]);
 
   useEffect(() => {
-    document.body.classList.toggle("panel-expanded", Boolean(app && expanded));
-    return () => document.body.classList.remove("panel-expanded");
+    const active = Boolean(app && expanded);
+    document.body.classList.toggle("panel-expanded", active);
+    const shell = getAppShellElement();
+    if (shell) {
+      if (active) shell.dataset.asideExpanded = "true";
+      else delete shell.dataset.asideExpanded;
+    }
+    return () => {
+      document.body.classList.remove("panel-expanded");
+      const currentShell = getAppShellElement();
+      if (currentShell) delete currentShell.dataset.asideExpanded;
+    };
   }, [app, expanded]);
 
   useEffect(() => {
     if (app && !expanded && width !== undefined) {
-      document.documentElement.style.setProperty("--side-panel-width", `${width}px`);
-      return () => { document.documentElement.style.removeProperty("--side-panel-width"); };
+      applyAsideWidth(width);
+      return () => { applyAsideWidth(undefined); };
     }
-    document.documentElement.style.removeProperty("--side-panel-width");
+    applyAsideWidth(undefined);
   }, [app, expanded, width]);
 
   useEffect(() => {
     if (!app || expanded) {
+      if (dragRef.current?.rafId !== undefined) cancelAnimationFrame(dragRef.current.rafId);
       dragRef.current = undefined;
       document.body.classList.remove("side-panel-resizing");
     }
     return () => {
+      if (dragRef.current?.rafId !== undefined) cancelAnimationFrame(dragRef.current.rafId);
       dragRef.current = undefined;
       document.body.classList.remove("side-panel-resizing");
     };
@@ -257,11 +293,16 @@ export function PanelHost() {
   const endResize = (event: ReactPointerEvent<HTMLDivElement>) => {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
+    if (drag.rafId !== undefined) cancelAnimationFrame(drag.rafId);
     if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
+    const finalWidth = drag.latestWidth;
     dragRef.current = undefined;
     document.body.classList.remove("side-panel-resizing");
+    applyAsideWidth(finalWidth);
+    setWidth(finalWidth);
+    try { sessionStorage.setItem(PANEL_WIDTH_KEY, String(finalWidth)); } catch {}
   };
 
   const onResizePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -274,6 +315,7 @@ export function PanelHost() {
       startX: event.clientX,
       startWidth,
       rtl: document.documentElement.dir === "rtl",
+      latestWidth: startWidth,
     };
     document.body.classList.add("side-panel-resizing");
   };
@@ -282,14 +324,19 @@ export function PanelHost() {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
     const delta = drag.rtl ? event.clientX - drag.startX : drag.startX - event.clientX;
-    const next = clampPanelWidth(drag.startWidth + delta);
-    setWidth(next);
-    try { sessionStorage.setItem(PANEL_WIDTH_KEY, String(next)); } catch {}
+    drag.latestWidth = clampPanelWidth(drag.startWidth + delta);
+    if (drag.rafId !== undefined) return;
+    drag.rafId = requestAnimationFrame(() => {
+      const currentDrag = dragRef.current;
+      if (!currentDrag) return;
+      currentDrag.rafId = undefined;
+      applyAsideWidth(currentDrag.latestWidth);
+    });
   };
 
   const onResizeDoubleClick = () => {
     setWidth(undefined);
-    document.documentElement.style.removeProperty("--side-panel-width");
+    applyAsideWidth(undefined);
     try { sessionStorage.removeItem(PANEL_WIDTH_KEY); } catch {}
   };
 

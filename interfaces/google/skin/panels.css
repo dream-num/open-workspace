@@ -1,5 +1,5 @@
-/* The page narrows beside its panel. Apps may refine this default for a measured surface. */
-:root { --side-panel-width: 360px; }
+@layer ow-frame {
+/* The page narrows beside its panel. Dynamic resize widths are scoped to `.ow-app` (never `:root`). */
 .panel-button { display: inline-grid; place-items: center; flex: 0 0 auto; width: 40px; height: var(--ow-control-height-40); padding: 0; border: 0; border-radius: var(--ow-radius-circle);
   background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer; transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), color var(--ow-motion-duration-short) var(--ow-motion-easing); }
 .panel-button:hover { background: var(--ow-color-state-hover-variant); color: var(--ow-color-on-surface); }
@@ -20,7 +20,7 @@
 }
 .panel-button[data-panel="copilot"]:is(:focus-visible, [aria-pressed="true"])::before { opacity: 1; transform: scale(1); transition-duration: 220ms; }
 @media (prefers-reduced-motion: reduce) { .panel-button[data-panel="copilot"]::before { transition: none; } }
-body.panel-open #root { margin-inline-end: var(--side-panel-width); }
+body.panel-open .ow-app-body { margin-inline-end: var(--side-panel-width); }
 body.panel-open .ph-fab { inset-inline-end: calc(var(--side-panel-width) + 24px); }
 .side-panel { position: fixed; z-index: 40; top: 0; inset-inline-end: 0; bottom: 0; display: flex; flex-direction: column; box-sizing: border-box; width: var(--side-panel-width);
   border-inline-start: 1px solid var(--ow-color-outline-variant); background: var(--ow-color-surface); color: var(--ow-color-on-surface);
@@ -30,7 +30,7 @@ body.panel-open .ph-fab { inset-inline-end: calc(var(--side-panel-width) + 24px)
   transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing); }
 .side-panel-resizer:hover::after, body.side-panel-resizing .side-panel-resizer::after { background: var(--ow-color-primary); }
 body.side-panel-resizing { user-select: none; cursor: col-resize; }
-body.side-panel-resizing #root, body.side-panel-resizing .side-panel { transition: none; }
+body.side-panel-resizing .ow-app-body, body.side-panel-resizing .side-panel { transition: none; }
 .side-panel-loading { flex: 1; }
 .side-panel-error { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; flex: 1; padding: 24px; text-align: center; color: var(--ow-color-on-surface-variant); }
 .side-panel-error p { margin: 0; }
@@ -40,7 +40,7 @@ body.side-panel-resizing #root, body.side-panel-resizing .side-panel { transitio
 @media (min-width: 600px) {
   /* In a desktop editor the header spans the full window above the side panel (Google Docs, Sheets, Slides).
    * Only the toolbar and document area below the header narrow beside the panel. */
-  body.panel-open:has(.editor-shell:not(.editor-mobile)) #root { margin-inline-end: 0; }
+  body.panel-open:has(.editor-shell:not(.editor-mobile)) .ow-app-body { margin-inline-end: 0; }
   body.panel-open:not(.panel-expanded):has(.editor-shell:not(.editor-mobile)) .side-panel { top: var(--ow-control-height-60); border-top: 1px solid var(--ow-color-outline-variant); }
   body.panel-open:not(.panel-expanded):has(.editor-shell.menus-hidden:not(.editor-mobile)) .side-panel { top: 0; border-top: 0; }
   body.panel-open .editor-shell:not(.editor-mobile):not(:fullscreen) > .ow-toolbar-bar { margin-inline-end: calc(var(--side-panel-offset, var(--side-panel-width)) + 16px); }
@@ -48,11 +48,11 @@ body.side-panel-resizing #root, body.side-panel-resizing .side-panel { transitio
   body.panel-open .editor-shell:not(.editor-mobile):not(:fullscreen) > .editor-lost { inset-inline-end: var(--side-panel-offset, var(--side-panel-width)); }
 }
 .side-panel[data-panel-expanded="true"] { inset: 0; width: 100vw; border: 0; border-radius: var(--ow-radius-0); z-index: 45; }
-body.panel-expanded #root { margin-inline-end: 0; }
+body.panel-expanded .ow-app-body { margin-inline-end: 0; }
 @media (max-width: 599px) {
   /* On a phone the panel takes the screen, as Gemini's does in the Workspace apps. */
-  :root { --side-panel-width: 100vw; }
-  body.panel-open #root { margin-inline-end: 0; }
+  .ow-app { --side-panel-width: 100vw; }
+  body.panel-open .ow-app-body { margin-inline-end: 0; }
   .side-panel { width: 100vw; }
   .side-panel-resizer { display: none; }
 }
@@ -101,4 +101,5 @@ body.panel-expanded #root { margin-inline-end: 0; }
 .at-snackbar-undo:hover { background: var(--ow-color-inverse-hover); }
 @media (prefers-reduced-motion: reduce) {
   .panel-button, .side-panel-resizer::after, .at-drawer, .at-drawer-close, .at-btn, .at-snackbar, .at-snackbar-undo { transition: none; animation: none; }
+}
 }

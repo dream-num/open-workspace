@@ -1,28 +1,55 @@
+@layer ow-reset, ow-tokens, ow-base, ow-controls, ow-components, ow-frame, ow-module, ow-utilities;
+
 /*
  * What every interface pack needs, whatever its look: rules the components' behavior depends on, not their look. The
  * application loads it after the pack's tokens and before the pack's skin (apps/web/src/main.tsx).
  */
 
-/* Keep a trackpad gesture at the scroll boundary from pulling the workspace out of view. */
-:root { overscroll-behavior: none; }
+@layer ow-base {
+  /* Keep a trackpad gesture at the scroll boundary from pulling the workspace out of view. */
+  :root { overscroll-behavior: none; }
 
-/* Text for screen readers only, such as a label that a picture stands for on the screen. */
-.sr-only { position: absolute; overflow: hidden; width: 1px; height: 1px; padding: 0; clip-path: inset(50%); white-space: nowrap; }
+  /* Persistent outer workspace shell defaults; dynamic resize widths are scoped here rather than `:root`. */
+  .ow-app {
+    --ow-frame-top: 0px;
+    --ow-frame-start: 0px;
+    --ow-frame-height: 100dvh;
+    --ow-sidebar-width: 0px;
+    --ow-aside-width: 360px;
+    --side-panel-width: var(--ow-aside-width);
+  }
+  .ow-app-body { min-width: 0; }
 
-/* Direction (GLB-044). Icons are not turned with a right-to-left language, except the few that point along the reading
-   direction: back, forward, into a folder or a submenu. */
-[dir="rtl"] .ow-mirror, [dir="rtl"] .ow-menu-arrow { transform: scaleX(-1); }
-/* A name or other text a person wrote keeps its own direction and does not reorder what stands beside it. */
-bdi { unicode-bidi: isolate; }
+  /* What the shell keeps across pages (kept.tsx): the elements take no room; what they hold places itself. */
+  .ow-kept, .ow-kept-place, .ow-kept-dock { display: contents; }
 
-/* A protected file may not be printed, whatever interface pack is installed (ENT-025). */
-@media print {
-  .editor-shell[data-print-restricted] { display: none; }
+  /* Shared structural editor shell geometry so every interface pack can host Univer without importing another pack. */
+  .editor-shell { display: flex; flex-direction: column; height: var(--ow-frame-height, 100dvh); min-height: 0; }
+  .univer-host { position: relative; flex: 1 1 auto; min-width: 0; min-height: 0; isolation: isolate; }
+  .univer-mount { width: 100%; height: 100%; }
+
+  /* Direction (GLB-044). Icons are not turned with a right-to-left language, except the few that point along the reading
+     direction: back, forward, into a folder or a submenu. */
+  [dir="rtl"] .ow-mirror, [dir="rtl"] .ow-menu-arrow { transform: scaleX(-1); }
+  /* A name or other text a person wrote keeps its own direction and does not reorder what stands beside it. */
+  bdi { unicode-bidi: isolate; }
+
+  /* Persistent organization-wide Emergency Stop banner (BP63 O.6). */
+  .ow-estop-banner { position: sticky; top: 0; z-index: 950; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding-block: 8px; padding-inline: 16px; background: var(--ow-color-error-container); color: var(--ow-color-on-error-container); border-bottom: 1px solid var(--ow-color-error); font: var(--ow-font-weight-regular) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-body); }
+  .ow-estop-text { flex: 1; min-width: 200px; }
+  .ow-estop-reason { font-weight: var(--ow-font-weight-medium); }
+  .ow-estop-link { flex: none; padding-block: 4px; padding-inline: 12px; border: 1px solid currentColor; border-radius: var(--ow-radius-pill); color: inherit; font-weight: var(--ow-font-weight-medium); text-decoration: none; white-space: nowrap; }
+  .ow-estop-link:hover { background: color-mix(in srgb, currentColor 10%, transparent); }
+
+  /* Print rules: protected files never print (ENT-025), and persistent shell chrome hides automatically. */
+  @media print {
+    .editor-shell[data-print-restricted] { display: none; }
+    .ow-app-bar, .ow-app-rail, .ow-app-aside, .ow-estop-banner, .ow-kept-dock, .side-panel { display: none !important; }
+    .ow-app, .ow-app-body { height: auto !important; overflow: visible !important; margin-inline-end: 0 !important; }
+  }
 }
 
-/* Persistent organization-wide Emergency Stop banner (BP63 O.6). */
-.ow-estop-banner { position: sticky; top: 0; z-index: 950; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding-block: 8px; padding-inline: 16px; background: var(--ow-color-error-container); color: var(--ow-color-on-error-container); border-bottom: 1px solid var(--ow-color-error); font: var(--ow-font-weight-regular) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-body); }
-.ow-estop-text { flex: 1; min-width: 200px; }
-.ow-estop-reason { font-weight: var(--ow-font-weight-medium); }
-.ow-estop-link { flex: none; padding-block: 4px; padding-inline: 12px; border: 1px solid currentColor; border-radius: var(--ow-radius-pill); color: inherit; font-weight: var(--ow-font-weight-medium); text-decoration: none; white-space: nowrap; }
-.ow-estop-link:hover { background: color-mix(in srgb, currentColor 10%, transparent); }
+@layer ow-utilities {
+  /* Text for screen readers only, such as a label that a picture stands for on the screen. */
+  .sr-only { position: absolute; overflow: hidden; width: 1px; height: 1px; padding: 0; clip-path: inset(50%); white-space: nowrap; }
+}

@@ -26,11 +26,14 @@ const skins = packs.flatMap(stylesheets);
 
 test("the check reads the class names and data attributes of selectors, and nothing else", () => {
   const css = `
+    @layer ow-reset, ow-base, ow-frame;
     /* .commented { color: red } */
-    .ow-menu > .ow-menu-item[data-highlighted], .editor-shell:not(.menus-hidden) .editor-header { color: var(--ow-color-on-surface); }
-    @media (max-width: 600px) { :root[data-form-factor="mobile"] .ph-bar { background: url("a.svg"); margin: .5px; } }
-    .made-up-name { content: ".not-a-selector"; }
-    [data-own-state] { opacity: 0.5; }`;
+    @layer ow-frame {
+      .ow-menu > .ow-menu-item[data-highlighted], .editor-shell:not(.menus-hidden) .editor-header { color: var(--ow-color-on-surface); }
+      @media (max-width: 600px) { :root[data-form-factor="mobile"] .ph-bar { background: url("a.svg"); margin: .5px; } }
+      .made-up-name { content: ".not-a-selector"; }
+      [data-own-state] { opacity: 0.5; }
+    }`;
   assert.deepEqual([...styledClasses(css)].sort(), ["editor-header", "editor-shell", "made-up-name", "menus-hidden", "ow-menu", "ow-menu-item", "ph-bar"]);
   assert.deepEqual([...styledAttributes(css)].sort(), ["data-form-factor", "data-highlighted", "data-own-state"]);
   assert.deepEqual(offContract(css), [".made-up-name", "[data-own-state]"]);

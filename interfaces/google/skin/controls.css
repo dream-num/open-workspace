@@ -1,3 +1,4 @@
+@layer ow-controls {
 /*
  * Material Design 3 (GM3) form controls for the default Google Workspace pack: native inputs, textareas, selects,
  * checkboxes, switches, radios, file choosers, sliders and default dialog actions styled at zero specificity (:where)
@@ -461,4 +462,5 @@
     :where(select:not(.univer-mount *):not([class*="univer-"]):not(body [class*="univer-"] *))::picker-icon,
     :where(select:not(.univer-mount *):not([class*="univer-"]):not(body [class*="univer-"] *) option) { transition: none; }
   }
+}
 }

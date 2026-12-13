@@ -1,15 +1,13 @@
 import type { ComponentType } from "react";
 import type { CommandCatalog, EditorArrangement } from "./ui/arrange";
-import type { EditorFrameProps, HomeFrameProps, ShellBarFrameProps } from "./frames/places";
+import type { AppShellProps, EditorFrameProps, HomeFrameProps, PageSurfaceProps, ShellBarFrameProps } from "./frames/places";
 import type { NavigationArrangement, NavigationEntry, NavigationPlace } from "./navigation";
 import type { IconComponent } from "./ui/symbol";
 
 /*
- * What an interface pack is built against (U2, docs/design/interface.md, section 2). A pack decides how the workspace
- * looks and where its commands sit, and nothing else: it defines no command, grants no permission and calls no server.
- * The application installs one pack before the first page draws (apps/web), and a frame or an arrangement the pack
- * leaves out is the platform's own: frames that draw their places in order with no layout (frames/own.tsx), and each
- * editor's declared arrangement. Google's layout, as docs/ui/ records it, is the pack `google` (interfaces/google).
+ * What an interface pack is built against (U2, docs/design/interface.md, section 2; U6/U8,
+ * docs/design/interface-packs.md). A pack decides how the workspace looks and where its commands sit, and nothing else:
+ * it defines no command, grants no permission and calls no server.
  */
 
 /** The version of this contract. A pack names the one it was built for and is refused at start if it differs. */
@@ -21,6 +19,25 @@ export const INTERFACE_CONTRACT = 1;
  * pages, voice input, and knowledge search.
  */
 export type SkinPart = "editor" | "sharing" | "people" | "panels" | "embed" | "voice" | "knowledge";
+
+/** Static capabilities declared by an interface pack so the platform avoids duplicating chrome or styling hints. */
+export interface InterfacePackCapabilities {
+  /** Whether the pack's EditorFrame renders its own workspace places (`panels`, `account`) rather than the outer AppShell. Defaults to `true`. */
+  fileFrameOwnsWorkspacePlaces?: boolean;
+  /** How app icons render on a persistent workspace rail (`"monochrome"` on colored/dark chrome rails). */
+  railIconStyle?: "product" | "monochrome";
+  /** Whether the pack renders persistent outer workspace chrome (`topBar` / `rail`) around routes. */
+  persistentChrome?: boolean;
+}
+
+/** One built-in color palette offered by an interface pack (`:root[data-palette="<id>"]`). */
+export interface InterfacePalette {
+  id: string;
+  /** Display name or fallback label. */
+  name: string;
+  /** Optional preview swatches (`[chrome, sidebar, accent]`) for appearance pickers. */
+  swatches?: readonly [string, string, string];
+}
 
 export interface InterfacePack {
   /** A short name, such as "google". */
@@ -67,7 +84,19 @@ export interface InterfacePack {
     products?: { sprite: string; colors: Readonly<Partial<Record<string, string>>>; panelSymbols?: Readonly<Partial<Record<string, string>>> };
     resolve?: (name: string) => IconComponent | undefined;
   };
+  /** Capabilities describing how the pack's outer shell and file frames divide workspace places. */
+  capabilities?: InterfacePackCapabilities;
+  /** Optional built-in color palettes selectable via `data-palette` (e.g. `blue`, `slate`, `emerald`, `plum`). */
+  palettes?: readonly InterfacePalette[];
+  /** Default palette id when none is chosen by the organization or user. */
+  defaultPalette?: string;
+  /** Module presentation options supplied by the pack (keyed by module option id). */
+  presentation?: Readonly<Record<string, string>>;
+  /** Optional static preview image URL displayed in Admin › Account › Interface. */
+  preview?: string;
   frames?: {
+    appShell?: ComponentType<AppShellProps>;
+    pageSurface?: ComponentType<PageSurfaceProps>;
     bar?: ComponentType<ShellBarFrameProps>;
     editor?: ComponentType<EditorFrameProps>;
     home?: ComponentType<HomeFrameProps>;

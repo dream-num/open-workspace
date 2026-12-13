@@ -183,8 +183,17 @@ export function retiredStyleProblems(root) {
   });
 }
 
+/** Runtime shell geometry custom properties declared in `platform/client-core/src/base.css` (U6). */
+export const SHELL_LAYOUT_VARS = new Set([
+  "--ow-frame-top",
+  "--ow-frame-start",
+  "--ow-frame-height",
+  "--ow-sidebar-width",
+  "--ow-aside-width",
+]);
+
 export function styleProblems(css, tokens = readTokens()) {
-  const available = new Set([...tokens.keys()].map(property));
+  const available = new Set([...[...tokens.keys()].map(property), ...SHELL_LAYOUT_VARS]);
   const source = css.replace(/\/\*[\s\S]*?\*\//g, "");
   const missing = [...new Set([...source.matchAll(/var\((--ow-[\w-]+)/g)].map(([, name]) => name))]
     .filter((name) => !available.has(name)).map((name) => `unknown token ${name}`);

@@ -1,3 +1,4 @@
+@layer ow-components {
 .ow-voice { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; color: var(--ow-color-on-surface); }
 .ow-voice:has(.ow-voice-meter) { padding: 4px 6px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-24); background: var(--ow-color-surface-container-low); box-shadow: var(--ow-elevation-control); }
 :root[data-theme="dark"] .ow-voice:has(.ow-voice-meter) { background: var(--ow-color-surface-tonal); border-color: var(--ow-color-divider-soft); }
@@ -40,4 +41,5 @@
 .ow-voice .ow-voice-settings .ow-voice-install { width: auto; height: var(--ow-control-height-32); padding: 0 12px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-16); color: var(--ow-color-primary); font: inherit; font-weight: var(--ow-font-weight-medium); white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) {
   .ow-voice button, .ow-voice-meter i, .ow-voice-settings summary, .ow-voice-settings input, .ow-voice-settings select { transition: none; }
+}
 }

@@ -17,8 +17,9 @@ import { currentPack } from "./interface.ts";
  * - `"drawer"`: the navigation drawer of an app's home page
  * - `"files"`: the file manager's side navigation
  * - `"create"`: the file manager's New menu
+ * - `"rail"`: the workspace's persistent left rail, for packs that draw one
  */
-export type NavigationPlace = "launcher" | "drawer" | "files" | "create";
+export type NavigationPlace = "launcher" | "drawer" | "files" | "create" | "rail";
 
 /** One entry a place offers. */
 export interface NavigationEntry {

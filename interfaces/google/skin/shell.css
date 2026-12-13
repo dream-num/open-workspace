@@ -1,3 +1,4 @@
+@layer ow-components {
 /*
  * The pack's shared skin: the page, and the few components every page uses (messages, buttons, popover menus,
  * dialogs, the launcher, the account menu, sign-in). The products' bar and home pages are in home.css beside it;
@@ -494,4 +495,5 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 @media (prefers-reduced-motion: reduce) {
   .primary, .secondary, .icon-button, .text-button, .ow-panel-button, .ow-tooltip, .account-tooltip, .popover > .popover-trigger, .popover-items button, .popover-items a, .popover.apps .apps-card a, .popover.apps .apps-links a, .sign-in-ways a, .sign-in-ways button, .sign-in-field input { transition: none; }
   .popover.apps .apps-card a:hover, .popover.apps .apps-links a:hover { transform: none; }
+}
 }

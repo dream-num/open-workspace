@@ -1,3 +1,4 @@
+@layer ow-components {
 /* The people picker, the @ menu and the person card (PE1). The picker follows Google Chat's mention picker as measured
    on 2026-11-23 (docs/ui/chat.md, "Mention picker"); the mention pill follows "A mention and reactions". The card was
    not measured against Google's hover card: it uses the interface pack's tokens (docs/ui/README.md, "People"). */
@@ -134,3 +135,4 @@ a.pc-action { text-decoration: none; }
 .mention-notice-undo:focus-visible { outline: 2px solid var(--ow-color-inverse-primary); outline-offset: 2px; }
 .mention-notice-undo:disabled { opacity: 0.6; cursor: default; }
 @media (max-width: 670px) { .mention-notice { inset-inline: 16px; bottom: 16px; max-width: none; } }
+}

@@ -121,22 +121,45 @@ export function Popover(props: PopoverProps) {
   </Suspense>;
 }
 
+/** App-contributed status widgets rendered in the workspace header (e.g. notifications/sync). */
+export function HeaderStatusWidgets() {
+  const session = useSession();
+  const headers = apps().filter((app) => app.header && !turnedOff(app, session?.servicesOff));
+  return <>{headers.map(({ id, header: Header }) => Header && <Suspense key={id} fallback={null}><Header/></Suspense>)}</>;
+}
+
+/** Workspace Help button, merging optional page-specific `help` extras (such as Drive's Quick guide). */
+export function HelpTrigger({ help }: { help?: { label: string; action: string; open(): void } }) {
+  const t = useT();
+  return help ? (
+    <Popover className="workspace-help" label={help.label} icon={<CircleHelp size={24}/>}>
+      <button type="button" onClick={help.open}>{help.action}</button>
+      <a href="#/help">{t("workspace.help.title")}</a>
+    </Popover>
+  ) : (
+    <a className="ow-help-trigger" href="#/help" aria-label={t("workspace.help.title")} title={t("workspace.help.title")} data-testid="topbar-help-button">
+      <CircleHelp size={24}/>
+    </a>
+  );
+}
+
+/** The nine-dot apps launcher button and its grouped popover card. */
+export function AppsLauncherButton({ current }: { current: string }) {
+  const t = useT();
+  return (
+    <Popover className="apps" label={t("workspace.apps")} icon={<Grip size={24}/>} offset={8}>
+      <LauncherApps current={current}/>
+    </Popover>
+  );
+}
+
 /**
  * The apps behind the nine-dot button: the apps this person is offered and their organization's links, in the groups
  * the interface pack arranges them in (navigation.ts), each group a card of tiles. It closes when an app is chosen, on
  * Escape, and on a click anywhere else.
  */
 export function AppsLauncher({ current, help, beforeLauncher }: { current: string; beforeLauncher?: ReactNode; help?: { label: string; action: string; open(): void } }) {
-  const t = useT();
-  const session = useSession();
-  const headers = apps().filter((app) => app.header && !turnedOff(app, session?.servicesOff));
-  return <><PanelButtons/>{headers.map(({id, header: Header}) => Header && <Suspense key={id} fallback={null}><Header/></Suspense>)}{help ?
-    <Popover className="workspace-help" label={help.label} icon={<CircleHelp size={24}/>}>
-      <button type="button" onClick={help.open}>{help.action}</button>
-      <a href="#/help">{t("workspace.help.title")}</a>
-    </Popover> : <a className="ow-help-trigger" href="#/help" aria-label={t("workspace.help.title")} title={t("workspace.help.title")} data-testid="topbar-help-button"><CircleHelp size={24}/></a>}{beforeLauncher}<Popover className="apps" label={t("workspace.apps")} icon={<Grip size={24}/>} offset={8}>
-    <LauncherApps current={current}/>
-  </Popover></>;
+  return <><PanelButtons/><HeaderStatusWidgets/><HelpTrigger help={help}/>{beforeLauncher}<AppsLauncherButton current={current}/></>;
 }
 
 const LAUNCHER_COMMUNICATION = new Set(["mail", "meet", "chat", "calendar", "contacts", "groups"]);
@@ -150,20 +173,18 @@ function launcherGroupOf(app: AppManifest): string {
   return "more";
 }
 
-function LauncherApps({ current }: { current: string }) {
-  const t = useT();
-  const locale = useLocale();
+/**
+ * Returns the workspace apps and organization links this person is permitted to see, as `LauncherEntry[]`, shared by
+ * both the nine-dot launcher and persistent navigation rails (`arrangeNavigation("rail", ...)`).
+ */
+export function useOfferedWorkspaceEntries(): LauncherEntry[] {
   const who = useSession();
-  const panelApps = usePanelApps();
-  const openPanelId = useOpenPanel();
-  usePinnedPanels();
-  const menuPanels = panelApps.filter((app) => app.sidePanel?.defaultPinned === false || Boolean(app.sidePanel?.route));
   const principal = who?.principal;
   const fullAdmin = principal?.scopes.includes("admin") || administers(principal?.workspace?.role);
   const organization = principal?.workspace;
   const delegated = useDelegatedAdminScopes(organization && organization.role !== "guest" && !fullAdmin && apps().some((app) => app.id === "admin")
     ? sessionScope(who) : undefined);
-  // An app that is there for some people and not for others says so itself, as the launcher opens.
+  // An app that is there for some people and not for others says so itself, as the navigation mounts.
   const [offered, setOffered] = useState<ReadonlySet<string>>(new Set());
   useEffect(() => {
     let live = true;
@@ -174,13 +195,23 @@ function LauncherApps({ current }: { current: string }) {
   }, []);
   const shown = apps().filter((app) => !app.account && !turnedOff(app, who?.servicesOff) && (!app.requiresModel || Boolean(who?.modelsConfigured)) && (!app.requiresSuite || isSuiteEnabled(who, app.requiresSuite)) && (!app.offered || offered.has(app.id)) && (!app.scope || principal?.scopes.includes(app.scope)
     || (app.scope === "admin" && (fullAdmin || (app.id === "admin" && Boolean(delegated?.scopes.length || delegated?.roleAssignments.length))))));
-  // The organization's links are offered beside the apps; the pack decides where they stand.
   const brand = useBrand();
   const links = brand?.navigation ?? [];
-  const entries: LauncherEntry[] = [
+  return [
     ...shown.map((app): LauncherEntry => ({ id: `app:${app.id}`, type: "app", makesFiles: Boolean(app.kinds?.length), home: Boolean(app.home), group: launcherGroupOf(app), app })),
     ...links.map((link, index): LauncherEntry => ({ id: `link:${index}`, type: "link", link })),
   ];
+}
+
+function LauncherApps({ current }: { current: string }) {
+  const t = useT();
+  const locale = useLocale();
+  const panelApps = usePanelApps();
+  const openPanelId = useOpenPanel();
+  usePinnedPanels();
+  const menuPanels = panelApps.filter((app) => app.sidePanel?.defaultPinned === false || Boolean(app.sidePanel?.route));
+  const brand = useBrand();
+  const entries = useOfferedWorkspaceEntries();
   const tile = (entry: LauncherEntry) => entry.app
     ? <a key={entry.id} href={appPath(entry.app)} aria-current={entry.app.id === current ? "page" : undefined}
       className={entry.app.state === "planned" ? "planned" : undefined} title={entry.app.state === "planned" ? t("workspace.planned.notYet") : undefined}>
@@ -242,14 +273,14 @@ function LauncherApps({ current }: { current: string }) {
   </>;
 }
 
-/** An entry of the launcher: an app this person is offered, or a link their organization added. */
-interface LauncherEntry extends NavigationEntry {
+/** An entry of the launcher or rail: an app this person is offered, or a link their organization added. */
+export interface LauncherEntry extends NavigationEntry {
   app?: AppManifest;
   link?: BrandLink;
 }
 
-/** The number on an app's tile in the launcher, read as the launcher opens: nothing when there is nothing waiting. */
-function LauncherCount({ count }: { count: () => Promise<number> }) {
+/** The number on an app's tile in the launcher or rail, read when mounted: nothing when there is nothing waiting. */
+export function LauncherCount({ count }: { count: () => Promise<number> }) {
   const t = useT();
   const [value, setValue] = useState(0);
   useEffect(() => {

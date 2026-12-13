@@ -1,3 +1,4 @@
+@layer ow-components {
 .emb-picker, .emb-editor, .emb-message {
   box-sizing: border-box; height: 100dvh; background: var(--ow-color-surface); color: var(--ow-color-on-surface);
   font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body);
@@ -46,4 +47,5 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .emb-picker button, .emb-editor button, .emb-search { transition: none; }
+}
 }

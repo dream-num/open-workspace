@@ -229,15 +229,18 @@ export function todoService(options: {
     const found: { list: TodoListRecord; level: ListAccess }[] = [];
     if (!own.some((list) => list.primary)) found.push({ list: (await listRecord(context.workspace, primaryList(context.actor.id)))!, level: "manage" });
     for (const list of own) found.push({ list, level: "manage" });
-    const seen = new Set(found.map((entry) => entry.list.id));
+    const shared = await sharedLists(context, new Set(found.map((entry) => entry.list.id)));
+    return [...found, ...shared.sort((left, right) => left.list.title.localeCompare(right.list.title))];
+  }
+  async function sharedLists(context: ExecutionContext, seen?: Set<string>) {
     const shared: { list: TodoListRecord; level: ListAccess }[] = [];
     for (const id of authorization ? await authorization.sharedWith(context, LIST) : []) {
-      if (seen.has(id)) continue;
+      if (seen?.has(id)) continue;
       const list = await listRecord(context.workspace, id);
       const level = list && await listLevel(context, list);
-      if (list && level) shared.push({ list, level });
+      if (list && level && level !== "manage") shared.push({ list, level });
     }
-    return [...found, ...shared.sort((left, right) => left.list.title.localeCompare(right.list.title))];
+    return shared;
   }
 
   /* ---- To-dos and who reaches them. ---- */
@@ -354,7 +357,7 @@ export function todoService(options: {
       const own = (stepsOf.get(record.id) ?? []).filter((step) => step.state !== "dismissed");
       const due = record.due && dueAt(record.due);
       const latestRules = new Map(record.ruleChanges?.map(change => [change.rule, change]));
-      const source = await sourceView(context, record, sources);
+      const source = record.source && await sourceView(context, record, sources);
       shown.push({
         id: record.id, list: record.list, owner: personView(record.owner, known), title: record.title, ...(record.notes ? { notes: record.notes } : {}), state: record.state,
         ...(record.due ? { due: { ...record.due, ...(due !== undefined ? { at: instant(due) } : {}) } } : {}), overdue: overdue(record, zone),
@@ -369,7 +372,7 @@ export function todoService(options: {
         ...(record.meetingProposal?.acceptedInMeeting && { acceptedInMeeting: true }),
         ...(latestRules.size > 0 && record.owner === context.actor.id && { ruleChanges: [...latestRules.values()].map(change => ({ rule: change.rule, agent: change.agent, at: instant(change.at),
           canUndo: record.state === "open" && !(change.rule === "organizedMeeting" && record.agentWork) })) }),
-        ...await options.agentWork?.view(context, record),
+        ...(options.agentWork && await options.agentWork.view(context, record)),
         createdBy: record.createdBy, createdAt: instant(record.createdAt), updatedAt: instant(record.updatedAt),
         ...(record.completedAt !== undefined ? { completedAt: instant(record.completedAt) } : {}), ...(record.completedBy ? { completedBy: record.completedBy } : {}),
         version: record.version, access: level,
@@ -870,17 +873,20 @@ export function todoService(options: {
       const { list, level } = await requireList(context, input.list, "read");
       await add(await repository.inLists(context.workspace, [list.id]), spaceIdOfTodoList(list.id) ? undefined : (level === "manage" ? "manage" : level === "write" ? "edit" : "read"));
     } else {
-      await add(await repository.owned(context.workspace, me), "manage");
-      const shared = (await reachableLists(context)).filter((entry) => entry.level !== "manage").map((entry) => entry.list.id);
+      // The owner's rows already cover every personal list, including the implicit primary list.
+      const [owned, lists, involving] = await Promise.all([
+        repository.owned(context.workspace, me), sharedLists(context), repository.involving(context.workspace, me),
+      ]);
+      await add(owned, "manage");
+      const shared = lists.map((entry) => entry.list.id);
       if (shared.length) await add(await repository.inLists(context.workspace, shared));
-      const involving = await repository.involving(context.workspace, me);
       await add(involving);
       for (const record of involving) await add(await repository.steps(context.workspace, record.id));
     }
     if (context.actor.agent && authorization) {
       for (const [id] of found) await authorization.check(context, ref(context.workspace, TODO, id), "read").catch(() => found.delete(id));
     }
-    const today = time.today(zone);
+    const today = input.view === "today" || input.view === "upcoming" ? time.today(zone) : "";
     const dateIn = (record: TodoRecord) => record.due && ("time" in record.due ? dateOf(time.toLocal(instant(dueAt(record.due)!), zone)) : record.due.date);
     const view = input.view ?? "all";
     const keep = ({ record }: { record: TodoRecord }) => {

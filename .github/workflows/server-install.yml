@@ -75,6 +75,14 @@ jobs:
           pnpm --filter @universpace/ows run build
           npm pack ./apps/server/dist --pack-destination "$RUNNER_TEMP/server-package"
           cp apps/server/verify-{install,service}.mjs "$RUNNER_TEMP/server-package"
+          # Standalone npm installs do not read pnpm-workspace.yaml.
+          config="$RUNNER_TEMP/server-package/sdk.npmrc"
+          echo '# Univer SDK scopes' > "$config"
+          if node -e 'process.exit(require("./package.json").dependencies["@univerjs/core"].includes("-insiders.") ? 0 : 1)'; then
+            for scope in @univerjs @univerjs-pro @univer-cli; do
+              echo "$scope:registry=https://insider-npm-registry.univer.work/" >> "$config"
+            done
+          fi
           # Offline installers have no registry. Stage only their own platform's bindings and native binaries.
           for platform in linux-x64-gnu darwin-arm64 win32-x64-msvc; do
             destination="$RUNNER_TEMP/server-$platform"
@@ -100,7 +108,7 @@ jobs:
           }
           JS
             npm pack ./apps/server/dist --pack-destination "$destination"
-            cp apps/server/verify-install.mjs "$destination"
+            cp apps/server/verify-install.mjs "$config" "$destination"
           done
           # Exercise the same native API and local fallback against both database adapters.
           node --input-type=module -e 'import { chmodSync, copyFileSync } from "node:fs"; import { engineFilename, engines } from "./scripts/engines.mjs"; for (const e of engines()) { const f = engineFilename(e, "linux-x64-gnu"); const dst = e.dir + "/" + f; copyFileSync(process.env.RUNNER_TEMP + "/engines/" + e.name + "-linux-x64-gnu/" + f, dst); if (e.kind === "binary") chmodSync(dst, 0o755); }'
@@ -164,6 +172,9 @@ jobs:
         with:
           name: server-linux-x64-gnu
           path: ${{ runner.temp }}/server
+      - name: Use the SDK registries for the native builder
+        shell: bash
+        run: echo "NPM_CONFIG_USERCONFIG=$RUNNER_TEMP/server/sdk.npmrc" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@v4
         if: needs.package.outputs.firewall == 'true'
         with:
@@ -227,6 +238,9 @@ jobs:
         with:
           name: server-darwin-arm64
           path: ${{ runner.temp }}/server
+      - name: Use the SDK registries for the native builder
+        shell: bash
+        run: echo "NPM_CONFIG_USERCONFIG=$RUNNER_TEMP/server/sdk.npmrc" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@v4
         if: needs.package.outputs.firewall == 'true'
         with:
@@ -266,6 +280,9 @@ jobs:
         with:
           name: server-win32-x64-msvc
           path: ${{ runner.temp }}/server
+      - name: Use the SDK registries for the native builder
+        shell: bash
+        run: echo "NPM_CONFIG_USERCONFIG=$RUNNER_TEMP/server/sdk.npmrc" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@v4
         if: needs.package.outputs.firewall == 'true'
         with:
@@ -313,6 +330,7 @@ jobs:
       - name: Install the packed server on Windows
         shell: pwsh
         run: |
+          $env:NPM_CONFIG_USERCONFIG = (Resolve-Path sdk.npmrc).Path
           $archive = Get-Item universpace-ows-*.tgz
           npm install --prefix 'installation path' --no-audit --no-fund -- $archive.FullName
       - name: Check first setup, Office, Drive and restart with SQLite
@@ -392,6 +410,7 @@ jobs:
           await writeFile(process.env.NPM_CONFIG_USERCONFIG,
             "@universpace:registry=" + registry + "/\n//127.0.0.1:4873/:_authToken=" + token + "\n", { mode: 0o600 });
           JS
+          cat sdk.npmrc >> "$NPM_CONFIG_USERCONFIG"
           for binding in "$RUNNER_TEMP"/bindings/*/; do
             npm publish --ignore-scripts --registry http://127.0.0.1:4873 "$binding"
           done

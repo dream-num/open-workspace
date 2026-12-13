@@ -22,6 +22,14 @@ pnpm --filter @universpace/ows run build
 npm pack ./apps/server/dist
 ```
 
+When testing a tarball built with Univer Insiders, set `NPM_CONFIG_USERCONFIG` to the accompanying `sdk.npmrc` from the installation workflow, or add the following entries to a temporary npm user config. Public SDK builds use the default npm registry.
+
+```ini
+@univerjs:registry=https://insider-npm-registry.univer.work/
+@univerjs-pro:registry=https://insider-npm-registry.univer.work/
+@univer-cli:registry=https://insider-npm-registry.univer.work/
+```
+
 On the target machine, install the resulting tarball with npm and run `ows start` through its installed bin. The package reads ordinary server settings, including database, authentication and worker configuration. Its other CLI commands use the same executable. Optional document cover rendering runs in the separately installed covers service, selected with `WORKSPACE_COVERS_URL`.
 
 Chat works out of the box on macOS, Windows and Linux using the built-in stateless workspace database backend (SQLite or PostgreSQL). Optionally, on Linux x64 or ARM64, run `ows add chat --data ./workspace-data` and restart the server to replace built-in Chat with [Tuwunel v2.0.0](https://github.com/matrix-construct/tuwunel/releases/tag/v2.0.0-assets), the Apache-2.0 Matrix homeserver already used by the [private Chat profile](../../compose.chat.yaml). The installer checks the upstream archive (43.1 MB on x64, 42.3 MB on ARM64) before unpacking or running it. Supply that file with `--archive FILE.zst` for an offline installation. The host needs Node 24, `setpriv` from its Linux util-linux package and the libraries used by the upstream Linux build. The homeserver uses the configured `SSL_CERT_FILE` and `SSL_CERT_DIR` or the system CA store. On a minimal Linux image without that store, it uses the running Node process’s trusted certificates. Other platforms can connect a separate private homeserver in Admin › Apps › Chat.

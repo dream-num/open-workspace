@@ -43,5 +43,6 @@ remote 'sudo dnf -y --setopt=install_weak_deps=False install rpm-build cpio tar 
 tar -C "$node_root" -czf - bin/node lib/node_modules/npm LICENSE | remote 'mkdir node24 && tar -xzC node24'
 tar -C "$GITHUB_WORKSPACE/apps/server" -czf - native | remote 'tar -xz'
 scp "${ssh_options[@]}" -P 2222 "$tarball" qualifier@127.0.0.1:server.tgz
+scp "${ssh_options[@]}" -P 2222 "$(dirname "$tarball")/sdk.npmrc" qualifier@127.0.0.1:.npmrc
 remote 'node24/bin/node native/rpm/build.mjs --tarball server.tgz --output rpms && sudo "$HOME/node24/bin/node" native/rpm/verify.mjs --disposable rpms/*.rpm'
 scp "${ssh_options[@]}" -P 2222 'qualifier@127.0.0.1:rpms/*.rpm' "$output/"

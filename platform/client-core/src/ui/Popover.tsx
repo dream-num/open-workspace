@@ -41,6 +41,7 @@ export function Popover({
           side={side}
           align={align}
           sideOffset={sideOffset}
+          collisionBoundary={typeof document !== "undefined" ? document.documentElement : undefined}
           collisionPadding={8}
         >
           <BasePopover.Popup className={`ow-ui-popover ${className}`.trim()} aria-label={triggerLabel}>

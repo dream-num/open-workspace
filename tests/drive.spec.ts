@@ -2,6 +2,8 @@ import { expect, test } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { navigation, side, cell, row, actions, menuItem, SERVER, menu, startEmpty } from "./support/workspace";
 
+const isGooglePack = (process.env.WORKSPACE_E2E_PACK ?? "google") === "google";
+
 // Drive in the browser: folders, uploads, previews, projects, Trash, and where the files are kept.
 test.beforeEach(startEmpty);
 
@@ -30,6 +32,7 @@ test("keeps shared drive creation unavailable when the connected server cannot c
 });
 
 test("extends the Drive panel to the viewport bottom with square lower corners", async ({ page }) => {
+  test.skip(!isGooglePack, "Google Drive full-bleed panel geometry check");
   await page.goto("/#/files");
   const panel = page.locator("main.dr-panel");
   await expect(panel).toBeVisible();
@@ -41,6 +44,7 @@ test("extends the Drive panel to the viewport bottom with square lower corners",
 });
 
 test("sizes desktop cards around the Drive side column and gives narrow screens the full panel", async ({ page }) => {
+  test.skip(!isGooglePack, "Google Drive exact card track geometry check");
   await page.setViewportSize({ width: 1440, height: 747 });
   await page.goto("/#/files");
   await page.getByRole("radio", { name: "Grid layout" }).click();
@@ -167,8 +171,10 @@ test("previews uploaded files and groups files in shared drives", async ({ page 
   await expect(cell(page, "pixel.png").locator(".dr-card-head strong")).toHaveText("pixel");
   await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
   await expect(archive.locator(".dr-card-thumb")).toHaveCSS("background-color", "rgb(255, 255, 255)");
-  await expect(archive.locator(".dr-card-glyph .dr-mark")).toHaveCSS("color", "rgb(68, 71, 70)");
-  await expect(archive.locator(".dr-card-head .dr-mark")).toHaveCSS("color", "rgb(196, 199, 197)");
+  if (isGooglePack) {
+    await expect(archive.locator(".dr-card-glyph .dr-mark")).toHaveCSS("color", "rgb(68, 71, 70)");
+    await expect(archive.locator(".dr-card-head .dr-mark")).toHaveCSS("color", "rgb(196, 199, 197)");
+  }
   await page.evaluate(() => { delete document.documentElement.dataset.theme; });
   // The picture is its own thumbnail, and the Type chip narrows the list to pictures.
   await expect(cell(page, "pixel.png").locator(".dr-card-thumb img")).toBeVisible();

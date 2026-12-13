@@ -21,12 +21,14 @@
         var q=new URLSearchParams(location.search).get("pack");
         var id=q||(org&&s.getItem("ow.interface.pack."+org))||s.getItem("ow.interface.pack");
         if(m&&m.packs){
-          if(!id||!Object.prototype.hasOwnProperty.call(m.packs,id))id=m.defaultPack;
-          var entry=m.packs[id];
+          var keys=Object.keys(m.packs);
+          if(id&&!Object.prototype.hasOwnProperty.call(m.packs,id))id=m.defaultPack;
+          else if(!id&&keys.length===1)id=keys[0];
+          var entry=id?m.packs[id]:null;
           if(entry){
             var anchor=document.querySelector('meta[name="ow-pack-anchor"]');
             for(var i=0;i<entry.css.length;i++){
-              var l=document.createElement("link");l.rel="stylesheet";l.href=entry.css[i];
+              var l=document.createElement("link");l.rel="stylesheet";l.href=entry.css[i];l.setAttribute("data-ow-pack-css",id);
               if(anchor&&anchor.parentNode)anchor.parentNode.insertBefore(l,anchor);else document.head.appendChild(l);
             }
           }

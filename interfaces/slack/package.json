@@ -1,0 +1,54 @@
+{
+  "name": "@open-workspace/interface-slack",
+  "version": "0.0.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "description": "Standalone Slack-style interface pack: 40px top bar, persistent 70px navigation rail, flush tinted sidebar, rounded content sheet, and curated Light/Dark palettes",
+  "exports": {
+    ".": "./index.ts",
+    "./bundle": "./bundle.ts",
+    "./preview.svg": "./preview.svg",
+    "./tokens.css": "./tokens.css",
+    "./arrange/navigation": "./arrange/navigation.ts",
+    "./skin/controls.css": "./skin/controls.css",
+    "./skin/shell.css": "./skin/shell.css",
+    "./skin/home.css": "./skin/home.css",
+    "./skin/editor.css": "./skin/editor.css",
+    "./skin/sharing.css": "./skin/sharing.css",
+    "./skin/people.css": "./skin/people.css",
+    "./skin/panels.css": "./skin/panels.css",
+    "./skin/embed.css": "./skin/embed.css",
+    "./skin/voice.css": "./skin/voice.css",
+    "./skin/knowledge.css": "./skin/knowledge.css"
+  },
+  "openWorkspace": {
+    "interface": {
+      "id": "slack",
+      "name": "Slack",
+      "description": "Persistent dark navigation rail, top search bar, flush sidebar, flat chat stream, and curated palettes",
+      "translations": {
+        "zh-CN": {
+          "name": "Slack",
+          "description": "常驻深色左侧导航栏、顶部居中搜索栏、齐平侧边栏、平铺聊天流与多套配色"
+        }
+      },
+      "order": 20,
+      "from": "./bundle",
+      "export": "pack",
+      "preview": "./preview.svg",
+      "defaultPalette": "blue",
+      "palettes": [
+        { "id": "blue", "label": "Blue", "swatch": "#1d3c5c", "darkSwatch": "#0f2236" },
+        { "id": "slate", "label": "Slate", "swatch": "#eceef1", "darkSwatch": "#121417" },
+        { "id": "emerald", "label": "Emerald", "swatch": "#113b2e", "darkSwatch": "#0b241d" },
+        { "id": "plum", "label": "Plum", "swatch": "#3f0e40", "darkSwatch": "#1c091d" }
+      ],
+      "themeColor": { "light": "#1d3c5c", "dark": "#0f2236" }
+    }
+  },
+  "dependencies": {
+    "@open-workspace/client-core": "workspace:*",
+    "@open-workspace/core": "workspace:*"
+  }
+}

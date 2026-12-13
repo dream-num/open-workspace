@@ -7,7 +7,7 @@ import { readFile } from "node:fs/promises";
  * against: the built page, and the workspace server that keeps the files.
  */
 
-export const navigation = (page: Page, name: string) => page.getByRole("navigation").getByRole("link", { name, exact: true });
+export const navigation = (page: Page, name: string) => page.getByRole("navigation", { name: "Main menu" }).getByRole("link", { name, exact: true });
 /** A link of the Drive side column. */
 export const side = (page: Page, name: string) => page.getByRole("navigation", { name: "Drive" }).getByRole("link", { name, exact: true });
 /** A file or folder in Drive's grid layout. One click selects it and a double click opens it, as in Google Drive. */

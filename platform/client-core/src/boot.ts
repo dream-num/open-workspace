@@ -138,6 +138,13 @@ async function loadWithTimeout<T>(promise: Promise<T>, timeoutMs: number): Promi
   }
 }
 
+function prunePreloadedPackCss(activeId: string): void {
+  if (typeof document === "undefined") return;
+  for (const link of document.querySelectorAll<HTMLLinkElement>("link[data-ow-pack-css]")) {
+    if (link.getAttribute("data-ow-pack-css") !== activeId) link.remove();
+  }
+}
+
 /**
  * Loads and installs a pack descriptor with timeout + safe fallback to the first installed pack (or platform own
  * frames if every descriptor fails). Never rejects, so a transient asset outage cannot white-screen the workspace.
@@ -156,6 +163,7 @@ export async function loadAndInstallPack(
     try {
       const loaded = await loadWithTimeout(descriptor.load(), timeoutMs);
       if (installPack(loaded.pack)) {
+        prunePreloadedPackCss(descriptor.id);
         activePackId = descriptor.id;
         syncThemeColor();
         return descriptor.id;

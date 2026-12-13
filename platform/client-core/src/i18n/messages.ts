@@ -1447,4 +1447,6 @@ export default {
   "workspace.interface.packChanged": "Your organization switched the workspace interface to {pack}. Reload when ready to apply the new layout.",
   "workspace.interface.reloadNow": "Reload now",
   "workspace.interface.later": "Later",
+  "workspace.interface.toggleRail": "Toggle navigation rail",
+  "workspace.interface.workspaceNav": "Workspace navigation",
 } satisfies Record<string, string>;

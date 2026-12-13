@@ -1,0 +1,54 @@
+@layer ow-components {
+/* Share dialog in Slack crisp 8px/6px style */
+.app-dialog.sh-dialog { width: min(520px, calc(100vw - 32px)); padding: 24px; border-radius: var(--ow-radius-lg); }
+.sh-dialog h2 { flex: 1; margin: 0; font: var(--ow-font-weight-bold) var(--ow-font-size-20)/var(--ow-font-line-28) var(--ow-font-family-display); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sh-dialog h3 { margin: 16px 0 8px; font: var(--ow-font-weight-bold) var(--ow-font-size-15)/var(--ow-font-line-20) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.sh-dialog h3.sh-small { margin-block: 18px 4px; font: var(--ow-font-weight-bold) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-display); }
+.sh-head { display: flex; align-items: center; gap: 6px; margin-bottom: 14px; }
+.sh-icon { display: grid; place-items: center; width: 32px; height: var(--ow-control-height-32); border: 0; border-radius: var(--ow-radius-sm); background: none; color: var(--ow-color-on-surface-variant); cursor: pointer; }
+.sh-icon:hover:not(:disabled) { background: var(--ow-color-state-hover); }
+.sh-icon:focus-visible, .sh-outlined:focus-visible, .sh-filled:focus-visible, .sh-text:focus-visible, .sh-chip button:focus-visible { outline: 2px solid var(--ow-color-focus-ring); outline-offset: 2px; }
+.sh-icon:disabled { color: var(--ow-color-on-surface-disabled); cursor: default; }
+.sh-error { margin: 0 0 12px; padding: 8px 12px; border-radius: var(--ow-radius-sm); background: var(--ow-color-error-container); color: var(--ow-color-on-error-container) !important; }
+.sh-add { position: relative; display: flex; gap: 8px; align-items: flex-start; }
+.sh-field { flex: 1; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; min-height: var(--ow-control-height-44); padding: 4px 10px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-sm); background: var(--ow-color-surface); }
+.sh-field:focus-within { border-color: var(--ow-color-focus-ring); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ow-color-focus-ring) 26%, transparent); }
+.app-dialog.sh-dialog .sh-field input { flex: 1; min-width: 140px; min-height: 0; height: var(--ow-control-height-32); padding: 0 4px; border: 0; box-shadow: none; background: transparent; font-size: var(--ow-font-size-14); color: var(--ow-color-on-surface); }
+.app-dialog.sh-dialog .sh-field input:focus { border: 0; box-shadow: none; outline: none; }
+.sh-chip { display: inline-flex; align-items: center; gap: 6px; height: var(--ow-control-height-28); padding: 0 6px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-sm); background: var(--ow-color-surface-container); font-size: var(--ow-font-size-13); color: var(--ow-color-on-surface); }
+.sh-chip button { display: grid; place-items: center; width: 20px; height: var(--ow-control-height-20); border: 0; border-radius: var(--ow-radius-xs); background: none; color: var(--ow-color-on-surface-variant); cursor: pointer; }
+.sh-chip button:hover { background: var(--ow-color-state-hover); }
+.sh-suggestions { position: absolute; top: 52px; inset-inline: 0; z-index: 2; margin: 0; padding: 6px 0; list-style: none; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-md); background: var(--ow-color-surface); box-shadow: var(--ow-elevation-menu); }
+:root[data-theme="dark"] .sh-suggestions { background: var(--ow-color-surface-container-high); }
+.sh-suggestions li { display: flex; align-items: center; gap: 10px; padding: 6px 14px; cursor: pointer; }
+.sh-suggestions li:hover { background: var(--ow-color-state-hover); }
+.sh-people { margin: 0; padding: 0; list-style: none; max-height: 260px; overflow: auto; }
+.sh-people li, .sh-general { display: flex; align-items: center; gap: 12px; min-height: var(--ow-control-height-48); padding: 4px 0; }
+.sh-avatar { flex: none; display: grid; place-items: center; width: 32px; height: var(--ow-control-height-32); border-radius: var(--ow-radius-sm); background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); font: var(--ow-font-weight-bold) var(--ow-font-size-13)/1 var(--ow-font-family-display); }
+.sh-avatar.small { width: 24px; height: var(--ow-control-height-24); font-size: var(--ow-font-size-12); }
+.sh-general .sh-avatar { width: 36px; height: var(--ow-control-height-36); background: var(--ow-color-surface-container-highest); color: var(--ow-color-on-surface); }
+.sh-general .sh-avatar.open { background: var(--ow-color-success-container); color: var(--ow-color-on-success-container); }
+.sh-who { flex: 1; min-width: 0; display: grid; }
+.sh-who strong { font-weight: var(--ow-font-weight-medium); color: var(--ow-color-on-surface); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sh-who small { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); overflow: hidden; text-overflow: ellipsis; }
+.sh-fixed { color: var(--ow-color-on-surface-disabled); padding: 0 10px; }
+.app-dialog.sh-dialog select.sh-role, .app-dialog.sh-dialog select.sh-plain { width: auto; min-height: var(--ow-control-height-32); height: var(--ow-control-height-32); border-radius: var(--ow-radius-sm); font-size: var(--ow-font-size-13); }
+.app-dialog.sh-dialog .sh-add > select.sh-role { height: var(--ow-control-height-44); }
+.sh-check { display: flex !important; align-items: center; gap: 14px; min-height: var(--ow-control-height-40); color: var(--ow-color-on-surface) !important; }
+.sh-check.disabled { color: var(--ow-color-on-surface-disabled) !important; }
+.sh-setting { display: flex !important; align-items: center; gap: 12px; margin-block: 8px; color: var(--ow-color-on-surface) !important; }
+.sh-setting > span { flex: 1; display: grid; }
+.sh-setting small, .sh-settings > small { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
+.sh-settings small.sh-locked { color: var(--ow-color-warning); }
+.app-dialog.sh-dialog .sh-setting select { width: 196px; height: var(--ow-control-height-36); }
+.sh-note { margin: 8px 0 !important; color: var(--ow-color-on-surface-variant); }
+.sh-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 18px; }
+.sh-outlined, .sh-filled, .sh-text { display: inline-flex; align-items: center; gap: 8px; height: var(--ow-control-height-36); padding: 0 16px; border-radius: var(--ow-radius-sm); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); cursor: pointer; }
+.sh-outlined { border: 1px solid var(--ow-color-outline); background: var(--ow-color-surface); color: var(--ow-color-on-surface); }
+.sh-filled { border: 0; background: var(--ow-color-primary); color: var(--ow-color-on-primary); }
+.sh-filled:hover:not(:disabled) { filter: brightness(0.94); }
+.sh-filled:disabled { background: var(--ow-color-surface-disabled); color: var(--ow-color-on-surface-disabled); cursor: default; }
+.sh-text { border: 0; background: none; color: var(--ow-color-primary); }
+.sh-outlined:hover, .sh-text:hover { background: var(--ow-color-state-hover); }
+.sh-toast { position: absolute; inset-inline-start: 20px; bottom: 64px; margin: 0 !important; padding: 8px 12px; border-radius: var(--ow-radius-sm); background: var(--ow-color-inverse-surface); color: var(--ow-color-on-inverse-surface) !important; }
+}

@@ -19,11 +19,12 @@
 .ad-nav-section[open] { padding-bottom: 4px; }
 .ad-nav :is(summary, a):hover { background: var(--ow-color-state-hover); }
 .ph .ad-nav :is(summary, a):focus-visible { outline-offset: -2px; }
-.ad-nav a[aria-current="page"], .ad-nav details:has(a[aria-current="page"]) > summary {
-  color: var(--ow-color-on-primary-container); font-weight: var(--ow-font-weight-medium);
-}
 .ad-nav a[aria-current="page"], .ad-nav details:not([open]):has(a[aria-current="page"]) > summary {
+  color: var(--ow-color-on-primary-container); font-weight: var(--ow-font-weight-medium);
   background: color-mix(in srgb, var(--ow-color-primary-container) 65%, var(--ow-color-surface-tonal));
+}
+.ad-nav details[open]:has(a[aria-current="page"]) > summary {
+  color: var(--ow-color-primary); font-weight: var(--ow-font-weight-medium);
 }
 .ad-nav a[aria-current="page"]::before {
   content: ""; position: absolute; inset-block: 0; inset-inline-start: 0; width: 4px; background: currentColor;

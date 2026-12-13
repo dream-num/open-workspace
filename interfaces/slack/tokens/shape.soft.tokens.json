@@ -1,0 +1,60 @@
+{
+  "$description": "A brand soft shape: caps radii above 8px at 8px while keeping avatars circular.",
+  "radius": {
+    "12": {
+      "$value": {
+        "value": 8,
+        "unit": "px"
+      }
+    },
+    "14": {
+      "$value": {
+        "value": 8,
+        "unit": "px"
+      }
+    },
+    "16": {
+      "$value": {
+        "value": 8,
+        "unit": "px"
+      }
+    },
+    "18": {
+      "$value": {
+        "value": 8,
+        "unit": "px"
+      }
+    },
+    "20": {
+      "$value": {
+        "value": 8,
+        "unit": "px"
+      }
+    },
+    "22": {
+      "$value": {
+        "value": 8,
+        "unit": "px"
+      }
+    },
+    "24": {
+      "$value": {
+        "value": 8,
+        "unit": "px"
+      }
+    },
+    "28": {
+      "$value": {
+        "value": 8,
+        "unit": "px"
+      }
+    },
+    "$type": "dimension",
+    "pill": {
+      "$value": {
+        "value": 8,
+        "unit": "px"
+      }
+    }
+  }
+}

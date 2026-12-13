@@ -17,6 +17,7 @@ function files(directory, out = []) {
   return out;
 }
 const client = [join(root, "platform/client-core/src"), join(root, "apps/web/src"),
+  ...readdirSync(join(root, "interfaces")).filter((name) => name !== "tools").map((name) => join(root, "interfaces", name)),
   ...readdirSync(join(root, "modules")).map((module) => join(root, "modules", module, "client"))].filter((path) => {
   try { return statSync(path).isDirectory(); } catch { return false; }
 }).flatMap((path) => files(path));

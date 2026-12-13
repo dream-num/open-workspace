@@ -1449,4 +1449,6 @@ export default {
   "workspace.interface.packChanged": "贵组织已将工作区界面切换为 {pack}。准备好后可点击刷新以启用新布局。",
   "workspace.interface.reloadNow": "立即刷新",
   "workspace.interface.later": "稍后",
+  "workspace.interface.toggleRail": "切换左侧导航栏",
+  "workspace.interface.workspaceNav": "工作区导航",
 } satisfies Record<string, string>;

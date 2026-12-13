@@ -68,6 +68,13 @@
     "track": {"$value": {"colorSpace": "srgb", "components": [0.8823529, 0.8901961, 0.8823529], "hex": "#e1e3e1"}},
     "inverse-primary": {"$value": "{palette.primary.200}"},
     "inverse-hover": {"$value": {"colorSpace": "srgb", "components": [1.0, 1.0, 1.0], "hex": "#ffffff", "alpha": 0.1}},
+    "chrome": {"$value": "{color.page}"},
+    "on-chrome": {"$value": "{color.on-surface}"},
+    "chrome-container": {"$value": "{color.surface-container-low}"},
+    "on-chrome-container": {"$value": "{color.on-surface}"},
+    "chrome-selected": {"$value": "{color.secondary-container}"},
+    "on-chrome-selected": {"$value": "{color.on-secondary-container}"},
+    "chrome-hover": {"$value": "{color.state-hover}"},
     "icon-shade": {"$value": "{palette.neutral.1000}"}
   }
 }

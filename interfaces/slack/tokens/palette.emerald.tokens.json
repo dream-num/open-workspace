@@ -1,0 +1,84 @@
+{
+  "$description": "Slack Emerald light chrome palette (jade forest rail with pale mint sidebar).",
+  "color": {
+    "$type": "color",
+    "chrome": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.0666667,
+          0.2313725,
+          0.1803922
+        ],
+        "hex": "#113b2e"
+      }
+    },
+    "on-chrome": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          1,
+          1,
+          1
+        ],
+        "hex": "#ffffff"
+      }
+    },
+    "chrome-container": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.9137255,
+          0.9568627,
+          0.9372549
+        ],
+        "hex": "#e9f4ef"
+      }
+    },
+    "on-chrome-container": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.0705882,
+          0.2117647,
+          0.1686275
+        ],
+        "hex": "#12362b"
+      }
+    },
+    "chrome-selected": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.0745098,
+          0.3647059,
+          0.2784314
+        ],
+        "hex": "#135d47"
+      }
+    },
+    "on-chrome-selected": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          1,
+          1,
+          1
+        ],
+        "hex": "#ffffff"
+      }
+    },
+    "chrome-hover": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.0705882,
+          0.2117647,
+          0.1686275
+        ],
+        "hex": "#12362b",
+        "alpha": 0.09
+      }
+    }
+  }
+}

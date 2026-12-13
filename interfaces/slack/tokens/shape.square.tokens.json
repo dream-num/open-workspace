@@ -1,0 +1,96 @@
+{
+  "$description": "A brand square shape: removes corner rounding while keeping avatars circular.",
+  "radius": {
+    "2": {
+      "$value": {
+        "value": 0,
+        "unit": "px"
+      }
+    },
+    "3": {
+      "$value": {
+        "value": 0,
+        "unit": "px"
+      }
+    },
+    "4": {
+      "$value": {
+        "value": 0,
+        "unit": "px"
+      }
+    },
+    "6": {
+      "$value": {
+        "value": 0,
+        "unit": "px"
+      }
+    },
+    "7": {
+      "$value": {
+        "value": 0,
+        "unit": "px"
+      }
+    },
+    "8": {
+      "$value": {
+        "value": 0,
+        "unit": "px"
+      }
+    },
+    "12": {
+      "$value": {
+        "value": 0,
+        "unit": "px"
+      }
+    },
+    "14": {
+      "$value": {
+        "value": 0,
+        "unit": "px"
+      }
+    },
+    "16": {
+      "$value": {
+        "value": 0,
+        "unit": "px"
+      }
+    },
+    "18": {
+      "$value": {
+        "value": 0,
+        "unit": "px"
+      }
+    },
+    "20": {
+      "$value": {
+        "value": 0,
+        "unit": "px"
+      }
+    },
+    "22": {
+      "$value": {
+        "value": 0,
+        "unit": "px"
+      }
+    },
+    "24": {
+      "$value": {
+        "value": 0,
+        "unit": "px"
+      }
+    },
+    "28": {
+      "$value": {
+        "value": 0,
+        "unit": "px"
+      }
+    },
+    "$type": "dimension",
+    "pill": {
+      "$value": {
+        "value": 0,
+        "unit": "px"
+      }
+    }
+  }
+}

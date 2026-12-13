@@ -1,0 +1,30 @@
+@layer ow-components {
+/* Voice input controls in Slack crisp style */
+.ow-voice { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; color: var(--ow-color-on-surface); }
+.ow-voice:has(.ow-voice-meter) { padding: 4px 6px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-md); background: var(--ow-color-surface-container-low); }
+.ow-voice button { display: inline-grid; place-items: center; width: 32px; height: var(--ow-control-height-32); flex: none; padding: 0; border: 0; border-radius: var(--ow-radius-sm); background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer; }
+.ow-voice button:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--ow-color-state-hover); color: var(--ow-color-on-surface); }
+.ow-voice button:focus-visible { outline: 2px solid var(--ow-color-focus-ring); outline-offset: 2px; }
+.ow-voice button:disabled, .ow-voice button[aria-disabled="true"] { color: var(--ow-color-on-surface-muted); cursor: default; opacity: 0.5; }
+.ow-voice .ow-voice-mic { touch-action: none; }
+.ow-voice .ow-voice-mic[aria-pressed="true"] { color: var(--ow-color-on-primary-container); background: var(--ow-color-primary-container); }
+.ow-voice .ow-voice-send { color: var(--ow-color-on-primary); background: var(--ow-color-primary); }
+.ow-voice .ow-voice-send:disabled { background: var(--ow-color-surface-disabled); color: var(--ow-color-on-surface-disabled); opacity: 1; }
+.ow-voice-time { padding-inline: 4px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-13); font-weight: var(--ow-font-weight-medium); font-variant-numeric: tabular-nums; }
+.ow-voice-words { flex: 1; min-width: 3em; padding-inline: 4px; color: var(--ow-color-on-surface); font-size: var(--ow-font-size-14); overflow-wrap: anywhere; }
+.ow-voice-words:empty { display: none; }
+.ow-voice-meter { display: inline-flex; align-items: center; gap: 3px; height: var(--ow-control-height-20); padding-inline: 4px; }
+.ow-voice-meter i { display: block; width: 3px; height: 100%; border-radius: var(--ow-radius-full); background: var(--ow-color-primary); transform-origin: center; }
+.ow-voice-status { flex-basis: 100%; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
+.ow-voice-status:empty { display: none; }
+
+.ow-voice-settings { position: relative; }
+.ow-voice-settings summary { display: grid; place-items: center; width: 30px; height: var(--ow-control-height-30); border-radius: var(--ow-radius-sm); color: var(--ow-color-on-surface-variant); cursor: pointer; list-style: none; }
+.ow-voice-settings summary:hover { background: var(--ow-color-state-hover); }
+.ow-voice-settings summary::-webkit-details-marker { display: none; }
+.ow-voice-settings > div { position: absolute; z-index: 20; display: grid; gap: 10px; min-width: 220px; padding: 14px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-md); background: var(--ow-color-surface); box-shadow: var(--ow-elevation-menu); font-size: var(--ow-font-size-13); color: var(--ow-color-on-surface); }
+:root[data-theme="dark"] .ow-voice-settings > div { background: var(--ow-color-surface-container-high); }
+.ow-voice-settings label { display: grid; gap: 4px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); font-weight: var(--ow-font-weight-medium); }
+.ow-voice-settings input, .ow-voice-settings select { width: 100%; box-sizing: border-box; height: var(--ow-control-height-32); }
+.ow-voice .ow-voice-settings .ow-voice-install { width: auto; height: var(--ow-control-height-32); padding: 0 12px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-sm); color: var(--ow-color-primary); font: inherit; font-weight: var(--ow-font-weight-medium); white-space: nowrap; }
+}

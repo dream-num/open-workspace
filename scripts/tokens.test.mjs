@@ -3,13 +3,23 @@ import { globSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { brandContexts, brandFollowers, brandSteps, contrast, lowContrast, readTokens, retiredStyleProblems, stylesheet, styleProblems, tokenValue } from "../interfaces/tools/tokens.mjs";
+import { applyBrand, brandContexts, brandFollowers, brandSteps, contrast, listPacks, lowContrast, paletteContexts, readTokens, retiredStyleProblems, stylesheet, styleProblems, tokenValue } from "../interfaces/tools/tokens.mjs";
 import { BRAND_STEPS, brandFonts, brandRamp, brandShapes, checkBrandColor } from "../platform/server-core/src/config/brand.ts";
 
-test("the checked-in CSS comes from the two token contexts", () => {
-  const path = new URL("../interfaces/google/tokens.css", import.meta.url);
-  assert.equal(readFileSync(path, "utf8").replaceAll("\r\n", "\n"), stylesheet());
-  for (const theme of ["light", "dark"]) assert.deepEqual(lowContrast(readTokens(theme)), []);
+test("every pack's checked-in CSS matches its token contexts and passes all contrasts in light, dark, and every palette", () => {
+  const packs = listPacks();
+  assert.ok(packs.includes("google") && packs.includes("slack"), `packs: ${packs.join(", ")}`);
+  for (const pack of packs) {
+    const path = new URL(`../interfaces/${pack}/tokens.css`, import.meta.url);
+    assert.equal(readFileSync(path, "utf8").replaceAll("\r\n", "\n"), stylesheet(undefined, undefined, pack), pack);
+    const palettes = [undefined, ...paletteContexts(pack).map((entry) => entry.context)];
+    for (const palette of palettes) {
+      const contexts = palette ? { palette } : {};
+      for (const theme of ["light", "dark"]) {
+        assert.deepEqual(lowContrast(readTokens(theme, contexts, pack)), [], `${pack}/${palette ?? "default"}/${theme}`);
+      }
+    }
+  }
 });
 
 test("a token alias resolves in the chosen context", () => {
@@ -67,33 +77,27 @@ test("retired aliases in module CSS are reported without scanning dependencies",
   assert.deepEqual(retiredStyleProblems(root), [`${settings}: retired token --g-line`]);
 });
 
-// U4: a brand is written over a pack, so the pack is checked against everything a brand may hold
-// (platform/server-core/src/config/brand.ts), as its own colors are.
-const branded = (theme, color) => {
-  const tokens = readTokens(theme);
-  const ramp = brandRamp(color);
-  for (const step of BRAND_STEPS) {
-    const components = [1, 3, 5].map((at) => parseInt(ramp[step].slice(at, at + 2), 16) / 255);
-    tokens.set(`palette.primary.${step}`, { type: "color", value: { colorSpace: "srgb", components, hex: ramp[step] } });
-  }
-  return tokens;
-};
+// U4/U9: a brand is written over every pack, so every pack is checked against everything a brand may hold
+// (platform/server-core/src/config/brand.ts), including dark-step chrome bindings on tinted-chrome packs.
+const branded = (theme, color, pack = "google") => applyBrand(readTokens(theme, {}, pack), brandRamp(color), theme);
 
-test("the pack's primary ramp has the steps a brand's color replaces", () => {
-  assert.deepEqual(brandSteps(readTokens("light")), BRAND_STEPS.map((step) => `palette.primary.${step}`));
-  // The pack's own color gives its own ramp, so a brand of that color changes nothing a person can see.
-  const tokens = readTokens("light");
-  const ramp = brandRamp(tokenValue(tokens, "palette.primary.600").hex);
-  for (const step of BRAND_STEPS) {
-    const own = tokenValue(tokens, `palette.primary.${step}`).hex;
-    const apart = [1, 3, 5].map((at) => Math.abs(parseInt(own.slice(at, at + 2), 16) - parseInt(ramp[step].slice(at, at + 2), 16)));
-    assert.ok(Math.max(...apart) <= 24, `step ${step}: ${ramp[step]} for ${own}`);
+test("every pack's primary ramp has the steps a brand's color replaces", () => {
+  for (const pack of listPacks()) {
+    assert.deepEqual(brandSteps(readTokens("light", {}, pack)), BRAND_STEPS.map((step) => `palette.primary.${step}`), pack);
+    // The pack's own color gives its own ramp, so a brand of that color changes nothing a person can see.
+    const tokens = readTokens("light", {}, pack);
+    const ramp = brandRamp(tokenValue(tokens, "palette.primary.600").hex);
+    for (const step of BRAND_STEPS) {
+      const own = tokenValue(tokens, `palette.primary.${step}`).hex;
+      const apart = [1, 3, 5].map((at) => Math.abs(parseInt(own.slice(at, at + 2), 16) - parseInt(ramp[step].slice(at, at + 2), 16)));
+      assert.ok(Math.max(...apart) <= 24, `${pack} step ${step}: ${ramp[step]} for ${own}`);
+    }
   }
 });
 
-test("every color a brand may hold passes the pack's text contrasts, in light and dark", () => {
+test("every color a brand may hold passes every pack's text and chrome contrasts, in light and dark", () => {
   // A wheel of hues at several strengths, each made as light as the brand's rule lets it be, and black.
-  const colors = new Set(["#000000", "#0b57d0", "#444444"]);
+  const colors = new Set(["#000000", "#0b57d0", "#1264a3", "#444444"]);
   for (let hue = 0; hue < 360; hue += 5) {
     for (const [saturation, lightness] of [[1, 0.5], [0.8, 0.35], [0.5, 0.45], [0.25, 0.4]]) {
       const channel = (shift) => {
@@ -106,25 +110,32 @@ test("every color a brand may hold passes the pack's text contrasts, in light an
     }
   }
   assert.ok(colors.size > 100);
-  for (const color of colors) {
-    assert.equal(checkBrandColor(color).readable, true, color);
-    for (const theme of ["light", "dark"]) assert.deepEqual(lowContrast(branded(theme, color)), [], `${color} in ${theme}`);
+  for (const pack of listPacks()) {
+    for (const color of colors) {
+      assert.equal(checkBrandColor(color).readable, true, color);
+      for (const theme of ["light", "dark"]) assert.deepEqual(lowContrast(branded(theme, color, pack)), [], `${pack} ${color} in ${theme}`);
+    }
   }
   // What the rule refuses is what the pack could not show: the color fails a pair of the pack's own.
   for (const color of ["#ffcc00", "#1a73e8", "#ff6d00"]) {
     assert.equal(checkBrandColor(color).readable, false, color);
-    assert.notDeepEqual(lowContrast(branded("light", color)), [], color);
+    assert.notDeepEqual(lowContrast(branded("light", color, "google")), [], color);
   }
 });
 
-test("the pack brings a context for every shape and font a brand may choose, and what it took from the ramp follows a brand", () => {
-  const contexts = Object.fromEntries(brandContexts().map(({ name, contexts: each }) => [name, each.map(({ context }) => context)]));
-  assert.deepEqual(contexts, { shape: brandShapes.filter((shape) => shape !== "default"), font: brandFonts.filter((font) => font !== "default") });
-  assert.equal(tokenValue(readTokens("light", { shape: "square" }), "radius.pill").value, 0);
-  assert.equal(tokenValue(readTokens("light", { shape: "soft" }), "radius.28").value, 8);
-  assert.equal(tokenValue(readTokens("light", { shape: "square" }), "radius.circle"), 50);
-  assert.deepEqual(tokenValue(readTokens("dark", { font: "serif" }), "font.family.body").at(-1), "serif");
-  assert.throws(() => readTokens("light", { shape: "blob" }), /no context "blob"/);
+test("every pack brings a context for every shape and font a brand may choose, and Slack declares pure DTCG palettes", () => {
+  for (const pack of listPacks()) {
+    const contexts = Object.fromEntries(brandContexts(pack).map(({ name, contexts: each }) => [name, each.map(({ context }) => context)]));
+    assert.deepEqual(contexts, { shape: brandShapes.filter((shape) => shape !== "default"), font: brandFonts.filter((font) => font !== "default") }, pack);
+    assert.equal(tokenValue(readTokens("light", { shape: "square" }, pack), "radius.pill").value, 0, pack);
+    assert.equal(tokenValue(readTokens("light", { shape: "soft" }, pack), "radius.28").value, 8, pack);
+    assert.equal(tokenValue(readTokens("light", { shape: "square" }, pack), "radius.circle"), 50, pack);
+    assert.deepEqual(tokenValue(readTokens("dark", { font: "serif" }, pack), "font.family.body").at(-1), "serif", pack);
+    assert.throws(() => readTokens("light", { shape: "blob" }, pack), /no context "blob"/);
+  }
+  assert.deepEqual(paletteContexts("slack").map((entry) => entry.context), ["slate", "emerald", "plum"]);
+  assert.equal(tokenValue(readTokens("light", {}, "slack"), "color.chrome").hex, "#1d3c5c");
+  assert.equal(tokenValue(readTokens("dark", { palette: "plum" }, "slack"), "color.chrome").hex, "#1c091d");
   assert.deepEqual(brandFollowers(readTokens("light")), [
     { name: "color.primary-hover", step: "palette.primary.600", alpha: 0.08 }, { name: "color.switch-track", step: "palette.primary.600", alpha: 0.45 },
   ]);
@@ -133,6 +144,10 @@ test("the pack brings a context for every shape and font a brand may choose, and
   assert.match(css, /:root\[data-brand-color\]\[data-theme="dark"\] \{\n  --ow-color-primary-hover: color-mix\(in srgb, var\(--ow-palette-primary-200\) 8%, transparent\);/);
   assert.match(css, /:root\[data-shape="square"\] \{[^}]*--ow-radius-pill: 0px;/);
   assert.match(css, /:root\[data-font="system"\] \{\n  --ow-font-family-display: system-ui,/);
+  const slackCss = stylesheet(undefined, undefined, "slack");
+  assert.match(slackCss, /:root\[data-palette="slate"\] \{\n  --ow-color-chrome: #eceef1;/);
+  assert.match(slackCss, /:root\[data-theme="dark"\]\[data-palette="emerald"\] \{\n  --ow-color-chrome: #0b241d;/);
+  assert.match(slackCss, /:root\[data-brand-color\]:not\(\[data-theme="dark"\]\) \{[^}]*--ow-color-chrome: var\(--ow-palette-primary-900\);/);
 });
 
 test("U6: module client stylesheets hold zero hardcoded color literals and zero :not(.ph-bar button) selectors", () => {

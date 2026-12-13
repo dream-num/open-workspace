@@ -1,0 +1,84 @@
+{
+  "$description": "Slack Plum dark chrome palette.",
+  "color": {
+    "$type": "color",
+    "chrome": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.1098039,
+          0.0352941,
+          0.1137255
+        ],
+        "hex": "#1c091d"
+      }
+    },
+    "on-chrome": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.9568627,
+          0.9098039,
+          0.9607843
+        ],
+        "hex": "#f4e8f5"
+      }
+    },
+    "chrome-container": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.1568627,
+          0.0666667,
+          0.1607843
+        ],
+        "hex": "#281129"
+      }
+    },
+    "on-chrome-container": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.8745098,
+          0.7764706,
+          0.8784314
+        ],
+        "hex": "#dfc6e0"
+      }
+    },
+    "chrome-selected": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.4352941,
+          0.1647059,
+          0.4470588
+        ],
+        "hex": "#6f2a72"
+      }
+    },
+    "on-chrome-selected": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          1,
+          1,
+          1
+        ],
+        "hex": "#ffffff"
+      }
+    },
+    "chrome-hover": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          1,
+          1,
+          1
+        ],
+        "hex": "#ffffff",
+        "alpha": 0.1
+      }
+    }
+  }
+}

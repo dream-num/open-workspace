@@ -231,6 +231,13 @@
   --ow-color-track: #e1e3e1;
   --ow-color-inverse-primary: var(--ow-palette-primary-200);
   --ow-color-inverse-hover: rgb(255 255 255 / 0.1);
+  --ow-color-chrome: var(--ow-color-page);
+  --ow-color-on-chrome: var(--ow-color-on-surface);
+  --ow-color-chrome-container: var(--ow-color-surface-container-low);
+  --ow-color-on-chrome-container: var(--ow-color-on-surface);
+  --ow-color-chrome-selected: var(--ow-color-secondary-container);
+  --ow-color-on-chrome-selected: var(--ow-color-on-secondary-container);
+  --ow-color-chrome-hover: var(--ow-color-state-hover);
   --ow-color-icon-shade: var(--ow-palette-neutral-1000);
 }
 

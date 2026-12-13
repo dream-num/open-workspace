@@ -48,7 +48,8 @@ export const useInsidePageSurface = () => useContext(InsidePageSurface);
  * `barActions`, `helpExtras`, `accountItems`, `children`). The active interface pack decides where each region stands.
  */
 export function PageSurface(props: PageSurfaceProps) {
-  const active = props.mode !== "outside";
+  const nested = useInsidePageSurface();
+  const active = !nested && props.mode !== "outside";
   useRegisterPageSurface(
     active,
     {
@@ -65,6 +66,21 @@ export function PageSurface(props: PageSurfaceProps) {
       title: props.title,
     },
   );
+  if (nested) {
+    // Nested inside an enclosing PageSurface (such as AccountShell wrapping Notifications): avoid a duplicate outer bar/sheet.
+    const Tag = props.chrome?.as ?? "div";
+    if (!props.className && !props.sidebar && !props.aside && !props.overlays && !props.rootRef && !props.style) {
+      return <>{props.children}</>;
+    }
+    return (
+      <Tag ref={props.rootRef as never} className={props.className} style={props.style}>
+        {props.sidebar}
+        {props.children}
+        {props.aside}
+        {props.overlays}
+      </Tag>
+    );
+  }
   const Frame = pageSurfaceFrame();
   return (
     <InsidePageSurface.Provider value={true}>

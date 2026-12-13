@@ -1,0 +1,100 @@
+{
+  "$schema": "https://www.designtokens.org/schemas/2025.10/resolver.json",
+  "version": "2025.10",
+  "sets": {
+    "base": {
+      "sources": [
+        {
+          "$ref": "shared.tokens.json"
+        }
+      ]
+    }
+  },
+  "modifiers": {
+    "theme": {
+      "contexts": {
+        "light": [
+          {
+            "$ref": "light.tokens.json"
+          }
+        ],
+        "dark": [
+          {
+            "$ref": "dark.tokens.json"
+          }
+        ]
+      },
+      "default": "light"
+    },
+    "palette": {
+      "contexts": {
+        "blue": [],
+        "slate": [
+          {
+            "$ref": "palette.slate.tokens.json"
+          }
+        ],
+        "emerald": [
+          {
+            "$ref": "palette.emerald.tokens.json"
+          }
+        ],
+        "plum": [
+          {
+            "$ref": "palette.plum.tokens.json"
+          }
+        ]
+      },
+      "default": "blue"
+    },
+    "shape": {
+      "contexts": {
+        "default": [],
+        "soft": [
+          {
+            "$ref": "shape.soft.tokens.json"
+          }
+        ],
+        "square": [
+          {
+            "$ref": "shape.square.tokens.json"
+          }
+        ]
+      },
+      "default": "default"
+    },
+    "font": {
+      "contexts": {
+        "default": [],
+        "system": [
+          {
+            "$ref": "font.system.tokens.json"
+          }
+        ],
+        "serif": [
+          {
+            "$ref": "font.serif.tokens.json"
+          }
+        ]
+      },
+      "default": "default"
+    }
+  },
+  "resolutionOrder": [
+    {
+      "$ref": "#/sets/base"
+    },
+    {
+      "$ref": "#/modifiers/theme"
+    },
+    {
+      "$ref": "#/modifiers/palette"
+    },
+    {
+      "$ref": "#/modifiers/shape"
+    },
+    {
+      "$ref": "#/modifiers/font"
+    }
+  ]
+}

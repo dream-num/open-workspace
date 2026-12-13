@@ -41,6 +41,7 @@ export const slack: InterfacePack = {
     railIconStyle: "monochrome",
     persistentChrome: true,
     launcherStyle: "list",
+    defaultStartPage: "chat",
   },
   presentation: {
     [CHAT_MESSAGE_PRESENTATION]: "flat",

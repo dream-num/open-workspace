@@ -82,7 +82,7 @@ test("sizes desktop cards around the Drive side column and gives narrow screens 
 });
 
 test("organizes local files across folders, search, recent, and trash", async ({ page }) => {
-  await page.goto("/");
+  await page.goto(isGooglePack ? "/" : "/#/");
   await expect(page.getByRole("heading", { name: "Welcome to Drive" })).toBeVisible();
   await side(page, "My files").click();
   await page.getByRole("button", { name: "New", exact: true }).click();

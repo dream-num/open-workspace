@@ -23,43 +23,44 @@ function byGroup(entries: readonly NavigationEntry[]): string[][] {
 }
 
 const RAIL_PRIMARY = [
+  "app:copilot",
   "app:chat",
   "app:drive",
   "app:mail",
   "app:calendar",
   "app:meet",
-  "app:notifications",
+  "app:flows",
+  "app:forms",
+  "app:sites",
   "app:contacts",
-  "app:admin",
 ] as const;
-const RAIL_PRIMARY_LIMIT = 6;
+const RAIL_PRIMARY_LIMIT = 10;
+/** Admin sits in the top-right utility bar for administrators rather than the rail or More overflow menu. */
+const TOP_BAR_ONLY = new Set(["app:admin"]);
 const DRIVE_VIEWS = new Set([
   "view:home", "view:projects", "view:files", "view:shared", "view:recent", "view:starred", "view:trash", "view:storage",
 ]);
 const DRIVE_NEW_ACTIONS = new Set(["action:folder", "action:upload", "action:upload-folder", "action:project"]);
 const LAUNCHER_GROUP_ORDER = ["communication", "workspace", "more"];
 
-/** Picks up to 6 primary workspace hubs pinned on the persistent 70px left rail. */
+/** Picks primary workspace hubs pinned on the scrollable 70px left rail (Agent/Slackbot first, then Chat Home, Files, Mail, Calendar+Tasks, Meet, Flows, Forms, Sites, Contacts). */
 function pickRailIds(entries: readonly NavigationEntry[]): string[] {
-  const appsOnly = entries.filter((entry) => entry.type === "app");
+  const appsOnly = entries.filter((entry) => entry.type === "app" && !TOP_BAR_ONLY.has(entry.id));
   const preferred = pick(appsOnly, RAIL_PRIMARY);
   const chosen = new Set(preferred);
   const fill = appsOnly
-    .filter((entry) => !chosen.has(entry.id) && (entry.home || !entry.makesFiles))
+    .filter((entry) => !chosen.has(entry.id) && (entry.home || entry.group !== "files"))
     .map((entry) => entry.id);
-  const rest = appsOnly
-    .filter((entry) => !chosen.has(entry.id) && !fill.includes(entry.id))
-    .map((entry) => entry.id);
-  return [...preferred, ...fill, ...rest].slice(0, RAIL_PRIMARY_LIMIT);
+  return [...preferred, ...fill].slice(0, RAIL_PRIMARY_LIMIT);
 }
 
 /**
  * Slack pack navigation arrangement (docs/ui/slack/shell.md & docs/ui/slack/apps.md):
- * - `"rail"`: puts primary workspace hubs first (Chat, Drive, Mail, Calendar, Meet, Contacts/Notifications, Admin)
- *   capped at 6 pinned rail icons so the 70px rail stays scannable.
- * - `"launcher"` (Slack's `More` overflow menu): intentionally omits both the hubs already pinned on the 70px rail
- *   and standalone document-creation apps (`makesFiles`, which live inside Drive/Files & `+ New` in Slack's IA),
- *   showing only overflow workspace tools and organization links in a compact list.
+ * - `"rail"`: scrollable 70px left rail led by Workspace Agent (`app:copilot`, Slackbot slot), Chat Home (`app:chat`),
+ *   Files/Drive (`app:drive`, covering all Office documents), Mail, Calendar (+ built-in Tasks), Meet, Flows, Forms,
+ *   Sites, and Contacts. Admin moves to the top-right utility bar when permitted.
+ * - `"launcher"` (Slack's `··· More` overflow menu): shows only remaining overflow non-document apps (e.g., Groups,
+ *   Approvals, Decisions, Images) plus organization links in a compact right-anchored list.
  * - `"drawer"`: groups file-making apps, page actions, and the home app cleanly.
  * - `"files"` and `"create"`: keep Drive's logical groupings intact with Slack's visual skin.
  */
@@ -72,11 +73,13 @@ export function navigation(place: NavigationPlace, entries: readonly NavigationE
 
   if (place === "launcher") {
     const pinnedOnRail = new Set(pickRailIds(entries));
-    // Slack's More menu shows only overflow non-document apps plus organization links:
-    // omit hubs already pinned on the 70px rail and document-suite apps (`group === "files"`, which live in Drive),
-    // while keeping workspace tools like Flows, Sites, Approvals, Decisions, Ask Nova, Admin, and Groups.
     const appEntries = entries.filter(
-      (entry) => entry.type !== "link" && !pinnedOnRail.has(entry.id) && entry.group !== "files" && !(entry.makesFiles && !entry.group),
+      (entry) =>
+        entry.type !== "link"
+        && !TOP_BAR_ONLY.has(entry.id)
+        && !pinnedOnRail.has(entry.id)
+        && entry.group !== "files"
+        && !(entry.makesFiles && !entry.group),
     );
     const linkIds = ids((entry) => entry.type === "link");
     if (!appEntries.some((entry) => Boolean(entry.group))) {

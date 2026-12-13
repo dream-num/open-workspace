@@ -31,6 +31,8 @@ export interface InterfacePackCapabilities {
   persistentChrome?: boolean;
   /** How the workspace apps launcher renders its entries ("grid" waffle vs "list" overflow menu for rail layouts). */
   launcherStyle?: "grid" | "list";
+  /** Optional default start page app id (for example `"chat"`) when arriving at bare root `""` with no explicit org/group/personal start-page policy. */
+  defaultStartPage?: string;
 }
 
 /** One built-in color palette offered by an interface pack (`:root[data-palette="<id>"]`). */

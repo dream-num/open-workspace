@@ -360,14 +360,26 @@ const LANDING_WAIT = 3000;
  * 2. Falls back to `AppManifest.landing` (such as Company home) if the server does not answer in time.
  * An app or call that fails or takes too long has no say: nobody waits on it to see their workspace.
  */
-export async function landingAddress(off: readonly string[] | undefined): Promise<string | undefined> {
+export async function landingAddress(
+  off: readonly string[] | undefined,
+  options?: { bareRoot?: boolean; packDefault?: string },
+): Promise<string | undefined> {
   const latePolicy = new Promise<undefined>((resolve) => { setTimeout(() => resolve(undefined), LANDING_WAIT); });
   const resolved = await Promise.race([
-    callCapability<{ startPage?: string; address?: string }>("workspace.startpage.get", {}).catch(() => undefined),
+    callCapability<{ startPage?: string; address?: string; organizationDefault?: string; personalChoice?: string | null; reason?: string }>("workspace.startpage.get", {}).catch(() => undefined),
     latePolicy,
   ]);
+  const packFallback = (): string | undefined => {
+    if (!options?.bareRoot || !options.packDefault) return undefined;
+    const targetApp = appById(options.packDefault);
+    if (!targetApp || targetApp.state === "planned" || turnedOff(targetApp, off) || targetApp.home) return undefined;
+    return `#/${targetApp.id}`;
+  };
   if (resolved?.address) {
-    if (resolved.address === "#/" || resolved.address === "") return undefined;
+    if (resolved.address === "#/" || resolved.address === "") {
+      const explicitChoice = Boolean(resolved.organizationDefault || resolved.personalChoice || (resolved.reason && resolved.reason !== "organization"));
+      return explicitChoice ? undefined : packFallback();
+    }
     const targetId = resolved.address.replace(/^#\/?/, "").split("/")[0];
     const targetApp = appById(targetId);
     if (targetApp && targetApp.state !== "planned" && !turnedOff(targetApp, off)) return resolved.address;
@@ -379,7 +391,7 @@ export async function landingAddress(off: readonly string[] | undefined): Promis
     const address = await Promise.race([app.landing().catch(() => undefined), late]);
     if (address?.startsWith(`#/${app.id}`)) return address;
   }
-  return undefined;
+  return packFallback();
 }
 /** Where the organization's brand is read from: the first installed app that keeps one. */
 export const brandSource = (): BrandSource | undefined => installed.find((app) => app.brand && app.state !== "planned")?.brand;

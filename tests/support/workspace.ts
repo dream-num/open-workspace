@@ -46,6 +46,10 @@ export async function openProduct(page: Page, name: string) {
   await page.goto("/");
   const rail = page.getByTestId("slack-rail");
   if (await rail.count()) {
+    if (name === "Admin") {
+      const topAdmin = page.getByTestId("slack-topbar-admin");
+      if (await topAdmin.count()) { await topAdmin.click(); return; }
+    }
     const onRail = rail.getByRole("link", { name, exact: true });
     if (await onRail.count()) {
       await onRail.click();

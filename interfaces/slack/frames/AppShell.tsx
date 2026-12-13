@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type CSSProperties } from "react";
+import { appName } from "@open-workspace/client-core/apps";
 import { useBrand } from "@open-workspace/client-core/brand";
 import { useFormFactor } from "@open-workspace/client-core/form-factor";
 import type { AppShellProps } from "@open-workspace/client-core/frames/places";
 import { setAppShellElement, ShellSlot, syncOuterFrameInsets } from "@open-workspace/client-core/frames/shell-store";
 import { useT } from "@open-workspace/client-core/i18n";
 import { arrangeNavigation, NAVIGATION_SEPARATOR } from "@open-workspace/client-core/navigation";
-import { AppDisplayName, appPath, PopoverPlacement, useOfferedWorkspaceEntries, WorkspaceMark, type LauncherEntry } from "@open-workspace/client-core/shell";
-import { File, Menu, SquareSplitHorizontal, X } from "@open-workspace/client-core/ui/icons";
+import { AppDisplayName, appPath, Popover, PopoverPlacement, useOfferedWorkspaceEntries, WorkspaceMark, type LauncherEntry } from "@open-workspace/client-core/shell";
+import { ClipboardList, File, FileText, FolderClosed, Menu, MessageSquarePlus, Plus, Presentation, SquareSplitHorizontal, Table, X } from "@open-workspace/client-core/ui/icons";
 
 const FILE_RAIL_COLLAPSED_KEY = "ow.slack.fileRailCollapsed";
 
@@ -30,7 +31,7 @@ function RailItem({ entry, active, onSelect }: { entry: LauncherEntry; active: b
   const app = entry.app;
   if (!app) return null;
   const Icon = app.icon ?? File;
-  const label = app.name;
+  const label = appName(app);
   return (
     <a
       className={active ? "ow-slack-rail-item active" : "ow-slack-rail-item"}
@@ -44,6 +45,63 @@ function RailItem({ entry, active, onSelect }: { entry: LauncherEntry; active: b
       </span>
       <span className="ow-slack-rail-label"><AppDisplayName app={app}/></span>
     </a>
+  );
+}
+
+interface CreateItem {
+  id: string;
+  href: string;
+  icon: typeof Plus;
+  color: string;
+  title: string;
+  desc: string;
+}
+
+function RailCreateMenu({ offered }: { offered: readonly LauncherEntry[] }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const byId = new Map(offered.filter((entry) => entry.app).map((entry) => [entry.app!.id, entry.app!]));
+  const items: CreateItem[] = [];
+  const push = (
+    id: string,
+    href: string,
+    icon: typeof Plus,
+    title: string,
+    desc: string,
+  ) => {
+    const app = byId.get(id);
+    if (app) items.push({ id, href, icon, color: app.color, title, desc });
+  };
+  push("chat", "#/chat", MessageSquarePlus, t("workspace.interface.createMessage"), t("workspace.interface.createMessageDesc"));
+  push("doc", "#/doc", FileText, t("workspace.interface.createDoc"), t("workspace.interface.createDocDesc"));
+  push("sheet", "#/sheet", Table, t("workspace.interface.createSheet"), t("workspace.interface.createSheetDesc"));
+  push("slide", "#/slide", Presentation, t("workspace.interface.createSlide"), t("workspace.interface.createSlideDesc"));
+  push("forms", "#/forms", ClipboardList, t("workspace.interface.createForm"), t("workspace.interface.createFormDesc"));
+  push("drive", "#/files", FolderClosed, t("workspace.interface.createFiles"), t("workspace.interface.createFilesDesc"));
+  if (items.length === 0) return null;
+  return (
+    <Popover
+      className="ow-slack-create"
+      label={t("workspace.interface.create")}
+      icon={open ? <X size={18}/> : <Plus size={20}/>}
+      onOpenChange={setOpen}
+    >
+      <div className="ow-slack-create-head">{t("workspace.interface.create")}</div>
+      {items.map((item) => {
+        const Icon = item.icon;
+        return (
+          <a key={item.id} className="ow-slack-create-item" href={item.href}>
+            <span className="ow-slack-create-icon" style={{ "--product": item.color } as CSSProperties} aria-hidden>
+              <Icon size={18}/>
+            </span>
+            <span className="ow-slack-create-text">
+              <span className="ow-slack-create-title">{item.title}</span>
+              <span className="ow-slack-create-desc">{item.desc}</span>
+            </span>
+          </a>
+        );
+      })}
+    </Popover>
   );
 }
 
@@ -103,6 +161,8 @@ export function AppShell({
   const railEntries = arrangeNavigation("rail", offered).filter(
     (entry): entry is LauncherEntry => entry !== NAVIGATION_SEPARATOR && Boolean(entry.app),
   );
+  const adminApp = offered.find((entry) => entry.id === "app:admin")?.app;
+  const homeHref = offered.some((entry) => entry.id === "app:chat") ? "#/chat" : "#/";
 
   const toggleFileRail = () => {
     setFileRailCollapsed((prev) => {
@@ -161,7 +221,7 @@ export function AppShell({
             </button>
           )}
           {(phone || (fileMode && fileRailCollapsed)) && (
-            <a className="ow-slack-bar-home" href="#/" aria-label={brand?.name ?? "Open Workspace"}>
+            <a className="ow-slack-bar-home" href={homeHref} aria-label={brand?.name ?? "Open Workspace"}>
               {brandMark ? <img src={brandMark} alt=""/> : <WorkspaceMark size={18}/>}
             </a>
           )}
@@ -172,13 +232,29 @@ export function AppShell({
         <div className="ow-slack-bar-end">
           {panels}
           {status}
+          {adminApp && (() => {
+            const AdminIcon = adminApp.icon ?? File;
+            const label = appName(adminApp);
+            return (
+              <a
+                className="ow-slack-bar-btn"
+                href={appPath(adminApp)}
+                aria-label={label}
+                title={label}
+                aria-current={currentAppId === "admin" ? "page" : undefined}
+                data-testid="slack-topbar-admin"
+              >
+                <AdminIcon size={18} filled={currentAppId === "admin"}/>
+              </a>
+            );
+          })()}
           {help}
         </div>
       </header>
       <div className="ow-slack-body">
         {!railHidden && (
           <nav className="ow-app-rail ow-slack-rail" aria-label={t("workspace.interface.workspaceNav")} data-testid="slack-rail">
-            <a className="ow-slack-workspace-badge" href="#/" aria-label={brand?.name ?? "Open Workspace"} title={brand?.name ?? "Open Workspace"}>
+            <a className="ow-slack-workspace-badge" href={homeHref} aria-label={brand?.name ?? "Open Workspace"} title={brand?.name ?? "Open Workspace"}>
               {brandMark ? <img src={brandMark} alt=""/> : <WorkspaceMark size={22}/>}
             </a>
             <div className="ow-slack-rail-items">
@@ -188,6 +264,7 @@ export function AppShell({
             </div>
             <div className="ow-slack-rail-foot">
               <PopoverPlacement side="right" align="end" offset={21}>
+                <RailCreateMenu offered={offered}/>
                 {theme}
                 {apps}
                 {account}
@@ -205,7 +282,7 @@ export function AppShell({
           <div className="ow-slack-drawer-scrim" onClick={() => setDrawerOpen(false)} aria-hidden/>
           <aside className="ow-slack-drawer" aria-label={t("workspace.interface.workspaceNav")} data-testid="slack-phone-drawer">
             <div className="ow-slack-drawer-head">
-              <a className="ow-slack-workspace-badge" href="#/" onClick={() => setDrawerOpen(false)}>
+              <a className="ow-slack-workspace-badge" href={homeHref} onClick={() => setDrawerOpen(false)}>
                 {brandMark ? <img src={brandMark} alt=""/> : <WorkspaceMark size={20}/>}
               </a>
               <span className="ow-slack-drawer-brand">{brand?.name ?? "Open Workspace"}</span>

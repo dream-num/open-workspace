@@ -169,7 +169,8 @@ function WorkspacePage({ route }: { route: string }) {
     if (!landing || who === undefined) return;
     if (!who?.principal?.workspace) { setLanding(false); return; }
     let live = true;
-    void landingAddress(servicesOff).then((address) => {
+    const bareRoot = window.location.hash === "" || window.location.hash === "#";
+    void landingAddress(servicesOff, { bareRoot, packDefault: currentPack()?.capabilities?.defaultStartPage }).then((address) => {
       if (!live) return;
       // They may have navigated to a deep link while it was asked; a deep link always wins.
       if (address && isRootHash(window.location.hash)) window.location.replace(address);

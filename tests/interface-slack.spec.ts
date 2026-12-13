@@ -69,8 +69,29 @@ test.describe("U9: Slack interface pack", () => {
     expect(metrics.inTopBarSearch).toBe(true);
     await snap(page, "01-drive-blue-light");
 
-    // Slack authentic IA: More overflow menu pops to the right of the 70px rail as a compact single-column list,
-    // omitting both rail-pinned hubs (Chat/Drive/Mail/Calendar/Meet/Contacts) and document apps (Docs/Sheets/Slides/etc.).
+    // Slack authentic IA:
+    // 1. Bare root `/` lands on Chat Home (`#/chat`) by default when no explicit org Start Page overrides it.
+    await page.goto("/?pack=slack");
+    await expect(page).toHaveURL(/#\/chat$/);
+    // 2. Scrollable 70px rail leads with Workspace Agent (Copilot), Chat, Drive, Mail, Calendar, Meet, Flows, Forms, Sites, Contacts;
+    //    Admin sits in the top-right utility bar when permitted; `+` Create and `··· More` open cleanly right of the rail.
+    const rail = page.getByTestId("slack-rail");
+    await expect(rail.getByRole("link", { name: "Chat", exact: true })).toBeVisible();
+    await expect(rail.getByRole("link", { name: "Drive", exact: true })).toBeVisible();
+    await expect(rail.getByRole("link", { name: "Flows", exact: true })).toBeVisible();
+    await expect(rail.getByRole("link", { name: "Forms", exact: true })).toBeVisible();
+    await expect(rail.getByRole("link", { name: "Sites", exact: true })).toBeVisible();
+    await expect(page.getByTestId("slack-topbar-admin")).toBeVisible();
+
+    await page.getByRole("button", { name: "Create", exact: true }).click();
+    const createPopup = page.locator(".popover.ow-slack-create .popover-items");
+    await expect(createPopup).toBeVisible();
+    const createBox = await createPopup.boundingBox();
+    expect(createBox!.x).toBeGreaterThanOrEqual(70);
+    await expect(createPopup.getByRole("link", { name: /Document/ })).toBeVisible();
+    await expect(createPopup.getByRole("link", { name: /Spreadsheet/ })).toBeVisible();
+    await page.keyboard.press("Escape");
+
     await page.getByLabel("Apps").click();
     const morePopup = page.locator(".popover.apps .popover-items");
     await expect(morePopup).toBeVisible();
@@ -79,7 +100,8 @@ test.describe("U9: Slack interface pack", () => {
     expect(moreBox!.x).toBeGreaterThanOrEqual(70);
     expect(moreBox!.width).toBeLessThanOrEqual(290);
     await expect(morePopup.getByRole("link", { name: "Groups", exact: true })).toBeVisible();
-    await expect(morePopup.getByRole("link", { name: "Flows", exact: true })).toBeVisible();
+    await expect(morePopup.getByRole("link", { name: "Decisions", exact: true })).toBeVisible();
+    await expect(morePopup.getByRole("link", { name: "Admin", exact: true })).toHaveCount(0);
     await expect(morePopup.getByRole("link", { name: "Drive", exact: true })).toHaveCount(0);
     await expect(morePopup.getByRole("link", { name: "Docs", exact: true })).toHaveCount(0);
     await expect(morePopup.getByRole("link", { name: "Sheets", exact: true })).toHaveCount(0);

@@ -66,6 +66,10 @@
 .ow-slack-bar-home:hover {
   background: color-mix(in srgb, var(--ow-color-on-chrome) 14%, transparent);
 }
+.ow-slack-bar-btn[aria-current="page"] {
+  background: var(--ow-color-chrome-selected);
+  color: var(--ow-color-on-chrome-selected);
+}
 .ow-slack-bar-btn:focus-visible,
 .ow-slack-bar-home:focus-visible {
   outline: 2px solid var(--ow-color-on-chrome);
@@ -201,8 +205,8 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
-  padding-block: 4px 12px;
+  gap: 8px;
+  padding-block: 4px 10px;
   box-sizing: border-box;
   background: var(--ow-color-chrome);
   color: var(--ow-color-on-chrome);
@@ -231,9 +235,10 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
   width: 100%;
   min-height: 0;
+  padding-block: 2px;
   overflow-y: auto;
   scrollbar-width: none;
 }
@@ -241,9 +246,9 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 3px;
+  gap: 2px;
   width: 56px;
-  padding-block: 2px;
+  padding-block: 1px;
   color: color-mix(in srgb, var(--ow-color-on-chrome) 86%, transparent);
   text-decoration: none;
   text-align: center;
@@ -287,14 +292,16 @@
   overflow-wrap: anywhere;
 }
 
-/* Rail footer: theme, apps launcher, and avatar */
+/* Rail footer: Create (+), theme, More overflow, and avatar */
 .ow-slack-rail-foot {
   flex: none;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
-  padding-block-start: 6px;
+  gap: 6px;
+  width: 100%;
+  padding-block-start: 8px;
+  border-block-start: 1px solid color-mix(in srgb, var(--ow-color-on-chrome) 10%, transparent);
 }
 .ow-slack-rail-foot .account-brand,
 .ow-slack-rail-foot .account-trigger-name { display: none; }
@@ -309,6 +316,9 @@
   background: color-mix(in srgb, var(--ow-color-on-chrome) 12%, transparent);
   color: var(--ow-color-on-chrome);
 }
+.ow-slack-rail-foot .popover.ow-slack-create > .popover-trigger {
+  border-radius: var(--ow-radius-full);
+}
 .ow-slack-rail-foot .popover > .popover-trigger:hover,
 .ow-slack-rail-foot .popover.account.account-named > .popover-trigger:hover {
   background: color-mix(in srgb, var(--ow-color-on-chrome) 22%, transparent);
@@ -318,6 +328,53 @@
 .ow-slack-rail-foot .popover.open > .popover-trigger {
   background: var(--ow-color-chrome-selected);
   color: var(--ow-color-on-chrome-selected);
+}
+
+/* Slack rail-footer Create (+) quick menu */
+.popover.ow-slack-create .popover-items {
+  width: 296px;
+  max-width: calc(100vw - 88px);
+  padding: 12px 0 8px;
+  border-radius: var(--ow-radius-md);
+  box-shadow: var(--ow-elevation-popup);
+}
+.ow-slack-create-head {
+  padding: 0 16px 8px;
+  font: var(--ow-font-weight-bold) var(--ow-font-size-15)/var(--ow-font-line-20) var(--ow-font-family-display);
+  color: var(--ow-color-on-surface);
+}
+.popover.ow-slack-create .popover-items a.ow-slack-create-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 16px;
+  white-space: normal;
+  text-decoration: none;
+}
+.ow-slack-create-icon {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 36px;
+  height: var(--ow-control-height-36);
+  border-radius: var(--ow-radius-full);
+  background: color-mix(in srgb, var(--product, var(--ow-color-primary)) 14%, var(--ow-color-surface));
+  color: color-mix(in srgb, var(--product, var(--ow-color-primary)) 84%, var(--ow-color-icon-shade));
+}
+.ow-slack-create-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.ow-slack-create-title {
+  font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body);
+  color: var(--ow-color-on-surface);
+}
+.ow-slack-create-desc {
+  font: var(--ow-font-weight-regular) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body);
+  color: var(--ow-color-on-surface-variant);
 }
 
 /* Stage: 4px chrome gutter surrounding rounded workspace sheet + 4px gapped independent aside card */

@@ -1321,7 +1321,8 @@ impl ImapServer {
                         write_no(&mut stream, tag, None, "No mailbox selected").await?;
                         continue;
                     };
-                    self.refresh_selected_flags_in_place(sel).await;
+                    self.refresh_selected_flags_in_place(sel, 0..sel.messages.len())
+                        .await;
                     if let Some(ref cs) = charset {
                         let s = cs.as_ref().to_ascii_uppercase();
                         if s != "US-ASCII" && s != "UTF-8" {
@@ -1396,7 +1397,6 @@ impl ImapServer {
                         write_no(&mut stream, tag, None, "No mailbox selected").await?;
                         continue;
                     };
-                    self.refresh_selected_flags_in_place(sel).await;
                     let changed_since = modifiers.iter().find_map(|m| match m {
                         FetchModifier::ChangedSince(v) => Some(v.get()),
                         FetchModifier::Vanished => None,
@@ -1413,6 +1413,38 @@ impl ImapServer {
                     let target_indices =
                         resolve_matching_indices(&sel.messages, &sequence_set, uid);
 
+                    // Resolve against this session's sequence numbers before looking up
+                    // the current flags. A concurrent expunge can leave holes in this span.
+                    if let (Some(&first), Some(&last)) =
+                        (target_indices.first(), target_indices.last())
+                    {
+                        self.refresh_selected_flags_in_place(sel, first..last + 1)
+                            .await;
+                    }
+                    let sets_seen = requested_items.iter().any(|it| {
+                        matches!(
+                            it,
+                            MessageDataItemName::Rfc822
+                                | MessageDataItemName::Rfc822Text
+                                | MessageDataItemName::BodyExt { peek: false, .. }
+                        )
+                    });
+                    let needs_raw = requested_items.iter().any(|it| {
+                        matches!(
+                            it,
+                            MessageDataItemName::Body
+                                | MessageDataItemName::BodyStructure
+                                | MessageDataItemName::Envelope
+                                | MessageDataItemName::Rfc822
+                                | MessageDataItemName::Rfc822Header
+                                | MessageDataItemName::Rfc822Text
+                                | MessageDataItemName::BodyExt { .. }
+                        )
+                    });
+                    // Coalesce a metadata sync into bounded TLS writes. Stream each
+                    // body response before starting another storage read.
+                    let codec = ResponseCodec::default();
+                    let mut output = tokio::io::BufWriter::with_capacity(16 * 1024, &mut stream);
                     for idx in target_indices {
                         let seq_u32 = (idx + 1) as u32;
                         let meta = &mut sel.messages[idx];
@@ -1422,14 +1454,6 @@ impl ImapServer {
                             }
                         }
 
-                        let sets_seen = requested_items.iter().any(|it| {
-                            matches!(
-                                it,
-                                MessageDataItemName::Rfc822
-                                    | MessageDataItemName::Rfc822Text
-                                    | MessageDataItemName::BodyExt { peek: false, .. }
-                            )
-                        });
                         let mut seen_just_set = false;
                         if sets_seen && sel.writable && !meta.is_seen {
                             if let Ok(new_modseq) = self
@@ -1451,26 +1475,14 @@ impl ImapServer {
                             }
                         }
 
-                        let needs_raw = requested_items.iter().any(|it| {
-                            matches!(
-                                it,
-                                MessageDataItemName::Body
-                                    | MessageDataItemName::BodyStructure
-                                    | MessageDataItemName::Envelope
-                                    | MessageDataItemName::Rfc822
-                                    | MessageDataItemName::Rfc822Header
-                                    | MessageDataItemName::Rfc822Text
-                                    | MessageDataItemName::BodyExt { .. }
-                            )
-                        });
                         let raw_bytes = if needs_raw {
                             self.store
                                 .get_blob_raw(&meta.raw_blob_key)
                                 .await
-                                .map(|(b, _)| b.to_vec())
+                                .map(|(b, _)| b)
                                 .unwrap_or_default()
                         } else {
-                            Vec::new()
+                            Default::default()
                         };
 
                         let mut out_items = Vec::new();
@@ -1582,16 +1594,17 @@ impl ImapServer {
                         }
                         if let Ok(items_v1) = Vec1::try_from(out_items) {
                             let seq_nz = NonZeroU32::new(seq_u32).unwrap_or(NonZeroU32::MIN);
-                            write_response(
-                                &mut stream,
-                                &Response::Data(Data::Fetch {
-                                    seq: seq_nz,
-                                    items: items_v1,
-                                }),
-                            )
-                            .await?;
+                            let response = Response::Data(Data::Fetch {
+                                seq: seq_nz,
+                                items: items_v1,
+                            });
+                            output.write_all(&codec.encode(&response).dump()).await?;
+                            if needs_raw {
+                                output.flush().await?;
+                            }
                         }
                     }
+                    output.flush().await?;
                     write_ok(&mut stream, tag, None, "FETCH completed").await?;
                 }
                 CommandBody::Store {
@@ -2251,16 +2264,25 @@ impl ImapServer {
     /// Refreshes flags and modseq for UIDs already present in `sel.messages` without
     /// altering sequence numbers (RFC 3501 §5.2 / §7.4.1 prohibits shifting sequence
     /// numbers before untagged EXPUNGE is emitted on NOOP/CHECK/EXPUNGE/IDLE).
-    async fn refresh_selected_flags_in_place(&self, sel: &mut SelectedFolder) {
+    async fn refresh_selected_flags_in_place(
+        &self,
+        sel: &mut SelectedFolder,
+        range: std::ops::Range<usize>,
+    ) {
+        let messages = &mut sel.messages[range];
+        let (Some(first), Some(last)) = (messages.first(), messages.last()) else {
+            return;
+        };
+        let uids = (first.imap_uid, last.imap_uid);
         let Ok(fresh) = self
             .store
-            .imap_fetch_uids(&sel.mailbox_id, &sel.folder_id, None)
+            .imap_fetch_uids(&sel.mailbox_id, &sel.folder_id, Some(uids))
             .await
         else {
             return;
         };
         let fresh_map: HashMap<i64, _> = fresh.into_iter().map(|m| (m.imap_uid, m)).collect();
-        for meta in &mut sel.messages {
+        for meta in messages {
             if let Some(updated) = fresh_map.get(&meta.imap_uid) {
                 meta.is_seen = updated.is_seen;
                 meta.is_flagged = updated.is_flagged;

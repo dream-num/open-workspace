@@ -113,6 +113,45 @@ test.describe("Connections for people and agents", () => {
     }
   });
 
+  test("AGT-19: an administrator signs in once with an organization OAuth account", async ({ page, request }, info) => {
+    const service = await startMcpService();
+    try {
+      await page.goto("/#/admin/p/automation.connectors");
+      await page.getByRole("button", { name: "Add a connector" }).click();
+      const adding = page.getByRole("dialog", { name: "Add a connector" });
+      const provider = adding.getByRole("combobox", { name: /^Provider/ });
+      await provider.selectOption("GitHub");
+      await expect(adding.getByLabel("MCP server address")).toHaveValue("https://api.githubcopilot.com/mcp/");
+      await adding.getByLabel("Everyone in the organization").check();
+      await adding.getByLabel("Client ID").fill("previous-client");
+      await provider.selectOption("HubSpot");
+      await expect(adding.getByLabel("Client ID")).toHaveValue("");
+      await expect(adding.getByLabel("MCP server address")).toHaveValue("https://mcp.hubspot.com");
+      await provider.selectOption("Salesforce");
+      await expect(adding.getByLabel("MCP server address")).toHaveValue("https://api.salesforce.com/platform/mcp/v1/platform/sobject-reads");
+      await expect(adding.getByLabel("Redirect URL to register with the provider")).toHaveValue(/\/workspace-api\/automation\/connectors\/signed-in$/);
+      await expect(adding.getByLabel("Everyone in the organization")).not.toBeChecked();
+      await info.attach("organization-oauth", { body: await adding.screenshot(), contentType: "image/png" });
+      await adding.getByLabel("MCP server address").fill(service.mcp);
+      await adding.getByLabel("Client ID").fill(CLIENT_ID);
+      await adding.getByLabel("Client secret").fill(CLIENT_SECRET);
+      await adding.getByLabel("Everyone in the organization").check();
+      await adding.getByRole("button", { name: "Add and sign in" }).click();
+      await page.getByRole("link", { name: "Sign in as ada" }).click();
+      const accounts = page.getByRole("dialog", { name: "Connections to Salesforce" });
+      await expect(accounts).toContainText("ada@sales.example");
+      await expect(accounts).toContainText("Connected");
+      const [created] = await capability<{ id: string }[]>(request, "automation.admin.connector.list");
+      const links = await capability<{ kind: string; users: { everyone: boolean } }[]>(request, "automation.admin.connector.connections", { connector: created.id });
+      expect(links).toMatchObject([{ kind: "organization", users: { everyone: true } }]);
+      await page.goto("/#/connections");
+      await expect(page.getByRole("region", { name: "Salesforce" })).toContainText("Available through your organization");
+      expect(await capability(request, "automation.connection.operations")).toEqual([]);
+    } finally {
+      await service.close();
+    }
+  });
+
   test("X9: add a personal OAuth server, check its account and read tools, reconnect, disconnect and remove it", async ({ page, request }, info) => {
     const service = await startMcpService();
     const personal = async () => (await capability<{ key: string; own?: { version: number }; effective: { value: unknown } }[]>(request, "admin.setting.list", { scope: "organization" }))
@@ -182,7 +221,7 @@ test.describe("Connections for people and agents", () => {
       const actions = row.getByRole("button", { name: "Actions" });
       const menu = page.getByRole("menu");
       await expect(row).toContainText(service.mcp);
-      await expect(row).toContainText("Each person's account (OAuth)");
+      await expect(row).toContainText("OAuth client");
       await expect(page.locator("body")).not.toContainText(CLIENT_SECRET);
 
       // Its tools were read; they start off and are allowed one by one, each a read or a write.

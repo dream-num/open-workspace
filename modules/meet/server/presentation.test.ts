@@ -12,9 +12,10 @@ import type { HostAct, HostActs } from "@open-workspace/server-core/agent-delega
 import { withAppointment } from "@open-workspace/server-core/agent-delegations";
 import type { AgentDelegation } from "@open-workspace/core/agent-delegation";
 import type { AgentAppointmentRecord } from "./repository.ts";
+import { createBusNetwork, type Bus } from "@open-workspace/server-core/bus";
 import { createPresentationService } from "./presentation.ts";
 
-function harness() {
+function harness(bus?: Bus) {
   let clock = 1_000_000;
   const listeners: Array<(event: EventEnvelope) => void> = [];
   const emitted: Array<{ type: string; data: Record<string, unknown> }> = [];
@@ -138,7 +139,7 @@ function harness() {
   };
 
   const service = createPresentationService({
-    calls,
+    calls, bus,
     documents: () => documents,
     collab: () => collab,
     events,
@@ -524,4 +525,29 @@ test("MP1 (AGH-136, AGH-137): effectiveRights reflects own Drive capabilities, t
   assert.equal(bobOrgRo.effectiveRights?.viewOnlyReason, "organization");
   assert.equal(bobOrgRo.effectiveRights?.canEdit, false);
   assert.equal(bobOrgRo.effectiveRights?.canComment, false);
+});
+
+test("an admitted viewer on a peer reads the current slide without creating a stale file grant", async t => {
+  const network = createBusNetwork(), origin = harness(network.connect()), peer = harness(network.connect());
+  t.after(() => { origin.service.close(); peer.service.close(); });
+  const deck = { call: "call-1", file: "deck-1" };
+  const read = () => peer.service.get(peer.ctx("gus"), { call: deck.call });
+  await origin.service.start(origin.ctx("bob"), deck);
+  const id = "slide.operation.set-active-slide";
+  for (const subUnitId of ["s1", "s2"]) {
+    await origin.service.view(origin.ctx("bob"), { ...deck, operation: { id, params: { unitId: deck.file, subUnitId } } });
+    const replies = await Promise.all([read(), read()]);
+    for (const reply of replies) assert.equal(reply.presentation?.view?.operations[id].params.subUnitId, subUnitId);
+    assert.equal(peer.service.port.get("ws-1", deck.call), undefined);
+    assert.equal(await peer.service.port.mayViewPresented(peer.ctx("gus"), deck.file), false);
+  }
+  network.stop();
+  assert.equal((await read()).presentation, undefined);
+  network.start();
+  const guest = peer.participants.get("gus")!;
+  peer.participants.set("gus", { ...guest, admission: "left" });
+  assert.equal((await read()).presentation, undefined);
+  peer.participants.set("gus", guest);
+  await origin.service.stop(origin.ctx("bob"), { call: deck.call });
+  assert.equal((await read()).presentation, undefined);
 });

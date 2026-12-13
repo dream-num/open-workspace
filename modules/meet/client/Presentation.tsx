@@ -4,6 +4,7 @@ import { editorFor, kindById } from "@open-workspace/client-core/apps";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import type { EditorSession, PresentationBridge, PresentationDeckState } from "@open-workspace/client-core/editor/session";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { useLiveEvents } from "@open-workspace/client-core/live";
 import { errorText } from "@open-workspace/client-core/shell";
 import { ChevronLeft, ChevronRight, ExternalLink, Eye, FileSpreadsheet, FileText, Lock, Presentation, StickyNote, StopCircle, Volume2, X } from "@open-workspace/client-core/ui/icons";
 import { routes } from "@open-workspace/core/api";
@@ -16,6 +17,7 @@ import type { WorkspaceFile } from "@open-workspace/client-core/model";
 import {
   intersectFollowerCapabilities, openInEditorHash, presenterSheetPosition, presenterSlideNumber,
 } from "./presentation-helpers";
+import { MEET_EVENTS } from "./common";
 
 const capability = (id: string) => id;
 const PRESENT_NARRATE = capability("meet.present.narrate");
@@ -142,6 +144,30 @@ interface HostingAgentPresentationInfo {
   appointed: boolean;
   held: boolean;
   isAppointer: boolean;
+}
+
+/** A peer API can have the roster before it has the presenter's view. Read
+ * that view on admission and live changes without polling on roster updates. */
+export function usePresentedFile(call: string | undefined, local: CallPresentation | undefined) {
+  const [revision, setRevision] = useState(0);
+  const [remote, setRemote] = useState<{ call: string; value: CallPresentation }>();
+  const refresh = () => setRevision(value => value + 1);
+  useLiveEvents([MEET_EVENTS.presentationStarted, MEET_EVENTS.presentationStopped], event => {
+    if (!call || event.subject !== call) return;
+    setRemote(undefined);
+    refresh();
+  }, refresh);
+  const hasLocal = !!local;
+  useEffect(() => {
+    setRemote(undefined);
+    if (!call || hasLocal) return;
+    let active = true;
+    void callCapability<{ presentation?: CallPresentation }>("meet.present.get", { call }).then(({ presentation }) => {
+      if (active && presentation) setRemote({ call, value: presentation });
+    }).catch(() => { /* The next live change or reconnect retries the read. */ });
+    return () => { active = false; };
+  }, [call, hasLocal, revision]);
+  return local ?? (call && remote?.call === call ? remote.value : undefined);
 }
 
 interface PresentationStageProps {

@@ -121,7 +121,14 @@ test("presenting a slide deck in a call syncs followers via Univer operations, d
     await expect(adaStage).toHaveAttribute("data-following", "true", { timeout: 10_000 });
     await expect(adaStage).toHaveAttribute("data-active-slide-index", "2", { timeout: 15_000 });
 
-    // Late joiner (Grace) joins while Hedy is on slide 3 -> lands directly on slide 3!
+    // A late joiner's roster can come from a peer without a local presentation.
+    // Keep the real presentation read and the Office collaboration session.
+    await grace.route("**/workspace-api/capabilities/rtc.call.get", async route => {
+      const response = await route.fetch();
+      const body = await response.json();
+      if (body.call) delete body.call.presenting;
+      await route.fulfill({ response, json: body });
+    });
     await visit(grace, `#/meet/${meeting.code}`);
     await grace.getByRole("button", { name: "Join now" }).click();
     const graceStage = grace.getByTestId("presentation-stage");

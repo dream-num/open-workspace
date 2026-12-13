@@ -816,6 +816,46 @@ test("postgres: reads a repository names as ones that may be late go to the repl
   assert.deepEqual((await postgresAudit(alone).list({ workspace: "default", limit: 10 })).map((entry) => entry.id), ["a-1"]);
 });
 
+test("postgres: config snapshots share reads and exclude both settings and organization writers", { timeout: LIMIT }, async () => {
+  const { database } = await fresh();
+  const config = postgresConfig(database);
+  const organization = postgresOrganization(database);
+  const entered = gate(), release = gate();
+  const snapshot = config.readSnapshot!(async store => {
+    await store.listAt({ organization: "default" });
+    entered.open();
+    await release.opened;
+    return store.listExceptionOrders("default");
+  });
+  await entered.opened;
+  try {
+    const simultaneous = config.readSnapshot!(store => store.listAt({ organization: "default" }));
+    assert.equal(await pending(simultaneous, 2000), false);
+    assert.deepEqual(await simultaneous, []);
+    const settings = config.atomically(store => store.listAt({ organization: "default" }));
+    const membership = organization.atomically(store => store.members("default"));
+    try {
+      assert.ok(await pending(settings));
+      assert.ok(await pending(membership));
+    } finally {
+      release.open();
+      await Promise.all([settings, membership]);
+    }
+  } finally {
+    release.open();
+    await snapshot;
+  }
+  const entry = { scope: "organization" as const, scopeId: "default", key: "test.setting", value: "1", lock: null, version: 1, changedBy: "ada", changedAt: 1 };
+  await assert.rejects(config.readSnapshot!(() => config.put(entry)), error => isWorkspaceError(error) && error.code === "unavailable");
+  assert.equal(await config.get(entry.scope, entry.scopeId, entry.key), undefined);
+  // A nested read stays in its caller's transaction and sees its uncommitted change.
+  await config.atomically(async store => {
+    await store.put(entry);
+    const rows = await config.readSnapshot!(reader => reader.listAt({ organization: "default" }));
+    assert.equal(rows[0].key, entry.key);
+  });
+});
+
 test("postgres: concurrent organization and config transactions that cross-read each other do not deadlock", { timeout: LIMIT }, async () => {
   const { database } = await fresh();
   const organization = postgresOrganization(database);

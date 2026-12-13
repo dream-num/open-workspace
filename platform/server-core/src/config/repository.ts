@@ -60,6 +60,8 @@ export interface ConfigRepository {
   listExceptionOrders(workspaceId: string): Promise<StoredExceptionOrder[]>;
   /** Saves or updates the group exception precedence order for one setting in an organization. */
   putExceptionOrder(order: StoredExceptionOrder): Promise<void>;
+  /** A snapshot reads settings and exception order under the same locks as membership. */
+  readSnapshot?<T>(read: (store: Pick<ConfigRepository, "listAt" | "listExceptionOrders">) => Promise<T>): Promise<T>;
   /** As the other repositories' `atomically`: all of it is kept, or none. */
   atomically<T>(change: (store: ConfigRepository) => Promise<T>): Promise<T>;
 }

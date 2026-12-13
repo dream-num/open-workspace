@@ -5,7 +5,7 @@ import type { AppShellProps } from "@open-workspace/client-core/frames/places";
 import { setAppShellElement, ShellSlot, syncOuterFrameInsets } from "@open-workspace/client-core/frames/shell-store";
 import { useT } from "@open-workspace/client-core/i18n";
 import { arrangeNavigation, NAVIGATION_SEPARATOR } from "@open-workspace/client-core/navigation";
-import { AppDisplayName, appPath, useOfferedWorkspaceEntries, WorkspaceMark, type LauncherEntry } from "@open-workspace/client-core/shell";
+import { AppDisplayName, appPath, PopoverPlacement, useOfferedWorkspaceEntries, WorkspaceMark, type LauncherEntry } from "@open-workspace/client-core/shell";
 import { File, Menu, SquareSplitHorizontal, X } from "@open-workspace/client-core/ui/icons";
 
 const FILE_RAIL_COLLAPSED_KEY = "ow.slack.fileRailCollapsed";
@@ -187,9 +187,11 @@ export function AppShell({
               ))}
             </div>
             <div className="ow-slack-rail-foot">
-              {theme}
-              {apps}
-              {account}
+              <PopoverPlacement side="right" align="end" offset={21}>
+                {theme}
+                {apps}
+                {account}
+              </PopoverPlacement>
             </div>
           </nav>
         )}

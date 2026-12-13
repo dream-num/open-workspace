@@ -74,6 +74,7 @@ export { DecimalsArrowRight } from "./DecimalsArrowRight";
 export { DollarSign } from "./DollarSign";
 export { Download } from "./Download";
 export { Droplet } from "./Droplet";
+export { Ellipsis } from "./Ellipsis";
 export { EllipsisVertical } from "./EllipsisVertical";
 export { ExternalLink } from "./ExternalLink";
 export { Eye } from "./Eye";

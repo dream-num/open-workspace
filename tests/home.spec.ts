@@ -85,6 +85,18 @@ test("the drawer of a product home keeps its groups as the interface pack arrang
 
 test("the launcher opens the personal address book and its product bar opens other apps", async ({ page }) => {
   await page.goto("/");
+  if ((process.env.WORKSPACE_E2E_PACK ?? "google") === "slack") {
+    // Slack pins top hubs directly on the 70px left rail and reserves the More menu for overflow workspace tools.
+    const rail = page.getByTestId("slack-rail");
+    await rail.getByRole("link", { name: "Contacts", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "My contacts" })).toBeVisible();
+    await page.getByLabel("Apps").click();
+    await page.locator(".apps-card").getByRole("link", { name: "Groups", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Groups" })).toBeVisible();
+    await rail.getByRole("link", { name: "Drive", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Welcome to Drive" })).toBeVisible();
+    return;
+  }
   await page.getByLabel("Apps").click();
   const contacts = page.locator(".apps-card").getByRole("link", { name: "Contacts", exact: true });
   await expect(contacts).not.toHaveClass(/planned/);

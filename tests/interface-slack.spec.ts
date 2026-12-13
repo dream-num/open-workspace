@@ -69,6 +69,23 @@ test.describe("U9: Slack interface pack", () => {
     expect(metrics.inTopBarSearch).toBe(true);
     await snap(page, "01-drive-blue-light");
 
+    // Slack authentic IA: More overflow menu pops to the right of the 70px rail as a compact single-column list,
+    // omitting both rail-pinned hubs (Chat/Drive/Mail/Calendar/Meet/Contacts) and document apps (Docs/Sheets/Slides/etc.).
+    await page.getByLabel("Apps").click();
+    const morePopup = page.locator(".popover.apps .popover-items");
+    await expect(morePopup).toBeVisible();
+    const moreBox = await morePopup.boundingBox();
+    expect(moreBox).toBeTruthy();
+    expect(moreBox!.x).toBeGreaterThanOrEqual(70);
+    expect(moreBox!.width).toBeLessThanOrEqual(290);
+    await expect(morePopup.getByRole("link", { name: "Groups", exact: true })).toBeVisible();
+    await expect(morePopup.getByRole("link", { name: "Flows", exact: true })).toBeVisible();
+    await expect(morePopup.getByRole("link", { name: "Drive", exact: true })).toHaveCount(0);
+    await expect(morePopup.getByRole("link", { name: "Docs", exact: true })).toHaveCount(0);
+    await expect(morePopup.getByRole("link", { name: "Sheets", exact: true })).toHaveCount(0);
+    await expect(morePopup.getByRole("link", { name: "Slides", exact: true })).toHaveCount(0);
+    await page.keyboard.press("Escape");
+
     // S1 Chat + flat message presentation (`chat.message: "flat"`)
     await page.goto("/?pack=slack#/chat");
     await expect(page.locator(".ch-content[data-presentation-message='flat']")).toBeVisible();

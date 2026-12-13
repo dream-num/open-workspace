@@ -34,9 +34,34 @@ export const startEmpty = async ({ request }: { request: APIRequestContext }) =>
   await clearAttention(request);
 };
 
-/** Goes from Drive to a product's home page through the apps launcher. */
+const PRODUCT_ROUTES: Record<string, string> = {
+  Drive: "#/", Docs: "#/doc", "Smart Docs": "#/smartdoc", Sheets: "#/sheet", Slides: "#/slide",
+  "Smart Tables": "#/base", Whiteboard: "#/board", PDF: "#/pdf", Forms: "#/forms",
+  Chat: "#/chat", Mail: "#/mail", Calendar: "#/calendar", Meet: "#/meet", Contacts: "#/contacts",
+  Groups: "#/groups", Flows: "#/flows", Decisions: "#/decisions", Sites: "#/sites", Admin: "#/admin",
+};
+
+/** Goes from Drive to a product's home page through the active interface pack's workspace navigation. */
 export async function openProduct(page: Page, name: string) {
   await page.goto("/");
+  const rail = page.getByTestId("slack-rail");
+  if (await rail.count()) {
+    const onRail = rail.getByRole("link", { name, exact: true });
+    if (await onRail.count()) {
+      await onRail.click();
+      return;
+    }
+    await page.getByLabel("Apps").click();
+    const inMore = page.locator(".apps-card").getByRole("link", { name, exact: true });
+    if (await inMore.count()) {
+      await inMore.click();
+      return;
+    }
+    if (PRODUCT_ROUTES[name]) {
+      await page.goto(`/${PRODUCT_ROUTES[name]}`);
+      return;
+    }
+  }
   await page.getByLabel("Apps").click();
   await page.locator(".apps-card").getByRole("link", { name, exact: true }).click();
 }

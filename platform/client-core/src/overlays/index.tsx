@@ -1,6 +1,7 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { Popover as Base } from "@base-ui/react/popover";
 import { useEffect, useRef, useState, type FocusEvent, type PointerEvent, type ReactNode, type RefObject } from "react";
+import { usePopoverPlacement } from "./placement";
 
 /*
  * The layers that open over a page: popover menus and dialogs, built on Base UI, which positions them inside
@@ -44,6 +45,7 @@ export function PopoverMenu({
   align = "end", offset = 5, inset = 0, startOpen,
 }: PopoverProps) {
   const [open, setOpen] = useState(Boolean(startOpen));
+  const placement = usePopoverPlacement();
   // Callback ref state ensures Base.Portal always mounts inside the `.popover` span even on initial `startOpen=true`
   // renders (before a mutable ref would be attached), keeping scoped `.popover.apps` / `.popover.account` skin rules intact.
   const [holder, setHolder] = useState<HTMLSpanElement | null>(null);
@@ -78,9 +80,9 @@ export function PopoverMenu({
         <Base.Positioner
           className="popover-positioner"
           positionMethod="fixed"
-          side="bottom"
-          align={align}
-          sideOffset={offset}
+          side={placement.side ?? "bottom"}
+          align={placement.align ?? align}
+          sideOffset={placement.offset ?? offset}
           alignOffset={inset}
           collisionBoundary={typeof document !== "undefined" ? document.documentElement : undefined}
           collisionPadding={8}

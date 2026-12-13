@@ -3,6 +3,7 @@ import { isPanelPinned, PanelButtons, togglePanel, togglePanelPinned, useOpenPan
 import { ArrowLeft, ChevronRight, CircleHelp, ExternalLink, File, FolderClosed, FolderKanban, Grip, HardDrive, Pin, PinOff } from "./ui/icons";
 import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { ModalProps, PopoverProps } from "./overlays";
+export { PopoverPlacement, type PopoverPlacementOptions } from "./overlays/placement";
 import { isSuiteEnabled, sessionScope, useSession } from "./account";
 import { useDelegatedAdminScopes } from "./admin";
 import { administers } from "@open-workspace/core/organization";
@@ -212,10 +213,11 @@ function LauncherApps({ current }: { current: string }) {
   const menuPanels = panelApps.filter((app) => app.sidePanel?.defaultPinned === false || Boolean(app.sidePanel?.route));
   const brand = useBrand();
   const entries = useOfferedWorkspaceEntries();
+  const compactLauncher = currentPack()?.capabilities?.launcherStyle === "list";
   const tile = (entry: LauncherEntry) => entry.app
     ? <a key={entry.id} href={appPath(entry.app)} aria-current={entry.app.id === current ? "page" : undefined}
       className={entry.app.state === "planned" ? "planned" : undefined} title={entry.app.state === "planned" ? t("workspace.planned.notYet") : undefined}>
-      <ProductIcon kind={entry.app.id} size={40}/><span><AppDisplayName app={entry.app}/></span>
+      <ProductIcon kind={entry.app.id} size={compactLauncher ? 24 : 40}/><span><AppDisplayName app={entry.app}/></span>
       {entry.app.count && entry.app.state !== "planned" && <LauncherCount count={entry.app.count}/>}
     </a>
     : entry.link && <a key={entry.id} href={entry.link.href} {...(entry.link.href.startsWith("#/") ? {} : { target: "_blank", rel: "noopener noreferrer" })}>

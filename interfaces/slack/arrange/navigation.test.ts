@@ -24,14 +24,22 @@ test("Slack rail prioritizes communication & files hubs and caps primary rail en
   );
 });
 
-test("Slack launcher groups apps by category and separates organization links", () => {
+test("Slack More overflow launcher omits rail-pinned hubs and document apps, keeping overflow workspace tools and org links", () => {
   const entries: NavigationEntry[] = [
-    { id: "app:drive", type: "app", home: true, group: "files" },
     { id: "app:chat", type: "app", group: "communication" },
+    { id: "app:drive", type: "app", home: true, group: "files" },
+    { id: "app:mail", type: "app", group: "communication" },
+    { id: "app:calendar", type: "app", group: "communication" },
+    { id: "app:meet", type: "app", group: "communication" },
+    { id: "app:contacts", type: "app", group: "communication" },
+    { id: "app:doc", type: "app", makesFiles: true, group: "files" },
+    { id: "app:sheet", type: "app", makesFiles: true, group: "files" },
+    { id: "app:groups", type: "app", group: "communication" },
+    { id: "app:flows", type: "app", makesFiles: true, group: "workspace" },
     { id: "app:admin", type: "app", group: "workspace" },
     { id: "link:0", type: "link" },
   ];
   const groups = navigationGroups(placeNavigation(navigation("launcher", entries), entries).entries)
     .map((group) => group.map((entry) => entry.id));
-  assert.deepEqual(groups, [["app:chat"], ["app:drive"], ["app:admin"], ["link:0"]]);
+  assert.deepEqual(groups, [["app:groups"], ["app:flows", "app:admin"], ["link:0"]]);
 });

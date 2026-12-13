@@ -29,6 +29,8 @@ export interface InterfacePackCapabilities {
   railIconStyle?: "product" | "monochrome";
   /** Whether the pack renders persistent outer workspace chrome (`topBar` / `rail`) around routes. */
   persistentChrome?: boolean;
+  /** How the workspace apps launcher renders its entries ("grid" waffle vs "list" overflow menu for rail layouts). */
+  launcherStyle?: "grid" | "list";
 }
 
 /** One built-in color palette offered by an interface pack (`:root[data-palette="<id>"]`). */

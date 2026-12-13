@@ -25,7 +25,7 @@ const map = {
   ClipboardPaste: "content_paste", ClipboardType: ["content_paste_go", "content_paste"], Clock3: "schedule", Cloud: "cloud",
   CloudCheck: "cloud_done", CloudUpload: "cloud_upload", Columns2: ["view_column_2", "view_week"], Columns3: "view_column",
   Copy: "content_copy", CopyPlus: "file_copy", Dataset: "dataset", DecimalsArrowLeft: "decimal_decrease", DecimalsArrowRight: "decimal_increase",
-  DollarSign: "attach_money", Download: "download", Droplet: ["branding_watermark", "water_drop"], EllipsisVertical: "more_vert",
+  DollarSign: "attach_money", Download: "download", Droplet: ["branding_watermark", "water_drop"], Ellipsis: "more_horiz", EllipsisVertical: "more_vert",
   ExternalLink: "open_in_new", Eye: "visibility", EyeOff: "visibility_off", File: ["draft", "insert_drive_file"], FileArchive: "folder_zip",
   FileAudio: "audio_file", FileCode: ["code_blocks", "code"], FileImage: "image", FilePlus: "note_add", FilePlus2: "post_add",
   FileSpreadsheet: "table", FileText: "description", FileType: ["picture_as_pdf", "description"], FileUp: "upload_file", FileVideo: "video_file", Folder: "folder", FolderClosed: "folder",

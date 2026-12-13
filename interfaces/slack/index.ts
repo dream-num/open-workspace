@@ -1,4 +1,5 @@
 import { INTERFACE_CONTRACT, type InterfacePack } from "@open-workspace/client-core/interface";
+import { Ellipsis } from "@open-workspace/client-core/ui/icons";
 import { CHAT_MESSAGE_PRESENTATION } from "@open-workspace/core/interface";
 import { navigation } from "./arrange/navigation";
 import { AppShell } from "./frames/AppShell";
@@ -39,6 +40,7 @@ export const slack: InterfacePack = {
     fileFrameOwnsWorkspacePlaces: false,
     railIconStyle: "monochrome",
     persistentChrome: true,
+    launcherStyle: "list",
   },
   presentation: {
     [CHAT_MESSAGE_PRESENTATION]: "flat",
@@ -64,6 +66,7 @@ export const slack: InterfacePack = {
     style: "outlined",
     weight: 400,
     opticalSizes: [20, 24, 48],
+    resolve: (name) => (name === "Grip" ? Ellipsis : undefined),
   },
   arrange: { navigation },
 };

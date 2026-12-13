@@ -20,6 +20,7 @@ import type { EventEnvelope } from "@open-workspace/core/event";
 import { loadMediaDevice } from "./call/device";
 import { audioConstraints, canShareScreen, capture, captureSource, listDevices, videoConstraints, watchDevices, type DeviceProblem, type Devices } from "./call/devices";
 import { createLocalMedia, type LocalChoice, type LocalMedia, type LocalMediaState } from "./call/local";
+import { createRosterRefresh, stageTiles } from "./call/roster";
 import { startCallMedia, type CallMedia, type CallMediaState } from "./call/session";
 import { CALL_SLOT, keptCall } from "./call/kept";
 import { MiniCall } from "./MiniCall";
@@ -42,7 +43,7 @@ import { MeetingAgent } from "./MeetingAgent";
 import { CaptionBand, CaptionsButton, CaptionTranslationControl, useCallCaptions } from "./Captions";
 import { LIVE_TRANSLATION_BOUNDS } from "@open-workspace/core/call-translation";
 import { ActivitiesPanel, BreakoutBanner, ReactionsButton, ReactionsOverlay, useCallBreakout, useCallReactions } from "./Interaction";
-import { PresentationStage, PresentFileDialog } from "./Presentation";
+import { PresentationStage, PresentFileDialog, usePresentedFile } from "./Presentation";
 import { AgentHostActBanner, AgentMark, AgentPerson, AgentPill, AgentTile, HostingAgentControls, ListeningPill, LobbyAgent, PendingHostConfirmations, useHostingAgent, type HostingAgent } from "./AgentTile";
 import { AfterMeetingControls } from "./AfterMeeting";
 import { AgendaPanel, AgendaPill, useCallAgenda } from "./AgendaPanel";
@@ -136,11 +137,14 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
   const [liveAgentStates, setLiveAgentStates] = useState<Record<string, AgentState>>({});
   const [listeningChange, setListeningChange] = useState<string>();
   const previousListening = useRef<ListeningState[] | undefined>(undefined);
-  const refresh = useCallback(async () => {
-    if (!call || ended) return;
+  const stage = kind === "meeting" && panel !== "people" && panel !== "activities" && panel !== "host";
+  const requestedStage = useRef(stage);
+  requestedStage.current = stage;
+  const readRoster = useCallback(async () => {
+    if (!call || ended || !valid.current) return;
     try {
-      const next = await callCapability<CallSnapshot>("rtc.call.get", { call });
-      if (!valid.current) return;
+      const next = await callCapability<CallSnapshot>("rtc.call.get", { call, ...(stage && { stage }) });
+      if (!valid.current || requestedStage.current !== stage) return;
       const own = next.participants.find((person) => person.id === next.you.participant);
       if (next.call.state === "ended" || next.call.state === "failed") setEnded("meet.ended.ended");
       else if (own?.admission === "removed") setEnded("meet.ended.removed");
@@ -150,25 +154,15 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
       setLiveListening(undefined);
       setLiveAgentStates({});
       setRevision(next.call.revision);
+      return next.participants.length;
     } catch (error) {
       if (!valid.current) return;
       if (error instanceof CapabilityRefusal && ["unauthenticated", "forbidden", "not_found"].includes(error.code)) {
         setEnded("meet.ended.accessChanged"); setSnapshot(undefined); setJoined(undefined); setPanel(undefined);
       } else setProblem(errorText(error));
     }
-  }, [call, ended, joined?.admission.outcome, enter]);
-  useLiveEvents(["rtc.call.*", "rtc.participant.*", "rtc.endpoint.*", "rtc.invitation.*", "meet.listening.*", "meet.agent.*", "meet.presentation.*", "workspace.request.*"], refresh, refresh);
-  useEffect(() => {
-    if (!call || ended) return;
-    void refresh();
-    const refreshWhenVisible = () => { if (!document.hidden) void refresh(); };
-    const poll = window.setInterval(refreshWhenVisible, 3000);
-    document.addEventListener("visibilitychange", refreshWhenVisible);
-    return () => {
-      window.clearInterval(poll);
-      document.removeEventListener("visibilitychange", refreshWhenVisible);
-    };
-  }, [call, ended, refresh]);
+  }, [call, ended, joined?.admission.outcome, enter, stage]);
+  const { refresh, poll, event: rosterEvent } = useMemo(() => createRosterRefresh(readRoster), [readRoster]);
   useEffect(() => { if (ended) sessionStorage.removeItem(storageKey); }, [ended, storageKey]);
 
   // After a lost connection the same device joins again, for a new grant (RTC-034).
@@ -199,6 +193,7 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
   }, [activeCall, keptKey, kind, id]);
   // Away from its page, a room that is not in a call has nothing to keep: the shell lets go of it.
   useEffect(() => { if (keptKey && !placed && !activeCall) release(CALL_SLOT, keptKey); }, [keptKey, placed, activeCall]);
+  const presenting = usePresentedFile(kind === "meeting" ? activeCall : undefined, snapshot?.call.presenting);
   const captions = useCallCaptions(activeCall, setProblem);
   const reactions = useCallReactions(activeCall, setProblem);
   const breakout = useCallBreakout(activeCall);
@@ -217,6 +212,27 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
     if (hasTurnRelayServer(joined?.iceServers)) setRelayOnly(true);
   }, [joined?.iceServers]);
   const media = useCallMedia(ended ? undefined : joined, rejoin, refresh, onLive, relayOnly ? "relay" : "all", onAutoRelayFallback);
+  const live = media.state?.phase === "live";
+  // A listener outside the initial tiles can publish without changing admission.
+  const publishers = useMemo(() => new Set(media.state?.producers.map(p => p.participant)), [media.state?.producers]);
+  const missingPublisher = stage && live && snapshot && publishers.size > 0 &&
+    [...publishers].some(id => !snapshot.participants.some(person => person.id === id));
+  useEffect(() => { if (missingPublisher) void refresh(); }, [missingPublisher, refresh]);
+  useLiveEvents(["rtc.call.*", "rtc.participant.*", "rtc.endpoint.*", "rtc.invitation.*", "meet.listening.*", "meet.agent.*", "meet.presentation.*", "workspace.request.*"], event => {
+    if (event.type.startsWith("rtc.") && event.subject && event.subject !== call) return;
+    rosterEvent(event.type, live);
+  }, refresh);
+  useEffect(() => {
+    if (!call || ended) return;
+    void refresh();
+    const refreshWhenVisible = () => { if (!document.hidden) void refresh(); };
+    const timer = window.setInterval(() => { if (!document.hidden) poll(live); }, 3000);
+    document.addEventListener("visibilitychange", refreshWhenVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
+    };
+  }, [call, ended, refresh, poll, live]);
   const currentListening = liveListening ?? snapshot?.call.listening ?? [];
   const listeningKey = JSON.stringify(currentListening);
   const listeningTimer = useRef<number | undefined>(undefined);
@@ -388,7 +404,6 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
     </button>;
   };
   const sharing = own.screen === "on";
-  const presenting = snapshot.call.presenting;
   const isPresentingFile = Boolean(presenting && presenting.presenter.participant === snapshot.you.participant);
   const mayPresentFile = may("media.publishScreen") && !self?.stopped.screen;
   const whyNoFilePresent = !mayPresentFile ? t("meet.call.publishNotAllowed")
@@ -420,7 +435,9 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
     liveAgentStates[participant]
     ?? (hosting.agent?.participant?.id === participant ? hosting.agent.state : undefined)
     ?? hosting.agent?.agents?.find((entry) => entry.participant.id === participant)?.state;
-  const tiles = people.map((person) => {
+  const visibleCameras = state?.remote.filter(entry => entry.producer.source === "camera" && entry.track && !entry.producer.paused)
+    .map(entry => entry.producer.participant) ?? [];
+  const tiles = stageTiles(people, snapshot.you.participant, visibleCameras).map((person) => {
     // An agent publishes no video: its face is drawn here from its definition (AGH-101).
     if (person.kind === "agent") return <AgentTile key={person.id} person={person} state={agentState(person.id)} phone={phone}/>;
     const mine = person.id === snapshot.you.participant;
@@ -429,9 +446,10 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { 
     const camera = mine ? undefined : cameraOf(person.id);
     // A camera that is paused sends nothing: the person's picture stands for it, not its last frame.
     const shown = mine ? (own.suspended.includes("camera") ? undefined : own.tracks.camera) : camera?.producer.paused ? undefined : camera?.track;
+    const picture = <Avatar id={person.user.id} name={person.user.name} picture={person.user.picture} size={phone ? 64 : 96}/>;
     const selfFilter = mine ? videoFilterOf(mediaPrefs.prefs.appearanceTouchUp, mediaPrefs.prefs.lightingAdjustment) : undefined;
     return <div key={person.id} className="mc-tile" data-participant={person.user.name} data-testid="tile" data-lighting={mine && mediaPrefs.prefs.lightingAdjustment ? "on" : undefined} data-appearance={mine && mediaPrefs.prefs.appearanceTouchUp !== "off" ? mediaPrefs.prefs.appearanceTouchUp : undefined}>
-      {shown ? <Track kind="video" track={shown} mirror={mine && own.facing !== "environment"} filter={selfFilter}/> : <Avatar id={person.user.id} name={person.user.name} picture={person.user.picture} size={phone ? 64 : 96}/>}
+      {shown ? <Track kind="video" track={shown} mirror={mine && own.facing !== "environment"} filter={selfFilter} fallback={mine ? undefined : picture}/> : picture}
       {camera?.problem === "unsupported_codec" && <span className="mc-badge" role="status">{t("meet.call.trackUnsupported")}</span>}
       {known && !speaks(person.id) && <span className="mc-muted" role="img" aria-label={t("meet.call.micOff")}><MicOff size={16} filled/></span>}
       {away && <span className="mc-reconnecting" role="status">{t("meet.call.personReconnecting")}</span>}
@@ -598,6 +616,7 @@ function useCallMedia(joined: JoinAnswer | undefined, rejoin: () => Promise<{ gr
   const latest = useRef({ rejoin, onCallChanged, onLive, onIceFallback });
   latest.current = { rejoin, onCallChanged, onLive, onIceFallback };
   const call = joined?.call.id, endpoint = joined?.endpoint, grant = joined?.media.state === "ready" ? joined.grant : undefined, mediaEpoch = joined?.call.mediaEpoch;
+  const meeting = joined?.call.mode === "meeting";
   const iceServers = useRef(joined?.iceServers);
   iceServers.current = joined?.iceServers;
   const initialPolicy = useRef(iceTransportPolicy);
@@ -607,7 +626,7 @@ function useCallMedia(joined: JoinAnswer | undefined, rejoin: () => Promise<{ gr
     let active = true;
     let started: CallMedia | undefined;
     // The media engine is fetched here, when a call with media starts, and not with the page (call/device.ts).
-    void loadMediaDevice({ iceServers: iceServers.current, iceTransportPolicy: initialPolicy.current }).then((device) => {
+    void loadMediaDevice({ meeting, iceServers: iceServers.current, iceTransportPolicy: initialPolicy.current }).then((device) => {
       if (!active) return;
       started = startCallMedia({ callId: call, endpointId: endpoint, mediaEpoch, grant, device, rejoin: () => latest.current.rejoin(), onCallChanged: () => latest.current.onCallChanged(),
         onLive: (messages) => latest.current.onLive(messages), onIceFallback: () => latest.current.onIceFallback() });
@@ -618,15 +637,44 @@ function useCallMedia(joined: JoinAnswer | undefined, rejoin: () => Promise<{ gr
     window.addEventListener("pagehide", gone);
     return () => { active = false; window.removeEventListener("pagehide", gone); setSession(undefined); void started?.leave(); };
     // A grant opens one session; auto relay fallback updates the device policy in place and rejoins for a fresh grant.
-  }, [call, endpoint, grant, mediaEpoch]);
+  }, [call, endpoint, grant, mediaEpoch, meeting]);
   const subscribe = useCallback((changed: () => void) => session?.subscribe(changed) ?? (() => {}), [session]);
   const state = useSyncExternalStore<CallMediaState | undefined>(subscribe, () => session?.state(), () => undefined);
   return { session, state };
 }
 
 /** A track on the page: a video in its tile, or audio that is only heard. */
-function Track({ track, kind, mirror, attempt, sink, volume, filter, onBlocked }: { track: MediaStreamTrack; kind: "audio" | "video"; mirror?: boolean; attempt?: number; sink?: string; volume?: number; filter?: string; onBlocked?(): void }) {
+function Track({ track, kind, mirror, attempt, sink, volume, filter, fallback, onBlocked }: { fallback?: ReactNode; track: MediaStreamTrack; kind: "audio" | "video"; mirror?: boolean; attempt?: number; sink?: string; volume?: number; filter?: string; onBlocked?(): void }) {
   const element = useRef<HTMLVideoElement & HTMLAudioElement>(null);
+  const [interrupted, setInterrupted] = useState<MediaStreamTrack>();
+  const remoteCamera = !!fallback;
+  useEffect(() => {
+    const video = element.current;
+    if (!video || !remoteCamera) return;
+    // Keep the same subscribed track attached. A late frame can resume playback without reopening capture.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const waiting = () => {
+      timer ??= setTimeout(() => setInterrupted(track), 2000);
+    };
+    const ready = () => {
+      if (track.muted) return;
+      clearTimeout(timer);
+      timer = undefined;
+      setInterrupted(undefined);
+    };
+    if (track.muted) waiting();
+    track.addEventListener("mute", waiting);
+    track.addEventListener("unmute", ready);
+    video.addEventListener("waiting", waiting);
+    video.addEventListener("playing", ready);
+    return () => {
+      clearTimeout(timer);
+      track.removeEventListener("mute", waiting);
+      track.removeEventListener("unmute", ready);
+      video.removeEventListener("waiting", waiting);
+      video.removeEventListener("playing", ready);
+    };
+  }, [track, remoteCamera]);
   const blocked = useRef(onBlocked);
   blocked.current = onBlocked;
   useEffect(() => {
@@ -651,7 +699,12 @@ function Track({ track, kind, mirror, attempt, sink, volume, filter, onBlocked }
     if (kind !== "audio") return;
     void element.current?.play()?.catch((error: unknown) => { if ((error as Error)?.name === "NotAllowedError") blocked.current?.(); });
   }, [kind, track, attempt]);
-  return kind === "video" ? <video ref={element} autoPlay playsInline muted className={mirror ? "mirror" : undefined} style={filter ? { filter } : undefined}/> : <audio ref={element} autoPlay/>;
+  if (kind === "audio") return <audio ref={element} autoPlay/>;
+  const hidden = remoteCamera && interrupted === track;
+  return <>
+    <video ref={element} autoPlay playsInline muted hidden={hidden} className={mirror ? "mirror" : undefined} style={filter ? { filter } : undefined}/>
+    {hidden && fallback}
+  </>;
 }
 
 /** The browser's microphones, cameras and speakers while `active`, listed again when one is plugged in or out. */

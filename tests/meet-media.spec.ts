@@ -19,7 +19,7 @@ import { call, closeAccounts, PAGE, prepareAccounts, visit } from "./support/acc
 test.skip(process.env.WORKSPACE_TEST_EXPECT_MEDIA !== "ready",
   "Needs the media service beside the workspace: start services/media, give the workspace WORKSPACE_RTC_MEDIA_URL, and set WORKSPACE_TEST_EXPECT_MEDIA=ready.");
 // Chrome's own stand-ins for a camera and a microphone, the prompt answered, and sound a test may listen to.
-test.use({ launchOptions: { args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required"] } });
+test.use({ launchOptions: { args: ["--use-fake-device-for-media-stream=fps=30", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required"] } });
 // A call with media takes its time: two sign-ins, two joins, ICE and DTLS, and Chrome's microphone beeps once a second.
 test.setTimeout(180_000);
 
@@ -116,7 +116,16 @@ test("two people see and hear each other, share a screen, and devices open only 
     await live(member);
     expect(await captures(member)).toEqual([]);
     await plays(tile(member, "Hedy Lamarr").locator("video"));
-    await expect(tile(member, "Hedy Lamarr").locator("video")).not.toHaveClass(/mirror/);
+    const incoming = tile(member, "Hedy Lamarr").locator("video");
+    await expect(incoming).not.toHaveClass(/mirror/);
+    // A temporary receiver interruption hides stale video without releasing the remote track or the microphone.
+    await incoming.evaluate(video => video.dispatchEvent(new Event("waiting")));
+    await expect(incoming).toBeHidden();
+    await hears(member);
+    await incoming.evaluate(video => video.dispatchEvent(new Event("playing")));
+    await expect(incoming).toBeVisible();
+    await plays(incoming);
+    expect(await captures(member)).toEqual([]);
     await hears(member);
     for (const [page, version] of [[host, 1], [member, 2]] as const) {
       const versions = await page.evaluate(() => {
@@ -208,7 +217,10 @@ test("what a host stopped is silent for everyone, comes back only by the person'
     for (const page of pages) await watchCapture(page, PAGE);
     const { meeting } = await call<{ meeting: { code: string } }>(host, "meet.meeting.create", {});
     await visit(host, `#/meet/${meeting.code}`);
+    const stage = host.waitForRequest(request => request.url().endsWith("/capabilities/rtc.call.get") &&
+      request.method() === "POST" && request.postDataJSON().stage === true);
     await host.getByRole("button", { name: "Join now" }).click();
+    await stage;
     await live(host);
     await visit(member, `#/meet/${meeting.code}`);
     await member.getByRole("button", { name: "Join now" }).click();
@@ -221,7 +233,10 @@ test("what a host stopped is silent for everyone, comes back only by the person'
 
     // The host stops it: the track is gone at the media service, the page stops capturing, and both sides say so.
     const stoppedLine = member.getByText("A host turned off your microphone or camera. You can turn it on again where the call's rules allow.");
+    const full = host.waitForRequest(request => request.url().endsWith("/capabilities/rtc.call.get") &&
+      request.method() === "POST" && request.postDataJSON().stage === undefined);
     await host.getByRole("button", { name: "People", exact: true }).click();
+    await full;
     await host.getByRole("button", { name: "Turn off Ada Lovelace's microphone" }).click();
     await expect(host.locator("audio")).toHaveCount(0);
     await expect(tile(host, "Ada Lovelace").getByRole("img", { name: "Microphone off" })).toBeVisible();
@@ -373,5 +388,51 @@ test("a phone joins with its camera, turns to the other one, is turned, and come
     await expect(phone.getByRole("heading", { name: "You left the meeting" })).toBeVisible();
     await expect.poll(() => captures(phone).then((list) => list.map((entry) => entry.state))).toEqual(["ended", "ended", "ended"]);
     expect(await phone.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  } finally { await closeAccounts(pages); }
+});
+
+test("a slow main camera yields secondary tiles while speech and presentation keep playing", async ({ browser }) => {
+  const pages = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
+  const [host, viewer, second] = pages;
+  try {
+    for (const page of pages) await watchCapture(page, PAGE);
+    await shareTestTab(host);
+    const { meeting } = await call<{ meeting: { code: string } }>(host, "meet.meeting.create", { access: "trusted" });
+    for (const page of pages) {
+      await visit(page, `#/meet/${meeting.code}`);
+      await page.getByRole("button", { name: "Join now" }).click();
+      await expect(page.getByTestId("tile")).toHaveCount(pages.indexOf(page) + 1);
+      await live(page);
+    }
+    await control(host, "Turn on microphone").click();
+    await control(host, "Turn on camera").click();
+    const primary = tile(viewer, "Hedy Lamarr").locator("video");
+    const secondary = tile(viewer, "Grace Hopper").locator("video");
+    await plays(primary);
+    await control(second, "Turn on camera").click();
+    await plays(secondary);
+    await control(host, "Present").click();
+    const screen = viewer.getByTestId("screen").locator("video");
+    await plays(screen);
+    await expect.poll(() => primary.evaluate((video: HTMLVideoElement) => video.videoHeight)).toBe(720);
+    await hears(viewer);
+    const cameras = await made(second);
+    // Change the real synthetic source cadence. The receiving browser samples its own native counters.
+    const cadence = (fps: number) => host.evaluate(async rate => {
+      const tracks = (window as unknown as { recorded: Recorded }).recorded.flatMap(item => item.tracks);
+      const camera = tracks.find(track => track.kind === "video" && track.readyState === "live")!;
+      await camera.applyConstraints({ width: 1280, height: 720, frameRate: { max: rate, ideal: rate } });
+    }, fps);
+    await cadence(5);
+    await expect(secondary).toHaveCount(0, { timeout: 15_000 });
+    await expect(tile(viewer, "Grace Hopper")).toBeVisible();
+    await plays(primary);
+    await plays(screen);
+    await hears(viewer);
+    await cadence(30);
+    await plays(secondary);
+    await plays(screen);
+    expect(await made(second)).toEqual(cameras);
+    expect(await captures(viewer)).toEqual([]);
   } finally { await closeAccounts(pages); }
 });

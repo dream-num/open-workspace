@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ProducerView, TrackSource } from "@open-workspace/core/call";
+import { CALL_DEFAULTS, type ProducerView, type TrackSource } from "@open-workspace/core/call";
 import type { SignalingChange, SignalingError, SignalingSnapshot } from "@open-workspace/core/call-signaling";
 import type { MediaRtpCapabilities } from "@open-workspace/core/media-service";
 import { startCallMedia, type CallMediaOptions, type MediaDevice } from "./session.ts";
@@ -436,4 +436,76 @@ test("a device whose network changed restarts ICE in place with fresh TURN crede
   await new Promise((resolve) => setTimeout(resolve, 10));
   await settled();
   assert.equal(server.opened.length, opened + 2);
+});
+
+test("100 muted publishers cost no new audio consumers until they speak", async () => {
+  const tracks = Array.from({ length: 100 }, (_, i) => ({ ...producer("mic-" + i, "microphone", "seat-" + i), paused: true }));
+  const server = call(tracks);
+  const media = start(server, { device: deviceOf().device });
+  await settled();
+  assert.equal(media.state().remote.length, 100);
+  assert.deepEqual(server.asked.filter(entry => entry.startsWith("consumer.")), []);
+  const active = { ...tracks[42], paused: false };
+  server.say({ type: "producer.changed", producer: active });
+  await settled();
+  server.say({ type: "producer.changed", producer: tracks[42] }, { type: "producer.changed", producer: active });
+  await settled();
+  assert.deepEqual(server.asked.filter(entry => entry.startsWith("consumer.")), ["consumer.create mic-42", "consumer.resume c-mic-42"]);
+  await media.leave();
+});
+
+test("a camera leaving a full grid admits the next camera without disturbing the screen", async () => {
+  const cameras = Array.from({ length: CALL_DEFAULTS.videos + 2 }, (_, i) => producer("cam-" + i, "camera", "seat-" + i));
+  const server = call([...cameras, producer("slides", "screen")]);
+  const media = start(server, { device: deviceOf().device });
+  await settled();
+  const playing = () => media.state().remote.filter(entry => entry.track).map(entry => entry.producer.id);
+  assert.deepEqual(playing(), [...cameras.slice(0, -2).map(entry => entry.id), "slides"]);
+  const before = playing();
+  server.say({ type: "producer.changed", producer: { ...cameras[2], paused: true } });
+  await settled();
+  server.say({ type: "producer.changed", producer: cameras[2] });
+  await settled();
+  assert.deepEqual(playing(), before);
+  assert.equal(server.asked.filter(entry => entry === "consumer.create cam-2").length, 1);
+  server.say({ type: "producer.removed", producer: cameras[0].id, reason: "closed" });
+  await settled();
+  assert.deepEqual(playing(), [...cameras.slice(1, -1).map(entry => entry.id), "slides"]);
+  const waiting = cameras.at(-1)!;
+  server.say({ type: "producer.changed", producer: { ...waiting, paused: true } });
+  server.say({ type: "producer.removed", producer: cameras[1].id, reason: "closed" });
+  await settled();
+  assert.ok(!playing().includes(waiting.id));
+  server.say({ type: "producer.changed", producer: waiting });
+  await settled();
+  assert.ok(playing().includes(waiting.id));
+  assert.equal(server.asked.filter(entry => entry === "consumer.create slides").length, 1);
+  await media.leave();
+});
+
+test("a gallery hold shows the avatar and returns the original track without signaling or hiding shared content", async () => {
+  const server = call([producer("mic", "microphone"), producer("cam", "camera"), producer("slides", "screen")]);
+  const { device } = deviceOf();
+  const receive = device.recvTransport;
+  let refresh: (() => void) | undefined, held = false;
+  device.recvTransport = (description, handlers) => {
+    refresh = handlers.galleryChanged;
+    const transport = receive(description, handlers);
+    return { ...transport, async consume(consumer) {
+      const made = await transport.consume(consumer);
+      return { ...made, held: () => consumer.source === "camera" && held };
+    } };
+  };
+  const media = start(server, { device });
+  await settled();
+  const before = media.state().remote.map(row => row.track);
+  const requests = server.asked.length;
+  held = true;
+  refresh!();
+  assert.deepEqual(media.state().remote.map(row => row.track), [before[0], undefined, before[2]]);
+  held = false;
+  refresh!();
+  assert.equal(media.state().remote[1].track, before[1]);
+  assert.equal(server.asked.length, requests);
+  await media.leave();
 });

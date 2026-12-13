@@ -5,6 +5,7 @@ import type { types } from "mediasoup-client";
 import type { ProducerView, TrackSource } from "@open-workspace/core/call";
 import { supportedCodecs, type SignalingSnapshot } from "@open-workspace/core/call-signaling";
 import type { MediaDtlsParameters, MediaRtpCapabilities, MediaRtpParameters } from "@open-workspace/core/media-service";
+import { cameraProfile } from "./camera-layers.ts";
 import { loadMediaDevice, type MediaEngine } from "./device.ts";
 import { startCallMedia } from "./session.ts";
 import type { Signaling, SignalingOptions } from "./signaling.ts";
@@ -52,6 +53,26 @@ const consumerOf = (codecMimeType: string, producer: string, source: TrackSource
   return { id: remote.id, producer, participant: "p-bob", endpoint: "bob-desk", source, kind: remote.kind, rtpParameters: remote.rtpParameters as unknown as MediaRtpParameters, paused: true as const };
 };
 const settled = async () => { for (let turn = 0; turn < 60; turn++) await new Promise((resolve) => setImmediate(resolve)); };
+
+test("only supported HD cameras send a thumbnail alongside the main encoding", () => {
+  const hd = { width: 1280, height: 720 };
+  const vp8 = { kind: "video" as const, mimeType: "video/VP8", preferredPayloadType: 96, clockRate: 90000 };
+  const h264 = { ...vp8, mimeType: "video/H264", preferredPayloadType: 102, parameters: { "packetization-mode": 1, "profile-level-id": "42e01f" } };
+  const codecs = [vp8, h264];
+  const selected = cameraProfile("camera", "Chrome111", codecs, hd, 8);
+  assert.equal(selected?.codec, h264);
+  assert.equal(selected?.codecOptions.videoGoogleStartBitrate, 1500);
+  assert.equal(selected?.encodings[1].maxBitrate, 1_500_000);
+  assert.equal(cameraProfile("camera", "Chrome111", [vp8], hd, 8)?.encodings[1].maxBitrate, 2_500_000);
+  assert.deepEqual(selected?.encodings.map(layer => layer.scaleResolutionDownBy), [8, 1]);
+  assert.deepEqual(selected?.encodings.map(layer => layer.maxFramerate), [5, 30]);
+  assert.equal(cameraProfile("camera", "Chrome111", [vp8], hd, 8)?.codec, vp8);
+  assert.equal(cameraProfile("camera", "Chrome111", [{ ...h264, parameters: {} }], hd, 8), undefined);
+  assert.equal(cameraProfile("camera", "Chrome111", codecs, hd, 4), undefined);
+  assert.equal(cameraProfile("camera", "Chrome111", codecs, { ...hd, height: 360 }, 8), undefined);
+  assert.equal(cameraProfile("screen", "Chrome111", codecs, hd, 8), undefined);
+  assert.equal(cameraProfile("camera", "Safari12", codecs, hd, 8), undefined);
+});
 
 test("without an engine for the browser there is no device, and the page does not pretend to have one", async () => {
   // Node has no WebRTC, as a browser without it: the engine is not even fetched.

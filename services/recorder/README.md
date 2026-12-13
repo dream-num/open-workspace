@@ -4,6 +4,10 @@ The optional service that writes calls' recordings ([requirements](../../docs/re
 
 The workspace decides who may record, which tracks, and where they may be sent ([modules/recording](../../modules/recording/DESIGN.md)); it keeps the recording's manifest and copies the finished files into its own store. This service keeps nothing once the workspace discarded a session.
 
+## Local broadcast rehearsal
+
+The [Meet drill](../../tests/perf/meet-cluster.md#three-local-profiles) uses a separate [in-memory HLS window](live-window.ts) for synthetic browser output. It retains up to twelve complete fragments, one pending fragment and the initialization data. A discontinuity or closure discards the window. The injected [edge cache](live-edge.ts) shares one upstream fetch per part, advances with the window and discards all cached objects on closure. Each test program has its own cache. Only the loopback test harness exposes these bytes. The recorder service has no new endpoint or deployment requirement.
+
 ## Install from a tarball
 
 From a checkout with the workspace's development dependencies installed, build the recorder package on its own:

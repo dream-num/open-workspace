@@ -80,11 +80,16 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: a host lo
   const call = (await join(host)).join.call.id;
   await join(cohost);
   await join(member);
+  assert.equal((await app.capability("rtc.call.get", { call, stage: true }, outsider)).status, 404);
+  assert.deepEqual(await ok("rtc.call.get", { call, stage: true }, member), await ok("rtc.call.get", { call }, member));
   const hand = async (who: Headers, raised: boolean) => {
     const { participant } = await ok("rtc.participant.hand", { call, raised }, who);
     return { user: participant.user.id as string, revision: participant.handRevision as number };
   };
+  const revision = async () => (await ok("rtc.call.get", { call }, host)).call.revision;
+  const beforeRaise = await revision();
   const first = await hand(member, true);
+  assert.equal(await revision(), beforeRaise + 1, "the signaling watcher sees the raised hand");
   await join(member, { mode: "listen" });
   const afterJoin = await ok("rtc.call.get", { call }, member);
   const current = afterJoin.participants.find((p: { user: { id: string } }) => p.user.id === first.user);
@@ -118,4 +123,5 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: a host lo
     .map((p: { user: { id: string }; handRevision: number }) => ({ user: p.user.id, revision: p.handRevision }));
   assert.deepEqual(remaining.map((p: { user: string }) => p.user).sort(), ["Co-host", "Host"]);
   assert.deepEqual(await ok("rtc.hand.lower", { call, hands: remaining }, host), { lowered: 2 });
+  assert.equal(await revision(), finalRoster.call.revision + 1, "the watcher sees one change for the whole batch");
 });

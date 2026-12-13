@@ -126,6 +126,11 @@ export async function mediaStandIn(context: TestContext, secret: string, network
 
   let entryPort = 45_000;
   const methods: Record<MediaRpcMethod, (request: Record<string, unknown>) => unknown> = {
+    "pipe.offer": () => { throw new Refusal("forbidden", "No cascade configured."); },
+    "pipe.connect": () => { throw new Refusal("forbidden", "No cascade configured."); },
+    "pipe.export": () => { throw new Refusal("forbidden", "No cascade configured."); },
+    "pipe.import": () => { throw new Refusal("forbidden", "No cascade configured."); },
+    "pipe.detach": () => { throw new Refusal("forbidden", "No cascade configured."); },
     "node.describe": () => ({ protocol: MEDIA_RPC.version, nodeId: "stand-in", bootId, engine: { name: "stand-in", version: "0" }, rooms: rooms.size, consumers: 0, capacity: { workers: 1, consumersPerWorker: 500 },
       ...(network !== undefined ? { leases: true, network } : {}), ...(exitAddresses.length ? { exits: { addresses: [...exitAddresses] }, entries: { addresses: [...exitAddresses] } } : {}) }),
     "room.create": (request) => once(request, "room.create", () => {

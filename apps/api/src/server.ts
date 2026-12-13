@@ -100,6 +100,7 @@ import { ORGANIZATION_REPOSITORY } from "@open-workspace/organization-server/rep
 import { COLLABORATION_STORAGE } from "@open-workspace/office-server/storage";
 import { serveCapabilities, statusOf } from "@open-workspace/protocol-http";
 import { createResultStore, loadInstructions, mcpSkills, resultCapabilities, serveTools, skillCapabilities } from "@open-workspace/protocol-mcp";
+import { clusterMediaNodes, RTC_MEDIA_NODES } from "@open-workspace/rtc-server/media-cluster";
 import { RTC_REPOSITORY } from "@open-workspace/rtc-server/repository";
 import { JOIN_GRANT_USES } from "@open-workspace/server-core/call-permissions";
 import { CALL_VOICE_SESSIONS } from "@open-workspace/server-core/call-agents";
@@ -573,6 +574,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(AUDIT_LOG, database.work.audit)
     .bind(JOIN_GRANT_USES, database.work.idempotency)
     .bind(RTC_REPOSITORY, database.rtc)
+    .bind(RTC_MEDIA_NODES, clusterMediaNodes(cluster, config.node))
     .bind(CAPABILITIES, registry)
     .bind(FILES_REPOSITORY, database.files)
     .bind(OUTSIDE_TRANSPORT, outside)

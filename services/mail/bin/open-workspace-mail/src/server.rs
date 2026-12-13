@@ -14,7 +14,7 @@ use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use base64::Engine;
 use bytes::Bytes;
 use chrono::Utc;
-use futures_util::stream;
+use futures_util::{stream, StreamExt};
 use open_workspace_mail_cluster::ClusterBus;
 use open_workspace_mail_imap::{MailboxSignal, SubmissionSink};
 use open_workspace_mail_mime::{build_rfc5322, BuildMessageInput, MimeLimits};
@@ -46,7 +46,7 @@ use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 use subtle::ConstantTimeEq;
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::{broadcast, mpsc, watch};
 
 const MAX_BLOB_UPLOAD_BYTES: usize = 52 * 1024 * 1024;
 
@@ -160,6 +160,7 @@ pub struct AppState {
     pub smtp_in: Arc<SmtpInServer>,
     pub cluster: Option<ClusterBus>,
     pub signal_tx: broadcast::Sender<MailboxSignal>,
+    pub shutdown: watch::Receiver<bool>,
     pub wake_tx: mpsc::Sender<()>,
     pub mime_limits: MimeLimits,
 }
@@ -1678,7 +1679,13 @@ async fn sse_events(
         },
     );
 
-    Ok(Sse::new(sse_stream).keep_alive(
+    // Graceful HTTP shutdown waits for every response body. Subscribers
+    // may stay connected until this daemon exits, even on an idle mailbox.
+    let mut shutdown = state.shutdown.clone();
+    let events = sse_stream.take_until(async move {
+        let _ = shutdown.wait_for(|stopping| *stopping).await;
+    });
+    Ok(Sse::new(events).keep_alive(
         KeepAlive::new()
             .interval(Duration::from_secs(15))
             .text("keepalive"),

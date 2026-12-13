@@ -417,6 +417,7 @@ async fn run_service(args: CliArgs) -> Result<(), MailError> {
         smtp_in,
         cluster: cluster_bus.clone(),
         signal_tx,
+        shutdown: shutdown_rx.clone(),
         wake_tx,
         mime_limits: MimeLimits::default(),
     });

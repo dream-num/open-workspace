@@ -525,21 +525,7 @@ async fn uds_daemon_serves_full_internal_v1_and_shuts_down_gracefully() {
     let _ = connect_uds(&sock_path).await;
 
     // 7. Graceful SIGTERM shutdown.
-    #[cfg(unix)]
-    unsafe {
-        extern "C" {
-            fn kill(pid: i32, sig: i32) -> i32;
-        }
-        let _ = kill(child.id() as i32, 15);
-    }
-    #[cfg(not(unix))]
-    let _ = child.kill();
-
-    let status = tokio::task::spawn_blocking(move || child.wait())
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(status.success(), "daemon did not exit cleanly: {status:?}");
+    assert_graceful_shutdown(&mut child).await;
     assert!(
         !sock_path.exists(),
         "UDS socket should be cleaned up on shutdown"
@@ -678,6 +664,37 @@ async fn http_endpoint_serves_healthz_and_sse_events() {
         "expected SSE arrived/modseq event, got: {collected}"
     );
 
-    let _ = child.kill();
-    let _ = child.wait();
+    // Keep the subscriber connected while the server drains.
+    #[cfg(unix)]
+    assert_graceful_shutdown(&mut child).await;
+    #[cfg(not(unix))]
+    {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+
+#[cfg(unix)]
+async fn assert_graceful_shutdown(child: &mut std::process::Child) {
+    unsafe {
+        extern "C" {
+            fn kill(pid: i32, sig: i32) -> i32;
+        }
+        assert_eq!(kill(child.id() as i32, 15), 0);
+    }
+    let result = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                return status;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await;
+    let Ok(status) = result else {
+        let _ = child.kill();
+        let _ = child.wait();
+        panic!("daemon did not drain within 10 seconds of SIGTERM");
+    };
+    assert!(status.success(), "daemon did not exit cleanly: {status:?}");
 }

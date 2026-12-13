@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { FlowDocument } from "@open-workspace/automation-contracts";
 import {
-  CONNECTIONS_PAGE, connectorCalls, connectorEvents, connectorOperations, findSearchPreset, SIGNED_IN_ROUTE, VERIFIED_SEARCH_PRESETS,
+  CONNECTIONS_PAGE, connectorCalls, connectorEvents, connectorOperations, findSearchPreset, mcpProviders, SIGNED_IN_ROUTE, VERIFIED_SEARCH_PRESETS,
   type ConnectorConnectionView, type ConnectorKind, type ConnectorOperation, type ConnectorSignIn, type ConnectorView,
   type DescriptionDiffLine, type OfferedConnector, type OrganizationUsers, type PreviousApprovedOperation,
   type SchemaFieldChange, type ToolInjectionScan, type UsableOperation,
@@ -308,6 +308,7 @@ export interface ConnectorsOptions {
 }
 
 type Allowing = { allow?: string[]; disallow?: string[]; acknowledgeInjectionRisk?: boolean };
+type SignInInput = ConnectorSignIn | { kind: "oauth"; clientId?: undefined; scope?: string };
 type ConnectorInput = {
   kind?: ConnectorKind;
   category?: OutsideConnectionCategory;
@@ -317,7 +318,7 @@ type ConnectorInput = {
   crm?: CrmConnectorConfig;
   code?: CodeConnectorConfig;
   apiKey?: string;
-  name?: string; description?: string | null; address?: string; signIn?: ConnectorSignIn; clientSecret?: string | null;
+  name?: string; description?: string | null; address?: string; signIn?: SignInInput; clientSecret?: string | null;
   timeoutMs?: number | null;
   audience?: Partial<Connector["audience"]>; data?: Partial<Connector["data"]>; enabled?: boolean;
 } & Allowing;
@@ -1317,7 +1318,7 @@ export function startConnectors(options: ConnectorsOptions) {
     const trimmed = raw.trim();
     return trimmed || undefined;
   }
-  function checkedSignIn(signIn: ConnectorSignIn): ConnectorSignIn {
+  function checkedSignIn(signIn: SignInInput): ConnectorSignIn {
     if (signIn.kind === "oauth") {
       if (!signIn.clientId?.trim()) throw new WorkspaceError("invalid_input", "An OAuth connector needs clientId: the client the service registered for this workspace.");
       return { kind: "oauth", clientId: signIn.clientId.trim(), ...(signIn.scope?.trim() ? { scope: signIn.scope.trim() } : {}) };
@@ -1329,7 +1330,7 @@ export function startConnectors(options: ConnectorsOptions) {
     return { kind: "none" };
   }
   /** Reads the tools of a server being added, as nobody, or with the key a person adding their own server gives. */
-  async function firstTools(address: string, signIn: ConnectorSignIn, key?: string): Promise<ListedTool[] | undefined> {
+  async function firstTools(address: string, signIn: SignInInput, key?: string): Promise<ListedTool[] | undefined> {
     const shown: Presented = key ? { header: signIn.kind === "key" && signIn.header ? signIn.header : "authorization", value: signIn.kind === "key" && signIn.header ? key : `Bearer ${key}` } : undefined;
     try {
       return await mcp.tools(address, shown);
@@ -1389,7 +1390,13 @@ export function startConnectors(options: ConnectorsOptions) {
         : (safeApiKey || safePersonalKey)
           ? { kind: "key", ...(input.crm?.authHeader ? { header: input.crm.authHeader } : {}) }
           : { kind: "none" };
-    const signIn = checkedSignIn(input.signIn ?? defaultSignIn);
+    const requested = input.signIn ?? defaultSignIn;
+    const register = kind === "mcp" && !preset && requested.kind === "oauth" && requested.clientId === undefined
+      && mcpProviders.some(provider => provider.address === address && provider.registrationOrigin);
+    if (register && (safeClientSecret || safeApiKey || safePersonalKey)) {
+      throw new WorkspaceError("invalid_input", "Automatic OAuth registration takes no credentials.");
+    }
+    const configured = register ? undefined : checkedSignIn(requested);
     const at = now();
     let listed: ListedTool[] | undefined;
     let initialOps: ConnectorOperation[];
@@ -1457,7 +1464,7 @@ export function startConnectors(options: ConnectorsOptions) {
       }
     } else {
       const providedKey = own ? (input.key ?? input.apiKey) : input.apiKey;
-      listed = await firstTools(address, signIn, providedKey).catch((error) => {
+      listed = await firstTools(address, configured ?? requested, providedKey).catch((error) => {
         if (preset) return undefined;
         throw error;
       });
@@ -1486,6 +1493,10 @@ export function startConnectors(options: ConnectorsOptions) {
     const { operations, acknowledgedFlagged } = requestedAllow.length
       ? decided(initialOps, { allow: requestedAllow, acknowledgeInjectionRisk: input.acknowledgeInjectionRisk }, context.actor.id)
       : { operations: initialOps, acknowledgedFlagged: [] };
+    // Defer remote registration until the catalog and the requested approvals have passed validation.
+    const signIn = configured ?? checkedSignIn({
+      ...requested, kind: "oauth", clientId: await mcp.registerPublicClient(address, redirectUrl()),
+    });
     const connectorId = `ct${randomBytes(6).toString("hex")}`;
     await recordInjectionAcknowledgment(context, connectorId, name, acknowledgedFlagged);
     const clientSecretRef = safeClientSecret && signIn.kind === "oauth" ? await secrets.write(safeClientSecret) : undefined;

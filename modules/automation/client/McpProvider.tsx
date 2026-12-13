@@ -1,22 +1,31 @@
-import { SIGNED_IN_ROUTE } from "@open-workspace/automation-contracts/connectors";
+import { useState } from "react";
+import { mcpProviders, SIGNED_IN_ROUTE } from "@open-workspace/automation-contracts/connectors";
 import { useT } from "@open-workspace/client-core/i18n";
 
-// Only addresses are shared. Each deployment registers its own OAuth client.
-const providers = [
-  { name: "GitHub", address: "https://api.githubcopilot.com/mcp/" },
-  { name: "Salesforce", address: "https://api.salesforce.com/platform/mcp/v1/platform/sobject-reads" },
-  { name: "HubSpot", address: "https://mcp.hubspot.com" },
-];
+/** An edited address or a custom server always requires explicit client details. */
+export function useMcpRegistration(provider: string, address: string) {
+  const t = useT();
+  const [manual, setManual] = useState(false);
+  const available = mcpProviders.some(item => item.name === provider && item.address === address.trim() && item.registrationOrigin);
+  return {
+    automatic: available && !manual,
+    reset: () => setManual(false),
+    choice: available && <label className="fl-conn-check">
+      <input type="checkbox" checked={!manual} onChange={event => setManual(!event.target.checked)}/>
+      {t("flows.connectors.autoRegister")}
+    </label>,
+  };
+}
 
 export function McpProvider({ value, onSelect }: { value: string; onSelect(name: string, address: string): void }) {
   const t = useT();
   return <label className="fl-conn-field">{t("flows.connectors.provider")}
     <select value={value} onChange={event => {
-      const provider = providers.find(item => item.name === event.target.value);
+      const provider = mcpProviders.find(item => item.name === event.target.value);
       onSelect(provider?.name ?? "", provider?.address ?? "");
     }}>
       <option value="">{t("flows.connectors.customServer")}</option>
-      {providers.map(provider => <option key={provider.name}>{provider.name}</option>)}
+      {mcpProviders.map(provider => <option key={provider.name}>{provider.name}</option>)}
     </select>
   </label>;
 }

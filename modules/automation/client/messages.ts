@@ -701,6 +701,7 @@ export default {
   "flows.connectors.mcpDetails": "MCP server details",
   "flows.connectors.cardField": "{field} · reported by the agent",
   "flows.connectors.description": "Description",
+  "flows.connectors.autoRegister": "Register an OAuth client automatically with this service",
   "flows.connectors.provider": "Provider",
   "flows.connectors.version": "Version",
   "flows.connectors.skills": "Skills",

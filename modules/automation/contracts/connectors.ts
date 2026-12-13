@@ -18,6 +18,21 @@ import {
  * any of it: a secret is only said to be set.
  */
 
+/** Only these exact MCP addresses may request a public client from the listed registration origin. */
+export const mcpProviders: readonly { name: string; address: string; registrationOrigin?: string }[] = [
+  { name: "Asana", address: "https://mcp.asana.com/v2" },
+  { name: "Atlassian (Jira, Confluence)", address: "https://mcp.atlassian.com/v2/mcp", registrationOrigin: "https://auth.atlassian.com" },
+  { name: "GitHub", address: "https://api.githubcopilot.com/mcp/" },
+  { name: "HubSpot", address: "https://mcp.hubspot.com" },
+  { name: "Intercom", address: "https://mcp.intercom.com/mcp", registrationOrigin: "https://mcp.intercom.com" },
+  { name: "Linear", address: "https://mcp.linear.app/mcp", registrationOrigin: "https://mcp.linear.app" },
+  { name: "monday.com", address: "https://mcp.monday.com/mcp", registrationOrigin: "https://auth.monday.com" },
+  { name: "Notion", address: "https://mcp.notion.com/mcp", registrationOrigin: "https://mcp.notion.com" },
+  { name: "Salesforce", address: "https://api.salesforce.com/platform/mcp/v1/platform/sobject-reads" },
+  { name: "Sentry", address: "https://mcp.sentry.dev/mcp", registrationOrigin: "https://mcp.sentry.dev" },
+  { name: "Stripe", address: "https://mcp.stripe.com/", registrationOrigin: "https://access.stripe.com" },
+];
+
 /** How a person, or an administrator for the organization, signs in to the service behind a connector. */
 export const connectorSignIns = ["oauth", "key", "none"] as const;
 export type ConnectorSignInKind = (typeof connectorSignIns)[number];

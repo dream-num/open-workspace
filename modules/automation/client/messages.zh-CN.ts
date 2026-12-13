@@ -778,6 +778,7 @@ export default {
   "flows.connectors.mcpDetails": "MCP 服务器详情",
   "flows.connectors.cardField": "{field} · 由智能体提供",
   "flows.connectors.description": "说明",
+  "flows.connectors.autoRegister": "自动向此服务注册 OAuth 客户端",
   "flows.connectors.provider": "提供方",
   "flows.connectors.version": "版本",
   "flows.connectors.skills": "技能",

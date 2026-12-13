@@ -10,7 +10,7 @@ import type { ConnectionUsageSummary, OutboundWorkspaceContentMode, SearchPreset
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import type { AdminPageProps } from "@open-workspace/client-core/admin";
-import { McpProvider, RedirectUri } from "./McpProvider";
+import { McpProvider, RedirectUri, useMcpRegistration } from "./McpProvider";
 import { ConnectorPage } from "./ConnectorPage";
 import { catalogHref, ConnectorCatalog, connectorHref } from "./ConnectorCatalog";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
@@ -426,7 +426,10 @@ function ConnectorForm({ connector, preset, onClose, onDone, onAuthorize }: { co
   const [allowed, setAllowed] = useState<string[]>(connector?.operations.filter((operation) => operation.state === "allowed").map((operation) => operation.name) ?? []);
   const [ackRisk, setAckRisk] = useState(false);
   const [enabled, setEnabled] = useState(connector?.enabled ?? true);
+  const registration = useMcpRegistration(provider, address);
+  const automatic = canAuthorize && kind === "oauth" && registration.automatic;
   const selectProvider = (value: string, url: string) => {
+    registration.reset();
     setProvider(value);
     setName(value);
     setAddress(url);
@@ -455,7 +458,7 @@ function ConnectorForm({ connector, preset, onClose, onDone, onAuthorize }: { co
     }
     const parsedCap = monthlyCallLimitText.trim() ? Number(monthlyCallLimitText.trim()) : undefined;
     const trimmedHeader = keyHeader.trim();
-    const signIn = kind === "oauth"
+    const signIn = kind === "oauth" && !automatic
       ? { kind, clientId: clientId.trim(), ...(scope.trim() ? { scope: scope.trim() } : {}) }
       : kind === "key" && trimmedHeader
         ? { kind, header: trimmedHeader }
@@ -471,7 +474,7 @@ function ConnectorForm({ connector, preset, onClose, onDone, onAuthorize }: { co
       outboundWorkspaceContent,
       ...(parsedCap !== undefined && Number.isInteger(parsedCap) && parsedCap > 0 ? { monthlyCallLimit: parsedCap } : connector ? { monthlyCallLimit: null } : {}),
       enabled: authorize || enabled,
-      ...(kind === "oauth" && clientSecret.trim() ? { clientSecret: clientSecret.trim() } : {}),
+      ...(kind === "oauth" && !automatic && clientSecret.trim() ? { clientSecret: clientSecret.trim() } : {}),
       ...(kind === "key" && apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
     };
     if (!connector) {
@@ -487,7 +490,7 @@ function ConnectorForm({ connector, preset, onClose, onDone, onAuthorize }: { co
     onDone();
   };
   return <Dialog title={connector ? t("flows.connections.editTitle", { name: connector.name }) : t("flows.connectors.addConnector")} action={connector ? t("flows.connections.save") : t(authorize ? "flows.connectors.addAndSignIn" : "flows.connectors.add")}
-    disabled={!address.trim() || ((protocol === "mcp" || protocol === "http") && (!name.trim() || (kind === "oauth" && !clientId.trim()))) || (newlyAllowedFlagged.length > 0 && !ackRisk)} onClose={onClose} onSubmit={submit}>
+    disabled={!address.trim() || ((protocol === "mcp" || protocol === "http") && (!name.trim() || (kind === "oauth" && !automatic && !clientId.trim()))) || (newlyAllowedFlagged.length > 0 && !ackRisk)} onClose={onClose} onSubmit={submit}>
     {!connector && <>
       <label className="fl-conn-field">{t("flows.connectors.kind")}<select value={protocol} onChange={event => { if (provider) selectProvider("", ""); setProtocol(event.target.value as typeof protocol); }}>
         <option value="mcp">{t("flows.connectors.mcp")}</option>
@@ -514,8 +517,9 @@ function ConnectorForm({ connector, preset, onClose, onDone, onAuthorize }: { co
       {!connector && <label className="fl-conn-field">{t("flows.connectors.orgApiKey")}<input type="password" autoComplete="off" value={apiKey} onChange={(event) => setApiKey(event.target.value)}/></label>}
     </div>}
     {authorize && <p>{t("flows.connectors.teamHint")}</p>}
-    {kind === "oauth" && protocol === "mcp" && <RedirectUri/>}
-    {kind === "oauth" && <div className="fl-conn-fields">
+    {kind === "oauth" && canAuthorize && registration.choice}
+    {kind === "oauth" && !automatic && protocol === "mcp" && <RedirectUri/>}
+    {kind === "oauth" && !automatic && <div className="fl-conn-fields">
       <label className="fl-conn-field">{t("flows.connections.clientId")}<input value={clientId} onChange={(event) => setClientId(event.target.value)}/></label>
       <label className="fl-conn-field">{t("flows.connections.scope")}<input value={scope} onChange={(event) => setScope(event.target.value)}/></label>
       <label className="fl-conn-field">{t("flows.connections.clientSecret")}<input type="password" autoComplete="off" value={clientSecret} onChange={(event) => setClientSecret(event.target.value)}/></label>

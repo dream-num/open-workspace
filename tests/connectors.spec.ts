@@ -120,6 +120,26 @@ test.describe("Connections for people and agents", () => {
       await page.getByRole("button", { name: "Add a connector" }).click();
       const adding = page.getByRole("dialog", { name: "Add a connector" });
       const provider = adding.getByRole("combobox", { name: /^Provider/ });
+      const automatic = adding.getByRole("checkbox", { name: /Register an OAuth client automatically/ });
+      for (const name of ["Atlassian (Jira, Confluence)", "Intercom", "Linear", "monday.com", "Sentry", "Stripe", "Notion"]) {
+        await provider.selectOption(name);
+        await expect(automatic).toBeChecked();
+        await expect(adding.getByLabel("Client ID")).toHaveCount(0);
+        await expect(adding.getByRole("button", { name: "Add and sign in" })).toBeEnabled();
+      }
+      await expect(adding.getByLabel("MCP server address")).toHaveValue("https://mcp.notion.com/mcp");
+      await info.attach("automatic-registration", { body: await adding.screenshot(), contentType: "image/png" });
+      await automatic.uncheck();
+      await expect(adding.getByLabel("Client ID")).toBeVisible();
+      await expect(adding.getByRole("button", { name: "Add and sign in" })).toBeDisabled();
+      await provider.selectOption("Linear");
+      await expect(automatic).toBeChecked();
+      await adding.getByLabel("MCP server address").fill(service.mcp);
+      await expect(automatic).toHaveCount(0);
+      await expect(adding.getByRole("button", { name: "Add and sign in" })).toBeDisabled();
+      await provider.selectOption("Asana");
+      await expect(adding.getByLabel("MCP server address")).toHaveValue("https://mcp.asana.com/v2");
+      await expect(adding.getByLabel("Client ID")).toBeVisible();
       await provider.selectOption("GitHub");
       await expect(adding.getByLabel("MCP server address")).toHaveValue("https://api.githubcopilot.com/mcp/");
       await adding.getByLabel("Everyone in the organization").check();
@@ -164,6 +184,10 @@ test.describe("Connections for people and agents", () => {
       await page.getByRole("button", { name: "Add an MCP server" }).click();
       const adding = page.getByRole("dialog", { name: "Add an MCP server" });
       const provider = adding.getByRole("combobox", { name: /^Provider/ });
+      await provider.selectOption("Notion");
+      await expect(adding.getByRole("checkbox", { name: /Register an OAuth client automatically/ })).toBeChecked();
+      await expect(adding.getByLabel("Client ID")).toHaveCount(0);
+      await expect(adding.getByRole("button", { name: "Add", exact: true })).toBeEnabled();
       await provider.selectOption("Salesforce");
       await expect(adding.getByLabel("MCP server address")).toHaveValue("https://api.salesforce.com/platform/mcp/v1/platform/sobject-reads");
       await provider.selectOption("HubSpot");

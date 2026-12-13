@@ -4,7 +4,7 @@ import type {
   DataConnectionView, PersonalConnectionPolicy, PersonalOutboundWritePolicy,
 } from "@open-workspace/automation-contracts/data-sync";
 import { api } from "./api";
-import { McpProvider, RedirectUri } from "./McpProvider";
+import { McpProvider, RedirectUri, useMcpRegistration } from "./McpProvider";
 import type { AppPageProps, ConnectionManagerProps } from "@open-workspace/client-core/apps";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { ProductBar } from "@open-workspace/client-core/home/bar";
@@ -197,18 +197,21 @@ function AddServer({ onClose, onDone }: { onClose: () => void; onDone: (made: Co
   const [clientId, setClientId] = useState("");
   const [clientSecret, setClientSecret] = useState("");
   const [scope, setScope] = useState("");
+  const registration = useMcpRegistration(preset, address);
+  const automatic = kind === "oauth" && registration.automatic;
   const selectPreset = (value: string, url: string) => {
+    registration.reset();
     setPreset(value);
     setName(value);
     setAddress(url);
     setKind("oauth");
     setClientId(""); setClientSecret(""); setScope(""); setKey("");
   };
-  return <Dialog title={t("flows.connectors.addServer")} action={t("flows.connectors.add")} disabled={!name.trim() || !address.trim() || kind === "oauth" && !clientId.trim() || kind === "key" && !key.trim()} onClose={onClose}
+  return <Dialog title={t("flows.connectors.addServer")} action={t("flows.connectors.add")} disabled={!name.trim() || !address.trim() || kind === "oauth" && !automatic && !clientId.trim() || kind === "key" && !key.trim()} onClose={onClose}
     onSubmit={async () => {
-      const signIn = kind === "oauth" ? { kind, clientId: clientId.trim(), ...(scope.trim() ? { scope: scope.trim() } : {}) } : { kind };
+      const signIn = kind === "oauth" && !automatic ? { kind, clientId: clientId.trim(), ...(scope.trim() ? { scope: scope.trim() } : {}) } : { kind };
       const made = await callCapability<ConnectorView>("automation.connector.add", { name: name.trim(), address: address.trim(), signIn,
-        ...(kind === "key" ? { key: key.trim() } : {}), ...(kind === "oauth" && clientSecret.trim() ? { clientSecret: clientSecret.trim() } : {}) });
+        ...(kind === "key" ? { key: key.trim() } : {}), ...(kind === "oauth" && !automatic && clientSecret.trim() ? { clientSecret: clientSecret.trim() } : {}) });
       await onDone(made);
     }}>
     <p>{t("flows.connectors.addLead")}</p>
@@ -218,7 +221,8 @@ function AddServer({ onClose, onDone }: { onClose: () => void; onDone: (made: Co
     <label className="fl-conn-field">{t("flows.connectors.signIn")}<select value={kind} onChange={event => setKind(event.target.value as ConnectorSignInKind)}>
       {connectorSignIns.map(signIn => <option key={signIn} value={signIn}>{t(`flows.connectors.signInKind.${signIn}`)}</option>)}
     </select></label>
-    {kind === "oauth" && <>
+    {kind === "oauth" && registration.choice}
+    {kind === "oauth" && !automatic && <>
       <RedirectUri/>
       <label className="fl-conn-field">{t("flows.connections.clientId")}<input value={clientId} autoComplete="off" onChange={event => setClientId(event.target.value)}/></label>
       <label className="fl-conn-field">{t("flows.connectors.optionalSecret")}<input type="password" autoComplete="off" value={clientSecret} onChange={event => setClientSecret(event.target.value)}/></label>

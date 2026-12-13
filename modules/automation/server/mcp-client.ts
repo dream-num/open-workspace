@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { ExternalRecordReference } from "@open-workspace/core/resource";
 import type { JsonSchema } from "@open-workspace/core/capability";
+import { mcpProviders } from "@open-workspace/automation-contracts/connectors";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { AddressRules } from "@open-workspace/server-core/subscriptions/webhooks";
 import { RetryLater } from "@open-workspace/server-core/tasks";
@@ -146,6 +147,32 @@ export function createMcpClient(options: McpClientOptions) {
   }
 
   return {
+    /** Register only a public PKCE client. Ignore credentials for managing the registration itself. */
+    async registerPublicClient(address: string, redirectUri: string): Promise<string> {
+      const origin = mcpProviders.find(provider => provider.address === address)?.registrationOrigin;
+      if (!origin) throw new WorkspaceError("invalid_input", "This service requires an OAuth client ID.");
+      const { discoverOAuthServerInfo, registerClient } = await oauthSdk();
+      const fetchFn = guardedFetch({ ...options, timeoutMs });
+      try {
+        const info = await discoverOAuthServerInfo(address, { fetchFn });
+        const metadata = info.authorizationServerMetadata;
+        if (metadata?.registration_endpoint && new URL(metadata.registration_endpoint).origin === origin &&
+            metadata.token_endpoint_auth_methods_supported?.includes("none")) {
+          const client = await registerClient(info.authorizationServerUrl, {
+            metadata, fetchFn,
+            clientMetadata: {
+              client_name: "Open Workspace", redirect_uris: [redirectUri],
+              grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], token_endpoint_auth_method: "none",
+            },
+          });
+          const publicClient = !client.client_secret && (!client.token_endpoint_auth_method || client.token_endpoint_auth_method === "none");
+          if (publicClient && client.client_id.trim() && client.client_id.length <= 300) return client.client_id;
+        }
+      } catch {
+        // Provider errors can include registration credentials. Keep them out of user-visible errors and logs.
+      }
+      throw new WorkspaceError("not_configured", "Automatic registration failed. Check the provider's app policy or enter your own OAuth client ID.");
+    },
     /** The server's tools, every page of them, at most a thousand. */
     tools: (address: string, presented: Presented, callOptions?: { headers?: Record<string, string> }): Promise<ListedTool[]> => session(address, presented, async (client) => {
       const capabilities = client.getServerCapabilities();

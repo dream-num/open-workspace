@@ -3,7 +3,7 @@ import type { FeatureTranslation } from "@open-workspace/server-core/models";
 
 export default {
   "chat.catchUp": {
-    name: "Chat 未读摘要",
+    name: "聊天未读摘要",
     description: "在智能体负责摘要的聊天室中，应读者要求仅为其总结未读消息，会把这些消息发送给对话模型。",
   },
   "chat.dictation": {

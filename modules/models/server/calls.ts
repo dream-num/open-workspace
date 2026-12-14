@@ -119,6 +119,8 @@ export interface CallsOptions {
    * Asked before anything else; without it, every use is served as far as its own switch and model allow.
    */
   feature?(use: DeclaredUse, context: ExecutionContext): Promise<string | undefined>;
+  /** A translated feature name when the use itself only has an English label. */
+  useName?(use: DeclaredUse, context: ExecutionContext): string;
   /** How long a streaming session waits for its place on a connection's queue before it is told "busy". */
   streamWaitMs?: number;
   /**
@@ -469,7 +471,7 @@ export function createCalls(options: CallsOptions): Calls {
     const disabled = setting && !setting.enabled;
     if (!disabled && found && (options.runsQueues || durable)) return undefined;
     const t = await refusalMessages(context);
-    const name = use.declaration.label;
+    const name = options.useName?.(use, context) ?? use.declaration.label;
     if (disabled) return { state: "not_enabled", reason: t("models.feature.off", { name }) };
     if (!found) return { state: "not_configured", reason: t("models.feature.noModel", { name }) };
     return { state: "unavailable", reason: t("models.feature.queues") };

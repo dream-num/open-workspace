@@ -1,3 +1,4 @@
+import { resetPreferences, setLanguage } from "./support/localization";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { openAdminPage } from "./support/admin";
 import { STUB_KEY, startModelStub } from "./support/model-stub.mjs";
@@ -213,6 +214,20 @@ test("the model of a use fails, then rate-limits: the fallback answers, Retry-Af
   await page.getByRole("combobox", { name: "Outcome" }).selectOption({ label: "Rate-limited" });
   await expect(rows.first()).toContainText("It asked to wait 1 s.");
   await expect(rows.filter({ hasNotText: "Rate-limited" })).toHaveCount(0);
+});
+
+test("the catalog and a refused call use the reader's language without changing the reason code (GLB-019)", async ({ request }) => {
+  try {
+    await setLanguage(request, "zh-CN");
+    const catalog = await (await request.get(`${SERVER}/workspace-api/capabilities`)).json() as { id: string; availability: object }[];
+    const reason = "你的组织尚未开启“测试摘要”。管理员可以前往“管理控制台 › 应用 › AI 模型与策略 › 功能”开启。";
+    expect(catalog.find((entry) => entry.id === "modelsfixture.text.summarize")?.availability).toEqual({ state: "not_enabled", reason });
+    expect(await summarize(request)).toEqual({ status: 403, body: expect.objectContaining({ code: "not_enabled", message: reason }) });
+    await setLanguage(request, "en-US");
+    expect((await summarize(request)).body.message).toContain("Test summaries is turned off");
+  } finally {
+    await resetPreferences({ request });
+  }
 });
 
 test("a feature turned off is shown off with the reason, and its capability is not offered; on again with the model proposed (AI-03)", async ({ page, request }) => {

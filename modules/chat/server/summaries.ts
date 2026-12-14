@@ -1,3 +1,4 @@
+import { summaryReason } from "./summary-messages.ts";
 import { agentReader } from "./space-reader.ts";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -259,7 +260,7 @@ export function spaceSummaries(deps: SummaryDeps) {
 
   async function generate(context: ExecutionContext, use: string, system: string, output: JsonSchema, payload: object, authorize: () => Promise<void>) {
     const models = deps.models();
-    if (!models) throw new WorkspaceError("not_configured", "Summaries need the AI models service, which this server does not have.");
+    if (!models) throw new WorkspaceError("not_configured", await summaryReason(context, "chat.summary.digest"));
     const answer = await models.generate({ use, output, authorize, messages: [{ role: "system", content: system }, { role: "user", content: JSON.stringify(payload) }] }, context);
     await authorize();
     return answer.output;
@@ -595,7 +596,7 @@ export function spaceSummaries(deps: SummaryDeps) {
     const state = await served(context);
     if (state.state !== "ready") return state;
     const models = deps.models();
-    if (!models) return { state: "not_configured", reason: "Summaries need the AI models service, which this server does not have." };
+    if (!models) return { state: "not_configured", reason: await summaryReason(context, "chat.summary.digest") };
     return models.available(CHAT_SPACE_SUMMARIES_USE, context);
   };
   function capabilities(served: (context: ExecutionContext) => Promise<Availability>): Capability<Input>[] {

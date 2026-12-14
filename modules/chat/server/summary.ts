@@ -1,3 +1,4 @@
+import { summaryReason } from "./summary-messages.ts";
 import {
   CHAT_CATCH_UP_USE, CONVERSATION,
   type CatchUpPoint, type ChatMessage, type ConversationSummary, type ConversationSummaryFile,
@@ -246,14 +247,14 @@ export function conversationSummary(deps: ConversationSummaryDeps) {
   async function verifyAccess(context: ExecutionContext, conversationId: string, firstPosition: number, includedIds: string[]) {
     const fresh = await deps.chat.within(context, conversationId).catch(() => undefined);
     if (!fresh || fresh.member.firstPosition !== firstPosition || fresh.conversation.encrypted || fresh.conversation.kind === "ephemeral") {
-      throw new WorkspaceError("forbidden", "Your access to this conversation changed while the summary was being generated. Ask again.");
+      throw new WorkspaceError("forbidden", await summaryReason(context, "chat.summary.access"));
     }
     if (deps.documents && includedIds.length) {
       const caller = callerOf(context);
       for (const fileId of includedIds) {
         const ok = await deps.documents.allowed(caller, fileId, "read").catch(() => false);
         if (!ok) {
-          throw new WorkspaceError("forbidden", "Access to an attached file changed while the summary was being generated. Ask again.");
+          throw new WorkspaceError("forbidden", await summaryReason(context, "chat.summary.attachment"));
         }
         if (deps.documents.protect) {
           await deps.documents.protect(caller, fileId, "open");
@@ -271,8 +272,8 @@ export function conversationSummary(deps: ConversationSummaryDeps) {
     const { conversation, member } = await deps.chat.within(context, id);
     if (conversation.encrypted || conversation.kind === "ephemeral") {
       throw new WorkspaceError("precondition_failed", conversation.kind === "ephemeral"
-        ? "Ephemeral conversations cannot be summarized on the server."
-        : "Encrypted conversations cannot be summarized on the server.");
+        ? await summaryReason(context, "chat.summary.ephemeral")
+        : await summaryReason(context, "chat.summary.encrypted"));
     }
 
     const page = await deps.chat.messages(context, {
@@ -298,7 +299,7 @@ export function conversationSummary(deps: ConversationSummaryDeps) {
 
     const models = deps.models();
     if (!models) {
-      throw new WorkspaceError("not_configured", "Summarizing conversations needs the AI models service, which this server does not have.");
+      throw new WorkspaceError("not_configured", await summaryReason(context, "chat.summary.conversation"));
     }
 
     const includedIds = included.map((file) => file.id);
@@ -426,7 +427,7 @@ export function conversationSummary(deps: ConversationSummaryDeps) {
       const served = await deps.served(context);
       if (served.state !== "ready") return served;
       const models = deps.models();
-      if (!models) return { state: "not_configured", reason: "Summarizing conversations needs the AI models service, which this server does not have." };
+      if (!models) return { state: "not_configured", reason: await summaryReason(context, "chat.summary.conversation") };
       return models.available(CHAT_CATCH_UP_USE, context);
     },
     run,

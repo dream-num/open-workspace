@@ -61,3 +61,25 @@ test("admin.setting.list and models.feature.list serve module display names and 
   assert.equal(featureById("office.generation")?.translations?.["zh-CN"]?.name, "生成演示文稿");
   assert.equal(featureById("modelsfixture.summaries")?.translations?.["zh-CN"]?.name, "测试摘要");
 });
+
+test("Chat explains unavailable summaries in each reader's language (GLB-019, HAT-88)", async (context) => {
+  const { capability, person, call } = await accountsServer(context, {
+    WORKSPACE_MODULES: "files,drive,organization,authorization,admin,localization,chat,models",
+  });
+  const reader = await person("ada", "member");
+  const other = await person("grace", "member");
+  const updated = await capability("localization.preferences.update", {
+    changes: { uiLocale: { value: "zh-CN", expectedVersion: 0 } },
+  }, reader);
+  assert.equal(updated.status, 200);
+  async function reasons(headers: typeof reader) {
+    const catalog = await call("GET", "/workspace-api/capabilities", undefined, headers);
+    assert.equal(catalog.status, 200);
+    return ["chat.agent.catchup", "chat.summary.create"].map(id =>
+      catalog.body.find((entry: { id: string }) => entry.id === id)?.availability);
+  }
+  const reason = "你的组织尚未开启“聊天未读摘要”。管理员可以前往“管理控制台 › 应用 › AI 模型与策略 › 功能”开启。";
+  const [chinese, english] = await Promise.all([reasons(reader), reasons(other)]);
+  for (const entry of chinese) assert.deepEqual(entry, { state: "not_enabled", reason });
+  for (const entry of english) assert.match(entry.reason, /^Catch-up in Chat is turned off/);
+});

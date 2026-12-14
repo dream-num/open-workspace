@@ -1,3 +1,4 @@
+import { featureName } from "./refusals.ts";
 import { allowanceCapabilitiesOf, allowanceLimitFor } from "./allowances.ts";
 import { budgetOf, combinedPolicy, limitsForCall, monthStart, organizationPolicy, policyKeys, policySettings, refOfKey, withPrivateConnections } from "./policy.ts";
 import { policyCapabilitiesOf, policyEvents, tellPolicyChanges } from "./policies.ts";
@@ -405,6 +406,7 @@ export const models: ServerModule = {
     const policy = withPrivateConnections(combinedPolicy(voicePolicy(configuration, repository), organizationPolicy({ configuration, repository, region, ...(now ? { now } : {}) })), configuration);
     // A use is served only while its feature is on (A6, decision 0054): the calls ask the features before the policy.
     let featureRefusal: ReturnType<typeof createFeatures>["refusal"] = async () => undefined;
+    let featureOf: ReturnType<typeof createFeatures>["featureOf"] = () => undefined;
     const calls = createCalls({
       network,
       repository, secrets, tasks, uses, runsQueues: config.worker !== "off", policy, audit, ...(now ? { now } : {}),
@@ -418,6 +420,10 @@ export const models: ServerModule = {
       budgetLimits: (caller, meter, priority, place) => limitsForCall(configuration, caller, meter, priority, place),
       allowanceLimit: (caller, allowance, at) => allowanceLimitFor(configuration, caller.workspace, allowance, at),
       reading: (caller) => readingChoices(configuration, caller), feature: (use, context) => featureRefusal(use, context),
+      useName(use, context) {
+        const feature = featureOf(use.declaration.id);
+        return feature ? featureName(feature.declaration, context, use.declaration.label) : use.declaration.label;
+      },
       liveMaxSeconds: async () => await configuration.value<number>(voiceKeys.liveMaxSeconds) ?? LIVE_MAX_SECONDS,
       async personal(context) {
         const ref = refOfKey(await configuration.value<string>(policyKeys.personalModel, placesOf(context.workspace, context.actor.id)) ?? "");
@@ -436,6 +442,7 @@ export const models: ServerModule = {
     const features = createFeatures({ repository, uses, features: declaredFeatureMap, configuration, calls, audit, events, runsQueues: config.worker !== "off", setup: () => services.find(SETUP), roleModelForUse: roles.roleModelForUse });
     deriveSteps(services.find(SETUP_PROBES), repository);
     featureRefusal = features.refusal;
+    featureOf = features.featureOf;
     const tidy = tidying({ models: calls.service, uses, configuration });
     const speech = reading({ models: calls.service, uses, configuration });
     const voice = serveVoice(context, { calls, uses, repository, configuration, audit, tidies: tidy.on });

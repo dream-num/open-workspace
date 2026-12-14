@@ -1,3 +1,4 @@
+import { summaryReason } from "./summary-messages.ts";
 import { CHAT_CATCH_UP_USE, CONVERSATION, type CatchUp, type CatchUpPoint, type ChatMessage } from "@open-workspace/chat-contracts";
 import type { Availability, CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -100,7 +101,7 @@ export function catchUp(deps: CatchUpDeps) {
   async function same(context: ExecutionContext, conversation: string, firstPosition: number) {
     const now = await deps.chat.within(context, conversation).catch(() => undefined);
     if (!now || now.member.firstPosition !== firstPosition || now.conversation.encrypted) {
-      throw new WorkspaceError("forbidden", "Your place in this space changed while the catch-up was made. Ask again.");
+      throw new WorkspaceError("forbidden", await summaryReason(context, "chat.summary.membership"));
     }
   }
 
@@ -108,13 +109,13 @@ export function catchUp(deps: CatchUpDeps) {
     const id = String(input.conversation);
     const { conversation, member } = await deps.chat.within(context, id);
     if (conversation.kind !== "space" || conversation.encrypted) {
-      throw new WorkspaceError("precondition_failed", "A catch-up is offered in a space that is not encrypted, whose agent makes summaries.");
+      throw new WorkspaceError("precondition_failed", await summaryReason(context, "chat.summary.space"));
     }
     const record = await deps.repository.spaceAgent(context.workspace, conversation.id);
     if (!record?.delegation || !record.agent || !record.appointedBy
       || (deps.agents && !await deps.agents.standing(context.workspace, { ...record, delegation: record.delegation }))
       || !record.duties.includes("summaries")) {
-      throw new WorkspaceError("precondition_failed", "This space's agent does not make summaries. A manager turns summaries on in the space's agent settings.");
+      throw new WorkspaceError("precondition_failed", await summaryReason(context, "chat.summary.duty"));
     }
     // Read as the reader, from their history's start: what they may read, and nothing else (AGH-240, CHAT-004).
     const page = await deps.chat.messages(context, { conversation: conversation.id, unreadOnly: true, forAssistant: true, limit: CATCH_UP_LIMIT });
@@ -123,7 +124,7 @@ export function catchUp(deps: CatchUpDeps) {
     // Rules before a model: nothing unread asks none (AGH-306).
     if (!messages.length) return { ...base, points: [] };
     const models = deps.models();
-    if (!models) throw new WorkspaceError("not_configured", "A catch-up needs the AI models service, which this server does not have.");
+    if (!models) throw new WorkspaceError("not_configured", await summaryReason(context, "chat.summary.models"));
     const language = context.localization?.uiLocale ?? "en-US";
     const { included: attachedFiles } = deps.documents
       ? await readableAttachedFiles(context, messages, { documents: deps.documents, editorSnapshots: deps.editorSnapshots, openFile: deps.openFile })
@@ -136,7 +137,7 @@ export function catchUp(deps: CatchUpDeps) {
         const caller = callerOf(context);
         for (const fileId of attachedFileIds) {
           if (!await deps.documents.allowed(caller, fileId, "read")) {
-            throw new WorkspaceError("forbidden", "Your access to an attached file changed while the catch-up was made. Ask again.");
+            throw new WorkspaceError("forbidden", await summaryReason(context, "chat.summary.file"));
           }
           if (deps.documents.protect) {
             await deps.documents.protect(caller, fileId, "open");
@@ -185,7 +186,7 @@ export function catchUp(deps: CatchUpDeps) {
       const served = await deps.served(context);
       if (served.state !== "ready") return served;
       const models = deps.models();
-      if (!models) return { state: "not_configured", reason: "A catch-up needs the AI models service, which this server does not have." };
+      if (!models) return { state: "not_configured", reason: await summaryReason(context, "chat.summary.models") };
       return models.available(CHAT_CATCH_UP_USE, context);
     },
     run,

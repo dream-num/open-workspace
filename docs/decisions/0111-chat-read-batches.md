@@ -1,4 +1,4 @@
-# 0110 Share a Chat read batch up to the start of its primary query
+# 0111 Share a Chat read batch up to the start of its primary query
 
 Date: 2026-12-13. Status: proposed for [RT1](https://github.com/dream-num/open-workspace/issues/1359), discuss stage. Covers CHAT-031, CHAT-120, CHAT-121, CHAT-174 and AUTH-09.
 

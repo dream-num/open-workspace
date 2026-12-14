@@ -97,7 +97,7 @@ Proves: `server/parts.test.ts`; the service's own tests unchanged; PP1's scenari
 
 ## RT1 Live readers
 
-Verify inherited grants through ordinary file checks and a list that contains duplicates. Change a reader's group membership while leaving the grants unchanged. Require the next check to deny access. Apply the same rules to live decisions under [0112](../../docs/decisions/0112-shared-authorization-inputs.md).
+Verify inherited grants through ordinary file checks and a list that contains duplicates. Change a reader's group membership while leaving the grants unchanged. Require the next check to deny access. Apply the same rules to live decisions under [0113](../../docs/decisions/0113-shared-authorization-inputs.md).
 
 Exercise the [two-pool checks](../../platform/database/src/postgres/cluster-database.test.ts) for newly granted access, removal, setting changes, mutated return values and workspace isolation. Recheck an audience after suspending a member without notifying the reader process.
 

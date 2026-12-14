@@ -37,7 +37,7 @@ The speaker-link integration tests inject the clock and a recorder for private r
 
 ## Live routing (RT1)
 
-The API composition names the Chat events eligible for directed delivery. A WebSocket upgrade waits for its workspace and actor reservation on the shared bus when enabled. The built-in gateway extracts a conversation key only from buffered JSON writes. Its [routing policy](../../docs/decisions/0109-live-pool-and-chat-admission.md) leaves final decisions to the API and database.
+The API composition names the Chat events eligible for directed delivery. A WebSocket upgrade waits for its workspace and actor reservation on the shared bus when enabled. The built-in gateway extracts a conversation key only from buffered JSON writes. Its [routing policy](../../docs/decisions/0110-live-pool-and-chat-admission.md) leaves final decisions to the API and database.
 
 A dedicated `live` process uses the regular server composition and checks the same sessions and permissions as an API process. It exposes the shared WebSocket path and health probes. A process-local publisher id keeps the bus from suppressing commits made by a sibling on the same joined machine.
 

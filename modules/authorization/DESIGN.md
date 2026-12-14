@@ -103,11 +103,11 @@ Whom a call reaches is checked against an item's audience in `server/audience.ts
 
 ## Shared resource inputs (RT1)
 
-Ordinary action checks, lists and live deliveries collect the resource ids and every ancestor once. An adapter can return current grants and settings together. The service groups them by resource before evaluating each caller's placement. Removed creator defaults, policy, applicable subjects and delegation limits remain separate inputs. Transactional checks and adapters without this operation retain the original lookups. See [0112](../../docs/decisions/0112-shared-authorization-inputs.md) for AUTH-02, AUTH-03, AUTH-06 and AUTH-09.
+Ordinary action checks, lists and live deliveries collect the resource ids and every ancestor once. An adapter can return current grants and settings together. The service groups them by resource before evaluating each caller's placement. Removed creator defaults, policy, applicable subjects and delegation limits remain separate inputs. Transactional checks and adapters without this operation retain the original lookups. See [0113](../../docs/decisions/0113-shared-authorization-inputs.md) for AUTH-02, AUTH-03, AUTH-06 and AUTH-09.
 
 ## Live readers (RT1)
 
-Read current permissions for every delivery, including after a missed broker message. A primary revision match only permits reuse of the corresponding inputs. Active organization and conversation roles require independent validation. See [0113](../../docs/decisions/0113-authorization-revisions.md).
+Read current permissions for every delivery, including after a missed broker message. A primary revision match only permits reuse of the corresponding inputs. Active organization and conversation roles require independent validation. See [0114](../../docs/decisions/0114-authorization-revisions.md).
 
 The live hub can await one batch of read decisions. Return a boolean for each immediately decidable placement and an independent promise for each unresolved reader. A slow lookup cannot hold up another reader after the shared facts arrive. No decision survives the batch. Keep the per-reader promise interface for existing callers.
 

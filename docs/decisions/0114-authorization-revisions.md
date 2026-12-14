@@ -1,6 +1,6 @@
-# 0113 Validate authorization inputs with revisions written in the same transaction
+# 0114 Validate authorization inputs with revisions written in the same transaction
 
-Date 2026-12-13. Proposed for [RT1](https://github.com/dream-num/open-workspace/issues/1359), discuss stage. Covers AUTH-02, AUTH-03, AUTH-06, AUTH-09, ADP-001, ADP-003 and CHAT-031. Supersedes the digest and lifetime projection experiments in [0112](0112-shared-authorization-inputs.md) and [0108](0108-chat-scoped-writers.md).
+Date 2026-12-13. Proposed for [RT1](https://github.com/dream-num/open-workspace/issues/1359), discuss stage. Covers AUTH-02, AUTH-03, AUTH-06, AUTH-09, ADP-001, ADP-003 and CHAT-031. Supersedes the digest and lifetime projection experiments in [0113](0113-shared-authorization-inputs.md) and [0109](0109-chat-scoped-writers.md).
 
 ## Context
 

@@ -1,6 +1,6 @@
-# 0108 Let independent Chat conversations prepare writes concurrently
+# 0109 Let independent Chat conversations prepare writes concurrently
 
-Date: 2026-12-12. Status: proposed for [RT1](https://github.com/dream-num/open-workspace/issues/1359). Narrows the exclusive organization lock in [0068](0068-chat-locks-per-organization-taken-at-start.md) and the first item in [0101](0101-chat-live-delivery.md). [0111](0111-chat-reader-rules-and-write-batches.md) supersedes the batching windows and duplicate mark policy. [0113](0113-authorization-revisions.md) replaces the lifetime projection experiment.
+Date: 2026-12-12. Status: proposed for [RT1](https://github.com/dream-num/open-workspace/issues/1359). Narrows the exclusive organization lock in [0068](0068-chat-locks-per-organization-taken-at-start.md) and the first item in [0101](0101-chat-live-delivery.md). [0112](0112-chat-reader-rules-and-write-batches.md) supersedes the batching windows and duplicate mark policy. [0114](0114-authorization-revisions.md) replaces the lifetime projection experiment.
 
 ## Context
 

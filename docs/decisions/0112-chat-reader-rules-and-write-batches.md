@@ -1,6 +1,6 @@
-# 0111 Validate cached Chat reader rules on the primary and batch writes at their owner
+# 0112 Validate cached Chat reader rules on the primary and batch writes at their owner
 
-Date: 2026-12-13. Proposed for [RT1](https://github.com/dream-num/open-workspace/issues/1359), discuss stage. Covers AUTH-09, CHAT-015, CHAT-031, CHAT-120, CHAT-174 and CAT-27. Extends [0110](0110-chat-read-batches.md) and supersedes the batching windows and duplicate mark policy in [0108](0108-chat-scoped-writers.md).
+Date: 2026-12-13. Proposed for [RT1](https://github.com/dream-num/open-workspace/issues/1359), discuss stage. Covers AUTH-09, CHAT-015, CHAT-031, CHAT-120, CHAT-174 and CAT-27. Extends [0111](0111-chat-read-batches.md) and supersedes the batching windows and duplicate mark policy in [0109](0109-chat-scoped-writers.md).
 
 ## Context
 

@@ -61,7 +61,7 @@ Use `--pgCalls` to add `postgresCalls` to each closed stage. The counter sums dr
 node --experimental-strip-types tests/perf/enterprise-load.mts --seats 10000 --active 1000 --concurrency 16 --rounds 50 --compare --pgCalls
 ```
 
-On 2026-12-13 the baseline was the RT1 worktree rebased on `871170770`, before [0112](../../docs/decisions/0112-shared-authorization-inputs.md). It already included the main branch's identity and configuration changes and the RT1 live reader cache. The candidate added combined grant and setting reads to ordinary checks and lists, and batched independent configuration scope lists. Both used a local PostgreSQL primary and 12 pool slots per API. The closed workload sampled 16 sessions from 1,000 active accounts in a 10,000-person dataset. It exercised seven reads and one contact update per cycle.
+On 2026-12-13 the baseline was the RT1 worktree rebased on `871170770`, before [0113](../../docs/decisions/0113-shared-authorization-inputs.md). It already included the main branch's identity and configuration changes and the RT1 live reader cache. The candidate added combined grant and setting reads to ordinary checks and lists, and batched independent configuration scope lists. Both used a local PostgreSQL primary and 12 pool slots per API. The closed workload sampled 16 sessions from 1,000 active accounts in a 10,000-person dataset. It exercised seven reads and one contact update per cycle.
 
 The first pair ran the candidate first with temporary driver counters that also classified queries. The second ran the baseline first with the built-in counter. Each pair ran one, two, two and one serving APIs in that order in each version. Only the forward and reverse windows are included. Rates divide total successes by combined elapsed time. Each p95 is for a separate window, in run order.
 
@@ -80,7 +80,7 @@ All comparison windows had zero errors. Every edit race yielded one success and 
 
 ## Transactional revisions and session inputs (RT1)
 
-On 2026-12-13 repeat the 50-round command above on the same development host with [0113](../../docs/decisions/0113-authorization-revisions.md), including the sign-out lookup for the default workspace and batched group and department lookups. The comparison uses the previous 50-round repeat of 0112. This is a sequential diagnostic, with no simultaneous control.
+On 2026-12-13 repeat the 50-round command above on the same development host with [0114](../../docs/decisions/0114-authorization-revisions.md), including the sign-out lookup for the default workspace and batched group and department lookups. The comparison uses the previous 50-round repeat of 0113. This is a sequential diagnostic, with no simultaneous control.
 
 | APIs | Requests per build | Calls/request before → after | Requests/s before → after | p95 ms before → after |
 | ---: | ---: | ---: | ---: | --- |

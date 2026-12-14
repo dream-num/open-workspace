@@ -1,6 +1,6 @@
-# 0112 Share authorization inputs across workspace modules
+# 0113 Share authorization inputs across workspace modules
 
-Date 2026-12-13. Proposed for [RT1](https://github.com/dream-num/open-workspace/issues/1359), discuss stage. Covers AUTH-02, AUTH-03, AUTH-06, AUTH-09 and CHAT-031. Extends the reader path in [0111](0111-chat-reader-rules-and-write-batches.md). The digest check is superseded by [0113](0113-authorization-revisions.md).
+Date 2026-12-13. Proposed for [RT1](https://github.com/dream-num/open-workspace/issues/1359), discuss stage. Covers AUTH-02, AUTH-03, AUTH-06, AUTH-09 and CHAT-031. Extends the reader path in [0112](0112-chat-reader-rules-and-write-batches.md). The digest check is superseded by [0114](0114-authorization-revisions.md).
 
 ## Context
 

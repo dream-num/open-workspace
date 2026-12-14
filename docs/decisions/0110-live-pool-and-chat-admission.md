@@ -1,4 +1,4 @@
-# 0109 Route live connections separately and share Chat admission
+# 0110 Route live connections separately and share Chat admission
 
 Date: 2026-12-13. Status: proposed for [RT1](https://github.com/dream-num/open-workspace/issues/1359). This changes the cluster admission assumption in [0101](0101-chat-live-delivery.md). It serves discussion, including CHAT-015, CHAT-120 to CHAT-122, AUTH-08, AUTH-09 and CL-06.
 
@@ -22,7 +22,7 @@ On each live node, intersect complete recipient hints with the local devices. A 
 
 Rotation remains the default. With `WORKSPACE_CHAT_WRITERS` set, use the gateway's existing consistent hash ring twice. First, order the healthy roster by a fixed key and select the preferred number of APIs. Then hash the conversation identifier on that subset. A gateway receiving a different permutation of the same roster chooses the same owner. Keep the rest of the roster for failover. Reuse the existing bounded replay buffer for message sends and read and unread marks. Other requests, including malformed or streamed input, retain their previous path. The hint can affect placement only. Each API authenticates, authorizes and validates the original request.
 
-This coordinates HTTP arrivals without forwarding credentials or uncommitted posts between APIs. Different roster views, gateways outside OWS, programmatic calls and retries can still enter different processes. The database's [ordered writers](0108-chat-scoped-writers.md) remain authoritative. No single API holds a lease or owns the cursor. Limiting the writer pool can help fill local batches but may concentrate work on the API handling a popular room.
+This coordinates HTTP arrivals without forwarding credentials or uncommitted posts between APIs. Different roster views, gateways outside OWS, programmatic calls and retries can still enter different processes. The database's [ordered writers](0109-chat-scoped-writers.md) remain authoritative. No single API holds a lease or owns the cursor. Limiting the writer pool can help fill local batches but may concentrate work on the API handling a popular room.
 
 ## Route small audiences on Redis
 

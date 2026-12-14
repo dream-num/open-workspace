@@ -75,7 +75,7 @@ The rules every role follows, taken from how the Univer Server SDK keeps collabo
 6. **The database's clock.** Leases, expiries and ordering use the database's time, not each machine's.
 7. **Messages on the bus are hints.** Broadcasts may be lost or repeated. A client that missed something asks for what changed since its last revision, as the Univer SDK's clients do.
 
-For authorization, each API or Live process validates retained grants, settings and active roles against [transactional revisions](../decisions/0113-authorization-revisions.md) on the primary on every lookup. A bus notice alone cannot justify access. Configuration and identity lookups can share a pending statement. After it starts, a later request must issue a fresh read. The final decision remains local to the caller and action. See [0112](../decisions/0112-shared-authorization-inputs.md).
+For authorization, each API or Live process validates retained grants, settings and active roles against [transactional revisions](../decisions/0114-authorization-revisions.md) on the primary on every lookup. A bus notice alone cannot justify access. Configuration and identity lookups can share a pending statement. After it starts, a later request must issue a fresh read. The final decision remains local to the caller and action. See [0113](../decisions/0113-shared-authorization-inputs.md).
 
 ## 6. Collaboration on several machines
 

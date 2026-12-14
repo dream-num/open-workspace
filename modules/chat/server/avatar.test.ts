@@ -112,6 +112,51 @@ test("sanitizeConversationAvatar validates raster images, strips PNG text metada
   assert.throws(() => sanitizeConversationAvatar(huge), (err: unknown) => err instanceof WorkspaceError && err.code === "invalid_input");
 });
 
+test("the list reads visible profiles once and fills a collage past erased joiners in pages", async () => {
+  const { call, repository, roles, memberships } = chatFor(homeserver.url);
+  const group = await call<ConversationView>("chat.conversation.create", { kind: "group", people: ["bob", "mei"] }, as("grace"));
+  const ids = Array.from({ length: 9997 }, (_, i) => `member-${i}`);
+  const member = (await repository.member("acme", group.id, "bob"))!;
+  await repository.atomically("acme", async store => {
+    for (const [i, user] of ids.entries()) {
+      roles.set(user, "member");
+      await store.putMember({ ...member, user, addedAt: i + 1 });
+    }
+  });
+  const reads: number[] = [];
+  const erased = new Set<string>();
+  memberships.memberLabels = async (workspace, users) => {
+    reads.push(users.length);
+    return {
+      roles: await memberships.roles!(workspace, users),
+      displays: new Map(users.map(userId => [userId, { userId, name: userId, state: erased.has(userId) ? "erased" : "active" }])),
+    };
+  };
+  const list = async () => (await call<ConversationView[]>("chat.conversation.list", { ids: [group.id] }, as("grace")))[0]!;
+  const view = await list();
+  assert.equal(view.memberCount, 10_000);
+  assert.equal(view.people.length, 50);
+  assert.deepEqual(view.avatarPeople?.map(person => person.id), ids.slice(0, 9));
+  assert.deepEqual(reads, [50]);
+
+  reads.length = 0;
+  for (const id of ids.slice(0, 47)) erased.add(id);
+  const changed = await list();
+  assert.deepEqual(changed.avatarPeople?.map(person => person.id), ids.slice(47, 56));
+  assert.deepEqual(reads, [50, 49]);
+});
+
+test("a departed direct peer still has a privacy-filtered label without an active role", async () => {
+  const { call, roles, memberships } = chatFor(homeserver.url);
+  const dm = await call<ConversationView>("chat.conversation.create", { kind: "direct", people: ["bob"] }, as("grace"));
+  roles.delete("bob");
+  memberships.memberDisplay = async () => new Map([["bob", { userId: "bob", name: "Former member", state: "departed" }]]);
+  const view = await call<ConversationView>("chat.conversation.get", { conversation: dm.id }, as("grace"));
+  assert.equal(view.peerDeparted, true);
+  assert.equal(view.peerState, "departed");
+  assert.deepEqual(view.people.find(person => person.id === "bob"), { id: "bob", name: "Former member", state: "departed" });
+});
+
 test("group & space avatars: stable 9-member order, cover set/clear, group manager inheritance, org admin override, and promotion", async () => {
   const avatars = createConversationAvatarStore();
   const setup = chatFor(homeserver.url, {}, { avatars: () => avatars });

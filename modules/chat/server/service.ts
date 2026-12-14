@@ -717,32 +717,31 @@ export function createChat(deps: ChatDeps) {
       ? await Promise.all([deps.spaceAgents.shown(context, spaces), deps.spaceAgents.availability(context)]) : [new Map<string, ConversationAgent>(), false as const];
     const byConversation = new Map(unread.map(counts => [counts.conversation, counts]));
     const memberLists = rows.map(({ conversation }) => details.get(conversation.id)?.members ?? []);
+    // Only a direct conversation may keep an inactive peer in its member list.
+    const peers = rows.map(({ conversation, member }, index) => conversation.kind === "direct"
+      ? memberLists[index]!.find(user => user !== member.user) : undefined);
     const everyone = new Set(memberLists.flat());
     const [roles, memberDisplays] = await Promise.all([
       rolesOf(workspace, [...everyone]),
-      ownerDisplaysOf(workspace, [...everyone]),
+      ownerDisplaysOf(workspace, peers.filter((peer): peer is string => !!peer)),
     ]);
     const previews = [];
     const profileIds = new Set<string>();
     for (const [index, { conversation, member }] of rows.entries()) {
-      const peerId = conversation.kind === "direct" ? memberLists[index]!.find((user) => user !== member.user) : undefined;
+      const peerId = peers[index];
       const peerState = peerId ? memberDisplays.get(peerId)?.state : undefined;
       const peerDeparted = peerState === "departed" || peerState === "erased";
       const members = memberLists[index]!.filter(user => roles.has(user) || user === context.actor.id || (peerDeparted && user === peerId));
       const shown = [member.user, ...members.filter(user => user !== member.user)].slice(0, MAX_PEOPLE);
-      // Stable earliest-joined active members (excluding erased) so every participant sees the same group/space collage.
-      const avatarIds = (conversation.kind === "group" || conversation.kind === "space")
-        ? members.filter((user) => memberDisplays.get(user)?.state !== "erased").slice(0, CHAT_COLLAGE_MAX_MEMBERS)
-        : [];
       for (const user of shown) profileIds.add(user);
-      for (const user of avatarIds) profileIds.add(user);
       const latest = details.get(conversation.id)?.last;
       const last = conversation.lastPosition && latest && latest.position >= readableFloor(member) ? latest : undefined;
-      previews.push({ conversation, member, members, shown, avatarIds, last, peerState, peerDeparted });
+      previews.push({ conversation, member, members, shown, avatarPeople: [] as ChatPerson[], last, peerState, peerDeparted });
     }
     const { people, latest } = await previewViews(context, previews, profileIds, memberDisplays);
+    await fillCollages(workspace, previews, people);
     const views: ConversationView[] = [];
-    for (const { conversation, member, members, shown, avatarIds, peerState, peerDeparted } of previews) {
+    for (const { conversation, member, members, shown, avatarPeople, peerState, peerDeparted } of previews) {
       const counts = byConversation.get(conversation.id);
       const isEphemeral = conversation.kind === "ephemeral";
       const ephemeralEnded = isEphemeral && conversation.ephemeralEndedAt !== undefined;
@@ -774,7 +773,7 @@ export function createChat(deps: ChatDeps) {
       views.push({
         id: conversation.id, kind: conversation.kind, name: conversation.name, ...(conversation.description ? { description: conversation.description } : {}),
         ...(conversation.avatarKey ? { avatarUrl: chatConversationAvatarUrl(conversation.id, conversation.avatarKey) } : {}),
-        ...(avatarIds.length ? { avatarPeople: avatarIds.map((user) => personOf(people, user)) } : {}),
+        ...(avatarPeople.length ? { avatarPeople } : {}),
         people: shown.map((user) => personOf(people, user)), mentionableConnectors: [], memberCount: members.length, role: member.role,
         ...(conversation.encrypted ? { encrypted: true } : {}),
         external, allowsGuests: conversation.allowsGuests, discoverable: conversation.discoverable,
@@ -805,6 +804,28 @@ export function createChat(deps: ChatDeps) {
       });
     }
     return views;
+  }
+
+  async function fillCollages(workspace: string, previews: { conversation: StoredConversation; members: string[]; avatarPeople: ChatPerson[] }[],
+    people: Map<string, ChatPerson>) {
+    // The visible profiles already cover the first joiners. Only erased accounts can
+    // force a longer scan. Batch that fallback across rooms, preserving join order.
+    let pending = previews.filter(({ conversation }) => conversation.kind === "group" || conversation.kind === "space");
+    const page = MAX_PEOPLE - 1; // One visible slot is reserved for the reader.
+    for (let start = 0; pending.length; start += page) {
+      if (start) {
+        const missing = pending.flatMap(({ members }) => members.slice(start, start + page).filter(id => !people.has(id)));
+        for (const [id, person] of await peopleOf(workspace, missing)) people.set(id, person);
+      }
+      pending = pending.filter(({ members, avatarPeople }) => {
+        for (const id of members.slice(start, start + page)) {
+          const person = people.get(id);
+          if (person && person.state !== "erased") avatarPeople.push(person);
+          if (avatarPeople.length === CHAT_COLLAGE_MAX_MEMBERS) return false;
+        }
+        return members.length > start + page;
+      });
+    }
   }
 
   async function previewViews(context: ExecutionContext, previews: { conversation: StoredConversation; last: StoredMessage | undefined }[],

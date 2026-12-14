@@ -333,19 +333,49 @@
 .mc-count { position: absolute; top: 4px; right: 2px; min-width: 18px; padding: 0 4px; border-radius: 9px; background: var(--ow-color-on-surface-muted); color: var(--ow-palette-neutral-0); font-size: 11px; line-height: 18px; }
 .mc-dot { position: absolute; top: 10px; right: 10px; width: 8px; height: 8px; border-radius: 50%; background: var(--ow-palette-primary-200); }
 
-/* Panels. */
+/* The roster and its portaled action menu share the dark call surface in either workspace theme. */
+.mc-panel:has(> .mc-panel-body > .mp), .mp-actions {
+  color-scheme: dark;
+  --ow-color-surface: var(--ow-color-preview-stage);
+  --ow-color-surface-tonal: var(--ow-color-preview-group);
+  --ow-color-surface-container-lowest: var(--ow-color-call-control);
+  --ow-color-on-surface: var(--ow-color-on-preview-stage);
+  --ow-color-on-surface-variant: var(--ow-color-on-preview-stage-variant);
+  --ow-color-outline: var(--ow-color-preview-outline);
+  --ow-color-outline-variant: var(--ow-color-preview-control-hover);
+  --ow-color-divider-subtle: var(--ow-color-preview-control-hover);
+  --ow-color-state-hover: var(--ow-color-preview-hover);
+  --ow-color-state-hover-variant: var(--ow-color-preview-hover);
+  --ow-color-primary: var(--ow-color-preview-focus);
+  --ow-color-on-primary: var(--ow-palette-primary-800);
+  --ow-color-error: color-mix(in srgb, var(--ow-color-call-danger) 40%, var(--ow-palette-neutral-0));
+}
+.mc-panel:has(> .mc-panel-body > .mp) { border-radius: var(--ow-radius-20); box-shadow: none; }
+.mc-panel-body:has(> .mp) { padding: 8px 12px 16px; }
+.mp-search { display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 16px; border-radius: 24px; background: var(--ow-color-call-control); color: var(--ow-color-on-preview-stage-variant); }
+.mp-search:focus-within { box-shadow: inset 0 0 0 2px var(--ow-color-preview-focus); }
+.mp-search input { flex: 1; min-width: 0; height: 100%; padding: 0; background: transparent; color: var(--ow-color-on-preview-stage); border: 0; outline: none; font: inherit; }
+.mp-search input::placeholder { color: var(--ow-color-on-preview-stage-variant); }
+.mp .mp-roster h3 { padding-inline: 8px; font-size: 11px; }
+.mp-identity > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mp-actions { max-width: min(320px, 90vw); overflow-wrap: anywhere; }
+.mp-actions [role="menuitem"] { min-height: 44px; white-space: normal; }
+.mp-mic { display: grid; place-items: center; width: 40px; color: var(--ow-color-on-preview-stage-variant); }
 .mp section { margin-top: 16px; }
 .mp h3, .mhc h3, .mi h3 { margin: 16px 0 8px !important; font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); letter-spacing: .1px; color: var(--ow-color-on-surface-variant); text-transform: uppercase; }
 .mp-hands-heading { display: flex; align-items: baseline; justify-content: space-between; }
 .mp ul, .mp ol { margin: 0; padding: 0; list-style: none; }
-.mp-person { display: flex; align-items: center; gap: 12px; min-height: var(--ow-control-height-48); }
-.mp-person > span:not(.m-avatar) { display: flex; flex: 1; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
-.mp-person:has(.mp-delegate-actions) { flex-wrap: wrap; row-gap: 4px; padding-block: 6px; }
+.mp-person { display: flex; align-items: center; gap: 8px; padding-inline: 8px 0; font: 400 14px/20px var(--ow-font-family-body); min-height: var(--ow-control-height-48); }
+.mp-person > span:not(.m-avatar, .mp-mic) { display: flex; flex: 1; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
 .mp-person small { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
-.mp-icon { display: grid; place-items: center; width: 40px; height: var(--ow-control-height-40); border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); }
+.mp-icon { flex: none; display: grid; place-items: center; width: 40px; height: var(--ow-control-height-40); border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); }
 .mp-icon:hover { background: var(--ow-color-state-hover-variant); }
 .mp-admit, .mp-deny, .mp-add, .mp-pick button { height: var(--ow-control-height-32); padding: 0 12px; border: 0; border-radius: var(--ow-radius-16); background: transparent; color: var(--ow-color-primary); font-weight: var(--ow-font-weight-medium) !important; }
-.mp-add { display: inline-flex; align-items: center; gap: 8px; height: var(--ow-control-height-40); border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-20); }
+.mp-add { display: inline-flex; align-items: center; gap: 8px; height: var(--ow-control-height-40); padding-inline: 18px; border-radius: var(--ow-radius-20); background: var(--ow-color-on-primary); color: var(--ow-color-primary); }
+.mp-add:hover:not(:disabled), .mp-add[aria-expanded="true"] { background: var(--ow-color-primary); color: var(--ow-color-on-primary); }
+.mp-add:disabled { opacity: .6; }
+.mp-person .mp-icon + .mp-icon { margin-inline-start: -8px; }
+.mp-person .mp-icon[aria-expanded="true"] { background: var(--ow-color-preview-hover); }
 .mp-pick { max-height: 200px; overflow-y: auto; }
 .mp-pick li { display: flex; align-items: center; justify-content: space-between; min-height: var(--ow-control-height-40); }
 .mp-problem { color: var(--ow-color-error); }
@@ -941,7 +971,7 @@ audio.mr-player { background: transparent; }
 .ma-chip { height: 32px; padding: 0 12px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-pill); background: var(--ow-color-surface); color: var(--ow-color-primary); font: 500 12px/16px var(--ow-font-family-body); cursor: pointer; }
 .ma-chip:hover:not(:disabled) { background: var(--ow-color-surface-tonal); }
 .ma-chip:disabled { opacity: .5; cursor: not-allowed; }
-.mp-external-invite { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface-tonal); margin-bottom: 12px; }
+.mp-external-invite { margin-top: 12px; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface-tonal); margin-bottom: 12px; }
 .mp-external-label { display: flex; align-items: center; gap: 6px; font: 500 13px/18px var(--ow-font-family-body); color: var(--ow-color-on-surface); }
 .mp-external-row { display: flex; gap: 6px; }
 .mp-external-row > .pp-field { flex: 1; min-width: 0; }
@@ -950,10 +980,7 @@ audio.mr-player { background: transparent; }
 .mp-external-row > button:disabled { opacity: .5; cursor: not-allowed; }
 .mp-external-list { margin: 4px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
 .mp-external-list li { display: flex; align-items: center; justify-content: space-between; gap: 8px; font: 400 12px/16px var(--ow-font-family-body); color: var(--ow-color-on-surface-variant); }
-.mp-delegate-actions { display: flex; flex: 1 0 100%; flex-wrap: wrap; order: 1; gap: 4px; padding-inline-start: 44px; box-sizing: border-box; }
 .mp-external-list li > span { min-width: 0; overflow-wrap: anywhere; }
-.mp-delegate { height: 28px; padding: 0 10px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-16); background: var(--ow-color-surface); color: var(--ow-color-primary); font: 500 11px/16px var(--ow-font-family-body); cursor: pointer; }
-.mp-delegate:hover { background: var(--ow-color-surface-tonal); }
 .mhc-select { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; font: 500 13px/18px var(--ow-font-family-body); color: var(--ow-color-on-surface); }
 .mhc-select select { height: 36px; padding: 0 10px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-8); background: var(--ow-color-surface); color: var(--ow-color-on-surface); font: 400 13px/18px var(--ow-font-family-body); }
 .mhc-autocapture { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--ow-color-divider-soft); }

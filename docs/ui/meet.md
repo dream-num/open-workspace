@@ -115,7 +115,11 @@ With two people the self-view sits 16px from the lower trailing corner if at lea
 
 The media controls are centered between workspace tools and call panels. Panel buttons have distinct symbols, translated titles and accessible names. Secondary actions move to a separate row below 1540px. On a phone they use 44px targets. Recording and listening status have space above the stage.
 
-In People the invitation field shrinks beside the send button, and host delegation actions have a separate line below each name. The light panels differ from Google's dark panels (`#1e1f20`, 358px, radius 20px). The time and code at the upper left remain absent.
+### People in the call
+
+The People panel uses the call's dark palette, a 20px radius and the existing 360px width. The 48px search field filters the admitted roster by name. It leaves waiting and raised hands in their original order. Rows use a 32px avatar, 14px name and 12px role. The name truncates before the controls. Microphone moderation stays on the row. The [participant actions menu](https://support.google.com/meet/answer/9303164?hl=en) offers removal and the host actions available for that participant. Its label includes the person's name. Escape returns focus to that row.
+
+Add people expands the existing external guest form. The invitation field shrinks beside the send button. The list remains flat and the other panel themes are unchanged. The time and code at the upper left remain absent.
 
 ### Personal agent on the meeting microphone
 

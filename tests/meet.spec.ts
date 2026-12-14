@@ -118,15 +118,29 @@ test("RAT-33: a three-person call fills the available stage and keeps the contro
     await host.getByRole("button", { name: "People", exact: true }).click();
     const people = host.getByRole("complementary", { name: "People" });
     await expect(people).toBeVisible();
+    const add = people.getByRole("button", { name: "Add people" });
     const invite = people.getByTestId("external-invite-form");
+    await expect(invite).toBeHidden();
+    await add.click();
     await expect(invite).toBeVisible();
     expect(await invite.evaluate(form => form.scrollWidth - form.clientWidth)).toBeLessThanOrEqual(1);
-    const delegates = people.locator(".mp-delegate-actions");
-    await expect(delegates).toHaveCount(2);
-    expect(await delegates.evaluateAll(groups => groups.every(group => {
-      const name = group.parentElement!.querySelector("span:not(.m-avatar)")!;
-      return group.getBoundingClientRect().top >= name.getBoundingClientRect().bottom;
-    }))).toBe(true);
+    await add.click();
+    const search = people.getByRole("searchbox", { name: "Search for people" });
+    await search.fill("ada");
+    await expect(people.getByRole("listitem")).toHaveCount(1);
+    const more = people.getByRole("button", { name: "More actions for Ada Lovelace" });
+    await expect(more).toBeVisible();
+    await more.focus();
+    await host.keyboard.press("Enter");
+    await expect(host.getByRole("menuitem", { name: "Make co-host" })).toBeVisible();
+    await host.keyboard.press("Escape");
+    await expect(more).toBeFocused();
+    await search.fill("nobody-here");
+    await expect(people.getByText("No matching participants")).toBeVisible();
+    await search.clear();
+    await expect(people.getByRole("listitem")).toHaveCount(3);
+    await expect(people.getByRole("menuitem")).toHaveCount(0);
+    await info.attach("participants", { body: await people.screenshot(), contentType: "image/png" });
     await expect.poll(async () => (await layout()).rows).toBe(2);
     expect((await layout()).coverage).toBeGreaterThan(0.94);
     await host.getByRole("button", { name: "People", exact: true }).click();
@@ -213,6 +227,7 @@ test("a removed member loses the roster and the same meeting code opens a fresh 
     await expect(member.getByRole("button", { name: "Host controls" })).toHaveCount(0);
     await expect(member.getByRole("button", { name: "End the call for everyone" })).toHaveCount(0);
     await expect(member.getByRole("button", { name: /Turn off .* microphone|Remove .* from the call/ })).toHaveCount(0);
+    await expect(member.getByRole("button", { name: /More actions for/ })).toHaveCount(0);
     const mute = host.getByRole("button", { name: "Turn off Ada Lovelace's microphone" });
     await mute.click();
     for (const page of [host, member]) {
@@ -220,7 +235,8 @@ test("a removed member loses the roster and the same meeting code opens a fresh 
       await expect(muted).toContainText("Ada Lovelace");
     }
     await expect(mute).toHaveCount(0);
-    await host.getByRole("button", { name: "Remove Ada Lovelace from the call" }).click();
+    await host.getByRole("button", { name: "More actions for Ada Lovelace" }).click();
+    await host.getByRole("menuitem", { name: "Remove Ada Lovelace from the call" }).click();
     await expect(member.getByRole("heading", { name: "You no longer have access to this call" })).toBeVisible();
     await expect(member.getByTestId("tile")).toHaveCount(0);
     await expect(member.getByRole("button", { name: "Raise hand" })).toHaveCount(0);

@@ -23,6 +23,7 @@ for (const pack of ["google", "slack"]) {
       await expect(picture).toHaveJSProperty("src", artwork);
 
       // Finish revealing the row before moving the pointer. A scroll cancels the animation.
+      await expect(popup).toHaveCSS("opacity", "1");
       await face.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
       await expect(face).toBeInViewport({ ratio: 1 });
       await page.mouse.move(720, 220);

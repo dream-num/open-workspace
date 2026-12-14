@@ -1,4 +1,4 @@
-import { displayDate } from "@open-workspace/client-core/model";
+import { activityCalendar, displayDate } from "@open-workspace/client-core/model";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSession } from "@open-workspace/client-core/account";
 import { callCapability as capability } from "@open-workspace/client-core/capabilities";
@@ -239,7 +239,6 @@ function parseAuditRoute(route?: string): URLSearchParams {
 }
 
 /** A day of the date field as the start of that day where the administrator is, in milliseconds. */
-const dayStart = (value: string) => value ? new Date(`${value}T00:00:00`).getTime() : undefined;
 
 /** Offers a text as a file to keep, as a download from the page. */
 function keep(name: string, mediaType: string, content: string) {
@@ -339,9 +338,10 @@ export function Audit({ route }: { route?: string } = {}) {
   };
   const page = 100;
   const filter = useMemo(() => {
-    const start = dayStart(from);
+    const calendar = activityCalendar();
+    const start = from ? calendar.start(from) : undefined;
     // The last day chosen is included: the period ends where the next day starts.
-    const end = dayStart(to);
+    const end = to ? calendar.end(to) : undefined;
     return {
       ...(outcome ? { outcome } : {}), ...(search.trim() ? { capability: search.trim() } : {}),
       ...(queryText.trim() ? { query: queryText.trim() } : {}), ...(kind ? { kind } : {}),
@@ -358,7 +358,7 @@ export function Audit({ route }: { route?: string } = {}) {
       ...(exportScope ? { exportScope } : {}),
       ...(searchScope ? { searchScope } : {}),
       ...(changeKind ? { changeKind } : {}),
-      ...(start !== undefined ? { from: start } : {}), ...(end !== undefined ? { to: end + 24 * 60 * 60 * 1000 } : {}),
+      ...(start !== undefined ? { from: start } : {}), ...(end !== undefined ? { to: end } : {}),
     };
   }, [outcome, search, queryText, kind, actedBy, person, file, task, operation, grant, family, sender, recipient, messageId, deliveryStatus, ruleId, exportStage, exportScope, searchScope, changeKind, from, to]);
   const load = useCallback((before?: string) => {

@@ -1,4 +1,4 @@
-import { displayDate } from "@open-workspace/client-core/model";
+import { activityCalendar, displayDate } from "@open-workspace/client-core/model";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -305,11 +305,11 @@ function DeliverySearch() {
   async function search() {
     setSearching(true);
     setError("");
-    const day = (value: string) => value ? new Date(`${value}T00:00:00`).getTime() : undefined;
+    const calendar = activityCalendar();
     try {
       setFound(await mailApi.deliverySearch({
         ...(form.from.trim() ? { from: form.from.trim() } : {}), ...(form.recipient.trim() ? { recipient: form.recipient.trim() } : {}), ...(form.messageId.trim() ? { messageId: form.messageId.trim() } : {}),
-        ...(day(form.after) !== undefined ? { after: day(form.after) } : {}), ...(day(form.before) !== undefined ? { before: day(form.before)! + 24 * 60 * 60 * 1000 } : {}),
+        ...(form.after ? { after: calendar.start(form.after) } : {}), ...(form.before ? { before: calendar.end(form.before) } : {}),
       }));
     } catch (failure) {
       setError(errorText(failure));

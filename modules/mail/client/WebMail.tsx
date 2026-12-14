@@ -1,3 +1,4 @@
+import { activityCalendar } from "@open-workspace/client-core/model";
 import { UndoSend, pendingSends, type PendingSend } from "./UndoSend";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
@@ -224,9 +225,10 @@ function MailboxMenu({ mailboxes, current, unified, onChoose, onChooseUnified, o
 /** Gmail's search options under the field: each condition, disabled with why where the mailbox's provider cannot answer it. */
 function SearchOptions({ mailbox, query, onSearch, onClose }: { mailbox: Mailbox; query: SearchQuery; onSearch: (query: SearchQuery) => void; onClose: () => void }) {
   const t = useT();
-  const day = (time?: number) => time === undefined ? "" : new Date(time - new Date(time).getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+  const calendar = activityCalendar();
   const [form, setForm] = useState({
-    from: query.from ?? "", to: query.to ?? "", subject: query.subject ?? "", text: query.text ?? "", after: day(query.after), before: day(query.before),
+    from: query.from ?? "", to: query.to ?? "", subject: query.subject ?? "", text: query.text ?? "", after: query.after === undefined ? "" : calendar.day(query.after),
+    before: query.before === undefined ? "" : calendar.day(query.before - 1),
     hasAttachment: query.hasAttachment === true, folder: query.folder ?? "all",
   });
   const unavailable = (condition: string) => mailbox.conditions?.find((state) => state.condition === condition && !state.available)?.reason;
@@ -237,12 +239,11 @@ function SearchOptions({ mailbox, query, onSearch, onClose }: { mailbox: Mailbox
   };
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    const at = (value: string) => value ? new Date(`${value}T00:00:00`).getTime() : undefined;
     const next: SearchQuery = { folder: form.folder as MailFolder };
     for (const key of ["from", "to", "subject", "text"] as const) if (form[key].trim()) next[key] = form[key].trim();
-    if (at(form.after) !== undefined) next.after = at(form.after);
+    if (form.after) next.after = calendar.start(form.after);
     // Gmail's "before" leaves the day out; the date chosen here is the last day included.
-    if (at(form.before) !== undefined) next.before = at(form.before)! + 24 * 60 * 60 * 1000;
+    if (form.before) next.before = calendar.end(form.before);
     if (form.hasAttachment) next.hasAttachment = true;
     onSearch(next);
   };
@@ -654,7 +655,7 @@ export default function WebMail({ app, route }: AppPageProps) {
     if (returnedImport && current?.address) setSettingsDialog({ type: "import", mailbox: current.address });
   }, [returnedImport, current?.address]);
   const draftMailbox = draft && mailboxes?.find((entry) => entry.address === draft.from);
-  const query = useMemo(() => place.view === "search" ? parseSearch(place.query) : place.view === "label" ? { label: place.label } : { folder: place.view as MailFolder }, [place.view, place.query, place.label]);
+  const query = useMemo(() => place.view === "search" ? parseSearch(place.query, readerZone) : place.view === "label" ? { label: place.label } : { folder: place.view as MailFolder }, [place.view, place.query, place.label, readerZone]);
 
   useEffect(() => {
     // The native modal makes the settings button inert until React removes the dialog.
@@ -974,7 +975,7 @@ export default function WebMail({ app, route }: AppPageProps) {
   const search = (next: SearchQuery) => {
     setOptions(false);
     if (!address) return;
-    const text = searchText(next);
+    const text = searchText(next, readerZone);
     setTyped(text);
     go(asksSomething(next) ? { mailbox: address, view: "search", query: text } : { mailbox: address, view: next.folder ?? "inbox", query: "" });
   };
@@ -1064,13 +1065,13 @@ export default function WebMail({ app, route }: AppPageProps) {
     title: appName(app, locale),
     barLeading: hasDrawer && <button type="button" className="ph-icon-button" aria-label={t("mail.web.mainMenu")} title={t("mail.web.mainMenu")} aria-expanded={drawer} onClick={() => setDrawer(!drawer)}><Menu size={24}/></button>,
     barSearch: <div className="ml-search-place">
-      <form className="ml-search" role="search" onSubmit={(event) => { event.preventDefault(); search(parseSearch(typed)); }}>
+      <form className="ml-search" role="search" onSubmit={(event) => { event.preventDefault(); search(parseSearch(typed, readerZone)); }}>
         <button type="submit" className="ml-round" aria-label={t("mail.web.search")} title={t("mail.web.search")} disabled={!current}><Search size={22}/></button>
         <input type="search" value={typed} disabled={!current} placeholder={t("mail.web.searchMail")} aria-label={t("mail.web.searchMail")} onChange={(event) => setTyped(event.target.value)}/>
         {typed && <button type="button" className="ml-round" aria-label={t("mail.web.clearSearch")} title={t("mail.web.clearSearch")} onClick={() => { setTyped(""); if (address) go({ mailbox: address, view: "inbox", query: "" }); }}><X size={22}/></button>}
         <button type="button" className="ml-round" aria-label={t("mail.web.searchOptions")} title={t("mail.web.searchOptions")} aria-expanded={options} disabled={!current} onClick={() => setOptions(!options)}><SlidersHorizontal size={22}/></button>
       </form>
-      {options && current && <SearchOptions key={typed} mailbox={current} query={parseSearch(typed)} onSearch={search} onClose={() => setOptions(false)}/>}
+      {options && current && <SearchOptions key={typed} mailbox={current} query={parseSearch(typed, readerZone)} onSearch={search} onClose={() => setOptions(false)}/>}
     </div>,
     barActions: <>
       {current && <button type="button" className="ml-round ml-ai-toggle" aria-label={t("mail.ai.panel.open")} title={t("mail.ai.panel.open")}

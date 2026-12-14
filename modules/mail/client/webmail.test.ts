@@ -7,22 +7,22 @@ import { asksSomething, parseSearch, searchText } from "./search.ts";
 /* Web Mail's rules in the page (E2): what the search box means, answers kept to their mailbox, drafts per mailbox. */
 
 test("the search box reads Gmail's operators into the conditions the server answers (MAIL-027)", () => {
-  const query = parseSearch("from:carol subject:(march invoice) after:2024/01/01 before:2024-12-31 has:attachment total");
+  const query = parseSearch("from:carol subject:(march invoice) after:2024/01/01 before:2024-12-31 has:attachment total", "Asia/Tokyo");
   assert.equal(query.from, "carol");
   assert.equal(query.subject, "march invoice");
-  assert.equal(query.after, new Date(2024, 0, 1).getTime());
-  assert.equal(query.before, new Date(2024, 11, 31).getTime());
+  assert.equal(query.after, Date.parse("2023-12-31T15:00Z"));
+  assert.equal(query.before, Date.parse("2024-12-30T15:00Z"));
   assert.equal(query.hasAttachment, true);
   assert.equal(query.text, "total");
   assert.equal(query.folder, "all");
-  assert.deepEqual(parseSearch("in:sent -has:attachment to:bob@openworkspace.test"), { folder: "sent", hasAttachment: false, to: "bob@openworkspace.test" });
+  assert.deepEqual(parseSearch("in:sent -has:attachment to:bob@openworkspace.test", "Asia/Tokyo"), { folder: "sent", hasAttachment: false, to: "bob@openworkspace.test" });
   // What is not an operator, or not a date, is looked for as words.
-  assert.deepEqual(parseSearch("\"exact words\" after:yesterday"), { folder: "all", text: "exact words after:yesterday" });
+  assert.deepEqual(parseSearch("\"exact words\" after:yesterday", "Asia/Tokyo"), { folder: "all", text: "exact words after:yesterday" });
   // The options and the box say the same.
-  assert.equal(searchText(query), "from:carol subject:(march invoice) after:2024/01/01 before:2024/12/31 has:attachment total");
-  assert.deepEqual(parseSearch(searchText(query)), query);
-  assert.equal(asksSomething(parseSearch("in:inbox")), false);
-  assert.equal(asksSomething(parseSearch("hello")), true);
+  assert.equal(searchText(query, "Asia/Tokyo"), "from:carol subject:(march invoice) after:2024/01/01 before:2024/12/31 has:attachment total");
+  assert.deepEqual(parseSearch(searchText(query, "Asia/Tokyo"), "Asia/Tokyo"), query);
+  assert.equal(asksSomething(parseSearch("in:inbox", "Asia/Tokyo")), false);
+  assert.equal(asksSomething(parseSearch("hello", "Asia/Tokyo")), true);
 });
 
 test("an answer is kept only by the mailbox that asked, and only when it is the latest (MAIL-023)", async () => {

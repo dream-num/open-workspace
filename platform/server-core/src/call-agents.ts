@@ -172,7 +172,7 @@ export interface CallHearingSession extends SessionBase {
   /** What is heard, until the session ends. A muted track sends nothing (AGH-112). */
   heard(): AsyncIterable<Heard>;
   /** Shows a caption to the endpoints that are to get it, and keeps a final one while the call runs. */
-  caption(caption: Caption, pcm?: Uint8Array, uses?: { questions: boolean; interpret: boolean }): Promise<void>;
+  caption(caption: Caption, pcm?: Uint8Array, uses?: { questions: boolean; interpret: boolean; lease?: AbortSignal }): Promise<void>;
   /** A listening host may claim one final utterance in this lease, never from stored captions. */
   liveVoice?(): AbortSignal | undefined;
   canHearPcm?: boolean;

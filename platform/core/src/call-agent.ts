@@ -431,6 +431,8 @@ export interface CallOpenQuestion {
 export type CallLiveMessage =
   /** Who hears the room now: everyone is told when it changes. Empty when nobody does. */
   | { type: "listening"; listening: ListeningState[] }
+  /** A private picker hint for the speaker who requested a file. No file is shared by this message. */
+  | { type: "lecture.pick"; request: string; agent: string; title: string }
   /** Sent only to the endpoints of those who turned captions on. */
   | { type: "caption"; caption: Caption }
   /** Sent only to the endpoints of listeners who turned private spoken interpretation on (AGH-196). */

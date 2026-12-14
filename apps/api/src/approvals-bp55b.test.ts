@@ -1568,6 +1568,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
       },
     }, grace.headers);
     assert.equal((richReq.formValues.items as { total: number }).total, 4200, "Line-item total MUST be server-computed cleanly");
+    const summary = await ok<{ summary: string }>("approvals.request.summarize", { id: richReq.id }, grace.headers);
+    assert.ok(summary.summary.includes("$4,200.00"), "the summary uses the verified total of structured line items");
     assert.equal(richReq.steps.length, 2, "Conditional branch amount > 3000 MUST expand 2 approval steps (Manager + VP Finance)");
 
     // -------------------------------------------------------------------------

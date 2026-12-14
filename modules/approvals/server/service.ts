@@ -2668,15 +2668,15 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
     suggestedComment?: string;
     decisionNotice: string;
   }> {
-    const detail = await getRequest(context, input.requestId);
+    const { request, steps, template } = await assertCanReadRequest(context, input.requestId);
+    const detail = await buildRequestDetail(context, request, steps, template);
     const risks: string[] = [];
     const policyChecks: string[] = [];
 
-    const amount = detail.formSchema?.amountFieldId ? Number(detail.formValues[detail.formSchema.amountFieldId]) : undefined;
-    const currency = detail.formSchema?.currencyFieldId
-      ? String(detail.formValues[detail.formSchema.currencyFieldId] ?? detail.formSchema.defaultCurrency ?? "USD")
-      : detail.formSchema?.defaultCurrency ?? "USD";
-
+    // The server has already computed the total, including structured currency and line-item answers.
+    const amount = typeof request.resolvedChain.amount === "number" ? request.resolvedChain.amount : undefined;
+    const currency = typeof request.resolvedChain.currency === "string"
+      ? request.resolvedChain.currency : detail.formSchema?.defaultCurrency ?? "USD";
     const t = await summaryMessages(context);
     const display = formatters(context.localization ?? productLocalization);
     const total = amount !== undefined && Number.isFinite(amount) ? formatMoney(display, amount, currency) : undefined;

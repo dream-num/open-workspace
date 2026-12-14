@@ -104,6 +104,8 @@ export interface Memberships {
    * (never downgrades an existing active member/admin/owner, and refuses suspended members).
    */
   admitGuest?(workspace: string, userId: string): Promise<void>;
+  /** Active direct and indirect reports in this workspace, excluding the manager. */
+  reportIds?(workspace: string, manager: string): Promise<string[]>;
   /** Directory profile attributes (title, manager, primary department, cost center) for active members (BP55). */
   memberProfiles?(
     workspace: string,

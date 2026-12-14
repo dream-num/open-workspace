@@ -67,8 +67,27 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await expect(dialog.getByRole("radio", { name: "Dedicated to this space" })).toBeChecked();
       await info(page, viewport, "dedicated-choice");
       await dialog.getByRole("button", { name: "Appoint" }).click();
-      await expect(page.getByRole("button", { name: /^Space agent, this space’s agent\. Dedicated to this space\. When mentioned$/ })).toBeVisible();
+      await expect(page.getByRole("button", { name: /^Group Assistant, this space’s agent\. Dedicated to this space\. When mentioned$/ })).toBeVisible();
       await info(page, viewport, "dedicated-header");
+      await page.getByRole("button", { name: /^Group Assistant, this space’s agent/ }).click();
+      const aboutGuide = page.getByRole("dialog", { name: "About this agent" });
+      const profile = aboutGuide.locator(".ch-agent-identity");
+      await profile.locator("summary").first().click();
+      await expect(profile.getByRole("textbox")).toHaveValue("Group Assistant");
+      await profile.getByRole("textbox").fill("Studio Guide");
+      await profile.getByRole("radio", { name: "Teal" }).click();
+      await profile.locator(".cp-face-more > summary").click();
+      await profile.locator("select").selectOption("cat");
+      expect(await profile.evaluate(node => node.scrollWidth <= node.clientWidth)).toBeTruthy();
+      await aboutGuide.getByRole("button", { name: "Save", exact: true }).click();
+      const guide = page.getByRole("button", { name: /^Studio Guide, this space’s agent/ });
+      await expect(guide).toBeVisible();
+      await page.reload();
+      await guide.click();
+      await profile.locator("summary").first().click();
+      await expect(profile.getByRole("radio", { name: "Teal" })).toHaveAttribute("aria-checked", "true");
+      await expect(profile.locator("select")).toHaveValue("cat");
+      await page.keyboard.press("Escape");
       await call(page, "chat.agent.stop", { conversation: local.id });
 
       // HAT-71. Ada, a manager of Sales, appoints her own agent from "Agent for this space".
@@ -81,6 +100,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await expect(appoint.getByText("The agent starts in mention-only mode.")).toBeVisible();
       await expect(appoint.getByRole("radio", { name: "Dedicated to this space" })).toBeChecked();
       await appoint.getByRole("radio", { name: "Mochi, your agent" }).check();
+      await expect(appoint.locator(".ch-agent-identity")).toHaveCount(0);
       // All eight space agent duties are now built and selectable when appointing.
       await expect(appoint.getByRole("checkbox", { name: /Answering questions/ })).toBeEnabled();
       await expect(appoint.getByRole("checkbox", { name: /Polls/ })).toBeEnabled();
@@ -273,6 +293,31 @@ async function info(page: Page, viewport: { width: number }, name: string) {
   await test.info().attach(`space-agent-${name}-${viewport.width}`, { body: await page.screenshot(), contentType: "image/png" });
 }
 
+test("CA12: a member sees the localized default and then the shared name without manager controls", async ({ page, browser }) => {
+  const member = await browser.newPage();
+  try {
+    for (const [reader, id] of [[page, "ada"], [member, "grace"]] as const) {
+      await reader.context().addCookies([{ name: "ow_session", value: sessions[id], url: origin, httpOnly: true }]);
+    }
+    const { preferences } = await call<{ preferences: { uiLocale: { version: number } } }>(member, "localization.preferences.get", {});
+    await call(member, "localization.preferences.update", { changes: { uiLocale: { value: "zh-CN", expectedVersion: preferences.uiLocale.version } } });
+    const { id: conversation } = await call<ConversationView>(page, "chat.conversation.create", { kind: "space", name: "Studio", people: ["grace"] });
+    const { offers } = await call<{ offers: { space: { id: string } } }>(page, "chat.agent.get", { conversation });
+    const { agent } = await call<{ agent: { revision: number } }>(page, "chat.agent.appoint", { conversation, agent: offers.space.id });
+    await member.goto(origin + "/#/chat/c/" + conversation);
+    const header = member.locator(".ch-space-agent-name");
+    await expect(header).toHaveText("群助手");
+    await header.click();
+    await expect(member.locator(".ch-agent-card")).toBeVisible();
+    await expect(member.locator(".ch-agent-identity")).toHaveCount(0);
+    await call(page, "chat.agent.update", { conversation, revision: agent.revision, displayName: "Studio Guide" });
+    await member.reload();
+    await expect(header).toHaveText("Studio Guide");
+  } finally {
+    await member.close();
+  }
+});
+
 test("CA11: aligned thread previews, combined filters and reply links across interface packs", async ({ browser, page }) => {
   const grace = await browser.newPage();
   try {
@@ -298,12 +343,27 @@ test("CA11: aligned thread previews, combined filters and reply links across int
     }
     for (const pack of ["google", "slack"]) {
       await page.setViewportSize({ width: 1440, height: 900 });
+      await page.mouse.move(720, 450);
       await page.goto(origin + "/?pack=" + pack + "#/chat/c/" + empty.id);
       const toggle = page.getByRole("button", { name: "Threads in Design" });
       await expect(toggle).toHaveAttribute("aria-expanded", "false");
       await expect(page.locator(".ch-thread-toggle")).toHaveCount(2);
       await expect(page.locator(".ch-thread-tree")).toHaveCount(0);
       await test.info().attach(pack + "-collapsed", { body: await page.screenshot(), contentType: "image/png" });
+      const sideToggle = page.locator(".ch-conversation-head").getByRole("button", { name: "Threads", exact: true });
+      await sideToggle.click();
+      await page.locator(".ch-side").getByRole("button", { name: "Search threads and replies" }).click();
+      const emptyDialog = page.getByRole("dialog", { name: "Threads in Studio" });
+      await expect(emptyDialog).toBeInViewport({ ratio: 0.99 });
+      await page.keyboard.press("Escape");
+      await expect(emptyDialog).toHaveCount(0);
+      await sideToggle.click();
+      await toggle.hover();
+      await expect.poll(() => toggle.evaluate(node => {
+        const row = node.parentElement!.querySelector(".ch-nav-item")!;
+        return row.getBoundingClientRect().left <= node.getBoundingClientRect().left
+          && getComputedStyle(row).backgroundColor !== "rgba(0, 0, 0, 0)";
+      })).toBeTruthy();
       await toggle.press("Enter");
       const tree = page.locator(".ch-thread-tree");
       const preview = tree.locator("a");
@@ -316,8 +376,14 @@ test("CA11: aligned thread previews, combined filters and reply links across int
       expect(avatarLeft).toHaveLength(2);
       expect(avatarLeft[0]).toEqual(avatarLeft[1]);
       expect(await toggle.evaluate(node => node.getBoundingClientRect().right)).toBeLessThanOrEqual(avatarLeft[0]);
+      await expect(tree.locator(".ch-badge").first()).toHaveCSS("height", "15px");
       await tree.getByRole("button", { name: "View all threads" }).click();
       const dialog = page.getByRole("dialog", { name: "Threads in Design" });
+      await expect(dialog).toBeInViewport({ ratio: 0.99 });
+      expect(await dialog.evaluate(node => {
+        const box = node.getBoundingClientRect();
+        return Math.abs(box.left + box.right - window.innerWidth) < 2;
+      })).toBeTruthy();
       const rows = dialog.locator(".ch-thread-results a");
       await expect(rows).toHaveCount(8);
       await test.info().attach(pack + "-all-threads", { body: await page.screenshot(), contentType: "image/png" });

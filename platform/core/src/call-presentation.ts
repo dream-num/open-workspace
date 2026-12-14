@@ -104,7 +104,6 @@ export const presentationNarrationEnds = [
 ] as const;
 export type PresentationNarrationEnd = (typeof presentationNarrationEnds)[number];
 
-/** Live spoken narration status carried on `CallPresentation.narration` (never contains private notes or speech text). */
 /** Match an explicit lecture request from a wake-name turn. A match only seeds the host's picker. */
 export function lectureFileTitle(prompt: string): string | undefined {
   const words = prompt.normalize("NFKC").trim().replace(/[.!?\u3002]+$/u, "").trim();
@@ -117,6 +116,7 @@ export function lectureFileTitle(prompt: string): string | undefined {
   return title && title.length <= 256 ? title : undefined;
 }
 
+/** Live spoken narration status carried on `CallPresentation.narration` (never contains private notes or speech text). */
 export interface PresentationNarrationState {
   active: boolean;
   /** Continuous presentation mode, with a server-side sentence checkpoint. */

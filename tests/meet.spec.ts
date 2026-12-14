@@ -62,6 +62,11 @@ test("a call without a media service says so and keeps the microphone, the camer
       await expect(control).toBeDisabled();
       await expect(control).toHaveAttribute("title", reason);
     }
+    const microphone = host.locator(".mc-controls").getByRole("button", { name: "Turn on microphone", exact: true });
+    await microphone.hover();
+    await expect(host.getByRole("tooltip")).toHaveText(reason);
+    await host.mouse.move(0, 0);
+    await expect(microphone).toHaveAttribute("title", reason);
     await expect(host.locator(".mc-tile video")).toHaveCount(0);
     // The join says the same to a program, and hands out no grant and no signaling address.
     const stored = await host.evaluate(() => {

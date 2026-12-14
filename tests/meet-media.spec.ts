@@ -263,7 +263,13 @@ test("what a host stopped is silent for everyone, comes back only by the person'
     await expect(host.locator("audio")).toHaveCount(0);
     const disabled = control(member, "Turn on microphone");
     await expect(disabled).toBeDisabled();
-    await expect(disabled).toHaveAttribute("title", "The call's rules do not let you turn this on.");
+    // The shared tooltip suppresses the native title only while the pointer is over the control.
+    const reason = "The call's rules do not let you turn this on.";
+    await member.mouse.move(0, 0);
+    await disabled.hover();
+    await expect(member.getByRole("tooltip")).toHaveText(reason);
+    await member.mouse.move(0, 0);
+    await expect(disabled).toHaveAttribute("title", reason);
     await expect.poll(() => open(member)).toEqual(["audio ended", "audio ended"]);
 
     // A forged client: the member's own session, their cached producer, and their sending transport, which is still

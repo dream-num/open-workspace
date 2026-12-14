@@ -356,11 +356,14 @@ test("CA11: aligned thread previews, combined filters and reply links across int
       await preview.first().click();
       await expect(page.locator(".ch-thread .ch-message").first()).toContainText("Proposal 0");
       await page.locator(".ch-thread > header a").click();
+      await expect(page.locator(".ch-thread")).toHaveCount(0);
       const timeline = page.locator(".ch-timeline:not(.thread)");
       const inline = timeline.locator(".ch-message").filter({ hasText: "Proposal 6" }).locator(".ch-thread-summary");
-      await inline.scrollIntoViewIfNeeded();
+      await inline.evaluate(link => link.scrollIntoView({ block: "center" }));
+      await expect(inline).toBeInViewport({ ratio: 1 });
       const before = await timeline.evaluate(element => element.scrollTop);
       await inline.click();
+      await expect(page.locator(".ch-thread .ch-message").first()).toContainText("Proposal 6");
       await page.locator(".ch-thread > header a").click();
       await expect(page.locator(".ch-thread")).toHaveCount(0);
       expect(Math.abs(await timeline.evaluate(element => element.scrollTop) - before)).toBeLessThan(5);

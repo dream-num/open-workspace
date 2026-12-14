@@ -5,6 +5,37 @@ import { filesAccess } from "./access.ts";
 import { documentsOf } from "./documents.ts";
 import { memoryFiles } from "./memory.ts";
 import { fileWriter } from "./projects.ts";
+import type { FilesRepository } from "./repository.ts";
+
+test("saving a sheet reads its ancestry in the transaction and refuses stale or trashed originals", async () => {
+  const files = memoryFiles();
+  const directory = { id: "folder", name: "Team", kind: "folder" as const, parentId: null, createdAt: 1, modifiedAt: 1 };
+  await files.put("default", "ada", directory);
+  await files.put("default", "ada", { ...directory, id: "report", parentId: "folder", kind: "sheet" });
+  let writes = 0;
+  const repository: FilesRepository = {
+    ...files,
+    atomically: change => files.atomically(store => change({
+      ...store,
+      async catalog(workspace, ids) {
+        assert.deepEqual(ids, ["report"]);
+        writes++;
+        return store.catalog(workspace, ids);
+      },
+    })),
+  };
+  const documents = documentsOf(repository, async () => {}, filesAccess(repository, undefined), fileWriter(async () => true), {
+    blobs: memoryBlobStores().area("blobs"), release: async () => {}, largest: async () => 1024,
+  });
+  const save = (base: number) => documents.save({ user: "ada", workspace: "default" }, "report", { snapshot: {}, preview: "New" }, base);
+  const saved = await save(1);
+  assert.equal(saved.preview, "New");
+  assert.equal(writes, 1);
+  await assert.rejects(save(1));
+  await files.put("default", "ada", { ...directory, trashedAt: 2 });
+  await assert.rejects(save(saved.savedAt!));
+  assert.equal((await files.catalog("default", ["report"])).find(file => file.id === "report")?.savedAt, saved.savedAt);
+});
 
 test("a Site entry reads only its ancestry and retains the shared drive and inherited Trash state", async () => {
   const files = memoryFiles();

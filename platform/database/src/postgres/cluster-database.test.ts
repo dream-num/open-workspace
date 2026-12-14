@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import pg from "pg";
+import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import type { WorkspaceFile } from "@open-workspace/core/files";
 import { isWorkspaceError } from "@open-workspace/core/errors";
@@ -20,6 +21,7 @@ import { postgresAutomation } from "./automation.ts";
 import { defaultSpaceSettings } from "@open-workspace/chat-contracts";
 import type { StoredConversation } from "@open-workspace/chat-server/repository";
 import { postgresChat } from "./chat.ts";
+import { postgresKnowledge } from "./knowledge.ts";
 import { contactBook } from "@open-workspace/contacts-server/repository";
 import { postgresContacts } from "./contacts.ts";
 import { postgresConfig } from "./config.ts";
@@ -120,6 +122,35 @@ test("postgres: outbox batches reserve every subscriber once and roll back toget
   assert.deepEqual(tasks.map(t => t.idempotencyKey).sort(), ["a:one", "a:two", "b:one", "b:two"]);
 });
 
+test("postgres: index pages keep each key, enforce quota and identify failed replays (W14, KAT-01)", { timeout: LIMIT }, async () => {
+  const { database, url } = await fresh();
+  const other = await openPostgres(url, workspaceMigrations);
+  opened.push(other);
+  const context: ExecutionContext = { workspace: "default", actor: SYSTEM_ACTOR, scopes: ["read"], channel: "automation", requestId: "index" };
+  const page = ["a", "b"].map(key => ({ key, input: { id: key } }));
+  const worker = (on: PostgresDatabase) => {
+    const tasks = createTasks({ repository: postgresTasks(on) });
+    tasks.defineQueue({ name: "index", concurrency: 2, organizationShare: 2, maxWaiting: 4, maxWaitingPerOrganization: 2, timeoutMs: 5000 });
+    tasks.define({ kind: "index.item", queue: "index", description: "Index one original", maxAttempts: 1,
+      async run(input: { id: string }) { if (input.id === "a") throw new Error("Unavailable source"); } });
+    return tasks;
+  };
+  const first = worker(database), second = worker(other);
+  const admit = (tasks: typeof first) => tasks.enqueuePage!("index.item", page, context, "batch");
+  await assert.rejects(first.enqueuePage!("index.item", page, { ...context, actor: { kind: "person", id: "ada", name: "Ada" } }, "batch"), { code: "forbidden" });
+  await assert.rejects(first.enqueuePage!("index.item", [...page, { key: "c", input: {} }], context, "batch"), { code: "rate_limited" });
+  const repository = postgresTasks(database);
+  assert.equal(await repository.waiting("index"), 0);
+  assert.deepEqual(await Promise.all([admit(first), admit(second)]), [[], []]);
+  assert.equal(await repository.waiting("index"), 2);
+  await first.tick();
+  await first.idle();
+  const failed = await repository.byKey("default", "index.item", "a");
+  assert.equal(failed?.state, "failed");
+  assert.equal((await repository.byKey("default", "index.item", "b"))?.state, "done");
+  assert.deepEqual(await admit(second), [failed.id]);
+});
+
 test("postgres: independent queues can advance while a scheduler holds one queue (W14)", { timeout: LIMIT }, async () => {
   const { database, url } = await fresh();
   const other = await openPostgres(url, workspaceMigrations);
@@ -180,6 +211,29 @@ test("postgres: contacts serialize one book across nodes while other owners keep
   await assert.rejects(first.atomically(book, store => store.listExternal("default")), /whole of the store/);
   await assert.rejects(first.atomically(book, store => store.listForIndex("default", "ada", "", 1)), /whole of the store/);
   await assert.rejects(first.atomically(book, store => store.sweepTrash(1)), /whole of the store/);
+});
+
+test("postgres: pooled storage includes trash, drafts and parts exactly once and falls back for mounts", { timeout: LIMIT }, async () => {
+  const { database } = await fresh();
+  const files = postgresFiles(database);
+  const organization = postgresOrganization(database);
+  const members = await organization.members("default");
+  assert.equal(await organization.licensedSeats!("default"), members.filter(m => m.state === "active" && m.role !== "guest").length);
+  const before = await files.pooledBytes!("default");
+  assert.notEqual(before, undefined);
+  await files.put("default", "me", folder("folder", { size: 900 }));
+  await files.put("default", "me", folder("a", { kind: "sheet", size: 1, trashedAt: 2 }));
+  await files.putContent("default", "a", { kind: "snapshot", body: "\u00e9" });
+  await files.putDraft("default", { fileId: "a", owner: "me", body: "\u00e9", preview: "", reason: "conflict", keptAt: 3 });
+  for (const name of ["one", "two"]) {
+    await files.putPart("default", { fileId: "a", name, size: 4, blob: name, sha256: "0".repeat(64),
+      mediaType: "text/plain", createdBy: "me", createdAt: 3 });
+  }
+  await files.put("default", "me", folder("b", { kind: "doc", size: 9 }));
+  await files.putContent("default", "b", { kind: "snapshot", body: "{}" });
+  assert.equal(await files.pooledBytes!("default"), before! + 2 + 2 + 8 + 9);
+  await files.put("default", "me", folder("c", { kind: "doc", source: { provider: "nextcloud", id: "c" } }));
+  assert.equal(await files.pooledBytes!("default"), undefined);
 });
 
 test("postgres: transactions of different stores do not wait for each other; those of one store take turns", { timeout: LIMIT }, async () => {
@@ -1080,6 +1134,45 @@ test("postgres: a batch of leases retains separate owners and rejects stale comp
   assert.equal((await tasks.finishAndGet!("first", "one", end))?.state, "done");
   assert.deepEqual(await tasks.finishAndGet!("second", "two", end), await tasks.get("second"));
   assert.equal(await tasks.finishAndGet!("second", "two", end), undefined);
+});
+
+test("postgres: a completion page updates only running tasks in its queue with matching leases (W14)", { timeout: LIMIT }, async () => {
+  const { database } = await fresh();
+  const tasks = postgresTasks(database);
+  for (const id of ["a", "b", "c"]) await tasks.add(task(id, { state: "running", leaseOwner: id, leaseUntil: 900 }));
+  const complete = (queue: string) => tasks.inQueue!(queue, store => store.completeMany!(queue, [
+    { id: "a", owner: "before" }, { id: "a", owner: "a", output: { delivered: true } }, { id: "b", owner: "old" }, { id: "c", owner: "c" },
+  ], 400));
+  const empty = [undefined, undefined, undefined, undefined];
+  assert.deepEqual(await complete("another"), empty);
+  const done = await complete("test");
+  assert.deepEqual(done.map(t => t?.id), [undefined, "a", undefined, "c"]);
+  assert.deepEqual((await tasks.get("a"))?.output, { delivered: true });
+  assert.equal((await tasks.get("b"))?.state, "running");
+  assert.deepEqual(await complete("test"), empty);
+});
+
+test("postgres: fresh index pages fence duplicate reservations and scope changes per original (KAT-01)", { timeout: LIMIT }, async () => {
+  const { database } = await fresh();
+  const index = postgresKnowledge(database);
+  const ref = (id: string) => ({ workspace: "default", type: "chat.message", id });
+  const place = { ...ref("room"), type: "chat.conversation" };
+  const publish = (id: string, generation: number, room = place) => {
+    const resource = ref(id);
+    const passage = { id, revision: "one", updatedAt: 100, resource, text: id, language: "und",
+      anchor: { kind: "message" as const, conversation: room.id } };
+    return index.publish!(resource, generation, { resource, module: "chat", places: [room], passages: [{ passage, words: [id] }] });
+  };
+  const [stale, a, b, c] = await Promise.all(["a", "a", "b", "c"].map(id => index.reserve!(ref(id))));
+  assert.ok(stale.generation < a.generation);
+  await index.setEnabled({ workspace: "default", module: "chat", place }, false);
+  await index.setEnabled({ workspace: "default", module: "chat", place }, true);
+  const other = { ...place, id: "other" };
+  assert.deepEqual(await Promise.all([publish("a", stale.generation, other), publish("a", a.generation, other),
+    publish("b", b.generation), publish("c", c.generation, other)]), [false, true, false, true]);
+  assert.equal(await index.passage("default", "b"), undefined);
+  assert.equal((await index.passage("default", "a"))?.text, "a");
+  assert.equal((await index.passage("default", "c"))?.text, "c");
 });
 
 test("postgres: expired leases stay available from the share count through takeover (CL-04)", { timeout: LIMIT }, async () => {

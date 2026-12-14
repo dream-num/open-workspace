@@ -130,6 +130,12 @@ A person's own agent is asked here like an app (AP3 step 6, #480): its request n
 
 ## Queue capacity and committed events (W7, W14, RT1)
 
+An internal producer can submit keyed work in a page when its repository supports bulk admission. Every item goes through task preparation with the caller's authority. One queue transaction checks quotas. Backfills receive previously failed keys for retry. An interactive replay keeps the prior result. Refusing admission rolls back the page. A local worker already using a fixed organization share wakes the queue on completion. Other organizations, dynamic shares and the full recovery poll continue independently.
+
+A page collector groups pending internal calls by scope and returns one result per input in order. It admits the next page only after the preceding one settles. A rollback rejects its callers and leaves later arrivals eligible. Event subscribers keep separate replay keys, actors and traces when their index admissions share a transaction. Opted-in queues can complete successful system tasks together. Each lease remains independent. Errors, cancellations, retries and tasks owned by people follow the individual completion path.
+
+The HTTP gateway reuses upstream connections for buffered requests and destroys the pool when it stops. Upgraded Live connections keep their own lifetime.
+
 Admission, lease selection and completion name the queue when the storage adapter supports that scope. A change spanning queues keeps the full transaction. Modules continue to use the task port on both databases.
 
 A subscriber can opt an idempotent enqueue into `waitForCapacity`. If admission rolls back at the global or organization limit, the executing task waits with the existing bounded exponential backoff and releases its lease. The next attempt repeats the handoff with the same key. Only this explicit refusal can extend the ordinary attempt limit for capacity. Cancellation, loss of authority and permanent errors retain their normal outcomes. Producers with irreversible side effects must not opt in. A persistently full queue can keep a delivery waiting, so operators must monitor oldest outstanding work as well as failure counts.
@@ -190,6 +196,10 @@ Each event groups only readers ready in the same microtask. The authorization po
 - Draining (`tasks/queue.ts`, `worker.ts`): `drain(graceMs)` takes nothing new, waits for what is in hand, then gives back the leases of what still runs (`releaseHeld` with the process's own lease owner) and stops it as if its lease were lost, so another worker takes it at once instead of after 30 seconds. A task's idempotency keeps it from being done twice (W14).
 - The gateway (`cluster/gateway.ts`): reads the routes every 2 seconds and keeps the last ones while the roster cannot be read; `/universer-api/` goes to `collab` processes by consistent hashing (160 points per process, MD5, as ketama) on the unit id found as `/unit/<id>`, `/object/<id>` or `unitID` in the query, the exact live path prefers the independent `live` pool with API backups, the rest round robin among `api`. A WebSocket is joined byte for byte where it was upgraded; a process that refuses the connection or answers 503 is passed over for 5 seconds, and a request whose body is kept (up to 1 MiB) is sent to the next. It answers its own `/workspace-api/health/live` and `ready`. TLS from two PEM files (`WORKSPACE_GATEWAY_TLS_CERT`, `WORKSPACE_GATEWAY_TLS_KEY`).
 - Printed configurations (`cluster/balancers.ts`): nginx with `hash $workspace_unit consistent` and `proxy_next_upstream`; HAProxy 2.6 or later with readiness checks and `balance hash` on the unit. They route as the gateway does.
+
+## Checking the storage pool (BP26)
+
+Before charging a write, read the current quota policy and the count of active licensed members. A contributor may answer with an exact byte total if the only applicable limit is the organization pool. An absent total falls back to the ordinary report. A finite personal or shared drive limit requires attribution, and administrative and personal reports always use the full breakdown. The service adds the contributions of all registered providers for the same application and retains the existing snapshot fallback for applications without a provider. No API keeps these totals between calls.
 
 ## Operations (EN3)
 

@@ -12,6 +12,39 @@ import { memoryFiles } from "./memory.ts";
 const context = (id: string, workspace = "studio"): ExecutionContext => ({
   workspace, actor: { id, name: id, kind: "person" }, role: "admin", channel: "http", requestId: "read", scopes: ["read"],
 });
+test("delegated search narrows the catalog but still checks each candidate with the original agent", async () => {
+  const store = memoryFiles();
+  const acting = context("ada");
+  acting.actor = { ...acting.actor, agent: { id: "assistant", name: "Assistant" } };
+  await store.put("studio", "ben", { id: "shared", name: "Proposal", kind: "doc", parentId: null, createdAt: 1, modifiedAt: 1 });
+  let checks = 0;
+  const authorization: Pick<Authorization, "register" | "registerSearchTokens" | "registerSearchMemberships" | "sharedWith" | "reach"> = {
+    register() {}, registerSearchTokens() {}, registerSearchMemberships() {},
+    async sharedWith(ctx) {
+      assert.equal(ctx, acting);
+      return ["shared"];
+    },
+    async reach(ctx, _type, placements) {
+      assert.equal(ctx, acting);
+      assert(placements.has("shared"));
+      checks++;
+      return new Map();
+    },
+  };
+  const access = filesAccess({
+    ...store,
+    catalog: async () => assert.fail("Unexpected full directory read."),
+    async catalogForReader(workspace, reader, ids) {
+      assert.equal(reader, "ada");
+      assert.deepEqual(ids, ["shared"]);
+      return store.catalog(workspace, ids);
+    },
+  }, authorization as Authorization);
+  const listing = await access.visible({ user: "ada", workspace: "studio", context: acting }, "listing");
+  assert.equal(checks, 1);
+  assert.deepEqual(listing.views, []);
+});
+
 test("search keeps shared Drive membership out of the file projection and indexes both label keys", async () => {
   const store = memoryFiles();
   let project: SearchTokenResolver | undefined;

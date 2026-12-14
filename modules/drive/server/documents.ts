@@ -167,14 +167,16 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
           const previous = await derived.previous();
           if (previous) {
             await access.checkMove(store, caller, previous, null, ["read"]);
-            const catalog = await store.catalog(workspace);
+            const catalog = await store.catalog(workspace, [previous]);
             const existing = catalog.find(entry => entry.id === previous);
             if (!existing || isTrashed(catalog, existing)) throw new WorkspaceError("not_found", "The previous copy is unavailable.");
             const { owner: _owner, ownerName: _name, ...entry } = existing;
             return entry;
           }
         }
-        const catalog = await store.catalog(workspace);
+        // A personal root has no parent chain. A shared drive placement
+        // check still needs the entire subtree to enforce its limits.
+        const catalog = file.parentId === null ? [] : await store.catalog(workspace, driveLimits ? undefined : [file.parentId]);
         if (driveLimits) {
           assertSharedDrivePlacementLimits(catalog, file.parentId, { items: 1, folderDepth: file.kind === "folder" ? 1 : 0 }, driveLimits);
         }
@@ -401,7 +403,7 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
       const skipVersionTracking = Boolean(opts?.skipVersionTracking);
       const mirrored = await repository.atomically(async (store) => {
         const { workspace } = by;
-        const file = (await store.catalog(workspace)).find((entry) => entry.id === id);
+        const file = (await store.catalog(workspace, [id])).find((entry) => entry.id === id);
         // Nothing is kept here for a mounted file, whoever asks: its content is its source's.
         if (!file || file.source) return undefined;
         // Never allow a stale or untracked mirror to overwrite a locked file's content.
@@ -429,7 +431,7 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
       }
     },
     keepPreview: (by, id, preview, revision) => repository.atomically(async (store) => {
-      const file = (await store.catalog(by.workspace)).find((entry) => entry.id === id);
+      const file = (await store.catalog(by.workspace, [id])).find((entry) => entry.id === id);
       if (!file || file.source || contentRevision(file) !== revision) return false;
       const { owner, ownerName: _name, ...entry } = file;
       await store.put(by.workspace, owner, { ...entry, preview });
@@ -451,7 +453,7 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
       const saved = await repository.atomically(async (store) => {
         const { workspace, user } = caller;
         await uploads.approvals?.assertUnlocked(workspace, id, store);
-        const planned = planSave(await store.catalog(workspace), id, content.preview, Date.now(), base);
+        const planned = planSave(await store.catalog(workspace, [id]), id, content.preview, Date.now(), base);
         // Bytes that waited here for an editor have become the content just saved, so the file waits for none any more.
         const entry = existing?.kind === "bytes" ? { ...planned, importName: undefined } : planned;
         await store.put(workspace, user, entry);

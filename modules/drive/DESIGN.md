@@ -66,6 +66,14 @@ For a person's list or search, PostgreSQL can discard other people's ordinary un
 - **Search.** Each name is searched in its own language, told from its script and the caller's language (`language` overrides the latter), by the derived index of `platform/intl/src/search.ts`. The name comes back as written. A hit says what it was found by: `name`, or `alias` with the other spelling, which today is the name a file was imported under (`importName`) and whatever an `AliasProvider` gives; none ships.
 - **Numbers.** A page holds 100 files unless the caller names a `limit`, of at most 1000: the Google Drive API's `pageSize` for `files.list`. A question is at most 200 graphemes.
 
+People and their delegated agents can use the same listing candidate query when the caller matches the acting person. Both the grant lookup and final reach check receive the original agent context. The query retains ancestors, mounts, shared drives and grants. A candidate whose grant has gone away contributes no result.
+
+## Keeping writes bounded (BP26, OD1)
+
+The quota guard asks for fresh pooled bytes when the write has no applicable personal or shared drive limit. PostgreSQL counts each local leaf by the larger of its recorded and stored size, adds its parts once and includes drafts and Trash. A mounted source requires the normal catalog parser. Detailed reports, scoped checks and stores without that aggregate use one directory index and one inherited Trash calculation per measurement. Neither a result nor a grant survives the request.
+
+Saving a document checks its own entry and ancestors in the transaction, including the current content revision and Trash state. Creating a personal root needs no ancestors. A move or creation subject to shared drive placement limits still has to count the relevant subtree.
+
 ## Resumable uploads (K4)
 
 A file sent in parts (ENT-003; [design/clients.md](../../docs/design/clients.md)), for phones that lose their network and files too large for one request. The protocol is in [`contracts/uploads.ts`](contracts/uploads.ts), the server in [`server/uploads.ts`](server/uploads.ts), the page's side in [`client/resumable.ts`](client/resumable.ts).

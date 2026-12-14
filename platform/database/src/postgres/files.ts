@@ -43,7 +43,7 @@ export function postgresFiles(database: PostgresDatabase): FilesRepository {
 
 /** Only a checklist commit also holds the stores behind the registered setup probes, in the standard lock order. */
 function catalog(database: PostgresDatabase, reads: string[], bounded = false): FilesRepository {
-  return repositoryOf<FilesRepository & Required<Pick<FilesRepository, "catalogForReader">>>(database, {
+  return repositoryOf<FilesRepository & Required<Pick<FilesRepository, "catalogForReader" | "pooledBytes">>>(database, {
     async firstDayOwners(on, workspace, after, limit) {
       return (await on.query<{ user_id: string }>(`SELECT f.user_id FROM drive_first_day_files f
         WHERE f.workspace_id = $1 AND f.user_id > $2 AND NOT EXISTS (
@@ -452,6 +452,23 @@ function catalog(database: PostgresDatabase, reads: string[], bounded = false): 
     async removeFileLabel(on, workspace, fileId, labelId) {
       return ((await on.query("DELETE FROM drive_file_labels WHERE workspace_id = $1 AND file_id = $2 AND label_id = $3", [workspace, fileId, labelId])).rowCount ?? 0) > 0;
     },
+    async pooledBytes(on, workspace) {
+      // Match countedBytes without sending every file and owner to the caller.
+      // Leave parsing of mounted sources (including malformed legacy entries)
+      // to the catalog reader. Parts are grouped before joining to avoid double counts.
+      const { rows: [row] } = await on.query<{ sources: boolean | null; bytes: string }>(`
+        SELECT BOOL_OR(f.source_json IS NOT NULL) AS sources,
+          COALESCE(SUM(GREATEST(0, GREATEST(COALESCE(f.size, 0), COALESCE(c.size, OCTET_LENGTH(c.body), 0))
+            + COALESCE(p.bytes, 0))), 0)
+          + (SELECT COALESCE(SUM(OCTET_LENGTH(body)), 0) FROM file_drafts WHERE workspace_id = $1) AS bytes
+        FROM files f
+        LEFT JOIN file_contents c ON c.workspace_id = f.workspace_id AND c.file_id = f.id
+        LEFT JOIN (SELECT file_id, SUM(size) AS bytes FROM file_parts WHERE workspace_id = $1 GROUP BY file_id) p
+          ON p.file_id = f.id
+        WHERE f.workspace_id = $1 AND f.kind NOT IN ('folder', 'project')
+      `, [workspace]);
+      return row.sources ? undefined : Number(row.bytes);
+    },
     async contentSizes(on, workspace) {
       const { rows } = await on.query<{ file_id: string; bytes: string | number }>(`
         SELECT file_id, COALESCE(size, OCTET_LENGTH(body), 0) AS bytes
@@ -633,7 +650,7 @@ function catalog(database: PostgresDatabase, reads: string[], bounded = false): 
       `, fileApprovalHistoryValues(workspace, entry));
     },
   }, { lock: "drive", reads, bounded, joinMethods: ["recordSent"], readJoins: [
-    "catalog", "teamDrives", "teamDriveMembers", "findFileWorkspace", "publishSubmission", "publishSubmissionByRequest", "publishSubmissions",
+    "catalog", "pooledBytes", "teamDrives", "teamDriveMembers", "findFileWorkspace", "publishSubmission", "publishSubmissionByRequest", "publishSubmissions",
     "minutesDocument", "labelDefinitions", "fileLabels", "allFileLabels", "fileLabelRules",
     "fileVersions", "latestFileVersion", "latestFileEditors", "fileLock", "allLockedFiles",
     "fileApprovals", "fileApproval", "fileApprovalSteps", "allFileApprovalSteps", "fileApprovalHistory",

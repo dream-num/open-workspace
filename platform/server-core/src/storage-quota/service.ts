@@ -59,6 +59,8 @@ export interface StorageUsageReport {
 
 export interface StorageUsageContributor {
   readonly app: StorageApp;
+  /** Optional exact total for checks without a scoped limit. Undefined requests the full measurement. */
+  pooledBytes?(workspace: string): Promise<number | undefined>;
   measure(workspace: string, snapshots: readonly StorageUsageSnapshot[]): Promise<StorageUsageReport>;
 }
 
@@ -105,6 +107,7 @@ export const STORAGE_QUOTA_PORT = token<StorageQuotaPort>(
 export interface StorageQuotaServiceOptions {
   repository: StorageQuotaRepository;
   members?: (workspace: string) => Promise<StorageMemberInfo[]>;
+  licensedSeats?: (workspace: string) => Promise<number>;
   events?: Events;
   now?: () => number;
 }
@@ -184,13 +187,15 @@ export function createStorageQuotaService(options: StorageQuotaServiceOptions): 
   const now = options.now ?? Date.now;
   const contributors = new Map<StorageApp, StorageUsageContributor[]>();
 
-  async function measureWorkspace(workspace: string): Promise<MeasuredWorkspace> {
-    const [storedConfig, userLimitList, driveLimitList, allSnapshots, memberList] = await Promise.all([
+  async function measureWorkspace(workspace: string, check?: StorageQuotaCheckInput): Promise<MeasuredWorkspace> {
+    const countSeats = check && options.licensedSeats;
+    const [storedConfig, userLimitList, driveLimitList, allSnapshots, memberList, seats] = await Promise.all([
       repository.getConfig(workspace),
       repository.listUserLimits(workspace),
       repository.listDriveLimits(workspace),
       repository.listUsageSnapshots(workspace),
-      options.members ? options.members(workspace).catch(() => []) : Promise.resolve([]),
+      !countSeats && options.members ? options.members(workspace).catch(() => []) : Promise.resolve([]),
+      countSeats?.(workspace),
     ]);
 
     const config = storedConfig ?? defaultStorageQuotaConfig(workspace);
@@ -200,7 +205,12 @@ export function createStorageQuotaService(options: StorageQuotaServiceOptions): 
       members.set(member.userId, member);
       if (member.activeLicensed) activeLicensedCount += 1;
     }
-    const licensedSeats = Math.max(1, activeLicensedCount);
+    const licensedSeats = Math.max(1, seats ?? activeLicensedCount);
+    // An explicit unlimited override takes precedence over a finite default.
+    const personal = check && userLimitList.find(row => row.userId === check.userId);
+    const poolOnly = check && (check.driveId
+      ? !driveLimitList.some(row => row.driveId === check.driveId && row.limitBytes !== null)
+      : (personal ? personal.limitBytes : config.defaultUserLimitBytes) === null);
     const poolTotalBytes = computePoolTotalBytes(licensedSeats, config.perSeatBytes, config.extraPoolBytes);
 
     const snapshotsByApp = new Map<StorageApp, StorageUsageSnapshot[]>();
@@ -236,7 +246,13 @@ export function createStorageQuotaService(options: StorageQuotaServiceOptions): 
       if (!appContributors || appContributors.length === 0) {
         return { app, reports: [aggregateFromSnapshots(snaps)] };
       }
-      const measuredList = await Promise.all(appContributors.map((c) => c.measure(workspace, snaps)));
+      const measuredList = await Promise.all(appContributors.map(async (c): Promise<StorageUsageReport> => {
+        if (poolOnly && c.pooledBytes) {
+          const totalBytes = await c.pooledBytes(workspace);
+          if (totalBytes !== undefined) return { totalBytes, byUser: {} };
+        }
+        return c.measure(workspace, snaps);
+      }));
       return { app, reports: measuredList };
     }));
 
@@ -867,7 +883,7 @@ export function createStorageQuotaService(options: StorageQuotaServiceOptions): 
     },
 
     async checkQuota(ctx, input) {
-      const measured = await measureWorkspace(ctx.workspace);
+      const measured = await measureWorkspace(ctx.workspace, input);
       const { decision } = await evaluateQuota(measured, input);
       return decision;
     },
@@ -877,7 +893,7 @@ export function createStorageQuotaService(options: StorageQuotaServiceOptions): 
         throw new WorkspaceError("invalid_input", "deltaBytes must be a finite number.");
       }
       if (input.operation === "delete" || input.deltaBytes <= 0) return;
-      const measured = await measureWorkspace(ctx.workspace);
+      const measured = await measureWorkspace(ctx.workspace, input);
       const { decision, crossed } = await evaluateQuota(measured, input);
       if (crossed) {
         await publishThreshold(ctx, crossed.scope, crossed.targetId, crossed.level, crossed.usedBytes, crossed.limitBytes);

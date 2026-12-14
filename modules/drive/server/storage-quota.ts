@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { ExecutionContext } from "@open-workspace/core/context";
-import { isTrashed } from "@open-workspace/core/files";
+import { trashedIds } from "@open-workspace/core/files";
 import {
   DEFAULT_STORAGE_PER_SEAT_BYTES, driveStorageSummaryCapability, emptyAppBreakdown, storageAlertLevel, storagePercent,
   type PersonalStorageSummary, type StorageCleanupItem,
@@ -32,6 +32,7 @@ export function countedBytes(file: { id: string; size?: number }, contentSizes: 
 export function driveStorageContributor(repository: FilesRepository): StorageUsageContributor {
   return {
     app: "drive",
+    pooledBytes: repository.pooledBytes,
     async measure(workspace) {
       const [catalog, drives, contentSizes, draftSizes, partSizes] = await Promise.all([
         repository.catalog(workspace),
@@ -55,18 +56,22 @@ export function driveStorageContributor(repository: FilesRepository): StorageUsa
       let trashedCount = 0;
       const largestFiles: StorageCleanupItem[] = [];
 
+      // Share this snapshot only within one quota measurement. Rebuilding the
+      // entire catalog index for each private file stalls every other request.
+      const byId = new Map(catalog.map(file => [file.id, file]));
+      const trash = trashedIds(catalog);
       for (const file of catalog) {
         if (file.kind === "folder" || file.kind === "project") continue;
         // Mounted external files keep no bytes in Open Workspace storage.
         if (file.source) continue;
         const size = countedBytes(file, contentSizes, partSizes);
-        const driveId = driveIdOf(catalog, file.id);
-        const trashed = isTrashed(catalog, file);
+        const driveId = file.parentId ? driveIdOf(byId, file.id) : undefined;
+        const trashed = trash.has(file.id);
 
         totalBytes += size;
         if (driveId) {
           const entry = byDrive[driveId] ?? (byDrive[driveId] = {
-            name: catalog.find((item) => item.id === driveId)?.name ?? driveId,
+            name: byId.get(driveId)?.name ?? driveId,
             bytes: 0,
             fileCount: 0,
             trashedBytes: 0,

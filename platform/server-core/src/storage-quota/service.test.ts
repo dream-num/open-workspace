@@ -22,6 +22,43 @@ storageQuotaRepositoryContract("memoryStorageQuotaRepository", async () => ({
   repository: memoryStorageQuotaRepository(),
 }));
 
+test("BP26: only unscoped checks may use pooled totals, with fresh seats and all contributors", async () => {
+  const ctx = ctxOf("org");
+  let seats = 2, full = 0, directory = 0, total: number | undefined = 60;
+  const service = createStorageQuotaService({
+    repository: memoryStorageQuotaRepository(),
+    licensedSeats: async () => seats,
+    members: async () => { directory++; return []; },
+  });
+  service.registerContributor({
+    app: "drive",
+    pooledBytes: async () => total,
+    async measure() {
+      full++;
+      return { totalBytes: 60, byUser: { ada: 40 },
+        byDrive: { team: { name: "Team", bytes: 20, fileCount: 1, trashedBytes: 0 } } };
+    },
+  });
+  await service.reportUsage(ctx.workspace, "mail", "user", "ada", 5, 1);
+  const input = { userId: "ada", app: "drive" as const, deltaBytes: 50 };
+  await service.setLimits(ctx, { perSeatBytes: 100 });
+  await service.assertQuota(ctx, input);
+  seats = 1;
+  assert.equal((await service.checkQuota(ctx, input)).exceededScope, "organization");
+  assert.deepEqual([directory, full], [0, 0]);
+  await service.setLimits(ctx, { defaultUserLimitBytes: 45, driveLimit: { driveId: "team", limitBytes: 20 } });
+  // Saving a shared drive limit also verifies the drive against a full report.
+  full = 0;
+  assert.equal((await service.checkQuota(ctx, { ...input, deltaBytes: 1 })).exceededScope, "user");
+  assert.equal((await service.checkQuota(ctx, { ...input, deltaBytes: 1, driveId: "team" })).exceededScope, "drive");
+  assert.equal(full, 2);
+  total = undefined;
+  assert.equal((await service.checkQuota(ctx, { ...input, driveId: "other" })).exceededScope, "organization");
+  assert.equal(full, 3);
+  assert.equal((await service.userSummary(ctx, "ada")).usedBytes, 45);
+  assert.deepEqual([directory, full], [1, 4]);
+});
+
 test("calculates 5 TB per licensed seat pool, supports pool expansion, and aggregates Drive/Mail/Chat/Meet", async () => {
   const repository = memoryStorageQuotaRepository();
   const published: { type: string; data: unknown }[] = [];

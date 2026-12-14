@@ -380,6 +380,8 @@ export interface FilesRepository {
   removeFileLabel(workspace: string, fileId: string, labelId: string): Promise<boolean>;
   /** Exact byte size per file_id in file_contents (bytes size or UTF-8 snapshot length), for pooled storage accounting. */
   contentSizes(workspace: string): Promise<Record<string, number>>;
+  /** Exact pooled bytes including parts and drafts, or undefined to use the detailed accounting path. */
+  pooledBytes?(workspace: string): Promise<number | undefined>;
   /** Total count, total UTF-8 bytes and per-owner bytes of saved conflict/recovery drafts in the workspace. */
   draftSizes(workspace: string): Promise<{ count: number; totalBytes: number; byUser: Record<string, number> }>;
   /** AI Drive organization preview plans (BP32). */

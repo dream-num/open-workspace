@@ -691,6 +691,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
       repository: database.storageQuota,
       events,
       now: machine.clock,
+      licensedSeats: database.organization.licensedSeats,
       members: async (workspace) => (await database.organization.members(workspace)).map((entry) => ({
         userId: entry.userId,
         name: entry.name,

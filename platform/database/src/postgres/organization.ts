@@ -116,7 +116,7 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
     const rows = await activeRoles(on, workspace, users);
     return new Map(rows.map(row => [row.userId, row]));
   });
-  const store = repositoryOf<OrganizationRepository>(database, {
+  const store = repositoryOf<OrganizationRepository & Required<Pick<OrganizationRepository, "licensedSeats">>>(database, {
     organization: async (on, id) => {
       const [row] = (await on.query<OrganizationRow>("SELECT * FROM workspaces WHERE id = $1", [id])).rows;
       return row && organizationRow(row);
@@ -252,6 +252,9 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
       );
       return result.rows.map(memberSnapshotRow) as MemberSnapshotRecord[];
     },
+    licensedSeats: async (on, workspace) => (await on.query<{ seats: number }>(
+      `SELECT COUNT(*)::integer AS seats FROM memberships JOIN users ON users.id = memberships.user_id
+        WHERE memberships.workspace_id = $1 AND memberships.state = 'active' AND memberships.role <> 'guest'`, [workspace])).rows[0].seats,
     owners: async (on, workspace) => (await on.query<{ owners: number }>(
       "SELECT COUNT(*)::integer AS owners FROM memberships WHERE workspace_id = $1 AND role = 'owner' AND state = 'active'", [workspace])).rows[0].owners,
     invitations: async (on, workspace) => (await on.query<InvitationRow>("SELECT * FROM invitations WHERE workspace_id = $1 ORDER BY created_at, email", [workspace])).rows.map(invitationRow),
@@ -1171,6 +1174,6 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
         ],
       );
     },
-  }, { lock: "organization", reads: ["config"], readJoins: ["member", "members", "activeRoles", "membershipsOf", "domains", "trustedDomains", "groupsOf", "group", "groupByEmail", "groupMemberRole", "groupSettings", "allGroupSettings", "targetAudiences", "targetAudience", "adminScopes", "adminRoles", "adminRole", "adminRoleAssignments", "adminRoleAssignment", "orgRoles", "orgRole", "orgRoleByName", "activeOrgRoleIds", "orgRoleHolders", "orgRoleHolder", "orgRoleConflicts", "orgRoleConflict", "departments", "department", "departmentHeads", "memberDepartments", "allMemberDepartments", "directoryAttributes", "directoryAttribute", "allGroupMemberEdges", "dynamicGroupRules", "dynamicGroupRule", "memberCustomAttributes", "starterPacks", "starterPack"] });
+  }, { lock: "organization", reads: ["config"], readJoins: ["member", "members", "licensedSeats", "activeRoles", "membershipsOf", "domains", "trustedDomains", "groupsOf", "group", "groupByEmail", "groupMemberRole", "groupSettings", "allGroupSettings", "targetAudiences", "targetAudience", "adminScopes", "adminRoles", "adminRole", "adminRoleAssignments", "adminRoleAssignment", "orgRoles", "orgRole", "orgRoleByName", "activeOrgRoleIds", "orgRoleHolders", "orgRoleHolder", "orgRoleConflicts", "orgRoleConflict", "departments", "department", "departmentHeads", "memberDepartments", "allMemberDepartments", "directoryAttributes", "directoryAttribute", "allGroupMemberEdges", "dynamicGroupRules", "dynamicGroupRule", "memberCustomAttributes", "starterPacks", "starterPack"] });
   return { ...store, withTransactionReads: (work) => withTransactionReads(database, work) };
 }

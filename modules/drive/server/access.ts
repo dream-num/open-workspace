@@ -89,7 +89,7 @@ export async function resolveEffectiveDriveRole(
   return effective;
 }
 
-function parentsOf<File extends WorkspaceFile>(byId: Map<string, File>, file: File) {
+function parentsOf<File extends WorkspaceFile>(byId: ReadonlyMap<string, File>, file: File) {
   const parents: File[] = [];
   const seen = new Set([file.id]);
   for (let id = file.parentId; id && !seen.has(id);) {
@@ -103,8 +103,8 @@ function parentsOf<File extends WorkspaceFile>(byId: Map<string, File>, file: Fi
 }
 
 /** The project root is the Drive's catalog entry, and owns all entries below it. */
-export function driveIdOf(catalog: WorkspaceFile[], id: string): string | undefined {
-  const byId = new Map(catalog.map((file) => [file.id, file]));
+export function driveIdOf(catalog: WorkspaceFile[] | ReadonlyMap<string, WorkspaceFile>, id: string): string | undefined {
+  const byId = Array.isArray(catalog) ? new Map(catalog.map(file => [file.id, file])) : catalog;
   const file = byId.get(id);
   if (!file) return undefined;
   return file.kind === "project" ? id : parentsOf(byId, file).find((parent) => parent.kind === "project")?.id;
@@ -487,8 +487,9 @@ export function filesAccess(repository: FilesRepository, authorization: Authoriz
       const context = caller.context;
       // A grant only selects candidates. Resolve placements, current grants,
       // ancestor restrictions and personal marks again on the resulting set.
+      // Both calls receive the acting person's original agent restrictions.
       const shared = purpose === "listing" && repository.catalogForReader && authorization && context
-        && context.actor.kind === "person" && !context.actor.agent && context.actor.id === caller.user
+        && context.actor.kind === "person" && context.actor.id === caller.user
         ? await authorization.sharedWith(context, FILE) : undefined;
       const catalog = shared && repository.catalogForReader
         ? await repository.catalogForReader(caller.workspace, caller.user, shared)

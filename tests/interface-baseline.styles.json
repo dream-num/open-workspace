@@ -241,10 +241,10 @@
   },
   "account-menu-open": {
     "panel": {
-      "width": 354,
-      "height": 826,
-      "top": 75,
-      "left": 1061,
+      "width": 342,
+      "height": 668,
+      "top": 71,
+      "left": 1077,
       "padding": "0px",
       "borderRadius": "0px",
       "fontSize": "14px",
@@ -254,17 +254,17 @@
       "borderTopColor": "rgb(31, 31, 31)"
     },
     "person": {
-      "width": 354,
-      "height": 82,
-      "top": 75,
-      "left": 1061,
-      "padding": "14px",
-      "borderRadius": "20px",
+      "width": 342,
+      "height": 68,
+      "top": 71,
+      "left": 1077,
+      "padding": "8px 10px",
+      "borderRadius": "0px",
       "fontSize": "14px",
       "lineHeight": "20px",
       "color": "rgb(31, 31, 31)",
-      "backgroundColor": "rgb(255, 255, 255)",
-      "borderTopColor": "color(srgb 0.878431 0.890196 0.905882 / 0.62)"
+      "backgroundColor": "rgba(0, 0, 0, 0)",
+      "borderTopColor": "rgb(31, 31, 31)"
     },
     "footer": null
   },

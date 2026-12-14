@@ -413,7 +413,24 @@ export interface VoiceClip {
 }
 
 /** A thread as its root shows it to one reader (CHAT-021, CHAT-022). */
+export interface ThreadFilters {
+  resolution?: "open" | "resolved";
+  followedOnly?: boolean;
+  unreadOnly?: boolean;
+}
+
+export interface ThreadListInput extends ThreadFilters {
+  conversation?: string;
+  filter?: "all" | "following" | "mentions" | "awaitingReply";
+  limit?: number;
+  /** Exclusive last reply position for a room's chronological pages. */
+  before?: number;
+  /** A short, unpaged preview that puts followed topics first. */
+  followedFirst?: boolean;
+}
+
 export interface ThreadState {
+  lastPosition?: number;
   replies: number;
   /** Replies this reader has not read. */
   unread: number;
@@ -604,6 +621,8 @@ export interface ChatMessage {
   clip?: MessageClip;
   /** For a message of the main timeline: its thread. */
   replies?: ThreadState;
+  /** The matching reply when search groups messages by thread. */
+  threadMatch?: { id: string; text: string };
   notice?: Notice;
   /** The provider could not give its text just now. */
   unavailable?: boolean;
@@ -916,6 +935,8 @@ export interface ConversationView {
   unread: number;
   /** Followed threads with unread replies. */
   threadUnread: number;
+  /** At least one readable root has a current, visible reply. */
+  hasThreads?: boolean;
   /** Unread messages that mention the caller, in the timeline and in threads. */
   mentions: number;
   readPosition: number;

@@ -1,7 +1,7 @@
 import type { Events } from "@open-workspace/server-core/events";
 import type { AgentFace } from "@open-workspace/core/agent-face";
 import type { PrivateChannelAddress } from "@open-workspace/server-core/chat-targets";
-import type { DigestDelivery, DigestFrequency, DigestItem, SharedRole, ForwardRuleView, AnswerKept, ChatTaskState, ConversationKind, ConversationRole, HistoryGrant, MeetingCard, MessageClip, Notice, NotificationReason, NotifyLevel, OutsideLinkPreview, SearchMessageType, SpaceSettings, VoiceClip } from "@open-workspace/chat-contracts";
+import type { ThreadListInput, DigestDelivery, DigestFrequency, DigestItem, SharedRole, ForwardRuleView, AnswerKept, ChatTaskState, ConversationKind, ConversationRole, HistoryGrant, MeetingCard, MessageClip, Notice, NotificationReason, NotifyLevel, OutsideLinkPreview, SearchMessageType, SpaceSettings, VoiceClip } from "@open-workspace/chat-contracts";
 import type { DelegatedAgent, DelegationEnd } from "@open-workspace/core/agent-delegation";
 import type { SpaceAgentContact, SpaceAgentDuty, SpaceAgentMode, SpaceAgentRoute, SpaceAgentSource, SpaceAgentWelcome } from "@open-workspace/core/space-agent";
 import type { StoredResourceLink } from "@open-workspace/core/resource-links";
@@ -240,7 +240,7 @@ export interface StoredNotification {
   reason: NotificationReason; at: number; readAt?: number;
 }
 export interface ThreadStats { root: string; replies: number; lastAt: number; lastPosition: number; repliers: string[] }
-export interface ConversationDetails { members: string[]; last?: StoredMessage; read?: ReadPosition }
+export interface ConversationDetails { hasThreads?: boolean; members: string[]; last?: StoredMessage; read?: ReadPosition }
 export interface UnreadCounts { conversation: string; unread: number; mentions: number; threadUnread: number }
 export interface ThreadUnread { root: string; unread: number; mentions: number }
 
@@ -869,6 +869,8 @@ export interface ChatRepository {
   pageFeatures?(workspace: string, conversation: string, user: string, messages: string[]): Promise<{
     replies: boolean; resolutions: boolean; follows: boolean; reactions: boolean; stars: boolean; meetings: boolean; forwards: boolean; polls: boolean; surveys: boolean;
   }>;
+  /** Visible roots ordered by their latest reply, after applying this reader's filters. */
+  threadRoots(workspace: string, user: string, conversation: string, from: number, now: number, options: ThreadListInput, limit: number): Promise<StoredMessage[]>;
   /** What each of these roots' threads holds from `from` on, not counting removed or expired replies. */
   threads(workspace: string, conversation: string, roots: string[], from: number, now?: number): Promise<ThreadStats[]>;
   /** Search page roots are unique within the workspace. Each keeps its conversation's readable floor. */

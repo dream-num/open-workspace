@@ -10,6 +10,39 @@ This drill covers the discuss and review stages (RT1, W7, W14, DS1, KAT-01, GLB-
 - `groupsByNode` attributes each application driver call to one coarse group, including transaction control. A compound statement belongs to its first recognized group. The counters contain no parameter values or SQL. Report calls per successful post as a **whole workload** ratio alongside the absolute counts and the remaining work. A smaller ratio with a growing queue does not establish lower cost.
 - To isolate the write tier, `--liveApi 0` holds all Live sessions on the first API while the gateway continues distributing writes. Omit it to spread sockets across APIs. A physical driver can supply a separate worker or secondary API factory to `workdayTrial`. Keep the database connection budget fixed and distinguish a remote worker from a second writer. Record whether tunnels, storage substitutes, external inference and media traffic were involved.
 
+### Dispatch and search checks on 2026-12-15
+
+The fixture had 100,000 employees, 110,201 conversations, 10,000 connected members and one observer. It included 200,000 private searchable calendar and to-do passages. The driver used the office distribution, the HTTP gateway, 48 ordinary operations/s, eight global queries/s where enabled and six suite activities/s. Those activities covered an Office sheet, Forms, Meet control operations, Calendar, Flows and Sites. The object store was a shared S3 stand-in. No media streams or full browser rendering were measured. One synthetic interactive agent run was isolated from the placement comparison.
+
+Each row is a short diagnostic run. Each step lasted ten seconds with 32 outstanding sends allowed. Acknowledgements/s count only completions during that window. Send and push p95 are measured in ms from scheduled arrival and include the drain. Calls per acknowledgement include all application traffic through the drain. CPU is the sum of application cores, including a dedicated worker where present. RSS in MiB is the sum of the sampled processes. The driver, PostgreSQL, Redis and SSH are outside both numbers. The machines were shared. Treat comparisons as observations and repeat on reserved hosts before sizing a deployment.
+
+PostgreSQL 15 ran in WSL with five CPUs, a 4 GiB container limit, fsync and synchronous commits. All placements shared 24 application connections. The first placement comparison ran 100 then 200 posts/s with indexing and search enabled. Both two-writer placements kept Office on API 0 and Forms on API 1. A pinned Live tier put all sockets on API 0. Otherwise the driver assigned sockets alternately. The physical secondary connected through loopback SSH forwards over the LAN. This includes the cost of forwarding and cannot estimate direct LAN scaling.
+
+| Placement at 200/s | Ack/s | Send p95 | Push p95 | Calls/ack | Cores | RSS | Peak wait by API | Outbox pending | Index queued |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: |
+| One API and a dedicated local worker, 18 + 6 | 65.6 | 749 | 676 | 68.12 | 1.55 | 2675 | 21 | 5 | 138 |
+| Two local APIs, pinned Live, 12 + 12 | 100.2 | 801 | 989 | 52.62 | 1.90 | 2558 | 38 / 1 | 4233 | 770 |
+| Two local APIs, spread Live, 12 + 12 | 85.0 | 672 | 452 | 53.59 | 1.97 | 2983 | 23 / 23 | 2602 | 969 |
+| Second API on another machine, pinned Live, 12 + 12 | 46.8 | 2034 | 1604 | 103.72 | 1.44 | 2395 | 22 / 77 | 1 | 152 |
+
+Spreading Live reduced the peak connection wait imbalance and push delay. All four placements skipped arrivals. In the fastest window, 1,002 of 2,000 scheduled posts completed on time. Only 1,034 entered the server. All 23,646 expected notifications for those admitted posts arrived after allowing the drain. The three completed Office edits out of ten and the 4,233 outstanding events rule out a sustained throughput claim.
+
+A separate probe used committed Redis notifications to wake an idle dedicated worker in addition to polling. At 200/s that run acknowledged 58.8/s with 78.12 calls/ack and a 1,247 ms push p95. Keep polling as the recovery mechanism. The test-only wakeup was omitted. A Redis Streams transport drill reclaimed 100/100 abandoned identifiers on another consumer and ended with zero pending. This did not exercise database commits, replay or access checks.
+
+In a separate 20/s run with a compatible external model relay, one agent completed the requested read-only Drive action in 9.23 s. Both upstream calls succeeded. The 200 admitted posts and 12,020 deliveries completed, but only six of ten sheet edits started. Three successful visibility probes had a p95 of 4.76 s and two probes were skipped. The sample is too small to qualify freshness.
+
+For two disjoint groups of 1,024 small originals in the same database, fetching each original separately used 4,096 application queries in 1,662 and 1,579 ms. Exporting pages of 128 used 32 in 33 and 36 ms, with the order reversed for the second group. Every returned field matched. The comparison excludes per-original access projections, native commits and ranking. Run the access, deletion, corruption recovery and repeated rebuild tests separately.
+
+A single API with an embedded worker used fresh clones for each search mode. The steps were 20, 100 and 200 posts/s. The entries below use the 200/s step. The global queries were the only extra user operations in the third run. At 20/s with queries, all 200 posts completed and the expected 12,020 deliveries arrived, but only five of ten sheet edits started.
+
+| Knowledge mode | Ack/s | Send p95 | Push p95 | Calls | Calls/ack | Cores | RSS | Outbox pending | Index queued |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Off | 90.6 | 584 | 607 | 30484 | 32.53 | 1.08 | 2069 | 1596 | 0 |
+| Indexing only | 85.6 | 643 | 593 | 32158 | 36.46 | 1.09 | 2114 | 2051 | 962 |
+| Indexing and queries | 59.4 | 830 | 724 | 31672 | 50.84 | 1.04 | 1950 | 1461 | 962 |
+
+None of the 100/s or 200/s configurations qualified for the 30-minute run. Require all scheduled operations to start, verify access and delivery, and check the age and growth of every queue before extending the run. Keep cold rebuild measurements separate from steady-state native ranking.
+
 ## Deployment qualification
 
 With a shared bus and `--httpGateway`, compare `--apiCount 2 --primaryWriter` with `--apiCount 2 --writers 2` at the same total connection budget. The latter uses the gateway's production conversation routing. Check `gatewayWrites` for the actual distribution of forwarded writes, including read markers. One hot conversation still has one owner. Use `--splitForms` with the suite to place Forms on the second API while keeping the Office sheet and interactive agent on the first. Compare one to four APIs and adjust the per-API pool for each trial.

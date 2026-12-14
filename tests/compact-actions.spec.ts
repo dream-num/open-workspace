@@ -42,7 +42,9 @@ test("Slack keeps workspace and app menus distinct through phone and tablet widt
   const search = page.getByRole("searchbox", { name: "Search in Drive" });
   await search.fill("budget");
   await expect(search).toHaveValue("budget");
-  await search.clear();
+  await expect(search).toBeVisible();
+  await page.getByRole("button", { name: "Clear search" }).click();
+  await expect(search).toHaveValue("");
   await page.keyboard.press("Escape");
   await page.getByTestId("slack-topbar").getByRole("button", { name: /Ask / }).click({ trial: true });
   await workspace.click();

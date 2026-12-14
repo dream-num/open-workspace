@@ -27,7 +27,7 @@
 .dr-nav-toggle { display: none; margin-inline-start: 8px; }
 .dr-logo { display: flex; align-items: center; flex: 0 0 236px; height: var(--ow-control-height-48); margin-inline-start: 20px; padding-inline-start: 4px; }
 .dr-logo > span:last-child { padding-inline-start: 8px; font: var(--ow-font-weight-regular) var(--ow-font-size-22)/var(--ow-font-line-48) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
-.dr-search-wrap { position: relative; display: flex; flex: 0 1 834px; min-width: 0; }
+.dr-search-wrap { container-type: inline-size; position: relative; display: flex; flex: 0 1 834px; min-width: 0; }
 .dr-search { display: flex; align-items: center; flex: 1 1 auto; min-width: 0; height: var(--ow-control-height-48); padding: 0 5px; border-radius: var(--ow-radius-28); background: var(--ow-color-surface-container); }
 .dr-search:focus-within { background: var(--ow-color-surface); box-shadow: var(--ow-elevation-control); }
 .dr-search button { display: inline-grid; place-items: center; flex: 0 0 auto; width: 40px; height: var(--ow-control-height-40); border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); }
@@ -607,6 +607,14 @@ section:first-child > .dr-group { margin-top: 8px; }
 .dr-suggest-foot .dr-text { height: var(--ow-control-height-40); padding-inline: 12px; border: 0; border-radius: var(--ow-radius-20); background: transparent; color: var(--ow-color-primary); font-weight: var(--ow-font-weight-medium); }
 .dr-suggest-foot .dr-text:disabled { color: var(--ow-color-on-surface-disabled); }
 .dr-suggest-all { display: inline-flex; align-items: center; gap: 8px; }
+@container (max-width: 260px) {
+  .dr-search { padding-inline: 2px; }
+  .dr-search button { width: var(--ow-control-height-24); margin: 0; }
+  .dr-search input { margin: 0; text-overflow: ellipsis; }
+  .dr-suggest { inset-inline-end: auto; width: min(320px, 100vw - 64px); }
+  .dr-suggest-foot { flex-wrap: wrap; }
+}
+
 .dr-search-chips { flex-wrap: wrap; }
 .dr-chip-toggle { gap: 6px; padding-block: 0; padding-inline: 16px; }
 .dr-chip-toggle:disabled { opacity: .5; }

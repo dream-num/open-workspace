@@ -143,7 +143,7 @@ The band takes the Captions row recorded above. The desktop call has a single ca
 
 | Part | Open Workspace | From the values above |
 | --- | --- | --- |
-| Button | Captions and translation, 56×48 in the bar before Raise hand, the `closed_caption` symbol; on, it turns `#a8c7fa` with `#062e6f` and a 12px radius like every button that is on. Captions are each person's own: turning them on changes nothing for anyone else. Disabled, with the reason as its title, where the workspace has no speech engine or no call voice service. On a phone (390px), call controls narrow to 44×44 with an 8px gap and Leave call to 56×44, wrapping inside the bar so every control and panel button fits without horizontal overflow | The button's size and on colours. Google's button opens two pills ("Turn on captions", "Translate speech") and a settings gear. Here it turns captions on at once, because there is no translation, language choice or caption style to offer |
+| Button | Captions and translation, 56×48 before Raise hand, uses the `closed_caption` symbol. The panel stays available when a service is missing and explains each disabled control. Choices apply only to the listener. On a 390px phone, primary controls use 44×44 targets with a 2px gap and Leave call uses 56×44. The two rows fit in 108px without horizontal overflow. | Google groups captions and translated speech under one button. The workspace [language panel](#live-caption-translation-and-spoken-interpretation) puts the caption toggle, target language and spoken interpretation together. |
 | Band | Above the bar, centred, at most 616px wide (the window less 32px on a phone), on `rgba(32, 33, 36, .8)` with a 12px radius and 8px 12px padding. At most three lines, the newest last; a line leaves 8 seconds after its speaker's last words. Each line: the speaker's 40px picture, the name 500 16px/24px, and the words 400 24px/32px white (18px/24px on a phone). An agent's line carries an "AI" mark, 12px on `#a8c7fa` | The width, the picture, the name and the words. The band's background, radius and the 8-second linger were not measured; the three-line limit keeps the band out of the stage on a phone |
 
 ### Presenting a workspace file (MA4)
@@ -306,7 +306,7 @@ The [desktop scenario](../../tests/meet-hands.spec.ts) opens the same call as a 
 
 ## A participant's private search
 
-The participant opens **Search privately with** their secretary from the call controls, including when the microphone is off. **This meeting** searches the current call. **My workspace** explicitly widens the search. A citation opens in a separate tab so the participant stays in the call. In the weekly-report rehearsal Bob finds his confirmed quotation and opens the spoken commitment from his own Tasks. Withdrawing the evidence share invalidates the earlier citation. [Meeting rehearsal](../../tests/meeting-report-delivery.spec.ts)
+The participant opens **Search privately with** their secretary from the personal agent menu beside People, including when the microphone is off. **This meeting** searches the current call. **My workspace** explicitly widens the search. A citation opens in a separate tab so the participant stays in the call. In the weekly-report rehearsal Bob finds his confirmed quotation and opens the spoken commitment from his own Tasks. Withdrawing the evidence share invalidates the earlier citation. [Meeting rehearsal](../../tests/meeting-report-delivery.spec.ts)
 
 ## Hosting by the agenda (MA5)
 

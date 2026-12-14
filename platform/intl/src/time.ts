@@ -515,3 +515,19 @@ export function createTimeService(options: { clock?: IClock; rules?: ZoneRules }
 
 /** The policy RFC 5545 gives a local time in a zone: a skipped time is read with the offset before the gap, a repeated one is its first occurrence. */
 export const icalendarDstPolicy: DstPolicy = { skipped: "shiftForward", repeated: "earlier" };
+
+const timeService = createTimeService();
+
+/** Use the same calendar for labels and filters. Consecutive midnights can be 23 or 25 hours apart. */
+export function calendarDays(zone: TimeZoneId, now = Date.now()) {
+  const day = (at: number) => timeService.toLocal(instant(at), zone).slice(0, 10);
+  const today = day(now);
+  const year = Number(today.slice(0, 4));
+  const start = (date: string) => epochMilliseconds(timeService.dayBounds(date, zone).start);
+  return {
+    day, today, year, start,
+    end: (date: PlainDate) => epochMilliseconds(timeService.dayBounds(date, zone).end),
+    daysAgo: (count: number) => start(addDays(today, -count)),
+    yearStart: (offset: number) => start(`${year + offset}-01-01`),
+  };
+}

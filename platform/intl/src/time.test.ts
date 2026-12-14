@@ -7,7 +7,7 @@ import {
 import { deriveContext } from "./context.ts";
 import { formatters } from "./format.ts";
 import {
-  addDays, addLocal, addMonths, allDay, atTime, createTimeService, dateOf, daysBetween, daysOf, epochMilliseconds, explainResolution, fixedClock, icalendarDstPolicy,
+  addDays, addLocal, addMonths, allDay, atTime, calendarDays, createTimeService, dateOf, daysBetween, daysOf, epochMilliseconds, explainResolution, fixedClock, icalendarDstPolicy,
   instant, intlZoneRules, isInstant, isLocalDateTime, isPlainDate, isPlainTime, lastDayOf, localDateTime, parseLocalDateTime, parsePlainDate, parsePlainTime, plainDate, plainTime,
   systemClock, timeOf, timeRuntime, weekDayOf, withZoneChange, type ZoneRules,
 } from "./time.ts";
@@ -311,4 +311,15 @@ test("reused time slots keep the exact instant, zone and injected rules across a
     assert.equal(time.offsetSeconds("UTC", transition), 0);
     assert.equal(alternate.offsetSeconds(zone, transition), -14400);
   }
+});
+
+test("activity ranges use the reader's calendar and exclusive next midnight (GLB-026)", () => {
+  const spring = calendarDays("America/New_York", Date.parse("2026-03-09T04:30Z"));
+  assert.equal(spring.today, "2026-03-09");
+  assert.equal(spring.daysAgo(0) - spring.daysAgo(1), 23 * 3600000);
+  assert.equal(spring.end("2026-03-08"), spring.daysAgo(0));
+  assert.equal(spring.end("2026-11-01") - spring.start("2026-11-01"), 25 * 3600000);
+  const tokyo = calendarDays("Asia/Tokyo", Date.parse("2026-12-31T16:00Z"));
+  assert.equal(tokyo.year, 2027);
+  assert.equal(tokyo.yearStart(0), Date.parse("2026-12-31T15:00Z"));
 });

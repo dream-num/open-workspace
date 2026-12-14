@@ -1,4 +1,4 @@
-import { addDays, createTimeService, epochMilliseconds, instant } from "@open-workspace/intl/time";
+import { calendarDays } from "@open-workspace/intl/time";
 // The file model is shared with the workspace server, which keeps the same catalog by the same rules.
 import type { FileCapabilities } from "@open-workspace/core/access";
 import type { FileAccess, WorkspaceFile as Entry } from "@open-workspace/core/files";
@@ -18,20 +18,7 @@ export const can = (file: WorkspaceFile, what: keyof FileCapabilities) => file.c
 /** Whether the file is the person's own. */
 export const isMine = (file: WorkspaceFile) => file.owner?.me ?? true;
 
-const timeService = createTimeService();
-
-/** Use the same calendar for labels and filters. Consecutive midnights can be 23 or 25 hours apart. */
-export function activityCalendar(now = Date.now(), zone = displayTimeZone()) {
-  const day = (at: number) => timeService.toLocal(instant(at), zone).slice(0, 10);
-  const today = day(now);
-  const year = Number(today.slice(0, 4));
-  const start = (date: string) => epochMilliseconds(timeService.dayBounds(date, zone).start);
-  return {
-    day, today, year,
-    daysAgo: (count: number) => start(addDays(today, -count)),
-    yearStart: (offset: number) => start(`${year + offset}-01-01`),
-  };
-}
+export const activityCalendar = (now = Date.now(), zone = displayTimeZone()) => calendarDays(zone, now);
 
 export function formatDate(time: number) {
   return displayDate(time, "en", { month: "short", day: "numeric", year: "numeric" });

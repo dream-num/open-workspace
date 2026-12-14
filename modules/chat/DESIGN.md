@@ -520,6 +520,8 @@ Decision stage served: `discuss` (instant conversation recognition across group 
 
 CA10 keeps one dialog for selection and management. Native radio buttons and disclosure controls provide keyboard navigation. Only the body scrolls. Collapsing a section keeps the controls mounted and preserves unfinished edits. The active interface pack supplies colors, type, focus and shape.
 
+CA12 adds optional `displayName` and `face` to `chat.agent.appoint` and `chat.agent.update`. The existing manager check and revision protect edits. Only a dedicated agent can carry a custom profile. Its name and face live in the appointment record on both databases. Omission on update preserves the saved value. An empty name restores the reader's localized default. Existing records without a custom name use that same default. A public reply carries its sender's face at send time. The delegation ID, authority and model access stay the same.
+
 ## Thread navigation (CA11)
 
 The conversation list and live activity carry a per-reader `hasThreads` flag. Only expanded branches fetch previews. The drawer asks `chat.thread.list` for five open threads with `followedFirst`. The browser pages by exclusive `before` on the last reply position. Both use the same resolution, follow and unread rules. Previous following, mentions and awaiting-reply views keep their original meaning.

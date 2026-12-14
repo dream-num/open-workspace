@@ -464,8 +464,10 @@ Refines Chat's main surfaces against Google Chat's measured Material Design 3 hi
 
 
 
+CA12 uses the Workspace agent editor for the dedicated Group Assistant. Google Chat has no equivalent editor. The disclosure uses the 32 px avatar, 12 px gap and 16 px corners of Chat's settings. The shared editor previews the face at 112 px. At 1440 × 900 the editor spans 632 px in Google and 630 px in Slack. It stacks at 390 × 844 in 326 px and 324 px respectively.
+
 ## Thread navigation (CA11)
 
-The [Google Chat comparison](#a-space-and-its-threads-measured-on-2026-11-23) records a 250 px drawer, a thread filter and a panel beside the timeline. The nested preview is a Workspace extension. It keeps the existing 256 px Google drawer and 24 px avatars. At 1440 × 900 the disclosure uses the 24 × 32 px gutter before the avatar. Its trailing edge meets the avatar's leading edge. Rows with and without a disclosure have the same avatar and name positions in both packs.
+The [Google Chat comparison](#a-space-and-its-threads-measured-on-2026-11-23) records a 250 px drawer, a thread filter and a panel beside the timeline. The nested preview is a Workspace extension. It keeps the existing 256 px Google drawer and 24 px avatars. At 1440 × 900 the disclosure uses the 24 × 32 px gutter before the avatar. Its trailing edge meets the avatar's leading edge. Hovering the disclosure highlights the whole row, including that gutter. Room and thread counts use a 15 px pill with 10 px text and a 12% primary tint. Both the drawer and the side panel open one viewport-centered dialog at the Chat root. Rows with and without a disclosure have the same avatar and name positions in both packs.
 
 A fine guide below the avatar connects up to five 28 px rows. Followed topics show a filled star in the drawer, timeline summary, thread header and results. The selected topic uses the pack's selected surface. View all opens the 680 px Chat dialog. At 390 × 844 the dialog leaves 16 px on either side, wraps the personal filters below the resolution choices and scrolls the results independently. The Chrome scenario in [chat-space-agent.spec.ts](../../tests/chat-space-agent.spec.ts) attaches both sizes.

@@ -3,7 +3,24 @@ import { test } from "node:test";
 import type { KnowledgePassage } from "../../platform/core/src/knowledge.ts";
 import { activities, requireAgentResult, requireFlowResult, suiteOwner } from "./enterprise-suite.mts";
 import { checkAgent } from "./enterprise-agent.mts";
-import { checkResults, reachableAudience, resetCategory, suiteSchedule, walDifference, workdayApi, workdayPlacement, workdayRoom } from "./enterprise-workday.mts";
+import { checkResults, reachableAudience, resetCategory, suiteSchedule, walDifference, workdayApi, workdayLimits, workdayPlacement, workdayRoom } from "./enterprise-workday.mts";
+
+import { queryDifference, queryGroup } from "./postgres-calls.mts";
+
+test("workday statement groups are bounded and count each round trip once", () => {
+  assert.equal(queryGroup("  BEGIN"), "transaction");
+  assert.equal(queryGroup({ text: "SELECT pg_advisory_xact_lock($1)" }), "locks");
+  assert.equal(queryGroup("WITH a AS (INSERT INTO chat_messages) INSERT INTO outbox"), "chat");
+  assert.equal(queryGroup("SELECT * FROM knowledge_passages"), "knowledge");
+  assert.equal(queryGroup("SELECT * FROM private_table"), "other");
+  assert.deepEqual(queryDifference({ chat: 8 }, { chat: 11, tasks: 2 }), { chat: 3, tasks: 2 });
+});
+
+test("the workday send window is explicit, bounded and leaves space for reads", () => {
+  assert.deepEqual(workdayLimits(), { senders: 32, broadcasts: 96, requests: 128 });
+  assert.deepEqual(workdayLimits(128), { senders: 128, broadcasts: 384, requests: 512 });
+  for (const invalid of [0, 1.5, -1, NaN, 513]) assert.throws(() => workdayLimits(invalid));
+});
 
 test("disconnected sockets release wait slots without shrinking the expected audience", () => {
   const room = { first: 4, size: 2 };
@@ -41,6 +58,9 @@ test("the suite makes no agent requests by default and requires an explicit loop
 
 test("the mixed workload separates editor placement from the production conversation ring", () => {
   assert.equal(workdayPlacement({}, false), 1);
+  assert.equal(workdayPlacement({ liveApi: 1 }, true), 2);
+  assert.throws(() => workdayPlacement({ liveApi: 2 }, true));
+  assert.throws(() => workdayPlacement({ liveApi: -1 }, false));
   assert.equal(workdayPlacement({ writers: 2, httpGateway: true, splitForms: true }, true), 2);
   assert.equal(workdayPlacement({ writers: 4, apiCount: 4, httpGateway: true }, true), 4);
   assert.throws(() => workdayPlacement({ writers: 2 }, true));

@@ -5,15 +5,15 @@ import type { SuiteNode } from "./enterprise-load.mts";
 import type { SearchMode } from "./enterprise-workday.mts";
 
 type Startup = { url: string; directory: string; pool: number; metrics: boolean; pgCalls: boolean;
-  workday?: { suite?: SuiteNode; worker: boolean; workerOnly?: boolean; bus: string; searchMode?: SearchMode } };
+  workday?: { suite?: SuiteNode; worker: boolean; workerOnly?: boolean; bus: string; searchEngine?: "database" | "tantivy"; searchMode?: SearchMode } };
 
 process.once("message", async ({ url, directory, pool, metrics, pgCalls, workday }: Startup) => {
-  const counter = pgCalls ? countPostgresCalls() : undefined;
+  const counter = pgCalls ? countPostgresCalls(false, !!workday) : undefined;
   if (counter) process.on("message", message => {
     if (message === "pgCalls") process.send!(counter.read());
     if (message === "resources") {
       const { user, system } = process.cpuUsage();
-      process.send!({ calls: counter.read(), micros: user + system, rss: process.memoryUsage.rss(), peakKiB: process.resourceUsage().maxRSS });
+      process.send!({ calls: counter.read(), groups: counter.groups(), micros: user + system, rss: process.memoryUsage.rss(), peakKiB: process.resourceUsage().maxRSS });
     }
   });
   const config = readConfig({
@@ -36,7 +36,7 @@ process.once("message", async ({ url, directory, pool, metrics, pgCalls, workday
       + (workday ? ",chat" : "") + (workday && workday.searchMode !== "off" ? ",knowledge" : ""),
     ...(workday && {
       WORKSPACE_BUS: workday.bus, WORKSPACE_ROLES: workday.workerOnly ? "worker" : workday.worker ? "api,worker" : "api",
-      WORKSPACE_WORKER: "", WORKSPACE_WORKER_INTERVAL: "200", WORKSPACE_SEARCH_ENGINE: "database",
+      WORKSPACE_WORKER: "", WORKSPACE_WORKER_INTERVAL: "200", WORKSPACE_SEARCH_ENGINE: workday.searchEngine ?? "database",
       WORKSPACE_LIVE_DIRECT: "1", WORKSPACE_CHAT_BATCH_READS: "1",
     }),
   });

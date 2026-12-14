@@ -1,3 +1,4 @@
+import { displayDate } from "../model";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   EXPORT_IMPORT_MAX_ARCHIVE_BYTES,
@@ -91,7 +92,7 @@ export default function ImportWizard({ mode, members, defaultTargetUserId, onCom
   }, [defaultTargetUserId, targetUserId]);
 
   const formatDate = useCallback(
-    (time: number | undefined) => time ? new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(time) : "—",
+    (time: number | undefined) => time ? displayDate(time, locale, { dateStyle: "medium", timeStyle: "short" }) : "—",
     [locale],
   );
 

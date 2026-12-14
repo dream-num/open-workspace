@@ -1,21 +1,21 @@
+import { displayDate } from "./model";
 import { Fragment, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { passageAnchorHref } from "@open-workspace/core/anchors";
 import { conversationRoute, isInternalRoute } from "@open-workspace/core/navigation";
 import { passageFields, type KnowledgeAnswer, type KnowledgePassage, type KnowledgeSearchInput, type KnowledgeSearchPage, type PassageField } from "@open-workspace/core/knowledge";
 import type { ResourceRef } from "@open-workspace/core/resource";
-import { createTimeService, epochMilliseconds } from "@open-workspace/intl/time";
+import { addDays, createTimeService, epochMilliseconds } from "@open-workspace/intl/time";
 import { AiReportProblemMenu } from "./AiReportProblemItem";
 import { appById, appName } from "./apps";
 import { callCapability } from "./capabilities";
 import { useLocale, useT } from "./i18n";
-import { deviceTimeZone } from "./localization";
+import { displayTimeZone } from "./localization";
 import { errorText, Modal } from "./shell";
 import { Search, X } from "./ui/icons";
 import { loadSkinPart } from "./interface";
 
 void loadSkinPart("knowledge");
 
-const DAY_MS = 86_400_000;
 
 export function passageHref(passage: KnowledgePassage) {
   const { anchor, resource } = passage;
@@ -75,7 +75,7 @@ export function PassageLinks({ passages, name, newTab, highlight, action }: {
       : anchor.kind === "page" ? t("workspace.search.page", { number: anchor.page })
       : anchor.kind === "outsideRecord" ? (anchor.field ? `${anchor.recordId} · ${anchor.field}` : anchor.recordId)
       : anchor.kind === "minutes" || anchor.kind === "transcriptSegment" ? Math.floor(anchor.startMs / 60000) + ":" + String(Math.floor(anchor.startMs / 1000) % 60).padStart(2, "0") : "";
-    const when = source.updatedAt > 0 ? new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(source.updatedAt) : "";
+    const when = source.updatedAt > 0 ? displayDate(source.updatedAt, locale, { dateStyle: "medium" }) : "";
     return <li key={source.id} className="ws-result-card">
       <div className="ws-result-head">
         <span className="ws-result-badge">{badge}</span>
@@ -116,7 +116,7 @@ interface SearchBodyProps {
   action?(source: KnowledgePassage): ReactNode;
 }
 
-function SearchBody({ initial = "", scope, name, newTab, zone = deviceTimeZone(), inputRef, action }: SearchBodyProps) {
+function SearchBody({ initial = "", scope, name, newTab, zone = displayTimeZone(), inputRef, action }: SearchBodyProps) {
   const t = useT();
   const fallbackInput = useRef<HTMLInputElement>(null);
   const input = inputRef ?? fallbackInput;
@@ -140,13 +140,8 @@ function SearchBody({ initial = "", scope, name, newTab, zone = deviceTimeZone()
         to: customTo ? epochMilliseconds(time.dayBounds(customTo, zone).end) : undefined,
       };
     }
-    const now = Date.now();
-    if (preset === "today") {
-      const start = new Date();
-      start.setHours(0, 0, 0, 0);
-      return { from: start.getTime() };
-    }
-    return { from: now - (preset === "week" ? 7 : 30) * DAY_MS };
+    const days = preset === "today" ? 0 : preset === "week" ? 7 : 30;
+    return { from: epochMilliseconds(time.dayBounds(addDays(time.today(zone), -days), zone).start) };
   }
 
   function request(overrides?: { type?: string; preset?: DatePreset; person?: string; field?: PassageField | ""; from?: string; to?: string }): KnowledgeSearchInput {

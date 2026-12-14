@@ -3,7 +3,7 @@ import { AccountMenu } from "../AccountMenu";
 import type { AppManifest } from "../apps";
 import { useBrand } from "../brand";
 import { useLocale, useT } from "../i18n";
-import { chooseInterfaceLocale, interfaceLocales } from "../localization";
+import { chooseInterfaceLocale, nextInterfaceLocale } from "../localization";
 import { AppPanels } from "../panels";
 import { AppDisplayName, AppsLauncher, appPath, ProductIcon } from "../shell";
 import { Search, X } from "../ui/icons";
@@ -40,7 +40,7 @@ export function ProductBar({ app, search, brand, navigation, drawer }: {
   const insidePageSurface = useInsidePageSurface();
   const t = useT();
   const locale = useLocale();
-  const other = interfaceLocales().find((choice) => choice !== locale);
+  const other = nextInterfaceLocale(locale);
   const field = useRef<HTMLInputElement>(null);
   // A page of the organization's own falls back to the organization's brand, and then shows its logo once, here.
   const organization = useBrand();
@@ -60,8 +60,8 @@ export function ProductBar({ app, search, brand, navigation, drawer }: {
       {search.value && <button type="button" aria-label={t("workspace.clearSearch")} title={t("workspace.clearSearch")}
         onClick={() => { search.onChange(""); field.current?.focus(); }}><X size={22}/></button>}
     </form>}
-    language={other && <button type="button" className="ph-language" aria-label={`${t("workspace.language")}: ${other === "en-US" ? "EN" : "中文"}`} title={t("workspace.language")}
-      onClick={() => chooseInterfaceLocale(other)}>{other === "en-US" ? "EN" : "中文"}</button>}
+    language={other && <button type="button" className="ph-language" aria-label={`${t("workspace.language")}: ${other.label}`} title={t("workspace.language")}
+      onClick={() => chooseInterfaceLocale(other.tag)}>{other.label}</button>}
     panels={<AppPanels current={app.id}/>}
     launcher={<AppsLauncher current={app.id}/>}
     account={<AccountMenu organization={!brand}/>}/>;

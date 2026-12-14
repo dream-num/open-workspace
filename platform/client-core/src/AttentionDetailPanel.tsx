@@ -1,3 +1,4 @@
+import { displayDate } from "./model";
 import { useCallback, useEffect, useState } from "react";
 import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import { ATTENTION_LIVE_EVENTS, safeAttentionHref, type AttentionAction, type AttentionHistoryEntry, type AttentionItemView } from "@open-workspace/core/attention";
@@ -81,7 +82,7 @@ export default function AttentionDetailPanel({ id }: { id: string }) {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const formatTime = (at: number) => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(at);
+  const formatTime = (at: number) => displayDate(at, locale, { dateStyle: "medium", timeStyle: "short" });
 
   async function runAction(action: AttentionAction) {
     setBusy(action.id);

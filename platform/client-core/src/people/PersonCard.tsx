@@ -1,3 +1,4 @@
+import { displayDate } from "../model";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { AgentOwnerBadge } from "@open-workspace/core/agent-face";
 import type { AddressBookCard } from "@open-workspace/core/address-book";
@@ -49,7 +50,7 @@ export function PersonCard({ card, onOpenPerson }: { card: RichPersonCard; onOpe
     ? t("workspace.people.deletedUser")
     : card.name;
   const departedDate = isDeparted && card.departedAt !== undefined ? (() => {
-    try { return new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(card.departedAt); } catch { return undefined; }
+    try { return displayDate(card.departedAt, locale, { dateStyle: "medium" }); } catch { return undefined; }
   })() : undefined;
   const time = !isFormer && card.timeZone ? (() => {
     try { return new Intl.DateTimeFormat(locale, { timeStyle: "short", timeZone: card.timeZone }).format(now); } catch { return undefined; }

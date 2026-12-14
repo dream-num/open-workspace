@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import type { LocalizationPreferencesView } from "@open-workspace/core/localization-settings";
-import type { Formatters } from "@open-workspace/intl/format";
-import { applyLoadedLocale, locales, setLocale } from "./i18n";
+import { formatMoney, type Formatters } from "@open-workspace/intl/format";
+import { applyLoadedLocale, getLocale, localeNames, locales, setLocale } from "./i18n";
 
 let preferences: LocalizationPreferencesView | undefined;
 let formats: Formatters | undefined;
@@ -12,9 +12,26 @@ const current = () => preferences;
 
 export const deviceTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 export const useLocalizationPreferences = () => useSyncExternalStore(subscribe, current);
+export const displayTimeZone = () => preferences?.context.timeZone ?? deviceTimeZone();
 export const displayFormats = () => formats;
+
+export function displayNumber(amount: number, options?: Intl.NumberFormatOptions) {
+  return formats?.number(amount, options) ?? new Intl.NumberFormat(getLocale(), options).format(amount);
+}
+
+export function displayMoney(amount: number, currency: string, precision?: Parameters<typeof formatMoney>[3]) {
+  return formatMoney({ number: displayNumber }, amount, currency, precision);
+}
+
 export const hasLocalizationPreferences = () => preferences !== undefined;
 export const interfaceLocales = () => preferences?.preferences.uiLocale.locked ? [preferences.context.uiLocale] : preferences?.allowedUiLocales ?? signInLocales;
+/** Cycle through allowed languages, including any additional languages offered by the installation. */
+export function nextInterfaceLocale(current: string, choices = interfaceLocales()) {
+  if (!choices.length) return undefined;
+  const next = choices[(choices.indexOf(current) + 1) % choices.length];
+  if (next === current) return undefined;
+  return { tag: next, label: next === "en-US" ? "EN" : next === "zh-CN" ? "中文" : localeNames[next] ?? next };
+}
 export const setSignInLocales = (choices: readonly string[]) => { signInLocales = choices; };
 const requests = () => import("./localization-requests");
 export const loadWorkspaceLocalization = () => requests().then(({ load }) => load());

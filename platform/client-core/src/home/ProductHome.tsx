@@ -10,10 +10,10 @@ import { callCapability } from "../capabilities";
 import { AppPanels } from "../panels";
 import { appName, apps, describe, homeApp, templateText, type AppManifest, type AppPageProps } from "../apps";
 import { nounParams, useLocale, useT } from "../i18n";
-import { chooseInterfaceLocale, interfaceLocales } from "../localization";
+import { chooseInterfaceLocale, nextInterfaceLocale } from "../localization";
 import { Cover } from "../covers";
 import { Miniature } from "../Miniature";
-import { formatActivity, isTrashed, type WorkspaceFile } from "../model";
+import { activityCalendar, formatActivity, isTrashed, type WorkspaceFile } from "../model";
 import { appPath, AppsLauncher, errorText, FileDialog, filePath, Popover, ProductIcon, NewMark } from "../shell";
 import { createFile, filesChanged, filesPlace, sharingHere, updateFile } from "../storage";
 import { byName, nameFilter } from "../names";
@@ -31,14 +31,13 @@ const sorts = {
 } as const;
 type Owner = keyof typeof owners;
 type Sort = keyof typeof sorts;
-const DAY = 86_400_000;
 
 /** The sections of the list layout: activity grouped the way the Google home screens group it. */
 function groupByDay(files: WorkspaceFile[], time: (file: WorkspaceFile) => number | undefined) {
-  const today = new Date().setHours(0, 0, 0, 0);
+  const calendar = activityCalendar();
   const sections = [
-    { label: "workspace.section.today", from: today }, { label: "workspace.section.yesterday", from: today - DAY },
-    { label: "workspace.section.week", from: today - 7 * DAY }, { label: "workspace.section.month", from: today - 30 * DAY },
+    { label: "workspace.section.today", from: calendar.daysAgo(0) }, { label: "workspace.section.yesterday", from: calendar.daysAgo(1) },
+    { label: "workspace.section.week", from: calendar.daysAgo(7) }, { label: "workspace.section.month", from: calendar.daysAgo(30) },
     { label: "workspace.section.earlier", from: -Infinity },
   ].map((section) => ({ ...section, files: [] as WorkspaceFile[] }));
   for (const file of files) sections.find((section) => (time(file) ?? -Infinity) >= section.from)?.files.push(file);
@@ -163,7 +162,7 @@ export default function ProductHome({ app, files }: AppPageProps) {
   };
   const productTemplates = made.templates ?? [];
   const homeLabel = t("workspace.productHome", { name: product });
-  const other = interfaceLocales().find((choice) => choice !== locale);
+  const other = nextInterfaceLocale(locale);
 
   const fileMenu = (file: WorkspaceFile) => <Popover className="ph-menu ph-file-menu" align="center" label={t("workspace.actionsForName", { name: file.name })} icon={<EllipsisVertical size={20}/>}>
     <button type="button" onClick={() => setRenaming(file)}><Type size={20}/>{t("workspace.rename")}</button>
@@ -219,8 +218,8 @@ export default function ProductHome({ app, files }: AppPageProps) {
           aria-expanded={drawer} onClick={() => setDrawer(true)}><Menu size={24}/></button>}
         mark={<a className="ph-logo" href={appPath(app)} title={homeLabel}><ProductIcon kind={app.id} size={40}/><span>{product}</span></a>}
         search={searchBox}
-        language={other && <button type="button" className="ph-language" aria-label={`${t("workspace.language")}: ${other === "en-US" ? "EN" : "中文"}`} title={t("workspace.language")}
-          onClick={() => chooseInterfaceLocale(other)}>{other === "en-US" ? "EN" : "中文"}</button>}
+        language={other && <button type="button" className="ph-language" aria-label={`${t("workspace.language")}: ${other.label}`} title={t("workspace.language")}
+          onClick={() => chooseInterfaceLocale(other.tag)}>{other.label}</button>}
         panels={<AppPanels current={app.id}/>}
         launcher={<AppsLauncher current={app.id}/>}
         account={<AccountMenu/>}/>}

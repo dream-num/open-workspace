@@ -1,3 +1,4 @@
+import { displayDate } from "./model";
 import { useEffect, useRef, useState } from "react";
 import {
   FEEDBACK_NOTE_MAX_LENGTH,
@@ -157,7 +158,7 @@ export function AiFeedbackRequestBar({
 
   if (!offer) return null;
 
-  const endDate = new Intl.DateTimeFormat(locale, { day: "numeric", month: "long" }).format(offer.endsAt);
+  const endDate = displayDate(offer.endsAt, locale, { day: "numeric", month: "long" });
   const defaultServerQuestion = `${offer.askerLabel} is asking for feedback on ${offer.targetLabel}. How was this output?`;
   const questionText = offer.question.trim();
   const prefix = t("workspace.feedback.requestPrefix", {

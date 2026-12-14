@@ -3,7 +3,7 @@ import { AccountMenu } from "@open-workspace/client-core/AccountMenu";
 import { useBrand } from "@open-workspace/client-core/brand";
 import type { PageSurfaceProps } from "@open-workspace/client-core/frames/places";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
-import { chooseInterfaceLocale, interfaceLocales } from "@open-workspace/client-core/localization";
+import { chooseInterfaceLocale, nextInterfaceLocale } from "@open-workspace/client-core/localization";
 import { AppPanels } from "@open-workspace/client-core/panels";
 import { AppDisplayName, AppsLauncher, appPath, ProductIcon } from "@open-workspace/client-core/shell";
 import { ShellBarFrame } from "./ShellBarFrame";
@@ -107,7 +107,7 @@ export function PageSurface({
       </header>
     );
   } else if (app) {
-    const other = chrome?.language === false ? undefined : interfaceLocales().find((choice) => choice !== locale);
+    const other = chrome?.language === false ? undefined : nextInterfaceLocale(locale);
     const logo = brand ? brand.logo ?? organization?.logo?.url : undefined;
     const panelsMode = chrome?.appPanels ?? "before";
     bar = (
@@ -126,11 +126,11 @@ export function PageSurface({
           <button
             type="button"
             className="ph-language"
-            aria-label={`${t("workspace.language")}: ${other === "en-US" ? "EN" : "中文"}`}
+            aria-label={`${t("workspace.language")}: ${other.label}`}
             title={t("workspace.language")}
-            onClick={() => chooseInterfaceLocale(other)}
+            onClick={() => chooseInterfaceLocale(other.tag)}
           >
-            {other === "en-US" ? "EN" : "中文"}
+            {other.label}
           </button>
         )}
         panels={(

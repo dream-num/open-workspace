@@ -82,6 +82,10 @@ In the same Drive reference, the frame declared a 300 ms height transition. Hove
 
 Workspace popovers fade as a whole using the pack's short duration (150 ms in Google, 120 ms in Slack). Closing takes half that time. Reduced motion skips both fades. A pointer moving across menu items, or a wheel moving them under a stationary pointer, gets an immediate highlight in the pack's hover color.
 
+In Apps and Account, the personal agent rests on its saved picture. Moving the pointer over the picture starts the animation. Scrolling, leaving or closing the menu stops it. Touch, reduced motion and a suspended agent keep the picture still. The assistant and task views keep their existing motion. This is specific to Open Workspace.
+
+In Chrome on 2026-12-15 at 1440 × 455, the launcher mark measured 40 px in the Google grid and 20 px in Slack's pinned section. Both account menus used 20 px. All four placements share the same 96 px image. The Google account arrows and Slack pin controls use color for hover feedback so the row can stay in place.
+
 ## Editors
 
 The seven editors share a title bar (product icon, file name, star, move, save state; version history, comments, Share and the account picture on the right), a menu bar and a toolbar. Format commands act on the selection and controls show its state. An action that is unavailable says why.

@@ -71,11 +71,11 @@
 .ch-section-head:hover .ch-section-menu, .ch-section-head:focus-within .ch-section-menu, .ch-section-menu:has([aria-expanded="true"]) { opacity: 1; }
 /* The disclosure uses the drawer gutter so every avatar keeps the same leading edge. */
 .ch-thread-branch { position: relative; min-width: 0; }
-.ch-thread-toggle { position: absolute; z-index: 1; inset-inline-start: -12px; top: 0; display: grid; place-items: center; width: 24px; height: var(--ow-control-height-32); border: 0; padding: 0; color: var(--ow-color-on-surface-variant); border-radius: var(--ow-radius-12); background: transparent; }
+.ch-thread-branch > .ch-thread-toggle { position: absolute; z-index: 1; inset-inline-start: -12px; top: 0; display: grid; place-items: center; width: 24px; height: var(--ow-control-height-32); border: 0; padding: 0; color: var(--ow-color-on-surface-variant); border-radius: var(--ow-radius-12); background: transparent; }
 .ch-thread-toggle:dir(rtl)[aria-expanded="false"] svg { transform: scaleX(-1); }
 .ch-thread-tree { margin-block: 2px 4px; margin-inline-start: 24px; padding-inline-start: 8px; border-inline-start: 1px solid var(--ow-color-outline-variant); font-size: var(--ow-font-size-13); color: var(--ow-color-on-surface-variant); }
 .ch-thread-tree > * { display: flex; align-items: center; gap: 8px; min-height: var(--ow-control-height-28); width: 100%; padding: 2px 8px; border-radius: var(--ow-radius-16); color: inherit; }
-.ch-thread-tree > button { background: transparent; border: 0; color: var(--ow-color-primary); font: inherit; }
+.ch-thread-tree > button.ow-ui-btn { justify-content: flex-start; min-height: var(--ow-control-height-28); padding-inline: 8px; background: transparent; border: 0; color: var(--ow-color-primary); font: inherit; }
 .ch-thread-tree svg, .ch-thread-tree .ch-badge { flex: none; }
 .ch-thread-tree > a:has(.ch-badge) { font-weight: var(--ow-font-weight-medium); color: var(--ow-color-on-surface); }
 .ch-thread-toggle:hover, .ch-thread-tree > :is(a, button):hover, .ch-thread-results > a:hover { background: var(--ow-color-state-hover); }
@@ -90,7 +90,7 @@
 .ch-thread-options .ch-filters { margin-inline-end: auto; padding: 0; }
 .ch-thread-options .ch-filters button { border-color: transparent; color: var(--ow-color-on-surface-variant); }
 .ch-thread-options .ch-filters button:hover { background: var(--ow-color-state-hover); }
-.ch-thread-options .ch-search-chip { gap: 6px; border-radius: var(--ow-radius-16); }
+.ch-thread-options .ch-search-chip { color: var(--ow-color-on-surface); gap: 6px; border-radius: var(--ow-radius-16); }
 .ch-thread-results { height: min(440px, 54dvh); min-height: 0; overflow-y: auto; overscroll-behavior: contain; border-top: 1px solid var(--ow-color-divider-subtle); }
 .app-dialog .ch-thread-results > a { display: flex; align-items: center; gap: 12px; padding: 12px 8px; border-radius: var(--ow-radius-12); color: var(--ow-color-on-surface); text-decoration: none; }
 .ch-thread-info { flex: 1; min-width: 0; display: grid; gap: 4px; grid-template-columns: minmax(0, 1fr); }

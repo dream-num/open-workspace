@@ -4,6 +4,9 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { displayDate } from "@open-workspace/client-core/model";
 import { errorText } from "@open-workspace/client-core/shell";
+import { Button } from "@open-workspace/client-core/ui/Button";
+import { IconButton } from "@open-workspace/client-core/ui/IconButton";
+import { TextField } from "@open-workspace/client-core/ui/TextField";
 import { ChevronDown, ChevronRight, MessageSquare, Search, Star, X } from "@open-workspace/client-core/ui/icons";
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { chatApi } from "./api";
@@ -51,10 +54,9 @@ export function ThreadBranch({ view, name, active, children, onBrowse, onNavigat
   }, [view, expanded, revision]);
 
   return <div className="ch-thread-branch">
-    <button type="button" className="ch-thread-toggle" aria-label={t("chat.thread.inRoom", { name })} aria-expanded={expanded}
-      aria-controls={expanded ? id : undefined} onClick={() => setExpanded(value => !value)}>
-      {expanded ? <ChevronDown size={16}/> : <ChevronRight size={16}/>}
-    </button>
+    <IconButton size="sm" className="ch-thread-toggle" icon={expanded ? ChevronDown : ChevronRight}
+      label={t("chat.thread.inRoom", { name })} aria-expanded={expanded}
+      aria-controls={expanded ? id : undefined} onClick={() => setExpanded(value => !value)}/>
     {children}
     {expanded && <div className="ch-thread-tree" id={id}>
       {error ? <span role="alert">{error}</span> : !preview ? <span role="status">{t("chat.loading")}</span>
@@ -64,7 +66,7 @@ export function ThreadBranch({ view, name, active, children, onBrowse, onNavigat
             <span className="ch-nav-name">{titleOf(root, t)}</span>
             {!!root.replies?.unread && <span className="ch-badge" aria-label={t("chat.unreadCount", { count: root.replies.unread })}>{root.replies.unread}</span>}
           </a>)}
-      <button type="button" onClick={onBrowse}><Search size={15}/>{t("chat.thread.viewAll")}</button>
+      <Button size="sm" icon={Search} onClick={onBrowse}>{t("chat.thread.viewAll")}</Button>
     </div>}
   </div>;
 }
@@ -78,19 +80,19 @@ export function ThreadBrowser({ conversation, name, onClose, onNavigate }: { con
   const revision = useThreadRevision(conversation, true);
   const filters = { conversation, query: query.trim(), resolution, followedOnly, unreadOnly };
   return <Dialog wide className="ch-thread-browser" title={t("chat.thread.inRoom", { name })} onClose={onClose}>
-    <button type="button" className="ch-icon-button ch-thread-dismiss" aria-label={t("chat.close")} onClick={onClose}><X size={20}/></button>
+    <IconButton size="sm" className="ch-icon-button ch-thread-dismiss" icon={X} label={t("chat.close")} onClick={onClose}/>
     <label className="ch-thread-query"><Search size={20}/>
-      <input type="search" autoFocus aria-label={t("chat.thread.search")} placeholder={t("chat.thread.search")} value={query} onChange={event => setQuery(event.target.value)}/>
+      <TextField type="search" autoFocus aria-label={t("chat.thread.search")} placeholder={t("chat.thread.search")} value={query} onChange={event => setQuery(event.target.value)}/>
     </label>
     <div className="ch-thread-options" role="group" aria-label={t("chat.threadFilter")}>
       <div className="ch-filters">
-        {([undefined, "open", "resolved"] as const).map(state => <button type="button" key={state ?? "all"} aria-pressed={resolution === state}
-          onClick={() => setResolution(state)}>{t(state === "open" ? "chat.thread.open" : state ? "chat.thread.resolved" : "chat.threadFilter.all")}</button>)}
+        {([undefined, "open", "resolved"] as const).map(state => <Button size="sm" key={state ?? "all"} aria-pressed={resolution === state}
+          onClick={() => setResolution(state)}>{t(state === "open" ? "chat.thread.open" : state ? "chat.thread.resolved" : "chat.threadFilter.all")}</Button>)}
       </div>
-      <button type="button" className="ch-search-chip" aria-pressed={followedOnly} onClick={() => setFollowedOnly(!followedOnly)}>
+      <Button size="sm" className="ch-search-chip" aria-pressed={followedOnly} onClick={() => setFollowedOnly(!followedOnly)}>
         <Star size={16} filled={followedOnly}/>{t("chat.following")}
-      </button>
-      <button type="button" className="ch-search-chip" aria-pressed={unreadOnly} onClick={() => setUnreadOnly(!unreadOnly)}>{t("chat.unreadOnly")}</button>
+      </Button>
+      <Button size="sm" className="ch-search-chip" aria-pressed={unreadOnly} onClick={() => setUnreadOnly(!unreadOnly)}>{t("chat.unreadOnly")}</Button>
     </div>
     <ThreadResults key={JSON.stringify([filters, revision])} {...filters} onClose={() => { onClose(); onNavigate?.(); }}/>
   </Dialog>;
@@ -154,7 +156,7 @@ function ThreadResults({ conversation, query, resolution, followedOnly, unreadOn
       </span>
     </a>)}
     {error ? <p role="alert">{error}</p> : busy ? <p role="status" className="ch-empty">{t("chat.loading")}</p>
-      : next ? <button type="button" className="text-button" onClick={() => { setBusy(true); setPage(next); }}>{t("chat.moreResults")}</button>
+      : next ? <Button size="sm" className="text-button" onClick={() => { setBusy(true); setPage(next); }}>{t("chat.moreResults")}</Button>
         : !results.length && <p className="ch-empty">{t("chat.thread.noMatches")}</p>}
   </div>;
 }

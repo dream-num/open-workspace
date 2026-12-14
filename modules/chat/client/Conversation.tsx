@@ -1,5 +1,7 @@
 import { chatRoute, DEFAULT_HISTORY_OFF_EXPIRY_HOURS, MESSAGE_CREATED, quoteOf, type ChatMessage, type ChatPerson, type ConversationView, type EphemeralPolicy, type PinView, type RecalledText } from "@open-workspace/chat-contracts";
 import { openedPartnerPlace, useFeatureSuite, useSession } from "@open-workspace/client-core/account";
+import { Button } from "@open-workspace/client-core/ui/Button";
+import { IconButton } from "@open-workspace/client-core/ui/IconButton";
 import { appById, turnedOff } from "@open-workspace/client-core/apps";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import {
@@ -116,7 +118,7 @@ function Timeline({ readingSummary, messages, gap, fillGap, formatTime, pending,
   let marked = false;
   for (const message of messages) {
     if (gap && previous && previous.position < gap.before && message.position >= gap.before) {
-      shown.push(<button key="gap" type="button" className="ch-older" onClick={fillGap}>{t("chat.loadNewer")}</button>);
+      shown.push(<Button key="gap" size="sm" className="ch-older" onClick={fillGap}>{t("chat.loadNewer")}</Button>);
       previous = undefined;
     }
     const today = breaks.get(message.id);
@@ -1295,7 +1297,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
         {bridgeWarning && <p className="ch-banner ch-bridge-warning" role="status">{bridgeWarning}<button type="button" aria-label={t("chat.bridgeWarning.dismiss")} onClick={() => setBridgeWarning("")}><X size={16}/></button></p>}
         {error && <p className="ch-error" role="alert">{error}<button type="button" aria-label={t("chat.dismiss")} onClick={() => setError("")}><X size={16}/></button></p>}
         <div ref={scroller} className="ch-timeline" role="log" aria-live="polite" aria-label={t("chat.messages")}>
-          {older && <button type="button" className="ch-older" onClick={() => void loadOlder()}>{t("chat.loadOlder")}</button>}
+          {older && <Button size="sm" className="ch-older" onClick={() => void loadOlder()}>{t("chat.loadOlder")}</Button>}
           {!loading && !messages.length && <p className="ch-empty">{view.kind === "self" ? t("chat.self.empty") : t("chat.noMessagesYet")}</p>}
           <Timeline readingSummary={mainArrivals.current?.readingSummary} messages={messages} gap={mainGap} fillGap={() => void fillGap()} formatTime={formatTime} pending={main.pending} conversation={view} me={me} people={people} actions={actions(false)} highlight={openThread ?? message}
             unreadFrom={unreadFromState ?? readFrom.current} unreadExplicit={unreadExplicit} meetReady={meetReady} threadLink={threadLink} canReedit={canReedit} onReedit={handleReedit} stanceTargets={stanceTargets} onRetry={(entry) => void send(entry, undefined, entry).catch(() => {})}/>
@@ -1329,7 +1331,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
           <div className="ch-reply-count">{t("chat.replies", { count: root?.replies?.replies ?? replies.length })}</div>
           {replies.map((reply, index) => <Fragment key={reply.id}>
             {replyGap && index > 0 && replies[index - 1].position < replyGap.before && reply.position >= replyGap.before &&
-              <button type="button" className="ch-older" onClick={() => void fillGap(openThread)}>{t("chat.loadNewer")}</button>}
+              <Button size="sm" className="ch-older" onClick={() => void fillGap(openThread)}>{t("chat.loadNewer")}</Button>}
             <div id={`reply-${reply.id}`}>
               <MessageView message={reply} time={formatTime(reply.sentAt)} conversation={view} me={me} people={people} actions={actions(true)} highlighted={reply.id === message} meetReady={meetReady} takeBack={view.takeBack} canReedit={canReedit(reply)} onReedit={handleReedit} stanceTarget={stanceTargets.get(reply.id)}/>
             </div>
@@ -1474,7 +1476,7 @@ function SidePanel({ kind, conversation, me, onClose }: { kind: "threads" | "fil
   const title = kind === "threads" ? t("chat.threads") : kind === "pins" ? t("chat.pins") : t("chat.sharedFiles");
   return <aside className="ch-side" aria-label={title}>
     <header><h2>{title}</h2>
-      {kind === "threads" && <button type="button" className="ch-icon-button" aria-label={t("chat.thread.search")} onClick={() => setBrowse(true)}><Search size={20}/></button>}
+      {kind === "threads" && <IconButton size="sm" className="ch-icon-button" icon={Search} label={t("chat.thread.search")} onClick={() => setBrowse(true)}/>}
       <button type="button" className="ch-icon-button" aria-label={t("chat.close")} onClick={onClose}><X size={20}/></button></header>
     {kind === "threads" && browse && <ThreadBrowser conversation={conversation.id} name={nameOf(conversation, me, t)} onClose={() => setBrowse(false)}/>}
     {kind === "threads" && <div className="ch-filters" role="tablist" aria-label={t("chat.threadFilter")}>

@@ -138,7 +138,7 @@ test("BP93: Out-of-the-box clean Decisions UI, Admin Feature Suites toggles, Gov
     await page.goto(`${server.origin}/#/chat/c/${encodeURIComponent(room.id)}`);
     const chatMsg = page.getByRole("log", { name: "Messages" }).locator(`[id="message-${msg.id}"]`);
     await expect(chatMsg).toBeVisible({ timeout: 20_000 });
-    await chatMsg.hover();
+    await chatMsg.locator("[data-message-content]").hover();
     await chatMsg.getByRole("button", { name: "More options" }).click();
     await expect(chatMsg.getByTestId("chat-use-as-evidence")).toBeVisible();
     await expect(chatMsg.getByTestId("chat-make-decision")).toBeVisible();
@@ -180,7 +180,7 @@ test("BP93: Out-of-the-box clean Decisions UI, Admin Feature Suites toggles, Gov
     // Chat message More menu now shows Propose for decision
     await page.goto(`${server.origin}/#/chat/c/${encodeURIComponent(room.id)}`);
     await expect(chatMsg).toBeVisible({ timeout: 20_000 });
-    await chatMsg.hover();
+    await chatMsg.locator("[data-message-content]").hover();
     await chatMsg.getByRole("button", { name: "More options" }).click();
     await expect(chatMsg.getByTestId("chat-propose-for-decision")).toBeVisible();
     await page.keyboard.press("Escape");
@@ -205,7 +205,7 @@ test("BP93: Out-of-the-box clean Decisions UI, Admin Feature Suites toggles, Gov
     // Chat message More menu no longer shows Use as evidence, Mark as a decision, or Propose for decision
     await page.goto(`${server.origin}/#/chat/c/${encodeURIComponent(room.id)}`);
     await expect(chatMsg).toBeVisible({ timeout: 20_000 });
-    await chatMsg.hover();
+    await chatMsg.locator("[data-message-content]").hover();
     await chatMsg.getByRole("button", { name: "More options" }).click();
     await expect(chatMsg.getByTestId("chat-use-as-evidence")).toHaveCount(0);
     await expect(chatMsg.getByTestId("chat-make-decision")).toHaveCount(0);

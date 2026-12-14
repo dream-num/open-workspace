@@ -8,8 +8,17 @@ export interface TranscriptRecord extends Transcript {
   call: string;
   task: string;
   clock?: RecordingClock;
+  /** Completed live sections. Words stay in the transcript and its existing edit journal. */
+  sections?: LiveSection[];
   /** Completed provider responses survive worker restarts and are never public task output. */
   completedTracks: string[];
+}
+export interface LiveSection {
+  first: number;
+  last: number;
+  count: number;
+  endedAt: number;
+  language: string;
 }
 /** Only the changed words and personal attribution need a historical copy. */
 export interface PreviousPassage {

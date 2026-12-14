@@ -4,7 +4,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import type { ArtifactPermissions } from "@open-workspace/server-core/call-permissions";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
-import type { TranscriptRepository, TranscriptStore } from "./repository.ts";
+import type { LiveSection, TranscriptRepository, TranscriptStore } from "./repository.ts";
 
 interface Change { text?: string; confirmedUserId?: string | null }
 function corrected(segment: TranscriptSegment, text: string, confirmedUserId?: string) {
@@ -14,25 +14,44 @@ function corrected(segment: TranscriptSegment, text: string, confirmedUserId?: s
   return { ...segment, text, speaker };
 }
 
-/** Only completed revisions are public. Limit the journal to the same latest row the caller actually read. */
-export async function revisionOf(current: Transcript, requested: number | undefined, storage: TranscriptStore, workspace: string): Promise<Transcript> {
-  if (current.state !== "ready") {
-    if (requested !== undefined) throw new WorkspaceError("not_found", "This completed transcript revision is unavailable.");
-    return current;
-  }
-  const latestRevision = current.revision, originalRevision = current.originalRevision ?? latestRevision;
+/** Only completed revisions are public. Appends have no edit journal entries.
+ * Walk the human revisions of each completed section to undo corrections. */
+export async function revisionOf(current: Transcript, requested: number | undefined, storage: Pick<TranscriptStore, "changesAfter">,
+  workspace: string, sections: LiveSection[] = []): Promise<Transcript> {
+  if (current.state !== "ready" && requested === undefined) return current;
+  const latestRevision = current.revision;
   const revision = requested ?? latestRevision;
-  if (!Number.isSafeInteger(revision) || revision < originalRevision || revision > latestRevision) throw new WorkspaceError("not_found", "This completed transcript revision is unavailable.");
+  const prior = current.liveSource && sections.find(s => revision >= s.first && revision <= s.last);
+  const originalRevision = prior?.first ?? current.originalRevision ?? latestRevision;
+  if (!Number.isSafeInteger(revision) || revision < originalRevision || revision > latestRevision || (!prior && current.state !== "ready")) {
+    throw new WorkspaceError("not_found", "This completed transcript revision is unavailable.");
+  }
   const result = { ...current, revision, latestRevision, originalRevision };
   if (revision === latestRevision) return result;
   const changes = await storage.changesAfter(workspace, current.id, revision, latestRevision);
   const segments = current.segments.slice(), indices = new Map(segments.map((s, i) => [s.segmentId, i]));
-  if (changes.length !== latestRevision - revision) throw new WorkspaceError("unavailable", "The transcript history is incomplete.");
-  for (const [index, { revision: changedAt, previous }] of changes.entries()) {
-    const at = indices.get(previous.segmentId);
-    if (changedAt !== latestRevision - index || at === undefined) throw new WorkspaceError("unavailable", "The transcript history is incomplete.");
-    segments[at] = corrected(segments[at], previous.text, previous.confirmedUserId);
-    result.edited = previous.edited;
+  const incomplete = () => new WorkspaceError("unavailable", "The transcript history is incomplete.");
+  const ranges = sections.map(({ first, last }) => ({ first, last }));
+  if (current.state === "ready") ranges.push({ first: current.originalRevision ?? latestRevision, last: latestRevision });
+  let index = 0;
+  for (const { first, last } of ranges.reverse()) {
+    for (let at = last; at > Math.max(first, revision); at--) {
+      const change = changes[index++];
+      if (!change || change.revision !== at) throw incomplete();
+      const { previous } = change;
+      const position = indices.get(previous.segmentId);
+      if (position === undefined) throw incomplete();
+      segments[position] = corrected(segments[position], previous.text, previous.confirmedUserId);
+      result.edited = previous.edited;
+    }
+  }
+  if (index !== changes.length) throw incomplete();
+  if (prior && current.liveSource) {
+    if (prior.count > segments.length) throw incomplete();
+    segments.length = prior.count;
+    result.state = "ready";
+    result.language = prior.language;
+    result.liveSource = { ...current.liveSource, endedAt: prior.endedAt };
   }
   return { ...result, segments };
 }

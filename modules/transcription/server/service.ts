@@ -111,7 +111,8 @@ export function liveTranscriptWriter(repository: Pick<TranscriptRepository, "ato
         // time origin so the next passage does not jump ahead of earlier speakers.
         const original = existing.liveSource!;
         // A final caption from a closed interval must not reopen it.
-        if (original.endedAt !== undefined && liveSource.startedAt + segment.startMs <= original.endedAt) return true;
+        const closed = original.endedAt ?? existing.sections?.at(-1)?.endedAt;
+        if (closed !== undefined && liveSource.startedAt + segment.startMs <= closed) return true;
         const startedAt = original.startedAt;
         const offset = liveSource.startedAt - startedAt;
         const passage = offset > 0
@@ -130,6 +131,13 @@ export function liveTranscriptWriter(repository: Pick<TranscriptRepository, "ato
         const nextSource: LiveTranscriptSource = { ...original, ...liveSource, startedAt };
         delete nextSource.endedAt;
         const next: TranscriptRecord = { ...existing, source: "live", liveSource: nextSource, revision: existing.revision + 1, state: "running", language, segments };
+        if (original.endedAt !== undefined) {
+          next.sections = [...existing.sections ?? [], {
+            first: existing.originalRevision ?? existing.revision, last: existing.revision,
+            count: existing.segments.length, endedAt: original.endedAt, language: existing.language,
+          }];
+          delete next.originalRevision;
+        }
         if (!await store.put(next, existing.revision)) return false;
         await publish(next);
         return true;
@@ -223,7 +231,7 @@ export function meetingTranscripts(repository: TranscriptRepository, source: Rec
       ...(row.recordingRef ? { recordingRef: row.recordingRef } : {}), ...(row.liveSource ? { liveSource: row.liveSource } : {}),
       ...(row.driveFile ? { driveFile: row.driveFile } : {}),
       state: await stateOf(row), revision: row.revision, language: row.language, segments: row.segments,
-      sourceRevision: row.sourceRevision, originalRevision: row.originalRevision, edited: row.edited }, revision, repository, context.workspace);
+      sourceRevision: row.sourceRevision, originalRevision: row.originalRevision, edited: row.edited }, revision, repository, context.workspace, row.sections);
     return { transcript, call: row.call, ...(row.clock && { clock: row.clock }) };
   }
   async function find(context: ExecutionContext, input: { recording?: string; sourceRevision?: number; call?: string }) {

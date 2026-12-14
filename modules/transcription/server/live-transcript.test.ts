@@ -3,6 +3,7 @@ import { test } from "node:test";
 import type { LiveTranscriptSource } from "@open-workspace/core/call-agent";
 import type { TranscriptSegment } from "@open-workspace/core/call-artifacts";
 import type { TranscriptRecord, TranscriptStore } from "./repository.ts";
+import { revisionOf } from "./revisions.ts";
 import { liveTranscriptWriter } from "./service.ts";
 
 const source: LiveTranscriptSource = {
@@ -65,4 +66,29 @@ test("AGH-114: exhausted conflicts surface to the caller without poisoning later
   await assert.rejects(retry, { code: "conflict" });
   await later;
   assert.deepEqual(transcript.read().segments.map(s => s.segmentId), ["first", "later"]);
+});
+
+test("AGH-114: a pinned live draft excludes later speech and reverses later edits", async () => {
+  const transcript = fixture();
+  await transcript.appendLive("ws", source, segment("first", 0));
+  await transcript.finalizeLive("ws", source.call, 1100);
+  const first = transcript.read();
+  await transcript.appendLive("ws", { ...source, startedAt: 2000 }, segment("second", 1, "zh"));
+  await transcript.appendLive("ws", source, segment("stale", 70));
+  const resumed = transcript.read();
+  const empty = { changesAfter: async () => [] };
+  const pinned = await revisionOf(resumed, first.revision, empty, "ws", resumed.sections);
+  assert.deepEqual(pinned.segments, first.segments);
+  assert.deepEqual(pinned.liveSource, first.liveSource);
+  assert.equal(pinned.language, first.language);
+  assert.equal(pinned.state, "ready");
+  assert.equal(resumed.segments.length, 2);
+  await transcript.finalizeLive("ws", source.call, 2200);
+  const latest = transcript.read();
+  const edited = { ...latest, originalRevision: latest.revision, revision: latest.revision + 1,
+    segments: latest.segments.map(s => s.segmentId === "first" ? { ...s, text: "Changed" } : s) };
+  const journal = { changesAfter: async () => [{ revision: edited.revision, previous: { segmentId: "first", text: "Review" } }] };
+  assert.deepEqual((await revisionOf(edited, first.revision, journal, "ws", edited.sections)).segments, first.segments);
+  await assert.rejects(revisionOf(edited, first.revision, empty, "ws", edited.sections), { code: "unavailable" });
+  await assert.rejects(revisionOf(edited, resumed.revision, journal, "ws", edited.sections), { code: "not_found" });
 });

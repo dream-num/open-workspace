@@ -91,6 +91,8 @@ The following local R9 acceptance criteria operationalize the excellent target. 
 
 Inspect `resilience.json.progress.json` for the latest checkpoint and `resilience.json` for per-seat budgets, fault times, slide checks and the complete timeline. The resolution and rate count for this target is `hd20`. The separate `encodingHd` field still requires 25 fps on the sender. `reduced` and `economy` count active sender budget selections. `paused` counts intentional local thumbnail holds. An audio stall counts a subscription interval. The freeze counters can increase even when a whole observation has frame progress. The original zero-freeze challenge remains a separate release measurement.
 
+Set `MEET_STAGE_ASSISTANT=1` on the local adaptive or resilience command to run a hosting agent in the same room. Both APIs join with worker roles. Leave loopback UDP ports 50000–50024 free. The drill requires recent microphone RTP from the native SFU on every exit. It substitutes scripted speech for the test tones and uses local model, synthesis and playout doubles. Each slide change checks narration from speaker notes, the presenter's view and 24 followers. The final report checks private translation delivery, isolation of other listeners, retained words and a cited draft. The same media gates apply. Inspect the hosting counts separately from the media failures.
+
 ### Local capture, encoder and decoder isolation
 
 Keep the same 25 publishers and 325 subscriptions. Run each command separately on the same idle machine. Two local Chrome processes still share the CPU scheduler, GPU, memory, loopback interface and audio stack. These commands never attach to an operator's existing Chrome instance.

@@ -77,6 +77,7 @@ if (qualify || probe || adaptive) {
     ...camera, MEET_STAGE_CONTROL: profile === "control" ? "1" : "0",
     MEET_STAGE_WITNESS: witness ? "1" : "0", MEET_STAGE_STAGGER: stagger ? "1" : "0",
     MEET_STAGE_TWCC: trace ? "1" : "0", MEET_STAGE_ENCODED: encoded ? "1" : "0",
+    MEET_STAGE_ASSISTANT: adaptive && process.env.MEET_STAGE_ASSISTANT === "1" ? "1" : "0",
     MEET_STAGE_ADAPTIVE: adaptive ? "1" : "0", MEET_STAGE_RESILIENCE: resilience ? "1" : "0",
     MEET_STAGE_INGRESS: adaptive || dedicatedSoak || profile === "ingress" || profile.endsWith("-ingress") ? "1" : "0",
     MEET_STAGE_SPLIT: adaptive || dedicatedSoak || trace || profile === "split" || profile === "split-soak" || steps ? "1" : "0", MEET_STAGE_PHASES: diagnose ? "1" : "0",

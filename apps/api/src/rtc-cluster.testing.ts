@@ -57,10 +57,13 @@ export async function mediaClusterServer(t: TestContext, settings: Record<string
     await app.database.accounts.claimAdministrator("operator@example.com", "operator");
     const view = (await app.capability("workspace.cluster.get", {}, admin)).body as ClusterView;
     async function add(name: string, role: "media" | "api") {
-      const issued = await app.capability("workspace.cluster.token.create", { roles: [role] }, admin);
+      // An API-only join cannot run live models even when the fixture requests embedded workers.
+      const roles: ("api" | "media" | "worker")[] = [role];
+      if (role === "api" && settings.WORKSPACE_WORKER === "embedded") roles.push("worker");
+      const issued = await app.capability("workspace.cluster.token.create", { roles }, admin);
       assert.equal(issued.status, 200);
       const directory = join(data, name);
-      const joined = await joinCluster({ token: issued.body.token, url: address, roles: [role], name, data: directory,
+      const joined = await joinCluster({ token: issued.body.token, url: address, roles, name, data: directory,
         address: await controlAddress(), version: view.version, features: view.features });
       return { joined, directory };
     }

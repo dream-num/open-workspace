@@ -74,10 +74,15 @@ test("two OWS APIs and two native SFUs with local media measurements", { timeout
   t.after(async () => {
     await Promise.all(stopServices.map(stop => stop()));
   });
-  const { app, addresses, attach } = await mediaClusterServer(t, {
-    WORKSPACE_TESTING: "1", WORKSPACE_MODULES: "organization,authorization,admin,rtc,meet" + (adaptive ? ",files,drive,exchange,office" : ""),
+  const ai = process.env.MEET_STAGE_ASSISTANT === "1";
+  if (ai) assert.ok(adaptive && !controls.length, "Use a local adaptive gallery for the AI workload");
+  const assistant = ai ? await (await import("./meet-stage-assistant.ts")).stageAssistant(t, people) : undefined;
+  const { app, admin, addresses, attach } = await mediaClusterServer(t, {
+    ...assistant?.options,
+    WORKSPACE_TESTING: "1", WORKSPACE_MODULES: "organization,authorization,admin,rtc,meet" + (adaptive ? ",files,drive,exchange,office" : "")
+      + (ai ? ",recording,models,transcription,translation,minutes,copilot" : ""),
     ...(process.env.MEET_SHORT_LEASE === "1" && { WORKSPACE_RTC_MEDIA_LEASE_SECONDS: "3" }),
-    WORKSPACE_RTC_MEETING_PARTICIPANTS: String(people), WORKSPACE_RTC_MEDIA_SECRET: secret,
+    WORKSPACE_RTC_MEETING_PARTICIPANTS: String(people + Number(ai)), WORKSPACE_RTC_MEDIA_SECRET: secret,
     WORKSPACE_RTC_GRANT_KEY: randomBytes(32).toString("hex"),
   }, true);
   const base = 44000 + Math.floor(Math.random() * 1800);
@@ -163,7 +168,7 @@ test("two OWS APIs and two native SFUs with local media measurements", { timeout
     const response = await fetch(addresses[id % 2] + "/workspace-api/capabilities/" + method, {
       method: "POST", headers: { ...members[id], "content-type": "application/json" }, body: JSON.stringify(input),
     });
-    assert.equal(response.status, 200, method);
+    if (!response.ok) assert.fail(`${method} ${response.status} ${(await response.json()).message}`);
     return response.json();
   }
   async function room(host) {
@@ -177,6 +182,7 @@ test("two OWS APIs and two native SFUs with local media measurements", { timeout
     assert.equal(answer.call.mediaEpoch, room.epoch);
     assert.equal(answer.media.state, "ready");
     const channel = openSignaling({ callId: room.call, endpointId: answer.endpoint, mediaEpoch: room.epoch,
+      onLive: assistant ? event => assistant.listen(id, event) : undefined,
       onChanges(event) { channel.mediaEpoch = event.mediaEpoch; }, onClosed() { if (!ended) disconnected++; },
       socket: (route, protocols) => new WebSocket(addresses[1 - id % 2].replace(/^http/, "ws") + route, { headers: members[id], protocols }),
     });
@@ -382,15 +388,16 @@ test("two OWS APIs and two native SFUs with local media measurements", { timeout
     const file = await app.call("POST", "/workspace-api/files", { kind: "slide", name: "Shared deck", parentId: null }, members[0]);
     assert.equal(file.status, 201);
     const deck = { call: main.call, file: file.body.id };
+    const host = await assistant?.start((method, input) => app.capability(method, input, admin), capability, main.call, deck.file);
     await capability(0, "meet.present.start", deck);
     async function navigate(page) {
-      const id = "slide.operation.set-active-slide", subUnitId = "slide-" + page;
+      const id = "slide.operation.set-active-slide", subUnitId = host?.slide(page) ?? "slide-" + page;
       await capability(0, "meet.present.view", { ...deck, operation: { id, params: { unitId: deck.file, subUnitId } } });
-      await batches(ids, async person => {
+      await Promise.all([host?.present((page - 1) % 2 + 1), batches(ids, async person => {
         const { presentation } = await capability(person, "meet.present.get", { call: main.call });
         assert.equal(presentation.file.id, deck.file);
         assert.equal(presentation.view.operations[id].params.subUnitId, subUnitId);
-      });
+      })]);
     }
     const { measureResilience } = await import("./meet-resilience.ts");
     const result = await measureResilience({
@@ -398,11 +405,12 @@ test("two OWS APIs and two native SFUs with local media measurements", { timeout
       change: (id, enabled) => publishFrom[id].evaluate(([id, enabled]) => meetingFixture.stageHighLayer(id, enabled), [id, enabled]),
       report: process.env.MEET_REPORT,
     });
+    const hosting = await host?.finish();
     ended = true;
     await capability(0, "meet.present.stop", { call: main.call });
     for (const room of [side, main]) await capability(room.host, "rtc.call.end", { call: room.call });
     await expect.poll(() => stage.media.inspect().length, { timeout: 15_000 }).toBe(0);
-    const report = { ...result, node: process.version, browser: browser.version(), people, workerCount, desktopReceivers: 24,
+    const report = { ...result, hosting, node: process.version, browser: browser.version(), people, workerCount, desktopReceivers: 24,
       subscriptions: 349, disconnected, hardware: { cpu: cpus()[0].model, cores: availableParallelism() } };
     if (process.env.MEET_REPORT) await writeFile(process.env.MEET_REPORT, JSON.stringify(report, null, 2) + "\n");
     assert.equal(disconnected, 0);

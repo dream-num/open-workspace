@@ -265,7 +265,7 @@ The rule for following a Google product, and the screens to capture, are in [doc
 
 ## Printing a PDF from a program (T1, G6)
 
-The queued export checks both export and print permission before sending the current revision to the private render service. Smart docs use the document printer. Base has no native print operation. The service runs Univer's browser print operation in the same queue as covers and returns the whole PDF. The workspace checks the media type, size and PDF delimiters before publishing it through the existing Drive upload, export event and task recovery path. No browser credential travels to the renderer. Other formats continue through Exchange.
+The Exchange worker checks export and print permission and the recorded revision. It resolves the document's own pictures through the guarded file service and inlines them in the snapshot sent to the private renderer. Smart docs use the document printer. Base has no native print operation. The service runs Univer's browser print operation in the same queue as covers and returns the whole PDF. The workspace checks the media type, size and PDF delimiters before publishing it through the existing Drive upload, export event and task recovery path. No browser credential travels to the renderer. Printed PDFs go through the same disclosure processing as other Exchange exports (BP65).
 
 ## Open
 

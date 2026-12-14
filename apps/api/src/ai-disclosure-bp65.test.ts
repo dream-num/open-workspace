@@ -4,6 +4,8 @@ import { once } from "node:events";
 import { createInterface } from "node:readline";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
+import { setTimeout as wait } from "node:timers/promises";
+import fastify from "fastify";
 import { deflateSync } from "node:zlib";
 import {
   buildGb45438Payload,
@@ -222,7 +224,16 @@ for (const engine of engines) {
   });
 
   test(`BP65 Scenarios 1, 4, 6 + Privacy & Zero Removal (${engine}): image stamp & export survival, AI text mark human-edit clearing, incoming C2PA file in Drive/Sites, and privacy invariants`, { skip: needsPostgres(engine), timeout: 180_000 }, async (t) => {
+    const renderer = fastify();
+    t.after(() => renderer.close());
+    let printed = "";
+    renderer.post("/print/slide", (request, reply) => {
+      printed = JSON.stringify(request.body);
+      return reply.type("application/pdf").send(Buffer.from(makeMinimalPdf()));
+    });
+    const address = await renderer.listen({ host: "127.0.0.1", port: 0 });
     const { ws, ada, bob, mcpCall } = await boot(t, engine, {
+      WORKSPACE_COVERS_URL: address,
       WORKSPACE_REGION_ID: "cn-east",
       WORKSPACE_SITES_ORIGIN: "http://sites.local.test:4999",
     });
@@ -335,6 +346,27 @@ for (const engine of engines) {
     assert.equal(pptxInspected.containsAiGenerated, true, "Exported PPTX MUST carry AI provenance metadata");
     assert.ok(pptxInspected.standards.includes("c2pa"), "Exported PPTX MUST carry C2PA provenance");
     assert.ok(pptxInspected.standards.includes("gb45438"), "Exported PPTX MUST carry GB 45438 AIGC metadata");
+
+    // The private printer receives the picture inline. The exchange queue adds provenance to its PDF.
+    const pdfTask = await ws.capability("office.document.export", { id: slideId, format: "pdf" }, ada);
+    let exportedPdfId: string | undefined;
+    for (let i = 0; i < 200; i++) {
+      const { body } = await ws.capability("workspace.task.get", { id: pdfTask.body.id }, ada);
+      if (body.state === "done") {
+        exportedPdfId = body.output.id;
+        break;
+      }
+      assert.ok(body.state !== "failed" && body.state !== "cancelled", JSON.stringify(body.error));
+      await wait(100);
+    }
+    assert.ok(exportedPdfId);
+    assert.ok(printed.includes("data:image/png;base64," + Buffer.from(fullyMarkedPng).toString("base64")));
+    const downloaded = await ws.server.app.inject({
+      method: "GET", url: `/workspace-api/files/${exportedPdfId}/content`, headers: { host: new URL(ws.config.url!).host, ...ada },
+    });
+    assert.equal(downloaded.statusCode, 200);
+    const marks = inspectAiProvenance(downloaded.rawPayload, "application/pdf", "deck.pdf");
+    assert.ok(marks.standards.includes("c2pa") && marks.standards.includes("gb45438"));
 
     // Slide now reports aiDisclosure in Drive list (HTTP + MCP) and survives drive.file.copy!
     const driveListAfterPlace = await ws.capability("drive.file.list", {}, ada);

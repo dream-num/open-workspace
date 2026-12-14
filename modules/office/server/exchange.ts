@@ -77,6 +77,7 @@ import { forgetPicturesMoved, movePictures } from "./pictures-move.ts";
 import { CALL_PRESENTATIONS, PRESENTATION_COLLAB } from "@open-workspace/server-core/call-presentations";
 import { PENDING_CHANGES_PORT } from "@open-workspace/server-core/pending-changes";
 import { APPROVAL_BASE_RECORD_LOCKS, BASE_RECORD_LOCKS } from "@open-workspace/server-core/office-tables";
+import { coverClient } from "./covers/client.ts";
 import { additionalExports } from "./additional-exports.ts";
 import { DOCUMENT_EXPORT, documentExporter, queuedConversions } from "./conversions.ts";
 import { mediaTypes } from "./tools/export.ts";
@@ -618,7 +619,7 @@ export const exchange: ServerModule = {
     // Each conversion waits its turn in the workspace's queue (conversions.ts), where one is there.
     const conversions = tasks ? queuedConversions(exchangeService, tasks, {
       concurrency: workers || 2,
-      additionalExport: documents ? additionalExports(documents, collaborating.collaboration, fileService) : undefined,
+      additionalExport: documents ? additionalExports(documents, collaborating.collaboration, fileService, coverClient(config.coversUrl).printPdf) : undefined,
       async postProcessExport(input, result, callerContext) {
         const disclosure = services.find(AI_DISCLOSURE_PORT);
         if (!disclosure || !input.unitID || !result?.fileID) return result;

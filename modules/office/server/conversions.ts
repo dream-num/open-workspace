@@ -22,13 +22,16 @@ import type { Tasks } from "@open-workspace/server-core/tasks";
 export const CONVERSIONS_QUEUE = "exchange";
 const KINDS = { import: "exchange.file.import", export: "exchange.file.export" } as const;
 
+/** PDF jobs must print the revision recorded in the export context, even after waiting in the queue. */
+type DocumentExportInput = ExportInput & { expectedRevision?: number };
+
 export interface ConversionOptions {
   /** How many conversions this process runs at once. */
   concurrency: number;
   /** How often a running conversion is looked at, in milliseconds. */
   pollMs?: number;
-  /** Additional formats supported by exchange-node, executed by the same queue worker. */
-  additionalExport?: (input: ExportInput, context: ExecutionContext, signal: AbortSignal) => Promise<ExportTaskResult | undefined>;
+  /** Additional formats executed by the same queue worker before export disclosure. */
+  additionalExport?: (input: DocumentExportInput, context: ExecutionContext, signal: AbortSignal) => Promise<ExportTaskResult | undefined>;
   /** BP65 (W.3): post-processes completed exports to embed/preserve C2PA and China GB 45438 metadata. */
   postProcessExport?: (input: ExportInput, result: ExportTaskResult, context: ExecutionContext) => Promise<ExportTaskResult>;
 }
@@ -117,7 +120,7 @@ export function queuedConversions(service: IUniverExchangeService, tasks: Tasks,
 }
 
 /** Converts the authorized unit through the same queue and SDK file service the editors use. */
-export type DocumentExporter = (input: ExportInput, caller: ExecutionContext) => Promise<Uint8Array>;
+export type DocumentExporter = (input: DocumentExportInput, caller: ExecutionContext) => Promise<Uint8Array>;
 export const DOCUMENT_EXPORT = token<{ convert?: DocumentExporter }>("exchange.document-export", "queued Office conversion for document tools");
 
 export function documentExporter(service: IUniverExchangeService, files: IUniverFileService, tasks: Tasks): DocumentExporter {

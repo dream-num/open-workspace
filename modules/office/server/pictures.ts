@@ -1,4 +1,5 @@
 import type { IDatabaseAdapter } from "@univerjs-pro/collaboration-service";
+import { WorkspaceError } from "@open-workspace/core/errors";
 import { FILE_PART_NAME } from "@open-workspace/core/file-parts";
 
 /*
@@ -164,9 +165,14 @@ export async function inlineBytes(snapshot: unknown, sizeOf: (name: string) => P
  * leaves that file to be the start of others, as an organization's template does (OD2): a document made from it then
  * owns its pictures, made parts as its unit is made (`inlinePicturesToParts`), and does not lean on a file that may
  * change, go, or be closed to its readers. `read` answers a part's bytes, or `undefined` for a name the file has no
- * part of, which stays as it is. The content handed in is changed in place; answers how many pictures were carried.
+ * part of. Templates leave missing references as they are. A print job refuses a missing picture.
+ * The content handed in is changed in place and the result counts the pictures carried.
  */
-export async function partsToInline(snapshot: unknown, read: (name: string) => Promise<{ bytes: Uint8Array; mediaType: string } | undefined>): Promise<number> {
+export async function partsToInline(
+  snapshot: unknown,
+  read: (name: string) => Promise<{ bytes: Uint8Array; mediaType: string } | undefined>,
+  options?: { requirePictures?: boolean },
+): Promise<number> {
   const carried = new Map<string, string | undefined>();
   let count = 0;
   await walk(snapshot, async ({ holder, sourceKey, typeKey, type }) => {
@@ -178,7 +184,13 @@ export async function partsToInline(snapshot: unknown, read: (name: string) => P
       carried.set(name, part && `data:${part.mediaType};base64,${Buffer.from(part.bytes).toString("base64")}`);
     }
     const inline = carried.get(name);
-    if (!inline) return false;
+    if (!inline) {
+      // An untyped source can be a diagram link or other text rather than a picture.
+      if (options?.requirePictures && (typeKey || sourceKey === "poster")) {
+        throw new WorkspaceError("invalid_input", "A picture in this document is unavailable for printing.");
+      }
+      return false;
+    }
     holder[sourceKey] = inline;
     if (typeKey) holder[typeKey] = "BASE64";
     count += 1;

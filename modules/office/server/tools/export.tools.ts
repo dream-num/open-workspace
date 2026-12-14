@@ -6,8 +6,6 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { fileEntrySchema, UNIVER_RELEASE, type WorkspaceFile } from "@open-workspace/core/files";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
-import { printableUnits } from "@open-workspace/core/api";
-import type { CoverClient } from "../covers/client.ts";
 import type { DocumentExporter } from "../conversions.ts";
 import type { Collaboration } from "../collaboration.ts";
 import { productDefaults } from "@open-workspace/core/localization";
@@ -26,7 +24,6 @@ import { csvOptions, exportable, formatOf, formats, mediaTypes } from "./export.
 export interface ExportOptions {
   documents: Documents;
   collaboration: Collaboration | undefined;
-  printPdf: CoverClient["printPdf"];
   convert: DocumentExporter | undefined;
   fileOf(context: ExecutionContext, given: string, ...kinds: string[]): Promise<WorkspaceFile>;
   events?: Events;
@@ -95,21 +92,10 @@ export function exportTools(options: ExportOptions): Capability[] {
     if (record && record.revision !== revision && !kept) {
       throw new WorkspaceError("conflict", `${file.name} changed since this export first ran at revision ${record.revision}. Ask for a new export to get the newest content.`, { retryable: false });
     }
-    let bytes: Uint8Array;
-    if (format === "pdf") {
-      const unit = printableUnits.find(kind => kind === (file.kind === "smartdoc" ? "doc" : file.kind));
-      if (!unit) throw new WorkspaceError("invalid_input", "This file cannot be printed to PDF.");
-      const content = await collaboration.read(caller, file.id);
-      if (content.revision !== revision) throw new WorkspaceError("conflict", "The document changed before printing. Request a new export.");
-      bytes = await options.printPdf(unit, content.snapshot);
-      if (context.taskId && (await options.tasks?.get(context.taskId))?.cancelRequested) {
-        throw new WorkspaceError("conflict", "The export was cancelled.");
-      }
-    } else {
-      const exportOptions = format === "csv" || format === "tsv"
-        ? csvOptions(file.kind, (await collaboration.read(caller, file.id)).snapshot as Record<string, unknown>, present(part)) : undefined;
-      bytes = await convert({ type, unitID: file.id, format, options: exportOptions }, context);
-    }
+    const namedPart = present(part);
+    const exportOptions = format === "csv" || format === "tsv"
+      ? csvOptions(file.kind, (await collaboration.read(caller, file.id)).snapshot as Record<string, unknown>, namedPart) : undefined;
+    const bytes = await convert({ type, unitID: file.id, format, options: exportOptions, ...(format === "pdf" ? { expectedRevision: revision } : {}) }, context);
     // Beside the document when the caller may add there, as a copy goes; at the top of their files otherwise.
     const parentId = folder !== undefined ? folder : file.parentId && await documents.allowed(caller, file.parentId, "create_child") ? file.parentId : null;
     const title = present(name)?.trim() ?? file.name;

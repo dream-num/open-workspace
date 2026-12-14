@@ -67,8 +67,8 @@ export const skinClasses: readonly string[] = [
   "ow-rc-summarize", "ow-rc-title", "ow-rc-well", "ow-rc-well-empty",
   "ow-search", "ow-search-path", "ow-search-results",
   "ow-slack-app", "ow-slack-bar", "ow-slack-bar-btn", "ow-slack-bar-end", "ow-slack-bar-home", "ow-slack-bar-search", "ow-slack-bar-start",
-  "ow-slack-body", "ow-slack-drawer", "ow-slack-drawer-brand", "ow-slack-drawer-foot", "ow-slack-drawer-head", "ow-slack-drawer-list",
-  "ow-slack-drawer-scrim", "ow-slack-flyout", "ow-slack-flyout-empty", "ow-slack-flyout-foot", "ow-slack-flyout-head",
+  "ow-slack-body", "ow-slack-compact-body", "ow-slack-drawer", "ow-slack-drawer-brand", "ow-slack-drawer-foot", "ow-slack-drawer-head", "ow-slack-drawer-list",
+  "ow-slack-flyout", "ow-slack-flyout-empty", "ow-slack-flyout-foot", "ow-slack-flyout-head",
   "ow-slack-flyout-label", "ow-slack-flyout-link", "ow-slack-flyout-list", "ow-slack-flyout-section", "ow-slack-flyout-unpin",
   "ow-slack-home", "ow-slack-inner-bar", "ow-slack-main", "ow-slack-rail", "ow-slack-rail-foot",
   "ow-slack-rail-item", "ow-slack-rail-items", "ow-slack-rail-label", "ow-slack-rail-tile", "ow-slack-root",
@@ -135,7 +135,7 @@ export const skinClasses: readonly string[] = [
  * The data attributes a skin may select on: the form factor and the print restriction the frames set, and the states
  * the behavior kit (Base UI) sets on its parts.
  */
-export const skinAttributes: readonly string[] = ["data-active", "data-after", "data-app", "data-before", "data-checked", "data-disabled", "data-form-factor", "data-highlighted", "data-initial", "data-panel", "data-panel-expanded", "data-phone-review", "data-popup-open", "data-print-restricted", "data-rail-collapsed", "data-selected", "data-shell-mode", "data-size", "data-state", "data-template", "data-theme", "data-tone", "data-tool", "data-tools-only", "data-variant", "data-width"];
+export const skinAttributes: readonly string[] = ["data-active", "data-after", "data-app", "data-before", "data-checked", "data-compact", "data-disabled", "data-form-factor", "data-highlighted", "data-initial", "data-panel", "data-panel-expanded", "data-phone-review", "data-popup-open", "data-print-restricted", "data-rail-collapsed", "data-selected", "data-shell-mode", "data-size", "data-state", "data-template", "data-theme", "data-tone", "data-tool", "data-tools-only", "data-variant", "data-width"];
 
 /** The rule preludes of a stylesheet: what stands before each block, without comments and quoted text. */
 function preludes(css: string): string[] {

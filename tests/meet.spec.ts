@@ -78,17 +78,17 @@ test("a call without a media service says so and keeps the microphone, the camer
 
 test("RAT-33: a three-person call fills the available stage and keeps the controls centered", async ({ browser }, info) => {
   const pages = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
-  const [host, first, second] = pages;
+  const [host, first] = pages;
   try {
     await host.setViewportSize({ width: 2560, height: 1350 });
     const { meeting } = await call<{ meeting: { link: string } }>(host, "meet.meeting.create", { title: "Design review" });
     const grid = host.locator(".mc-grid");
     const tiles = grid.getByTestId("tile");
-    for (const page of [host, first, second]) {
+    for (const [index, page] of pages.entries()) {
       await visit(page, meeting.link);
       await page.getByRole("button", { name: "Join now" }).click();
       await expect(page.getByRole("button", { name: "Leave call" })).toBeVisible();
-      await expect(tiles).toHaveCount(pages.indexOf(page) + 1);
+      await expect(tiles).toHaveCount(index + 1);
       if (page === first) {
         await expect(grid.locator("[data-self]")).toHaveCSS("width", "234px");
         await expect(grid.locator("[data-self]")).toHaveCSS("height", "132px");
@@ -102,7 +102,7 @@ test("RAT-33: a three-person call fills the available stage and keeps the contro
         const bar = document.querySelector(".mc-bar")!;
         const controls = bar.querySelector(".mc-controls")!.getBoundingClientRect();
         return {
-          rows: new Set(boxes.map(box => box.top)).size,
+          rows: boxes.filter((box, index) => !index || box.top !== boxes[index - 1].top).length,
           inside: boxes.every(box => box.left >= area.left - 1 && box.right <= area.right + 1
             && box.top >= area.top - 1 && box.bottom <= area.bottom + 1),
           coverage: boxes.reduce((sum, box) => sum + box.width * box.height, 0) / (area.width * area.height),
@@ -116,7 +116,17 @@ test("RAT-33: a three-person call fills the available stage and keeps the contro
     await info.attach("three-person-call", { body: await host.screenshot(), contentType: "image/png" });
     await host.setViewportSize({ width: 1360, height: 880 });
     await host.getByRole("button", { name: "People", exact: true }).click();
-    await expect(host.getByRole("complementary", { name: "People" })).toBeVisible();
+    const people = host.getByRole("complementary", { name: "People" });
+    await expect(people).toBeVisible();
+    const invite = people.getByTestId("external-invite-form");
+    await expect(invite).toBeVisible();
+    expect(await invite.evaluate(form => form.scrollWidth - form.clientWidth)).toBeLessThanOrEqual(1);
+    const delegates = people.locator(".mp-delegate-actions");
+    await expect(delegates).toHaveCount(2);
+    expect(await delegates.evaluateAll(groups => groups.every(group => {
+      const name = group.parentElement!.querySelector("span:not(.m-avatar)")!;
+      return group.getBoundingClientRect().top >= name.getBoundingClientRect().bottom;
+    }))).toBe(true);
     await expect.poll(async () => (await layout()).rows).toBe(2);
     expect((await layout()).coverage).toBeGreaterThan(0.94);
     await host.getByRole("button", { name: "People", exact: true }).click();

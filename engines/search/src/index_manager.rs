@@ -211,8 +211,13 @@ impl Writer {
 
     pub fn apply(mut self, batch: Batch) -> Result<()> {
         let current = self.previous.as_ref().cloned().unwrap_or_default();
-        if batch.previous.is_some_and(|expected| expected != current) || batch.checkpoint < current
-        {
+        // Within a version the SQL producer orders keys by its own collation.
+        // Trust that order only for a page based on the exact published cursor.
+        let conflict = match batch.previous {
+            Some(expected) => expected != current || batch.checkpoint.version < current.version,
+            None => batch.checkpoint < current,
+        };
+        if conflict {
             return Err(TantivyError::InvalidArgument(
                 "search checkpoint changed".into(),
             ));
@@ -225,15 +230,19 @@ impl Writer {
             self.writer.add_document(doc.document())?;
         }
         self.purge = batch.purge.unwrap_or_default();
-        self.commit(Some(batch.checkpoint))
+        self.publish(Some(batch.checkpoint))
     }
 
-    fn commit(mut self, next: Option<Checkpoint>) -> Result<()> {
+    fn commit(self, next: Option<Checkpoint>) -> Result<()> {
         if next.is_some() && next < self.previous {
             return Err(TantivyError::InvalidArgument(
                 "search checkpoint moved backwards".into(),
             ));
         }
+        self.publish(next)
+    }
+
+    fn publish(mut self, next: Option<Checkpoint>) -> Result<()> {
         if self.purge {
             self.writer.set_merge_policy(Box::new(NoMergePolicy));
         }

@@ -14,7 +14,7 @@ For Chat, the index stores normalized searchable text alongside room and event I
 
 ## Index lifetime
 
-The versioned directory under the data root uses the SHA-256 digest of the workspace identifier. Each commit carries the source change cursor with the segment metadata. Readers can compare the cursor with the database without a writer. A missing or corrupt index is a cache miss. A busy writer or a permission failure must never trigger destructive recovery. Only the provider decides when to drop a derived index and replay the database.
+The versioned directory under the data root uses the SHA-256 digest of the workspace identifier. Each commit carries the source change cursor with the segment metadata. Readers can compare the cursor with the database without a writer. For Knowledge, a page supplies the exact previous cursor and a nondecreasing version. The source database orders keys within a version using its own collation. With no previous cursor to compare, the writer still rejects a decrease in byte order at the same version. A missing or corrupt index is a cache miss. A busy writer or a permission failure must never trigger destructive recovery. Only the provider decides when to drop a derived index and replay the database.
 
 For SRC-013 the optional `snapshotTo` and `hydrateFrom` hooks describe a future transfer of one workspace's committed snapshot through a caller-supplied blob store. Its checksum and checkpoint identify a consistent copy. Phase 1 stores segments locally and leaves these hooks absent. The engine has no storage connector or network dependency.
 

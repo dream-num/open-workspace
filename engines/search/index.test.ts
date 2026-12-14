@@ -150,6 +150,21 @@ test("SRC-006 and SRC-007 publish ACL-only changes with the checkpoint across in
   }
 });
 
+test("SRC-007 respects database page order only from the exact published checkpoint", async t => {
+  const { engine } = await fixture(t);
+  // PostgreSQL en_US.utf8 sorts the numeric suffix before the hyphen in this pair.
+  const first = { version: 1, key: "u28084-1" };
+  const second = { version: 1, key: "u28-1" };
+  const empty = { documents: [], resources: [] };
+  await engine.applyBatch(workspace, { ...empty, previous: cursor(0), checkpoint: first });
+  await assert.rejects(engine.commit(workspace, second), /moved backwards/);
+  await assert.rejects(engine.applyBatch(workspace, { ...empty, checkpoint: second }), /checkpoint changed/);
+  await engine.applyBatch(workspace, { ...empty, previous: first, checkpoint: second });
+  await assert.rejects(engine.applyBatch(workspace, { ...empty, previous: first, checkpoint: cursor(2) }), /checkpoint changed/);
+  await assert.rejects(engine.applyBatch(workspace, { ...empty, previous: second, checkpoint: cursor(0) }), /checkpoint changed/);
+  assert.deepEqual(await engine.checkpoint(workspace), second);
+});
+
 test("SRC-008 physically replaces the affected segment and drops only the chosen workspace", async t => {
   const { engine, path } = await fixture(t);
   await engine.upsertBatch(workspace, [doc("erase", { words: "private" }), doc("keep")]);

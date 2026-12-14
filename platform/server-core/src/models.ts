@@ -163,7 +163,7 @@ export const MODEL_ROLE_META: Readonly<Record<ModelKind, ModelRoleMetadata>> = {
 };
 
 /** What a use needs beyond its kind; Admin offers it only the models that can. */
-export const modelNeeds = ["tools", "structured-output", "images-in"] as const;
+export const modelNeeds = ["tools", "structured-output", "images-in", "live-voice", "live-interpretation"] as const;
 export type ModelNeed = (typeof modelNeeds)[number];
 
 /**
@@ -395,12 +395,11 @@ export interface RecordedAudio extends AudioBytes {
   authorize(): Promise<void>;
 }
 /**
- * One utterance heard in a call, as the call carries it (MA2; docs/design/agent-host.md, section 3): Opus packets in
- * Ogg pages, written without decoding, with the duration its packets add up to. It is in memory and kept nowhere; an
- * engine that takes a file is given it as it is, at interactive priority.
+ * One in-memory utterance heard in a call (MA2). Original Opus in Ogg or 16 kHz mono PCM for
+ * native voice. Duration is checked against the audio before release at interactive priority.
  */
 export interface LiveAudio extends AudioBytes {
-  mediaType: "audio/ogg";
+  mediaType: "audio/ogg" | "audio/L16";
   live: true;
   durationMs: number;
   /** Recheck that the call is still heard, immediately before the release to a provider. */
@@ -456,6 +455,8 @@ export interface TranscriptStream {
   partials?: boolean;
 }
 export interface SpeakInput {
+  /** Authorized mono 16 kHz microphone turn for a dedicated speech translation use only. */
+  liveInterpretation?: Uint8Array;
   /** Recheck permission to send this text after waiting for a provider. */
   authorize?(): Promise<void>;
   /** A use of the kind `speech`, such as `copilot.speech`. */
@@ -483,7 +484,7 @@ export interface SpeakInput {
  * Speech as an engine made it: the audio in memory with its media type, kept nowhere. An organization limits how
  * much is read at once; `characters` says how much of the text was, and `complete` whether that was all of it.
  */
-export interface SpokenAudio extends AudioBytes { characters: number; complete: boolean }
+export interface SpokenAudio extends AudioBytes { transcript?: string; characters: number; complete: boolean }
 /**
  * Speech as it is made, for a voice that is heard while it is still being made (MA3; docs/design/agent-host.md,
  * section 3). `formats` are what the caller can carry, in the order it prefers: `opus` is Opus packets in Ogg pages,
@@ -491,8 +492,14 @@ export interface SpokenAudio extends AudioBytes { characters: number; complete: 
  */
 export const spokenFormats = ["opus", "pcm"] as const;
 export type SpokenFormat = (typeof spokenFormats)[number];
-export interface SpeakStreamInput extends SpeakInput { formats: readonly SpokenFormat[] }
+export interface SpeakStreamInput extends SpeakInput {
+  formats: readonly SpokenFormat[];
+  /** One authorized 16 kHz mono PCM question. Only a dedicated live-voice use may receive it. */
+  liveQuestion?: Uint8Array;
+}
 export interface SpokenStream {
+  /** Worded by the live model, available after its audio stream finishes. */
+  transcript?(): string;
   format: SpokenFormat;
   /** For `pcm`: the rate the samples come at. */
   sampleRate?: number;

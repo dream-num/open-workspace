@@ -107,6 +107,8 @@ export type PresentationNarrationEnd = (typeof presentationNarrationEnds)[number
 /** Live spoken narration status carried on `CallPresentation.narration` (never contains private notes or speech text). */
 export interface PresentationNarrationState {
   active: boolean;
+  /** Continuous presentation mode, with a server-side sentence checkpoint. */
+  lecture?: "playing" | "paused";
   pageId?: string;
   pageNumber?: number;
   totalPages?: number;
@@ -478,6 +480,7 @@ export const presentationNarrationStateSchema = {
     pageId: id,
     pageNumber: { type: "integer", minimum: 1 },
     totalPages: { type: "integer", minimum: 1 },
+    lecture: { enum: ["playing", "paused"], description: "Continuous presentation mode, if enabled." },
     source: { enum: [...presentationNarrationSources], description: "Whether narration came from speaker notes, a host script, or generated page content." },
     utterance: id,
     ended: { enum: [...presentationNarrationEnds], description: "Why the last narration ended or yielded." },
@@ -666,14 +669,15 @@ export const presentationCapabilities = {
       { act: "host", resource: "rtc.call", target: "call", reaches: ["people", "outside"] },
       { act: "spend", resource: "models.use" },
     ],
-    description: "Has the call's appointed hosting agent explain the current slide or page of the presented file aloud through the call's speech pipeline (AGH-133): reads speaker notes first when present, uses a host-supplied script when given, or drafts a concise explanation from the slide or page content. Optionally advances to the next slide/page first, or stops active narration immediately with action stop. Yields at once on human barge-in, host hold, slide change, or stopping the presentation, and never grants Drive access to participants.",
+    description: "Has the call's appointed hosting agent explain the current slide or page of the presented file aloud through the call's speech pipeline (AGH-133): reads speaker notes first when present, uses a host-supplied script when given, or drafts a concise explanation from the slide or page content. The appointing host can start a continuous lecture from the selected page and resume after a pause. Stop clears the checkpoint. Yields at once on human barge-in, host hold, slide change, or stopping the presentation, and never grants Drive access to participants.",
     input: {
       type: "object",
       required: ["call"],
       additionalProperties: false,
       properties: {
         call: callField,
-        action: { type: "string", enum: ["narrate", "stop"], description: "Whether to narrate the slide or page (default) or stop active narration immediately." },
+        file: fileField,
+        action: { type: "string", enum: ["narrate", "lecture", "pause", "resume", "stop"], description: "Narrate one page, start a continuous lecture, pause, resume from the last unfinished sentence or stop and forget the checkpoint." },
         pageId: { type: "string", minLength: 1, maxLength: 128, description: "Optional native slide, sheet, or PDF page id to navigate to and narrate; defaults to the active page." },
         pageNumber: { type: "integer", minimum: 1, maximum: 500, description: "Optional 1-based slide or page number to navigate to and narrate." },
         advance: { type: "boolean", description: "True to advance to the next slide or page before narrating it." },

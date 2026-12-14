@@ -81,7 +81,7 @@ export interface CallAgents {
    * speak now, or another agent speaks (AGH-025). When `text` is given, RTC publishes the agent's caption with
    * `byAgent: true` (AGH-120). Local playback calls `cancelAudio` on interruption so a pending synthesis read can stop.
    */
-  say(workspace: string, call: string, delegation: string, utterance: { id: string; format: VoiceFormat; sampleRate?: number; audio: AsyncIterable<Uint8Array>; cancelAudio?(): void; interrupt?: boolean; text?: string; language?: string; synthMs?: number }): Promise<Spoken>;
+  say(workspace: string, call: string, delegation: string, utterance: { id: string; format: VoiceFormat; sampleRate?: number; audio: AsyncIterable<Uint8Array>; cancelAudio?(): void; interrupt?: boolean; text?: string; transcript?(): string; language?: string; synthMs?: number }): Promise<Spoken>;
   /**
    * Drops what the agent is saying and has queued, at once, from the calling process, the holder or not: it asks the
    * call voice service itself (`voice.clear`), so a hold or a stop made on an API machine waits for no worker.
@@ -172,7 +172,10 @@ export interface CallHearingSession extends SessionBase {
   /** What is heard, until the session ends. A muted track sends nothing (AGH-112). */
   heard(): AsyncIterable<Heard>;
   /** Shows a caption to the endpoints that are to get it, and keeps a final one while the call runs. */
-  caption(caption: Caption): Promise<void>;
+  caption(caption: Caption, pcm?: Uint8Array, uses?: { questions: boolean; interpret: boolean }): Promise<void>;
+  /** A listening host may claim one final utterance in this lease, never from stored captions. */
+  liveVoice?(): AbortSignal | undefined;
+  canHearPcm?: boolean;
   /** Set while final captions are kept as the meeting's transcript, because the hosting agent takes notes: whose it is and since when (AGH-114). */
   kept(): LiveTranscriptSource | undefined;
 }
@@ -198,6 +201,10 @@ export interface CallAgentSession extends SessionBase {
   roster(): Promise<ParticipantView[]>;
   /** Captions as they are made, partial and final, an agent's own among them and marked, until the session ends. */
   captions(): AsyncIterable<Caption>;
+  /** Opt in for this listening lease. No microphone samples enter the caption or event bus. */
+  enableLiveVoice?(): void;
+  listening?(): boolean;
+  takeQuestion?(id: string, participant: string): LiveQuestion | undefined;
   /** The final captions kept after a position: the loop's context after it took a session over. */
   captionsAfter(after?: number, limit?: number): Promise<Caption[]>;
   /** When voice starts and ends on a person's track, for turns: a pause after voice ends a turn (AGH-123). */
@@ -218,6 +225,23 @@ export interface SpokenPrefix {
   text: string;
   completed: Promise<boolean>;
 }
+export const LIVE_VOICE_FALLBACK = "Live voice unavailable before playback.";
+export const LIVE_VOICE_USE = "meet.agentLive";
+export const LIVE_INTERPRETATION_USE = "meet.liveInterpretation";
+
+/** Process-local capability. Copilot can pass this through but never reads PCM itself. */
+export interface LiveQuestion {
+  read(): Uint8Array | undefined;
+  signal: AbortSignal;
+}
+const question = Symbol("authorized microphone turn");
+export function withLiveQuestion(context: ExecutionContext, turn: LiveQuestion): ExecutionContext {
+  return Object.assign({ ...context }, { [question]: turn });
+}
+export function liveQuestionOf(context: ExecutionContext): LiveQuestion | undefined {
+  return (context as ExecutionContext & { [question]?: LiveQuestion })[question];
+}
+
 const spokenPrefix = Symbol("preceding public speech in this turn");
 export function withSpokenPrefix(context: ExecutionContext, prefix?: SpokenPrefix): ExecutionContext {
   return prefix ? Object.assign({ ...context }, { [spokenPrefix]: prefix }) : context;
@@ -268,6 +292,8 @@ export interface CallVoiceNeed {
  * enabled them (MA11; AGH-195 to AGH-197). Meet registers it with RTC so RTC never calls models directly.
  */
 export interface CallCaptionTranslator {
+  /** Short-lived, local-only access while the same disclosed listening lease remains active. */
+  offerAudio?(workspace: string, call: string, caption: Caption, turn: LiveQuestion): void;
   /** Translates a final caption into `targetLanguage` (deduplicated per call, caption and target language). */
   translateCaption(workspace: string, call: string, caption: Caption, targetLanguage: string): Promise<CaptionTranslation | undefined>;
   /** Synthesizes private spoken interpretation audio for a final caption (deduplicated in memory per call, caption and language). */

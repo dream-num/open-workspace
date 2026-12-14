@@ -85,7 +85,7 @@ test("ADR 0117: Scoped goal policy, shared Decision Identity, advisor mismatch, 
     await visit(grace, `#/chat/c/${room.id}`);
     const graceMsg = grace.getByRole("log", { name: "Messages" }).locator(`[id="message-${chatMsg.id}"]`);
     await expect(graceMsg).toBeVisible();
-    await graceMsg.hover();
+    await graceMsg.locator("[data-message-content]").hover();
     await graceMsg.getByRole("button", { name: "More options" }).click();
     await expect(graceMsg.getByTestId("chat-use-as-evidence")).toHaveCount(0);
     await expect(grace.getByTestId("shell-goal-indicator")).toHaveCount(0);
@@ -186,13 +186,13 @@ test("ADR 0117: Scoped goal policy, shared Decision Identity, advisor mismatch, 
     await visit(grace, `#/chat/c/${room.id}`);
     await expect(grace.getByTestId("shell-goal-indicator")).toBeVisible();
     const graceMsgAfter = grace.getByRole("log", { name: "Messages" }).locator(`[id="message-${chatMsg.id}"]`);
-    await graceMsgAfter.hover();
+    await graceMsgAfter.locator("[data-message-content]").hover();
     await graceMsgAfter.getByRole("button", { name: "More options" }).click();
     await expect(graceMsgAfter.getByTestId("chat-use-as-evidence")).toBeVisible();
 
     await visit(katherine, `#/chat/c/${room.id}`);
     const katherineMsg = katherine.getByRole("log", { name: "Messages" }).locator(`[id="message-${chatMsg.id}"]`);
-    await katherineMsg.hover();
+    await katherineMsg.locator("[data-message-content]").hover();
     await katherineMsg.getByRole("button", { name: "More options" }).click();
     await expect(katherineMsg.getByTestId("chat-use-as-evidence")).toHaveCount(0);
 

@@ -138,6 +138,9 @@ test("Approvals Hub E2E: publish Discover starter template, live pre-submit rout
     await expect(page.getByRole("button", { name: "发起审批" }).first()).toBeVisible();
     await page.goto(`${server.origin}/#/approvals/templates`);
     await expect(page.getByRole("heading", { name: "审批模板", exact: true })).toBeVisible();
+    await page.goto(`${server.origin}/#/approvals/templates?starter=expense-claim`);
+    await expect(page.locator('input[value="报销标题"]')).toBeVisible();
+    await expect(page.locator('input[value="直属主管审核"]')).toBeVisible();
     const missingZh = await page.evaluate(() =>
       (globalThis as unknown as { openWorkspaceMessages?: { missing: (locale: string) => { id: string }[] } })
         .openWorkspaceMessages?.missing("zh-CN") ?? [],

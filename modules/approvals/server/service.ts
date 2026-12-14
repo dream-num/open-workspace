@@ -1,3 +1,7 @@
+import { formatMoney, formatters } from "@open-workspace/intl/format";
+import { moduleMessages, productLocalization } from "@open-workspace/server-core/localization";
+import english from "./messages.ts";
+import chinese from "./messages.zh-CN.ts";
 import { randomUUID } from "node:crypto";
 import {
   APPROVAL_REQUEST_RESOURCE,
@@ -2650,6 +2654,7 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
   // ---------------------------------------------------------------------------
   // Secretary Helpers: Summarize & Remind (B.2)
 
+  const summaryMessages = moduleMessages(english, { "zh-CN": chinese });
   async function summarizeRequest(
     context: ExecutionContext,
     input: { requestId: string; draftComment?: boolean },
@@ -2672,36 +2677,36 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
       ? String(detail.formValues[detail.formSchema.currencyFieldId] ?? detail.formSchema.defaultCurrency ?? "USD")
       : detail.formSchema?.defaultCurrency ?? "USD";
 
-    if (amount !== undefined && Number.isFinite(amount)) {
-      policyChecks.push(`Server-verified total amount: ${currency} ${amount.toLocaleString("en-US")}`);
-      if (amount > 10000) risks.push(`High-value request (${currency} ${amount.toLocaleString("en-US")} exceeds 10,000 threshold).`);
+    const t = await summaryMessages(context);
+    const display = formatters(context.localization ?? productLocalization);
+    const total = amount !== undefined && Number.isFinite(amount) ? formatMoney(display, amount, currency) : undefined;
+    if (total !== undefined && amount !== undefined) {
+      policyChecks.push(t("approvals.summary.total", { amount: total }));
+      const threshold = 10000;
+      if (amount > threshold) risks.push(t("approvals.summary.high", { amount: total, limit: formatMoney(display, threshold, currency) }));
     }
     if (detail.resubmissionCount > 0) {
-      risks.push(`Previously returned and resubmitted ${detail.resubmissionCount} time(s).`);
+      risks.push(t("approvals.summary.returned", { count: detail.resubmissionCount }));
     }
     const active = detail.steps.find((s) => s.status === "active");
-    if (active?.dueAt && now() > active.dueAt) {
-      risks.push(`Current step "${active.label}" is past its SLA due time.`);
-    }
+    if (active?.dueAt && now() > active.dueAt) risks.push(t("approvals.summary.overdue", { step: active.label }));
     if (detail.steps.some((s) => s.assignedUsers.some((u) => Boolean(u.onBehalfOfUserId)))) {
-      policyChecks.push("Away delegation active: decision recorded on behalf of original approver.");
+      policyChecks.push(t("approvals.summary.delegated"));
     }
-    if (detail.steps.some((s) => s.status === "auto_passed")) {
-      policyChecks.push("Duplicate approver auto-pass applied cleanly.");
-    }
-    policyChecks.push("Self-approval blocked; Separation of Duties verified.");
+    if (detail.steps.some((s) => s.status === "auto_passed")) policyChecks.push(t("approvals.summary.duplicate"));
+    policyChecks.push(t("approvals.summary.separation"));
 
-    const completedCount = detail.steps.filter((s) => s.status === "approved" || s.status === "auto_passed").length;
-    const summary =
-      `${detail.templateName ?? "Approval"} "${detail.title}" submitted by ${detail.requesterName} ` +
-      `(status: ${detail.status}, ${completedCount}/${detail.steps.length} steps completed` +
-      `${amount !== undefined && Number.isFinite(amount) ? `, total ${currency} ${amount.toLocaleString("en-US")}` : ""}` +
-      `${active ? `, awaiting "${active.label}"` : ""}).`;
-
+    const summary = t("approvals.summary.description", {
+      template: detail.templateName ?? t("approvals.summary.default"), title: detail.title, requester: detail.requesterName,
+      status: t(`approvals.summary.status.${detail.status}`),
+      completed: detail.steps.filter((s) => s.status === "approved" || s.status === "auto_passed").length,
+      count: detail.steps.length, hasAmount: total === undefined ? "no" : "yes", amount: total ?? "",
+      waiting: active ? "yes" : "no", step: active?.label ?? "",
+    });
     const suggestedComment = input.draftComment !== false
       ? risks.length
-        ? `Reviewed ${detail.title}. Please confirm: ${risks[0]}`
-        : `Reviewed ${detail.title}; form fields and policy checks look complete.`
+        ? t("approvals.summary.confirm", { title: detail.title, risk: risks[0] })
+        : t("approvals.summary.complete", { title: detail.title })
       : undefined;
 
     return {
@@ -2712,7 +2717,7 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
       risks,
       policyChecks,
       ...(suggestedComment ? { suggestedComment } : {}),
-      decisionNotice: "The secretary can summarize and remind, but approving or declining remains the person's decision unless explicitly delegated for this template.",
+      decisionNotice: t("approvals.summary.notice"),
     };
   }
 

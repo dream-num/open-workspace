@@ -1,6 +1,6 @@
 import { displayMoney } from "@open-workspace/client-core/localization";
-import { useEffect, useState } from "react";
-import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { useEffect, useMemo, useState } from "react";
+import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { Archive, Check, GitBranch, Layers, Plus, RefreshCw, Trash2 } from "@open-workspace/client-core/ui/icons";
 import {
@@ -25,6 +25,7 @@ import {
   type FormChoiceOption,
   type FormSection,
 } from "@open-workspace/core/approvals";
+import { localizeStarter } from "./starters";
 import { approvalsApi, type DepartmentOption, type OrgRoleOption } from "./api";
 
 interface TemplateDesignerProps {
@@ -50,7 +51,7 @@ function decodeBranch(val: string): FormBranchTarget {
   return { kind: "continue" };
 }
 
-function createEmptyDraft() {
+function createEmptyDraft(t: ReturnType<typeof useT>) {
   return {
     id: "" as string,
     name: "",
@@ -62,13 +63,13 @@ function createEmptyDraft() {
       defaultCurrency: "USD",
       amountFieldId: "",
       fields: [
-        { id: "title", label: "Title", type: "short_text", required: true },
-        { id: "amount", label: "Amount", type: "currency" },
-        { id: "reason", label: "Details", type: "paragraph" },
+        { id: "title", label: t("approvals.draft.title"), type: "short_text", required: true },
+        { id: "amount", label: t("approvals.draft.amount"), type: "currency" },
+        { id: "reason", label: t("approvals.draft.details"), type: "paragraph" },
       ],
     } as ApprovalFormSchema,
     nodes: [
-      { id: "step-1", kind: "step", label: "Manager review", mode: "any_one", target: { kind: "manager", level: 1 } },
+      { id: "step-1", kind: "step", label: t("approvals.draft.manager"), mode: "any_one", target: { kind: "manager", level: 1 } },
     ] as ApprovalChainNode[],
     specialCases: defaultSpecialCases(),
     departmentOverrides: [] as DepartmentRouteOverride[],
@@ -77,15 +78,14 @@ function createEmptyDraft() {
   };
 }
 
-export function TemplateDesigner({ templates, starters, canManage, initialStarterSlug, onRefresh, onStartRequest }: TemplateDesignerProps) {
+export function TemplateDesigner({ templates, starters: originals, canManage, initialStarterSlug, onRefresh, onStartRequest }: TemplateDesignerProps) {
   const t = useT();
-  const locale = useLocale();
-  const isZh = locale.toLowerCase().startsWith("zh");
+  const starters = useMemo(() => originals.map((item) => localizeStarter(item, t)), [originals, t]);
 
   const [departments, setDepartments] = useState<DepartmentOption[]>([]);
   const [roles, setRoles] = useState<OrgRoleOption[]>([]);
   const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(createEmptyDraft);
+  const [draft, setDraft] = useState(() => createEmptyDraft(t));
   const [versions, setVersions] = useState<ApprovalTemplateVersionView[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -108,10 +108,10 @@ export function TemplateDesigner({ templates, starters, canManage, initialStarte
     setNotice("");
     setDraft({
       id: "",
-      name: isZh ? starter.nameZh : starter.name,
+      name: starter.name,
       slug: "",
       category: starter.category,
-      description: isZh ? starter.descriptionZh : starter.description,
+      description: starter.description,
       scopeDepartmentId: "",
       formSchema: structuredClone(starter.formSchema),
       nodes: structuredClone(starter.chainSpec.nodes),
@@ -122,7 +122,7 @@ export function TemplateDesigner({ templates, starters, canManage, initialStarte
     });
     setVersions([]);
     setEditing(true);
-  }, [initialStarterSlug, canManage, starters, openedStarter, isZh]);
+  }, [initialStarterSlug, canManage, starters, openedStarter]);
 
   async function openEdit(template: ApprovalTemplateView) {
     setError("");
@@ -153,7 +153,7 @@ export function TemplateDesigner({ templates, starters, canManage, initialStarte
   function openNew() {
     setError("");
     setNotice("");
-    setDraft(createEmptyDraft());
+    setDraft(createEmptyDraft(t));
     setVersions([]);
     setEditing(true);
   }
@@ -164,8 +164,8 @@ export function TemplateDesigner({ templates, starters, canManage, initialStarte
     setNotice("");
     try {
       const created = await approvalsApi.createTemplate({
-        name: isZh ? starter.nameZh : starter.name,
-        description: isZh ? starter.descriptionZh : starter.description,
+        name: starter.name,
+        description: starter.description,
         category: starter.category,
         formSchema: starter.formSchema,
         chainSpec: starter.chainSpec,
@@ -335,7 +335,7 @@ export function TemplateDesigner({ templates, starters, canManage, initialStarte
     const defaultSec = draft.formSchema.sections?.[0]?.id;
     const field: ApprovalFormField = {
       id: `field_${nextIdx}`,
-      label: `Field ${nextIdx}`,
+      label: t("approvals.draft.field", { index: nextIdx }),
       type: "short_answer",
       ...(defaultSec ? { sectionId: defaultSec } : {}),
     };
@@ -355,7 +355,7 @@ export function TemplateDesigner({ templates, starters, canManage, initialStarte
   function changeFieldType(idx: number, field: ApprovalFormField, nextType: ApprovalFieldType) {
     const patch: Partial<ApprovalFormField> = { type: nextType };
     if ((nextType === "multiple_choice" || nextType === "checkboxes" || nextType === "dropdown" || nextType === "single_select" || nextType === "multi_select") && !field.options?.length) {
-      patch.options = [{ id: "opt_1", label: "Option 1" }, { id: "opt_2", label: "Option 2" }];
+      patch.options = [{ id: "opt_1", label: t("approvals.draft.option", { index: 1 }) }, { id: "opt_2", label: t("approvals.draft.option", { index: 2 }) }];
     }
     if (nextType === "linear_scale" && field.scaleMin === undefined) {
       patch.scaleMin = 1;
@@ -365,13 +365,13 @@ export function TemplateDesigner({ templates, starters, canManage, initialStarte
       patch.ratingMax = 5;
     }
     if ((nextType === "multiple_choice_grid" || nextType === "checkbox_grid") && !field.gridRows?.length) {
-      patch.gridRows = [{ id: "row_1", label: "Row 1" }];
-      patch.gridColumns = [{ id: "col_1", label: "Column 1" }, { id: "col_2", label: "Column 2" }];
+      patch.gridRows = [{ id: "row_1", label: t("approvals.draft.row", { index: 1 }) }];
+      patch.gridColumns = [{ id: "col_1", label: t("approvals.draft.column", { index: 1 }) }, { id: "col_2", label: t("approvals.draft.column", { index: 2 }) }];
     }
     if (nextType === "line_items" && !field.columns?.length && !field.lineItemColumns?.length) {
       patch.columns = [
-        { id: "description", label: "Description", type: "text", required: true },
-        { id: "amount", label: "Amount", type: "currency", required: true },
+        { id: "description", label: t("approvals.draft.description"), type: "text", required: true },
+        { id: "amount", label: t("approvals.draft.amount"), type: "currency", required: true },
       ];
       patch.sumColumnId = "amount";
     }
@@ -389,7 +389,7 @@ export function TemplateDesigner({ templates, starters, canManage, initialStarte
     const step: ApprovalStepSpec = {
       id: `step-${Date.now()}`,
       kind: "step",
-      label: "Review step",
+      label: t("approvals.draft.step"),
       mode: "any_one",
       target: { kind: "manager", level: 1 },
     };
@@ -400,17 +400,17 @@ export function TemplateDesigner({ templates, starters, canManage, initialStarte
     const node: ApprovalChainNode = {
       id: `branch-${Date.now()}`,
       kind: "branch",
-      label: "Conditional rule",
+      label: t("approvals.draft.condition"),
       branches: [
         {
           id: `cond-${Date.now()}`,
-          label: "Condition branch",
+          label: t("approvals.draft.branch"),
           when: { kind: "leaf", field: draft.formSchema.amountFieldId || "amount", op: "gt", value: 10000 },
           steps: [
             {
               id: `bstep-${Date.now()}`,
               kind: "step",
-              label: "Escalated approval",
+              label: t("approvals.draft.escalated"),
               mode: "any_one",
               target: {
                 kind: "manager_chain",
@@ -690,7 +690,7 @@ export function TemplateDesigner({ templates, starters, canManage, initialStarte
                           className="ap-secondary ap-btn-inline"
                           onClick={() =>
                             updateField(idx, {
-                              options: [...normalizedOptions, { id: `opt_${normalizedOptions.length + 1}`, label: `Option ${normalizedOptions.length + 1}` }],
+                              options: [...normalizedOptions, { id: `opt_${normalizedOptions.length + 1}`, label: t("approvals.draft.option", { index: normalizedOptions.length + 1 }) }],
                             })
                           }
                         >
@@ -1299,10 +1299,10 @@ export function TemplateDesigner({ templates, starters, canManage, initialStarte
                 <article key={starter.slug} className="ap-starter">
                   <div>
                     <div className="ap-row" style={{ justifyContent: "space-between", marginBottom: 6 }}>
-                      <strong>{isZh ? starter.nameZh : starter.name}</strong>
+                      <strong>{starter.name}</strong>
                       <span className="ap-pill">{starter.category}</span>
                     </div>
-                    <p className="ap-muted">{isZh ? starter.descriptionZh : starter.description}</p>
+                    <p className="ap-muted">{starter.description}</p>
                   </div>
                   {canManage && (
                     <div className="ap-row">

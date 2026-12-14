@@ -19,6 +19,43 @@
     --side-panel-width: var(--ow-aside-width);
   }
   .ow-app-body { min-width: 0; }
+  /* Delay visibility as well as paint so a quick navigation never announces a loading state. */
+  .ow-app-progress {
+    position: fixed;
+    inset-block-start: 0;
+    inset-inline: 0;
+    z-index: 1000;
+    block-size: 2px;
+    overflow: hidden;
+    pointer-events: none;
+    color: var(--ow-color-primary);
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity var(--ow-motion-duration-short), visibility 0s var(--ow-motion-duration-short);
+  }
+  .ow-app-progress[data-active] {
+    opacity: 1;
+    visibility: visible;
+    transition: opacity 0s 250ms, visibility 0s 250ms;
+  }
+  .ow-app-progress::before {
+    content: "";
+    display: block;
+    block-size: 100%;
+    inline-size: 35%;
+    background: currentColor;
+    animation: ow-navigation 1.2s var(--ow-motion-easing) infinite paused;
+  }
+  .ow-app-progress[data-active]::before { animation-play-state: running; }
+  .ow-app-progress:dir(rtl) { transform: scaleX(-1); direction: ltr; }
+  @keyframes ow-navigation {
+    from { transform: translateX(-100%); }
+    to { transform: translateX(286%); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .ow-app-progress::before { animation: none; }
+    .ow-app-progress:not([data-active]) { transition: none; }
+  }
   .ow-app-notices:not(:empty) { flex: none; box-sizing: border-box; max-height: 35dvh; overflow: auto; padding: 8px 16px 0; }
 
   /* What the shell keeps across pages (kept.tsx): the elements take no room; what they hold places itself. */

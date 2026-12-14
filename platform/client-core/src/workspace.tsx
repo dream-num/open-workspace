@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
+import { Component, lazy, Suspense, useDeferredValue, useEffect, useRef, useState, type ReactNode } from "react";
 import { fileIdInRoute, readReturn } from "@open-workspace/core/navigation";
 import { isSuiteEnabled, linkRoute, sessionScope, useSession } from "./account";
 import { apps, appById, appIdentityName, appName, appOfKind, brandSource, homeApp, kindById, landingAddress, pageFor, publicPageFor, turnedOff, unavailableFileOf, viewFor, type AppManifest } from "./apps";
@@ -102,21 +102,38 @@ function WorkspaceAccountPlace() {
   return <AccountMenu organization={organization ?? true} status={status}>{items}</AccountMenu>;
 }
 
+// A rejected lazy import stays rejected until reload. Keep the shell usable and let another route recover.
+class PageBoundary extends Component<{ route: string; fallback: ReactNode; children: ReactNode }> {
+  state = { route: this.props.route, failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  static getDerivedStateFromProps({ route }: { route: string }, state: { route: string }) {
+    return route === state.route ? null : { route, failed: false };
+  }
+  render() { return this.state.failed ? this.props.fallback : this.props.children; }
+}
+
 /**
  * Persistent outer workspace shell mounted once above routes inside `WorkspacePage` so navigation between apps and
  * files never unmounts persistent chrome or `PanelHost` (Copilot). `<KeptHost/>` stays beside `WorkspacePage`.
  */
 function WorkspaceAppShell({
+  route,
+  pending,
+  loading,
   fallbackMode,
   currentAppId,
   extraBanner,
   children,
 }: {
+  route: string;
+  pending: boolean;
+  loading?: ReactNode;
   fallbackMode: "workspace" | "file";
   currentAppId?: string;
   extraBanner?: ReactNode;
   children: ReactNode;
 }) {
+  const t = useT();
   const mobile = useFormFactor() === "mobile";
   const meta = useShellMeta();
   const mode = meta.mode === "immersive" ? "immersive" : fallbackMode === "file" ? "file" : meta.mode;
@@ -134,10 +151,18 @@ function WorkspaceAppShell({
       account={<WorkspaceAccountPlace/>}
       theme={<Suspense fallback={null}><LazyThemeButton/></Suspense>}
       aside={<PanelHost/>}
-      overlays={<><AttentionHost/><FeedbackHost/><TooltipHost/></>}
+      overlays={<>
+        <div className="ow-app-progress" data-active={pending || undefined} role="progressbar" aria-label={t("workspace.loadingPage")}/>
+        <AttentionHost/><FeedbackHost/><TooltipHost/>
+      </>}
     >
       {mobile && mode === "workspace" && <div className="ow-app-notices" ref={workspaceAttentionHost}/>}
-      {children}
+      <PageBoundary route={route} fallback={<main className="message" role="alert">
+        <p>{t("workspace.pageLoadFailed")}</p>
+        <button type="button" className="primary" onClick={() => location.reload()}>{t("workspace.interface.reloadNow")}</button>
+      </main>}>
+        <Suspense fallback={<main className="message" role="status">{loading}</main>}>{children}</Suspense>
+      </PageBoundary>
     </Shell>
   );
 }
@@ -147,7 +172,10 @@ function TabTitle({ title }: { title: string }) {
   return null;
 }
 
-function WorkspacePage({ route }: { route: string }) {
+function WorkspacePage({ route: requested }: { route: string }) {
+  // Defer only the address. Session, access and catalog changes must still take effect immediately.
+  const route = useDeferredValue(requested);
+  const pending = route !== requested;
   const localized = Boolean(useLocalizationPreferences());
   const t = useT();
   const form = useFormFactor();
@@ -351,10 +379,9 @@ function WorkspacePage({ route }: { route: string }) {
     // An editor is made for one form factor, so turning the phone into a desktop opens the file again.
     const View = viewFor(kind, form) ?? EditorShell;
     return (
-      <WorkspaceAppShell fallbackMode="file" currentAppId={fileApp?.id} extraBanner={interfaceReloadBanner}>
-        <Suspense fallback={<main className="message" role="status">{kind.editor && t("workspace.loadingEditor")}</main>}>
-          <View key={`${file.id}:${form}`} file={file} files={all} back={back} {...(returnTo ? { returnTo } : {})}/>
-        </Suspense>
+      <WorkspaceAppShell route={route} pending={pending} loading={kind.editor && t("workspace.loadingEditor")}
+        fallbackMode="file" currentAppId={fileApp?.id} extraBanner={interfaceReloadBanner}>
+        <View key={`${file.id}:${form}`} file={file} files={all} back={back} {...(returnTo ? { returnTo } : {})}/>
       </WorkspaceAppShell>
     );
   }
@@ -366,13 +393,11 @@ function WorkspacePage({ route }: { route: string }) {
   const inAccountShell = Boolean(shown.account?.(who?.principal?.workspace));
   const pageNode = <Page key={shown.id} app={shown} route={route} files={all}/>;
   return (
-    <WorkspaceAppShell fallbackMode="workspace" currentAppId={shown.id} extraBanner={interfaceReloadBanner}>
+    <WorkspaceAppShell route={route} pending={pending} fallbackMode="workspace" currentAppId={shown.id} extraBanner={interfaceReloadBanner}>
       {PageIdentity && <PageIdentity>{identity =>
         <TabTitle title={identity ? `${appIdentityName(shown, identity)} - Open ${appName(shown)}` : tabTitle}/>
       }</PageIdentity>}
-      <Suspense fallback={<main className="message" role="status"/>}>
-        {inAccountShell ? <AccountShell app={shown}>{pageNode}</AccountShell> : pageNode}
-      </Suspense>
+      {inAccountShell ? <AccountShell app={shown}>{pageNode}</AccountShell> : pageNode}
     </WorkspaceAppShell>
   );
 }

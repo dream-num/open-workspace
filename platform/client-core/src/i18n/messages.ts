@@ -487,6 +487,8 @@ export default {
   "workspace.linkCopied": "Link copied",
   "workspace.listView": "List view",
   "workspace.loadingEditor": "Loading editor…",
+  "workspace.loadingPage": "Loading page…",
+  "workspace.pageLoadFailed": "This page couldn't be loaded. Reload to try again.",
   "workspace.mainMenu": "Main menu",
   "workspace.me": "me",
   "workspace.menuBar": "Menu bar",

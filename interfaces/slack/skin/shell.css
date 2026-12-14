@@ -28,6 +28,7 @@
 .ow-slack-app[data-rail-collapsed="true"] {
   --ow-frame-start: 0px;
 }
+.ow-slack-app:not([data-shell-mode="immersive"]) .ow-app-progress { color: var(--ow-color-on-chrome); }
 
 .ow-slack-bar {
   flex: none;

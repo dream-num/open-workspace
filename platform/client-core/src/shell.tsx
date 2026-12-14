@@ -260,9 +260,8 @@ export function useRailPinActions(offered: readonly LauncherEntry[]) {
     persistLocalLayout(packId, clean);
     if (signedIn) {
       void callCapability("admin.appearance.update", {
-        layout: clean
-          ? { pack: packId, pinnedApps: [...(clean.pinnedApps ?? [])], hiddenApps: [...(clean.hiddenApps ?? [])] }
-          : null,
+        // A null layout resets the server default, which can differ from the active pack.
+        layout: { pack: packId, pinnedApps: [...(clean?.pinnedApps ?? [])], hiddenApps: [...(clean?.hiddenApps ?? [])] },
       }).catch(() => {});
     }
   }, [packId, signedIn]);

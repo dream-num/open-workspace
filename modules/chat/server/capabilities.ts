@@ -1,4 +1,4 @@
-import { forwardingRules, previewForward, sendForward, setForwardDepartment, type ForwardInput, type ForwardSend } from "@open-workspace/chat-contracts";
+import { forwardingRules, previewForward, sendForward, setForwardDepartment, type ForwardInput, type ForwardSend, type ThreadListInput } from "@open-workspace/chat-contracts";
 import type { chatForwardRules } from "./forward-rules.ts";
 import type { chatForwarding } from "./forward.ts";
 import { createHash } from "node:crypto";
@@ -104,6 +104,7 @@ const conversation = {
     pinnedAt: { type: "integer", description: "When the caller pinned this conversation, in milliseconds since 1970." },
     clearedBeforePosition: { type: "integer", description: "Monotonic personal clear floor: messages at or before this position are hidden for this reader." },
     muted: { type: "boolean" }, conversationPausedUntil: { type: "integer" }, notify: { type: "string", enum: [...notifyLevels] },
+    hasThreads: { type: "boolean" },
     unread: { type: "integer", description: "Unread messages of the main timeline." }, threadUnread: { type: "integer", description: "Followed threads with unread replies." },
     mentions: { type: "integer", description: "Unread messages that mention the caller." }, readPosition: { type: "integer" }, createdAt: { type: "integer" }, lastActivityAt: { type: "integer" },
     last: {
@@ -271,6 +272,12 @@ const meeting: JsonSchema = {
   description: "A meeting card: its title, the link that joins it, and optionally its scheduled time window and agenda.",
   properties: { title: { type: "string" }, link: { type: "string" }, code: { type: "string" }, start: { type: "string" }, end: { type: "string" }, agenda: { type: "string" } },
 };
+const threadFilters = {
+  resolution: { type: "string", enum: ["open", "resolved"] },
+  followedOnly: { type: "boolean" },
+  unreadOnly: { type: "boolean" },
+} as const;
+
 const message = {
   type: "object", required: ["id", "conversation", "position", "sender", "sentAt", "text", "mentions", "everyone", "files", "reactions"],
   properties: {
@@ -294,7 +301,8 @@ const message = {
       },
     },
     reactions: { type: "array", items: { type: "object", properties: { emoji: { type: "string" }, count: { type: "integer" }, mine: { type: "boolean" }, people: { type: "array", items: { type: "string" } } } } },
-    replies: { type: "object", description: "For a message of the main timeline, its thread as this reader sees it, and whether it was resolved.", properties: { resolved: { type: "object", properties: { at: { type: "integer" }, by: { type: "string" } } }, replies: { type: "integer" }, unread: { type: "integer" }, mentions: { type: "integer" }, repliers: { type: "array", items: person }, lastAt: { type: "integer" }, following: { type: "boolean" } } },
+    threadMatch: { type: "object", properties: { id: { type: "string" }, text: { type: "string" } } },
+    replies: { type: "object", description: "For a message of the main timeline, its thread as this reader sees it, and whether it was resolved.", properties: { resolved: { type: "object", properties: { at: { type: "integer" }, by: { type: "string" } } }, replies: { type: "integer" }, unread: { type: "integer" }, mentions: { type: "integer" }, repliers: { type: "array", items: person }, lastAt: { type: "integer" }, lastPosition: { type: "integer" }, following: { type: "boolean" } } },
     notice: { type: "object", description: "Something that happened to the conversation, such as people added with the history they were given, or its agent appointed, its mode changed or its appointment ended.", properties: { kind: { type: "string" } } },
     assistantRelation: { type: "object", required: ["kind", "answered"], properties: { kind: { enum: ["direct", "mention", "thread"] }, answered: { type: "boolean" } } },
     quote: { type: "object", required: ["state"], properties: { state: { enum: ["available", "unavailable"] }, message: { type: "string" }, thread: { type: "string" },
@@ -468,7 +476,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
         type: "object", required: ["activity", "id", "lastActivityAt", "unread", "threadUnread", "mentions", "readPosition", "markedUnread"],
         properties: {
           activity: { const: true }, id: conversationId, lastActivityAt: { type: "integer" }, last: conversation.properties.last,
-          unread: { type: "integer" }, threadUnread: { type: "integer" }, mentions: { type: "integer" },
+          hasThreads: { type: "boolean" }, unread: { type: "integer" }, threadUnread: { type: "integer" }, mentions: { type: "integer" },
           readPosition: { type: "integer" }, markedUnread: { type: "boolean" },
         },
       }] } },
@@ -841,6 +849,8 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       id: "chat.message.search", version: 2, description: "Searches the messages of the conversations the caller reads, by words and/or content type (text, image, video, link, file), and optionally one conversation, a sender, and dates. Supply a non-empty query, a type, or both. Only what the caller may read now is returned; `cursor` reads on.",
       acts: [{ act: "read", resource: "chat.message" }],
       input: object({
+        ...threadFilters,
+        groupBy: { type: "string", enum: ["thread"], description: "Return distinct roots in each page with the matched reply. Merge subsequent pages by root id." },
         query: { type: "string", description: "Words to search for. May be omitted when `type` is provided for type-only browsing." },
         type: { type: "string", enum: [...searchMessageTypes], description: "Content type filter: text, image, video, link, or file." },
         conversation: conversationId, sender: string("Only messages by this user id."),
@@ -1216,9 +1226,9 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
     query({
       id: "chat.thread.list", version: 2, description: "Lists threads by their roots, newest reply first: all of one conversation's, or across conversations those the caller follows, those whose replies mention them, or addressed messages they still have to answer. Awaiting replies include direct messages, personal mentions and followed threads, even after reading. A later reply clears the item.",
       acts: [{ act: "read", resource: "chat.thread" }],
-      input: object({ conversation: conversationId, filter: { type: "string", enum: ["all", "following", "mentions", "awaitingReply"] }, limit: { type: "integer", minimum: 1, maximum: 100 } }),
+      input: object({ ...threadFilters, before: { type: "integer", minimum: 1, description: "For all threads in a conversation, page before replies.lastPosition." }, followedFirst: { type: "boolean", description: "Preview followed threads first without paging." }, conversation: conversationId, filter: { type: "string", enum: ["all", "following", "mentions", "awaitingReply"] }, limit: { type: "integer", minimum: 1, maximum: 100 } }),
       output: { type: "array", items: message },
-    }, (input, context) => chat.threads(context, input as { conversation?: string; filter?: "all" | "following" | "mentions" | "awaitingReply"; limit?: number })),
+    }, (input, context) => chat.threads(context, input as ThreadListInput)),
     query({
       id: "chat.mention.list", version: 2, description: "Lists messages that mention the caller, newest first, across the conversations they read, each with where it is. `before` is a position to page from.",
       acts: [{ act: "read", resource: "chat.message" }],

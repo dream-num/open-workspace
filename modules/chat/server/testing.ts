@@ -603,6 +603,38 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
     assert.deepEqual(await store.reads("default", "grace", "c1"), [{ ...marker, at: attempts.indexOf(true) }]);
   });
 
+  test(`${name}: CA11 threads page by latest visible reply and filter for one reader`, async () => {
+    const store = await make();
+    await store.putConversation(conversation("c1"));
+    await store.putMember(member("c1", "grace"));
+    await store.putMember(member("c1", "bob", { firstPosition: 4 }));
+    const room = { workspace: "default", conversation: "c1" };
+    const reader = { ...room, user: "grace" };
+    const list = async (options: Parameters<ChatRepository["threadRoots"]>[5], limit = 10) =>
+      (await store.threadRoots("default", "grace", "c1", 0, 100, options, limit)).map(row => row.id);
+    const visible = async (user: string) => Boolean((await store.conversationDetails("default", user, ["c1"], 100)).get("c1")?.hasThreads);
+    for (const position of [1, 2, 3]) await store.putMessage(message("m" + position, position));
+    await store.putMessage(message("expired", 4, { thread: "m1", expiresAt: 100 }));
+    await store.putMessage(message("removed", 5, { thread: "m2", removedAt: 99, removedBy: "author" }));
+    assert.equal(await visible("grace"), false);
+    await store.putMessage(message("r1", 6, { thread: "m2" }));
+    await store.putMessage(message("r2", 7, { thread: "m1" }));
+    await store.putMessage(message("r3", 8, { thread: "m2" }));
+    await store.putMessage(message("r4", 9, { thread: "m3" }));
+    await store.putFollow({ ...reader, thread: "m1", following: true, at: 30 });
+    await store.putResolution({ ...room, thread: "m3", by: "ada", at: 40 });
+    await store.putRead({ ...reader, thread: "m2", position: 8, at: 50 });
+    assert.equal(await visible("grace"), true);
+    assert.equal(await visible("bob"), false);
+    assert.deepEqual(await list({}), ["m3", "m2", "m1"]);
+    assert.deepEqual(await list({ before: 8 }), ["m1"]);
+    assert.deepEqual(await list({ resolution: "open", followedFirst: true }, 1), ["m1"]);
+    assert.deepEqual(await list({ resolution: "resolved" }), ["m3"]);
+    assert.deepEqual(await list({ unreadOnly: true }), ["m3", "m1"]);
+    assert.deepEqual(await list({ followedOnly: true, unreadOnly: true }), ["m1"]);
+    assert.deepEqual(await store.threadRoots("default", "bob", "c1", 4, 100, {}, 10), []);
+  });
+
   test(`${name}: search batches thread state with a separate history floor and read marker for each room`, async () => {
     const store = await make();
     for (const id of ["c1", "c2"]) await store.putConversation(conversation(id));

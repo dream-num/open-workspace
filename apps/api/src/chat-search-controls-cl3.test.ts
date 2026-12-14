@@ -204,6 +204,33 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const adaMcp = await server.app("CL3 Ada MCP", ada, "read write administer", "default", undefined, { trust: "PT8H" });
     const bobMcp = await server.app("CL3 Bob MCP", bob, "read write", "default", undefined, { trust: "PT8H" });
 
+    await t.test("CA11: thread lists and grouped reply search respect resolution, personal follows and history", async () => {
+      const { id: conversation } = await okHttp<ConversationView>("chat.conversation.create", { kind: "space", name: "Design", people: ["bob"] }, ada);
+      const send = (text: string, thread?: string) => okHttp<ChatMessage>("chat.message.send", { conversation, text, thread }, ada);
+      const root = await send("New navigation");
+      await send("CA11needle outside a thread");
+      const hit = await send("CA11needle inside a thread", root.id);
+      const done = await send("Earlier feedback");
+      await send("CA11needle resolved", done.id);
+      await okHttp("chat.thread.resolve", { conversation, thread: done.id }, ada);
+      await okHttp("chat.thread.follow", { conversation, thread: root.id, following: true }, bob);
+      await flush();
+      const filters = { conversation, resolution: "open", followedOnly: true, unreadOnly: true };
+      const search = { ...filters, query: "CA11needle", groupBy: "thread" };
+      const list = await okHttp<ChatMessage[]>("chat.thread.list", filters, bob);
+      assert.deepEqual(list.map(row => row.id), [root.id]);
+      assert.deepEqual(await okMcp("chat.thread.list", filters, bobMcp.headers), list);
+      const found = await okHttp<{ results: (ChatMessage & { threadMatch?: { id: string; text: string } })[] }>("chat.message.search", search, bob);
+      assert.deepEqual(found.results.map(row => [row.id, row.threadMatch]), [[root.id, { id: hit.id, text: hit.text }]]);
+      assert.deepEqual(await okMcp("chat.message.search", search, bobMcp.headers), found);
+      const resolved = await okHttp<SearchResultView>("chat.message.search", { conversation, query: "CA11needle", groupBy: "thread", resolution: "resolved" }, bob);
+      assert.deepEqual(resolved.results.map(row => row.id), [done.id]);
+      assert.equal((await callHttp("chat.message.search", search, carol)).error, true);
+      await okHttp("chat.conversation.clear", { conversation }, bob);
+      assert.deepEqual(await okHttp("chat.thread.list", { conversation }, bob), []);
+      assert.deepEqual(await okHttp("chat.message.search", search, bob), { results: [] });
+    });
+
     await t.test("CHAT-174: HTTP and MCP share read receipts and enforce the same personal and organization choices", async () => {
       const room = await okHttp<ConversationView>("chat.conversation.create", { kind: "space", name: "Read receipts", people: ["bob"] }, ada);
       const conversation = room.id;

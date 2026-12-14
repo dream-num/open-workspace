@@ -1,9 +1,9 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { searchMessageTypes, type ChatMessage, type SearchMessageType } from "@open-workspace/chat-contracts";
+import { searchMessageTypes, type ChatMessage, type SearchMessageType, type ThreadFilters } from "@open-workspace/chat-contracts";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { storedMatchesType, viewMatchesType } from "./classification.ts";
-import { canReadMessage, readableFloor } from "./lifecycle.ts";
+import { canReadMessage, isMessageExpired, readableFloor } from "./lifecycle.ts";
 import type { ChatProvider } from "./provider.ts";
 import { isBuiltinRoom } from "./providers/builtin.ts";
 import type { ChatRepository, StoredConversation, StoredMember, StoredMessage } from "./repository.ts";
@@ -21,7 +21,8 @@ import type { Chat } from "./service.ts";
  * - Ephemeral conversations are always excluded (CHAT-161).
  */
 
-export interface SearchInput {
+export interface SearchInput extends ThreadFilters {
+  groupBy?: "thread";
   query?: string;
   type?: SearchMessageType;
   conversation?: string;
@@ -52,6 +53,7 @@ export function chatSearch(chat: Chat, repository: ChatRepository, provider: Cha
       input.sender ?? "",
       input.after ?? "",
       input.before ?? "",
+      input.groupBy ?? "", input.resolution ?? "", Boolean(input.followedOnly), Boolean(input.unreadOnly),
     ]))
     .digest("base64url");
   const sign = (body: string) => createHmac("sha256", key).update(body).digest("base64url");
@@ -74,7 +76,7 @@ export function chatSearch(chat: Chat, repository: ChatRepository, provider: Cha
   type ReadableEntry = { conversation: StoredConversation; member: StoredMember };
   type ReadableByConv = Map<string, ReadableEntry>;
   type Candidate = { message: StoredMessage; after?: CursorState };
-  type Match = Candidate & { view: ChatMessage };
+  type Match = Candidate & { view: ChatMessage; reply?: StoredMessage };
   type Page = { candidates: Candidate[]; next?: CursorState };
 
   /** Resolve only the rows needed for this page and one potential continuation, once per conversation. */
@@ -90,6 +92,12 @@ export function chatSearch(chat: Chat, repository: ChatRepository, provider: Cha
     return new Map(views.map(view => [view.id, view]));
   }
 
+  // A removed root remains an empty placeholder for surviving replies (CHAT-012).
+  function visibleRoot(member: StoredMember, root: StoredMessage, at: number) {
+    return !root.thread && !root.notice && root.removedBy !== "expiry" && member.state === "active"
+      && root.position >= readableFloor(member) && !isMessageExpired(root, at);
+  }
+
   /** Provider I/O and lookahead can outlive a grant, edit or expiry. Recheck the small result set together. */
   async function stillReadable(context: ExecutionContext, original: ReadableByConv, matches: Match[]) {
     if (!matches.length) return [];
@@ -98,6 +106,7 @@ export function chatSearch(chat: Chat, repository: ChatRepository, provider: Cha
     if (!reader || reader.role !== context.role) return [];
     const ids = [...new Set(matches.map(({ message }) => message.conversation))];
     const messageIds = new Set(matches.map(({ message }) => message.id));
+    for (const { reply } of matches) if (reply) messageIds.add(reply.id);
     for (const { view } of matches) if (view.quote?.state === "available") messageIds.add(view.quote.message);
     const [memberships, messages] = await Promise.all([
       chat.searchConversations(reader, ids),
@@ -115,8 +124,14 @@ export function chatSearch(chat: Chat, repository: ChatRepository, provider: Cha
       if (!current || current.conversation.room !== before.conversation.room) continue;
       // A quote or thread summary rendered with an earlier history grant can include an older message.
       if (readableFloor(current.member) > readableFloor(before.member)) continue;
-      if (!row || row.notice || row.conversation !== message.conversation || !canReadMessage(current.member, row, at)) continue;
+      if (!row || row.notice || row.conversation !== message.conversation || row.removedAt !== message.removedAt) continue;
+      if (match.reply ? !visibleRoot(current.member, row, at) : !canReadMessage(current.member, row, at)) continue;
       if (row.eventId !== message.eventId || row.editEvent !== message.editEvent) continue;
+      if (match.reply) {
+        const reply = rows.get(match.reply.id);
+        if (!reply || reply.thread !== row.id || reply.conversation !== row.conversation || reply.editEvent !== match.reply.editEvent
+          || reply.eventId !== match.reply.eventId || !canReadMessage(current.member, reply, at)) continue;
+      }
       if (view.quote?.state === "available") {
         const source = rows.get(view.quote.message);
         if (!source || source.conversation !== row.conversation || source.notice || !canReadMessage(current.member, source, at)) {
@@ -130,6 +145,9 @@ export function chatSearch(chat: Chat, repository: ChatRepository, provider: Cha
   }
 
   return async function search(context: ExecutionContext, input: SearchInput): Promise<{ results: ChatMessage[]; cursor?: string }> {
+    if (!input.groupBy && (input.resolution || input.followedOnly || input.unreadOnly)) {
+      throw new WorkspaceError("invalid_input", "Group results by thread to filter threads.");
+    }
     const term = (input.query ?? "").trim();
     if (!term && !input.type) throw new WorkspaceError("invalid_input", "Say what to search for, or choose a type to filter by.");
     if (input.type && !(searchMessageTypes as readonly string[]).includes(input.type)) {
@@ -183,9 +201,32 @@ export function chatSearch(chat: Chat, repository: ChatRepository, provider: Cha
       return { candidates, next };
     }
 
+    // Hydrate each visible root once per batch. A reply match links to the exact passage in that thread.
+    async function grouped(batch: Candidate[], views: Map<string, ChatMessage>) {
+      const ids = [...new Set(batch.map(({ message }) => message.thread).filter(Boolean))].filter(id => !views.has(id));
+      const missing = ids.length ? await repository.messagesById(context.workspace, ids) : [];
+      const roots = new Map([...batch.map(c => c.message), ...missing].map(m => [m.id, m]));
+      const visible = missing.filter(root => {
+        const room = readable.get(root.conversation);
+        return room && visibleRoot(room.member, root, chat.now());
+      });
+      const rootViews = visible.length ? await hydrateBatch(context, readable, visible.map(message => ({ message }))) : new Map<string, ChatMessage>();
+      return (candidate: Candidate, hit: ChatMessage): Match | undefined => {
+        const id = hit.thread ?? hit.id;
+        const root = roots.get(id);
+        const view = rootViews.get(id) ?? views.get(id);
+        if (!root || root.conversation !== hit.conversation || root.thread || !view?.replies?.replies || view.unavailable) return;
+        if (input.resolution && Boolean(view.replies.resolved) !== (input.resolution === "resolved")) return;
+        if (input.followedOnly && !view.replies.following || input.unreadOnly && !view.replies.unread) return;
+        if (!hit.thread) return { ...candidate, view };
+        return { message: root, after: candidate.after, reply: candidate.message, view: { ...view, threadMatch: { id: hit.id, text: hit.text } } };
+      };
+    }
+
     let matches: Match[] = [];
     let pages = PAGES;
     const seen = new Set<string>();
+    const matchedRoots = new Set<string>();
     for (let page = 0; state && page < pages; page++) {
       const { candidates, next } = await load(state);
       const at = chat.now();
@@ -203,13 +244,21 @@ export function chatSearch(chat: Chat, repository: ChatRepository, provider: Cha
         return true;
       });
       for (let offset = 0; offset < eligible.length;) {
-        const batch = eligible.slice(offset, offset + limit + 1 - matches.length);
-        offset += batch.length;
+        // Once the page fills, duplicate replies must not turn lookahead into one read per hit.
+        const size = input.groupBy ? 50 : limit + 1 - matches.length;
+        const window = eligible.slice(offset, offset + size);
+        offset += window.length;
+        const batch = input.groupBy ? window.filter(({ message }) => !matchedRoots.has(message.thread || message.id)) : window;
+        if (!batch.length) continue;
         const views = await hydrateBatch(context, readable, batch);
+        const group = input.groupBy === "thread" ? await grouped(batch, views) : undefined;
         for (const candidate of batch) {
           const view = views.get(candidate.message.id);
           if (!view || view.removed || view.unavailable || input.type && !viewMatchesType(view, input.type)) continue;
-          matches.push({ ...candidate, view });
+          const match = group ? group(candidate, view) : { ...candidate, view };
+          if (!match || matchedRoots.has(match.message.id)) continue;
+          if (group) matchedRoots.add(match.message.id);
+          matches.push(match);
           // A full page gets the same bounded lookahead, continuing from this batch rather than fetching it again.
           if (matches.length === limit && pages === PAGES) pages = page + PAGES + 1;
         }
@@ -224,6 +273,6 @@ export function chatSearch(chat: Chat, repository: ChatRepository, provider: Cha
       state = next;
     }
     matches = await stillReadable(context, readable, matches);
-    return { results: matches.map(match => match.view), ...(state && matches.length < limit ? { cursor: seal(scope, state) } : {}) };
+    return { results: matches.map(match => match.view), ...(state && (input.groupBy || matches.length < limit) ? { cursor: seal(scope, state) } : {}) };
   };
 }

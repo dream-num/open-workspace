@@ -1186,6 +1186,39 @@ test("CAT-40: search finds only what the reader may read, opens in its thread, a
   assert.deepEqual((await call<{ results: ChatMessage[] }>("chat.message.search", { query: "quarterly", sender: "grace" }, as("bob"))).results.map((message) => message.text), ["quarterly plan"]);
 });
 
+test("CA11: grouped search can resume beyond a busy thread and keeps removed roots redacted", async t => {
+  const setup = chatFor(homeserver.url);
+  const { id: conversation } = await space(setup, ["grace"]);
+  const send = (text: string, thread?: string) => setup.call<ChatMessage>("chat.message.send", { conversation, text, thread }, as("ada"));
+  const older = await send("Earlier topic");
+  await send("Cobalt", older.id);
+  const newer = await send("Private draft");
+  for (let index = 0; index < 10; index++) await send("Cobalt", newer.id);
+  await setup.call("chat.message.remove", { conversation, message: newer.id }, as("ada"));
+  const list = await setup.call<ChatMessage[]>("chat.thread.list", { conversation }, as("grace"));
+  assert.deepEqual(list.map(row => row.text), ["", "Earlier topic"]);
+  const query = { conversation, query: "Cobalt", groupBy: "thread", limit: 1 };
+  // One hit per provider page takes the duplicate replies beyond the bounded lookahead.
+  const search = setup.provider.search.bind(setup.provider);
+  t.mock.method(setup.provider, "search", async (workspace: string, rooms: string[], term: string, next?: string) => {
+    const { hits } = await search(workspace, rooms, term);
+    const index = Number(next ?? 0);
+    return { hits: hits.slice(index, index + 1), next: index + 1 < hits.length ? String(index + 1) : undefined };
+  });
+  const find = (cursor?: string) => setup.call<{ results: ChatMessage[]; cursor?: string }>("chat.message.search", { ...query, cursor }, as("grace"));
+  const first = await find();
+  assert.equal(first.results[0].id, newer.id);
+  assert.equal(first.results[0].text, "");
+  assert.ok(first.results[0].threadMatch);
+  assert.ok(first.cursor);
+  assert.equal(await refusal(setup.call("chat.message.search", { ...query, cursor: first.cursor, resolution: "open" }, as("grace"))), "invalid_input");
+  const second = await find(first.cursor);
+  assert.ok(second.cursor);
+  const last = await find(second.cursor);
+  assert.equal(last.results[0].id, older.id);
+  assert.equal(last.cursor, undefined);
+});
+
 test("CAT-41: messages older than the organization keeps are gone for everyone", async () => {
   const setup = chatFor(homeserver.url, { "chat.retention.spaceDays": 30 });
   const { call } = setup;

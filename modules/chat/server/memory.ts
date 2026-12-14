@@ -570,6 +570,30 @@ export function memoryChat(): ChatRepository {
         found.sort((left, right) => order === "asc" ? left.position - right.position : right.position - left.position);
         return copy(found.slice(0, limit));
       },
+      async threadRoots(workspace, user, conversation, from, now, options, limit) {
+        const rows = messagesOf(workspace).filter(entry => entry.conversation === conversation && entry.position >= from
+          && (!entry.thread || !entry.removedAt) && entry.removedBy !== "expiry" && !entry.notice && !isMessageExpired(entry, now));
+        const latest = new Map<string, number>();
+        const unread = new Set<string>();
+        for (const reply of rows) {
+          if (!reply.thread) continue;
+          latest.set(reply.thread, Math.max(reply.position, latest.get(reply.thread) ?? 0));
+          const read = readEntryOf(workspace, user, conversation, reply.thread);
+          if (unreadFor(reply, user, read?.position ?? 0, Boolean(read?.markedUnread))) unread.add(reply.thread);
+        }
+        const follows = (id: string) => Boolean(t().follows.get(key(workspace, conversation, id, user))?.following);
+        const roots = [];
+        for (const root of rows) {
+          const last = latest.get(root.id);
+          if (root.thread || !last || (options.before !== undefined && last >= options.before)) continue;
+          if (options.followedOnly && !follows(root.id) || options.unreadOnly && !unread.has(root.id)) continue;
+          if (options.resolution && Boolean(await repository.resolution(workspace, root.id)) !== (options.resolution === "resolved")) continue;
+          roots.push(root);
+        }
+        roots.sort((a, b) => (options.followedFirst ? Number(follows(b.id)) - Number(follows(a.id)) : 0)
+          || latest.get(b.id)! - latest.get(a.id)!);
+        return copy(roots.slice(0, limit));
+      },
       async threads(workspace, conversation, roots, from, now) {
         return roots.flatMap((root) => {
           const replies = messagesOf(workspace).filter((entry) => entry.conversation === conversation && entry.thread === root && !entry.removedAt && entry.position >= from
@@ -600,6 +624,7 @@ export function memoryChat(): ChatRepository {
           if (member?.state !== "active") continue;
           const page = await repository.timeline(workspace, id, { thread: "", from: readableFloor(member), order: "desc", limit: 3, now });
           const detail: ConversationDetails = { members: includeMembers ? await repository.activeMemberIds(workspace, id, true) : [] };
+          if ((await repository.threadRoots(workspace, user, id, readableFloor(member), now, {}, 1)).length) detail.hasThreads = true;
           const read = readEntryOf(workspace, user, id, "");
           if (read) detail.read = copy(read);
           const last = page.find(message => !message.notice);

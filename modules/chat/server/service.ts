@@ -3,7 +3,7 @@ import {
   imageEmojiUrl, TODO_REMINDER_MESSAGE_PREFIX, VIDEO_MESSAGE_SECONDS, type MessageClip,
   CHAT_COLLAGE_MAX_MEMBERS, CHAT_SECTION_MAX_COUNT, CHAT_SECTION_MAX_NAME, CHAT_VOICE_MESSAGE_USE, chatConversationAvatarUrl, chatRoute, chosenHistory, conversationKinds, CONVERSATION, CONVERSATION_SUBJECT, DEFAULT_QUICK_REACTIONS, normalizeQuickReactions, defaultSpaceSettings, describeHistory, extractFirstOutsideUrl, INBOX, MESSAGE,
   quoteOf, validateEphemeralTimers, type MessageQuote, type AnswerKept, type AgentAnswerState, type BridgeRecallWarning, type ChatApprovalCard, type ChatAuthor, type ChatConnector, type ChatInvitationView, type ChatSectionView, type ConversationAgent, type ChatMessage, type ChatNotification, type ChatPerson, type ConversationKind, type ConversationRole, type ConversationView,
-  type EphemeralConversationView, type FileCard, type HistoryGrant, type MeetingCard, type Mention, type MessageEditDeletePolicy, type MessageTakeBackMode, type Notice, type NotifyLevel, type OutsideLinkPreview, type Permission, type RecalledText, type RemovalKind, type RemoveMessageResult, type RetentionSweepResult, type SharedRole, type SpaceSettings, type StarredMessageView, type TakeBackPolicy, type ThreadState, type TodoReminderCard,
+  type EphemeralConversationView, type FileCard, type HistoryGrant, type MeetingCard, type Mention, type MessageEditDeletePolicy, type MessageTakeBackMode, type Notice, type NotifyLevel, type OutsideLinkPreview, type Permission, type RecalledText, type RemovalKind, type RemoveMessageResult, type RetentionSweepResult, type SharedRole, type SpaceSettings, type StarredMessageView, type TakeBackPolicy, type ThreadListInput, type ThreadState, type TodoReminderCard,
 } from "@open-workspace/chat-contracts";
 import { MESSAGE_LIMIT, snippet } from "@open-workspace/chat-contracts/text";
 import type { Role } from "@open-workspace/core/access";
@@ -788,6 +788,7 @@ export function createChat(deps: ChatDeps) {
         muted: member.muted, notify: member.notify,
         ...((member.conversationPausedUntil ?? 0) > now() ? { conversationPausedUntil: member.conversationPausedUntil } : {}),
         unread: ephemeralEnded ? 0 : (counts?.unread ?? 0),
+        ...(details.get(conversation.id)?.hasThreads && { hasThreads: true }),
         threadUnread: ephemeralEnded ? 0 : (counts?.threadUnread ?? 0),
         mentions: ephemeralEnded ? 0 : (counts?.mentions ?? 0),
         readPosition: mainRead?.position ?? 0, ...(mainRead?.markedUnread ? { markedUnread: true } : {}), createdAt: conversation.createdAt, lastActivityAt: conversation.lastActivityAt,
@@ -1101,7 +1102,7 @@ export function createChat(deps: ChatDeps) {
       const resolution = resolutionByRoot.get(message.id);
       const replies: ThreadState | undefined = message.thread || message.notice ? undefined : {
         replies: thread?.replies ?? 0, unread: own?.unread ?? 0, mentions: own?.mentions ?? 0,
-        repliers: (thread?.repliers ?? []).map((user) => personOf(people, user)), ...(thread ? { lastAt: thread.lastAt } : {}),
+        repliers: (thread?.repliers ?? []).map((user) => personOf(people, user)), ...(thread ? { lastAt: thread.lastAt, lastPosition: thread.lastPosition } : {}),
         following: Boolean(following?.following),
         ...(resolution && { resolved: { at: resolution.at, by: resolution.by } }),
       };
@@ -1876,7 +1877,7 @@ export function createChat(deps: ChatDeps) {
             fresh.position < readableFloor(member) || isMessageExpired(fresh, now()))) latest.delete(id);
         const count = conversation.kind === "ephemeral" && conversation.ephemeralEndedAt !== undefined ? undefined : counts.get(id);
         return {
-          id, activity: true, lastActivityAt: conversation.lastActivityAt,
+          id, activity: true, lastActivityAt: conversation.lastActivityAt, hasThreads: Boolean(details.get(id)?.hasThreads),
           unread: count?.unread ?? 0, mentions: count?.mentions ?? 0, threadUnread: count?.threadUnread ?? 0,
           readPosition: read?.position ?? 0, markedUnread: Boolean(read?.markedUnread), last: latest.get(id),
         };
@@ -2955,7 +2956,7 @@ export function createChat(deps: ChatDeps) {
             item.position !== rows[i].position || item.eventId !== rows[i].eventId || item.editEvent !== rows[i].editEvent ||
             !canReadMessage(current.member, item, now()))) return;
       const activity = {
-        id, activity: true, lastActivityAt: current.conversation.lastActivityAt,
+        id, activity: true, lastActivityAt: current.conversation.lastActivityAt, hasThreads: Boolean(detail.hasThreads),
         unread: counts?.unread ?? 0, mentions: counts?.mentions ?? 0, threadUnread: counts?.threadUnread ?? 0,
         readPosition: detail.read?.position ?? 0, markedUnread: Boolean(detail.read?.markedUnread),
         last: { id: body.id, sender: body.sender, sentAt: body.sentAt, snippet: snippet(body.text) },
@@ -3013,7 +3014,7 @@ export function createChat(deps: ChatDeps) {
         const before = await page({ before: target.position, limit: Math.floor(limit / 2) + 1, order: "desc" });
         const after = await page({ after: target.position, limit: Math.ceil(limit / 2) + 1, order: "asc" });
         older = before.length > Math.floor(limit / 2);
-        newer = after.length > Math.ceil(limit / 2);
+        newer = after.length >= Math.ceil(limit / 2);
         stored = [...before.slice(0, Math.floor(limit / 2)).reverse(), target, ...after.slice(0, Math.ceil(limit / 2) - 1)];
       } else if (input.after !== undefined) {
         const found = await page({ after: input.after, limit: limit + 1, order: "asc" });
@@ -3995,8 +3996,11 @@ export function createChat(deps: ChatDeps) {
       return { conversation: conversation.id, thread: root.id, following: input.following };
     },
 
-    async threads(context: ExecutionContext, input: { conversation?: string; filter?: "all" | "following" | "mentions" | "awaitingReply"; limit?: number }) {
+    async threads(context: ExecutionContext, input: ThreadListInput) {
       const filter = input.filter ?? "all";
+      if (filter !== "all" && (input.resolution || input.followedOnly || input.unreadOnly || input.followedFirst || input.before !== undefined)) {
+        throw new WorkspaceError("invalid_input", "Use thread filters on the conversation's all-threads list.");
+      }
       const limit = Math.min(input.limit ?? 30, 100);
       const at = now();
       const roots: { conversation: string; root: string; source?: string }[] = [];
@@ -4013,10 +4017,9 @@ export function createChat(deps: ChatDeps) {
       } else {
         if (!input.conversation) throw new WorkspaceError("invalid_input", "Name the conversation, or filter by following or mentions.");
         const { conversation, member } = await within(context, input.conversation);
-        const floor = readableFloor(member);
-        const main = await repository.timeline(context.workspace, conversation.id, { thread: "", from: floor, limit: 500, order: "desc", now: at });
-        const stats = await repository.threads(context.workspace, conversation.id, main.map((message) => message.id), floor, at);
-        for (const stat of stats.sort((left, right) => right.lastPosition - left.lastPosition)) roots.push({ conversation: conversation.id, root: stat.root });
+        if (input.followedFirst && input.before !== undefined) throw new WorkspaceError("invalid_input", "Use chronological order when paging through threads.");
+        const page = await repository.threadRoots(context.workspace, context.actor.id, conversation.id, readableFloor(member), at, input, limit);
+        return messageViews(context, conversation, member, page);
       }
       const seen = new Set<string>();
       const out: ChatMessage[] = [];

@@ -73,6 +73,105 @@ export function anchoredSpeech(track: RecordedMicrophone, result: TranscriptResu
   });
 }
 
+export function liveTranscriptWriter(repository: Pick<TranscriptRepository, "atomically" | "forCall">, publish: (row: TranscriptRecord) => Promise<unknown>) {
+  // A burst of final captions must not spend the optimistic retry budget fighting
+  // other speakers in the same process. Order the end-of-call barrier on this queue too.
+  const liveWrites = new Map<string, Promise<void>>();
+  function inCallOrder(workspace: string, call: string, operation: () => Promise<void>) {
+    const key = JSON.stringify([workspace, call]);
+    const before = liveWrites.get(key) ?? Promise.resolve();
+    const next = before.then(operation, operation).finally(() => {
+      if (liveWrites.get(key) === next) liveWrites.delete(key);
+    });
+    liveWrites.set(key, next);
+    return next;
+  }
+
+  /** Appends one recognized passage to the host's kept live transcript for a call (MA2; AGH-114). */
+  async function appendLive(workspace: string, liveSource: LiveTranscriptSource, segment: TranscriptSegment) {
+    return inCallOrder(workspace, liveSource.call, () => savePassage(workspace, liveSource, segment));
+  }
+  async function savePassage(workspace: string, liveSource: LiveTranscriptSource, segment: TranscriptSegment) {
+    // A different worker can still win the optimistic update.
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const saved = await repository.atomically(async (store) => {
+        const existing = await store.forLive(workspace, liveSource.call, liveSource.delegation);
+        if (!existing) {
+          const created: TranscriptRecord = {
+            workspace, id: randomUUID(), call: liveSource.call, owner: liveSource.owner, task: "",
+            source: "live", liveSource: { ...liveSource }, sourceRevision: 1, revision: 1,
+            language: segment.language, state: "running", segments: [segment], completedTracks: [],
+          };
+          if (!await store.add(created)) return false;
+          await publish(created);
+          return true;
+        }
+        if (existing.segments.some((each) => each.segmentId === segment.segmentId)) return true;
+        // Hearing can be turned off and on within one appointment. Keep the first
+        // time origin so the next passage does not jump ahead of earlier speakers.
+        const original = existing.liveSource!;
+        // A final caption from a closed interval must not reopen it.
+        if (original.endedAt !== undefined && liveSource.startedAt + segment.startMs <= original.endedAt) return true;
+        const startedAt = original.startedAt;
+        const offset = liveSource.startedAt - startedAt;
+        const passage = offset > 0
+          ? { ...segment, startMs: segment.startMs + offset, endMs: segment.endMs + offset }
+          : segment;
+        const segments = existing.segments.slice();
+        let low = 0, high = segments.length;
+        while (low < high) {
+          const mid = (low + high) >>> 1;
+          const other = segments[mid];
+          if ((other.startMs - passage.startMs || other.segmentId.localeCompare(passage.segmentId)) <= 0) low = mid + 1;
+          else high = mid;
+        }
+        segments.splice(low, 0, passage);
+        const language = existing.language === passage.language ? passage.language : "mul";
+        const nextSource: LiveTranscriptSource = { ...original, ...liveSource, startedAt };
+        delete nextSource.endedAt;
+        const next: TranscriptRecord = { ...existing, source: "live", liveSource: nextSource, revision: existing.revision + 1, state: "running", language, segments };
+        if (!await store.put(next, existing.revision)) return false;
+        await publish(next);
+        return true;
+      });
+      if (saved) return;
+      await new Promise((resolve) => setTimeout(resolve, 10 * (attempt + 1)));
+    }
+    throw new WorkspaceError("conflict", "Could not save the live passage after concurrent transcript updates.");
+  }
+  /** Marks running live transcripts of a call ready once note-taking stops or the call ends (AGH-114). */
+  async function finalizeLive(workspace: string, call: string, endedAt = Date.now(), delegation?: string) {
+    return inCallOrder(workspace, call, () => finishTranscripts(workspace, call, endedAt, delegation));
+  }
+  async function finishTranscripts(workspace: string, call: string, endedAt: number, delegation?: string) {
+    const rows = await repository.forCall(workspace, call);
+    for (const row of rows) {
+      if (row.state === "ready" || (delegation && row.liveSource?.delegation !== delegation)) continue;
+      for (let attempt = 0; attempt < 8; attempt++) {
+        const saved = await repository.atomically(async (store) => {
+          const current = await store.get(workspace, row.id);
+          if (!current || current.state === "ready" || !current.liveSource) return true;
+          // A replay of the previous stop can arrive after note-taking resumed.
+          const last = current.segments.at(-1);
+          if (last && current.liveSource.startedAt + last.startMs > endedAt) return true;
+          const next: TranscriptRecord = {
+            ...current, state: "ready", revision: current.revision + 1,
+            liveSource: { ...current.liveSource, endedAt: Math.max(current.liveSource.startedAt, endedAt) },
+          };
+          if (!await store.put(next, current.revision)) return false;
+          await publish(next);
+          return true;
+        });
+        if (saved) break;
+        if (attempt === 7) throw new WorkspaceError("conflict", "Could not finalize the live transcript after concurrent updates.");
+        await new Promise((resolve) => setTimeout(resolve, 10 * (attempt + 1)));
+      }
+    }
+  }
+
+  return { appendLive, finalizeLive };
+}
+
 export function meetingTranscripts(repository: TranscriptRepository, source: RecordingSpeechSource, permissions: ArtifactPermissions,
   models: ModelService, tasks: Tasks, events: Events, region?: RegionPolicyService) {
   let ready: ((context: ExecutionContext, transcript: string, revision: number) => Promise<void>) | undefined;
@@ -146,59 +245,9 @@ export function meetingTranscripts(repository: TranscriptRepository, source: Rec
     const row = await repository.forSource(context.workspace, context.actor.id, input.recording, input.sourceRevision);
     return row ? { transcript: row.id } : {};
   }
-  /** Appends one recognized passage to the host's kept live transcript for a call (MA2; AGH-114). */
-  async function appendLive(workspace: string, liveSource: LiveTranscriptSource, segment: TranscriptSegment) {
-    // Retry on optimistic-concurrency conflict so concurrent speakers on PostgreSQL never drop a segment.
-    for (let attempt = 0; attempt < 8; attempt++) {
-      const saved = await repository.atomically(async (store) => {
-        const existing = await store.forLive(workspace, liveSource.call, liveSource.delegation);
-        if (!existing) {
-          const created: TranscriptRecord = {
-            workspace, id: randomUUID(), call: liveSource.call, owner: liveSource.owner, task: "",
-            source: "live", liveSource: { ...liveSource }, sourceRevision: 1, revision: 1,
-            language: segment.language, state: "running", segments: [segment], completedTracks: [],
-          };
-          if (!await store.add(created)) return false;
-          await publish(systemContext(workspace), created);
-          return true;
-        }
-        if (existing.segments.some((each) => each.segmentId === segment.segmentId)) return true;
-        const segments = [...existing.segments, segment].sort((a, b) => a.startMs - b.startMs || a.segmentId.localeCompare(b.segmentId));
-        const languages = new Set(segments.map((each) => each.language));
-        const language = languages.size === 1 ? segments[0].language : languages.size ? "mul" : "und";
-        const nextSource: LiveTranscriptSource = { ...existing.liveSource!, ...liveSource };
-        delete nextSource.endedAt;
-        const next: TranscriptRecord = { ...existing, source: "live", liveSource: nextSource, revision: existing.revision + 1, state: "running", language, segments };
-        if (!await store.put(next, existing.revision)) return false;
-        await publish(systemContext(workspace), next);
-        return true;
-      });
-      if (saved) return;
-      await new Promise((resolve) => setTimeout(resolve, 10 * (attempt + 1)));
-    }
-  }
-  /** Marks running live transcripts of a call ready once note-taking stops or the call ends (AGH-114). */
-  async function finalizeLive(workspace: string, call: string, endedAt = Date.now(), delegation?: string) {
-    const rows = await repository.forCall(workspace, call);
-    for (const row of rows) {
-      if (row.state === "ready" || (delegation && row.liveSource?.delegation !== delegation)) continue;
-      for (let attempt = 0; attempt < 8; attempt++) {
-        const saved = await repository.atomically(async (store) => {
-          const current = await store.get(workspace, row.id);
-          if (!current || current.state === "ready" || !current.liveSource) return true;
-          const next: TranscriptRecord = {
-            ...current, state: "ready", revision: current.revision + 1,
-            liveSource: { ...current.liveSource, endedAt: Math.max(current.liveSource.startedAt, endedAt) },
-          };
-          if (!await store.put(next, current.revision)) return false;
-          await publish(systemContext(workspace), next);
-          return true;
-        });
-        if (saved) break;
-        await new Promise((resolve) => setTimeout(resolve, 10 * (attempt + 1)));
-      }
-    }
-  }
+
+  const { appendLive, finalizeLive } = liveTranscriptWriter(repository, row => publish(systemContext(row.workspace), row));
+
   async function create(context: ExecutionContext, recording: string) {
     const automatic = context.taskId === followId(context.workspace, recording);
     if (automatic && context.taskId) {

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { SummaryItem, TranscriptSegment } from "@open-workspace/core/call-artifacts";
 import type { DirectoryEntry } from "@open-workspace/core/people";
-import { anchorActions, suggestedOwner } from "./action-todos.ts";
+import { anchorActions, indexAgendaActions, suggestedOwner } from "./action-todos.ts";
 
 test("only a unique employee matching the cited name can receive an action", async () => {
   const segment: TranscriptSegment = { segmentId: "mic:1", sourceTrack: "mic", speaker: {}, language: "zh-CN",
@@ -32,4 +32,26 @@ test("two actions citing the same sentence keep their identities after reorderin
   const returned = actions("Deliver the report", "Check the totals", "Send the summary");
   anchorActions(returned, { structuredResult: single, actionHistory: kept });
   assert.deepEqual(returned.map(point => point.actionSlot), [0, 1, 2]);
+});
+
+test("only a title unique in both the agenda and minutes can carry an owner, acceptance or deadline", () => {
+  const proposal = (owner: string, text: string) => ({ id: owner, owner, text, dueDate: "2026-12-20",
+    recordedAt: 1, recordedBy: "host", confirmed: true, acceptedInMeeting: true });
+  const review = proposal("ada", "Review");
+  const deploy = proposal("bob", "Deploy");
+  const item = (text: string): SummaryItem => ({ kind: "action", text, evidence: [] });
+  const agenda = [review, deploy, proposal("cho", " REVIEW ")];
+  assert.deepEqual([...indexAgendaActions(agenda, [item("review"), item("Deploy")]).values()], [deploy]);
+  assert.deepEqual([...indexAgendaActions([review, deploy], [item("Deploy"), item(" deploy "), item("Review")]).values()], [review]);
+});
+
+test("long reordered drafts keep distinct slots for repeated labels across unrelated passages", () => {
+  const actions = (index: number): SummaryItem[] => ["Review", "Review", "Ship"].map(text => ({
+    kind: "action", text, evidence: [{ segmentId: "mic:" + index, transcriptRevision: 1, startMs: 10, endMs: 90 }],
+  }));
+  const first = Array.from({ length: 600 }, (_, i) => actions(i)).flat();
+  const history = anchorActions(first);
+  const next = Array.from({ length: 600 }, (_, i) => actions(i)).flat().reverse();
+  assert.deepEqual(anchorActions(next, { structuredResult: first, actionHistory: history }), history);
+  next.forEach((item, i) => assert.equal(item.actionSlot, [2, 0, 1][i % 3]));
 });

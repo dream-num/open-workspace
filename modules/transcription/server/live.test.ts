@@ -5,7 +5,7 @@ import type { ModelService, StreamTranscribeInput, TranscribeInput } from "@open
 import { liveRecognition } from "./live.ts";
 
 test("only a single complete microphone turn under the same listening lease can accompany a caption", async t => {
-  for (const scenario of ["single", "multi", "revoked", "whole", "noHost", "off"] as const) {
+  for (const scenario of ["single", "multi", "revoked", "whole", "noHost", "off", "retry", "late"] as const) {
     const lease = new AbortController();
     const seen: Array<[string, number]> = [];
     const models = {
@@ -20,6 +20,10 @@ test("only a single complete microphone turn under the same listening lease can 
           for await (const _ of input.audio) yield { text: "Partial", final: false };
           if (scenario === "revoked") lease.abort();
           yield { text: "Final", final: true, segment: 0 };
+          if (scenario === "retry") {
+            yield { text: "Final", final: true, segment: 0 };
+            yield { text: "Stale", final: false, segment: 0 };
+          }
           if (scenario === "multi") yield { text: "Other", final: true, segment: 1 };
         }
         return { text: text(), done: Promise.resolve({ text: "Final" }) };
@@ -38,13 +42,18 @@ test("only a single complete microphone turn under the same listening lease can 
         if (audio) assert.equal(uses?.lease, lease.signal);
         seen.push([caption.text, audio?.length ?? 0]);
       },
-      kept: () => undefined, timed() {},
+      kept: () => ({ call: "call", origin: { type: "meet.meeting", id: "m" }, owner: "ada",
+        delegation: "appointment", startedAt: scenario === "late" ? 101 : 100 }), timed() {},
     };
     const errors: unknown[] = [];
-    await liveRecognition(models, error => errors.push(error)).run(session);
+    const kept: string[] = [];
+    await liveRecognition(models, error => errors.push(error), () => 100, {
+      async append(_, __, segment) { kept.push(segment.text); },
+    }).run(session);
+    assert.deepEqual(kept, scenario === "late" ? [] : scenario === "multi" ? ["Final", "Other"] : ["Final"], scenario);
     assert.deepEqual(errors, []);
     const expected: Array<[string, number]> = scenario === "whole" ? [] : [["Partial", 0]];
-    expected.push(["Final", scenario === "single" || scenario === "whole" ? 640 : 0]);
+    expected.push(["Final", ["single", "whole", "late", "retry"].includes(scenario) ? 640 : 0]);
     if (scenario === "multi") expected.push(["Other", 0]);
     assert.deepEqual(seen, expected, scenario);
   }

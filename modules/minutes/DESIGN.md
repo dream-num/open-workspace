@@ -29,3 +29,9 @@ Delivery reads the finished summary, the caller's ownership, the underlying tran
 The organizer identifies one call and its active recording. Recording checks the selected ID and capture state in the same transaction that queues the organizer’s waiting task and publishes the request. A later recording in the same call has a different ID. The task retains the original requester’s grant and survives leaving the call.
 
 Recording completion wakes the request once the authoritative recording revision is available. Each continuation checks the current organizer, then calls the ordinary authorized transcript, summary or document operation. Before generating minutes the worker checkpoints the transcript revision. A retry finds any existing draft for that revision, including after a person corrects the transcript. A summary changed by a person is kept at its edited revision. The private Doc operation reuses its saved link. These operations use the existing task, outbox, transcript and summary stores on both databases.
+
+## Repeated and ambiguous points (MA2, AGH-114, AGH-146)
+
+Minutes discard a repeated model point only if its kind, trimmed title, set of cited passage IDs and quoted owner and deadline all match. All remaining citations go through the transcript revision check. Agenda confirmation, acceptance, owner and deadline transfer by title only when the title identifies one action on each side. The organizer can still assign or correct an ambiguous item.
+
+Action identity follows the evidence group and slot. Each regeneration indexes the history by evidence and label, reserves exact matches first and reuses unmatched active slots for edits. Retired slots remain reserved. [Tests](server/action-todos.test.ts) cover omissions, repeated labels and reordering.

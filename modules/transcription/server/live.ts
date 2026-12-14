@@ -110,8 +110,9 @@ export function liveRecognition(models: ModelService, log: (error: unknown, mess
         // Only final captions while a hosting agent is taking notes enter the kept live transcript (AGH-114, HAT-32).
         if (!caption.final || !keeper) return;
         const source = session.kept();
-        if (!source) return;
-        const startMs = Math.max(0, caption.startAt - source.startedAt);
+        // A late recognition can arrive after note-taking has been enabled again.
+        if (!source || caption.startAt < source.startedAt) return;
+        const startMs = caption.startAt - source.startedAt;
         const endMs = Math.max(startMs + 1, (caption.endAt ?? now()) - source.startedAt);
         const segment: TranscriptSegment = {
           segmentId: caption.id, sourceTrack: track, startMs, endMs,
@@ -135,12 +136,14 @@ export function liveRecognition(models: ModelService, log: (error: unknown, mess
       }
       /** Recognizes an utterance as it streams: partial captions of each segment, then final ones. */
       async function streamed(utterance: Utterance, stream: TranscriptStream) {
-        const shown = new Map<number, string>();
+        const shown = new Map<number, { text: string; final: boolean }>();
         let final: Caption | undefined;
         for await (const piece of stream.text) {
           const segment = piece.segment ?? 0, text = piece.text.trim();
-          if (!text || (!piece.final && shown.get(segment) === text)) continue;
-          shown.set(segment, text);
+          const last = shown.get(segment);
+          // A retried final must not wake the agent twice or displace buffered audio.
+          if (!text || (last?.final && !piece.final) || (last?.text === text && last.final === piece.final)) continue;
+          shown.set(segment, { text, final: piece.final });
           // A final segment may cover only part of the microphone turn. Confirm it is the only
           // segment before attaching audio. Otherwise publish ordinary text captions throughout.
           if (final) {

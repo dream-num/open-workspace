@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { AgendaActionItem } from "@open-workspace/core/call-agenda";
 import type { MeetingSummary, SummaryItem, TranscriptSegment } from "@open-workspace/core/call-artifacts";
 import type { PeopleSearchResult } from "@open-workspace/core/people";
 import type { MeetingActionProposal } from "@open-workspace/server-core/call-permissions";
@@ -28,6 +29,27 @@ export async function suggestedOwner(quote: QuotedName, cited: TranscriptSegment
   return { name, segmentId: quote.segmentId, ...(!matches.more && exact.length === 1 && !exact[0].guest && { user: exact[0].id }) };
 }
 
+export function indexAgendaActions(agenda: AgendaActionItem[], items: SummaryItem[]) {
+  // A title alone cannot disambiguate two assignments. Never let the last speaker
+  // assign both actions or transfer acceptance between unrelated commitments.
+  const agendaActions = new Map<string, AgendaActionItem>();
+  const ambiguous = new Set<string>();
+  for (const action of agenda) {
+    const key = action.text.trim().toLowerCase();
+    if (agendaActions.has(key)) ambiguous.add(key);
+    agendaActions.set(key, action);
+  }
+  const seen = new Set<string>();
+  for (const item of items) {
+    if (item.kind !== "action") continue;
+    const key = item.text.trim().toLowerCase();
+    if (seen.has(key)) ambiguous.add(key);
+    seen.add(key);
+  }
+  for (const key of ambiguous) agendaActions.delete(key);
+  return agendaActions;
+}
+
 function actions(items: SummaryItem[]) {
   const positions = new Map<string, number>();
   return items.flatMap((point, item) => {
@@ -43,23 +65,67 @@ function actions(items: SummaryItem[]) {
 export function anchorActions(items: SummaryItem[], previous?: Pick<MeetingSummaryRecord, "actionHistory" | "structuredResult">) {
   const prior = actions(previous?.structuredResult ?? []);
   const history = [...(previous?.actionHistory ?? [])];
-  const remember = (evidence: string, title: string, slot: number) => {
-    if (!history.some(old => old.evidence === evidence && old.title === title && old.slot === slot)) history.push({ evidence, title, slot });
+  // Group once by evidence. A long meeting can have hundreds of unrelated actions,
+  // and each label can have several historical slots, including retired ones.
+  type Group = {
+    labels: Map<string, Set<number>>;
+    active: number[];
+    points: SummaryItem[];
+    next: number;
   };
-  for (const { evidence, point, slot } of prior) remember(evidence, point.text, slot);
-  const entries = actions(items);
-  for (const evidence of new Set(entries.map(entry => entry.evidence))) {
-    const group = entries.filter(entry => entry.evidence === evidence);
-    const known = history.filter(old => old.evidence === evidence);
-    const used = new Set<number>();
-    for (const { point } of group) {
-      const same = known.find(old => old.title === point.text && !used.has(old.slot));
-      if (same) { point.actionSlot = same.slot; used.add(same.slot); }
+  const groups = new Map<string, Group>();
+  function groupFor(evidence: string) {
+    let group = groups.get(evidence);
+    if (!group) {
+      group = { labels: new Map(), active: [], points: [], next: 0 };
+      groups.set(evidence, group);
     }
-    const available = prior.filter(old => old.evidence === evidence && !used.has(old.slot)).map(old => old.slot);
-    let next = known.reduce((max, old) => Math.max(max, old.slot + 1), 0);
-    for (const { point } of group) {
-      point.actionSlot ??= available.shift() ?? next++;
+    return group;
+  }
+  function remember(evidence: string, title: string, slot: number, saved = false) {
+    const group = groupFor(evidence);
+    let slots = group.labels.get(title);
+    if (!slots) {
+      slots = new Set();
+      group.labels.set(title, slots);
+    }
+    if (!saved && !slots.has(slot)) history.push({ evidence, title, slot });
+    slots.add(slot);
+    group.next = Math.max(group.next, slot + 1);
+  }
+  for (const old of history) remember(old.evidence, old.title, old.slot, true);
+  for (const { evidence, point, slot } of prior) {
+    remember(evidence, point.text, slot);
+    groupFor(evidence).active.push(slot);
+  }
+  const ordered = new Set<string>();
+  for (const { evidence, point } of actions(items)) {
+    ordered.add(evidence);
+    groupFor(evidence).points.push(point);
+  }
+  for (const evidence of ordered) {
+    const group = groupFor(evidence);
+    const used = new Set<number>();
+    const candidates = new Map<string, IterableIterator<number>>();
+    for (const point of group.points) {
+      const slots = group.labels.get(point.text);
+      if (!slots) continue;
+      let remaining = candidates.get(point.text);
+      if (!remaining) {
+        remaining = slots.values();
+        candidates.set(point.text, remaining);
+      }
+      let candidate = remaining.next();
+      while (!candidate.done && used.has(candidate.value)) candidate = remaining.next();
+      if (!candidate.done) {
+        point.actionSlot = candidate.value;
+        used.add(candidate.value);
+      }
+    }
+    let cursor = 0;
+    for (const point of group.points) {
+      while (cursor < group.active.length && used.has(group.active[cursor])) cursor++;
+      point.actionSlot ??= group.active[cursor++] ?? group.next++;
       remember(evidence, point.text, point.actionSlot);
     }
   }

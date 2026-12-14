@@ -15,7 +15,7 @@ import type { TaskRun, Tasks } from "@open-workspace/server-core/tasks";
 import type { AiFeedbackPort } from "@open-workspace/server-core/ai-feedback";
 import type { DecisionSourcePort } from "@open-workspace/server-core/decisions";
 import { meetingDay, suggestedDeadline } from "./deadline.ts";
-import { anchorActions, retainOwners, suggestedOwner, type QuotedName } from "./action-todos.ts";
+import { anchorActions, indexAgendaActions, retainOwners, suggestedOwner, type QuotedName } from "./action-todos.ts";
 import { summaryMarkdown } from "./markdown.ts";
 import type { MeetingSummaryRecord, MeetingSummaryRepository } from "./repository.ts";
 
@@ -84,15 +84,7 @@ export function meetingMinutes(store: MeetingSummaryRepository, reader: MeetingT
   async function enrich(workspace: string, call: string | undefined, items: SummaryItem[]) {
     const notes = call ? await agendaNotes?.()?.forCall(workspace, call).catch(() => undefined) : undefined;
     const confirmedDecisions = new Set((notes?.decisions ?? []).filter((d) => d.confirmed).map((d) => d.text.trim().toLowerCase()));
-    const agendaActions = new Map<string, { confirmed?: boolean; acceptedInMeeting?: boolean; owner?: string; dueDate?: string }>();
-    for (const action of notes?.actions ?? []) {
-      agendaActions.set(action.text.trim().toLowerCase(), {
-        confirmed: action.confirmed,
-        acceptedInMeeting: action.acceptedInMeeting,
-        owner: action.owner,
-        dueDate: action.dueDate,
-      });
-    }
+    const agendaActions = indexAgendaActions(notes?.actions ?? [], items);
     const structuredResult = items.map((item) => {
       const key = item.text.trim().toLowerCase();
       const matchedAction = item.kind === "action" ? agendaActions.get(key) : undefined;
@@ -249,7 +241,16 @@ export function meetingMinutes(store: MeetingSummaryRepository, reader: MeetingT
         { role: "user", content: JSON.stringify(transcript.segments.map(segment => ({ id: segment.segmentId, language: segment.language, text: segment.text }))) },
       ] }, context);
       if (!answer.output || answer.toolCalls.length) throw new WorkspaceError("invalid_input", "The model did not return evidence-backed meeting notes.");
-      const draft = answer.output as Draft;
+      // Collapse only identical model repeats. Distinct supporting passages, owner
+      // quotes or deadlines must survive even when the model reuses a title.
+      const seen = new Set<string>();
+      const draft: Draft = { items: (answer.output as Draft).items.filter(item => {
+        const key = JSON.stringify([item.kind, item.text.trim(), [...new Set(item.segments)].sort(),
+          item.owner?.segmentId, item.owner?.phrase, item.due?.segmentId, item.due?.phrase]);
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      }) };
       items = cite(draft, transcript, day, locale);
       const previous = await store.previousSource(context.workspace, row.owner, resource.id, sourceRevision);
       actionHistory = anchorActions(items, previous);

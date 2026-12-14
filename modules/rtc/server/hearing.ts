@@ -429,11 +429,13 @@ export function createHearing({ repository, exits, configuration, captions, part
       if (on) {
         await checkGuests(store);
         const existing = (await store.listening(context.workspace, call)).find((row) => row.participant === agent.participant);
+        const takingNotes = agent.role === "host" && Boolean(notes);
         await store.putListening({
           workspace: context.workspace, call, participant: agent.participant, delegation,
           by: existing?.by ?? (agent.role === "attendee" ? agent.person : context.actor.id),
-          since: existing?.since ?? now(),
-          notes: agent.role === "host" && Boolean(notes),
+          // Do not carry a listening-only interval into the retained transcript.
+          since: existing && existing.notes === takingNotes ? existing.since : now(),
+          notes: takingNotes,
         });
         if (agent.state === "idle" && !agent.held) {
           await store.putCallAgent({ ...agent, state: "listening", revision: agent.revision + 1 });

@@ -95,12 +95,14 @@ export const transcription: ServerModule = {
     }
     // Live captions and kept live transcripts in calls (MA2): what a call's voice session hears.
     services.find(CALL_VOICE_SESSIONS)?.hearing(liveRecognition(models, (error, message) => server.app.log.error(error, message), Date.now, { append: service.appendLive }));
-    const finalizeFor = (event: { workspace: string; type: string; data: unknown }) => {
+    const finalizeFor = (event: { workspace: string; type: string; time: string; data: unknown }) => {
       const data = event.data as { call?: string; on?: boolean; notes?: boolean; delegation?: string };
       if (!data?.call) return;
-      if (event.type === "rtc.call.ended") return service.finalizeLive(event.workspace, data.call);
-      if (event.type === "meet.agent.stopped") return service.finalizeLive(event.workspace, data.call, Date.now(), data.delegation);
-      if (event.type === "meet.listening.changed" && (!data.on || !data.notes)) return service.finalizeLive(event.workspace, data.call);
+      // Live delivery and durable redelivery must close the same interval.
+      const endedAt = Date.parse(event.time);
+      if (event.type === "rtc.call.ended") return service.finalizeLive(event.workspace, data.call, endedAt);
+      if (event.type === "meet.agent.stopped") return service.finalizeLive(event.workspace, data.call, endedAt, data.delegation);
+      if (event.type === "meet.listening.changed" && (!data.on || !data.notes)) return service.finalizeLive(event.workspace, data.call, endedAt);
     };
     const unlistenLive = events.listen((event) => {
       if (event.type !== "rtc.call.ended" && event.type !== "meet.agent.stopped" && event.type !== "meet.listening.changed") return;

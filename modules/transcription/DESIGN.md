@@ -19,3 +19,9 @@ The product contracts are in [Calls, Meet and meeting records](../../docs/requir
 The recording model adapter numbers distinct provider speaker labels in order of first appearance within each microphone. It accepts a label only on the matching normalized time interval and words. The API and the page carry the anonymous estimate beside the device. Correcting or clearing a confirmed workspace member preserves the estimate and the original source.
 
 When a worker processes stored audio, a provider’s HTTP 429 releases its slot. Models tries the other permitted connections before recording the time the task may return. Each model retains its longest known provider deadline in the deployment database. Freshly admitted recordings, including those on a replacement worker, consult the same deadline. Explicitly retryable provider outages allow the transcription job to wait past its usual attempt limit. Authorization refusals and cancelled requests keep their ordinary terminal behavior. API-only nodes enforce availability and policy when admitting the durable job; actual provider invocation still requires a worker.
+
+## Live meeting notes (MA2, AGH-114)
+
+The recognizer keeps final captions only when their utterance began within the current note-taking interval. A repeated final for the same segment and text is ignored before delivery. The transcript writer orders appends and stops by workspace and call within one process. Optimistic revisions still protect against other workers. An exhausted retry reports a conflict to the caller.
+
+Each appointment uses the first retained interval as its time origin. A later interval keeps the gap during which notes were off. A stop carries its event time on both live delivery and outbox replay. A stop older than the latest passage cannot finalize the reopened transcript. The [local meeting soak](../../tests/perf/meet-secretary.mts) checks the resulting timeline, speaker attribution and read permissions.

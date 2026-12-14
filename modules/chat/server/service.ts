@@ -362,7 +362,10 @@ export function createChat(deps: ChatDeps) {
 
   async function ownerDisplaysOf(workspace: string, users: string[]): Promise<Map<string, MemberDisplayInfo>> {
     const ids = [...new Set(users.filter(Boolean))];
-    if (!ids.length || !memberships?.memberDisplay) return new Map();
+    if (!ids.length) return new Map();
+    // Chat needs the current state and the privacy-filtered label, never a department path.
+    if (memberships?.memberLabels) return (await memberships.memberLabels(workspace, ids)).displays;
+    if (!memberships?.memberDisplay) return new Map();
     return memberships.memberDisplay(workspace, ids).catch(() => new Map<string, MemberDisplayInfo>());
   }
   async function organizationAuthors(workspace: string, messages: (StoredMessage | undefined)[]) {
@@ -535,10 +538,8 @@ export function createChat(deps: ChatDeps) {
     const activeIds = await repository.activeMemberIds(workspace, conversation.id);
     const other = activeIds.find((user) => user !== actorId);
     if (!other) return undefined;
-    if (memberships?.memberDisplay) {
-      const info = (await memberships.memberDisplay(workspace, [other]).catch(() => undefined))?.get(other);
-      if (info) return info.state;
-    }
+    const info = (await ownerDisplaysOf(workspace, [other])).get(other);
+    if (info) return info.state;
     if (memberships?.membership) {
       const found = await memberships.membership(workspace, other).catch(() => undefined);
       if (found) return found.erasedAt !== undefined ? "erased" : found.state;

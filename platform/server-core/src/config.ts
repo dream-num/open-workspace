@@ -5,7 +5,7 @@ import { UNIVER_LICENSE as BROWSER_LICENSE } from "@open-workspace/core/license"
 import { readDeploymentFile } from "./config/loader.ts";
 import { readNodeFile, withNodeEnvironment, type NodeFile } from "./cluster/node-file.ts";
 import { check, fromText } from "./config/values.ts";
-import { chatBatchReadsSetting, chatWritersSetting, liveDirectSetting, platformSettings, s3PathStyle, serviceLanHttpsSetting } from "./config/platform.ts";
+import { chatBatchReadsSetting, chatWriterNodeSetting, chatWritersSetting, liveDirectSetting, platformSettings, s3PathStyle, serviceLanHttpsSetting } from "./config/platform.ts";
 import { parseTrustedProxies } from "./transport.ts";
 import { UNIVER_LICENSE, UNIVER_LICENSE_KEY } from "./license.ts";
 
@@ -107,6 +107,8 @@ export interface Config {
   liveDirect?: boolean;
   /** Preferred API processes for buffered conversation writes. Omit for rotation. */
   chatWriters?: number;
+  /** Optional roster node to prefer when choosing the write processes. */
+  chatWriterNode?: string;
   /** Opt in to PostgreSQL read mark batching. */
   chatBatchReads?: boolean;
   /** The key secrets are sealed with, from WORKSPACE_SECRET_KEY; without it the server keeps one in `data` (config/secrets.ts). */
@@ -490,6 +492,8 @@ export function readConfig(given: NodeJS.ProcessEnv = process.env): Config {
     const value = configured === undefined ? setting.default : check(setting, configured);
     return fromText(setting, raw ?? "") ?? value;
   };
+  const chatWriterNode = (routing(chatWriterNodeSetting, env.WORKSPACE_CHAT_WRITER_NODE) as string | undefined)?.trim() || undefined;
+  const chatWriters = routing(chatWritersSetting, env.WORKSPACE_CHAT_WRITERS) as number | undefined;
   const metrics = metricsOf(env.WORKSPACE_METRICS, env.WORKSPACE_METRICS_TOKEN);
   const server = serverLicense(env);
   const searchEngine = env.WORKSPACE_SEARCH_ENGINE?.trim() || "tantivy";
@@ -529,7 +533,8 @@ export function readConfig(given: NodeJS.ProcessEnv = process.env): Config {
     liveRouter: env.WORKSPACE_LIVE_ROUTER?.trim() || undefined,
     liveDirect: routing(liveDirectSetting, env.WORKSPACE_LIVE_DIRECT) === true,
     chatBatchReads: routing(chatBatchReadsSetting, env.WORKSPACE_CHAT_BATCH_READS) === true,
-    chatWriters: routing(chatWritersSetting, env.WORKSPACE_CHAT_WRITERS) as number | undefined,
+    chatWriterNode,
+    chatWriters: chatWriters ?? (chatWriterNode ? 1 : undefined),
     secretKey: env.WORKSPACE_SECRET_KEY?.trim() || undefined,
     configFile, deploymentFile,
     variables: Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[0].startsWith("WORKSPACE_") && entry[1] !== undefined)),

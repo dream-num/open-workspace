@@ -19,7 +19,8 @@ const deployment = (key: string, env: string, type: ConfigDefinition["type"], la
   ({ key: `workspace.${key}`, env, type, label, description, version: 1, scopes: [], effect: "restart", ...more });
 
 export const chatBatchReadsSetting = deployment("chatBatchReads", "WORKSPACE_CHAT_BATCH_READS", "boolean", "Batch Chat read marks", "Experimentally group independent read marks in a shared PostgreSQL transaction.", { default: false });
-export const chatWritersSetting = deployment("chatWriters", "WORKSPACE_CHAT_WRITERS", "integer", "Chat write processes", "Number of APIs to handle conversation writes by consistent hashing. Leave empty for ordinary rotation.", { minimum: 1 });
+export const chatWritersSetting = deployment("chatWriters", "WORKSPACE_CHAT_WRITERS", "integer", "Chat write processes", "Number of APIs to handle conversation writes by consistent hashing. Defaults to one with a preferred node and ordinary rotation otherwise.", { minimum: 1 });
+export const chatWriterNodeSetting = deployment("chatWriterNode", "WORKSPACE_CHAT_WRITER_NODE", "string", "Preferred Chat write node", "Cluster node ID to prefer for conversation writes. The gateway falls back to other ready APIs when unavailable.");
 export const liveDirectSetting = deployment("liveDirect", "WORKSPACE_LIVE_DIRECT", "boolean", "Direct live delivery", "Route private events and message pairs to recipient channels. Enable only after all cluster processes have been upgraded.", { default: false });
 export const s3PathStyle = deployment("s3.pathStyle", "WORKSPACE_S3_FORCE_PATH_STYLE", "boolean", "Bucket in the path", "Addresses the bucket in the path rather than the host name. On by default when an address is given.");
 
@@ -46,6 +47,7 @@ export const platformSettings: ConfigDefinition[] = translateSettings([
   deployment("bus", "WORKSPACE_BUS", "secret", "Bus", "One machine uses memory by default. For a cluster, use a shared Redis or compatible Valkey address with redis:// or rediss://. Separate cluster nodes with commas. The address may contain a password."),
   chatBatchReadsSetting,
   chatWritersSetting,
+  chatWriterNodeSetting,
   liveDirectSetting,
   deployment("liveRouter", "WORKSPACE_LIVE_ROUTER", "string", "Live subscription index", "Path to a trusted ows_live.wasm file. Leave empty to scan subscriptions in the API process."),
   deployment("secretKey", "WORKSPACE_SECRET_KEY", "secret", "Secret key", "The key secrets are sealed with, 32 bytes in base64. Without it the server keeps one in the data directory."),

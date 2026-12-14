@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { createServer as createHttpServer, request as httpRequest, type IncomingHttpHeaders, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { Agent, createServer as createHttpServer, request as httpRequest, type IncomingHttpHeaders, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 import type { Duplex } from "node:stream";
 import { LIVE_ROUTE } from "@open-workspace/core/live";
@@ -96,8 +96,10 @@ export function hashRing(endpoints: readonly Endpoint[]) {
 }
 /** A stable subset of API endpoints handles keyed writes. The remaining
  * processes still serve other traffic and can take over a failed write. */
-export function affinityOwners(endpoints: readonly Endpoint[], limit = endpoints.length) {
+export function affinityOwners(endpoints: readonly Endpoint[], limit = endpoints.length, preferredNode?: string) {
   const ordered = hashRing(endpoints).order("api-affinity");
+  // Keep the hash order within each group. A missing or draining node has no entries in the current roster.
+  if (preferredNode) ordered.sort((a, b) => Number(b.node === preferredNode) - Number(a.node === preferredNode));
   const ring = hashRing(ordered.slice(0, limit));
   const backups = ordered.slice(limit);
   return { order: (key: string) => [...ring.order(key), ...backups] };
@@ -113,6 +115,8 @@ export interface GatewayOptions {
   apiAffinity?(request: IncomingMessage, body: Buffer): string | undefined;
   /** All gateways elect the same preferred processes, with the rest retained for failover. */
   affinityLimit?: number;
+  /** Prefer ready API processes on this roster node when selecting the subset. */
+  affinityNode?: string;
   /** Where requests go now: the cluster's routes, read from the roster. */
   routes(): Promise<Routes>;
   /** Calls `changed` each time the roster may have changed; answers the function that stops it. */
@@ -160,6 +164,9 @@ export interface Gateway {
 }
 
 export async function startGateway(options: GatewayOptions): Promise<Gateway> {
+  // Reuse only buffered HTTP connections. Upgrades and streamed requests
+  // keep their own sockets, including when a process drains.
+  const upstreamPool = new Agent({ keepAlive: true, timeout: 5_000 });
   const passOverMs = options.passOverMs ?? PASS_OVER_MS;
   let routes: Routes = { api: [], collab: [] };
   let ring = hashRing([]);
@@ -212,7 +219,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       routes = next;
       rosterReadAt = Date.now();
       ring = hashRing(next.collab);
-      if (options.apiAffinity) apiRing = affinityOwners(next.api, options.affinityLimit);
+      if (options.apiAffinity) apiRing = affinityOwners(next.api, options.affinityLimit, options.affinityNode);
       const known = new Set([...next.api, ...next.collab, ...(next.live ?? [])].map(keyOf));
       for (const key of passedOver.keys()) if (!known.has(key)) passedOver.delete(key);
     } catch (error) {
@@ -319,7 +326,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       let answered = false;
       const upstream = httpRequest({
         host: endpoint.address.slice(0, at).replace(/^\[|\]$/g, ""), port: Number(endpoint.address.slice(at + 1)), method: request.method, path: request.url,
-        headers: body ? { ...headers, "content-length": String(body.length) } : headers, agent: false,
+        headers: body ? { ...headers, "content-length": String(body.length) } : headers, agent: stream ? false : upstreamPool,
       }, (answer) => {
         // A process that was removed, or cannot serve now, answers 503: another one may.
         if (answer.statusCode === 503 && !last && (body || !stream)) {
@@ -450,7 +457,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       closing = true;
       clearInterval(timer);
       await unwatch?.();
-      if (!server.listening) return;
+      if (!server.listening) return upstreamPool.destroy();
       const closed = new Promise<void>((resolve) => server.close(() => resolve()));
       server.closeIdleConnections();
       let wait: NodeJS.Timeout | undefined;
@@ -458,6 +465,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       clearTimeout(wait);
       server.closeAllConnections();
       for (const socket of upgraded) socket.destroy();
+      upstreamPool.destroy();
       await closed;
     },
   };

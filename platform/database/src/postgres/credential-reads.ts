@@ -23,6 +23,7 @@ export function primaryBatch<K, T>(primary: Queryable, run: (on: Queryable, part
   weight: (key: K) => number = () => 1) {
   type Batch = { keys: Set<K>; rows: Promise<T>; size: number; flush?: () => void };
   const pending = new Map<string, Batch>();
+  const reading = new Map<string, number>();
   const pool = pressure.get(primary) ?? { outstanding: 0 };
   pressure.set(primary, pool);
   return async (on: Queryable, partition: string, key: K): Promise<T> => {
@@ -39,7 +40,9 @@ export function primaryBatch<K, T>(primary: Queryable, run: (on: Queryable, part
       // Full batches leave early. A transaction never joins this window.
       let flush: (() => void) | undefined;
       const ready = live ? Promise.resolve() : new Promise<void>(resolve => {
-        if (pool.outstanding < busyBatches) {
+        // A remote primary may already be reading this partition while the
+        // rest of the pool is idle. Group the next wave, never reuse that read.
+        if (pool.outstanding < busyBatches && !reading.has(partition)) {
           setImmediate(resolve);
           return;
         }
@@ -52,9 +55,13 @@ export function primaryBatch<K, T>(primary: Queryable, run: (on: Queryable, part
       pool.outstanding++;
       const rows = ready.then(async () => {
         if (pending.get(partition)?.keys === keys) pending.delete(partition);
+        reading.set(partition, (reading.get(partition) ?? 0) + 1);
         try {
           return await run(on, partition, [...keys]);
         } finally {
+          const left = reading.get(partition)! - 1;
+          if (left) reading.set(partition, left);
+          else reading.delete(partition);
           pool.outstanding--;
         }
       });

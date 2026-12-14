@@ -20,6 +20,8 @@ On each live node, intersect complete recipient hints with the local devices. A 
 
 ## Coordinate API writes at the gateway
 
+On a network with asymmetric database latency, the operator can set `WORKSPACE_CHAT_WRITER_NODE` to a cluster node ID. Prefer that node's ready APIs in the first selection, preserving hash order within each group. With no explicit count this selects one writer. An absent node leaves the ordinary hash order intact. A node ID cannot introduce an upstream address. Placement follows the roster and does not discover a moved database primary.
+
 Rotation remains the default. With `WORKSPACE_CHAT_WRITERS` set, use the gateway's existing consistent hash ring twice. First, order the healthy roster by a fixed key and select the preferred number of APIs. Then hash the conversation identifier on that subset. A gateway receiving a different permutation of the same roster chooses the same owner. Keep the rest of the roster for failover. Reuse the existing bounded replay buffer for message sends and read and unread marks. Other requests, including malformed or streamed input, retain their previous path. The hint can affect placement only. Each API authenticates, authorizes and validates the original request.
 
 This coordinates HTTP arrivals without forwarding credentials or uncommitted posts between APIs. Different roster views, gateways outside OWS, programmatic calls and retries can still enter different processes. The database's [ordered writers](0109-chat-scoped-writers.md) remain authoritative. No single API holds a lease or owns the cursor. Limiting the writer pool can help fill local batches but may concentrate work on the API handling a popular room.

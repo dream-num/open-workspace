@@ -16,8 +16,10 @@ import type { Endpoint, Routes } from "./service.ts";
 /** A process standing in for api or collab: answers who it is, echoes a body, and upgrades to an echo. */
 async function backend(t: TestContext, name: string) {
   const seen: string[] = [];
+  const connections = new Set<number>();
   const server: Server = createServer(async (incoming, response) => {
     seen.push(incoming.url ?? "");
+    connections.add(incoming.socket.remotePort!);
     const chunks: Buffer[] = [];
     for await (const chunk of incoming) chunks.push(chunk as Buffer);
     response.writeHead(200, { "content-type": "application/json", "x-backend": name }).end(JSON.stringify({ name, url: incoming.url, body: Buffer.concat(chunks).toString(), forwarded: incoming.headers["x-forwarded-for"] }));
@@ -32,7 +34,7 @@ async function backend(t: TestContext, name: string) {
   let open = true;
   const stop = () => new Promise<void>((resolve) => { if (!open) return resolve(); open = false; server.closeAllConnections(); server.close(() => resolve()); });
   t.after(stop);
-  return { name, seen, endpoint: { node: name, name, address: `127.0.0.1:${port}` } satisfies Endpoint, stop };
+  return { name, seen, connections, endpoint: { node: name, name, address: `127.0.0.1:${port}` } satisfies Endpoint, stop };
 }
 
 function call(port: number, path: string, options: { method?: string; body?: string } = {}) {
@@ -87,6 +89,35 @@ test("RT1: independent gateways agree on write owners and preserve the body acro
   assert.equal(general.size, 3);
   for (const server of backends) if (owners.has(server.name)) await server.stop();
   assert.ok(!owners.has(await write(ports[0], "room-1")));
+});
+
+test("RT1: buffered writes follow the preferred node only while ready and retry on connection failure", async t => {
+  const near = await backend(t, "near"), other = await backend(t, "other");
+  let api = [other.endpoint, near.endpoint];
+  const gateway = await startGateway({
+    routes: async () => ({ api, collab: [] }),
+    apiAffinity: (request, body) => request.url === "/write" ? body.toString() : undefined,
+    affinityLimit: 1, affinityNode: near.endpoint.node, reloadMs: 60_000, passOverMs: 60_000,
+  });
+  t.after(() => gateway.close(1000));
+  const port = await gateway.listen(0);
+  const write = async (body: string) => {
+    const reply = await call(port, "/write", { method: "POST", body });
+    assert.equal(reply.body.body, body);
+    return reply.body.name;
+  };
+  assert.equal(await write("first"), near.name);
+  assert.equal(await write("same upstream"), near.name);
+  assert.equal(near.connections.size, 1);
+  assert.notEqual((await call(port, "/read")).body.name, (await call(port, "/read")).body.name);
+  api = [other.endpoint];
+  await gateway.reload();
+  assert.equal(await write("draining"), other.name);
+  api = [near.endpoint, other.endpoint];
+  await gateway.reload();
+  assert.equal(await write("ready"), near.name);
+  await near.stop();
+  assert.equal(await write("unreachable"), other.name);
 });
 
 test("a unit's requests of collaboration are found in the path or the query; others are not collaboration's", () => {

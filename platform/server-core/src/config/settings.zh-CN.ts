@@ -85,7 +85,11 @@ export default {
   },
   "workspace.chatWriters": {
     label: "聊天写入进程数",
-    description: "网关按会话分配写入的 API 进程数。留空时沿用普通轮询。",
+    description: "网关按会话分配写入的 API 进程数。留空且指定首选节点时使用一个进程，否则沿用普通轮询。",
+  },
+  "workspace.chatWriterNode": {
+    label: "聊天写入首选节点",
+    description: "优先处理会话写入的集群节点 ID。节点不可用时，网关会改用其他就绪的 API 进程。",
   },
   "workspace.liveDirect": {
     label: "实时定向投递",

@@ -92,6 +92,31 @@ test("RT1: a failed primary snapshot cannot poison the next group", async () => 
   assert.deepEqual(calls, [["a"], ["a", "b"]]);
 });
 
+test("RT1: a slow partition groups the next wave without reusing a started read", async context => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const primary: Queryable = { query() { throw new Error("Unexpected SQL"); } };
+  let release!: () => void;
+  const blocked = new Promise<void>(resolve => { release = resolve; });
+  const started: string[][] = [];
+  const read = primaryBatch(primary, async (_on, _partition, keys: string[]) => {
+    started.push(keys);
+    if (started.length === 1) await blocked;
+    return keys;
+  });
+  const first = read(primary, "workspace", "a");
+  await new Promise<void>(resolve => setImmediate(resolve));
+  const next = read(primary, "workspace", "a");
+  assert.deepEqual(await read(primary, "other", "b"), ["b"]);
+  const joined = read(primary, "workspace", "c");
+  assert.deepEqual(started, [["a"], ["b"]]);
+  context.mock.timers.tick(3);
+  assert.deepEqual(await next, ["a", "c"]);
+  assert.deepEqual(await joined, ["a", "c"]);
+  release();
+  assert.deepEqual(await first, ["a"]);
+  assert.deepEqual(await read(primary, "workspace", "d"), ["d"]);
+});
+
 test("RT1: a busy pool combines polls, flushes full pages and leaves a second pool independent", async context => {
   context.mock.timers.enable({ apis: ["setTimeout"] });
   const busy: Queryable = { query() { throw new Error("Unexpected SQL"); } };

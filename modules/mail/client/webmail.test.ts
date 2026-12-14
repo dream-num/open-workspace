@@ -88,3 +88,8 @@ test("provider drafts keep editable Drive cards and preserve ordinary message te
   const legacy: Draft = { send: "draft", mode: "new", from: "a@example.test", to: "", cc: "", bcc: "", subject: "", text, attachments: [], cards };
   assert.deepEqual(reopenDraftBody(text, origin, legacy), { text, cards, synced: false });
 });
+
+test("out-of-range dates in a search URL stay searchable text", () => {
+  const text = "after:0001/01/01 before:9999/12/31 after:2026/02/29";
+  assert.deepEqual(parseSearch(text, "Asia/Tokyo"), { folder: "all", text });
+});

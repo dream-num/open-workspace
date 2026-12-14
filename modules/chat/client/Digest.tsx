@@ -55,7 +55,7 @@ export function DigestSection({ conversation, manages }: { conversation: Convers
     <p className="ch-note">{t("chat.digest.means")}</p>
     {manages ? <>
       <label className="ch-label">{t("chat.digest.frequency")}
-        <Select value={frequency} disabled={busy || Boolean(why) || !view} aria-describedby={why ? `digest-why-${conversation.id}` : undefined}
+        <Select value={frequency} disabled={busy || usable?.state !== "ready" || !view} aria-describedby={why ? `digest-why-${conversation.id}` : undefined}
           onChange={(event) => void act(() => chatApi.setDigest(conversation.id, { frequency: event.target.value as "daily" | "weekly" | "off", ...(view?.delivery ? { delivery: view.delivery } : {}) }))}>
           <option value="off">{t("chat.digest.off")}</option>
           <option value="daily">{t("chat.digest.daily")}</option>
@@ -64,7 +64,7 @@ export function DigestSection({ conversation, manages }: { conversation: Convers
       {why && <small id={`digest-why-${conversation.id}`} className="ch-catchup-why">{why}</small>}
       {view?.frequency && <fieldset className="ch-agent-choice"><legend>{t("chat.digest.delivery")}</legend>
         {digestDeliveries.map((delivery) => <label key={delivery} className="ch-check"><input type="radio" name={`ch-digest-${conversation.id}`} checked={view.delivery === delivery}
-          disabled={busy || Boolean(why)} onChange={() => void act(() => chatApi.setDigest(conversation.id, { frequency: view.frequency!, delivery }), { delivery })}/>
+          disabled={busy || usable?.state !== "ready"} onChange={() => void act(() => chatApi.setDigest(conversation.id, { frequency: view.frequency!, delivery }), { delivery })}/>
           <span>{t(`chat.digest.${delivery}`)}</span></label>)}
       </fieldset>}
     </> : <p>{view?.frequency ? t(`chat.digest.is.${view.frequency}`) : t("chat.digest.none")}</p>}

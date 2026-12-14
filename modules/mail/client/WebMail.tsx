@@ -237,13 +237,20 @@ function SearchOptions({ mailbox, query, onSearch, onClose }: { mailbox: Mailbox
     return <label className="ml-option"><span>{label}</span>
       <input value={form[name]} disabled={Boolean(why)} title={why} onChange={(event) => setForm({ ...form, [name]: event.target.value })}/></label>;
   };
+  const [invalidDate, setInvalidDate] = useState(false);
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    const after = calendar.bounds(form.after);
+    const before = calendar.bounds(form.before);
+    if ((form.after && !after) || (form.before && !before)) {
+      setInvalidDate(true);
+      return;
+    }
     const next: SearchQuery = { folder: form.folder as MailFolder };
     for (const key of ["from", "to", "subject", "text"] as const) if (form[key].trim()) next[key] = form[key].trim();
-    if (form.after) next.after = calendar.start(form.after);
+    if (after) next.after = after.start;
     // Gmail's "before" leaves the day out; the date chosen here is the last day included.
-    if (form.before) next.before = calendar.end(form.before);
+    if (before) next.before = before.end;
     if (form.hasAttachment) next.hasAttachment = true;
     onSearch(next);
   };
@@ -257,6 +264,7 @@ function SearchOptions({ mailbox, query, onSearch, onClose }: { mailbox: Mailbox
       <label className="ml-option"><span>{t("mail.web.after")}</span><input type="date" value={form.after} disabled={Boolean(unavailable("after"))} onChange={(event) => setForm({ ...form, after: event.target.value })}/></label>
       <label className="ml-option"><span>{t("mail.web.before")}</span><input type="date" value={form.before} disabled={Boolean(unavailable("before"))} onChange={(event) => setForm({ ...form, before: event.target.value })}/></label>
     </div>
+    {invalidDate && <p role="alert">{t("mail.web.invalidDate")}</p>}
     <label className="ml-option"><span>{t("mail.web.searchIn")}</span>
       <Select value={form.folder} onChange={(event) => setForm({ ...form, folder: event.target.value as MailFolder })}>
         {(["all", "inbox", "sent", "drafts"] as const).map((folder) => <option key={folder} value={folder}>{t(`mail.folder.${folder}`)}</option>)}

@@ -339,9 +339,9 @@ export function Audit({ route }: { route?: string } = {}) {
   const page = 100;
   const filter = useMemo(() => {
     const calendar = activityCalendar();
-    const start = from ? calendar.start(from) : undefined;
+    const start = calendar.bounds(from)?.start;
     // The last day chosen is included: the period ends where the next day starts.
-    const end = to ? calendar.end(to) : undefined;
+    const end = calendar.bounds(to)?.end;
     return {
       ...(outcome ? { outcome } : {}), ...(search.trim() ? { capability: search.trim() } : {}),
       ...(queryText.trim() ? { query: queryText.trim() } : {}), ...(kind ? { kind } : {}),

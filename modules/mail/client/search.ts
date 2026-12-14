@@ -1,4 +1,4 @@
-import { calendarDays, isPlainDate, plainDate } from "@open-workspace/intl/time";
+import { calendarDays, plainDate } from "@open-workspace/intl/time";
 import type { MailFolder, MailSearch } from "@open-workspace/mail-contracts";
 
 /*
@@ -18,7 +18,7 @@ function dayOf(value: string, zone: string): number | undefined {
   if (!match) return undefined;
   const [year, month, day] = match.slice(1).map(Number);
   const date = plainDate({ year, month, day });
-  return isPlainDate(date) ? calendarDays(zone).start(date) : undefined;
+  return calendarDays(zone).bounds(date)?.start;
 }
 const dayText = (time: number, zone: string) => calendarDays(zone).day(time).replaceAll("-", "/");
 

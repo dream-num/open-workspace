@@ -307,9 +307,15 @@ function DeliverySearch() {
     setError("");
     const calendar = activityCalendar();
     try {
+      const after = calendar.bounds(form.after);
+      const before = calendar.bounds(form.before);
+      if ((form.after && !after) || (form.before && !before)) {
+        setError(t("mail.web.invalidDate"));
+        return;
+      }
       setFound(await mailApi.deliverySearch({
         ...(form.from.trim() ? { from: form.from.trim() } : {}), ...(form.recipient.trim() ? { recipient: form.recipient.trim() } : {}), ...(form.messageId.trim() ? { messageId: form.messageId.trim() } : {}),
-        ...(form.after ? { after: calendar.start(form.after) } : {}), ...(form.before ? { before: calendar.end(form.before) } : {}),
+        ...(after ? { after: after.start } : {}), ...(before ? { before: before.end } : {}),
       }));
     } catch (failure) {
       setError(errorText(failure));

@@ -213,6 +213,8 @@ test("OD2: a conversion's files stay with the SDK, which sweeps them, and a pict
   }
 
   // The sweep reaches what a conversion left, through the adapters answered here, and never a picture.
+  // The sweep compares timestamps strictly. Both transfers can otherwise share its millisecond.
+  for (const id of [imported.fileID, result.fileID]) sdk.records.set(id, { ...sdk.records.get(id)!, createdAt: 1 });
   const swept = await files.cleanupExpiredFiles({ retentionMs: 0 }, { userID: "system" });
   assert.equal(swept.deleted, 2);
   assert.deepEqual([...sdk.records.keys()], [old.fileID]);

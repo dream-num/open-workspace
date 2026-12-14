@@ -186,3 +186,7 @@ The browser comparison used a 1440 px desktop viewport. At 390 px the advanced s
 The private Google mirror uses Calendar’s existing 496 px event detail popover for an occurrence-time conflict. Its two outlined Material buttons sit beside the proposed intervals, each labeled in the viewer’s time zone. The group uses 16 px padding and wraps at narrow widths. The Google reference is the recurring event detail popover reached from a Calendar event link.
 
 **External calendars → Connect with Google** keeps the existing 560 px dialog, 24 px side insets and 40 px filled action. The Google reference is the signed-in Calendar account chooser and permissions page, which Google hosts. The workspace displays the account and renewal status together, with the selected calendar still visible during a pause. Clicking a reconnect notification goes directly to Google consent. Cancel returns to the same dialog. Manual connections keep their credential fields.
+
+## Narrow week grids
+
+Both packs keep the 48px time gutter. Below the measured 46px date diameter, each date button shrinks to its day column. The weekday, working location, all-day and hourly rows share the same track sizing and scrollbar allowance. At 320, 360 and 390 CSS pixels, the center of each date lines up with the matching timed column. The drawer starts below the navigation even when the month range needs a separate line. See [the compact browser checks](../../tests/compact-actions.spec.ts).

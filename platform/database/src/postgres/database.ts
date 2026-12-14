@@ -506,9 +506,9 @@ function plan({ store, readOnly, reads, parted, parts, readParts, resources }: P
     }
   }
   const text = `SELECT ${locks.join(", ")}`;
-  // The simple protocol can carry BEGIN and a scoped lock plan in one trip.
+  // The simple protocol can carry BEGIN and the writer's lock plan in one trip.
   // Only signed 32-bit hashes and internal lock constants can enter this SQL.
-  const start = resources && text.replace(/\$(\d+)/g, (_, index) => {
+  const start = readOnly ? undefined : text.replace(/\$(\d+)/g, (_, index) => {
     const key = values[Number(index) - 1];
     if ((key | 0) !== key) throw new Error("Expected an integer lock key.");
     return String(key);

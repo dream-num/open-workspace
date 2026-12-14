@@ -296,7 +296,7 @@ export function createEvents(options: {
     })();
   });
 
-  tasks.defineQueue({ name: "events", concurrency: 8, timeoutMs: 60_000, maxWaiting: 1_000_000, maxWaitingPerOrganization: 1_000_000, organizationShare: 4 });
+  tasks.defineQueue({ name: "events", concurrency: 8, pageCompletions: true, timeoutMs: 60_000, maxWaiting: 1_000_000, maxWaitingPerOrganization: 1_000_000, organizationShare: 4 });
   tasks.define({
     kind: DELIVERY, queue: "events", maxAttempts: 8,
     description: "Hands one event to one subscriber.",

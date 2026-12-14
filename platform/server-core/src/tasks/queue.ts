@@ -2,6 +2,8 @@ import { AsyncResource } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import { isDeepStrictEqual } from "node:util";
+import { collectPage } from "./pages.ts";
+export { collectPage } from "./pages.ts";
 import type { Scope } from "@open-workspace/core/api";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
@@ -32,6 +34,10 @@ export interface QueueDefinition {
   name: string;
   /** How many of its tasks one process runs at once. */
   concurrency: number;
+  /** Independent internal tasks can commit their successful leases together. */
+  pageCompletions?: boolean;
+  /** Limit how much of a workspace's share a background admission may occupy. */
+  backgroundShare?: number;
   /** At most this many of its tasks start in a minute, in one process. */
   perMinute?: number;
   /** How long one attempt may take. */
@@ -148,6 +154,8 @@ interface TaskDelivery {
 
 export interface Tasks {
   enqueueDeliveries?(kind: string, deliveries: readonly TaskDelivery[]): Promise<void>;
+  /** Admit one internal page with the caller's authority. Return failed replays for the owner to retry. */
+  enqueuePage?(kind: string, entries: readonly { input: unknown; key: string }[], caller: ExecutionContext, priority: "interactive" | "batch"): Promise<string[]>;
   registerAgentCheck(check: (context: ExecutionContext, reach: TaskReach) => Promise<void>): void;
   defineQueue(queue: QueueDefinition): void;
   define(kind: TaskKind): void;
@@ -258,6 +266,7 @@ export function createTasks(options: TaskOptions): Tasks {
   const queues = new Map<string, QueueDefinition>();
   const kinds = new Map<string, TaskKind>();
   const runningHere = new Map<string, number>();
+  const localShares = new Map<string, Map<string, number>>();
   const started = new Map<string, number[]>();
   const breakers = new Map<string, { failures: number; restingUntil?: number }>();
   const inFlight = new Set<Promise<void>>();
@@ -303,7 +312,21 @@ export function createTasks(options: TaskOptions): Tasks {
     return state;
   }
 
+  const complete = collectPage<{ task: TaskRecord; output?: unknown }, TaskRecord | undefined>(32, async (queue, page) => {
+    const at = now();
+    return inQueue(queue, async store => {
+      const finished = await store.completeMany!(queue, page.map(({ task, output }) => ({ id: task.id, owner: task.leaseOwner!, output })), at);
+      for (const task of finished) if (task) await options.ending?.(task);
+      return finished;
+    });
+  });
+
   async function end(task: TaskRecord, state: "done" | "failed" | "cancelled", detail: { output?: unknown; error?: TaskRecord["error"] } = {}) {
+    if (state === "done" && task.actor.kind === "system" && repository.completeMany && queues.get(task.queue)?.pageCompletions) {
+      const ended = await complete(task.queue, { task, output: detail.output });
+      if (ended) options.onEnded?.(viewOf(ended));
+      return;
+    }
     const ended = await inQueue(task.queue, async (store) => {
       const result = { state, ...detail, at: now() };
       let after: TaskRecord | undefined;
@@ -474,7 +497,8 @@ export function createTasks(options: TaskOptions): Tasks {
           const leases: { id: string; owner: string }[] = [];
           for (const task of due) {
             if (saturated.has(task.workspace)) continue;
-            const limit = await shareFor(task.workspace);
+            const share = await shareFor(task.workspace);
+            const limit = task.priority === "batch" && queue.backgroundShare ? Math.min(queue.backgroundShare, share) : share;
             if ((running[task.workspace] ?? 0) >= limit) {
               saturated.add(task.workspace);
               continue;
@@ -494,10 +518,16 @@ export function createTasks(options: TaskOptions): Tasks {
       });
       for (const task of taken) {
         runningHere.set(queue.name, (runningHere.get(queue.name) ?? 0) + 1);
+        let shares = localShares.get(queue.name);
+        if (!shares) localShares.set(queue.name, shares = new Map());
+        shares.set(task.workspace, (shares.get(task.workspace) ?? 0) + 1);
         // Only queues with a rate limit keep a rolling window of start times.
         started.get(queue.name)?.push(now());
         const work: Promise<void> = attempt(task).catch(() => undefined).finally(() => {
           runningHere.set(queue.name, (runningHere.get(queue.name) ?? 1) - 1);
+          const left = shares.get(task.workspace)! - 1;
+          if (left) shares.set(task.workspace, left);
+          else shares.delete(task.workspace);
           inFlight.delete(work);
           // A slot came free: what waits for it need not wait for the next pass.
           if (timer) soon(queue.name);
@@ -533,7 +563,15 @@ export function createTasks(options: TaskOptions): Tasks {
   const outside = AsyncResource.bind((work: () => void) => work());
   // One pass fills every free slot. A callback per enqueue or completion can monopolize the event loop on SQLite.
   let scheduled = false;
-  function soon(queue?: string) {
+  function soon(queue?: string, workspace?: string) {
+    // A local completion always wakes this queue. A new task for an already
+    // saturated organization cannot use a slot sooner. Keep full polls and
+    // wake-ups for other organizations independent of this hint.
+    if (queue && workspace) {
+      const definition = queues.get(queue);
+      if (definition && !definition.organizationShareFor
+        && (localShares.get(queue)?.get(workspace) ?? 0) >= definition.organizationShare) return;
+    }
     if (queue === undefined) requestAll();
     else pending.add(queue);
     if (scheduled) return;
@@ -584,7 +622,50 @@ export function createTasks(options: TaskOptions): Tasks {
     return { record, queue, context };
   }
 
+  // Independent event subscribers prepare each record with its own trace
+  // and principal. Interactive callers never retry an already failed key.
+  const admit = collectPage<TaskRecord, void>(32, async (_scope, records) => {
+    const queue = queues.get(records[0].queue)!;
+    await inQueue(queue.name, async store => {
+      const counts = await store.addDeliveries!(queue.name, records);
+      if (counts && (counts.total > queue.maxWaiting || counts.largest > queue.maxWaitingPerOrganization)) {
+        throw new CapacityWait("rate_limited", "The queue has no room for this page.");
+      }
+    });
+    if (timer) soon(queue.name, records[0].workspace);
+    return records.map(() => undefined);
+  });
+
   return {
+    ...(repository.addDeliveries && repository.failedKeys && {
+      async enqueuePage(kindId, entries, caller, priority) {
+        if (!entries.length) return [];
+        if (caller.actor.kind !== "system" || caller.delegation || caller.channel !== "automation") {
+          throw new WorkspaceError("forbidden", "Only internal work can schedule a page of tasks.");
+        }
+        const records: TaskRecord[] = [];
+        for (const { input, key } of entries) {
+          if (!key) throw new Error("Every task in a page needs a replay key.");
+          const { record } = await prepare(kindId, input, caller, { idempotencyKey: key, priority }, records[0]?.localization);
+          records.push(record);
+        }
+        if (priority === "interactive" && records.length === 1) {
+          await admit(JSON.stringify([caller.workspace, kindId]), records[0]);
+          return [];
+        }
+        const queue = queues.get(records[0].queue)!;
+        const failed = await inQueue(queue.name, async store => {
+          const counts = await store.addDeliveries!(queue.name, records);
+          if (counts && (counts.total > queue.maxWaiting || counts.largest > queue.maxWaitingPerOrganization)) {
+            throw new CapacityWait("rate_limited", "The queue has no room for this page.");
+          }
+          if (counts?.inserted === records.length) return [];
+          return store.failedKeys!(queue.name, caller.workspace, kindId, entries.map(entry => entry.key));
+        });
+        if (timer) soon(queue.name, caller.workspace);
+        return failed;
+      },
+    }),
     ...(repository.addDeliveries && {
       async enqueueDeliveries(kindId: string, deliveries: readonly TaskDelivery[]) {
         const name = kinds.get(kindId)?.queue;
@@ -639,7 +720,7 @@ export function createTasks(options: TaskOptions): Tasks {
         }
         return { task: added, position: added.state === "queued" ? counts?.position : undefined };
       });
-      if (timer) soon(task.queue);
+      if (timer) soon(task.queue, task.workspace);
       return position === undefined ? view(task) : viewOf(task, position);
     },
     async ownedTask(id, caller, required = "read") {

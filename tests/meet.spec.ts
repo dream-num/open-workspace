@@ -340,12 +340,13 @@ test("a meeting planned in another time zone shows the reader's time first, with
   try {
     // Kiritimati is UTC+14: no reader of these tests is on its clock, so the meeting's own time is always named.
     const start = Date.now() + 2 * 60_000;
+    const title = "Line Islands sync " + start;
     const { meeting } = await call<{ meeting: { timeZone: string; local: { start: string } } }>(host, "meet.meeting.create", {
-      title: "Line Islands sync", start, end: start + 30 * 60_000, timeZone: "Pacific/Kiritimati",
+      title, start, end: start + 30 * 60_000, timeZone: "Pacific/Kiritimati",
     });
     expect(meeting.timeZone).toBe("Pacific/Kiritimati");
     await visit(host, "#/meet");
-    const item = host.getByRole("listitem").filter({ hasText: "Line Islands sync" });
+    const item = host.getByRole("listitem").filter({ hasText: title });
     await expect(item).toBeVisible();
     await expect(item.locator(".mh-list-zone")).toContainText("GMT+14");
     await expect(item.locator(".mh-list-zone")).toHaveAttribute("title", "In the meeting's own time zone, Pacific/Kiritimati");

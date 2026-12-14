@@ -79,6 +79,7 @@ interface CatalogEntry {
   description: string;
   input: Schema;
   channels: string[];
+  leftOut?: { cli?: string };
   execution?: "inline" | "task";
   effect?: string;
   availability: { state: string; reason?: string };
@@ -636,8 +637,11 @@ async function perform(terminal: Terminal, session: Session, id: string, input: 
 async function catalogOf(terminal: Terminal, session: Session) {
   const answer = await call(terminal, session, routes.capabilities);
   if (!answer.ok) throw refused("The catalog", answer.status, answer.body);
-  return (answer.body as CatalogEntry[]).filter((entry) => entry.channels.includes("http") && entry.channels.includes("cli"));
+  // Keep HTTP entries for explicit invocations. The server's channel check returns unsupported (exit 9).
+  return (answer.body as CatalogEntry[]).filter((entry) => entry.channels.includes("http"));
 }
+
+const offeredToCli = (entry: CatalogEntry) => entry.channels.includes("cli");
 
 const print = (terminal: Terminal, value: unknown) => terminal.out(JSON.stringify(value, null, 2));
 
@@ -821,11 +825,14 @@ async function generated(terminal: Terminal, session: Session, words: string[], 
     if (entry) used = length;
   }
   if (!entry) {
-    const near = catalog.filter((candidate) => candidate.id.startsWith(`${words[0]}.`)).map((candidate) => `  ${candidate.id.split(".").join(" ")}`);
+    const near = catalog.filter(offeredToCli).filter((candidate) => candidate.id.startsWith(`${words[0]}.`)).map((candidate) => `  ${candidate.id.split(".").join(" ")}`);
     throw usageError(`${words.join(" ")} is not a command.${near.length ? `\n\nThe commands of ${words[0]}:\n${near.join("\n")}` : `\n\n${usage}`}`);
   }
   const rest = [...words.slice(used), ...args];
   if (flag(rest, "--help")) {
+    if (!offeredToCli(entry)) {
+      throw refused(entry.id, 400, { code: "unsupported", message: entry.leftOut?.cli ?? `${entry.id} is not offered over cli.` });
+    }
     describe(terminal, entry);
     return exitCodes.ok;
   }
@@ -1105,7 +1112,8 @@ export async function main(argv: string[], terminal: Terminal, env: Record<strin
       case "whoami":
         return await status(terminal, await sessionOf(terminal, server), jsonErrors);
       case "capabilities": {
-        for (const entry of await catalogOf(terminal, await sessionOf(terminal, server))) {
+        const catalog = await catalogOf(terminal, await sessionOf(terminal, server));
+        for (const entry of catalog.filter(offeredToCli)) {
           terminal.out(`${entry.id.padEnd(36)} ${entry.kind.padEnd(8)} ${entry.availability.state === "ready" ? "ready" : `${entry.availability.state}: ${entry.availability.reason ?? ""}`}`);
         }
         return exitCodes.ok;

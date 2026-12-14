@@ -31,7 +31,7 @@ const catalog = [
   { id: "office.document.export", kind: "command", description: "Exports a document.", execution: "task", channels: ["http", "cli"], availability: { state: "ready" }, input: { type: "object", required: ["id"], properties: { id: { type: "string" } } } },
   { id: "admin.setting.list", kind: "query", description: "Settings.", input: { type: "object" }, channels: ["http", "cli"], availability: { state: "ready" } },
   { id: "admin.event.list", kind: "query", description: "Events.", input: { type: "object", properties: { type: { type: "string" }, limit: { type: "integer" } } }, channels: ["http", "cli"], availability: { state: "ready" } },
-  { id: "workspace.request.decide", kind: "command", description: "Only in the browser.", input: { type: "object" }, channels: ["http"], availability: { state: "ready" } },
+  { id: "workspace.request.decide", kind: "command", description: "Only in the browser.", input: { type: "object" }, channels: ["http"], leftOut: { cli: "Decide in the browser." }, availability: { state: "ready" } },
   { id: "drive.admin.access.grant", kind: "command", description: "Not for this channel.", input: { type: "object" }, channels: ["mcp"], availability: { state: "ready" } },
   { id: "admin.event.purge", kind: "command", description: "Purges events.", input: { type: "object" }, channels: ["http", "cli"], availability: { state: "ready" } },
   {
@@ -90,6 +90,10 @@ function fakeServer() {
         if (url.pathname === "/workspace-api/capabilities/identity.connection.get") {
           return answer(200, { app: "cli-1", name: "Open Workspace CLI", grant: "g-1", person: { id: "grace", name: "Grace", email: "grace@example.com" },
             workspace: { id: "default", name: "Acme" }, scopes: ["read", "write"], ...(trusted ? { trustedUntil: trusted } : {}) });
+        }
+        if (url.pathname === "/workspace-api/capabilities/workspace.request.decide") {
+          assert.equal(new Headers(init.headers).get("X-Workspace-Client"), "cli");
+          return answer(400, { code: "unsupported", message: "workspace.request.decide is not offered over cli." });
         }
         if (url.pathname === "/workspace-api/capabilities/drive.admin.file.search") {
           const { query, after, limit } = JSON.parse(String(init.body));
@@ -215,8 +219,12 @@ test("login signs in with a device code, keeps the tokens for its owner alone, a
   assert.ok(!out.some((line) => line.startsWith("drive.admin.access.grant")), "what is not served over HTTP is not listed");
 
   assert.ok(!out.some((line) => line.startsWith("workspace.request.decide")), "browser-only actions are not CLI commands");
-  assert.equal(await run("workspace", "request", "decide", "--help"), exitCodes.usage);
-  assert.match(err.pop()!, /^workspace request decide is not a command/);
+  assert.equal(await run("workspace", "request", "decide", "--help"), exitCodes.unsupported);
+  assert.match(err.pop()!, /unsupported: Decide in the browser/);
+  assert.equal(await run("workspace", "request", "decide", "--json"), exitCodes.unsupported);
+  assert.equal(JSON.parse(err.pop()!).code, "unsupported");
+  assert.equal(await run("workspace", "request", "unknown"), exitCodes.usage);
+  assert.doesNotMatch(err.pop()!, /workspace request decide/);
 
   // A refusal says why; input that is not JSON is caught before anything is sent.
   assert.equal(await run("call", "admin.setting.list", '{"scope":"organization"}'), exitCodes.forbidden);

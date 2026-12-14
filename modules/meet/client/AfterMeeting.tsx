@@ -35,25 +35,8 @@ export function AfterMeetingControls({
 }) {
   const t = useT();
   const [conversations, setConversations] = useState<ChatConversationOption[]>([]);
-  const [posts, setPosts] = useState<MeetingMinutesPostView[]>([]);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string>();
-
-  const loadPosts = useCallback(() => {
-    void callCapability<{ posts: MeetingMinutesPostView[] }>("meet.minutes.status", {
-      meeting: meeting.id,
-      ...(call ? { call } : {}),
-    }).then(
-      (result) => setPosts(result.posts),
-      () => setPosts([]),
-    );
-  }, [meeting.id, call]);
-
-  useEffect(() => {
-    loadPosts();
-  }, [loadPosts]);
-
-  useLiveEvents([MEET_EVENTS.minutesPosted, MEET_EVENTS.minutesReviewRequested], loadPosts, loadPosts);
 
   useEffect(() => {
     let active = true;
@@ -99,30 +82,9 @@ export function AfterMeetingControls({
     }
   };
 
-  const approvePost = async (post: MeetingMinutesPostView) => {
-    setProblem(undefined);
-    setBusy(true);
-    try {
-      await callCapability("meet.minutes.post", {
-        meeting: meeting.id,
-        call: post.call,
-        summary: post.summary,
-        share,
-      });
-      loadPosts();
-    } catch (error) {
-      setProblem(errorText(error));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const pendingPosts = posts.filter((post) => post.state === "pending_review");
-  const postedPosts = posts.filter((post) => post.state === "posted");
-
   return (
     <section className="mam-panel" aria-labelledby="mam-heading" data-testid="after-meeting-controls">
-      <h3 id="mam-heading">{t("meet.afterMeeting.title")}</h3>
+      <h3 id="mam-heading" className={call ? undefined : "sr-only"}>{t("meet.afterMeeting.title")}</h3>
       <label className="mam-field">
         <span>{t("meet.afterMeeting.conversation")}</span>
         <select
@@ -185,45 +147,96 @@ export function AfterMeetingControls({
         </select>
       </label>
 
-      {pendingPosts.map((post) => (
-        <div key={`${post.call}:${post.summary}`} className="mam-card mam-pending" data-testid="minutes-pending-review" role="status">
-          <p className="mam-card-title">{t("meet.afterMeeting.pendingReview")}</p>
-          <div className="mam-card-actions">
-            {post.file && (
-              <a className="mam-link" href={`#/file/${encodeURIComponent(post.file)}`}>
-                {t("meet.minutes.openDoc")}
-              </a>
-            )}
-            <button
-              type="button"
-              className="mh-appoint"
-              data-testid="approve-post-minutes"
-              disabled={busy}
-              onClick={() => void approvePost(post)}
-            >
-              {t("meet.afterMeeting.approveAndPost")}
-            </button>
-          </div>
-        </div>
-      ))}
-
-      {postedPosts.map((post) => (
-        <div key={`${post.call}:${post.summary}`} className="mam-card mam-posted" data-testid="minutes-posted" role="status">
-          <p className="mam-card-title">{t("meet.afterMeeting.posted")}</p>
-          <div className="mam-card-actions">
-            <a className="mam-link" href={`#${conversationRoute(post.conversation)}`}>
-              {t("meet.afterMeeting.openConversation")}
-            </a>
-            {post.file && (
-              <a className="mam-link" href={`#/file/${encodeURIComponent(post.file)}`}>
-                {t("meet.minutes.openDoc")}
-              </a>
-            )}
-          </div>
-        </div>
-      ))}
-
+      {call && <MinutesPosts meeting={meeting} call={call}/>}
       {problem && <p className="mp-problem" role="alert">{problem}</p>}
     </section>
   );
+}
+
+/** Review requests must be visible even when the host has never opened Settings. */
+export function MinutesPosts({ meeting, call }: { meeting: MeetingView; call?: string }) {
+  const t = useT();
+  const [posts, setPosts] = useState<MeetingMinutesPostView[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string>();
+  const share = meeting.postMinutes?.share ?? "viewer";
+
+  const loadPosts = useCallback(() => {
+    void callCapability<{ posts: MeetingMinutesPostView[] }>("meet.minutes.status", {
+      meeting: meeting.id,
+      ...(call ? { call } : {}),
+    }).then(
+      (result) => setPosts(result.posts),
+      () => setPosts([]),
+    );
+  }, [meeting.id, call]);
+
+  useEffect(() => {
+    loadPosts();
+  }, [loadPosts]);
+
+  useLiveEvents([MEET_EVENTS.minutesPosted, MEET_EVENTS.minutesReviewRequested], loadPosts, loadPosts);
+
+  const approvePost = async (post: MeetingMinutesPostView) => {
+    setProblem(undefined);
+    setBusy(true);
+    try {
+      await callCapability("meet.minutes.post", {
+        meeting: meeting.id,
+        call: post.call,
+        summary: post.summary,
+        share,
+      });
+      loadPosts();
+    } catch (error) {
+      setProblem(errorText(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const pendingPosts = posts.filter((post) => post.state === "pending_review");
+  const postedPosts = posts.filter((post) => post.state === "posted");
+
+  return <>
+    {pendingPosts.map((post) => (
+      <div key={`${post.call}:${post.summary}`} className="mam-card mam-pending" data-testid="minutes-pending-review" role="status">
+        <p className="mam-card-title">{t("meet.afterMeeting.pendingReview")}</p>
+        <div className="mam-card-actions">
+          {post.file && (
+            <a className="mam-link" href={`#/file/${encodeURIComponent(post.file)}`}>
+              {t("meet.minutes.openDoc")}
+            </a>
+          )}
+          <button
+            type="button"
+            className="mh-appoint"
+            data-testid="approve-post-minutes"
+            disabled={busy}
+            onClick={() => void approvePost(post)}
+          >
+            {t("meet.afterMeeting.approveAndPost")}
+          </button>
+        </div>
+      </div>
+    ))}
+
+    {postedPosts.map((post) => (
+      <div key={`${post.call}:${post.summary}`} className="mam-card mam-posted" data-testid="minutes-posted" role="status">
+        <p className="mam-card-title">{t("meet.afterMeeting.posted")}</p>
+        <div className="mam-card-actions">
+          <a className="mam-link" href={`#${conversationRoute(post.conversation)}`}>
+            {t("meet.afterMeeting.openConversation")}
+          </a>
+          {post.file && (
+            <a className="mam-link" href={`#/file/${encodeURIComponent(post.file)}`}>
+              {t("meet.minutes.openDoc")}
+            </a>
+          )}
+        </div>
+      </div>
+    ))}
+
+    {problem && <p className="mp-problem" role="alert">{problem}</p>}
+  </>;
 }

@@ -64,8 +64,11 @@ test("the host appoints their agent before the meeting; it hosts as a co-host ma
     await info.attach("hosting-agent-lobby", { body: await page.screenshot(), contentType: "image/png" });
     await card.getByRole("button", { name: "Appoint" }).click();
     await expect(page.locator(".mg-agent")).toContainText("Ada Lovelace's agent will host this meeting");
+    await info.attach("lobby-appointed", { body: await page.screenshot(), contentType: "image/png" });
     // Taken back and appointed again from the same place.
     await page.locator(".mg-agent").getByRole("button", { name: "Cancel" }).click();
+    await expect(card).toBeVisible();
+    await info.attach("lobby-cancelled", { body: await page.screenshot(), contentType: "image/png" });
     await card.getByRole("button", { name: "Appoint" }).click();
     await expect(page.locator(".mg-agent")).toContainText("will host this meeting");
 
@@ -141,18 +144,55 @@ test("without a media service, the host sees appointing disabled with the reason
     await signIn(page, server.link);
     await openAgent(page, server.origin, "Mochi");
     const { meeting } = await call(page, server.origin, "meet.meeting.create", { title: "No media" });
-    for (const [width, height] of [[1440, 900], [390, 844]]) {
+    for (const [width, height] of [[1440, 900], [1024, 768], [390, 844], [320, 640]]) {
       await page.goto("about:blank");
       await page.setViewportSize({ width, height });
       await page.goto(new URL(meeting.link, server.origin).href);
       const card = page.locator(".mg-agent-card");
       await expect(card.getByRole("button", { name: "Appoint" })).toBeDisabled();
       await expect(card).toContainText("This workspace has no media service, so an agent can't join a call.");
+      const preview = await box(page, ".mg-preview"), side = await box(page, ".mg-side");
+      const options = await box(page, ".mg-options");
+      expect(options.y).toBeGreaterThanOrEqual(Math.max(preview.y + preview.height, side.y + side.height));
+      if (width >= 1024) {
+        expect(side.x).toBeGreaterThan(preview.x + preview.width);
+        expect(Math.abs(options.x - preview.x)).toBeLessThan(1);
+        expect(Math.abs(options.x + options.width - side.x - side.width)).toBeLessThan(1);
+      }
+      const join = page.getByRole("button", { name: "Join now" });
+      await expect(join).toBeInViewport({ ratio: 1 });
+      if (width === 1440) {
+        await expect(page.locator(".mg-preview .mg-devices :is(select, .mg-access)")).toHaveCount(3);
+        const devices = await box(page, ".mg-devices");
+        const effects = await box(page, ".mefx-open");
+        expect(effects.y).toBe(devices.y);
+        expect(devices.height).toBeLessThanOrEqual(36);
+      }
       const cardBox = await box(page, ".mg-agent-card");
       expect(cardBox.x).toBeGreaterThanOrEqual(0);
       expect(cardBox.x + cardBox.width).toBeLessThanOrEqual(width);
       console.log(`Hosting agent's lobby card without media at ${width}×${height}, CSS px:`, Math.round(cardBox.width), Math.round(cardBox.height));
-      await info.attach(`hosting-agent-no-media-${width}`, { body: await page.screenshot(), contentType: "image/png" });
+      await info.attach(`hosting-agent-no-media-${width}`, { body: await page.screenshot({ fullPage: true }), contentType: "image/png" });
+      await expect(page.getByRole("checkbox", { name: "Noise cancellation" })).toHaveCount(0);
+      await expect(page.getByTestId("video-enhancements")).toHaveCount(0);
+      const other = page.getByRole("button", { name: "Other ways to join" });
+      await other.press("Enter");
+      const present = page.getByRole("menuitem", { name: /Present/ });
+      await expect(present).toBeDisabled();
+      await expect(present).toContainText("Join first");
+      await page.keyboard.press("Escape");
+      await expect(present).toBeHidden();
+      await page.getByRole("button", { name: "More options" }).press("Enter");
+      const settings = page.getByRole("dialog", { name: "Settings" });
+      await expect(settings.getByRole("checkbox", { name: "Noise cancellation" })).toBeVisible();
+      await expect(settings.getByRole("button", { name: "After the meeting" })).toBeInViewport({ ratio: 1 });
+      await settings.getByRole("button", { name: "After the meeting" }).press("Enter");
+      await expect(page.getByTestId("after-meeting-controls")).toBeVisible();
+      expect(await page.locator(".mg-page").evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+      await info.attach(`lobby-settings-${width}`, { body: await page.screenshot(), contentType: "image/png" });
+      await page.keyboard.press("Escape");
+      await expect(settings).toBeHidden();
+      await expect(join).toBeEnabled();
     }
   } finally {
     await server.stop();
@@ -243,6 +283,7 @@ test("every participant sees when the agent listens and takes notes, before join
       await expect(lobbyNotice).toHaveAttribute("data-notes", "true");
       const lobbyBox = await lobbyNotice.boundingBox();
       expect(lobbyBox).not.toBeNull();
+      expect(lobbyBox!.y + lobbyBox!.height).toBeLessThanOrEqual((await box(member, ".mg-join")).y);
       expect(lobbyBox!.x).toBeGreaterThanOrEqual(0);
       expect(lobbyBox!.x + lobbyBox!.width).toBeLessThanOrEqual(width);
       console.log(`Lobby listening notice at ${width}×${height}, CSS px:`, Math.round(lobbyBox!.width), Math.round(lobbyBox!.height));

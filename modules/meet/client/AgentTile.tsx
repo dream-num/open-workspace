@@ -7,7 +7,7 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { errorText } from "@open-workspace/client-core/shell";
-import { Building, CirclePause, Play, StopCircle, Users } from "@open-workspace/client-core/ui/icons";
+import { Building, ChevronDown, ChevronUp, CirclePause, Play, StopCircle, Users } from "@open-workspace/client-core/ui/icons";
 import { routes } from "@open-workspace/core/api";
 import type { AgentDelegation, DelegationLists, ListedRuling } from "@open-workspace/core/agent-delegation";
 import { firstFace, type AgentFace, type AgentOwnerBadge, type FaceState } from "@open-workspace/core/agent-face";
@@ -602,32 +602,11 @@ export function HostingAgentControls({ call, meeting, agent, listening, me, refr
   </section>;
 }
 
-/**
- * Before joining (AGH-102, AGH-111, AGH-190): who hosts with their agent, whether an agent is already listening (and
- * taking notes) to everyone, any invitees sending their attending agent, a host card to appoint their hosting agent,
- * and for invited members a "Send my agent" card with optional prepared update.
- */
-export function LobbyAgent({ meeting, host, listening, meetingView, refreshMeeting }: {
-  meeting: string; host: { id: string; name: string }; listening?: readonly ListeningState[];
-  meetingView?: MeetingView; refreshMeeting?: () => void;
-}) {
+/** Keep active listening and note-taking visible at the point of admission (AGH-111). */
+export function LobbyListening({ agent, listening }: { agent?: HostingAgent; listening?: readonly ListeningState[] }) {
   const t = useT();
-  const refusal = useRefusal();
-  const session = useSession();
-  const me = session?.principal?.user.id;
-  const isGuest = session?.principal?.workspace?.role === "guest";
-  const { agent, refresh } = useHostingAgent({ meeting });
-  const [problem, setProblem] = useState<string>();
-  const [busy, setBusy] = useState(false);
-  const myPlan = meetingView?.attendingAgents?.find((entry) => entry.person === me && entry.enabled);
-  const [updateText, setUpdateText] = useState(myPlan?.update ?? "");
-  useEffect(() => {
-    if (myPlan?.update !== undefined) setUpdateText(myPlan.update);
-  }, [myPlan?.update]);
-  useLiveEvents([MEET_EVENTS.attendeeAgentChanged], () => { refresh(); refreshMeeting?.(); });
-
   const activeListening = agent?.listening?.length ? agent.listening : (listening ?? []);
-  const listeningNotice = activeListening.length > 0 && <>{activeListening.map((entry) => {
+  return <>{activeListening.map((entry) => {
     const name = agent?.participant?.id === entry.participant ? agent.participant.user.name : entry.name;
     const face = agent?.participant?.id === entry.participant ? agent.participant.agent?.face : entry.face;
     const text = name
@@ -642,8 +621,29 @@ export function LobbyAgent({ meeting, host, listening, meetingView, refreshMeeti
       <span>{text}</span>
     </div>;
   })}</>;
+}
 
-  const plannedAttending = meetingView?.attendingAgents?.filter((entry) => entry.enabled) ?? [];
+/** Optional host and attendee actions live below the preview and outside the join form (AGH-102, AGH-190). */
+export function LobbyAgent({ meetingView, agent, refresh, refreshMeeting }: {
+  meetingView: MeetingView; agent?: HostingAgent; refresh(): void; refreshMeeting?: () => void;
+}) {
+  const { id: meeting, host } = meetingView;
+  const t = useT();
+  const refusal = useRefusal();
+  const session = useSession();
+  const me = session?.principal?.user.id;
+  const isGuest = session?.principal?.workspace?.role === "guest";
+  const [problem, setProblem] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const myPlan = meetingView.attendingAgents?.find((entry) => entry.person === me && entry.enabled);
+  const [updateText, setUpdateText] = useState(myPlan?.update ?? "");
+  const [editingUpdate, setEditingUpdate] = useState(Boolean(myPlan?.update));
+  useEffect(() => {
+    if (myPlan?.update !== undefined) setUpdateText(myPlan.update);
+  }, [myPlan?.update]);
+  useLiveEvents([MEET_EVENTS.attendeeAgentChanged], () => { refresh(); refreshMeeting?.(); });
+
+  const plannedAttending = meetingView.attendingAgents?.filter((entry) => entry.enabled) ?? [];
   const plannedNotice = plannedAttending.length > 0 && <div className="mg-attending-list" data-testid="lobby-planned-attending">
     <span className="mg-attending-heading">{t("meet.attend.plannedHeading")}</span>
     <ul>{plannedAttending.map((entry) => <li key={entry.person}><AgentMark/><span>{entry.label ?? entry.agentName ?? entry.personName ?? entry.person}</span></li>)}</ul>
@@ -654,10 +654,10 @@ export function LobbyAgent({ meeting, host, listening, meetingView, refreshMeeti
     try { await work(); refresh(); refreshMeeting?.(); } catch (error) { setProblem(errorText(error)); } finally { setBusy(false); }
   };
 
-  const canOfferAttend = Boolean(meetingView && meetingView.you !== "host" && (meetingView.you === "invited" || meetingView.you === "cohost" || isGuest));
+  const canOfferAttend = meetingView.you !== "host" && (meetingView.you === "invited" || meetingView.you === "cohost" || isGuest);
   const attendDisabledReason = isGuest
     ? t("meet.attend.guestDisabled")
-    : meetingView?.allowAttendingAgents === false
+    : meetingView.allowAttendingAgents === false
       ? t("meet.attend.hostDisabled")
       : undefined;
 
@@ -677,10 +677,14 @@ export function LobbyAgent({ meeting, host, listening, meetingView, refreshMeeti
         ? <button type="button" className="mg-agent-undo" disabled={busy} onClick={() => void act(() => callCapability("meet.attendee.agent.set", { meeting, enabled: false }))}>{t("meet.attend.cancel")}</button>
         : <button type="button" className="mg-agent-start" data-testid="lobby-send-agent" disabled={busy || !!attendDisabledReason} title={attendDisabledReason}
             onClick={() => void act(() => callCapability("meet.attendee.agent.set", { meeting, enabled: true, ...(updateText.trim() ? { update: updateText } : {}) }))}>{t("meet.attend.send")}</button>}
+      {!attendDisabledReason && <button type="button" className="mg-disclosure" aria-expanded={editingUpdate}
+        aria-controls="mg-attend-update" onClick={() => setEditingUpdate(!editingUpdate)}>
+        {t("meet.attend.updateLabel")}{editingUpdate ? <ChevronUp size={20}/> : <ChevronDown size={20}/>}
+      </button>}
     </div>
-    {!attendDisabledReason && <form className="mg-attend-form" onSubmit={saveAttendPlan}>
+    {!attendDisabledReason && <form id="mg-attend-update" className="mg-attend-form" hidden={!editingUpdate} onSubmit={saveAttendPlan}>
       <label className="mg-attend-label">
-        <span>{t("meet.attend.updateLabel")}</span>
+        <span className="sr-only">{t("meet.attend.updateLabel")}</span>
         <textarea data-testid="lobby-agent-update" value={updateText} maxLength={1000} rows={2}
           placeholder={t("meet.attend.updatePlaceholder")} onChange={(event) => setUpdateText(event.target.value)}/>
       </label>
@@ -689,12 +693,11 @@ export function LobbyAgent({ meeting, host, listening, meetingView, refreshMeeti
     {problem && <span className="mp-problem" role="alert">{problem}</span>}
   </div>;
 
-  if (!agent) return <>{listeningNotice}{plannedNotice}{attendCard}</>;
+  if (!agent) return <>{plannedNotice}{attendCard}</>;
   const mine = agent.appoint?.reason !== "not_host" && agent.appoint?.reason !== "not_meeting" && agent.appoint?.reason !== "agent";
   if (agent.delegation || agent.waiting) {
     const name = agent.participant?.user.name;
     return <>
-      {listeningNotice}
       <div className="mg-agent" role="status"><AgentMark/>
         <span>{name ? t("meet.hosting.lobbyHosting", { name }) : t("meet.hosting.lobbyWaiting", { host: host.name })}</span>
         {agent.waiting && mine && <button type="button" className="mg-agent-undo" disabled={busy} onClick={() => void act(() => callCapability("meet.agent.stop", { meeting }))}>{t("meet.hosting.cancel")}</button>}
@@ -704,10 +707,9 @@ export function LobbyAgent({ meeting, host, listening, meetingView, refreshMeeti
       {attendCard}
     </>;
   }
-  if (!mine) return <>{listeningNotice}{plannedNotice}{attendCard}</>;
+  if (!mine) return <>{plannedNotice}{attendCard}</>;
   const why = refusal(agent.appoint);
   return <>
-    {listeningNotice}
     <div className="mg-agent-card">
       <AgentMark/>
       <span className="mg-agent-text"><strong>{t("meet.hosting.lobbyTitle")}</strong><small>{why ?? t("meet.hosting.lobbyLine")}</small></span>

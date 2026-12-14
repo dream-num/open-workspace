@@ -229,9 +229,12 @@ test("microphone noise suppression, studio sound, video lighting and appearance 
 
     // Green Room: Noise cancellation toggles live WebRTC audio constraint.
     const noiseBox = page.getByRole("checkbox", { name: "Noise cancellation" });
-    await expect(noiseBox).toBeChecked();
+    const more = page.getByRole("button", { name: "More options" });
+    const videoSettings = page.getByRole("dialog", { name: "Settings" }).getByRole("button", { name: "Video", exact: true });
     await page.getByRole("button", { name: "Turn on microphone" }).click();
     await expect.poll(() => audioTracks(page).then((tracks) => tracks.filter((tr) => tr.state === "live").map((tr) => tr.noise))).toEqual([true]);
+    await more.click();
+    await expect(noiseBox).toBeChecked();
     await noiseBox.click();
     await expect(noiseBox).not.toBeChecked();
     await expect.poll(() => audioTracks(page).then((tracks) => tracks.filter((tr) => tr.state === "live").map((tr) => tr.noise))).toEqual([false]);
@@ -241,8 +244,10 @@ test("microphone noise suppression, studio sound, video lighting and appearance 
 
     // Green Room: Studio sound, video lighting adjustment & appearance touch-up.
     await page.getByTestId("studio-sound-toggle").check();
+    await videoSettings.click();
     await page.getByTestId("lighting-adjustment-toggle").check();
     await page.getByTestId("appearance-touchup-select").selectOption("smooth");
+    await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "Turn on camera" }).click();
     await expect(page.locator(".mg-video")).toHaveAttribute("data-lighting", "on");
     await expect(page.locator(".mg-video")).toHaveAttribute("data-appearance", "smooth");
@@ -250,9 +255,12 @@ test("microphone noise suppression, studio sound, video lighting and appearance 
 
     // Reload and confirm all preferences persisted via meet.preferences.get/update.
     await page.reload();
+    await more.click();
     await expect(page.getByTestId("studio-sound-toggle")).toBeChecked({ timeout: 8000 });
+    await videoSettings.click();
     await expect(page.getByTestId("lighting-adjustment-toggle")).toBeChecked();
     await expect(page.getByTestId("appearance-touchup-select")).toHaveValue("smooth");
+    await page.keyboard.press("Escape");
 
     // Join call: self tile preserves lighting/appearance; in-call Audio/Video menus open when media is configured,
     // and updating preferences persists across the call.

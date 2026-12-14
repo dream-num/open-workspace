@@ -145,8 +145,11 @@
 /* Green room (lobby) and post-call ended screen: 64px top bar + centered 740×416 preview and 340px join column. */
 .mg-page { display: flex; flex-direction: column; min-height: var(--ow-frame-height, 100dvh); background: var(--ow-color-content); }
 .mg-bar { display: flex; align-items: center; justify-content: space-between; height: var(--ow-control-height-64); padding-block: 8px; padding-inline: 20px 12px; }
-.mg { flex: 1; display: flex; align-items: center; justify-content: center; gap: 48px; width: min(1180px, 100%); margin-inline: auto; padding: 24px; flex-wrap: wrap; }
-.mg-preview { width: min(740px, 100%); }
+.mg { flex: 1; display: flex; align-items: center; align-content: center; justify-content: center; gap: 24px 48px; width: min(1176px, 100%); margin-inline: auto; padding: 24px; flex-wrap: wrap; }
+.mg-preview { container-type: inline-size; flex: 1 1 356px; min-width: 0; max-width: 740px; }
+@media (max-width: 800px) {
+  .mg { column-gap: 24px; }
+}
 .mg-video { position: relative; aspect-ratio: 16 / 9; overflow: hidden; border-radius: var(--ow-radius-16); background: var(--ow-color-preview-stage); box-shadow: var(--ow-elevation-control); }
 .mg-self { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
 .mg-off { display: grid; place-items: center; height: 100%; color: var(--ow-palette-neutral-0); font: 24px/32px var(--ow-font-family-display); }
@@ -156,19 +159,70 @@
 .mg-round:hover:not(:disabled) { background: color-mix(in srgb, var(--ow-palette-neutral-0) 18%, transparent); }
 .mg-round.off { border-color: var(--ow-color-error); background: var(--ow-color-error); }
 .mg-round.off:hover:not(:disabled) { background: var(--ow-color-error); }
-.mg-devices { display: flex; gap: 8px; margin-top: 16px; }
-.mg-devices label { display: flex; flex: 1; align-items: center; gap: 6px; min-width: 0; height: var(--ow-control-height-36); padding-inline: 12px 6px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-18); color: var(--ow-color-on-surface-variant); background: var(--ow-color-surface); transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing); }
-.mg-devices label:hover { background: var(--ow-color-state-hover); }
-.mg-devices select { flex: 1; min-width: 0; height: var(--ow-control-height-32); border: 0; outline: 0; box-shadow: none; background-color: transparent; color: var(--ow-color-on-surface); font-size: var(--ow-font-size-13); }
+/* The device choices and effects share a row until the preview is too narrow for readable labels. */
+.mg-devices { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: 16px; }
+.mg-devices :is(label, .mg-output, .mefx-open, .mg-access) {
+  display: flex; justify-content: center; align-items: center; gap: 6px; min-width: 0;
+  min-height: var(--ow-control-height-32); padding-inline: 12px 6px; border: 1px solid var(--ow-color-outline-variant);
+  border-radius: var(--ow-radius-16); color: var(--ow-color-on-surface-variant); background: var(--ow-color-surface);
+  font: var(--ow-font-weight-medium) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-body);
+}
+.mg-devices :is(.mefx-open, .mg-access) { padding-inline: 8px; }
+.mg-devices .mg-access { color: var(--ow-color-primary); }
+.mg-round:has(.mg-mic-level) { position: relative; }
+.mg-mic-level {
+  position: absolute; bottom: 5px; width: 26px; height: 3px; border-radius: var(--ow-radius-pill);
+  overflow: hidden; background: color-mix(in srgb, currentColor 28%, transparent);
+}
+.mg-mic-level span { display: block; height: 100%; background: currentColor; transform: scaleX(0); transform-origin: left; transition: transform 80ms linear; }
+.mg-test-icon { margin-inline: -8px -4px; }
+.mg-test-icon button {
+  display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%;
+  border: 0; padding: 0; background: transparent; color: inherit;
+}
+.mg-test-icon button:is(:hover, :disabled) { color: var(--ow-color-primary); background: var(--ow-color-primary-container); opacity: 1; }
+.mg-test-icon [role="alert"] {
+  position: absolute; z-index: 1; inset-inline-start: 0; top: 100%; width: min(260px, 50vw);
+  padding: 12px; margin: 4px 0; background: var(--ow-color-surface); color: var(--ow-color-error);
+  border-radius: var(--ow-radius-16); box-shadow: var(--ow-elevation-control);
+}
+.mg-speaker-test { margin-block: 12px; }
+.mg-speaker-test button {
+  display: inline-flex; align-items: center; gap: 8px; border-radius: var(--ow-radius-pill); padding-inline: 16px;
+  min-height: var(--ow-control-height-40); border: 1px solid var(--ow-color-outline-variant);
+  background: transparent; color: var(--ow-color-primary); font-weight: var(--ow-font-weight-medium);
+}
+.mg-speaker-test button:hover { background: var(--ow-color-state-hover); }
+.mg-speaker-test [role="alert"] { color: var(--ow-color-error); }
+.mg-devices :is(label, .mg-output, .mefx-open, .mg-access):hover { background: var(--ow-color-state-hover); }
+.mg-devices .mefx-open[aria-expanded=true] { background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
+.mg-devices :is(label, .mg-output):focus-within { outline: 2px solid var(--ow-color-primary); }
+/* A native single-line select reserves space for the arrow even for long OS device names. */
+.mg-devices select {
+  flex: 1; min-width: 0; height: 30px; padding-inline: 2px 22px; border: 0; outline: 0; box-shadow: none;
+  appearance: none; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  background: transparent; color: var(--ow-color-on-surface); font-size: var(--ow-font-size-13);
+}
+.mg-devices :is(label, .mg-output) { position: relative; }
+.mg-devices :is(label, .mg-output)::after {
+  content: ""; position: absolute; inset-inline-end: 12px; pointer-events: none;
+  border-inline: 4px solid transparent; border-top: 4px solid currentColor;
+}
 .mg-devices select:focus { border: 0; box-shadow: none; }
-.mg-side { display: flex; flex-direction: column; align-items: center; gap: 14px; width: 340px; text-align: center; }
+.mg-preview .mg-devices:has(select) { grid-template-columns: repeat(3, minmax(0, 1fr)) 202px; }
+@container (max-width: 609px) {
+  .mg-preview .mg-devices:has(select) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.mg-side { display: flex; flex-direction: column; align-items: center; gap: 14px; width: min(340px, 100%); text-align: center; overflow-wrap: anywhere; }
 .mg-side h1 { font: var(--ow-font-weight-regular) var(--ow-font-size-28)/var(--ow-font-line-36) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
 .mg-title { font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-body); }
 .mg-here { color: var(--ow-color-on-surface-variant); font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
 .mg-join { height: var(--ow-control-height-56); min-width: 246px; padding: 0 28px; border: 0; border-radius: var(--ow-radius-pill); background: var(--ow-color-primary); color: var(--ow-color-on-primary); font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-body) !important; transition: box-shadow var(--ow-motion-duration-short) var(--ow-motion-easing); }
 .mg-join:hover:not(:disabled) { box-shadow: var(--ow-elevation-control); }
-.mg-other { margin-top: 8px !important; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-14); }
-.mg-present { display: inline-flex; align-items: center; gap: 8px; height: var(--ow-control-height-40); padding: 0 18px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-pill); background: transparent; color: var(--ow-color-primary); font-weight: var(--ow-font-weight-medium) !important; }
+.mg-side .mg-other { display: inline-flex; align-items: center; gap: 8px; min-height: var(--ow-control-height-40); padding: 0 20px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-pill); background: transparent; color: var(--ow-color-primary); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
+.mg-side .mg-other:is(:hover, [aria-expanded=true]) { background: var(--ow-color-state-hover); }
+.mg-other[aria-expanded=true] svg { transform: rotate(180deg); }
+.mg-present-hint { display: block; max-width: min(240px, 65vw); margin-top: 4px; white-space: normal; color: var(--ow-color-on-surface-variant); font: var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); }
 .mg-wait, .me { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 20px; padding: 24px; text-align: center; }
 .mg-wait { min-height: 100dvh; }
 .mg-wait h1, .me h1 { font: var(--ow-font-weight-regular) var(--ow-font-size-36)/var(--ow-font-line-44) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
@@ -450,9 +504,10 @@
 .meet-phone .mh-list li { flex-wrap: wrap; gap: 8px 12px; }
 .meet-phone .mh-week { flex-wrap: wrap; gap: 4px; }
 .meet-phone .mg-bar { padding: 8px 12px; }
-.meet-phone .mg { flex-direction: column; gap: 24px; padding: 16px; }
+.meet-phone .mg { gap: 20px; padding: 16px; }
 .meet-phone .mg-side { width: 100%; }
-.meet-phone .mg-video { aspect-ratio: 3 / 4; }
+/* Leave room for wrapped media settings and Join within the space the shell gives us. */
+.meet-phone .mg-video { aspect-ratio: 3 / 4; max-height: clamp(164px, var(--ow-frame-height, 100dvh) - 390px, 42dvh); width: 100%; }
 .meet-phone .mc-top { height: 48px; padding: 4px 8px 0; }
 .meet-phone .mc-top button { width: 44px; height: 44px; }
 .meet-phone .mc-stage { padding: 8px 8px 0; }
@@ -724,15 +779,52 @@ audio.mr-player { background: transparent; }
 .mh-appoint { height: var(--ow-control-height-40); margin-top: 8px; padding: 0 24px; border: 0; border-radius: var(--ow-radius-20); background: var(--ow-color-primary); color: var(--ow-color-on-primary); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body) !important; }
 .mh-action:disabled, .mh-appoint:disabled, .mg-agent-start:disabled { background: var(--ow-color-surface-disabled); color: var(--ow-color-on-surface-disabled); border-color: transparent; }
 .mh-why { margin-top: 8px !important; font-size: var(--ow-font-size-12); }
-.mg-agent { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; color: var(--ow-color-on-surface); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
+/* Keep optional agent work below both columns, independent of the form that admits the participant. */
+.mg-options {
+  flex: 0 0 100%; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); align-items: center;
+  gap: 12px; padding: 14px 20px; border-radius: var(--ow-radius-16); background: var(--ow-color-surface-tonal);
+  overflow-wrap: anywhere; container-type: inline-size;
+}
+.mg-options:empty { display: none; }
+.mg-disclosure {
+  display: inline-flex; justify-content: center; align-items: center; gap: 8px;
+  min-height: var(--ow-control-height-40); padding-inline: 16px 12px; border-radius: var(--ow-radius-pill);
+  background: transparent; border: 1px solid var(--ow-color-outline-variant); color: var(--ow-color-primary);
+  font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body);
+}
+.mg-disclosure:hover { background: var(--ow-color-state-hover); }
+.mg-options > div { min-width: 0; }
+.mg-settings .mc-settings-tabs button:not([aria-current]):hover { background: var(--ow-color-state-hover); }
+.mg-settings .mg-net-head, .mg-settings .mg-net-item-row { flex-wrap: wrap; }
+.mg-settings .mc-settings-page { overflow-wrap: anywhere; }
+.mg-settings .meet-enhance-group { flex-direction: column; align-items: stretch; gap: 4px; margin-block: 8px 16px; }
+.mg-settings .meet-enhance-select label { flex-wrap: wrap; justify-content: space-between; width: 100%; }
+.mg-settings .meet-enhance-row label { font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
+@media (max-width: 809px) {
+  .mg-settings .mc-settings-tabs button { flex: none; width: auto; white-space: nowrap; }
+}
+@media (max-width: 619px) {
+  .mg-settings.mc-settings-dialog .mc-settings-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding: 6px 12px; }
+  .mg-settings.mc-settings-dialog .mc-settings-tabs button { font-size: var(--ow-font-size-13); padding: 4px; white-space: normal; height: auto; min-height: 40px; text-align: center; }
+  .mg-settings .mc-settings-tabs button:last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .mg-settings .mc-settings-tabs svg { display: none; }
+  .mg-settings .mc-settings-page { padding: 12px 16px; }
+}
+.mc-settings-page .mam-panel { margin: 0; padding: 0; border: 0; }
+.mc-settings-page .mam-field select { width: 100%; min-width: 0; }
+.mc-settings-page .mg-devices { margin: 0 0 12px; }
+.mc-settings-page .mg-devices label { min-height: 40px; }
+.mg-agent { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--ow-color-on-surface); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
 .mg-listening { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; max-width: 100%; padding: 8px 14px; border-radius: var(--ow-radius-16);
   background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); font: var(--ow-font-weight-medium) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-body); }
 .mg-agent-undo { height: var(--ow-control-height-32); padding: 0 12px; border: 0; border-radius: var(--ow-radius-16); background: transparent; color: var(--ow-color-primary); font-weight: var(--ow-font-weight-medium) !important; }
-.mg-agent-card { display: flex; align-items: center; gap: 12px; width: 322px; max-width: 100%; min-height: var(--ow-control-height-64); padding: 12px 16px; border-radius: var(--ow-radius-16); background: var(--ow-color-surface-tonal); text-align: start; }
+.mg-agent-card { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; text-align: start; }
+.mg-agent-card .mp-problem { flex-basis: 100%; }
+.mg-agent > span:not(.mh-mark, [role="alert"]) { flex: 1; }
 .mg-agent-text { display: flex; flex: 1; flex-direction: column; min-width: 0; }
 .mg-agent-text strong { font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); color: var(--ow-color-on-surface); }
 .mg-agent-text small { font: var(--ow-font-weight-regular) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); color: var(--ow-color-on-surface-variant); }
-.mg-agent-start { width: 80px; height: var(--ow-control-height-40); flex: none; border: 0; border-radius: var(--ow-radius-20); background: var(--ow-color-surface-container); color: var(--ow-color-primary); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body) !important; }
+.mg-agent-start { min-width: 80px; padding-inline: 12px; height: var(--ow-control-height-40); flex: none; border: 0; border-radius: var(--ow-radius-20); background: var(--ow-color-surface-container); color: var(--ow-color-primary); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body) !important; }
 
 /* Agenda pill & side panel (MA5; AGH-140 to AGH-147; docs/ui/meet.md). Uses design tokens from interfaces/google/tokens.css. */
 .mc-agenda-pill { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 4px 14px; max-width: 100%; border: 0; border-radius: var(--ow-radius-pill);
@@ -955,13 +1047,20 @@ audio.mr-player { background: transparent; }
 .mp-floor { flex: none; height: 32px; padding: 0 12px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-16); background: var(--ow-color-surface); color: var(--ow-color-primary); font: 500 12px/16px var(--ow-font-family-body); cursor: pointer; }
 .mp-floor[aria-pressed="true"] { border-color: transparent; background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); }
 .mp-floor:disabled { opacity: .45; cursor: not-allowed; }
-.mg-attending-list { width: 322px; max-width: 100%; padding: 10px 14px; border-radius: var(--ow-radius-12); background: var(--ow-color-surface-tonal); text-align: left; }
+.mg-attending-list { text-align: start; }
 .mg-attending-heading { display: block; margin-bottom: 6px; font: 500 12px/16px var(--ow-font-family-body); color: var(--ow-color-on-surface-variant); }
 .mg-attending-list ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
 .mg-attending-list li { display: flex; align-items: center; gap: 8px; font: 500 13px/18px var(--ow-font-family-body); color: var(--ow-color-on-surface); }
-.mg-attend-card { display: flex; flex-direction: column; gap: 10px; width: 322px; max-width: 100%; padding: 12px 16px; border-radius: var(--ow-radius-16); background: var(--ow-color-surface-tonal); text-align: left; box-sizing: border-box; }
-.mg-attend-head { display: flex; align-items: center; gap: 10px; }
-.mg-attend-form { display: flex; flex-direction: column; gap: 8px; }
+.mg-attend-card { display: flex; flex-direction: column; gap: 10px; text-align: start; }
+.mg-attend-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+@container (max-width: 700px) {
+  .mg-attend-head .mg-disclosure { flex-basis: 100%; grid-column: 1 / -1; }
+}
+@container (max-width: 440px) {
+  .mg-agent-card, .mg-attend-head, .mg-agent { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; }
+  .mg-options :is(.mg-agent-start, .mg-agent-undo, .mp-problem) { grid-column: 1 / -1; }
+}
+.mg-attend-form:not([hidden]) { display: flex; flex-direction: column; gap: 8px; }
 .mg-attend-label { display: flex; flex-direction: column; gap: 4px; font: 500 12px/16px var(--ow-font-family-body); color: var(--ow-color-on-surface); }
 .mg-attend-label textarea { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-8); background: var(--ow-color-surface); color: var(--ow-color-on-surface); font: 13px/18px var(--ow-font-family-body); resize: vertical; }
 .mg-agent-save { align-self: flex-end; height: 32px; padding: 0 14px; border: 0; border-radius: var(--ow-radius-16); background: var(--ow-color-primary); color: var(--ow-color-on-primary); font: 500 13px/18px var(--ow-font-family-body); cursor: pointer; }
@@ -982,7 +1081,6 @@ audio.mr-player { background: transparent; }
 .mh-attend-item-kind { padding: 1px 6px; border-radius: var(--ow-radius-4); background: var(--ow-color-surface-container); color: var(--ow-color-on-surface-variant); font: 500 11px/16px var(--ow-font-family-body); }
 
 /* BP27: Media enhancements, AI assistant panel, external invites, host delegation, auto-capture, recording quality. */
-.mg-enhancements { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 8px; }
 .meet-enhance-group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
 .meet-enhance-row label { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; font: 500 13px/18px var(--ow-font-family-body); color: var(--ow-color-on-surface); cursor: pointer; }
 .meet-enhance-select label { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; font: 500 13px/18px var(--ow-font-family-body); color: var(--ow-color-on-surface); }
@@ -1014,9 +1112,6 @@ audio.mr-player { background: transparent; }
 .mi-duration { font: 500 13px/18px var(--ow-font-family-body); color: var(--ow-color-on-surface-variant); margin: 6px 0; }
 
 /* BP43: In-page Meet lobby network check & relay-only toggle (GM3 tokens, logical CSS properties). */
-.mg-net { display: flex; flex-direction: column; align-items: center; gap: 10px; inline-size: 100%; }
-.mg-net-trigger { display: inline-flex; align-items: center; justify-content: center; gap: 8px; block-size: var(--ow-control-height-40); padding-inline: 18px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-20); background: var(--ow-color-surface); color: var(--ow-color-primary); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body) !important; }
-.mg-net-trigger:hover:not(:disabled) { background: var(--ow-color-primary-hover); }
 .mg-net-panel { display: flex; flex-direction: column; gap: 10px; inline-size: 100%; padding-block: 14px; padding-inline: 16px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface-tonal); text-align: start; }
 .mg-net-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .mg-net-head h2 { display: inline-flex; align-items: center; gap: 6px; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
@@ -1097,7 +1192,7 @@ body:has(> .mc-float) { margin: 0; background: var(--ow-color-preview-stage); }
 .mc-mini.floating .mc-mini-leave { background: var(--ow-color-error); color: var(--ow-palette-neutral-0); }
 
 /* Settings from More options (docs/ui/meet.md "Settings"): Google Meet's dialog, 800 × 650 with its tabs down the start
- * side, 248 × 48, the chosen one on the primary container with its end rounded. Only General is drawn. */
+ * side, 248 × 48, the chosen one on the primary container with its end rounded. The lobby also offers network checks and host settings. */
 .app-dialog.mc-settings-dialog { width: min(800px, calc(100vw - 32px)); height: min(650px, calc(100dvh - 32px)); padding: 0; border-radius: var(--ow-radius-8); display: flex; flex-direction: column; }
 .mc-settings-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 16px 16px 8px 24px; }
 .app-dialog .mc-settings-head h2 { margin: 0; font: var(--ow-font-weight-regular) var(--ow-font-size-22)/var(--ow-font-line-28) var(--ow-font-family-display); }

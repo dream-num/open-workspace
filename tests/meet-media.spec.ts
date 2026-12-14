@@ -93,9 +93,11 @@ test("two people see and hear each other, share a screen, and devices open only 
     await expect(host.getByRole("heading", { name: "Ready to join?" })).toBeVisible();
     expect(await captures(host), "loading the page opens no device").toEqual([]);
     // What the lobby does not build yet says so (RTC-057).
-    const present = host.getByRole("button", { name: "Present", exact: true });
+    await host.getByRole("button", { name: "Other ways to join" }).click();
+    const present = host.getByRole("menuitem", { name: /Present/ });
     await expect(present).toBeDisabled();
-    await expect(present).toHaveAttribute("title", "Join first: a screen is shared from the call's controls.");
+    await expect(present).toContainText("Join first: a screen is shared from the call's controls.");
+    await host.keyboard.press("Escape");
     await host.getByRole("button", { name: "Turn on microphone" }).click();
     await host.getByRole("button", { name: "Turn on camera" }).click();
     await expect(host.locator("video.mg-self")).toBeVisible();
@@ -111,6 +113,9 @@ test("two people see and hear each other, share a screen, and devices open only 
 
     // The member joins with everything off: nothing is asked of the browser, and the call is seen and heard.
     await visit(member, `#/meet/${meeting.code}`);
+    const speakers = member.getByRole("combobox", { name: "Speakers" });
+    await expect(speakers).toBeEnabled();
+    const [output] = await speakers.selectOption({ index: await speakers.locator("option").count() - 1 });
     await member.getByRole("button", { name: "Join now" }).click();
     await expect(member.getByTestId("tile")).toHaveCount(2);
     await live(member);
@@ -122,6 +127,8 @@ test("two people see and hear each other, share a screen, and devices open only 
     await incoming.evaluate(video => video.dispatchEvent(new Event("waiting")));
     await expect(incoming).toBeHidden();
     await hears(member);
+    await expect.poll(() => member.locator("audio").evaluateAll((players, id) =>
+      players.some(player => player instanceof HTMLAudioElement && player.sinkId === id && !player.paused), output)).toBe(true);
     await incoming.evaluate(video => video.dispatchEvent(new Event("playing")));
     await expect(incoming).toBeVisible();
     await plays(incoming);

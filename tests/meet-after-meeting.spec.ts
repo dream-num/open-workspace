@@ -48,7 +48,7 @@ async function createMember(host: Page, member: Page, origin: string, email: str
   return sess.principal.user.id;
 }
 
-test("MA9: minutes post-back review & Drive card, absent recap access control, and accepted-in-meeting pending to-do (HAT-61 to HAT-63)", async ({ browser }) => {
+test("MA9: minutes post-back review & Drive card, absent recap access control, and accepted-in-meeting pending to-do (HAT-61 to HAT-63)", async ({ browser }, info) => {
   test.setTimeout(240_000);
   const closing: (() => unknown)[] = [];
   const fakeContext = { after: (close: () => unknown) => { closing.push(close); } } as unknown as TestContext;
@@ -136,6 +136,8 @@ test("MA9: minutes post-back review & Drive card, absent recap access control, a
     // 4. Ada opens the meeting lobby in real Chrome and configures After-the-Meeting controls!
     await ada.goto(new URL(meeting.link, server.origin).href);
     const controls = ada.getByTestId("after-meeting-controls");
+    await ada.getByRole("button", { name: "More options" }).click();
+    await ada.getByRole("button", { name: "After the meeting" }).click();
     await expect(controls).toBeVisible({ timeout: 30_000 });
     await expect(ada.getByTestId("after-meeting-conversation").locator("option", { hasText: "Launch Space" })).toBeAttached({ timeout: 15_000 });
     await ada.getByTestId("after-meeting-conversation").selectOption(space.id);
@@ -150,6 +152,24 @@ test("MA9: minutes post-back review & Drive card, absent recap access control, a
       const latest = await call<{ meeting: { conversation?: { id: string }; postMinutes?: { reviewBeforePost?: boolean; share?: string } } }>(ada, server.origin, "meet.meeting.get", { meeting: meeting.id });
       return `${latest.meeting.conversation?.id}:${latest.meeting.postMinutes?.reviewBeforePost}:${latest.meeting.postMinutes?.share}`;
     }, { timeout: 15_000 }).toBe(`${space.id}:true:editor`);
+
+    // Invitees can prepare an update without submitting the join form.
+    await bob.goto(new URL(meeting.link, server.origin).href);
+    const prepare = bob.getByRole("button", { name: "Prepared update (optional)" });
+    const update = bob.getByTestId("lobby-agent-update");
+    await expect(prepare).toHaveAttribute("aria-expanded", "false");
+    await bob.getByRole("button", { name: "More options" }).click();
+    await expect(bob.getByRole("dialog", { name: "Settings" })).toBeVisible();
+    await expect(bob.getByRole("button", { name: "After the meeting" })).toHaveCount(0);
+    await bob.keyboard.press("Escape");
+    await prepare.click();
+    await update.fill("Ready for launch.");
+    await prepare.click();
+    await expect(update).toBeHidden();
+    await prepare.click();
+    await expect(update).toHaveValue("Ready for launch.");
+    await expect(bob.locator(".mg-side form")).toHaveCount(0);
+    await bob.goto("about:blank");
 
     // 5. Ada & Bob join the meeting (Dana & Erin stay absent), appoint Mochi, record agenda outcomes, and end the call.
     const adaJoined = await call<{ join: { call: { id: string } } }>(ada, server.origin, "meet.session.join", { code: meeting.code, clientKind: "page" });
@@ -194,8 +214,12 @@ test("MA9: minutes post-back review & Drive card, absent recap access control, a
     // 7. Ada sees the "Show me first" pending review card in Meet UI and clicks "Approve and post minutes"!
     await ada.reload();
     await expect(ada.getByTestId("minutes-pending-review")).toBeVisible({ timeout: 30_000 });
+    await expect(controls).toBeHidden();
+    await info.attach("lobby-review-pending", { body: await ada.screenshot({ fullPage: true }), contentType: "image/png" });
     await ada.getByTestId("approve-post-minutes").click();
     await expect(ada.getByTestId("minutes-posted")).toBeVisible({ timeout: 30_000 });
+
+    await info.attach("lobby-review-posted", { body: await ada.screenshot({ fullPage: true }), contentType: "image/png" });
 
     // 8. Ada opens the linked Chat conversation and verifies the minutes summary + Drive file card!
     await ada.getByTestId("minutes-posted").getByRole("link", { name: "Open conversation" }).click();

@@ -28,7 +28,8 @@ test("TRN-AT-02: administrator tests TURN relays in Admin and participant runs M
 
     await page.goto(`${server.origin}/#/meet/${meeting.code}`);
     await expect(page.getByRole("button", { name: "Join now" })).toBeVisible();
-    await page.getByTestId("meet-network-check-button").click();
+    await page.getByRole("button", { name: "More options" }).click();
+    await page.getByRole("button", { name: "Check network" }).click();
     const panel = page.getByTestId("meet-network-check-panel");
     await expect(panel).toBeVisible();
     await expect(page.getByTestId("meet-network-item-relay")).toContainText("Limited");
@@ -64,7 +65,8 @@ test("TRN-AT-02: administrator tests TURN relays in Admin and participant runs M
 
     // 3. Return to the Meet lobby, run Network check again, and toggle relay-only mode (iceTransportPolicy: "relay").
     await page.goto(`${server.origin}/#/meet/${meeting.code}`);
-    await page.getByTestId("meet-network-check-button").click();
+    await page.getByRole("button", { name: "More options" }).click();
+    await page.getByRole("button", { name: "Check network" }).click();
     await expect(page.getByTestId("meet-network-check-panel")).toBeVisible();
     await expect(page.getByTestId("meet-network-item-relay")).toContainText("TURN over TCP or TLS");
     const relayToggleAfter = page.getByTestId("meet-relay-only-toggle");

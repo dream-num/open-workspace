@@ -21,6 +21,8 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 ## Offers to others
 
+Chat and Copilot share the name limit and face schema in `agent-face.ts`. Chat accepts optional `displayName` and `face` on dedicated assistant appointments and updates (CA12).
+
 - Types with JSON Schemas, and a contract test kit other parts run against their implementations
 
 An act's optional `target` names the string input property holding its resource id. An act that creates inside a container targets the parent, and an act on the collection omits `target` and needs a grant on the resource kind. `capabilityActTargets` returns each selected act and resource kind with the id when the input supplies a nonempty string.

@@ -1,5 +1,8 @@
 import type { JsonSchema } from "./capability.ts";
 
+/** Shared by the personal agent and the dedicated assistant of a Chat space. */
+export const AGENT_NAME_MAX = 40;
+
 /** The workspace's set of shapes (decision 0061): the package's seven, then the gallery's sixteen. */
 export const agentShapes = [
   "controller", "barbell", "mug", "lightbulb", "chat-bubble", "sprout", "watering-can",

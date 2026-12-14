@@ -1,5 +1,5 @@
 import { agentDelegationSchema, type DelegatedAct } from "./agent-delegation.ts";
-import { agentFaceSchema, type AgentFace, type AgentOwnerBadge } from "./agent-face.ts";
+import { AGENT_NAME_MAX, agentFaceSchema, type AgentFace, type AgentOwnerBadge } from "./agent-face.ts";
 import type { CapabilityAct, CapabilityDefinition, JsonSchema } from "./capability.ts";
 import type { EventDefinition } from "./event.ts";
 import { activitySkillRefSchema, ROLE_INSTRUCTIONS_LIMIT, roleSkillSummarySchema, type ActivitySkillRef } from "./skills.ts";
@@ -232,6 +232,10 @@ const source = {
 /** How many files, folders and other sources a space's agent may be given. */
 export const SPACE_AGENT_SOURCES_MAX = 50;
 const sources = { type: "array", maxItems: SPACE_AGENT_SOURCES_MAX, items: source, description: "What it may use besides the space's own messages and files." } as const;
+const assistantIdentity = {
+  displayName: { type: "string", maxLength: AGENT_NAME_MAX, description: "Dedicated assistant only. Leave empty to restore its localized default name." },
+  face: agentFaceSchema,
+} as const;
 const tone = { type: "string", maxLength: 500, description: "The tone it writes in, in the managers' words." } as const;
 const skillInput = { type: "string", maxLength: 100, description: "Chosen organization managing skill id, or empty string to inherit the organization default or shipped Manage a space skill." } as const;
 const instructionsInput = { type: "string", maxLength: ROLE_INSTRUCTIONS_LIMIT, description: "Extra instructions added by the space's managers (instructions only; never widens what the agent may do)." } as const;
@@ -345,7 +349,7 @@ export const spaceAgentCapabilities = {
       properties: {
         conversation, agent: { ...id, description: "The id from offers.space or offers.organization. Omit for your own agent." },
         duration: { enum: ["P1D", "P7D", "P30D", "P90D", "until_revoked"], description: "How long it lasts: 90 days when left out, until revoked only where the organization allows it." },
-        duties, sources, tone, skill: skillInput, instructions: instructionsInput, contacts, rules, welcome, relatedSpaces, admitGroups, actRules,
+        ...assistantIdentity, duties, sources, tone, skill: skillInput, instructions: instructionsInput, contacts, rules, welcome, relatedSpaces, admitGroups, actRules,
       },
     },
     output: answer,
@@ -359,10 +363,10 @@ export const spaceAgentCapabilities = {
   },
   update: {
     ...all, ...inPerson, id: "chat.agent.update", kind: "command", effect: "write", idempotent: true, acts: manages,
-    description: "Changes a space agent's duties, sources, tone, managing skill, extra space instructions or renews its appointment, as a manager of the space. A source some members cannot open is kept and not used in public. Refused for a caller that names an agent. Name the revision read; a changed appointment is a conflict. Answers the space agent." + inPersonSentence,
+    description: "Changes a dedicated assistant's name or face, a space agent's duties, sources, tone, managing skill, extra space instructions or renews its appointment, as a manager of the space. A source some members cannot open is kept and not used in public. Refused for a caller that names an agent. Name the revision read; a changed appointment is a conflict. Answers the space agent." + inPersonSentence,
     input: {
       type: "object", required: ["conversation", "revision"], additionalProperties: false,
-      properties: { conversation, revision, duties, sources, tone, skill: skillInput, instructions: instructionsInput, contacts, rules, welcome, relatedSpaces, admitGroups, actRules, duration: { enum: ["P1D", "P7D", "P30D", "P90D", "until_revoked"], description: "Renews the appointment for this long from now." } },
+      properties: { conversation, revision, ...assistantIdentity, duties, sources, tone, skill: skillInput, instructions: instructionsInput, contacts, rules, welcome, relatedSpaces, admitGroups, actRules, duration: { enum: ["P1D", "P7D", "P30D", "P90D", "until_revoked"], description: "Renews the appointment for this long from now." } },
     },
     output: answer,
   },

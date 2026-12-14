@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { fileURLToPath } from "node:url";
 import { loadLicense, saveLicense } from "./bin/license.mjs";
 import { installWindowsMsi, manageService, serviceDefinition } from "./bin/service.mjs";
 
@@ -186,4 +187,89 @@ test("the Windows CLI hands one local MSI to Windows Installer and reports a req
   const fail = (code: number) => async () => { throw Object.assign(new Error("Installer refused"), { code }); };
   assert.equal(await installWindowsMsi(path, { ...host, run: fail(3010) }), true);
   await assert.rejects(installWindowsMsi(path, { ...host, run: fail(1603) }), { code: 1603 });
+});
+
+test("packaged ows entrypoint handles unified help, version, subcommand help, and clean exit-2 usage errors", async () => {
+  const entry = fileURLToPath(new URL("./bin/open-workspace.mjs", import.meta.url));
+  const runBin = (...args: string[]) => new Promise<{ code: number; out: string; err: string }>((resolveRun) => {
+    const child = spawn(process.execPath, [entry, ...args], {
+      env: { ...process.env, WORKSPACE_SERVER: "http://127.0.0.1:1" },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let out = "", err = "";
+    child.stdout.on("data", chunk => { out += String(chunk); });
+    child.stderr.on("data", chunk => { err += String(chunk); });
+    child.once("close", code => resolveRun({ code: code ?? 1, out, err }));
+  });
+
+  // Top-level help (--help, -h, help) all show unified server + client help.
+  for (const args of [["--help"], ["-h"], ["help"]]) {
+    const r = await runBin(...args);
+    assert.equal(r.code, 0, `${args.join(" ")}: ${r.err}`);
+    assert.match(r.out, /Open Workspace CLI \(ows\)/);
+    assert.match(r.out, /ows start /);
+    assert.match(r.out, /ows login /);
+  }
+
+  // Version flags return version cleanly.
+  for (const args of [["--version"], ["-v"], ["version"]]) {
+    const r = await runBin(...args);
+    assert.equal(r.code, 0, `${args.join(" ")}: ${r.err}`);
+    assert.match(r.out.trim(), /^ows \d+\.\d+\.\d+/);
+  }
+  const versionJson = await runBin("version", "--json");
+  assert.equal(versionJson.code, 0, versionJson.err);
+  assert.equal(JSON.parse(versionJson.out).name, "ows");
+
+  // Subcommand help works cleanly with exit 0 and zero stack traces.
+  for (const args of [
+    ["start", "--help"],
+    ["help", "start"],
+    ["admin", "first", "--help"],
+    ["https", "init", "--help"],
+    ["https", "renew", "--help"],
+    ["https", "export", "--help"],
+    ["https", "enroll", "--help"],
+    ["firewall", "--help"],
+    ["firewall", "show", "--help"],
+    ["firewall", "watch", "--help"],
+    ["license", "set", "--help"],
+    ["service", "--help"],
+    ["service", "install", "--help"],
+    ["add", "--help"],
+    ["add", "mail", "--help"],
+    ["add", "chat", "--help"],
+    ["add", "media", "--help"],
+    ["cluster", "--help"],
+    ["cluster", "enable", "--help"],
+    ["cluster", "status", "--help"],
+    ["status", "--help"],
+    ["init", "--help"],
+    ["token", "--help"],
+    ["join", "--help"],
+    ["leave", "--help"],
+    ["node", "--help"],
+    ["lb", "--help"],
+  ]) {
+    const r = await runBin(...args);
+    assert.equal(r.code, 0, `${args.join(" ")}: ${r.err}`);
+    assert.match(r.out, /^Usage: ows /m, args.join(" "));
+    assert.equal(r.err, "", args.join(" "));
+  }
+
+  // Usage errors exit 2 with clean one-line messages and no Node stack trace.
+  for (const args of [
+    ["admin", "first"],
+    ["https", "init"],
+    ["https", "export"],
+    ["https", "enroll"],
+    ["service"],
+    ["add"],
+    ["add", "mail"],
+    ["start", "--bogus-option"],
+  ]) {
+    const r = await runBin(...args);
+    assert.equal(r.code, 2, `expected exit 2 for "${args.join(" ")}", got ${r.code}: ${r.err}`);
+    assert.doesNotMatch(r.err, /^\s+at /m, `unexpected stack trace for "${args.join(" ")}"`);
+  }
 });

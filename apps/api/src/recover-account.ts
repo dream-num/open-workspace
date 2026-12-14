@@ -45,9 +45,31 @@ export async function recoverAccount(config: Config, address: string, now = Date
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    const address = process.argv[2];
-    if (!address) throw new Refused("Name the address of the account to recover: recover-account.ts ada@example.com");
-    console.log(await recoverAccount(readConfig(), address));
+    const argv = process.argv.slice(2);
+    if (argv.includes("--help") || argv.includes("-h")) {
+      console.log("Usage: pnpm account:recover <email> [--data <directory>]\n       pnpm ows account recover <email> [--data <directory>]\n\nPrint a one-time 24-hour recovery link for an owner or deployment administrator account (WORKSPACE_AUTH=accounts).");
+      process.exit(0);
+    }
+    const env = { ...process.env };
+    const rest: string[] = [];
+    for (let i = 0; i < argv.length; i++) {
+      const arg = argv[i]!;
+      if (arg === "--data") {
+        const value = argv[++i];
+        if (!value || value.startsWith("-")) throw new Refused("--data needs a directory path.");
+        env.WORKSPACE_DATA = resolve(value);
+      } else if (arg.startsWith("--data=")) {
+        const value = arg.slice("--data=".length);
+        if (!value) throw new Refused("--data needs a directory path.");
+        env.WORKSPACE_DATA = resolve(value);
+      } else if (arg.startsWith("-")) {
+        throw new Refused(`Unknown option: ${arg}. Run pnpm account:recover --help for usage.`);
+      } else {
+        rest.push(arg);
+      }
+    }
+    if (rest.length !== 1) throw new Refused("Name the address of the account to recover: pnpm account:recover ada@example.com");
+    console.log(await recoverAccount(readConfig(env), rest[0]!));
   } catch (error) {
     // The database's address may hold a password, so only the reason is printed.
     console.error(error instanceof Error ? error.message : String(error));

@@ -52,6 +52,10 @@ export async function moveBytes(area: string, source: BlobStorage, target: BlobS
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  if (process.argv.slice(2).some((arg) => arg === "--help" || arg === "-h")) {
+    console.log("Usage: WORKSPACE_STORAGE=s3 WORKSPACE_S3_BUCKET=<bucket> pnpm storage:move\n\nCopy and verify local file blobs from WORKSPACE_DATA (default .data) into the configured S3-compatible object store.");
+    process.exit(0);
+  }
   try {
     const config = readConfig();
     if (config.storage.kind !== "s3") throw new Error("Set WORKSPACE_STORAGE=s3 and configure the destination bucket.");

@@ -2,6 +2,10 @@ import { openBlobStores } from "@open-workspace/connector-storage";
 import { moveToPostgres } from "@open-workspace/database/tools/move";
 import { readConfig } from "@open-workspace/server-core/config";
 
+if (process.argv.slice(2).some((arg) => arg === "--help" || arg === "-h")) {
+  console.log("Usage: WORKSPACE_DATABASE_URL=postgres://user:pass@host:5432/db pnpm db:move\n\nMove a stopped SQLite workspace database (from WORKSPACE_DATA, default .data) into an empty PostgreSQL database.");
+  process.exit(0);
+}
 try {
   const config = readConfig();
   if (!config.databaseUrl) throw new Error("Set WORKSPACE_DATABASE_URL to the empty PostgreSQL database to move into.");

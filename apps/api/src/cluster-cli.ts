@@ -56,6 +56,83 @@ const standard: Terminal = { out: (line) => process.stdout.write(`${line}\n`), e
 
 export class Usage extends Error {}
 
+const wantsHelp = (args: string[]) => args.includes("--help") || args.includes("-h");
+
+const clusterHelp: Record<string, string> = {
+  cluster: `Usage: ows cluster enable --database postgres://… --objects s3://… --bus redis://… [--url <url>] [--address <host:port>] [--name <name>] [--check]
+       ows cluster status [--data <directory>]
+
+Enable multi-machine clustering from a stopped single-machine installation, or inspect cluster status.`,
+  "cluster enable": `Usage: ows cluster enable --database postgres://… --objects s3://… --bus redis://… [--url <url>] [--address <host:port>] [--name <name>] [--check]
+
+Migrate a stopped single-machine installation onto shared PostgreSQL, S3-compatible object storage, and Redis/Valkey, and register this machine as the first cluster node.
+
+Options:
+  --database <url>       Target PostgreSQL connection URL
+  --objects <url>        Target S3 URL (s3://[key:secret@]bucket[/prefix][?endpoint=…])
+  --bus <url>            Target Redis/Valkey URL (redis://… or rediss://…)
+  --url <url>            Public workspace URL
+  --address <host:port>  Internal cluster control address for this machine
+  --name <name>          Display name for this machine
+  --check                Verify connectivity to target stores without changing data`,
+  init: `Usage: ows init --url <url> [--address <host:port>] [--name <name>]
+
+Initialize this machine as the first member of a cluster (requires shared PostgreSQL and S3 storage).`,
+  token: `Usage: ows token create --roles <roles> [--expires 1h] [--uses 1] [--note <text>]
+       ows token list
+       ows token revoke <id>
+
+Create, list, or revoke cluster join tokens (owj_…).`,
+  "token create": `Usage: ows token create --roles <roles> [--expires 1h] [--uses 1] [--note <text>]
+
+Create a cluster join token (shown once).
+
+Options:
+  --roles <roles>    Comma-separated roles from: api, collab, worker, gateway, media, recorder, speech, llm, chat, search
+  --expires <dur>    Lifetime such as 30m, 1h, or 2d
+  --uses <count>     Maximum number of machines that may join with this token (default: 1)
+  --note <text>      Optional operator note`,
+  "token list": `Usage: ows token list
+
+List cluster join tokens and their remaining uses and expiration.`,
+  "token revoke": `Usage: ows token revoke <id>
+
+Revoke an unused cluster join token by id.`,
+  join: `Usage: ows join <cluster-url> --token <owj_…> --roles <roles> [--name <name>] [--address <host:port>] [--data <directory>]
+
+Join this machine to an existing Open Workspace cluster using a join token.`,
+  leave: `Usage: ows leave
+
+Drain and remove this machine from its cluster cleanly.`,
+  node: `Usage: ows node remove <id>
+
+Remove a machine from the cluster roster and release its held queue tasks.`,
+  "node remove": `Usage: ows node remove <id>
+
+Remove a machine from the cluster roster by node id.`,
+  status: `Usage: ows status [--data <directory>]
+       ows cluster status [--data <directory>]
+
+Show the cluster id, version, stores, and every joined machine's roles, address, and reachability.`,
+  lb: `Usage: ows lb nginx|haproxy [--listen 80] [--out <file> [--watch] [--reload <command>] [--every 5]]
+
+Generate (or continuously update) an nginx or HAProxy load-balancer configuration from the live cluster roster.`,
+  "upgrade check": `Usage: ows upgrade check
+
+Check whether this cluster member may be upgraded now (every other member active and serving).`,
+};
+
+export async function runCluster(args: string[], env: NodeJS.ProcessEnv = process.env, terminal: Terminal = standard): Promise<number> {
+  try {
+    return await runClusterInner(args, env, terminal);
+  } catch (error) {
+    if (error instanceof Error && (error as NodeJS.ErrnoException).code?.startsWith("ERR_PARSE_ARGS_")) {
+      throw new Usage(error.message);
+    }
+    throw error;
+  }
+}
+
 const features = () => installed.filter((module) => !module.manifest.testing).map((module) => module.manifest.id);
 const operator = (): ExecutionContext => ({
   workspace: "default", actor: { id: `operator@${hostname()}`, name: `The operator of ${hostname()}`, kind: "system" }, scopes: ["read", "write", "admin"],
@@ -253,10 +330,11 @@ export async function localServiceMembership(config: Config, role: LocalRole, or
   };
 }
 
-export async function runCluster(args: string[], env: NodeJS.ProcessEnv = process.env, terminal: Terminal = standard): Promise<number> {
+async function runClusterInner(args: string[], env: NodeJS.ProcessEnv = process.env, terminal: Terminal = standard): Promise<number> {
   const [command, ...rest] = args;
   const config = () => readConfig(env);
   if (command === "join") {
+    if (wantsHelp(rest)) { terminal.out(clusterHelp.join); return 0; }
     const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: {
       token: { type: "string" }, roles: { type: "string" }, name: { type: "string" }, address: { type: "string" }, data: { type: "string" },
     } });
@@ -273,6 +351,7 @@ export async function runCluster(args: string[], env: NodeJS.ProcessEnv = proces
     return 0;
   }
   if (command === "leave") {
+    if (wantsHelp(rest)) { terminal.out(clusterHelp.leave); return 0; }
     const settings = config();
     const node = settings.node;
     if (!node) throw new Usage("This machine is not in a cluster.");
@@ -295,7 +374,12 @@ export async function runCluster(args: string[], env: NodeJS.ProcessEnv = proces
     return 0;
   }
 
+  if (command === "cluster" && (rest.length === 0 || (rest[0] !== "enable" && rest[0] !== "status" && wantsHelp(rest)))) {
+    if (wantsHelp(rest)) { terminal.out(clusterHelp.cluster); return 0; }
+    throw new Usage(clusterHelp.cluster);
+  }
   if (command === "cluster" && rest[0] === "enable") {
+    if (wantsHelp(rest.slice(1))) { terminal.out(clusterHelp["cluster enable"]); return 0; }
     const { values } = parseArgs({ args: rest.slice(1), options: {
       database: { type: "string" }, objects: { type: "string" }, bus: { type: "string" }, url: { type: "string" }, address: { type: "string" }, name: { type: "string" }, check: { type: "boolean" },
     } });
@@ -325,6 +409,7 @@ export async function runCluster(args: string[], env: NodeJS.ProcessEnv = proces
     try { return await work(opened.cluster, settings); } finally { await opened.close(); }
   };
   if (command === "init") {
+    if (wantsHelp(rest)) { terminal.out(clusterHelp.init); return 0; }
     const { values } = parseArgs({ args: rest, options: { url: { type: "string" }, address: { type: "string" }, name: { type: "string" } } });
     return await local(async (cluster, settings) => {
       if (settings.node) throw new Usage(`This machine is in cluster ${settings.node.cluster} already.`);
@@ -345,7 +430,12 @@ export async function runCluster(args: string[], env: NodeJS.ProcessEnv = proces
       return 0;
     });
   }
+  if (command === "token" && (rest.length === 0 || (!["create", "list", "revoke"].includes(rest[0]!) && wantsHelp(rest)))) {
+    if (wantsHelp(rest)) { terminal.out(clusterHelp.token); return 0; }
+    throw new Usage(clusterHelp.token);
+  }
   if (command === "token" && rest[0] === "create") {
+    if (wantsHelp(rest.slice(1))) { terminal.out(clusterHelp["token create"]); return 0; }
     const { values } = parseArgs({ args: rest.slice(1), options: { roles: { type: "string" }, expires: { type: "string" }, uses: { type: "string" }, note: { type: "string" } } });
     return await local(async (cluster) => {
       const made = await cluster.createToken(operator(), { roles: roles(values.roles), expiresInMinutes: minutes(values.expires), uses: values.uses ? Number(values.uses) : undefined, note: values.note });
@@ -355,9 +445,10 @@ export async function runCluster(args: string[], env: NodeJS.ProcessEnv = proces
     });
   }
   if (command === "token" && (rest[0] === "list" || rest[0] === "revoke")) {
+    if (wantsHelp(rest.slice(1))) { terminal.out(clusterHelp[`token ${rest[0]}`]); return 0; }
     return await local(async (cluster) => {
       if (rest[0] === "revoke") {
-        if (!rest[1]) throw new Usage("ows token revoke <id>");
+        if (!rest[1] || rest[1].startsWith("-")) throw new Usage("ows token revoke <id>");
         const revoked = await cluster.revokeToken(operator(), rest[1]);
         terminal.out(`Token ${revoked.id} is revoked.`);
         return 0;
@@ -366,15 +457,22 @@ export async function runCluster(args: string[], env: NodeJS.ProcessEnv = proces
       return 0;
     });
   }
+  if (command === "node" && (rest.length === 0 || (rest[0] !== "remove" && wantsHelp(rest)))) {
+    if (wantsHelp(rest)) { terminal.out(clusterHelp.node); return 0; }
+    throw new Usage(clusterHelp.node);
+  }
   if (command === "node" && rest[0] === "remove") {
-    if (!rest[1]) throw new Usage("ows node remove <id>");
+    if (wantsHelp(rest.slice(1))) { terminal.out(clusterHelp["node remove"]); return 0; }
+    if (!rest[1] || rest[1].startsWith("-")) throw new Usage("ows node remove <id>");
     return await local(async (cluster) => {
       const removed = await cluster.remove(operator(), rest[1]);
       terminal.out(`${removed.name} (${removed.id}) is removed: the others refuse it, and what it held went back to the queues.`);
       return 0;
     });
   }
-  if (command === "status") {
+  if (command === "status" || (command === "cluster" && rest[0] === "status")) {
+    const statusArgs = command === "cluster" ? rest.slice(1) : rest;
+    if (wantsHelp(statusArgs)) { terminal.out(clusterHelp.status); return 0; }
     return await local(async (cluster, settings) => {
       const view = await cluster.view();
       terminal.out(`Cluster ${view.id}, version ${view.version}, ${view.features.length} features; stores ${view.stores.database} and ${view.stores.objects}${view.stores.shared ? "" : " (one machine)"}.`);
@@ -387,6 +485,7 @@ export async function runCluster(args: string[], env: NodeJS.ProcessEnv = proces
     });
   }
   if (command === "upgrade" && rest[0] === "check") {
+    if (wantsHelp(rest.slice(1))) { terminal.out(clusterHelp["upgrade check"]); return 0; }
     const settings = config();
     if (!settings.node) throw new Usage("This machine is not in a cluster: ows upgrade upgrades it alone.");
     const opened = await openCluster(settings);
@@ -404,6 +503,7 @@ export async function runCluster(args: string[], env: NodeJS.ProcessEnv = proces
     } finally { await opened.close(); }
   }
   if (command === "lb") {
+    if (wantsHelp(rest)) { terminal.out(clusterHelp.lb); return 0; }
     const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: {
       listen: { type: "string" }, out: { type: "string" }, watch: { type: "boolean" }, reload: { type: "string" }, every: { type: "string" },
     } });
@@ -437,7 +537,7 @@ export async function runCluster(args: string[], env: NodeJS.ProcessEnv = proces
       }
     } finally { await opened.close(); }
   }
-  throw new Usage(`Unknown command ${[command, ...rest.slice(0, 1)].filter(Boolean).join(" ")}. The cluster's are cluster enable, init, token create|list|revoke, join, leave, node remove, status, lb and upgrade check.`);
+  throw new Usage(`Unknown command ${[command, ...rest.slice(0, 1)].filter(Boolean).join(" ")}. The cluster's are cluster enable, cluster status, init, token create|list|revoke, join, leave, node remove, status, lb and upgrade check.`);
 }
 
 /** Runs the operator's command that reloads their load balancer, as their shell would. */

@@ -141,6 +141,10 @@ Migration 240 gives each platform and external installation id one address. A de
 
 Migration 241 stores the installation's app name, first verified request time, revocation reason and revocation time. It stores one link per organization, platform, speaker team and speaker user. An active link cannot be reassigned. Revocation permits a later confirmation to create a new link. The address table stores a SHA-256 token digest with its organization, speaker and expiry. The existing account recovery links identify a workspace user or email and cannot bind an outside speaker. Preview reads the address. Confirmation takes it conditionally and creates the link inside the same identity transaction. Both tables move with the installation.
 
+## Chat thread navigation (CA11)
+
+Room activity probes the nonempty thread range in the timeline index and checks for an eligible root. The page query groups visible replies before applying the exclusive position boundary, so a busy thread cannot reappear through an older reply. Both queries apply the member's personal floor and expiry to both sides. The same visibility predicate serves the PostgreSQL activity batch.
+
 ## Open
 
 - On Windows with Node 24.14.1 and `libsql` 0.5.29, preparing even one statement keeps the database file locked after `close()`. With WAL enabled, the `-wal` and `-shm` files are held too. The four Univer 1.6.0 SQLite adapters (core, history, comments and files) each also keep their own file locked after `await adapter.dispose()`, even when opened and disposed in isolation. A closed server can therefore leave both `workspace.sqlite` and `collaboration.sqlite` held until the process exits. Tests close the resources they own and defer removal of a locked directory on Windows. Run these eight lines with Node on Windows to reproduce the driver lock. Omitting the `prepare` call makes the unlink succeed.

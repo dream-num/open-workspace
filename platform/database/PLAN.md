@@ -164,3 +164,7 @@ Migration 245 stores the operation and task of a consumed item. Migration 246 re
 
 - [x] Recheck spent acts under their root task across worker and database connections.
 - [x] Run grant item scenarios in the native test process with shared fixture cleanup on SQLite and PostgreSQL.
+
+## Chat thread navigation (CA11)
+
+- [x] Verify room visibility, latest-reply paging, personal read and follow filters and resolution with the shared Chat repository tests.

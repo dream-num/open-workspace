@@ -1,0 +1,42 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { setImmediate as flush } from "node:timers/promises";
+import { createEvents } from "./events/bus.ts";
+import { memoryOutbox } from "./events/repository.ts";
+import { memoryTasks } from "./tasks/memory.ts";
+import { createTasks } from "./tasks/queue.ts";
+import { startWorker } from "./worker.ts";
+
+test("W14: a slow outbox poll does not accumulate overdue rounds and recovers after failure", async t => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const tasks = createTasks({ repository: memoryTasks() });
+  const outbox = memoryOutbox();
+  let calls = 0, errors = 0;
+  const events = createEvents({ tasks, outbox: {
+    ...outbox, async undispatched(limit) {
+      calls++;
+      if (calls === 1) {
+        await flush();
+        throw Error("Temporary storage failure");
+      }
+      return outbox.undispatched(limit);
+    },
+  } });
+  const worker = startWorker({ tasks, events, intervalMs: 100, onError: () => { errors++; } });
+  try {
+    t.mock.timers.tick(100);
+    await flush();
+    t.mock.timers.tick(1000);
+    await flush();
+    await flush();
+    assert.equal(calls, 1);
+    assert.equal(errors, 1);
+    t.mock.timers.tick(100);
+    await flush();
+    assert.equal(calls, 2);
+    await worker.round();
+    assert.equal(calls, 3);
+  } finally {
+    await worker.stop();
+  }
+});

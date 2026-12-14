@@ -37,8 +37,13 @@ export function startWorker(options: {
     await tasks.tick();
   }
   let running: Promise<void> = Promise.resolve();
+  let polling = false;
   // The tasks keep their own passes (tasks.start); the loop hands events on, which become tasks.
   const timer = setInterval(() => {
+    // Waiting on storage must not accumulate an unbounded chain of overdue polls.
+    // Explicit rounds stay serialized with the current pass.
+    if (polling || stopped) return;
+    polling = true;
     running = running.then(async () => {
       if (stopped) return;
       if (await events.dispatch()) await tasks.tick();
@@ -47,7 +52,7 @@ export function startWorker(options: {
         await options.idempotency?.sweep(now());
         await options.purge?.(now());
       }
-    }).catch((error: unknown) => options.onError?.(error));
+    }).catch((error: unknown) => options.onError?.(error)).finally(() => { polling = false; });
   }, options.intervalMs);
   if (!options.keepAlive) timer.unref();
   tasks.start(options.intervalMs);

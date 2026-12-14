@@ -341,13 +341,17 @@ async function trial(url: string, data: Awaited<ReturnType<typeof seedEnterprise
   }
 }
 
-export async function workdayTrial(url: string, sessions: Session[], options: WorkdayOptions, pool: number, bus = "memory") {
+export async function workdayTrial(url: string, sessions: Session[], options: WorkdayOptions, pool: number, bus = "memory",
+  placement: { primary?: () => Promise<Node>; secondWorker?: boolean } = {}) {
   const directory = await mkdtemp(join(tmpdir(), "enterprise-workday-"));
   const nodes: Node[] = [];
   try {
     const started = performance.now();
     for (let i = 0; i < (bus === "memory" ? 1 : 2); i++) {
-      nodes.push(await startNode(url, join(directory, String(i)), pool, { worker: i === 0, bus }));
+      const worker = i === 0 || !!placement.secondWorker;
+      nodes.push(i === 0 && placement.primary
+        ? await placement.primary()
+        : await startNode(url, join(directory, String(i)), pool, { worker, bus }));
     }
     console.log(JSON.stringify({ nodes: nodes.length, pool, readyMs: Math.round(performance.now() - started) }));
     await runWorkday(options, nodes, sessions, {

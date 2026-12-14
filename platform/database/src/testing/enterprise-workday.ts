@@ -7,11 +7,18 @@ export async function workdayQueues(url: string) {
   const client = new pg.Client({ connectionString: url });
   await client.connect();
   try {
-    const { rows } = await client.query<{ queue: string; state: string; count: number }>(`
-      SELECT queue,state,count(*)::int AS count FROM tasks WHERE queue IN ('events','knowledge.index')
+    const { rows } = await client.query<{ queue: string; state: string; count: number; oldest_ms: number | null }>(`
+      SELECT queue,state,count(*)::int AS count,
+        CASE WHEN state IN ('queued','waiting','retrying','running')
+          THEN greatest(0,extract(epoch FROM now()) * 1000 - min(created_at))::int END AS oldest_ms
+      FROM tasks WHERE queue IN ('events','knowledge.index')
       GROUP BY queue,state
       UNION ALL
-      SELECT 'outbox','undispatched',count(*)::int FROM outbox WHERE dispatched_at IS NULL
+      SELECT 'outbox','undispatched',count(*)::int,
+        CASE WHEN count(*) > 0 THEN greatest(0,extract(epoch FROM now()) * 1000 - min(created_at))::int END
+      FROM outbox WHERE dispatched_at IS NULL
+      UNION ALL
+      SELECT 'outbox','dispatched',count(*)::int,NULL FROM outbox WHERE dispatched_at IS NOT NULL
       ORDER BY queue,state`);
     return rows;
   } finally {

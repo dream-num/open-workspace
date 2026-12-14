@@ -70,6 +70,12 @@ Known upstream SDK notes (Univer 1.6.0): `@univerjs/ui` (`DesktopBeforeCloseServ
 - **Trash.** A folder in Trash hides what is inside it. Restoring brings it back. Deleting for good asks first, and removes the entry and the content.
 - **Feedback.** An empty folder, a search without results, an unavailable file and a failed save each say what happened. Success is shown after storage has confirmed.
 
+### Navigation feedback
+
+When navigation waits for an app or file view to load, the workspace keeps the current page in place. After 250 ms a 2 px indeterminate bar appears at the top edge without moving the header. The bar follows the reading direction, stays still with reduced motion and fades out over the pack's short duration. It uses the primary color on the page and the foreground color of the Slack top bar where present. These are workspace design choices for both packs. The bar covers route loading only. Editors still report their own initialization and save states.
+
+The Apps menu keeps its artwork between openings on the same page. Closing it returns keyboard focus and suspends its subscriptions. Reopening refreshes optional entries and counts. See [the navigation tests](../../tests/workspace-navigation.spec.ts).
+
 ## Editors
 
 The seven editors share a title bar (product icon, file name, star, move, save state; version history, comments, Share and the account picture on the right), a menu bar and a toolbar. Format commands act on the selection and controls show its state. An action that is unavailable says why.

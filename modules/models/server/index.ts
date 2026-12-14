@@ -47,6 +47,7 @@ import { TASKS } from "@open-workspace/server-core/tasks";
 import { SETUP, SETUP_PROBES } from "@open-workspace/server-core/setup";
 import { deriveSteps, setupCapabilitiesOf, setupSteps } from "./setup.ts";
 import { modelCapabilitiesOf, modelEvents } from "./admin.ts";
+import { macProxy } from "./mac-proxy.ts";
 import { modelNetwork } from "./network.ts";
 import { createCalls, type DeclaredUse } from "./calls.ts";
 import { createFeatures, declaredFeatures, featureEvents, featureSettings } from "./features.ts";
@@ -313,7 +314,7 @@ export const models: ServerModule = {
       ...(now ? { now } : {}),
     });
     services.provide(AI_DISCLOSURE_PORT, disclosure.port);
-    const network = modelNetwork(config.modelNetwork?.());
+    const network = modelNetwork(config.modelNetwork?.(), macProxy);
     const learning = createLearningService({
       network,
       repository: learningRepo,

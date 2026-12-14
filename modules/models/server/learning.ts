@@ -2678,7 +2678,7 @@ export function createLearningService(options: LearningServiceOptions): Learning
         if (!preset || !address) throw invalid(`Connection ${connection.name} has no address.`);
         const key = connection.keyRef ? await secrets.read(connection.keyRef) : undefined;
         if (connection.limits.route && !options.network) throw invalid("The model network route is unavailable.");
-        const provider = providerFor({ transport: options.network?.transport(connection, address), preset: preset.id, family: preset.family, address, ...(key ? { key } : {}) });
+        const provider = providerFor({ transport: await options.network?.transport(connection, address), preset: preset.id, family: preset.family, address, ...(key ? { key } : {}) });
         const ans = await provider.generate(ref.model, { messages, temperature: 0 }, signal);
         return ans.text;
       };

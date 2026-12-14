@@ -23,15 +23,17 @@ An administrator can set a monthly dollar limit per person for autonomous work a
 
 ## Per-connection network routes
 
-Deployment administrators can select **Network route** when adding or editing a connection in Admin → Apps → AI models → Connections. Save and test each route to compare the time to list models during the current visit. This measures catalog access, not generation or speech latency.
+Deployment administrators can select **Proxy settings** when adding or editing a connection in Admin → Apps → AI models → Connections. Save and test each route to compare the time to list models during the current visit. This measures catalog access, not generation or speech latency.
 
-**Server default** preserves the existing runtime behavior. **Direct connection** uses an isolated dispatcher even when Node was started with an environment proxy. **System proxy** uses the server's HTTPS proxy (falling back to its HTTP proxy) and honors NO_PROXY. It appears only when configured. The operator can also supply named routes to every API and worker process. For example, a local proxy on the server can be configured in the deployment's private environment.
+On a Mac running OWS, enable the local HTTPS proxy in macOS, open the connection and select **Use local macOS proxy**. There is no need to enter a port. Reopen the dialog to refresh detection. The server follows a fixed loopback HTTPS proxy on new requests, including changes of port. A missing proxy stops requests. This option uses the local listener itself, without PAC, automatic discovery, system bypass lists or keychain credentials. The browser computer's proxy has no effect on a remote OWS deployment.
+
+**Server default** preserves the existing runtime behavior. **Direct connection** uses an isolated dispatcher even when Node was started with an environment proxy. **Use server environment proxy** uses the server's HTTPS proxy (falling back to its HTTP proxy) and honors NO_PROXY. It appears only when configured. The operator can also supply named routes to every API and worker process. For example, a local proxy on the server can be configured in the deployment's private environment.
 
 ```sh
 WORKSPACE_MODEL_PROXIES='{"office":"http://127.0.0.1:7897"}'
 ```
 
-Use a JSON object of HTTP, HTTPS or SOCKS5 URLs. Choose a unique name starting with an ASCII letter, using up to 40 letters, digits, underscores or hyphens. The names default, direct and system are reserved. Only trusted proxies should handle provider traffic. Prefer a local or encrypted connection to the proxy. In a container, loopback means the container itself. Restart all processes after a configuration change. Keep credentials out of names. Removing a selected profile blocks new requests on that connection until an administrator selects an available route.
+Use a JSON object of HTTP, HTTPS or SOCKS5 URLs. Choose a unique name starting with an ASCII letter, using up to 40 letters, digits, underscores or hyphens. The names default, direct, system and macos are reserved. Only trusted proxies should handle provider traffic. Prefer a local or encrypted connection to the proxy. In a container, loopback means the container itself. Restart all processes after a configuration change. Keep credentials out of names. Removing a selected profile blocks new requests on that connection until an administrator selects an available route.
 
 Explicit proxies require a non-private HTTPS provider. Dataset exports with pinned DNS require a direct route. Choosing a route does not give the provider additional model access, alter provider availability, or change the RTC path.
 

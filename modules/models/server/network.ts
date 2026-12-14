@@ -20,14 +20,17 @@ function validatedProxy(value: unknown) {
 }
 
 /** Deployment operators supply destinations. Only opaque profile names enter the catalog. */
-export function modelNetwork(config: { profiles?: string; httpsProxy?: string; noProxy?: string } = {}) {
+export function modelNetwork(
+  config: { profiles?: string; httpsProxy?: string; noProxy?: string } = {},
+  localProxy?: () => Promise<string | undefined>,
+) {
   const profiles = new Map<string, string>();
   if (config.profiles?.trim()) {
     try {
       const parsed = JSON.parse(config.profiles);
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error();
       for (const [name, value] of Object.entries(parsed)) {
-        if (!/^[a-zA-Z][a-zA-Z0-9_-]{0,39}$/.test(name) || ["default", "direct", "system"].includes(name)) throw new Error();
+        if (!/^[a-zA-Z][a-zA-Z0-9_-]{0,39}$/.test(name) || ["default", "direct", "system", "macos"].includes(name)) throw new Error();
         profiles.set(name, validatedProxy(value));
       }
     } catch {
@@ -36,18 +39,37 @@ export function modelNetwork(config: { profiles?: string; httpsProxy?: string; n
   }
   const routes = ["default", "direct", ...(config.httpsProxy ? ["system"] : []), ...profiles.keys()];
   const pools = new Map<string, ModelTransport>();
+  let reading: Promise<string | undefined> | undefined;
+  let activeProxy: string | undefined;
+  function discover() {
+    // Coalesce concurrent lookups without polling idle deployments or keeping stale ports.
+    return reading ??= localProxy!().finally(() => { reading = undefined; });
+  }
+  async function availableRoutes() {
+    return localProxy && await discover() ? [...routes, "macos"] : routes;
+  }
   function validate(route: string, address: string, privateConnection: boolean) {
-    if (!routes.includes(route)) throw new WorkspaceError("invalid_input", "This model network route is unavailable.");
+    if (!routes.includes(route) && !(route === "macos" && localProxy)) throw new WorkspaceError("invalid_input", "This model network route is unavailable.");
     if (route === "default" || route === "direct") return;
     const url = URL.parse(address);
     if (privateConnection || !url || url.protocol !== "https:" || url.username || url.password) {
       throw new WorkspaceError("invalid_input", "A proxy requires a public HTTPS model connection.");
     }
   }
-  function transport(connection: Pick<ModelConnection, "limits" | "private">, address: string) {
+  async function transport(connection: Pick<ModelConnection, "limits" | "private">, address: string) {
     const route = connection.limits.route ?? "default";
     validate(route, address, connection.private);
     if (route === "default") return;
+    if (route === "macos") {
+      const proxy = await discover();
+      if (activeProxy !== proxy) {
+        const previous = pools.get(route);
+        pools.delete(route);
+        if (previous) void previous.dispatcher.close().catch(() => {});
+        activeProxy = proxy;
+      }
+      if (!proxy) throw new WorkspaceError("unavailable", "The server's local macOS proxy is unavailable.");
+    }
     const existing = pools.get(route);
     if (existing) return existing;
     // Conversational turns often arrive after the default idle timeout. Reuse
@@ -59,7 +81,7 @@ export function modelNetwork(config: { profiles?: string; httpsProxy?: string; n
       else if (route === "system") {
         const proxy = validatedProxy(config.httpsProxy);
         dispatcher = new EnvHttpProxyAgent({ ...keepAlive, httpsProxy: proxy, httpProxy: proxy, noProxy: config.noProxy ?? "" });
-      } else dispatcher = new ProxyAgent({ ...keepAlive, uri: profiles.get(route)! });
+      } else dispatcher = new ProxyAgent({ ...keepAlive, uri: route === "macos" ? activeProxy! : profiles.get(route)! });
     } catch {
       throw new WorkspaceError("unavailable", "The model proxy could not be initialized.");
     }
@@ -76,7 +98,7 @@ export function modelNetwork(config: { profiles?: string; httpsProxy?: string; n
     return result;
   }
   return {
-    routes, validate, transport,
+    availableRoutes, validate, transport,
     async close() {
       await Promise.all([...pools.values()].map(pool => pool.dispatcher.close()));
       pools.clear();

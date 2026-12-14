@@ -17,7 +17,7 @@ Needs: A1.1.
 2. Model lists fetched where a connection publishes one, capabilities from the module's catalog, corrections by an administrator. OpenRouter discovery includes its dedicated speech and transcription models and uses its published capabilities for chat models. Done
 3. Defaults by kind. Done
 
-The connection editor supports isolated network routes and model-list timing. [Network tests](server/network.test.ts) cover scope, route retention, rejection of unknown profiles and WebSocket dispatch. The [Admin browser test](../../tests/models.spec.ts) covers selecting, resetting and testing the route.
+The connection editor supports isolated network routes, local macOS proxy detection and model-list timing. [Network tests](server/network.test.ts) cover scope, route retention, rejection of unknown profiles and WebSocket dispatch. The [Admin browser test](../../tests/models.spec.ts) covers selecting, resetting and testing the route.
 
 ## A1.3: Calls
 

@@ -67,10 +67,11 @@ async function connect(page: Page) {
   await page.getByRole("button", { name: "Add connection" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Address").fill("https://hosted-provider.example/v1");
-  await dialog.getByLabel("Network route").selectOption("direct");
+  await dialog.getByRole("radio", { name: "Direct connection" }).check();
   await dialog.getByLabel("API key").fill("test-value-from-the-previous-provider");
   await dialog.getByLabel("Provider").selectOption("self-hosted");
-  await expect(dialog.getByLabel("Network route")).toHaveValue("default");
+  await expect(dialog.getByRole("radio", { name: "Server default" })).toBeChecked();
+  await expect(dialog.getByRole("radio", { name: /proxy/i }).first()).toBeDisabled();
   await expect(dialog.getByLabel("Address")).toBeEmpty();
   await expect(dialog.getByLabel("API key")).toBeEmpty();
   await expect(dialog.getByRole("button", { name: "Add", exact: true })).toBeDisabled();
@@ -80,7 +81,7 @@ async function connect(page: Page) {
   await dialog.getByLabel("Name").fill("Stand-in");
   await dialog.getByLabel("Address").fill(stub.url);
   await dialog.getByLabel("API key").fill(STUB_KEY);
-  await dialog.getByLabel("Network route").selectOption("direct");
+  await dialog.getByRole("radio", { name: "Direct connection" }).check();
   await dialog.getByLabel("Region").fill("eu-west");
   await dialog.getByRole("button", { name: "Add", exact: true }).click();
   await expect(dialog).toBeHidden();

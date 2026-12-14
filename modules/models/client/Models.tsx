@@ -559,9 +559,17 @@ function useRouteLabel() {
   return (name: string) => {
     if (name === "default") return t("models.network.default");
     if (name === "direct") return t("models.network.direct");
+    if (name === "macos") return t("models.network.macos");
     if (name === "system") return t("models.network.system");
     return t("models.network.profile", { name });
   };
+}
+
+function routeChoices(preset: Preset | undefined, route: string, own: boolean, address: string) {
+  const routes = preset?.routes ?? ["default", "direct"];
+  const proxyAllowed = !own && /^https:\/\//i.test(address.trim() || preset?.address || "");
+  const valid = routes.includes(route) && (proxyAllowed || route === "default" || route === "direct");
+  return { routes, proxyAllowed, valid };
 }
 
 function NetworkRoute({ preset, route, value, own, address }: {
@@ -569,16 +577,35 @@ function NetworkRoute({ preset, route, value, own, address }: {
 }) {
   const t = useT();
   const label = useRouteLabel();
-  const routes = preset?.routes ?? ["default", "direct"];
-  const proxyAllowed = !own && /^https:\/\//i.test(address.trim() || preset?.address || "");
+  const { routes, valid, proxyAllowed } = routeChoices(preset, route, own, address);
+  const profiles = routes.filter(name => !["default", "direct", "system", "macos"].includes(name));
+  const named = profiles.includes(route);
+  const local = routes.includes("macos");
+  const environment = routes.includes("system");
+  const choice = (name: string, title: string, disabled = false) =>
+    <label className="md-check"><input type="radio" name="modelRoute" value={name} checked={route === name}
+      disabled={disabled} onChange={() => value(name)}/>{title}</label>;
+  let hint = t("models.network.help");
+  if (!proxyAllowed) hint = t("models.network.private");
+  else if (!local && !environment && route === "default") hint = t("models.network.none");
+  else if (route === "macos") hint = t("models.network.macHint");
+  else if (route === "system") hint = t("models.network.envHint");
+  else if (named) hint = t("models.network.namedHint");
   return <>
-    <label className="md-field">{t("models.network.label")}
-      <select value={route} onChange={event => value(event.target.value)}>
-        {!routes.includes(route) && <option value={route} disabled>{t("models.network.missing")}</option>}
-        {routes.map(name => <option key={name} value={name} disabled={!proxyAllowed && name !== "default" && name !== "direct"}>{label(name)}</option>)}
+    <fieldset className="md-choices md-network">
+      <legend>{t("models.network.label")}</legend>
+      {choice("default", label("default"))}
+      {choice("direct", label("direct"))}
+      {(local || !environment) && choice("macos", local ? label("macos") : t("models.network.unavailable"), !local || !proxyAllowed)}
+      {environment && choice("system", label("system"), !proxyAllowed)}
+      {profiles.length > 0 && choice(named ? route : profiles[0], t("models.network.named"), !proxyAllowed)}
+    </fieldset>
+    {named && <label className="md-field">{t("models.network.profileName")}
+      <select value={route} disabled={!proxyAllowed} onChange={event => value(event.target.value)}>
+        {profiles.map(name => <option key={name} value={name}>{name}</option>)}
       </select>
-    </label>
-    <p className="md-hint">{t(proxyAllowed ? "models.network.help" : "models.network.private")}</p>
+    </label>}
+    <p className="md-hint" role="status">{valid || !proxyAllowed ? hint : t("models.network.missing")}</p>
   </>;
 }
 
@@ -617,7 +644,7 @@ function ConnectionsTab({ deployment }: { deployment: boolean }) {
     <div className="md-heading">
       <p id="md-connections" className="ad-message">{t("models.connections.lead")}</p>
       <button type="button" className="ad-button primary md-icon-button" disabled={!deployment} title={deployment ? undefined : t("models.deploymentOnly")}
-        onClick={() => setAdding(true)}><Plus size={18}/>{t("models.connections.add")}</button>
+        onClick={() => { presets.reload(); setAdding(true); }}><Plus size={18}/>{t("models.connections.add")}</button>
     </div>
     <Failure text={connections.failure || presets.failure || failure}/>
     {connections.answer?.some((connection) => connection.health?.ok) && <div className="md-notice md-offer">
@@ -650,7 +677,7 @@ function ConnectionsTab({ deployment }: { deployment: boolean }) {
             <button type="button" className="ad-button md-icon-button" disabled={!deployment || testing !== undefined} onClick={() => void test(connection)}
               aria-label={t("models.connections.testName", { name: connection.name })}><RotateCw size={16}/>{testing === connection.id ? t("models.connections.testing") : t("models.connections.test")}</button>
             <button type="button" className="ad-button md-icon" disabled={!deployment} aria-label={t("models.connections.editName", { name: connection.name })}
-              title={t("models.edit")} onClick={() => setEditing(connection.id)}><Pencil size={16}/></button>
+              title={t("models.edit")} onClick={() => { presets.reload(); setEditing(connection.id); }}><Pencil size={16}/></button>
             <button type="button" className="ad-button md-icon" disabled={!deployment} aria-label={t("models.connections.removeName", { name: connection.name })}
               title={t("models.remove")} onClick={() => setRemoving(connection)}><Trash2 size={16}/></button>
           </td>
@@ -679,7 +706,7 @@ function AddConnection({ presets, onClose, onDone }: { presets: Preset[]; onClos
   const parsedModels = [...new Set(modelsText.split(/[,\n]/).map((entry) => entry.trim()).filter(Boolean))];
   const missing = !chosen || (!chosen.address && !address.trim()) || (chosen.key === "required" && !key.trim());
   const addressHint = chosen?.address ?? (chosen?.id === "self-hosted" ? t("models.connections.selfHostedAddressHint") : t("models.connections.addressHint"));
-  return <FormDialog title={t("models.connections.add")} action={t("models.connections.addAction")} disabled={missing} onClose={onClose}
+  return <FormDialog title={t("models.connections.add")} action={t("models.connections.addAction")} disabled={missing || !routeChoices(chosen, route, own, address).valid} onClose={onClose}
     onSubmit={() => capability("models.connection.create", {
       preset, route, ...(name.trim() ? { name: name.trim() } : {}), ...(address.trim() ? { address: address.trim() } : {}), ...(key.trim() ? { key: key.trim() } : {}),
       ...(region.trim() ? { region: region.trim() } : {}), private: own, ...(parsedModels.length ? { models: parsedModels } : {}),
@@ -726,7 +753,7 @@ function EditConnection({ connection, preset, onClose, onDone }: { connection: C
   const [perMinute, setPerMinute] = useState(connection.limits.requestsPerMinute ? String(connection.limits.requestsPerMinute) : "");
   const [seconds, setSeconds] = useState(String(Math.round(connection.limits.timeoutMs / 1000)));
   return <FormDialog title={t("models.connections.editTitle", { name: connection.name })} action={t("models.save")} onClose={onClose} onReload={onDone}
-    onSubmit={() => capability("models.connection.update", {
+    disabled={!routeChoices(preset, route, own, address).valid} onSubmit={() => capability("models.connection.update", {
       id: connection.id, expectedVersion: connection.version, name: name.trim() || connection.name, address: address.trim() || null,
       ...(key.trim() ? { key: key.trim() } : {}), region: region.trim() || null, private: own, enabled, route,
       limits: { concurrency: Number(concurrency) || 1, timeoutMs: (Number(seconds) || 60) * 1000, ...(Number(perMinute) ? { requestsPerMinute: Number(perMinute) } : {}) },
@@ -734,8 +761,8 @@ function EditConnection({ connection, preset, onClose, onDone }: { connection: C
     <label className="md-field">{t("models.name")}<input value={name} onChange={(event) => setName(event.target.value)}/></label>
     <label className="md-field">{t("models.connections.address")}<input type="url" value={address} placeholder={preset?.address} onChange={(event) => setAddress(event.target.value)}/></label>
     <label className="md-field">{t("models.connections.newKey")}<input type="password" value={key} autoComplete="off" onChange={(event) => setKey(event.target.value)}/></label>
-    <NetworkRoute preset={preset} route={route} value={setRoute} own={own} address={address}/>
     <p className="md-hint">{connection.keySet ? t("models.connections.keyKept") : t("models.connections.keyNotSet")}</p>
+    <NetworkRoute preset={preset} route={route} value={setRoute} own={own} address={address}/>
     <label className="md-field">{t("models.connections.region")}<input value={region} onChange={(event) => setRegion(event.target.value)}/></label>
     <div className="md-fields">
       <label className="md-field">{t("models.connections.concurrency")}<input type="number" min={1} max={100} value={concurrency} onChange={(event) => setConcurrency(event.target.value)}/></label>

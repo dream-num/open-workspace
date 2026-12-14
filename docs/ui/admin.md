@@ -59,7 +59,7 @@ The Knowledge page uses labeled Admin fields for organization terms, source type
 
 ## AI models
 
-The provider dialog uses the existing 40 px select, 12 px horizontal inset and 6 px label gap for Network route. Model-list timings use the table's 12 px secondary text with a 2 px top margin. Google Admin has no equivalent per-provider proxy setting.
+The provider dialog groups proxy choices as radio buttons following [Firefox Connection Settings](https://support.mozilla.org/en-US/kb/connection-settings-firefox). It uses the Admin 12 px legend and 14 px labels, 36 px minimum rows and a 12 px column gap. The choices wrap into one column on a phone. The 40 px select appears only when choosing a saved proxy. Model-list timings use the table's 12 px secondary text with a 2 px top margin. Google Admin has no equivalent per-provider proxy setting.
 
 The workspace's AI model settings were built with A1 on 2026-11-22; Features and the quick set-up replaced Uses with A6 on 2026-11-24, built without a browser: nothing of them was measured against Google's console, and the strip, chips and dialogs reuse the console's parts already measured. Whoever reviews the pull request compares them at 1440×900 and 390×844. The [Business Plus comparison](#account-and-generative-ai) covers Google's organization settings for Gemini. The workspace's provider-connection dialog and usage controls have their own design.
 

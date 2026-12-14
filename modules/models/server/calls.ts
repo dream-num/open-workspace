@@ -692,7 +692,7 @@ export function createCalls(options: CallsOptions): Calls {
     }
     await checkConnection(connection);
     const key = connection.keyRef ? await secrets.read(connection.keyRef) : undefined;
-    const endpoint: Endpoint = { transport: network.transport(connection, address), preset: preset.id, family: preset.family, address, ...(key ? { key } : {}) };
+    const endpoint: Endpoint = { transport: await network.transport(connection, address), preset: preset.id, family: preset.family, address, ...(key ? { key } : {}) };
     const base = providerFor(endpoint);
     const budget = await budgetFor(call, model, started, () => { call.dispatched = true; });
     const provider = budget ? budget.provider(base) : base;
@@ -1146,7 +1146,7 @@ export function createCalls(options: CallsOptions): Calls {
         }
         await checkConnection(connection);
         const key = connection.keyRef ? await secrets.read(connection.keyRef) : undefined;
-        const endpoint: Endpoint = { transport: network.transport(connection, address), preset: preset.id, family: preset.family, address, ...(key ? { key } : {}) };
+        const endpoint: Endpoint = { transport: await network.transport(connection, address), preset: preset.id, family: preset.family, address, ...(key ? { key } : {}) };
         const engine = synthesisFor(endpoint);
         if (!engine.speakStream) {
           held.release();
@@ -1277,7 +1277,7 @@ export function createCalls(options: CallsOptions): Calls {
     const address = candidate.connection.address ?? preset?.address;
     if (!preset || !address) throw new WorkspaceError("unavailable", `The connection ${candidate.connection.name} has no address.`);
     const key = candidate.connection.keyRef ? await secrets.read(candidate.connection.keyRef) : undefined;
-    return speechFor({ transport: network.transport(candidate.connection, address), preset: preset.id, family: preset.family, address, ...(key ? { key } : {}) });
+    return speechFor({ transport: await network.transport(candidate.connection, address), preset: preset.id, family: preset.family, address, ...(key ? { key } : {}) });
   }
 
   /**

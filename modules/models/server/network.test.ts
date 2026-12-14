@@ -7,6 +7,7 @@ import { modelCapabilitiesOf } from "./admin.ts";
 import type { Calls } from "./calls.ts";
 import { speechEngineFor } from "./engines/index.ts";
 import { liveSocket } from "./engines/live-socket.ts";
+import { localHttpsProxy } from "./mac-proxy.ts";
 import { memoryModels } from "./memory.ts";
 import { modelNetwork } from "./network.ts";
 
@@ -64,20 +65,53 @@ test("scoped HTTPS and realtime requests use the proxy without sending a model k
   t.after(() => network.close());
   const address = "https://127.0.0.1:54917/api/v1";
   const connect = (route: string) => network.transport({ private: false, limits: { route, concurrency: 1, timeoutMs: 1000 } }, address);
-  const transport = connect("local")!;
-  assert.equal(connect("local"), transport);
-  assert.notEqual(connect("direct"), transport);
-  assert.equal(connect("default"), undefined);
-  assert.throws(() => connect("removed"));
+  const transport = (await connect("local"))!;
+  assert.equal(await connect("local"), transport);
+  assert.notEqual(await connect("direct"), transport);
+  assert.equal(await connect("default"), undefined);
+  await assert.rejects(connect("removed"));
   assert.throws(() => network.validate("local", "http://internal.example", false));
   assert.throws(() => network.validate("local", address, true));
   assert.throws(() => modelNetwork({ profiles: '{"bad":"file:///example"}' }), /WORKSPACE_MODEL_PROXIES/);
   await assert.rejects(transport.send(address, { headers: { Authorization: "Bearer test" } }));
-  await assert.rejects(connect("system")!.send(address));
+  await assert.rejects((await connect("system"))!.send(address));
   const socket = liveSocket({ address, family: "openai-compatible", preset: "openrouter", key: "test", transport }, "test");
   await once(socket, "error");
   const speech = speechEngineFor({ address, family: "openai", preset: "openai", key: "test", transport });
   const stream = await speech.stream({ model: "gpt-realtime-whisper", signal: AbortSignal.timeout(3000) });
   await assert.rejects(async () => { for await (const event of stream.events) assert.fail(event.type); });
   assert.deepEqual(tunnels, Array(4).fill("127.0.0.1:54917"));
+});
+
+test("macOS discovery accepts only an enabled static loopback HTTPS proxy", () => {
+  const settings = "  HTTPSEnable : 1\n  HTTPSProxy : localhost\n  HTTPSPort : 7897";
+  assert.equal(localHttpsProxy(settings), "http://127.0.0.1:7897");
+  assert.equal(localHttpsProxy(settings.replace("localhost", "::1")), "http://[::1]:7897");
+  for (const invalid of [
+    settings.replace("localhost", "proxy.example"), settings.replace("localhost", "127.0.0.1@proxy.example"),
+    settings.replace("7897", "65536"), settings.replace("7897", "0"), settings.replace("Enable : 1", "Enable : 0"),
+    settings + "\n  ProxyAutoConfigEnable : 1", settings + "\n  ProxyAutoDiscoveryEnable : 1",
+  ]) assert.equal(localHttpsProxy(invalid), undefined);
+});
+
+test("following the host reuses a local tunnel, follows port changes and never falls back to direct", async t => {
+  let proxy: string | undefined = "http://127.0.0.1:7897";
+  let reads = 0;
+  const network = modelNetwork({}, async () => { reads++; return proxy; });
+  t.after(() => network.close());
+  const connect = (route: string) => network.transport({ private: false, limits: { route, concurrency: 1, timeoutMs: 1000 } }, "https://example.org");
+  await connect("default");
+  await connect("direct");
+  assert.equal(reads, 0);
+  const [first, second] = await Promise.all([connect("macos"), connect("macos")]);
+  assert.equal(reads, 1);
+  assert.ok(first);
+  assert.equal(first, second);
+  assert.deepEqual(await network.availableRoutes(), ["default", "direct", "macos"]);
+  proxy = "http://127.0.0.1:7898";
+  assert.notEqual(await connect("macos"), first);
+  proxy = undefined;
+  await assert.rejects(connect("macos"), /unavailable/);
+  assert.deepEqual(await network.availableRoutes(), ["default", "direct"]);
+  assert.throws(() => modelNetwork().validate("macos", "https://example.org", false));
 });

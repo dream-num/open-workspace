@@ -37,7 +37,7 @@ In the workspace database, both forms (migration 14, 178 for features, and 266 f
 
 ## Network isolation
 
-[Decision 0108](../../docs/decisions/0108-model-network-routes.md) applies to provider calls including WebSocket transcription. Both databases store only a route name in the existing connection limits JSON. Limits updates preserve that choice unless the administrator supplies a route. The API returns the field separately to deployment administrators. Updating a route invalidates health and advances the version used for confirmation. Requests waiting on the connection queue recheck routing before dispatch. Active streams finish on their original route.
+[Decision 0108](../../docs/decisions/0108-model-network-routes.md) applies to provider calls including WebSocket transcription. Both databases store only a route name in the existing connection limits JSON. Limits updates preserve that choice unless the administrator supplies a route. The API returns the field separately to deployment administrators. Updating a route invalidates health and advances the version used for confirmation. Requests waiting on the connection queue recheck routing before dispatch. Active streams finish on their original route. For the optional macos route the server reads the current static loopback HTTPS listener at dispatch. Concurrent reads share a lookup. Port changes retire the previous pool and missing listeners block the route.
 
 ## How it works
 

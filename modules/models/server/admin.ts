@@ -304,10 +304,10 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
           },
         },
       },
-    }, (_input, context) => {
+    }, async (_input, context) => {
       administering(context);
-      return presets.map(({ family: _family, ...preset }) => context.scopes.includes("admin")
-        ? { ...preset, routes: network.routes } : preset);
+      const routes = context.scopes.includes("admin") ? await network.availableRoutes() : undefined;
+      return presets.map(({ family: _family, ...preset }) => routes ? { ...preset, routes } : preset);
     }),
 
     capability({
@@ -489,7 +489,7 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
       else {
         try {
           const key = connection.keyRef ? await secrets.read(connection.keyRef) : undefined;
-          listed = await providerFor({ transport: network.transport(connection, address), preset: preset.id, family: preset.family, address, ...(key ? { key } : {}) }).listModels(AbortSignal.timeout(connection.limits.timeoutMs));
+          listed = await providerFor({ transport: await network.transport(connection, address), preset: preset.id, family: preset.family, address, ...(key ? { key } : {}) }).listModels(AbortSignal.timeout(connection.limits.timeoutMs));
           outcome = { ok: true, models: listed.length };
         } catch (error) {
           outcome = { ok: false, message: failureOf(error).message };
